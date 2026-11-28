@@ -19,7 +19,9 @@ mod asset_value_registration;
 mod audio;
 mod inline_material;
 mod journal;
+mod local_source_registration;
 mod procedural_mesh;
+mod references;
 mod saved_local_source;
 mod storage;
 mod store;
@@ -27,6 +29,12 @@ mod store;
 pub use arrivals::*;
 pub use asset_value_registration::AssetValueRegistration;
 pub use audio::*;
+pub use local_source_registration::{
+    check_local_source_shapes, check_local_sources, LocalSourceRegistration, ReadLocalFn,
+};
+pub use references::{
+    declared_references, AssetReferenceRegistration, AssetReferences, ReferenceScan,
+};
 pub use saved_local_source::SavedLocalSource;
 pub use storage::*;
 pub use store::AssetStore;

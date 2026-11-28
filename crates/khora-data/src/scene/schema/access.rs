@@ -18,7 +18,7 @@
 
 use serde::de::{DeserializeSeed, EnumAccess, IntoDeserializer, VariantAccess, Visitor};
 
-use super::trace::{child, TraceError, Tracer};
+use super::tracer::{child, TraceError, Tracer};
 use super::{Fields, Format, Key, Payload};
 
 pub(super) use super::elements::Elements;
@@ -45,12 +45,7 @@ impl Variant<'_, '_> {
     }
 
     fn variant_name(&self) -> &'static str {
-        self.tracer
-            .state
-            .enums
-            .get(&self.key)
-            .and_then(|progress| progress.variants.get(self.index).copied())
-            .unwrap_or("")
+        self.tracer.state.variant_name(self.key, self.index)
     }
 }
 
@@ -98,7 +93,7 @@ impl<'de> VariantAccess<'de> for Variant<'_, '_> {
         visitor: V,
     ) -> Result<V::Value, TraceError> {
         let variant = self.variant_name();
-        let (result, formats) = self.tracer.elements(self.key, variant, len, visitor);
+        let (result, formats) = self.tracer.elements(self.key, variant, len, &[], visitor);
         if result.is_ok() {
             self.learned(Payload::Tuple(formats));
         }
@@ -111,9 +106,9 @@ impl<'de> VariantAccess<'de> for Variant<'_, '_> {
         visitor: V,
     ) -> Result<V::Value, TraceError> {
         let variant = self.variant_name();
-        let (result, formats) = self
-            .tracer
-            .elements(self.key, variant, fields.len(), visitor);
+        let (result, formats) =
+            self.tracer
+                .elements(self.key, variant, fields.len(), fields, visitor);
         if result.is_ok() {
             self.learned(Payload::Struct(Fields {
                 names: fields,

@@ -14,10 +14,9 @@
 
 use khora_core::math::Vec3;
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// The physics provider's debug wireframe, drawn when enabled; runtime state, never saved.
-#[derive(Debug, Clone, Default, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Component)]
 #[component(domain = Physics, provenance = Runtime)]
 pub struct PhysicsDebugData {
     /// The wireframe's vertices, in world space.

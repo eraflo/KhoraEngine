@@ -17,7 +17,7 @@
 //! Guessed afterwards from the values, it would go wrong where it matters: a
 //! dropped `false` looks like a defaulted `false`.
 
-use super::Record;
+use super::{Record, ReportEntry};
 
 pub(super) use super::blind::Blind;
 pub(super) use super::tree::{Node, Tree};
@@ -49,6 +49,8 @@ pub(super) enum Event {
     Widened,
     /// A struct read from a sequence: its fields by position.
     Positional,
+    /// What reading an asset reference's local source adapted, at a path within the reference.
+    Reported(ReportEntry),
 }
 
 /// Where the reader notes what it does.

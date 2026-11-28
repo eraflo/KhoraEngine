@@ -20,57 +20,10 @@ use quote::ToTokens;
 use syn::meta::ParseNestedMeta;
 use syn::parse::Parse;
 
-/// The keys of a component's type-level `#[component(...)]`.
-const TYPE_KEYS: &[&str] = &[
-    "domain",
-    "provenance",
-    "check",
-    "layout",
-    "formerly",
-    "resumable",
-    "no_serializable",
-];
-
-/// The keys of a field's `#[component(...)]`.
-const FIELD_KEYS: &[&str] = &["skip", "formerly"];
+pub(super) use super::site::Site;
 
 /// The keys that may be given more than once, each time with its own value.
 const REPEATABLE: &[&str] = &["formerly"];
-
-/// Where a `#[component(...)]` attribute sits, which decides the keys it takes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Site {
-    /// On the component's type.
-    Type,
-    /// On one of its fields.
-    Field,
-}
-
-impl Site {
-    /// Returns the keys an attribute at this site takes.
-    fn keys(self) -> &'static [&'static str] {
-        match self {
-            Site::Type => TYPE_KEYS,
-            Site::Field => FIELD_KEYS,
-        }
-    }
-
-    /// Returns how a message names this site.
-    fn place(self) -> &'static str {
-        match self {
-            Site::Type => "the type",
-            Site::Field => "a field",
-        }
-    }
-
-    /// Returns the other site.
-    fn other(self) -> Site {
-        match self {
-            Site::Type => Site::Field,
-            Site::Field => Site::Type,
-        }
-    }
-}
 
 /// The keys read so far from one item's `#[component(...)]` attributes.
 pub(super) struct Keys {

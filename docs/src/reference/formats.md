@@ -184,6 +184,7 @@ The positional form, field by field:
 | a string, bytes | a varint length, then the bytes |
 | an entity reference | `0` for an entity outside the record, else `1` and the persistent id as 8 bytes LE |
 | a sequence, a map | a varint count, then the elements; a map's entries sorted by their key's bytes |
+| an enum variant | its index as a varint, then its payload; an adjacently tagged enum the same, its tag then its content, a unit variant's content nothing |
 
 A count may exceed the bytes left by at most 256 elements, written or read, so a
 forged count cannot make the reader allocate past the file. A sequence whose
@@ -202,7 +203,7 @@ spaces:
 | primitives | `bool`, `i8` … `u64`, `f32`, `f64`, `char`, `string`, `bytes`, `unit` |
 | option, sequence, map, tuple | `option<T>`, `seq<T>`, `map<K,V>`, `tuple(T,U)` |
 | structs | `struct Name`, `struct Name(T,U)`, `struct Name{a:T,b:U}` |
-| enums | `enum Name{A,B(T),C(T,U),D{x:T}}` |
+| enums | `enum Name{A,B(T),C(T,U),D{x:T}}`; an adjacently tagged one each variant's content as one value, `enum Name{A,B(T),C(tuple(T,U))}` |
 | a type met again inside itself | its name alone |
 | a type or a variant's payload the trace could not reach | `?` |
 

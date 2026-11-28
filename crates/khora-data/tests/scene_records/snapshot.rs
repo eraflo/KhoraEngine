@@ -26,10 +26,12 @@ use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot, SNAPSHOT_ENC
 use khora_data::scene::LoadFailure;
 use khora_data::ui::UiImage;
 
+use super::asset_ref_fields::{Outfit, Palette};
 use super::declared_components::assert_same_rows;
 use super::declared_components::{
     attach, declare_behavior, entity_field, field, field_of, with_fields, NO_ONE,
 };
+use super::prefab_apply_session_only::Rigging;
 use super::renames::{Beacon, Stamina};
 use super::round_trip::SUPERSEDED;
 use super::sample::{sample_world, GUARD};
@@ -84,6 +86,9 @@ fn a_snapshot_round_trips_every_registration() {
             regen: 0.25,
         },
     ));
+    src.spawn(Outfit::default());
+    src.spawn(Palette::default());
+    src.spawn(Rigging::default());
     for reg in saved_registrations().filter(|reg| !SUPERSEDED.contains(&reg.type_name)) {
         assert!(
             src.iter_entities()

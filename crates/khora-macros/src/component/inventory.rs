@@ -90,14 +90,37 @@ pub(super) fn component_registration(
                         &#schema_cell,
                         stringify!(#name),
                     )
-                    .0
+                    .fingerprint
                 },
                 schema_complete: || {
                     crate::scene::schema::traced_once::<#serializable_name>(
                         &#schema_cell,
                         stringify!(#name),
                     )
-                    .1
+                    .complete
+                },
+                names_assets: || {
+                    crate::scene::schema::traced_once::<#serializable_name>(
+                        &#schema_cell,
+                        stringify!(#name),
+                    )
+                    .names_assets
+                },
+                unsupported_shape: || {
+                    crate::scene::schema::traced_once::<#serializable_name>(
+                        &#schema_cell,
+                        stringify!(#name),
+                    )
+                    .unsupported
+                    .as_deref()
+                },
+                schema_stopped_at: || {
+                    crate::scene::schema::traced_once::<#serializable_name>(
+                        &#schema_cell,
+                        stringify!(#name),
+                    )
+                    .stopped_at
+                    .as_deref()
                 },
                 column_to_snapshot: |column, row, out, references| {
                     let value = <#name as crate::ecs::component::Component>::clone_from_column(
@@ -152,7 +175,6 @@ pub(super) fn component_registration(
                 script_type: <#name as crate::ecs::component::Component>::script_type,
                 script_default: #script_default,
                 check: #registration_check,
-                session_only: None,
             }
         }
     }

@@ -27,6 +27,7 @@ use serde::de::{
 
 use super::{unzigzag, FREE_ELEMENTS};
 use crate::scene::record::{EntityRef, RecordError, ReferenceReader, ENTITY_NAME, MAX_DEPTH};
+use crate::scene::schema::reads_unit_variant;
 
 /// The positional deserializer, over bytes from a file.
 pub(super) struct Reader<'de, 'r> {
@@ -178,7 +179,12 @@ impl<'de> de::Deserializer<'de> for &mut Reader<'de, '_> {
         false
     }
 
-    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, RecordError> {
+    /// Reads the content of an adjacently tagged enum's unit variant, which
+    /// the writer leaves out: nothing. Refuses any other value read by its shape.
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, RecordError> {
+        if reads_unit_variant(&visitor) {
+            return visitor.visit_unit();
+        }
         Err(error(
             "a value written by position cannot be read without knowing its type",
         ))

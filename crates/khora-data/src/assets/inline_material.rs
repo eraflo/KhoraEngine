@@ -17,7 +17,7 @@
 use khora_core::asset::{InlineMaterial, Material};
 use serde::{Deserialize, Serialize};
 
-use super::SavedLocalSource;
+use super::{LocalSourceRegistration, SavedLocalSource};
 use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
@@ -25,7 +25,8 @@ use crate::scene::record::{
 use crate::scene::schema::{fingerprint_of, schema_of};
 use crate::scene::{
     material_from_json, material_from_positional, material_from_record, material_to_json,
-    material_to_positional, material_to_record, materials_schema,
+    material_to_positional, material_to_record, materials_schema, materials_stopped_at,
+    materials_unsupported_shape,
 };
 
 /// The field naming the material's registered type.
@@ -42,6 +43,11 @@ struct InlineSnapshot {
     type_name: String,
     material: Vec<u8>,
 }
+
+inventory::submit!(LocalSourceRegistration::of::<
+    Box<dyn Material>,
+    InlineMaterial,
+>());
 
 impl SavedLocalSource<Box<dyn Material>> for InlineMaterial {
     // The type is named beside the fields: a self-describing format keeps
@@ -110,6 +116,22 @@ impl SavedLocalSource<Box<dyn Material>> for InlineMaterial {
             fingerprint_of(&format!("{shape};{materials}")),
             shape.is_complete() && materials_complete,
         )
+    }
+
+    /// Covers every registered material, as [`Self::schema`] does.
+    fn unsupported_shape() -> Option<String> {
+        schema_of::<InlineSnapshot>()
+            .unsupported_shape()
+            .map(str::to_owned)
+            .or_else(materials_unsupported_shape)
+    }
+
+    /// Covers every registered material, as [`Self::schema`] does.
+    fn schema_stopped_at() -> Option<String> {
+        schema_of::<InlineSnapshot>()
+            .stopped_at()
+            .map(str::to_owned)
+            .or_else(materials_stopped_at)
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {

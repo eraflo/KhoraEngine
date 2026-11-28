@@ -23,8 +23,11 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
 use super::super::apply::{apply, Identity, LoadFailure};
-use super::super::capture::{capture_subtree_reporting, SaveError};
-use super::super::record::{EntityRef, Record, ReportEntry, VariantPayload};
+use super::super::capture::{capture_subtree_in_session, capture_subtree_reporting, SaveError};
+use super::super::component_registration::registration_of;
+use super::super::record::{
+    EntityRef, Record, RecordError, ReferenceReader, ReportEntry, VariantPayload,
+};
 use super::super::save::scene_as_read;
 use super::super::scene_record::SceneRecord;
 use super::rekey::{members, remap_value};
@@ -166,6 +169,10 @@ pub fn apply_to_prefab(
 /// [`ReportKind::NotSaved`](super::super::record::ReportKind::NotSaved) on the
 /// member, by its live id.
 ///
+/// A component applied alone is refused when it holds such a value; a field
+/// applied alone only when the value it writes holds one, whatever the
+/// component's other fields hold.
+///
 /// # Errors
 /// As [`apply_to_prefab`]; also when a component or field applied alone holds
 /// a value only the session holds.
@@ -225,15 +232,19 @@ pub fn apply_to_prefab_reporting(
     // entity that is no member names none — decided on the live ids, since a
     // scene entity may share an id with one of the prefab's own.
     let members_live: HashSet<PersistentId> = to_local.keys().copied().collect();
-    let mut live_rows = rows_of(&live);
-    for components in live_rows.values_mut() {
-        for (_, value) in components.iter_mut() {
-            *value = within_prefab(
-                &remap_value(&within_prefab(value, &members_live), &to_local),
-                &in_prefab,
-            );
+    let rekeyed = |captured: &SceneRecord| {
+        let mut rows = rows_of(captured);
+        for components in rows.values_mut() {
+            for (_, value) in components.iter_mut() {
+                *value = within_prefab(
+                    &remap_value(&within_prefab(value, &members_live), &to_local),
+                    &in_prefab,
+                );
+            }
         }
-    }
+        rows
+    };
+    let mut live_rows = rekeyed(&live);
     let mut rows = rows_of(&local);
 
     // Where a member hangs is written only inside the prefab: a parent the
@@ -266,16 +277,26 @@ pub fn apply_to_prefab_reporting(
             path,
         } => {
             let (live, local_id) = member_of(*entity)?;
-            if session_only(live, component) {
-                return Err(only_in_session(component));
-            }
-            let value = live_component(&live_rows, live, component)?;
+            // The capture left out a component holding a value only the
+            // session holds: it is read again with that value kept, and only
+            // what the field writes is refused for holding one.
+            let session_held = session_only(live, component);
+            let value = if session_held {
+                let kept = rekeyed(&capture_subtree_in_session(world, instance.root)?);
+                live_component(&kept, live, component)?
+            } else {
+                live_component(&live_rows, live, component)?
+            };
             hangs_inside(component, &value)?;
             let target = rows.entry(local_id).or_default();
-            match target.iter_mut().find(|(name, _)| name == component) {
-                Some((_, prefab_value)) => *prefab_value = with_field(prefab_value, &value, path),
-                None => target.push((component.clone(), value)),
+            let written = match target.iter().find(|(name, _)| name == component) {
+                Some((_, prefab_value)) => with_field(prefab_value, &value, path),
+                None => value,
+            };
+            if session_held && holds_session_value(component, &written)? {
+                return Err(only_in_session(component));
             }
+            set_component(target, component, written);
         }
         PrefabApply::Component { entity, component } => {
             let (live, local_id) = member_of(*entity)?;
@@ -359,6 +380,27 @@ fn names_nothing(value: &Record) -> bool {
         Record::Struct { fields, .. } => fields.iter().any(|(_, value)| names_nothing(value)),
         _ => false,
     }
+}
+
+/// Returns whether `value`, a record of the component `component`, holds a
+/// value only a session holds.
+///
+/// Read through the component's registration, whose reader hears of each such
+/// value; a component without one (a declared one) holds none.
+///
+/// # Errors
+/// When the record does not read as the component.
+fn holds_session_value(component: &str, value: &Record) -> Result<bool, SaveError> {
+    let Some(registration) = registration_of(component) else {
+        return Ok(false);
+    };
+    let mut heard = SessionHeard(false);
+    (registration.stage)(value, &mut heard).map_err(|error| {
+        SaveError::Prefab(format!(
+            "the member's `{component}` does not read back: {error}"
+        ))
+    })?;
+    Ok(heard.0)
 }
 
 /// Returns the live value of `component` on the member known as `live`.
@@ -545,5 +587,24 @@ fn replaced(target: &Record, path: &[String], value: &Record) -> Option<Record> 
             })
         }
         _ => None,
+    }
+}
+
+/// Reads a value only to hear whether it holds what only a session holds.
+///
+/// The value read is dropped: an entity it names is answered with a
+/// placeholder no world holds.
+struct SessionHeard(bool);
+
+impl ReferenceReader for SessionHeard {
+    fn read_entity(&mut self, _: EntityRef) -> Result<EntityId, RecordError> {
+        Ok(EntityId {
+            index: u32::MAX,
+            generation: u32::MAX,
+        })
+    }
+
+    fn read_session_only(&mut self) {
+        self.0 = true;
     }
 }

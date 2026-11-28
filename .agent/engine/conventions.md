@@ -67,7 +67,7 @@ Before reporting, run both and leave them clean:
 - **Invariant `DataSystem`s**: one file per system in `crates/khora-data/src/ecs/systems/`. Discovered via `inventory::submit!{ DataSystemRegistration { … } }`. Zero wiring elsewhere. The function is `fn(&mut World, &Runtime, &mut OutputDeck, SystemContext)`; `ctx.since` is the tick of its previous run, read with `Changed<T>`, and the components it watches go in `observes`. `role` (no default) is `Role::Upkeep` (a data invariant, every frame) or `Role::Serves(family)` (skipped while that family is off, `khora_data::ecs::Role`); `ctx.resumed` tells its first run on a world, and its first run after a skip. A `Flow` declares the same as `const ROLE`, and its `select` gets `FlowContext { resumed }`. The boot refuses a `Serves` naming no registered family (`check_roles`).
 - **Domain `Flow`s**: one file per flow in `crates/khora-data/src/flow/`. Register with `register_flow!(MyFlow)`. The Scheduler's Substrate Pass runs them automatically.
 - **Asset decoders**: one file per decoder in `crates/khora-io/src/asset/decoders/`, registered with `inventory::submit!{ DecoderRegistration { … } }`.
-- **Residencies**: one file per residency in `crates/khora-data/src/residency/`, registered with `register_residency!`.
+- **Residencies**: one entry per residency in `crates/khora-data/src/residency/`, a file `<what>_on_<device>.rs` or, when it splits by concern, a folder `<what>_on_<device>/` with its `mod.rs`; registered with `register_residency!`, once.
 
 ### 3.1 — Adding a new domain
 

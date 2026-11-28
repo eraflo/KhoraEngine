@@ -15,10 +15,9 @@
 use khora_core::math::Vec3;
 use khora_core::physics::{ColliderHandle, ColliderShape};
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// The shape its entity collides with, and how its surface behaves on contact.
-#[derive(Debug, Clone, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Component)]
 #[component(domain = Physics)]
 pub struct Collider {
     /// The physics provider's handle, set while the collider exists there; not saved.

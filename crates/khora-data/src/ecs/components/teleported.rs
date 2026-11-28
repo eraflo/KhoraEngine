@@ -17,7 +17,6 @@
 //! See the book: concepts/physics.md, "Moving something is declared, not inferred".
 
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// Marks an entity whose pose an author changed this frame.
 ///
@@ -26,6 +25,6 @@ use serde::{Deserialize, Serialize};
 /// the marker in the same frame. Runtime state, never saved.
 // A component rather than a `Channel`: a gizmo drag runs in
 // `EngineApp::update`, which holds the `World` but no `Runtime`.
-#[derive(Debug, Clone, Copy, Default, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Component)]
 #[component(domain = Spatial, provenance = Runtime)]
 pub struct Teleported;

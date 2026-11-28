@@ -19,7 +19,6 @@
 
 use khora_core::math::{AffineTransform, Mat4, Quat, Vec3};
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// The world pose the simulation currently gives an entity, never composed with a parent.
 ///
@@ -31,7 +30,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// [`transform_propagation`]: crate::ecs::systems::transform_propagation
 /// [`physics_release`]: crate::ecs::systems::physics_release
-#[derive(Debug, Clone, Copy, PartialEq, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Component)]
 #[component(domain = Spatial, provenance = Runtime)]
 pub struct SimulatedTransform(pub AffineTransform);
 

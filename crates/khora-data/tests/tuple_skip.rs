@@ -30,11 +30,19 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::script::{ErgonType, ScriptValue};
 use khora_data::ecs::component::Component as _;
 use khora_data::ecs::{ComponentKey, World};
+use khora_data::scene::record::{
+    from_record, to_record, EntityRef, RecordError, ReferenceReader, ReferenceWriter,
+};
 use khora_data::scene::{
     apply, capture_world, CompactEncoding, ComponentShape, FieldSchema, Identity, MsgPackEncoding,
     SceneEncoding, TextEncoding,
 };
 use khora_macros::Component;
+
+/// The `crate::assets` the derive expands against.
+mod assets {
+    pub use khora_data::assets::*;
+}
 
 /// The `crate::ecs` the derive expands against.
 mod ecs {
@@ -63,6 +71,33 @@ pub struct CachedLead(#[component(skip)] pub u32, pub f32);
 #[derive(Debug, Clone, Default, PartialEq, Component)]
 #[component(domain = Spatial)]
 pub struct CachedTail(pub f32, #[component(skip)] pub u32);
+
+/// Every field skipped: the mirror holds no field.
+#[derive(Debug, Clone, Default, PartialEq, Component)]
+#[component(domain = Spatial)]
+pub struct CacheOnly(#[component(skip)] pub u32);
+
+/// A value holding a component whose every field is skipped, as a field.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HoldsCacheOnly {
+    /// The component held.
+    pub cache: CacheOnly,
+}
+
+/// The references of a value that holds no entity.
+struct NoEntities;
+
+impl ReferenceWriter for NoEntities {
+    fn write_entity(&mut self, _: EntityId) -> EntityRef {
+        EntityRef::Outside
+    }
+}
+
+impl ReferenceReader for NoEntities {
+    fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {
+        Err(RecordError(format!("no entity: {reference:?}")))
+    }
+}
 
 /// The three encodings, each with the name a failure message uses for it.
 fn every_encoding() -> [(&'static str, &'static dyn SceneEncoding); 3] {
@@ -307,4 +342,20 @@ fn a_tuple_row_reads_and_writes_the_field_at_its_position() {
     assert_eq!(slot(&world, lead, "0"), Some(0));
     let row = world.row(entity, lead).expect("the entity holds it");
     assert_eq!(row.field(0), Some(ScriptValue::Float(3.5)));
+}
+
+/// A tuple component whose every field is skipped, held as a field, reads
+/// back from what it writes: its record and its JSON.
+#[test]
+fn a_held_tuple_component_without_saved_fields_reads_back() {
+    let held = HoldsCacheOnly::default();
+    let record = to_record(&held, &mut NoEntities).expect("it writes its record");
+    let from_its_record = from_record::<HoldsCacheOnly>(&record, &mut NoEntities);
+    let json = serde_json::to_value(&held).expect("it writes its JSON");
+    let from_its_json = serde_json::from_value::<HoldsCacheOnly>(json.clone());
+
+    assert!(
+        from_its_record.is_ok() && from_its_json.is_ok(),
+        "record {record:?} reads back {from_its_record:?}; JSON {json} reads back {from_its_json:?}"
+    );
 }

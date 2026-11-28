@@ -13,13 +13,12 @@
 // limitations under the License.
 
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// Marks a collider whose contacts are reported as collision events.
 ///
 /// Contacts are not reported by default, to save the cost. A sensor reports
 /// what enters and leaves it without this marker.
 // `Authored`, hence saved: a designer adds it to say "report this collider's contacts".
-#[derive(Debug, Clone, Copy, Default, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Component)]
 #[component(domain = Physics)]
 pub struct ActiveEvents;

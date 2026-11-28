@@ -148,7 +148,12 @@ impl<A: EngineApp> EngineBootstrap<A> {
     ///
     /// # Panics
     ///
-    /// Panics when the registered render pass slots form a cycle.
+    /// Panics when the registered render pass slots form a cycle, when two
+    /// local sources of one asset kind are carried by one variant, or when the
+    /// saved form of a saved value — a component, a material, a local source —
+    /// does not trace in full: it holds a serde shape only a self-describing
+    /// input reads (an internally tagged or untagged enum, a flattened field),
+    /// or a field whose type refuses every value its trace answers.
     pub fn finish(self, core: &mut EngineCore<A>) {
         let Self {
             app,
@@ -197,6 +202,27 @@ impl<A: EngineApp> EngineBootstrap<A> {
             Ok(order) => order,
             Err(refusal) => panic!("the engine cannot order its render passes: {refusal}"),
         };
+        // Each local source is read by the variant that carries it: two under
+        // one variant would read one file two ways.
+        let local_sources = khora_data::assets::LocalSourceRegistration::all();
+        if let Err(refusal) = khora_data::assets::check_local_sources(local_sources) {
+            panic!("the engine cannot read asset references: {refusal}");
+        }
+        // Every saved value is read back by the shape its type declares and
+        // snapshotted by its traced form: one whose saved form does not trace
+        // in full could be saved, never loaded or kept by a snapshot.
+        let components = inventory::iter::<khora_data::scene::ComponentRegistration>;
+        let materials = inventory::iter::<khora_data::scene::MaterialRegistration>;
+        let refusal = khora_data::scene::check_component_shapes(components)
+            .and_then(|()| khora_data::scene::check_material_shapes(materials))
+            .and_then(|()| {
+                khora_data::assets::check_local_source_shapes(
+                    khora_data::assets::LocalSourceRegistration::all(),
+                )
+            });
+        if let Err(refusal) = refusal {
+            panic!("the engine cannot save its values: {refusal}");
+        }
     }
 }
 

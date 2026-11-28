@@ -24,6 +24,10 @@ mod diff;
 mod elements;
 mod number;
 mod one_variant;
+mod own_form;
+mod own_record;
+mod recall;
+mod reference_form;
 mod report;
 mod self_describing;
 mod ser;
@@ -34,6 +38,8 @@ mod watch;
 pub use de::{from_record, ReferenceReader};
 pub(crate) use diff::same;
 pub use diff::{diff, patch};
+pub(crate) use own_record::{OwnRecord, OWN_RECORD_NAME};
+pub(crate) use reference_form::{under_variant, uuid_in, variant_of, ASSET_VARIANT, MADE_VARIANT};
 pub use report::{resolve, unusable_entries, LoadReport, ReportEntry, ReportKind};
 pub use ser::{to_record, ReferenceWriter};
 pub use value::{EntityRef, Record, VariantPayload};
@@ -43,6 +49,13 @@ pub(crate) const ENTITY_NAME: &str = "khora.EntityId";
 
 /// The serde name that marks an asset reference.
 pub(crate) const ASSET_NAME: &str = "khora.AssetUUID";
+
+/// The serde name of a value only this session holds, such as a reference to
+/// a value made in code.
+///
+/// A record writer meeting it tells its references
+/// ([`ReferenceWriter::write_session_only`]) and writes what it wraps.
+pub(crate) const SESSION_ONLY_NAME: &str = "khora.SessionOnly";
 
 /// How deep a value may nest.
 ///

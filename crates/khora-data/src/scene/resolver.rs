@@ -35,6 +35,8 @@ pub(super) struct Resolver<'w, 'r> {
     /// it — what a `Parent` names.
     pub(super) bound: Option<EntityId>,
     pub(super) entries: Vec<ReportEntry>,
+    /// Whether the value being read holds what only a session holds.
+    pub(super) session_only: bool,
 }
 
 impl ReferenceReader for Resolver<'_, '_> {
@@ -57,5 +59,9 @@ impl ReferenceReader for Resolver<'_, '_> {
             kind: ReportKind::DeadReference,
         });
         Ok(self.nowhere)
+    }
+
+    fn read_session_only(&mut self) {
+        self.session_only = true;
     }
 }

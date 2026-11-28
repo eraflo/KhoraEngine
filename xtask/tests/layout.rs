@@ -2928,8 +2928,12 @@ const RESIDENCY: &str = "residency";
 /// `register_residency!`, and the tests of the residencies.
 const RESIDENCY_FOLDER_FILES: &[&str] = &["mod.rs", "tests.rs"];
 
-/// The residencies the engine ships, one file each under `residency/`.
-const RESIDENCY_FILES: &[&str] = &["image_on_gpu.rs", "mesh_on_gpu.rs", "material_on_gpu.rs"];
+/// The residencies the engine ships, one entry each under `residency/`: a
+/// file `<residency>.rs` or a folder `<residency>/`.
+const RESIDENCIES: &[&str] = &["image_on_gpu", "mesh_on_gpu", "material_on_gpu"];
+
+/// The residency holding the material projection.
+const MATERIAL_RESIDENCY: &str = "material_on_gpu";
 
 /// A residency is read in one folder. In khora-data's production code, a
 /// `register_residency!` call and an `impl … Residency for …` (comments do
@@ -2948,20 +2952,23 @@ fn residencies_live_in_residency() {
     );
 }
 
-/// One file per residency. `crates/khora-data/src/residency/` holds `mod.rs`,
-/// `tests.rs`, and otherwise only files named for a residency,
-/// `<what>_on_<device>.rs`, each registering exactly one (one
-/// `register_residency!` call outside comments and tests). The engine's
-/// three — `image_on_gpu.rs`, `mesh_on_gpu.rs` and `material_on_gpu.rs` — are
-/// among them. A new residency adds its file; no helper and no sub-folder sits
-/// beside them. Strict: not in the ratchet.
+/// One entry per residency. `crates/khora-data/src/residency/` holds `mod.rs`,
+/// `tests.rs`, and otherwise only entries named for a residency: a file
+/// `<what>_on_<device>.rs`, or a folder `<what>_on_<device>/` whose `mod.rs`
+/// is the module, never both for one residency. Each registers exactly one
+/// (one `register_residency!` call outside comments and tests; a folder's
+/// files counted together, its `tests.rs`, `tests/` and `#![cfg(test)]` files
+/// aside). The engine's three — `image_on_gpu`, `mesh_on_gpu` and
+/// `material_on_gpu` — are among them. A new residency adds its entry; no
+/// helper file and no folder not named for a residency sits beside them.
+/// Strict: not in the ratchet.
 #[test]
-fn the_residency_folder_holds_one_file_per_residency() {
+fn the_residency_folder_holds_one_entry_per_residency() {
     let root = repo_root();
     let problems = residency_folder_problems(&root.join(KHORA_DATA_SRC).join(RESIDENCY));
     assert!(
         problems.is_empty(),
-        "{KHORA_DATA_SRC}/{RESIDENCY}/ does not hold one file per residency:\n  {}",
+        "{KHORA_DATA_SRC}/{RESIDENCY}/ does not hold one entry per residency:\n  {}",
         problems.join("\n  ")
     );
 }
@@ -2987,30 +2994,36 @@ const MATERIAL_PROJECTION_NAMES: &[&str] = &[
     "material_variant",
 ];
 
-/// The material residency holds the material projection. Its file,
-/// `crates/khora-data/src/residency/material_on_gpu.rs`, declares
-/// `ProjectionRegistry::sync_materials` and `sampler`, `MaterialProjector`,
-/// `alpha_mask_cutoff`, `material_textures_ready` and `material_variant`;
-/// `crates/khora-data/src/gpu/projection.rs` keeps the registry and the mesh
-/// half, and spells none of them in code (comments do not count), tests
-/// included.
+/// The material residency holds the material projection. Its module,
+/// `crates/khora-data/src/residency/material_on_gpu` (its file
+/// `material_on_gpu.rs` or any file of its folder `material_on_gpu/`),
+/// declares `ProjectionRegistry::sync_materials` and `sampler`,
+/// `MaterialProjector`, `alpha_mask_cutoff`, `material_textures_ready` and
+/// `material_variant`; `crates/khora-data/src/gpu/projection.rs` keeps the
+/// registry and the mesh half, and spells none of them in code (comments do
+/// not count), tests included.
 #[test]
 fn the_material_projection_lives_in_its_residency() {
     let root = repo_root();
     let data_src = root.join(KHORA_DATA_SRC);
     let mut problems = Vec::new();
-    let residency = data_src.join(RESIDENCY).join("material_on_gpu.rs");
-    if residency.is_file() {
-        let code = strip_rust_comments(&read_text(&residency));
-        for item in MATERIAL_PROJECTION_ITEMS {
-            if !code.lines().any(|line| names_word(line, item)) {
-                problems.push(format!(
-                    "{RESIDENCY}/material_on_gpu.rs: does not declare `{item}`"
-                ));
-            }
+    let module = module_files(&data_src.join(RESIDENCY), MATERIAL_RESIDENCY);
+    if module.is_empty() {
+        problems.push(format!("{RESIDENCY}/{MATERIAL_RESIDENCY}: missing"));
+    }
+    let code: Vec<String> = module
+        .iter()
+        .map(|path| strip_rust_comments(&read_text(path)))
+        .collect();
+    for item in MATERIAL_PROJECTION_ITEMS {
+        let declared = code
+            .iter()
+            .any(|file| file.lines().any(|line| names_word(line, item)));
+        if !module.is_empty() && !declared {
+            problems.push(format!(
+                "{RESIDENCY}/{MATERIAL_RESIDENCY}: does not declare `{item}`"
+            ));
         }
-    } else {
-        problems.push(format!("{RESIDENCY}/material_on_gpu.rs: missing"));
     }
     let projection = data_src.join("gpu/projection.rs");
     if projection.is_file() {
@@ -3026,7 +3039,7 @@ fn the_material_projection_lives_in_its_residency() {
     assert!(
         problems.is_empty(),
         "the material projection is not in its residency \
-         ({KHORA_DATA_SRC}/{RESIDENCY}/material_on_gpu.rs):\n  {}",
+         ({KHORA_DATA_SRC}/{RESIDENCY}/{MATERIAL_RESIDENCY}):\n  {}",
         problems.join("\n  ")
     );
 }
@@ -3056,7 +3069,7 @@ fn residency_site_problems(data_src: &Path) -> Vec<String> {
     problems
 }
 
-/// What keeps `dir`, a `residency/` folder, from holding one file per
+/// What keeps `dir`, a `residency/` folder, from holding one entry per
 /// residency, sorted. Each line names the entry relative to `dir`.
 fn residency_folder_problems(dir: &Path) -> Vec<String> {
     if !dir.is_dir() {
@@ -3064,8 +3077,18 @@ fn residency_folder_problems(dir: &Path) -> Vec<String> {
     }
     let entries = folder_entries(dir);
     let mut problems = Vec::new();
-    for required in RESIDENCY_FOLDER_FILES.iter().chain(RESIDENCY_FILES) {
+    for required in RESIDENCY_FOLDER_FILES {
         if !entries.contains(*required) {
+            problems.push(format!("{required}: missing"));
+        }
+    }
+    let modules: BTreeSet<&str> = entries
+        .iter()
+        .filter(|entry| !RESIDENCY_FOLDER_FILES.contains(&entry.as_str()))
+        .filter_map(|entry| entry_module(entry))
+        .collect();
+    for required in RESIDENCIES {
+        if !modules.contains(required) {
             problems.push(format!("{required}: missing"));
         }
     }
@@ -3073,18 +3096,39 @@ fn residency_folder_problems(dir: &Path) -> Vec<String> {
         if RESIDENCY_FOLDER_FILES.contains(&entry.as_str()) {
             continue;
         }
-        let named_for_a_residency = entry
-            .strip_suffix(".rs")
-            .and_then(|stem| stem.split_once("_on_"))
-            .is_some_and(|(what, device)| !what.is_empty() && !device.is_empty());
-        if !named_for_a_residency {
+        let Some(module) = entry_module(entry).filter(|module| names_a_residency(module)) else {
             problems.push(format!(
-                "{entry}: not a residency (`<what>_on_<device>.rs`) nor one of {}",
+                "{entry}: not a residency (`<what>_on_<device>.rs` or `<what>_on_<device>/`) \
+                 nor one of {}",
                 RESIDENCY_FOLDER_FILES.join(", ")
             ));
             continue;
-        }
-        let calls = register_residency_calls(&read_text(&dir.join(entry))).len();
+        };
+        let files = if entry.ends_with('/') {
+            if !dir.join(module).join("mod.rs").is_file() {
+                problems.push(format!(
+                    "{entry}: no `mod.rs`; a residency folder is its module"
+                ));
+                continue;
+            }
+            if entries.contains(&format!("{module}.rs")) {
+                problems.push(format!(
+                    "{entry}: beside `{module}.rs`; a residency is one entry"
+                ));
+                continue;
+            }
+            let folder = dir.join(module);
+            walk_files(&folder)
+                .into_iter()
+                .filter(|path| has_extension(path, "rs") && !is_test_file(&folder, path))
+                .collect()
+        } else {
+            vec![dir.join(entry)]
+        };
+        let calls: usize = files
+            .iter()
+            .map(|path| register_residency_calls(&read_text(path)).len())
+            .sum();
         if calls != 1 {
             problems.push(format!(
                 "{entry}: {calls} `register_residency!` calls; a residency registers one"
@@ -3093,6 +3137,37 @@ fn residency_folder_problems(dir: &Path) -> Vec<String> {
     }
     problems.sort();
     problems
+}
+
+/// Tells whether `module` is named for a residency: `<what>_on_<device>`.
+fn names_a_residency(module: &str) -> bool {
+    module
+        .split_once("_on_")
+        .is_some_and(|(what, device)| !what.is_empty() && !device.is_empty())
+}
+
+/// Tells whether `path`, under the module folder `folder`, is test code: a
+/// `tests.rs`, a file under a `tests/` folder, or a `#![cfg(test)]` file.
+fn is_test_file(folder: &Path, path: &Path) -> bool {
+    file_name(path) == "tests.rs"
+        || under_tests_dir(folder, path)
+        || has_inner_cfg_test(&read_text(path))
+}
+
+/// The Rust files of the module `name` declared in `dir`, sorted: its file
+/// `<name>.rs` and every `.rs` file under its folder `<name>/`. Empty when it
+/// has neither.
+fn module_files(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = walk_files(&dir.join(name))
+        .into_iter()
+        .filter(|path| has_extension(path, "rs"))
+        .collect();
+    let file = dir.join(format!("{name}.rs"));
+    if file.is_file() {
+        files.push(file);
+    }
+    files.sort();
+    files
 }
 
 /// The 1-based lines of `text` that make a residency: a `register_residency!`
@@ -3305,11 +3380,13 @@ fn residency_check_names_an_impl_whose_header_rustfmt_splits() {
     assert_eq!(problems, vec!["gpu/projection.rs:2".to_owned()]);
 }
 
-/// The residency-folder check accepts the engine's residencies and a new one,
-/// and names a residency missing, a residency file that registers none or two,
-/// a helper file and a sub-folder.
+/// The residency-folder check accepts the engine's residencies, a new one, and
+/// a residency split into a folder whose tests register a fake; it names a
+/// residency missing, a residency file or folder that registers none or two,
+/// a helper file, a folder not named for a residency, a residency folder with
+/// no `mod.rs`, and a residency both a file and a folder.
 #[test]
-fn residency_folder_check_names_what_is_not_one_file_per_residency() {
+fn residency_folder_check_names_what_is_not_one_entry_per_residency() {
     const ONE: &str =
         "impl Residency for X {}\ncrate::register_residency!(name = X::NAME, run = run);\n";
     const TWO: &str = "crate::register_residency!(name = \"a\", run = a);\ncrate::register_residency!(name = \"b\", run = b);\n";
@@ -3341,7 +3418,12 @@ fn residency_folder_check_names_what_is_not_one_file_per_residency() {
         ),
         ("image_on_gpu.rs", ONE),
         ("mesh_on_gpu.rs", ONE),
-        ("material_on_gpu.rs", ONE),
+        ("material_on_gpu/mod.rs", ONE),
+        ("material_on_gpu/projector.rs", ""),
+        (
+            "material_on_gpu/tests.rs",
+            "register_residency!(name = \"fake\", run = run);\n",
+        ),
         ("clip_on_cpu.rs", ONE),
     ];
     let bad: &[(&str, &str)] = &[
@@ -3352,6 +3434,11 @@ fn residency_folder_check_names_what_is_not_one_file_per_residency() {
         ("atlas_on_gpu.rs", TWO),
         ("helpers.rs", ""),
         ("material/mod.rs", ONE),
+        ("sound_on_cpu/mod.rs", NONE),
+        ("sound_on_cpu/mixer.rs", TWO),
+        ("light_on_gpu/probe.rs", ONE),
+        ("clip_on_cpu.rs", ONE),
+        ("clip_on_cpu/mod.rs", ONE),
     ];
     let setup = || -> std::io::Result<()> {
         write_tree(&dir.join("good"), good)?;
@@ -3367,17 +3454,57 @@ fn residency_folder_check_names_what_is_not_one_file_per_residency() {
     assert!(good_problems.is_empty(), "{good_problems:#?}");
     for expected in [
         "atlas_on_gpu.rs: 2 `register_residency!` calls",
+        "clip_on_cpu/: beside `clip_on_cpu.rs`",
         "helpers.rs: not a residency",
+        "light_on_gpu/: no `mod.rs`",
         "material/: not a residency",
-        "material_on_gpu.rs: missing",
+        "material_on_gpu: missing",
         "mesh_on_gpu.rs: 0 `register_residency!` calls",
+        "sound_on_cpu/: 2 `register_residency!` calls",
     ] {
         assert!(
             bad_problems.iter().any(|p| p.starts_with(expected)),
             "expected a problem starting `{expected}`:\n{bad_problems:#?}"
         );
     }
-    assert_eq!(bad_problems.len(), 5, "{bad_problems:#?}");
+    assert_eq!(bad_problems.len(), 8, "{bad_problems:#?}");
+}
+
+/// A module's files are its `<name>.rs` and every `.rs` file of its folder,
+/// nested ones included; a module with neither has none.
+#[test]
+fn module_files_reads_a_module_as_a_file_or_a_folder() {
+    let dir = std::env::temp_dir().join(format!(
+        "khora-layout-module-files-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    let setup = (|| -> std::io::Result<()> {
+        fs::create_dir_all(dir.join("split/deep"))?;
+        fs::write(dir.join("single.rs"), "")?;
+        fs::write(dir.join("split/mod.rs"), "")?;
+        fs::write(dir.join("split/deep/part.rs"), "")?;
+        fs::write(dir.join("split/notes.md"), "")
+    })();
+    let names = |name: &str| -> Vec<String> {
+        module_files(&dir, name)
+            .iter()
+            .map(|path| rel(&dir, path))
+            .collect()
+    };
+    let single = names("single");
+    let split = names("split");
+    let absent = names("absent");
+    let _ = fs::remove_dir_all(&dir);
+    setup.expect("create temp tree");
+
+    assert_eq!(single, vec!["single.rs".to_owned()]);
+    assert_eq!(
+        split,
+        vec!["split/deep/part.rs".to_owned(), "split/mod.rs".to_owned()]
+    );
+    assert!(absent.is_empty(), "{absent:?}");
 }
 
 /// The comment stripper keeps code and literals, blanks comments, and keeps

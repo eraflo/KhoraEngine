@@ -17,16 +17,20 @@
 //! `khora-macros` spells its output with `crate::` paths, because the derive is
 //! only used inside `khora-data`:
 //!
+//! - `crate::assets::AssetReferenceRegistration` (every component's, a holder
+//!   of asset references when its mirror's schema names one)
+//! - `serde::{Serialize, Deserialize}` (the component's own, through its mirror)
 //! - `crate::ecs::component::Component`
 //! - `crate::ecs::soa::{SoaLayout, FieldSoaColumn}` (field-SoA form only)
 //! - `crate::ecs::page::AnyVec` (field-SoA form only)
 //! - `crate::ecs::{ComponentDomainRegistration, ComponentProvenance, SemanticDomain, World}`
 //! - `crate::scene::{ComponentRegistration, ComponentShape, FieldSchema, Staged, StagedValue}`
+//! - `crate::scene::schema::{traced_once, Traced}`
 //! - `crate::scene::record::{to_record, resolve}`
 //! - `crate::scene::record::unusable_entries` and `crate::ecs::check_all` (with `check = …` only)
 //! - `crate::scene::inspector_json::{to_json, from_json}`
 //!
-//! This test crate rebuilds that `crate::ecs` / `crate::scene` shape out of
+//! This test crate rebuilds that `crate::assets` / `crate::ecs` / `crate::scene` shape out of
 //! `khora_data`'s public paths, so the derive expands here exactly as it does in
 //! `khora-data`. The public half of each macro path is therefore checked at
 //! compile time: `ecs::component` and `ecs::soa` are re-exported as whole
@@ -38,11 +42,19 @@
 //! private module): a move of `component.rs`, `soa.rs` or `page.rs` breaks the
 //! build of `khora-data`'s own derived components instead.
 
+use khora_core::asset::{kinds, AssetUUID, NamedAsset, ProceduralMesh};
+use khora_core::renderer::api::gpu_scene::Mesh;
+use khora_data::assets::{AssetReferenceRegistration, AssetReferences as _, ReferenceScan};
 use khora_data::ecs::component::Component as _;
 use khora_data::ecs::soa::SoaLayout as _;
-use khora_data::ecs::{FieldSoaColumn, SemanticDomain, Soa, World};
+use khora_data::ecs::{AssetRef, FieldSoaColumn, SemanticDomain, Soa, World};
 use khora_data::scene::{ComponentShape, FieldSchema};
 use khora_macros::Component;
+
+/// The `crate::assets` the derive expands against.
+mod assets {
+    pub use khora_data::assets::AssetReferenceRegistration;
+}
 
 /// The `crate::ecs` the derive expands against.
 mod ecs {
@@ -110,6 +122,34 @@ pub struct GuardSpin {
     pub y: f32,
     /// The spin about the z axis.
     pub z: f32,
+}
+
+/// A holder of asset references: one field names a mesh, bare or optional.
+#[derive(Debug, Clone, PartialEq, Component)]
+#[component(domain = Render)]
+pub struct GuardSkin {
+    /// The mesh worn.
+    pub worn: AssetRef<Mesh>,
+    /// The mesh kept aside, if any.
+    pub spare: Option<AssetRef<Mesh>>,
+}
+
+impl Default for GuardSkin {
+    fn default() -> Self {
+        Self {
+            worn: AssetRef::Local(ProceduralMesh::unit_cube()),
+            spare: None,
+        }
+    }
+}
+
+/// A line of a dialogue tree: the mesh it shows, and the lines that answer it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GuardLine {
+    /// The lines that answer this one.
+    pub replies: Vec<GuardLine>,
+    /// The mesh shown while the line is said, if any.
+    pub shown: Option<AssetRef<Mesh>>,
 }
 
 fn mass(kg: f32, label: &str) -> GuardMass {
@@ -340,5 +380,64 @@ fn create_default_reports_a_failed_add() {
     assert_eq!(
         world.clone_component::<GuardMass>(fresh),
         Some(GuardMass::default())
+    );
+}
+
+/// A derived component with reference fields names them, and is registered
+/// as a holder whose scan reads its rows in a world.
+#[test]
+fn a_derived_component_with_reference_fields_is_a_registered_holder() {
+    let worn = AssetUUID::new_v5("meshes/coat.gltf");
+    let spare = AssetUUID::new_v5("meshes/cloak.gltf");
+    let skin = GuardSkin {
+        worn: AssetRef::Asset(worn),
+        spare: Some(AssetRef::Asset(spare)),
+    };
+    let named = |uuid| NamedAsset {
+        uuid,
+        kind: kinds::MESH,
+    };
+    let mut out = Vec::new();
+    skin.references(&mut out);
+    assert_eq!(out, vec![named(worn), named(spare)]);
+
+    let scan = inventory::iter::<AssetReferenceRegistration>
+        .into_iter()
+        .find(|registration| registration.holder == "GuardSkin")
+        .map(|registration| match registration.scan {
+            ReferenceScan::Component { scan, .. } => scan,
+            ReferenceScan::Resource { .. } => panic!("`GuardSkin` is a component"),
+        })
+        .expect("`GuardSkin` holds references: it is registered");
+    let mut world = World::new();
+    world.spawn(skin);
+    let mut scanned = Vec::new();
+    scan(&world, &mut scanned);
+    assert_eq!(scanned, vec![named(worn), named(spare)]);
+}
+
+/// A struct holding itself through a list derives its references, and names
+/// what every line of the tree names.
+#[test]
+fn a_recursive_struct_lists_the_references_of_its_whole_tree() {
+    let asked = AssetUUID::new_v5("meshes/asked.gltf");
+    let answer = AssetUUID::new_v5("meshes/answer.gltf");
+    let line = GuardLine {
+        shown: Some(AssetRef::Asset(asked)),
+        replies: vec![GuardLine {
+            shown: Some(AssetRef::Asset(answer)),
+            replies: Vec::new(),
+        }],
+    };
+    let mut out = Vec::new();
+    line.references(&mut out);
+    let named = |uuid| NamedAsset {
+        uuid,
+        kind: kinds::MESH,
+    };
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(
+        out.contains(&named(asked)) && out.contains(&named(answer)),
+        "{out:?}"
     );
 }

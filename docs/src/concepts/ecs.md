@@ -108,6 +108,26 @@ The same derive carries what saving and checking need to know, as attributes:
   shows it under the field.
 - `layout = "soa"` — a field-split column (see [AGDF](./agdf.md)).
 
+The derive also gives the component its own serde impls, in its mirror's form:
+`Serialize` writes the fields the mirror saves, borrowed in place, and
+`Deserialize` reads the mirror back. A component held as a field of another is
+written as its mirror would be, and a component derives no `Serialize` of its
+own. The **references** a component holds are what its saved form names (see
+[Assets](./assets.md#references-held-by-fields)): every component registers
+itself, and it is a holder of references when its traced schema can name an
+asset, whatever type holds the reference (an `AssetRef`, an `Option`, a struct
+or an enum of yours, an alias).
+
+A component's fields are read back by the shape their types declare, so three
+serde shapes are refused anywhere in them: an internally tagged enum
+(`#[serde(tag = …)]`), an untagged enum (`#[serde(untagged)]`) and a flattened
+field (`#[serde(flatten)]`). Serde reads each by asking the input what it holds,
+which a positional snapshot cannot answer and which loses what a save tells its
+reader. The engine refuses such a component when it boots, naming it and the
+shape (see [Serialization](./serialization.md#shapes-a-saved-value-cannot-hold)).
+An externally tagged enum, serde's default, or an adjacently tagged one reads by
+its declared shape.
+
 What these change on disk, and why a removed type has to be declared retired, is
 covered in [Serialization](./serialization.md) and
 [How-to: add a component](../how-to/add-a-component.md).

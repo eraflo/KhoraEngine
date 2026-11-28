@@ -16,7 +16,7 @@
 
 use serde::de::{DeserializeSeed, MapAccess};
 
-use super::trace::{child, Slot, TraceError, Tracer, MAP};
+use super::tracer::{child, Slot, TraceError, Tracer, MAP};
 use super::Format;
 
 /// A map of one entry, or of none if its key would recurse, or if the run

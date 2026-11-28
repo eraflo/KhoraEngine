@@ -18,7 +18,7 @@ use khora_core::asset::{ProceduralMesh, ProceduralMeshKind};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use serde::{Deserialize, Serialize};
 
-use super::SavedLocalSource;
+use super::{LocalSourceRegistration, SavedLocalSource};
 use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     resolve, to_record, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry,
@@ -48,6 +48,8 @@ impl SavedProcedural {
         ProceduralMesh::new(self.kind, self.params)
     }
 }
+
+inventory::submit!(LocalSourceRegistration::of::<Mesh, ProceduralMesh>());
 
 impl SavedLocalSource<Mesh> for ProceduralMesh {
     fn to_payload(
@@ -88,6 +90,18 @@ impl SavedLocalSource<Mesh> for ProceduralMesh {
     fn schema() -> (u64, bool) {
         let schema = schema_of::<SavedProcedural>();
         (schema.fingerprint(), schema.is_complete())
+    }
+
+    fn unsupported_shape() -> Option<String> {
+        schema_of::<SavedProcedural>()
+            .unsupported_shape()
+            .map(str::to_owned)
+    }
+
+    fn schema_stopped_at() -> Option<String> {
+        schema_of::<SavedProcedural>()
+            .stopped_at()
+            .map(str::to_owned)
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {

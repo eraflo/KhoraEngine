@@ -14,12 +14,11 @@
 
 use khora_core::math::Vec3;
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// Moves a character by intent, resolving slopes and steps, rather than by forces.
 ///
 /// Suited to player characters, where a dynamic rigid body would be hard to steer.
-#[derive(Debug, Clone, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Component)]
 #[component(domain = Physics)]
 pub struct KinematicCharacterController {
     /// The move wanted this frame, in world units; reset to zero once applied.

@@ -16,7 +16,7 @@
 
 use serde::de::{DeserializeSeed, SeqAccess};
 
-use super::trace::{Slot, TraceError, Tracer};
+use super::tracer::{Slot, TraceError, Tracer};
 use super::Format;
 
 /// A sequence of one element — its type traced — or of none, if that

@@ -12,11 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::collections::HashSet;
+
+use khora_core::asset::{kinds, NamedAsset};
 use khora_core::renderer::api::command::{BindingType, TextureViewDimension};
+use khora_core::Runtime;
 
 use super::pipelines::{equirect_layout_entries, irradiance_layout_entries};
 use super::resources::FACE_BASES;
 use super::*;
+use crate::assets::{AssetReferenceRegistration, ReferenceScan};
 use crate::ecs::AssetRef;
 
 #[test]
@@ -122,6 +127,44 @@ fn environment_map_defaults_to_procedural() {
     assert_eq!(
         EnvironmentMap::from_asset(uuid).texture,
         Some(AssetRef::Asset(uuid))
+    );
+}
+
+/// What every registered resource scan finds in `runtime`, each asset once.
+fn resource_references(runtime: &Runtime) -> HashSet<NamedAsset> {
+    let mut out = Vec::new();
+    for registration in inventory::iter::<AssetReferenceRegistration> {
+        if let ReferenceScan::Resource { scan } = registration.scan {
+            scan(runtime, &mut out);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The environment map, a resource, names its texture through its scan; a
+/// map with no texture, or no map, names nothing.
+#[test]
+fn the_environment_map_names_its_texture() {
+    let sky = AssetUUID::new_v5("textures/sky.hdr");
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(EnvironmentMap::from_asset(sky));
+    assert_eq!(
+        resource_references(&runtime),
+        HashSet::from([NamedAsset {
+            uuid: sky,
+            kind: kinds::TEXTURE,
+        }])
+    );
+
+    let mut procedural = Runtime::new();
+    procedural.resources.insert(EnvironmentMap::default());
+    assert!(
+        resource_references(&procedural).is_empty(),
+        "the procedural sky names no texture"
+    );
+    assert!(
+        resource_references(&Runtime::new()).is_empty(),
+        "no environment map names no texture"
     );
 }
 

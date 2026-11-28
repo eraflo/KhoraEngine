@@ -157,10 +157,12 @@ Provenance decides by component. One value of a saved component can still be
 out of reach of every file: a **mesh made in code** (`GameWorld::add_mesh`)
 lives only in the session's asset store, and its entity names it with
 `AssetRef::Made(uuid)`, as a material made in code is. Writing that uuid down
-would save a reference no load could resolve. Such a value is **session-only**:
-its registration says so, row
-by row (`ComponentRegistration::session_only`), so the save code knows no
-component by name.
+would save a reference no load could resolve. Such a value is **session-only**,
+and it says so itself, wherever it sits: a reference to a value made in code, as a
+component, as a field, or deep inside a struct of a field, tells the record writer
+writing it (`ReferenceWriter::write_session_only`). The save under way then leaves
+the whole component out of its entity; no registration lists which components can
+hold one, and the save code knows no component by name.
 
 | Document | A session-only value |
 |---|---|
@@ -177,7 +179,10 @@ save of a scene or a prefab left out in the Problems tab, under its own source
 nothing out clears the list.
 
 The other way, a file that holds a session-only value anyway (written by hand:
-no save writes one) is refused it. A scene or a game-save load drops that
+no save writes one) is refused it. The record reader hears of it the same way
+(`ReferenceReader::read_session_only`): every Rust component is read through
+`resolve`, which writes the value read again to name what the read adapted, and
+that writing meets every reference made in code the value holds. A scene or a game-save load drops that
 component from its entity, places the entity without it, and reports it
 `Dropped`; the entity's other components, and its page neighbours, load as
 written. A snapshot keeps it: it is the same-build cache of the session that
@@ -343,7 +348,15 @@ refers to them by index — the names are there, they are just not repeated per 
 The **snapshot** (`KH_SNAPSHOT_V1`) is the exception, on purpose. It writes values
 by position — no names, nothing to match — and pays for that speed with a
 contract: every Rust component is listed with the fingerprint of its schema, and a
-snapshot whose fingerprints are not the running build's is refused whole. A
+snapshot whose fingerprints are not the running build's is refused whole. The
+fingerprint is that of the component's serde shape, traced; a value that writes its
+own record (an asset reference) is traced with the kind it names and the
+fingerprint of its local source's own schema (`struct khora.OwnRecord<mesh#…>`):
+its positional form is an enum named for the kind, whose third variant names
+the local source registered for that kind and variant (a kind with no local
+source has two variants, and names none), so a change to how a procedural mesh or
+an inline material is written by position refuses the snapshots that hold one, as
+a component or in a field. A
 component a script declared is listed with its domain and its fields' names, kinds,
 types and defaults, and restored onto the live declaration by name. That is how
 engines ship cooked data (Unity's type-tree hashes, Unreal's unversioned
@@ -406,6 +419,76 @@ load. What a load adapts inside a local source is reported at its place in the
 reference (`Inline.material.specular`). A snapshot holds the same three forms by
 position, and the inspector's JSON is one key naming the form
 (`{"Asset": uuid}`).
+
+A reference held by a field of a derived component (`Option<AssetRef<Mesh>>`) is
+saved by the same codec, in the same forms: the record's variant, the snapshot's
+positional form, the one-key JSON. Its serde impls choose by the format: a
+human-readable one gets the JSON form; any other meets a newtype named
+`khora.OwnRecord`, a name reserved for a value that writes its own record. A record
+writer asks that value again through a writer that says it is human-readable, and
+the value hands its record whole, as an image in serde's data model, so the record
+a field writes is the very record the component writes, whatever its local source
+holds (an inline material is any registered material). A record reader reads that
+record itself: `Asset` and `Made` carry a uuid; any other variant names a local
+source, which the reader reads through the `LocalSourceRegistration` submitted
+under the reference's kind and that variant (one per `SavedLocalSource` that has
+values, the boot refusing two under one kind and variant; a kind with no local
+source has no local form, and no registration). It hands the reference the snapshot's form, the local source as its
+positional bytes, and notes what reading the source adapted on the watcher that
+names every adaptation, at the field's path followed by the reference's
+(`material.Inline.material.specular`): serde carries nothing back from a value to
+its reader, so the reader reads what it must report. A local source no
+registration names is handed to the reference undecoded, its record wrapped in a
+newtype named `khora.LocalSourceRecord`, and the reference reads it with its own
+`SavedLocalSource`; as nothing it adapts could reach the reader, a read that
+adapted something is refused, naming the registration that would report it. A
+load pays one small byte buffer per local source held in a field; nothing is kept
+between reads. Every other format, the snapshot's among them, reads and writes
+the positional form under that name: an enum named for the reference's kind
+(`mesh`), its variants `Asset`, `Made` and, when the kind has a local source, the
+local source's, so the trace of a component's schema holds the reference's form,
+its kind and, through the registration its kind and variant name, its local
+source's schema (with none, the trace still names the kind, and is incomplete).
+
+### Shapes a saved value cannot hold
+
+Every value the engine saves — a component, a material, a local source a
+reference carries — is read back by the shape its type declares: a snapshot by
+position, a record by name, each field read as the type says. Three of serde's
+shapes are not read that way. An **internally tagged enum** (`#[serde(tag = "kind")]`), an
+**untagged enum** (`#[serde(untagged)]`) and a **flattened field**
+(`#[serde(flatten)]`) are read by what the input holds: serde asks the input to
+describe itself (`deserialize_any`), buffers what it says, and only then picks
+the type. A positional snapshot cannot describe itself, and a value serde
+buffered has lost what the engine reads along the way: the name of a value that
+writes its own record (an asset reference), what a read adapted, a value only the
+session holds. So a saved value whose type holds one of these shapes, at any
+depth of its fields, is **refused when the engine boots**: a component
+(`check_component_shapes`), a material (`check_material_shapes`), a local source
+(`check_local_source_shapes`), each refusal naming the value and the shape. The
+schema trace is what sees them: it meets `deserialize_any`, writes the shape
+down, and the trace is incomplete. An externally tagged enum (serde's default) or
+an adjacently tagged one (`#[serde(tag = "kind", content = "value")]`) reads by
+its declared shape, and fields of the value's own take the place of a flattened
+struct. An adjacently tagged enum is written as its tag, then its content: the
+trace reads it as an enum of the same variants, so its schema names every one,
+and a unit variant has no content, written or read. Its struct variants are the
+exception: serde reads their content by its shape, so a value holding one is
+refused like the three. Games are written in Ergon, which offers none of them.
+
+The rule the boot keeps is wider than these shapes: **every saved value must trace
+complete**. A snapshot is guarded by the fingerprint of the value's traced form,
+so a value whose form is known only in part could be saved, never kept by a
+snapshot: the editor's Play and Stop could not restore it. A trace also stops at
+a field whose type refuses every value the trace answers, a colour read only as
+`#rrggbb` for instance, and never sees what lies past it: an untagged enum in the
+next field goes unseen, and the trace is incomplete with no shape to name. The
+boot refuses such a value too, each check naming it and the field where its
+trace stopped: "the saved form of the component `Tinted` could not be traced in
+full, stopping at the field `tint` of `SerializableTinted`". A type that checks
+its values reads every value of its shape and leaves the refusal to a component
+check (`#[component(check = …)]`), which reports a value the engine cannot use
+without refusing to read it.
 
 A component a script declares (`component Health { … }` in Ergon) has no Rust type
 and no registration, so a record holding one **describes it**: beside its pages,

@@ -12,121 +12,29 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Reading a value back from a record.
+//! [`Reader`], the deserializer over one record.
 
 use khora_core::ecs::entity::EntityId;
 use serde::de::value::{MapDeserializer, SeqDeserializer};
-use serde::de::{self, DeserializeOwned, Visitor};
+use serde::de::{self, Visitor};
 
-use super::access::{Elements, Entries, Fields, OneVariant, Payload, Variant};
-use super::number::Number;
-use super::watch::{Blind, Event, Step, Watcher};
-
-use super::{EntityRef, Record, RecordError, VariantPayload, ASSET_NAME, ENTITY_NAME, MAX_DEPTH};
-
-/// Turns the references a save kept into entities of the world being loaded.
-pub trait ReferenceReader {
-    /// Returns the entity `reference` stands for in the world being loaded.
-    ///
-    /// # Errors
-    ///
-    /// When `reference` stands for no entity this reader can give.
-    fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError>;
-}
-
-/// Reads a `T` from `record`, matching fields by name.
-///
-/// A field the record lacks takes its serde default where the type declares
-/// one (`#[serde(default)]`, an `Option`), a field the type does not have is
-/// ignored, a renamed one is read through its serde alias, and a number is
-/// converted when that loses nothing.
-///
-/// # Errors
-///
-/// When the record nests deeper than `MAX_DEPTH`, does not read as a `T`, or holds
-/// a reference `references` refuses: an error, never a panic, for a record comes
-/// from a file, and a file is input.
-pub fn from_record<T: DeserializeOwned>(
-    record: &Record,
-    references: &mut dyn ReferenceReader,
-) -> Result<T, RecordError> {
-    read_watched(record, references, &mut Blind)
-}
-
-/// Reads as [`from_record`] does, noting what the read did on `watch`.
-pub(super) fn read_watched<T: DeserializeOwned>(
-    record: &Record,
-    references: &mut dyn ReferenceReader,
-    watch: &mut dyn Watcher,
-) -> Result<T, RecordError> {
-    check_depth(record)?;
-    let mut cx = Cx { references, watch };
-    T::deserialize(Reader {
-        record,
-        cx: &mut cx,
-        node: 0,
-    })
-}
-
-/// Refuses a record nested deeper than any value the engine persists.
-///
-/// Checked once, up front and without recursion, so neither the read nor a
-/// type that skips what it does not need can be walked into exhausting the
-/// stack.
-fn check_depth(record: &Record) -> Result<(), RecordError> {
-    let mut pending = vec![(record, 0usize)];
-    while let Some((record, depth)) = pending.pop() {
-        if depth > MAX_DEPTH {
-            return Err(RecordError(format!(
-                "a record nests deeper than {MAX_DEPTH} levels"
-            )));
-        }
-        let below = depth + 1;
-        match record {
-            Record::Some(inner) | Record::Newtype { value: inner, .. } => {
-                pending.push((inner, below));
-            }
-            Record::Seq(items) | Record::TupleStruct { fields: items, .. } => {
-                pending.extend(items.iter().map(|item| (item, below)));
-            }
-            Record::Map(entries) => {
-                for (key, value) in entries {
-                    pending.push((key, below));
-                    pending.push((value, below));
-                }
-            }
-            Record::Struct { fields, .. } => {
-                pending.extend(fields.iter().map(|(_, value)| (value, below)));
-            }
-            Record::Variant { payload, .. } => match payload {
-                VariantPayload::Unit => {}
-                VariantPayload::Newtype(inner) => pending.push((inner, below)),
-                VariantPayload::Tuple(items) => {
-                    pending.extend(items.iter().map(|item| (item, below)));
-                }
-                VariantPayload::Struct(fields) => {
-                    pending.extend(fields.iter().map(|(_, value)| (value, below)));
-                }
-            },
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// What every nested reader shares: the references to resolve and the
-/// watcher to tell.
-pub(super) struct Cx<'r> {
-    pub(super) references: &'r mut dyn ReferenceReader,
-    pub(super) watch: &'r mut dyn Watcher,
-}
+use super::asset_bytes::AssetBytes;
+use super::Cx;
+use crate::scene::record::access::{Elements, Entries, Fields, OneVariant, Payload, Variant};
+use crate::scene::record::number::Number;
+use crate::scene::record::own_form::OwnForm;
+use crate::scene::record::reference_form::LOCAL_RECORD_NAME;
+use crate::scene::record::watch::{Event, Step};
+use crate::scene::record::{
+    Record, RecordError, VariantPayload, ASSET_NAME, ENTITY_NAME, OWN_RECORD_NAME,
+};
 
 /// The deserializer over one record.
-pub(super) struct Reader<'a, 'c, 'r> {
-    pub(super) record: &'a Record,
-    pub(super) cx: &'c mut Cx<'r>,
+pub(in crate::scene::record) struct Reader<'a, 'c, 'r> {
+    pub(in crate::scene::record) record: &'a Record,
+    pub(in crate::scene::record) cx: &'c mut Cx<'r>,
     /// This value's node on the watcher.
-    pub(super) node: usize,
+    pub(in crate::scene::record) node: usize,
 }
 
 impl Reader<'_, '_, '_> {
@@ -190,7 +98,7 @@ impl<'a, 'c, 'r> Reader<'a, 'c, 'r> {
 
     /// Reads a sequence, refusing one longer than the target takes: a
     /// fixed-size value that stops early would drop the rest in silence.
-    pub(super) fn visit_elements<'de, V: Visitor<'de>>(
+    pub(in crate::scene::record) fn visit_elements<'de, V: Visitor<'de>>(
         self,
         items: &'a [Record],
         visitor: V,
@@ -410,6 +318,10 @@ impl<'de> de::Deserializer<'de> for Reader<'_, '_, '_> {
         visitor: V,
     ) -> Result<V::Value, RecordError> {
         let record = self.record;
+        if name == OWN_RECORD_NAME {
+            // An asset reference: its snapshot's form, once it names its kind.
+            return visitor.visit_newtype_struct(OwnForm(self));
+        }
         if name == ASSET_NAME {
             return match record {
                 Record::Asset(uuid) => visitor.visit_newtype_struct(AssetBytes(*uuid.as_bytes())),
@@ -425,8 +337,9 @@ impl<'de> de::Deserializer<'de> for Reader<'_, '_, '_> {
         }
     }
 
-    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, RecordError> {
-        match self.record {
+    fn deserialize_seq<V: Visitor<'de>>(mut self, visitor: V) -> Result<V::Value, RecordError> {
+        let record = self.record;
+        match record {
             Record::Seq(items) | Record::TupleStruct { fields: items, .. } => {
                 self.visit_elements(items, visitor)
             }
@@ -436,6 +349,10 @@ impl<'de> de::Deserializer<'de> for Reader<'_, '_, '_> {
                 // Bytes the target did not take are refused, as elements are.
                 elements.end()?;
                 Ok(value)
+            }
+            // A local source handed to a reference undecoded: its record.
+            Record::Newtype { name, value } if name == LOCAL_RECORD_NAME => {
+                visitor.visit_newtype_struct(self.below(value, None))
             }
             _ => Err(self.wrong("a sequence")),
         }
@@ -571,25 +488,4 @@ fn entity_fields(
     entity: EntityId,
 ) -> MapDeserializer<'static, std::array::IntoIter<(&'static str, u32), 2>, RecordError> {
     MapDeserializer::new([("index", entity.index), ("generation", entity.generation)].into_iter())
-}
-
-/// An asset identity, presented as the sixteen bytes it serializes to.
-struct AssetBytes([u8; 16]);
-
-impl<'de> de::Deserializer<'de> for AssetBytes {
-    type Error = RecordError;
-
-    fn is_human_readable(&self) -> bool {
-        false
-    }
-
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, RecordError> {
-        visitor.visit_bytes(&self.0)
-    }
-
-    serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf option unit unit_struct newtype_struct seq tuple
-        tuple_struct map struct enum identifier ignored_any
-    }
 }

@@ -283,3 +283,29 @@ fn writing_appends_to_the_buffer() {
     assert_eq!(&out[..2], &[0xAB, 0xCD]);
     assert_eq!(&out[2..], alone.as_slice());
 }
+
+/// An adjacently tagged enum, written by position: its tag, then its content.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value")]
+enum Signal {
+    Off,
+    Level(u32),
+    Pair(u8, String),
+}
+
+/// Every variant of an adjacently tagged enum round-trips, a unit one, which
+/// writes no content, included.
+#[test]
+fn every_variant_of_an_adjacently_tagged_enum_round_trips() {
+    for signal in [
+        Signal::Off,
+        Signal::Level(7),
+        Signal::Pair(3, "three".into()),
+    ] {
+        assert_eq!(round_trip(&signal), signal);
+    }
+    assert_eq!(
+        round_trip(&vec![Signal::Off, Signal::Level(1)]),
+        vec![Signal::Off, Signal::Level(1)]
+    );
+}

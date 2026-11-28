@@ -1,0 +1,156 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Types holding asset references: the kinds they name.
+
+use super::*;
+
+/// Types holding asset references, for the traces below.
+mod references {
+    use khora_core::asset::font::Font;
+    use khora_core::renderer::api::gpu_scene::Mesh;
+    use serde::Deserialize;
+
+    use crate::ecs::AssetRef;
+
+    #[derive(Deserialize)]
+    pub struct Slot {
+        pub icon: AssetRef<Font>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Kit {
+        pub worn: AssetRef<Mesh>,
+        pub slots: Vec<Option<Slot>>,
+    }
+
+    /// What a hand holds: nothing, or a mesh.
+    #[derive(Deserialize)]
+    pub enum Held {
+        Nothing(u8),
+        Mesh(AssetRef<Mesh>),
+    }
+
+    /// A grip: empty, or holding something, an enum inside a variant.
+    #[derive(Deserialize)]
+    pub enum Grip {
+        Empty(u8),
+        Holding(Held),
+    }
+
+    /// A count read by its shape: the tracer's placeholder is none of its forms.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    pub enum Loose {
+        Count(u32),
+    }
+
+    /// A pick: a loose count, or a mesh.
+    #[derive(Deserialize)]
+    pub enum Pick {
+        Loose(Loose),
+        Mesh(AssetRef<Mesh>),
+    }
+}
+
+/// A reference's schema names its kind and its local source's schema: the
+/// fingerprint follows the local source's positional form.
+#[test]
+fn a_reference_names_its_kind_and_local_source_in_its_schema() {
+    use khora_core::asset::ProceduralMesh;
+    use khora_core::renderer::api::gpu_scene::Mesh;
+
+    use crate::assets::SavedLocalSource;
+    use crate::ecs::AssetRef;
+
+    let schema = schema_of::<AssetRef<Mesh>>();
+    let (local, local_complete) = <ProceduralMesh as SavedLocalSource<Mesh>>::schema();
+    assert!(schema.is_complete() && local_complete, "{schema}");
+    assert!(
+        schema.to_string().contains(&format!("<mesh#{local:016x}>")),
+        "{schema}"
+    );
+    assert!(schema.names_assets());
+}
+
+/// A type names assets when a reference sits anywhere inside it, through
+/// structs, lists and options; one holding none does not.
+#[test]
+fn a_type_holding_a_reference_at_any_depth_names_assets() {
+    let kit = schema_of::<references::Kit>();
+    assert!(kit.is_complete(), "{kit}");
+    assert!(kit.names_assets(), "{kit}");
+    assert!(kit.to_string().contains("<font#"), "{kit}");
+    assert!(!schema_of::<Pinned>().names_assets());
+}
+
+/// A type names assets when a reference sits in the last variant of an enum
+/// carried by a variant of another.
+#[test]
+fn a_reference_in_an_enum_inside_a_variant_names_assets() {
+    let grip = schema_of::<references::Grip>();
+    assert!(grip.names_assets(), "{grip}");
+}
+
+/// A type names assets when a reference sits in a variant after one whose
+/// payload refuses every placeholder.
+#[test]
+fn a_reference_after_a_variant_the_tracer_cannot_read_names_assets() {
+    let pick = schema_of::<references::Pick>();
+    assert!(pick.names_assets(), "{pick}");
+}
+
+/// A value writing its own record that names no asset cannot be told apart
+/// from another one: its trace is incomplete.
+#[test]
+fn a_value_writing_its_own_record_without_naming_its_asset_is_incomplete() {
+    use crate::scene::record::OWN_RECORD_NAME;
+
+    struct Silent;
+
+    impl<'de> Deserialize<'de> for Silent {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct Visit;
+            impl<'de> serde::de::Visitor<'de> for Visit {
+                type Value = Silent;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a silent value")
+                }
+                fn visit_newtype_struct<D: serde::Deserializer<'de>>(
+                    self,
+                    deserializer: D,
+                ) -> Result<Silent, D::Error> {
+                    u32::deserialize(deserializer).map(|_| Silent)
+                }
+            }
+            deserializer.deserialize_newtype_struct(OWN_RECORD_NAME, Visit)
+        }
+    }
+
+    let schema = schema_of::<Silent>();
+    assert!(!schema.is_complete(), "{schema}");
+    assert!(!schema.names_assets());
+}
+
+/// A pick names assets through its mesh, though its loose count is read by
+/// its shape: a component holding it is refused for that shape.
+#[test]
+fn a_reference_beside_a_shape_read_by_its_shape_still_names_assets() {
+    let pick = schema_of::<references::Pick>();
+    assert!(
+        pick.names_assets() && pick.unsupported_shape().is_some() && !pick.is_complete(),
+        "{pick}: {:?}",
+        pick.unsupported_shape()
+    );
+}

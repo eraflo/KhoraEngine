@@ -77,6 +77,15 @@ pub fn ergon_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - `pub struct SerializableCamera { ... }` deriving serde's `Serialize, Deserialize`
 /// - `impl From<Camera> for SerializableCamera`
 /// - `impl From<SerializableCamera> for Camera`
+/// - `impl Serialize for Camera`, writing the fields the mirror saves without
+///   copying them, and `impl Deserialize for Camera`, reading the mirror
+/// - its `ComponentRegistration` and its `AssetReferenceRegistration`, a
+///   holder of asset references when its mirror's traced schema names one
+///
+/// A component's serde form is its mirror's: it derives no `Serialize` or
+/// `Deserialize` of its own. The assets it names
+/// (`khora_data::assets::AssetReferences`, implemented for every `Serialize`
+/// type) are what its saved fields name.
 ///
 /// Use `#[component(skip)]` on fields that should not be serialized
 /// (e.g., GPU handles). Those fields are filled with `Default::default()`

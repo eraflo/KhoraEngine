@@ -773,6 +773,9 @@ mod tests {
             stage: |_, _| unreachable!("the mirror stages nothing"),
             schema: || unreachable!("the mirror traces no schema"),
             schema_complete: || unreachable!("the mirror traces no schema"),
+            names_assets: || unreachable!("the mirror traces no schema"),
+            unsupported_shape: || unreachable!("the mirror traces no schema"),
+            schema_stopped_at: || unreachable!("the mirror traces no schema"),
             column_to_snapshot: |_, _, _, _| unreachable!("the mirror reads no column"),
             stage_snapshot: |_, _| unreachable!("the mirror stages nothing"),
             create_default: |_, _| unreachable!("the mirror adds nothing"),
@@ -786,7 +789,6 @@ mod tests {
             },
             script_default: || None,
             check: None,
-            session_only: None,
         };
 
         let mirrored = declaration(&registration);

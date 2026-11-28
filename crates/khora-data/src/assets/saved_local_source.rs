@@ -22,7 +22,17 @@ use crate::scene::record::{
 use crate::scene::schema::fingerprint_of;
 
 /// The forms a local source is saved in: a record, a snapshot's bytes, the inspector's JSON.
+///
+/// Each implementor that has values submits its
+/// [`LocalSourceRegistration`](super::LocalSourceRegistration): a record
+/// reader reads a reference's local form through it.
 pub trait SavedLocalSource<A>: LocalSource<A> {
+    /// Whether the source has any value a reference can carry.
+    ///
+    /// A kind whose source has none ([`NoLocalSource`]) has no local form: a
+    /// reference to it names an asset, or a value made in code.
+    const HAS_VALUES: bool = true;
+
     /// Writes the source as the payload of its reference's variant.
     ///
     /// # Errors
@@ -63,6 +73,16 @@ pub trait SavedLocalSource<A>: LocalSource<A> {
     /// Returns the fingerprint of the positional form, and whether it is complete.
     fn schema() -> (u64, bool);
 
+    /// Returns the first shape the saved forms hold that only a self-describing input reads.
+    ///
+    /// Described for a person; the boot refuses such a source
+    /// ([`check_local_source_shapes`](super::check_local_source_shapes)).
+    fn unsupported_shape() -> Option<String>;
+
+    /// Returns the first field of the saved forms whose value refused every
+    /// value their trace answered, described for a person: where it stopped.
+    fn schema_stopped_at() -> Option<String>;
+
     /// Returns the inspector's JSON form, `None` when the source has none.
     fn to_json(&self) -> Option<serde_json::Value>;
 
@@ -75,6 +95,8 @@ pub trait SavedLocalSource<A>: LocalSource<A> {
 
 /// A kind no reference can carry: every saved local form is refused.
 impl<A> SavedLocalSource<A> for NoLocalSource {
+    const HAS_VALUES: bool = false;
+
     fn to_payload(&self, _: &mut dyn ReferenceWriter) -> Result<VariantPayload, RecordError> {
         match *self {}
     }
@@ -100,6 +122,14 @@ impl<A> SavedLocalSource<A> for NoLocalSource {
 
     fn schema() -> (u64, bool) {
         (fingerprint_of("NoLocalSource"), true)
+    }
+
+    fn unsupported_shape() -> Option<String> {
+        None
+    }
+
+    fn schema_stopped_at() -> Option<String> {
+        None
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {

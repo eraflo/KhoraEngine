@@ -16,22 +16,18 @@
 //!
 //! See the book: concepts/serialization.md, "Why records".
 
-use std::collections::HashMap;
-
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 use khora_core::problems::ProblemSeverity;
 
 use crate::ecs::FieldProblem;
 
 use super::de::read_watched;
+use super::recall::Recall;
 use super::watch::{Event, Node, Step, Tree};
-use super::{
-    to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, VariantPayload,
-};
+use super::{to_record, EntityRef, Record, RecordError, ReferenceReader, VariantPayload};
 
 /// Everything a load adapted.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -174,7 +170,9 @@ pub fn unusable_entries(problems: Vec<FieldProblem>) -> Vec<ReportEntry> {
 /// Reads a `T` from `record` and says what the read adapted.
 ///
 /// The entries carry paths only; the caller knows the entity and the
-/// component and fills them in.
+/// component and fills them in. The value is written again to name what the
+/// read adapted, and `references` is told of every value it holds that only
+/// a session can hold ([`ReferenceReader::read_session_only`]).
 ///
 /// # Errors
 ///
@@ -185,10 +183,7 @@ pub fn resolve<T: Serialize + DeserializeOwned>(
     references: &mut dyn ReferenceReader,
 ) -> Result<(T, Vec<ReportEntry>), RecordError> {
     let mut tree = Tree::new();
-    let mut recalled = Recall {
-        inner: references,
-        seen: HashMap::new(),
-    };
+    let mut recalled = Recall::new(references);
     let value: T = read_watched(record, &mut recalled, &mut tree)?;
     // The value written again gives the names the code uses today — what the
     // report speaks in. Its entities are written back as the references the
@@ -197,30 +192,6 @@ pub fn resolve<T: Serialize + DeserializeOwned>(
     let mut entries = Vec::new();
     walk(&tree, 0, record, &canonical, "", &mut entries);
     Ok((value, entries))
-}
-
-/// Resolves references through the caller's reader, and remembers which
-/// reference each entity came from so writing the value again says the same.
-struct Recall<'r> {
-    inner: &'r mut dyn ReferenceReader,
-    seen: HashMap<EntityId, EntityRef>,
-}
-
-impl ReferenceReader for Recall<'_> {
-    fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {
-        let entity = self.inner.read_entity(reference)?;
-        self.seen.insert(entity, reference);
-        Ok(entity)
-    }
-}
-
-impl ReferenceWriter for Recall<'_> {
-    fn write_entity(&mut self, entity: EntityId) -> EntityRef {
-        self.seen
-            .get(&entity)
-            .copied()
-            .unwrap_or(EntityRef::Outside)
-    }
 }
 
 /// Returns `path` extended by a field or variant name.
@@ -379,6 +350,13 @@ fn walk(
             Event::Ignored => entries.push(entry(path, ReportKind::Dropped)),
             Event::Fields(fields) => declared = Some(fields),
             Event::Positional => positional = true,
+            Event::Reported(reported) => entries.push(ReportEntry {
+                path: match reported.path.as_str() {
+                    "" => path.to_owned(),
+                    inside => join(path, inside),
+                },
+                ..reported.clone()
+            }),
         }
     }
 

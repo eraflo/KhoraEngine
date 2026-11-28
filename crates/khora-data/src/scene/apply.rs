@@ -535,6 +535,7 @@ pub(super) fn prepare_pages(
         current: None,
         bound: None,
         entries: Vec::new(),
+        session_only: false,
     };
 
     let parent_key = ComponentKey::of::<Parent>();
@@ -566,8 +567,9 @@ pub(super) fn prepare_pages(
             for (column, loaded) in &plan.columns {
                 references.current = Some((*id, loaded.clone()));
                 references.bound = None;
+                references.session_only = false;
                 match stage(loaded, page, *column, row, &mut references) {
-                    Ok(read) if session_only.refuses(loaded, &read) => {
+                    Ok(_) if session_only.refuses(references.session_only) => {
                         report.entries.push(ReportEntry {
                             entity: Some(*id),
                             component: Some(loaded.name().to_owned()),

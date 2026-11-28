@@ -14,8 +14,11 @@
 
 //! [`AssetRef`], the one reference to an asset of a kind.
 
+mod no_entities;
 mod registered;
 mod saved;
+mod snapshot;
+mod snapshot_form;
 
 use khora_core::asset::{Asset, AssetUUID, LocalSource};
 

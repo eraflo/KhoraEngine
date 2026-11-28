@@ -21,19 +21,23 @@ use khora_core::renderer::api::gpu_scene::Mesh;
 /// Registers `AssetRef<$asset>` as a component of `$domain`, saved under its
 /// own name (`AssetRef<Mesh>`), its default `$default`.
 ///
-/// A value made in code is session-only: a scene leaves it out, a load drops it.
+/// A value made in code is session-only: its record tells the save or load
+/// under way, so a scene leaves it out and a load from a file drops it. The
+/// reference is a holder of asset references, scanned row by row.
 macro_rules! register_asset_ref {
     ($asset:ty, domain = $domain:ident, default = $default:expr $(,)?) => {
         const _: () = {
             /// The name the reference is saved and registered under.
             const NAME: &str = concat!("AssetRef<", stringify!($asset), ">");
 
-            /// The schema of the reference's positional form, traced once.
-            static SCHEMA: std::sync::OnceLock<(u64, bool)> = std::sync::OnceLock::new();
+            /// The schema of the reference's positional form, traced once: the
+            /// schema of the reference as a field holds it.
+            static SCHEMA: std::sync::OnceLock<crate::scene::schema::Traced> =
+                std::sync::OnceLock::new();
 
-            /// Returns the schema of the reference's positional form.
-            fn schema() -> (u64, bool) {
-                *SCHEMA.get_or_init(super::saved::schema::<$asset>)
+            /// Returns what the trace of the reference's positional form says.
+            fn schema() -> &'static crate::scene::schema::Traced {
+                crate::scene::schema::traced_once::<super::AssetRef<$asset>>(&SCHEMA, NAME)
             }
 
             inventory::submit! {
@@ -59,8 +63,11 @@ macro_rules! register_asset_ref {
                         super::saved::to_record::<$asset>(NAME, column, row, references)
                     },
                     stage: super::saved::stage::<$asset>,
-                    schema: || schema().0,
-                    schema_complete: || schema().1,
+                    schema: || schema().fingerprint,
+                    schema_complete: || schema().complete,
+                    names_assets: || schema().names_assets,
+                    unsupported_shape: || schema().unsupported.as_deref(),
+                    schema_stopped_at: || schema().stopped_at.as_deref(),
                     column_to_snapshot: super::saved::to_snapshot::<$asset>,
                     stage_snapshot: super::saved::stage_snapshot::<$asset>,
                     create_default: |world, entity| {
@@ -76,8 +83,14 @@ macro_rules! register_asset_ref {
                     script_type: |_| None,
                     script_default: || None,
                     check: None,
-                    session_only: Some(super::saved::is_made::<$asset>),
                 }
+            }
+
+            inventory::submit! {
+                crate::assets::AssetReferenceRegistration::component::<super::AssetRef<$asset>>(
+                    NAME,
+                    || schema().names_assets,
+                )
             }
         };
     };

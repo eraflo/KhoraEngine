@@ -17,10 +17,9 @@
 use khora_core::math::Vec4;
 use khora_core::ui::types::UiRect;
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// Border specification for a UI element.
-#[derive(Debug, Clone, Copy, PartialEq, Component, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Component, Default)]
 #[component(domain = Ui)]
 pub struct UiBorder {
     /// Width of the border for each side.
@@ -43,7 +42,7 @@ impl UiBorder {
 }
 
 /// Visual color of a UI element.
-#[derive(Debug, Clone, Copy, PartialEq, Component, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Component, Default)]
 #[component(domain = Ui)]
 pub struct UiColor(pub Vec4);
 

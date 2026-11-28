@@ -16,7 +16,9 @@
 
 use khora_core::asset::AssetUUID;
 use khora_core::renderer::api::resource::CpuTexture;
+use serde::Serialize;
 
+use crate::assets::AssetReferenceRegistration;
 use crate::ecs::AssetRef;
 
 /// Selects the scene's environment source for the IBL bake.
@@ -24,8 +26,9 @@ use crate::ecs::AssetRef;
 /// A shared resource set by the host. It names an equirectangular texture (an
 /// HDR keeps the range reflections need); absent or not yet loaded, the
 /// procedural sky is baked instead. Selecting another texture, or the texture
-/// changing in the store, bakes again.
-#[derive(Debug, Default, Clone)]
+/// changing in the store, bakes again. It holds an asset reference, scanned
+/// in the runtime's resources through its serialized form.
+#[derive(Debug, Default, Clone, Serialize)]
 pub struct EnvironmentMap {
     /// The equirectangular environment texture.
     pub texture: Option<AssetRef<CpuTexture>>,
@@ -38,4 +41,8 @@ impl EnvironmentMap {
             texture: Some(AssetRef::Asset(texture)),
         }
     }
+}
+
+inventory::submit! {
+    AssetReferenceRegistration::resource::<EnvironmentMap>("EnvironmentMap")
 }

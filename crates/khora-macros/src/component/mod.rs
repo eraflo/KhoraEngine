@@ -13,14 +13,18 @@
 // limitations under the License.
 
 //! `#[derive(Component)]`: the `Component` impl, the serializable mirror and
-//! the registrations a component needs to be stored, saved and inspected.
+//! the component's serde impls through it, and the registrations a component
+//! needs to be stored, saved, inspected and scanned for asset references.
 
 mod attrs;
 mod fields;
 mod inventory;
 mod keys;
 mod mirror;
+mod references;
+mod saved_view;
 mod schema;
+mod site;
 mod soa;
 
 use proc_macro::TokenStream;
@@ -74,6 +78,7 @@ pub(crate) fn derive_component(input: TokenStream) -> TokenStream {
 
     let domain_registration = inventory::domain_registration(name, attrs.domain.as_ref());
 
+    // Never saved, so it names no asset and is no holder of references.
     if attrs.no_serializable {
         return TokenStream::from(quote! {
             #component_impl
@@ -93,6 +98,8 @@ pub(crate) fn derive_component(input: TokenStream) -> TokenStream {
         &field_schema,
         &schema_cell,
     );
+    let serde_impls = saved_view::serde_impls(&input, fields, &split.included, &serializable_name);
+    let references = references::registration(name, &serializable_name, &schema_cell);
     let expanded = quote! {
         #component_impl
         #domain_registration
@@ -101,10 +108,13 @@ pub(crate) fn derive_component(input: TokenStream) -> TokenStream {
         // program runs.
         #[doc(hidden)]
         #[allow(non_upper_case_globals)]
-        static #schema_cell: ::std::sync::OnceLock<(u64, bool)> = ::std::sync::OnceLock::new();
+        static #schema_cell: ::std::sync::OnceLock<crate::scene::schema::Traced> =
+            ::std::sync::OnceLock::new();
         #soa_layout_impl
         #mirror
+        #serde_impls
         #registration
+        #references
     };
 
     TokenStream::from(expanded)

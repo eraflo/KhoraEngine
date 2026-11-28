@@ -14,13 +14,10 @@
 
 //! What a load does with a value only a session holds, read from its record.
 
-use super::apply::Loaded;
-use super::component_registration::StagedComponent;
-
 /// What a load does with a value only a session holds, read from its record.
 ///
-/// Which values those are, a registration says:
-/// [`ComponentRegistration::session_only`](super::ComponentRegistration::session_only).
+/// Which values those are, the record reader says as it reads them
+/// ([`ReferenceReader::read_session_only`](super::record::ReferenceReader::read_session_only)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SessionOnlyRead {
     /// Refused: a scene or a game save names what no file holds.
@@ -34,15 +31,9 @@ pub(super) enum SessionOnlyRead {
 }
 
 impl SessionOnlyRead {
-    /// Returns whether the load refuses `read`, a value of `loaded`: it lives
-    /// only in a session, and this load refuses such values.
-    pub(super) fn refuses(self, loaded: &Loaded, read: &StagedComponent) -> bool {
-        self == Self::Refused
-            && match loaded {
-                Loaded::Rust(reg) => reg
-                    .session_only
-                    .is_some_and(|holds| read.component.is_session_only(holds)),
-                Loaded::Declared(_) => false,
-            }
+    /// Returns whether the load refuses a value read, given whether it holds
+    /// what only a session holds.
+    pub(super) fn refuses(self, session_only: bool) -> bool {
+        self == Self::Refused && session_only
     }
 }

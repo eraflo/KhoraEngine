@@ -32,6 +32,7 @@ use khora_data::scene::{
     MsgPackEncoding, PageRecord, SceneEncoding, SceneRecord, TextEncoding,
 };
 
+mod asset_ref_fields;
 mod asset_refs;
 mod audio_source_priority;
 mod behavior_components;
@@ -66,6 +67,7 @@ mod prefab_structure;
 mod prepared_off_the_frame;
 mod prepared_on_the_frame;
 mod read_into_a_catalogue;
+mod reference_holders;
 mod references;
 mod renames;
 mod retired_script_components;
@@ -85,6 +87,11 @@ mod snapshot_schema;
 mod stack_depth;
 mod subtree;
 mod unusable_values;
+
+/// The `crate::assets` the derive expands against.
+mod assets {
+    pub use khora_data::assets::*;
+}
 
 /// The `crate::ecs` the derive expands against.
 mod ecs {

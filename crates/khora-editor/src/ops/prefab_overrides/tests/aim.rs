@@ -43,7 +43,7 @@ pub(super) struct Aim {
 impl Component for Aim {}
 
 /// `Aim`'s schema, traced once.
-static SCHEMA: OnceLock<(u64, bool)> = OnceLock::new();
+static SCHEMA: OnceLock<schema::Traced> = OnceLock::new();
 
 inventory::submit! {
     ComponentDomainRegistration {
@@ -80,8 +80,19 @@ inventory::submit! {
                 report,
             })
         },
-        schema: || schema::traced_once::<Aim>(&SCHEMA, "Aim").0,
-        schema_complete: || schema::traced_once::<Aim>(&SCHEMA, "Aim").1,
+        schema: || schema::traced_once::<Aim>(&SCHEMA, "Aim").fingerprint,
+        schema_complete: || schema::traced_once::<Aim>(&SCHEMA, "Aim").complete,
+        names_assets: || schema::traced_once::<Aim>(&SCHEMA, "Aim").names_assets,
+        unsupported_shape: || {
+            schema::traced_once::<Aim>(&SCHEMA, "Aim")
+                .unsupported
+                .as_deref()
+        },
+        schema_stopped_at: || {
+            schema::traced_once::<Aim>(&SCHEMA, "Aim")
+                .stopped_at
+                .as_deref()
+        },
         column_to_snapshot: |column, row, out, references| {
             positional::to_positional(
                 &<Aim as Component>::clone_from_column(column, row),
@@ -120,6 +131,5 @@ inventory::submit! {
         script_type: <Aim as Component>::script_type,
         script_default: || None,
         check: None,
-        session_only: None,
     }
 }

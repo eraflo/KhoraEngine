@@ -358,8 +358,8 @@ impl<'w> Saved<'w> {
     }
 }
 
-/// What a capture does with a value only this session holds: see
-/// [`ComponentRegistration::session_only`].
+/// What a capture does with a value only this session holds, as the writer
+/// tells it ([`ReferenceWriter::write_session_only`]).
 pub(super) enum SessionValues<'r> {
     /// Kept, as a snapshot read back in the same session keeps it.
     Kept,
@@ -394,6 +394,7 @@ pub(super) fn capture_pages<'w, V>(
 ) -> Result<(Vec<PersistentId>, Vec<CapturedPage<'w, V>>), SaveError> {
     let mut inside = InsideOnly {
         ids: HashMap::with_capacity(entities.len()),
+        session_only: false,
     };
     let mut ids = Vec::with_capacity(entities.len());
     for &entity in entities {
@@ -437,62 +438,56 @@ pub(super) fn capture_pages<'w, V>(
             }
             // The subtree root's parent is outside the subtree: left out, so
             // the instance is placed wherever it is made.
-            let mut columns: Vec<&Saved<'w>> = saved
-                .iter()
-                .filter(|saved| {
-                    !(Some(entity) == root && saved.key() == ComponentKey::Rust(parent))
-                })
-                .collect();
-            if let SessionValues::LeftOut(left_out) = &mut session {
-                columns.retain(|saved| {
-                    let Saved::Rust(reg) = saved else {
-                        return true;
-                    };
-                    let session_only = page
-                        .columns
-                        .get(&saved.key())
-                        .is_some_and(|column| reg.is_session_only(column.as_ref(), row));
-                    if session_only {
-                        left_out.push(ReportEntry {
-                            entity: Some(inside.ids[&entity]),
-                            component: Some(reg.type_name.to_owned()),
-                            path: String::new(),
-                            kind: ReportKind::NotSaved,
-                        });
-                    }
-                    !session_only
-                });
-            }
-            if columns.is_empty() {
-                continue;
-            }
-            let signature: Vec<&'w str> = columns.iter().map(|saved| saved.name()).collect();
-            let index = *by_signature.entry(signature).or_insert_with(|| {
-                pages.push(CapturedPage {
-                    components: columns.iter().map(|saved| **saved).collect(),
-                    rows: Vec::new(),
-                    columns: std::iter::repeat_with(Vec::new)
-                        .take(columns.len())
-                        .collect(),
-                });
-                pages.len() - 1
-            });
-            let record = &mut pages[index];
-            record.rows.push(inside.ids[&entity]);
-            for (slot, saved) in columns.iter().enumerate() {
-                // In the signature, so in the columns: a page keeps both in step.
+            // Each value is written before the row is placed: the writer
+            // tells whether it holds what only this session holds.
+            let mut written: Vec<(Saved<'w>, V)> = Vec::with_capacity(saved.len());
+            for saved in &saved {
+                if Some(entity) == root && saved.key() == ComponentKey::Rust(parent) {
+                    continue;
+                }
                 let Some(column) = page.columns.get(&saved.key()) else {
                     return Err(SaveError::Component {
                         component: saved.name().to_owned(),
                         error: RecordError("its page has no column for it".to_owned()),
                     });
                 };
-                let value = write(**saved, column.as_ref(), row, &mut inside).map_err(|error| {
+                inside.session_only = false;
+                let value = write(*saved, column.as_ref(), row, &mut inside).map_err(|error| {
                     SaveError::Component {
                         component: saved.name().to_owned(),
                         error,
                     }
                 })?;
+                if let (true, SessionValues::LeftOut(left_out)) =
+                    (inside.session_only, &mut session)
+                {
+                    left_out.push(ReportEntry {
+                        entity: Some(inside.ids[&entity]),
+                        component: Some(saved.name().to_owned()),
+                        path: String::new(),
+                        kind: ReportKind::NotSaved,
+                    });
+                    continue;
+                }
+                written.push((*saved, value));
+            }
+            if written.is_empty() {
+                continue;
+            }
+            let signature: Vec<&'w str> = written.iter().map(|(saved, _)| saved.name()).collect();
+            let index = *by_signature.entry(signature).or_insert_with(|| {
+                pages.push(CapturedPage {
+                    components: written.iter().map(|(saved, _)| *saved).collect(),
+                    rows: Vec::new(),
+                    columns: std::iter::repeat_with(Vec::new)
+                        .take(written.len())
+                        .collect(),
+                });
+                pages.len() - 1
+            });
+            let record = &mut pages[index];
+            record.rows.push(inside.ids[&entity]);
+            for (slot, (_, value)) in written.into_iter().enumerate() {
                 record.columns[slot].push(value);
             }
         }
@@ -504,6 +499,8 @@ pub(super) fn capture_pages<'w, V>(
 /// Writes an entity the record holds by its identity, any other as outside.
 struct InsideOnly {
     ids: HashMap<EntityId, PersistentId>,
+    /// Whether the value last written holds what only this session holds.
+    session_only: bool,
 }
 
 impl ReferenceWriter for InsideOnly {
@@ -511,6 +508,10 @@ impl ReferenceWriter for InsideOnly {
         self.ids
             .get(&entity)
             .map_or(EntityRef::Outside, |id| EntityRef::Id(*id))
+    }
+
+    fn write_session_only(&mut self) {
+        self.session_only = true;
     }
 }
 

@@ -18,13 +18,12 @@
 
 use khora_core::math::Vec3;
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// The velocity a body currently has, as the physics provider reports it.
 ///
 /// Runtime state, never saved; present only while something simulates the
 /// entity. The velocity an author gives is `RigidBody::initial_velocity`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Component)]
 #[component(domain = Physics, provenance = Runtime)]
 pub struct BodyMotion {
     /// The linear velocity, in metres per second.

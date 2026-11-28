@@ -177,6 +177,49 @@ A UI text's font is resolved by the same system onto the entity, as a
 `HandleComponent<Font>` the text systems read; a UI image's texture goes to the
 store.
 
+### References held by fields
+
+A reference need not be a component of its own: a field of a component can hold
+one, or several (`Option<AssetRef<CpuTexture>>`, `Vec<AssetRef<Font>>`). What a
+value names is read through one trait, `AssetReferences` (`khora_data::assets`):
+`references` lists each asset as a `NamedAsset`, its uuid and its kind, a local
+source by the uuid of its content. A value names what its **saved form** names:
+every `Serialize` type implements the trait by walking its serialized form with a
+serializer that writes nothing, the path a save writes it by, so what is listed
+and what is saved agree by construction. However a reference is held (a struct
+of your own, an enum, a list, a map, a tuple with a value of any type, a
+copy-on-write list), it is met where a save meets it, and a value that holds none
+names nothing. A component holding an internally tagged or untagged enum, or a
+flattened field, is refused when the engine boots (see
+[Serialization](./serialization.md#shapes-a-saved-value-cannot-hold)). The walk allocates nothing and writes
+no local source: a reference hands its uuid alone. A component's serde form is
+its mirror's (see [The ECS](./ecs.md)), so a field tagged `#[component(skip)]`,
+never saved, names nothing. Whether a value holds one made in code is never
+asked of it: a save hears of it as it writes the value (see
+[Serialization](./serialization.md)).
+
+Every component a derive saves, and every holder of references the engine
+registers by hand, is listed once as an `AssetReferenceRegistration` (through
+`inventory`): its name and how its references are read, a `ReferenceScan`. A
+component's scan reads every row of it in a world, in place when the row is
+stored whole. Which components are **holders** comes from their traced schema,
+computed once: a component whose saved form can name an asset, at any depth, is
+one (`ComponentRegistration::names_assets`); `AssetReferenceRegistration::holders`
+lists them with every resource. A resource's scan reads the runtime's copy of
+it: the `EnvironmentMap`, which names the sky's texture, registers one. A test
+over every registration checks that each component naming assets is a holder,
+which catches a component registered by hand without its registration. A
+component a script declares has no Rust type to scan: `declared_references`
+reads every declared field typed with an asset kind, through optionals and
+arrays (`Prefab?`, `Sound[]`, `Prefab?[]`), and names each value's uuid as that
+kind; a `null` names nothing.
+
+A reference field is saved in the forms the component `AssetRef<A>` is saved in
+(see [Serialization](./serialization.md#how-components-serialize)), and a
+reference to a value made in code is session-only wherever it sits, in a field or
+in a struct of a field: a scene leaves its component out and reports it not
+saved.
+
 ## Dev and packed are the same path
 
 In development, assets are loose files under the project's `assets/` folder. The

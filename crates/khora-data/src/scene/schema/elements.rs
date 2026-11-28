@@ -17,7 +17,7 @@
 
 use serde::de::{DeserializeSeed, SeqAccess};
 
-use super::trace::{child, Slot, TraceError, Tracer};
+use super::tracer::{child, Slot, TraceError, Tracer};
 use super::{Format, Key};
 
 /// The fixed elements of a struct, a tuple or a variant, each in its slot.
@@ -26,6 +26,8 @@ pub(super) struct Elements<'t, 's, 'f> {
     pub(super) parent: Slot,
     pub(super) owner: Key,
     pub(super) variant: &'static str,
+    /// The fields' names, for a struct's or a struct variant's; empty for a tuple's.
+    pub(super) names: &'static [&'static str],
     pub(super) next: usize,
     pub(super) count: usize,
     pub(super) formats: &'f mut Vec<Format>,
@@ -41,17 +43,38 @@ impl<'de> SeqAccess<'de> for Elements<'_, '_, '_> {
         if self.next == self.count {
             return Ok(None);
         }
-        let slot = child(self.parent, self.owner, self.variant, self.next);
+        let position = self.next;
+        let slot = child(self.parent, self.owner, self.variant, position);
         self.next += 1;
         let result = self
             .tracer
             .at(slot, |tracer| seed.deserialize(&mut *tracer));
         self.formats
             .push(std::mem::replace(&mut self.tracer.out, Format::Unknown));
+        if matches!(result, Err(TraceError::Message(_))) && self.tracer.refused_at.is_none() {
+            self.tracer.refused_at = self.field(position);
+        }
         result.map(Some)
     }
 
     fn size_hint(&self) -> Option<usize> {
         Some(self.count - self.next)
+    }
+}
+
+impl Elements<'_, '_, '_> {
+    /// Describes the field at `position` for a person, `None` for a tuple's element.
+    ///
+    /// A struct reading a field under older names lists them beside the
+    /// current ones, so the name at a position is the field's only when no
+    /// earlier field has older names.
+    fn field(&self, position: usize) -> Option<String> {
+        let name = self.names.get(position)?;
+        let owner = self.owner.0;
+        Some(if self.variant.is_empty() {
+            format!("the field `{name}` of `{owner}`")
+        } else {
+            format!("the field `{name}` of `{owner}::{}`", self.variant)
+        })
     }
 }

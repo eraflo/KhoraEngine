@@ -14,35 +14,78 @@
 
 //! The saved forms of an [`AssetRef`] of any kind: a record, a snapshot's
 //! bytes, the inspector's JSON.
+//!
+//! One codec writes them all, whether the reference is a component or a field
+//! of one: the component's registration and the reference's serde impls both
+//! go through the forms below. A reference to a value made in code tells the
+//! save or load under way, whatever holds it: only the session holds it.
 
-use khora_core::asset::{Asset, AssetUUID, LocalSource};
+use std::marker::PhantomData;
+
+use khora_core::asset::{Asset, AssetUUID};
 use khora_core::ecs::entity::EntityId;
-use serde::{Deserialize, Serialize};
+use serde::de::{self, Visitor};
+use serde::ser;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::no_entities::NoEntities;
+use super::snapshot::{local_variant, Snapshot};
+use super::snapshot_form::SnapshotForm;
 use super::AssetRef;
 use crate::assets::SavedLocalSource;
+use crate::ecs::component_registry::short_name;
 use crate::ecs::{AnyVec, Component, World};
 use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
-    Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
+    under_variant, uuid_in, variant_of, OwnRecord, Record, RecordError, ReferenceReader,
+    ReferenceWriter, ReportEntry, VariantPayload, ASSET_VARIANT, MADE_VARIANT, OWN_RECORD_NAME,
+    SESSION_ONLY_NAME,
 };
-use crate::scene::schema::{fingerprint_of, schema_of};
 use crate::scene::{StagedComponent, StagedValue};
 
-/// The variant of a reference to a project asset.
-const ASSET: &str = "Asset";
+/// Writes the reference as a field of a component's saved form, in the form
+/// the reference saves itself in.
+///
+/// A human-readable format (the inspector's JSON) gets the JSON form. Any
+/// other gets a newtype named for a value that writes its own record: a
+/// record writer takes the record form whole, a positional one the
+/// snapshot's form.
+impl<A> Serialize for AssetRef<A>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            return json_of(self)
+                .ok_or_else(|| {
+                    <S::Error as ser::Error>::custom("an asset reference without a JSON form")
+                })?
+                .serialize(serializer);
+        }
+        serializer.serialize_newtype_struct(OWN_RECORD_NAME, &Forms(self))
+    }
+}
 
-/// The variant of a reference to a value made in code.
-const MADE: &str = "Made";
-
-/// An asset reference as a snapshot holds it: a local source by the bytes
-/// its own positional form wrote.
-#[derive(Serialize, Deserialize)]
-#[serde(rename = "AssetRef")]
-enum AssetRefSnapshot {
-    Asset(AssetUUID),
-    Made(AssetUUID),
-    Local(Vec<u8>),
+/// Reads the reference back from a field of a component's saved form, in
+/// whichever of its forms it was written.
+///
+/// A human-readable input (the inspector's JSON) holds the JSON form. Any
+/// other reads the newtype a value writing its own record is read through: a
+/// positional reader holds the snapshot's form, and a record reader hands it
+/// one.
+impl<'de, A> Deserialize<'de> for AssetRef<A>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            let json = serde_json::Value::deserialize(deserializer)?;
+            return reference_from_json(&json).map_err(<D::Error as de::Error>::custom);
+        }
+        deserializer.deserialize_newtype_struct(OWN_RECORD_NAME, FormsVisitor(PhantomData))
+    }
 }
 
 /// Writes row `row` of an `AssetRef<A>` column as a record named `name`.
@@ -59,19 +102,8 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    let (variant, payload) = match <AssetRef<A> as Component>::clone_from_column(column, row) {
-        AssetRef::Asset(uuid) => (
-            ASSET,
-            VariantPayload::Newtype(Box::new(Record::Asset(uuid))),
-        ),
-        AssetRef::Made(uuid) => (MADE, VariantPayload::Newtype(Box::new(Record::Asset(uuid)))),
-        AssetRef::Local(source) => (local_variant::<A>(), source.to_payload(references)?),
-    };
-    Ok(Record::Variant {
-        enum_name: name.to_owned(),
-        variant: variant.to_owned(),
-        payload,
-    })
+    let reference = <AssetRef<A> as Component>::clone_from_column(column, row);
+    record_of(&reference, name, references)
 }
 
 /// Reads an `AssetRef<A>` back from a record, with what the read adapted.
@@ -88,28 +120,7 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    let (variant, carried) = variant_of(record)?;
-    let (reference, report) = match variant {
-        ASSET => (AssetRef::<A>::Asset(uuid_in(&carried)?), Vec::new()),
-        MADE => (AssetRef::<A>::Made(uuid_in(&carried)?), Vec::new()),
-        local if local == local_variant::<A>() => {
-            let (source, mut report) = A::LocalSource::from_payload(&carried, references)?;
-            for entry in &mut report {
-                entry.path = if entry.path.is_empty() {
-                    local.to_owned()
-                } else {
-                    format!("{local}.{}", entry.path)
-                };
-            }
-            (AssetRef::Local(source), report)
-        }
-        other => {
-            return Err(RecordError(format!(
-                "no asset reference form `{other}`: `{ASSET}`, `{MADE}` or `{}`",
-                local_variant::<A>()
-            )))
-        }
-    };
+    let (reference, report) = reference_from_record::<A>(record, references)?;
     Ok(staged(reference, report))
 }
 
@@ -127,15 +138,8 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    let snapshot = match <AssetRef<A> as Component>::clone_from_column(column, row) {
-        AssetRef::Asset(uuid) => AssetRefSnapshot::Asset(uuid),
-        AssetRef::Made(uuid) => AssetRefSnapshot::Made(uuid),
-        AssetRef::Local(source) => {
-            let mut bytes = Vec::new();
-            source.to_positional(&mut bytes, references)?;
-            AssetRefSnapshot::Local(bytes)
-        }
-    };
+    let reference = <AssetRef<A> as Component>::clone_from_column(column, row);
+    let snapshot = Snapshot::of(&reference);
     to_positional(&snapshot, out, references)
 }
 
@@ -151,31 +155,9 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    let reference = match from_positional::<AssetRefSnapshot>(bytes, references)? {
-        AssetRefSnapshot::Asset(uuid) => AssetRef::<A>::Asset(uuid),
-        AssetRefSnapshot::Made(uuid) => AssetRef::Made(uuid),
-        AssetRefSnapshot::Local(bytes) => {
-            AssetRef::Local(A::LocalSource::from_positional(&bytes, references)?)
-        }
-    };
+    let Snapshot(form) = from_positional::<Snapshot<A>>(bytes, references)?;
+    let reference = reference_from_snapshot::<A>(form, references)?;
     Ok(staged(reference, Vec::new()))
-}
-
-/// Returns the fingerprint of an `AssetRef<A>`'s positional form, and whether it is complete.
-pub(crate) fn schema<A>() -> (u64, bool)
-where
-    A: Asset,
-    A::LocalSource: SavedLocalSource<A>,
-{
-    let shape = schema_of::<AssetRefSnapshot>();
-    let (local, local_complete) = <A::LocalSource as SavedLocalSource<A>>::schema();
-    let complete = shape.is_complete() && local_complete;
-    if !complete {
-        log::warn!(
-            "the schema of an asset reference could not be traced in full: it is never snapshotted"
-        );
-    }
-    (fingerprint_of(&format!("{shape};{local:016x}")), complete)
 }
 
 /// Returns the inspector's JSON of `entity`'s `AssetRef<A>`: one key, its form's name.
@@ -184,14 +166,7 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    let (variant, value) = match world.get::<AssetRef<A>>(entity)? {
-        AssetRef::Asset(uuid) => (ASSET, serde_json::to_value(uuid).ok()?),
-        AssetRef::Made(uuid) => (MADE, serde_json::to_value(uuid).ok()?),
-        AssetRef::Local(source) => (local_variant::<A>(), source.to_json()?),
-    };
-    let mut form = serde_json::Map::new();
-    form.insert(variant.to_owned(), value);
-    Some(serde_json::Value::Object(form))
+    json_of(world.get::<AssetRef<A>>(entity)?)
 }
 
 /// Reads the inspector's JSON back into `entity`'s `AssetRef<A>`, added if missing.
@@ -216,11 +191,6 @@ where
     Ok(())
 }
 
-/// Returns whether row `row` of an `AssetRef<A>` column names a value made in code.
-pub(crate) fn is_made<A: Asset>(column: &dyn AnyVec, row: usize) -> bool {
-    <AssetRef<A> as Component>::clone_from_column(column, row).is_made()
-}
-
 /// Removes `entity`'s `AssetRef<A>`, leaving its other components.
 ///
 /// # Errors
@@ -232,9 +202,104 @@ pub(crate) fn remove<A: Asset>(world: &mut World, entity: EntityId) -> Result<()
         .map_err(|error| format!("{error:?}"))
 }
 
-/// Returns the variant name of `A`'s local form.
-fn local_variant<A: Asset>() -> &'static str {
-    <A::LocalSource as LocalSource<A>>::VARIANT
+/// Returns the record form of `reference`: a variant of the enum `name`.
+///
+/// A reference to a value made in code tells `references` it holds what only
+/// the session holds.
+fn record_of<A>(
+    reference: &AssetRef<A>,
+    name: &str,
+    references: &mut dyn ReferenceWriter,
+) -> Result<Record, RecordError>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    let (variant, payload) = match reference {
+        AssetRef::Asset(uuid) => (
+            ASSET_VARIANT,
+            VariantPayload::Newtype(Box::new(Record::Asset(*uuid))),
+        ),
+        AssetRef::Made(uuid) => {
+            references.write_session_only();
+            (
+                MADE_VARIANT,
+                VariantPayload::Newtype(Box::new(Record::Asset(*uuid))),
+            )
+        }
+        AssetRef::Local(source) => (local_variant::<A>(), source.to_payload(references)?),
+    };
+    Ok(Record::Variant {
+        enum_name: name.to_owned(),
+        variant: variant.to_owned(),
+        payload,
+    })
+}
+
+/// Returns the reference a record form names, with what reading its local source adapted.
+///
+/// A reference to a value made in code tells `references` it holds what only
+/// a session holds.
+fn reference_from_record<A>(
+    record: &Record,
+    references: &mut dyn ReferenceReader,
+) -> Result<(AssetRef<A>, Vec<ReportEntry>), RecordError>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    let (variant, carried) = variant_of(record)?;
+    match variant {
+        ASSET_VARIANT => Ok((AssetRef::Asset(uuid_in(&carried)?), Vec::new())),
+        MADE_VARIANT => {
+            references.read_session_only();
+            Ok((AssetRef::Made(uuid_in(&carried)?), Vec::new()))
+        }
+        local if local == local_variant::<A>() => {
+            let (source, report) = A::LocalSource::from_payload(&carried, references)?;
+            Ok((AssetRef::Local(source), under_variant(local, report)))
+        }
+        other => Err(RecordError(format!(
+            "no asset reference form `{other}`: one of {:?}",
+            Snapshot::<A>::VARIANTS
+        ))),
+    }
+}
+
+/// Returns the reference a snapshot form names.
+fn reference_from_snapshot<A>(
+    form: SnapshotForm<A::LocalSource>,
+    references: &mut dyn ReferenceReader,
+) -> Result<AssetRef<A>, RecordError>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    Ok(match form {
+        SnapshotForm::Asset(uuid) => AssetRef::Asset(uuid),
+        SnapshotForm::Made(uuid) => AssetRef::Made(uuid),
+        SnapshotForm::Local(bytes) => {
+            AssetRef::Local(A::LocalSource::from_positional(&bytes, references)?)
+        }
+        SnapshotForm::Source(source) => AssetRef::Local(source),
+    })
+}
+
+/// Returns the JSON form of `reference`: one key, its form's name; `None`
+/// when its local source has no JSON form.
+fn json_of<A>(reference: &AssetRef<A>) -> Option<serde_json::Value>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    let (variant, value) = match reference {
+        AssetRef::Asset(uuid) => (ASSET_VARIANT, serde_json::to_value(uuid).ok()?),
+        AssetRef::Made(uuid) => (MADE_VARIANT, serde_json::to_value(uuid).ok()?),
+        AssetRef::Local(source) => (local_variant::<A>(), source.to_json()?),
+    };
+    let mut form = serde_json::Map::new();
+    form.insert(variant.to_owned(), value);
+    Some(serde_json::Value::Object(form))
 }
 
 /// Returns the reference the inspector's JSON `value` names.
@@ -249,60 +314,18 @@ where
         .and_then(|form| form.iter().next())
     else {
         return Err(format!(
-            "an asset reference is one key, its form: `{ASSET}`, `{MADE}` or `{}`",
-            local_variant::<A>()
+            "an asset reference is one key, its form: one of {:?}",
+            Snapshot::<A>::VARIANTS
         ));
     };
     let uuid = || serde_json::from_value::<AssetUUID>(inner.clone()).map_err(|e| e.to_string());
     match variant.as_str() {
-        ASSET => uuid().map(AssetRef::Asset),
-        MADE => uuid().map(AssetRef::Made),
+        ASSET_VARIANT => uuid().map(AssetRef::Asset),
+        MADE_VARIANT => uuid().map(AssetRef::Made),
         local if local == local_variant::<A>() => {
             A::LocalSource::from_json(inner).map(AssetRef::Local)
         }
         other => Err(format!("no asset reference form `{other}`")),
-    }
-}
-
-/// Returns the variant a record names and what it carries, as written or as
-/// a self-describing format reads it (a map keyed by the variant's name).
-fn variant_of(record: &Record) -> Result<(&str, Record), RecordError> {
-    match record {
-        Record::Variant {
-            variant, payload, ..
-        } => Ok((variant, carried(payload))),
-        Record::Map(entries) if entries.len() == 1 => match &entries[0] {
-            (Record::Str(variant), value) => Ok((variant, value.clone())),
-            _ => Err(RecordError(
-                "an asset reference keyed by a non-name".to_owned(),
-            )),
-        },
-        _ => Err(RecordError(
-            "an asset reference is recorded as one of its forms".to_owned(),
-        )),
-    }
-}
-
-/// Returns what a variant carries as a plain record.
-fn carried(payload: &VariantPayload) -> Record {
-    match payload {
-        VariantPayload::Newtype(inner) => (**inner).clone(),
-        VariantPayload::Struct(fields) => Record::Struct {
-            name: String::new(),
-            fields: fields.clone(),
-        },
-        VariantPayload::Tuple(items) => Record::Seq(items.clone()),
-        VariantPayload::Unit => Record::Unit,
-    }
-}
-
-/// Returns the uuid a form carries.
-fn uuid_in(carried: &Record) -> Result<AssetUUID, RecordError> {
-    match carried {
-        Record::Asset(uuid) => Ok(*uuid),
-        _ => Err(RecordError(
-            "an asset reference without its uuid".to_owned(),
-        )),
     }
 }
 
@@ -311,5 +334,55 @@ fn staged<A: Asset>(reference: AssetRef<A>, report: Vec<ReportEntry>) -> StagedC
     StagedComponent {
         component: Box::new(StagedValue(reference)),
         report,
+    }
+}
+
+/// A reference written under [`OWN_RECORD_NAME`]: its record when a record
+/// writer asks for it, its snapshot's form otherwise.
+///
+/// The record of a value made in code is wrapped in [`SESSION_ONLY_NAME`], so
+/// the record writer tells the save under way.
+struct Forms<'a, A: Asset>(&'a AssetRef<A>);
+
+impl<A> Serialize for Forms<'_, A>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let custom = <S::Error as ser::Error>::custom;
+        if serializer.is_human_readable() {
+            let name = short_name(std::any::type_name::<AssetRef<A>>());
+            let record = OwnRecord(record_of(self.0, &name, &mut NoEntities).map_err(custom)?);
+            if self.0.is_made() {
+                return serializer.serialize_newtype_struct(SESSION_ONLY_NAME, &record);
+            }
+            return record.serialize(serializer);
+        }
+        Snapshot::of(self.0).serialize(serializer)
+    }
+}
+
+/// Reads a reference written under [`OWN_RECORD_NAME`]: its snapshot's form,
+/// which a record reader hands it as a positional reader does.
+struct FormsVisitor<A>(PhantomData<A>);
+
+impl<'de, A> Visitor<'de> for FormsVisitor<A>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    type Value = AssetRef<A>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an asset reference")
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<AssetRef<A>, D::Error> {
+        let Snapshot(form) = Snapshot::<A>::deserialize(deserializer)?;
+        reference_from_snapshot(form, &mut NoEntities).map_err(<D::Error as de::Error>::custom)
     }
 }

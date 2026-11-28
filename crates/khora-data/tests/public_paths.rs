@@ -225,16 +225,53 @@ fn asset_ref_variants(x: &khora_data::ecs::AssetRef<Mesh>) {
     }
 }
 
+fn asset_reference_registration_fields(x: &khora_data::assets::AssetReferenceRegistration) {
+    let _ = (&x.holder, &x.scan);
+}
+
+fn reference_scan_variants(x: &khora_data::assets::ReferenceScan) {
+    match x {
+        khora_data::assets::ReferenceScan::Component {
+            key,
+            names_assets,
+            scan,
+        } => {
+            let _ = (key, names_assets, scan);
+        }
+        khora_data::assets::ReferenceScan::Resource { scan } => {
+            let _ = scan;
+        }
+    }
+}
+
+fn asset_references_items<T: khora_data::assets::AssetReferences>() {
+    let _ = T::references;
+}
+
+fn local_source_registration_fields(x: &khora_data::assets::LocalSourceRegistration) {
+    let _ = (
+        &x.kind,
+        &x.variant,
+        &x.read,
+        &x.schema,
+        &x.unsupported_shape,
+        &x.schema_stopped_at,
+    );
+}
+
 fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistration) {
     let _ = (&x.kind, &x.value);
 }
 
 fn saved_local_source_items<A, S: khora_data::assets::SavedLocalSource<A>>() {
+    let _ = S::HAS_VALUES;
     let _ = S::to_payload;
     let _ = S::from_payload;
     let _ = S::to_positional;
     let _ = S::from_positional;
     let _ = S::schema;
+    let _ = S::unsupported_shape;
+    let _ = S::schema_stopped_at;
     let _ = S::to_json;
     let _ = S::from_json;
 }
@@ -248,6 +285,8 @@ fn material_registration_fields(x: &khora_data::scene::MaterialRegistration) {
         &x.from_positional,
         &x.schema,
         &x.schema_complete,
+        &x.unsupported_shape,
+        &x.schema_stopped_at,
         &x.create_default,
         &x.serialize_json,
         &x.deserialize_json,
@@ -728,10 +767,10 @@ fn component_registration_fields(
         &x.to_json,
         &x.from_json,
         &x.remove,
-        &x.session_only,
+        &x.names_assets,
+        &x.unsupported_shape,
+        &x.schema_stopped_at,
     );
-    let _ = khora_data::scene::ComponentRegistration::is_session_only;
-    let _: Option<khora_data::scene::SessionOnlyFn> = x.session_only;
 }
 
 fn component_shape_variants(x: &khora_data::scene::shape::ComponentShape) {
@@ -984,6 +1023,39 @@ fn module_assets_paths_still_resolve() {
     let _ = type_name::<khora_data::assets::AssetValueRegistration>();
     let _ = asset_value_registration_fields as fn(&khora_data::assets::AssetValueRegistration);
     let _ = khora_data::assets::AssetValueRegistration::of::<khora_data::assets::SoundData>;
+    let _ = type_name::<khora_data::assets::LocalSourceRegistration>();
+    let _ = local_source_registration_fields as fn(&khora_data::assets::LocalSourceRegistration);
+    let _ = khora_data::assets::LocalSourceRegistration::named;
+    let _ = khora_data::assets::LocalSourceRegistration::all;
+    let _: khora_data::assets::ReadLocalFn = (khora_data::assets::LocalSourceRegistration::of::<
+        khora_core::renderer::api::gpu_scene::Mesh,
+        khora_core::asset::ProceduralMesh,
+    >())
+    .read;
+    let _ = |none: std::iter::Empty<&khora_data::assets::LocalSourceRegistration>| {
+        khora_data::assets::check_local_sources(none)
+    };
+    let _ = |none: std::iter::Empty<&khora_data::assets::LocalSourceRegistration>| {
+        khora_data::assets::check_local_source_shapes(none)
+    };
+    let _ = type_name::<khora_data::assets::AssetReferenceRegistration>();
+    let _ =
+        asset_reference_registration_fields as fn(&khora_data::assets::AssetReferenceRegistration);
+    let _ = khora_data::assets::AssetReferenceRegistration::component::<
+        khora_data::ecs::AssetRef<Mesh>,
+    >;
+    let _ = khora_data::assets::AssetReferenceRegistration::resource::<
+        khora_data::gpu::ibl::EnvironmentMap,
+    >;
+    let _ = khora_data::assets::AssetReferenceRegistration::holders;
+    let _ = khora_data::assets::AssetReferenceRegistration::holds_references;
+    let _ = type_name::<khora_data::assets::ReferenceScan>();
+    let _ = reference_scan_variants as fn(&khora_data::assets::ReferenceScan);
+    asset_references_items::<khora_data::ecs::AssetRef<Mesh>>();
+    asset_references_items::<Option<khora_data::ecs::AssetRef<Mesh>>>();
+    asset_references_items::<Vec<khora_data::ecs::AssetRef<Mesh>>>();
+    asset_references_items::<khora_data::gpu::ibl::EnvironmentMap>();
+    let _ = khora_data::assets::declared_references;
     saved_local_source_items::<Mesh, khora_core::asset::ProceduralMesh>();
     saved_local_source_items::<Box<dyn Material>, khora_core::asset::InlineMaterial>();
     saved_local_source_items::<Mesh, NoLocalSource>();
@@ -1262,6 +1334,10 @@ fn module_ecs_paths_still_resolve() {
     is_component::<khora_data::ecs::AssetRef<Box<dyn Material>>>();
     is_debug::<khora_data::ecs::AssetRef<Box<dyn Material>>>();
     is_partial_eq::<khora_data::ecs::AssetRef<Box<dyn Material>>>();
+    is_serialize::<khora_data::ecs::AssetRef<Mesh>>();
+    is_deserialize_owned::<khora_data::ecs::AssetRef<Mesh>>();
+    is_serialize::<khora_data::ecs::AssetRef<Box<dyn Material>>>();
+    is_deserialize_owned::<khora_data::ecs::AssetRef<Box<dyn Material>>>();
     let _ = type_name::<khora_data::ecs::Name>();
     let _ = name_fields as fn(&khora_data::ecs::Name);
     let _ = methods_taking_impl_into as fn(&mut khora_data::ecs::Tag);
@@ -1874,6 +1950,9 @@ fn module_scene_material_registration_paths_still_resolve() {
     );
     let _ = khora_data::scene::material_to_record;
     let _ = khora_data::scene::material_from_record;
+    let _ = |none: std::iter::Empty<&khora_data::scene::MaterialRegistration>| {
+        khora_data::scene::check_material_shapes(none)
+    };
     let _ = type_name::<khora_data::scene::material_registration::MaterialRegistration>();
     same_type(
         PhantomData::<khora_data::scene::MaterialRegistration>,
@@ -2119,10 +2198,12 @@ fn report_kind_variants(x: &khora_data::scene::record::ReportKind) {
 
 fn reference_writer_trait_items<W: khora_data::scene::record::ReferenceWriter + ?Sized>() {
     let _ = <W as khora_data::scene::record::ReferenceWriter>::write_entity;
+    let _ = <W as khora_data::scene::record::ReferenceWriter>::write_session_only;
 }
 
 fn reference_reader_trait_items<R: khora_data::scene::record::ReferenceReader + ?Sized>() {
     let _ = <R as khora_data::scene::record::ReferenceReader>::read_entity;
+    let _ = <R as khora_data::scene::record::ReferenceReader>::read_session_only;
 }
 
 #[test]
@@ -2352,6 +2433,9 @@ fn module_scene_paths_still_resolve() {
         &khora_data::scene::registration_of,
         &khora_data::scene::component_registration::registration_of,
     );
+    let _ = |none: std::iter::Empty<&khora_data::scene::ComponentRegistration>| {
+        khora_data::scene::check_component_shapes(none)
+    };
     let _ = khora_data::scene::component_registration::provenance_of;
     let _ = khora_data::scene::provenance_of;
     same_item(

@@ -15,13 +15,12 @@
 //! [`AudioListener`], the point a scene is heard from.
 
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// The point a scene is heard from, placed by its entity's `GlobalTransform`.
 ///
 /// Keep one per world, usually on the player or the main camera; panning and
 /// attenuation are computed from its pose.
 // `Authored`, hence saved: a scene has an ear because somebody placed one.
-#[derive(Debug, Default, Clone, Copy, Component, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, Component)]
 #[component(domain = Audio)]
 pub struct AudioListener;

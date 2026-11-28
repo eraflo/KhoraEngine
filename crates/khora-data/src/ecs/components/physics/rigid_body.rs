@@ -15,10 +15,9 @@
 use khora_core::math::Vec3;
 use khora_core::physics::{BodyType, RigidBodyHandle};
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
 
 /// A body the physics simulation moves: dynamic, static or kinematic.
-#[derive(Debug, Clone, Component, Serialize, Deserialize)]
+#[derive(Debug, Clone, Component)]
 #[component(domain = Physics)]
 pub struct RigidBody {
     /// The physics provider's handle, set while the body exists there; not saved.

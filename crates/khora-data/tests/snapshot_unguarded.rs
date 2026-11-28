@@ -29,6 +29,11 @@ use khora_data::scene::{
 use khora_macros::Component;
 use serde::{Deserialize, Deserializer, Serialize};
 
+/// The `crate::assets` the derive expands against.
+mod assets {
+    pub use khora_data::assets::*;
+}
+
 /// The `crate::ecs` the derive expands against.
 mod ecs {
     pub use khora_data::ecs::*;

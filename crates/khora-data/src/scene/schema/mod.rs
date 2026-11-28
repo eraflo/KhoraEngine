@@ -17,71 +17,50 @@
 //! See the book: reference/formats.md, "Snapshot layout".
 
 mod access;
+mod adjacent;
+mod container;
 mod elements;
 mod entry;
+mod expecting;
+mod fields;
+mod format;
 mod one;
+mod payload;
+mod progress;
+mod shape_refusal;
+mod state;
 mod trace;
+mod traced;
+mod tracer;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::de::DeserializeOwned;
 
+pub(crate) use container::Container;
+pub(crate) use expecting::reads_unit_variant;
+pub(crate) use fields::Fields;
+pub(crate) use format::Format;
+pub(crate) use payload::Payload;
+pub(crate) use shape_refusal::trace_refusal;
+pub use traced::{traced_once, Traced};
+
 /// A container's identity within one trace: its serde name and its visitor's type.
 ///
 /// Two types of the same name are two containers. Only the name is ever written.
 pub(crate) type Key = (&'static str, &'static str);
-
-/// The format of one value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Format {
-    /// A primitive, by its canonical name.
-    Primitive(&'static str),
-    Option(Box<Format>),
-    Seq(Box<Format>),
-    Map(Box<Format>, Box<Format>),
-    Tuple(Vec<Format>),
-    /// A struct or an enum: its shape is in the schema's containers.
-    Named(Key),
-    /// Never reached by the trace.
-    Unknown,
-}
-
-/// The shape of a named struct or enum.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Container {
-    Unit,
-    Tuple(Vec<Format>),
-    Struct(Fields),
-    /// Each variant, in declaration order, and its payload once traced.
-    Enum(Vec<(&'static str, Option<Payload>)>),
-}
-
-/// A struct's fields: the names serde knows it by, and each field's format in order.
-///
-/// `names` holds the older names a field is also read under, beside the current ones.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Fields {
-    pub(crate) names: &'static [&'static str],
-    pub(crate) formats: Vec<Format>,
-}
-
-/// What an enum variant carries.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Payload {
-    Unit,
-    Tuple(Vec<Format>),
-    Struct(Fields),
-}
 
 /// The serde format of a type: a canonical tree whose `Display` is its canonical text.
 ///
 /// The text, with no spaces: primitives by name (`bool`, `i8` … `u64`, `f32`,
 /// `f64`, `char`, `string`, `bytes`, `unit`); `option<T>`, `seq<T>`, `map<K,V>`,
 /// `tuple(T,U)`; `struct Name{a:T}`, `struct Name`, `struct Name(T,U)`;
-/// `enum Name{A,B(T),C(T,U),D{x:T}}` in declaration order. A recursive type met
-/// again while it is being written is its name alone. The text, and so the
-/// fingerprint, is the same on every run and every build.
+/// `enum Name{A,B(T),C(T,U),D{x:T}}` in declaration order; a value writing its
+/// own record that names an asset, `struct Name<kind#local>(T)`, its local
+/// source's schema fingerprint in hex. A recursive type met again while it is
+/// being written is its name alone. The text, and so the fingerprint, is the
+/// same on every run and every build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schema {
     root: Format,
@@ -89,6 +68,12 @@ pub struct Schema {
     /// Whether every value of the type was traced. A type whose trace could
     /// not finish is described only in part, and says so in its text.
     complete: bool,
+    /// The first shape the type holds that only a self-describing input can
+    /// read, described for a person.
+    unsupported: Option<String>,
+    /// The first field whose value refused every value the trace answered,
+    /// described for a person.
+    stopped_at: Option<String>,
 }
 
 impl Schema {
@@ -100,6 +85,29 @@ impl Schema {
     /// Returns whether every value of the type was traced.
     pub fn is_complete(&self) -> bool {
         self.complete
+    }
+
+    /// Returns the first shape the type holds that only a self-describing
+    /// input can read (`deserialize_any`), described for a person.
+    ///
+    /// Such a type is never traced in full.
+    pub fn unsupported_shape(&self) -> Option<&str> {
+        self.unsupported.as_deref()
+    }
+
+    /// Returns the first field whose value refused every value the trace
+    /// answered, described for a person.
+    ///
+    /// The trace stops there, so a type with such a field is never traced in full.
+    pub fn stopped_at(&self) -> Option<&str> {
+        self.stopped_at.as_deref()
+    }
+
+    /// Returns whether a value of the type can name an asset, at any depth.
+    pub fn names_assets(&self) -> bool {
+        self.containers
+            .values()
+            .any(|container| matches!(container, Container::Own { .. }))
     }
 }
 
@@ -176,6 +184,10 @@ impl Schema {
                 write!(f, "struct {name}")?;
                 self.write_fields(f, fields, open)
             }
+            Container::Own { held, kind, local } => {
+                write!(f, "struct {name}<{}#{local:016x}>", kind.name())?;
+                self.write_list(f, std::slice::from_ref(held), open)
+            }
             Container::Enum(variants) => {
                 write!(f, "enum {name}{{")?;
                 for (index, (variant, payload)) in variants.iter().enumerate() {
@@ -247,36 +259,21 @@ pub fn fingerprint_of(text: &str) -> u64 {
     hash
 }
 
-/// Returns `T`'s fingerprint and whether its trace was complete, traced once into `cell`.
-///
-/// An incomplete trace is logged as a warning: a snapshot of `name` cannot be
-/// guarded, so none is written or read.
-pub fn traced_once<T: DeserializeOwned>(
-    cell: &std::sync::OnceLock<(u64, bool)>,
-    name: &str,
-) -> (u64, bool) {
-    *cell.get_or_init(|| {
-        let schema = schema_of::<T>();
-        if !schema.is_complete() {
-            log::warn!(
-                "the schema of `{name}` could not be traced in full ({schema}): \
-                 it is never snapshotted"
-            );
-        }
-        (schema.fingerprint(), schema.is_complete())
-    })
-}
-
 /// Traces the serde format of `T`.
 ///
 /// A type that cannot be traced in full returns a schema whose
-/// [`is_complete`](Schema::is_complete) is false.
+/// [`is_complete`](Schema::is_complete) is false: one whose trace could not
+/// end, one with a field or a variant no placeholder reads
+/// ([`stopped_at`](Schema::stopped_at)), one holding a shape only a
+/// self-describing input reads ([`unsupported_shape`](Schema::unsupported_shape)).
 pub fn schema_of<T: DeserializeOwned>() -> Schema {
-    let (root, containers, complete) = trace::trace::<T>();
+    let trace = trace::trace::<T>();
     Schema {
-        root,
-        containers,
-        complete,
+        root: trace.root,
+        containers: trace.containers,
+        complete: trace.complete,
+        unsupported: trace.unsupported,
+        stopped_at: trace.stopped_at,
     }
 }
 
