@@ -787,6 +787,9 @@ fn module_asset_paths_still_resolve() {
     is_asset_decoder_cpu_texture::<khora_io::asset::decoders::texture::TextureDecoder>();
     let _ = khora_io::asset::extract_dependencies;
     let _ = khora_io::asset::dependency_reader;
+    let _ = |none: std::iter::Empty<&khora_io::asset::DecoderRegistration>| {
+        khora_io::asset::check_decoder_registrations(none)
+    };
     let _ = khora_io::asset::should_skip_file;
 }
 

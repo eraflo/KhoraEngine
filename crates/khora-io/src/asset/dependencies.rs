@@ -23,7 +23,7 @@ use crate::asset::decoder_registration::{DecoderRegistration, DependenciesOf};
 /// Returns the dependency reader of the decoder registration of `kind`, `None` when it has none.
 ///
 /// A registration is the one canonical decoder of its kind, so a kind has at
-/// most one reader. The index builder reads a file's bytes only for a kind with
+/// most one reader ([`check_decoder_registrations`](crate::asset::check_decoder_registrations)). The index builder reads a file's bytes only for a kind with
 /// a reader: a texture or a sound is never opened.
 pub fn dependency_reader(kind: AssetKind) -> Option<DependenciesOf> {
     inventory::iter::<DecoderRegistration>

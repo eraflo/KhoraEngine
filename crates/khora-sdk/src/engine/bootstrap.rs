@@ -148,8 +148,10 @@ impl<A: EngineApp> EngineBootstrap<A> {
     ///
     /// # Panics
     ///
-    /// Panics when the registered render pass slots form a cycle, when two
-    /// local sources of one asset kind are carried by one variant, or when the
+    /// Panics when the registered render pass slots form a cycle, when an asset
+    /// kind has two decoder registrations or one while the asset service
+    /// decodes it itself (sound, mesh), when two local sources of one asset
+    /// kind are carried by one variant, or when the
     /// saved form of a saved value — a component, a material, a local source —
     /// does not trace in full: it holds a serde shape only a self-describing
     /// input reads (an internally tagged or untagged enum, a flattened field),
@@ -202,6 +204,13 @@ impl<A: EngineApp> EngineBootstrap<A> {
             Ok(order) => order,
             Err(refusal) => panic!("the engine cannot order its render passes: {refusal}"),
         };
+        // Each kind's files are decoded, and their dependencies read, by one
+        // decoder: a second registration would decode a file with one decoder
+        // and read its dependencies with another.
+        let decoders = inventory::iter::<khora_io::asset::DecoderRegistration>;
+        if let Err(refusal) = khora_io::asset::check_decoder_registrations(decoders) {
+            panic!("the engine cannot decode its assets: {refusal}");
+        }
         // Each local source is read by the variant that carries it: two under
         // one variant would read one file two ways.
         let local_sources = khora_data::assets::LocalSourceRegistration::all();

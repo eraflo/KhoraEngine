@@ -24,7 +24,9 @@ use khora_telemetry::{MetricsRegistry, ScopedMetricTimer};
 use super::AssetDecoder;
 use crate::trust::{LimitExceeded, Limits, Trust};
 
-pub use super::decoder_registration::{DecoderRegistration, DependenciesOf};
+pub use super::decoder_registration::{
+    check_decoder_registrations, DecoderRegistration, DependenciesOf,
+};
 
 trait AnyDecoder: Send + Sync {
     fn sniff(&self, head: &[u8]) -> bool;

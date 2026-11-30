@@ -125,7 +125,10 @@ file names. The index records them as the asset's direct dependencies (see
 material and script decoders are the examples. Leave it `None` when the files name
 nothing: the index then never opens them.
 
-The kind must be `kind_for_extension(ext)` for your extension, or the reader never
+A kind has one registration: the engine refuses to boot when two name the same
+kind, or when one names `sound` or `mesh`, whose decoders the asset service
+registers itself (`check_decoder_registrations`). A file would otherwise be
+decoded by one decoder and have its dependencies read by another. The kind must be `kind_for_extension(ext)` for your extension, or the reader never
 routes your files to the decoder. An extension the engine's table does not list is
 the registered kind named like it (`.heightmap` → the kind `heightmap`); with no
 such kind, the file is not indexed. To give the format other extensions, add it to
