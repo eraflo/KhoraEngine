@@ -50,5 +50,6 @@ inventory::submit! {
         register: |svc| {
             svc.register_decoder::<CpuShaderSource>(khora_core::asset::kinds::SHADER.name(), ShaderDecoder);
         },
+        dependencies_of: None,
     }
 }

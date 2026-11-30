@@ -43,6 +43,7 @@ mod hot_reload_of_misplaced_scripts;
 mod hot_reload_of_removed_scripts;
 mod hot_reload_on_the_gpu;
 mod image_residency;
+mod index_dependencies;
 mod index_kind_names;
 mod machine_profiles;
 mod pack_external_files;

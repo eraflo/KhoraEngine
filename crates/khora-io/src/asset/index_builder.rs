@@ -17,7 +17,7 @@
 //! See the book: reference/formats.md, "Determinism".
 
 use crate::asset::container::{SubAssetEntry, SubAssetListerRegistration};
-use crate::asset::dependencies::{extract_dependencies, type_has_dependency_extractor};
+use crate::asset::dependencies::{dependency_reader, extract_dependencies};
 use crate::asset::extensions::kind_of_path;
 use crate::asset::id_registry::AssetIdRegistry;
 use crate::trust::FileGuard;
@@ -105,14 +105,12 @@ impl<'a> IndexBuilder<'a> {
         let mut metadata = Vec::with_capacity(scanned.len());
         for file in scanned {
             let uuid = self.uuid_of(&file.key);
-            // Only a kind with an extractor is read: a texture or a sound never
+            // Only a kind with a reader is read: a texture or a sound never
             // is, so the scan stays one stat per file.
-            let dependencies = if type_has_dependency_extractor(file.kind.name()) {
+            let dependencies = if dependency_reader(file.kind).is_some() {
                 match guard.read(&file.rel) {
                     Ok(bytes) => {
-                        extract_dependencies(file.kind.name(), &file.key, &bytes, &|rel| {
-                            self.uuid_of(rel)
-                        })
+                        extract_dependencies(file.kind, &file.key, &bytes, &|rel| self.uuid_of(rel))
                     }
                     Err(e) => {
                         log::warn!(

@@ -148,6 +148,7 @@ inventory::submit! {
         register: |svc| {
             svc.register_decoder::<CpuTexture>(khora_core::asset::kinds::TEXTURE.name(), TextureDecoder);
         },
+        dependencies_of: None,
     }
 }
 

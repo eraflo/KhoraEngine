@@ -53,5 +53,6 @@ inventory::submit! {
         register: |svc| {
             svc.register_decoder::<Font>(khora_core::asset::kinds::FONT.name(), FontDecoder);
         },
+        dependencies_of: None,
     }
 }

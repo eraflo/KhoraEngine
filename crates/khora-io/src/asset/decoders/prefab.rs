@@ -53,6 +53,7 @@ inventory::submit! {
         register: |svc| {
             svc.register_decoder::<PrefabAsset>(khora_core::asset::kinds::PREFAB.name(), PrefabDecoder);
         },
+        dependencies_of: None,
     }
 }
 

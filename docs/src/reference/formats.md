@@ -574,7 +574,7 @@ default:
 
 A material's texture references contribute its dependency list in the pack index:
 the `dependencies` of a `.kmat` are the `AssetUUID`s of the textures it references
-(see `khora_io::asset::dependencies`). Custom material types become serializable
+(read by the material decoder's `dependencies_of`). Custom material types become serializable
 by registering their own `MaterialRegistration` (the `#[derive(Material)]` macro
 generates it). See [Materials and lighting](../how-to/materials-and-lighting.md).
 

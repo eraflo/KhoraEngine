@@ -16,99 +16,50 @@
 //!
 //! See the book: concepts/assets.md, "Dependency tracking".
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetKind, AssetUUID};
 
-use crate::asset::decoders::decode_material;
+use crate::asset::decoder_registration::{DecoderRegistration, DependenciesOf};
 
-/// Returns whether [`extract_dependencies`] has a real extractor for the kind named `kind`.
+/// Returns the dependency reader of the decoder registration of `kind`, `None` when it has none.
 ///
-/// The index builder reads a file's bytes only for such a kind. Keep it in
-/// sync with the populated arms of [`extract_dependencies`].
-pub fn type_has_dependency_extractor(kind: &str) -> bool {
-    matches!(kind, "material" | "script")
+/// A registration is the one canonical decoder of its kind, so a kind has at
+/// most one reader. The index builder reads a file's bytes only for a kind with
+/// a reader: a texture or a sound is never opened.
+pub fn dependency_reader(kind: AssetKind) -> Option<DependenciesOf> {
+    inventory::iter::<DecoderRegistration>
+        .into_iter()
+        .filter(|registration| registration.kind == kind)
+        .find_map(|registration| registration.dependencies_of)
 }
 
-/// Returns the direct asset dependencies encoded in `bytes`, by the name of their `kind`.
+/// Returns the direct asset dependencies encoded in `bytes`, a file of `kind` at `path`.
 ///
-/// A dependency the bytes name by path is the UUID `uuid_of` gives that path, a
-/// forward-slash path under `assets/`: pass the resolution the index gives its
-/// own files, so a dependency names the UUID its target is indexed under.
-/// Deduplicated and sorted, so the index stays byte-deterministic. A kind with no
-/// extractor, or bytes that do not decode, give an empty list (the latter logged
-/// at `warn`): one corrupt asset never aborts the index build.
+/// Read by the [reader](dependency_reader) of the kind. A dependency the bytes
+/// name by path is the UUID `uuid_of` gives that path, a forward-slash path
+/// under `assets/`: pass the resolution the index gives its own files, so a
+/// dependency names the UUID its target is indexed under. Deduplicated and
+/// sorted, so the index stays byte-deterministic. A kind with no reader, or
+/// bytes that do not decode, give an empty list (the latter logged at `warn`):
+/// one corrupt asset never aborts the index build.
 pub fn extract_dependencies(
-    kind: &str,
+    kind: AssetKind,
     path: &str,
     bytes: &[u8],
     uuid_of: &dyn Fn(&str) -> AssetUUID,
 ) -> Vec<AssetUUID> {
-    let mut deps = match kind {
-        "material" => material_dependencies(bytes),
-        // Only a module, a file under the script folder, has imports: the path
-        // says whether this file is one.
-        "script" => script_dependencies(path, bytes, uuid_of),
-        // Scenes, prefabs and meshes reference other assets; not extracted yet.
-        "scene" => Vec::new(),
-        "prefab" => Vec::new(),
-        "mesh" => Vec::new(),
-        // Leaf assets (textures, sounds, shaders, fonts) have no outbound
-        // asset references.
-        _ => Vec::new(),
+    let Some(read) = dependency_reader(kind) else {
+        return Vec::new();
     };
+    let mut deps = read(path, bytes, uuid_of);
     deps.sort();
     deps.dedup();
     deps
 }
 
-/// Collects the UUIDs, by `uuid_of`, of the modules a `.erg` script imports.
-///
-/// They are the script's dependencies in the asset index. Script hot reload
-/// reads imports from the files instead, an `.erg` edited in place being never
-/// reindexed. Bytes that are not UTF-8 contribute nothing: the decoder reports them.
-fn script_dependencies(
-    path: &str,
-    bytes: &[u8],
-    uuid_of: &dyn Fn(&str) -> AssetUUID,
-) -> Vec<AssetUUID> {
-    let Ok(source) = std::str::from_utf8(bytes) else {
-        log::warn!("asset index: script '{path}' is not valid UTF-8");
-        return Vec::new();
-    };
-
-    // An `import` is written from the script folder, not from the importing
-    // file — `"combat/damage.erg"` means the same thing wherever it is written,
-    // which lets a file move without rewriting its importers. An `.erg` outside
-    // that folder is no script: it imports nothing, because nothing compiles it.
-    if crate::script::layout::module_of(path).is_none() {
-        return Vec::new();
-    }
-    let root = crate::script::layout::SCRIPT_DIR;
-    khora_script::modules::imports_of(source)
-        .into_iter()
-        // In normal form, as the compiler reads it; one it refuses names no
-        // module, and one the engine serves from memory names no file.
-        .filter_map(|import| khora_script::modules::normalise(&import).ok())
-        .filter(|import| !khora_script::ENGINE_MODULES.contains(&import.as_str()))
-        .map(|import| uuid_of(&format!("{root}/{import}")))
-        .collect()
-}
-
-/// Collects the texture UUIDs a `.kmat` material references, possibly repeated.
-///
-/// A material that does not decode contributes nothing, with a `warn`.
-fn material_dependencies(bytes: &[u8]) -> Vec<AssetUUID> {
-    let Some(material) = decode_material(bytes) else {
-        log::warn!("asset index: skipping unreadable material while extracting dependencies");
-        return Vec::new();
-    };
-
-    material.textures()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use khora_core::asset::{AssetUUID, StandardMaterial};
+    use khora_core::asset::{kinds, AssetUUID, StandardMaterial};
     use khora_data::scene::material_to_json;
 
     /// Renders a `StandardMaterial` as the `.kmat` RON bytes the decoder
@@ -121,273 +72,154 @@ mod tests {
     }
 
     /// Extracts with every path on its `new_v5` default, as an index with no registry.
-    fn extract(kind: &str, path: &str, bytes: &[u8]) -> Vec<AssetUUID> {
+    fn extract(kind: AssetKind, path: &str, bytes: &[u8]) -> Vec<AssetUUID> {
         extract_dependencies(kind, path, bytes, &AssetUUID::new_v5)
-    }
-
-    #[test]
-    fn material_with_two_textures_yields_both_sorted_deduped() {
-        let base = AssetUUID::new_v5("textures/base.png");
-        let normal = AssetUUID::new_v5("textures/normal.png");
-        let material = StandardMaterial {
-            base_color_texture: Some(base),
-            // Reuse the base-color texture in a second slot to exercise dedup.
-            metallic_roughness_texture: Some(base),
-            normal_map: Some(normal),
-            ..Default::default()
-        };
-
-        let deps = extract("material", "materials/m.kmat", &material_to_kmat(&material));
-
-        let mut expected = vec![base, normal];
-        expected.sort();
-        assert_eq!(deps, expected, "deps must contain both textures, deduped");
-        assert_eq!(deps.len(), 2, "the reused texture appears once");
-        assert!(deps.windows(2).all(|w| w[0] <= w[1]), "deps must be sorted");
-    }
-
-    #[test]
-    fn material_lists_its_occlusion_and_both_specular_textures() {
-        let occlusion = AssetUUID::new_v5("textures/ao.png");
-        let specular = AssetUUID::new_v5("textures/specular.png");
-        let specular_color = AssetUUID::new_v5("textures/specular_color.png");
-        let material = StandardMaterial {
-            occlusion_map: Some(occlusion),
-            specular_texture: Some(specular),
-            specular_color_texture: Some(specular_color),
-            ..Default::default()
-        };
-
-        let deps = extract("material", "materials/m.kmat", &material_to_kmat(&material));
-
-        let mut expected = vec![occlusion, specular, specular_color];
-        expected.sort();
-        assert_eq!(deps, expected, "occlusion, specular and specular colour");
-    }
-
-    #[test]
-    fn material_lists_every_texture_slot_of_a_kmat() {
-        let slots: Vec<AssetUUID> = [
-            "base", "mr", "normal", "emissive", "ao", "specular", "spec_col",
-        ]
-        .iter()
-        .map(|name| AssetUUID::new_v5(&format!("textures/{name}.png")))
-        .collect();
-        let material = StandardMaterial {
-            base_color_texture: Some(slots[0]),
-            metallic_roughness_texture: Some(slots[1]),
-            normal_map: Some(slots[2]),
-            emissive_texture: Some(slots[3]),
-            occlusion_map: Some(slots[4]),
-            specular_texture: Some(slots[5]),
-            specular_color_texture: Some(slots[6]),
-            ..Default::default()
-        };
-
-        let deps = extract("material", "materials/m.kmat", &material_to_kmat(&material));
-
-        let mut expected = slots;
-        expected.sort();
-        assert_eq!(deps, expected, "every set slot is a dependency");
-    }
-
-    #[test]
-    fn material_without_textures_yields_empty() {
-        let material = StandardMaterial::default();
-        let deps = extract("material", "materials/m.kmat", &material_to_kmat(&material));
-        assert!(
-            deps.is_empty(),
-            "an untextured material has no dependencies"
-        );
-    }
-
-    #[test]
-    fn corrupt_material_yields_empty_without_panic() {
-        let deps = extract("material", "a/b.dat", b"this is not a valid kmat");
-        assert!(deps.is_empty(), "a corrupt material contributes no deps");
     }
 
     #[test]
     fn unhandled_type_yields_empty() {
         // Textures, scenes, etc. are not parsed for outbound references.
-        assert!(extract("texture", "a/b.dat", b"\x89PNG\r\n").is_empty());
-        assert!(extract("scene", "a/b.dat", b"(entities: [])").is_empty());
-        assert!(extract("mesh", "a/b.dat", b"glTF binary").is_empty());
+        assert!(extract(kinds::TEXTURE, "a/b.dat", b"\x89PNG\r\n").is_empty());
+        assert!(extract(kinds::SCENE, "a/b.dat", b"(entities: [])").is_empty());
+        assert!(extract(kinds::MESH, "a/b.dat", b"glTF binary").is_empty());
     }
 
-    mod script_tests {
+    mod reader_tests {
+        use std::collections::BTreeSet;
+
         use super::super::*;
-        use super::extract;
-        use crate::asset::id_registry::AssetIdRegistry;
+        use super::{kinds, material_to_kmat, StandardMaterial};
+        use crate::asset::decoder_registration::DecoderRegistration;
 
-        /// Extracts with every path resolved through `registry`, as the index does.
-        fn extract_through(registry: &AssetIdRegistry, path: &str, bytes: &[u8]) -> Vec<AssetUUID> {
-            extract_dependencies("script", path, bytes, &|rel| registry.resolve(rel))
+        /// The key of the material fixture under `assets/`.
+        const MATERIAL_PATH: &str = "materials/wood.kmat";
+
+        /// The key of the script fixture under `assets/`, a module of the script folder.
+        const SCRIPT_PATH: &str = "scripts/ai/guard.erg";
+
+        /// Resolves `path` to a UUID that is no path's default, so a dependency shows it came through `uuid_of`.
+        fn resolved(path: &str) -> AssetUUID {
+            AssetUUID::new_v5(&format!("resolved/{path}"))
         }
 
-        #[test]
-        fn a_script_is_a_type_with_an_extractor() {
-            assert!(type_has_dependency_extractor("script"));
-            assert!(!type_has_dependency_extractor("texture"));
+        /// Returns a `.kmat` naming two textures, one in two slots, and its dependencies, sorted.
+        fn textured_material() -> (Vec<u8>, Vec<AssetUUID>) {
+            let base = AssetUUID::new_v5("textures/base.png");
+            let normal = AssetUUID::new_v5("textures/normal.png");
+            let material = StandardMaterial {
+                base_color_texture: Some(base),
+                metallic_roughness_texture: Some(base),
+                normal_map: Some(normal),
+                ..Default::default()
+            };
+            let mut expected = vec![base, normal];
+            expected.sort();
+            (material_to_kmat(&material), expected)
         }
 
-        /// **An import is recorded as a dependency on the module it names.**
-        #[test]
-        fn an_import_becomes_the_uuid_of_the_file_it_names() {
-            let source = br#"import "combat/damage.erg";
-                             fn void Main() { }"#;
-            let deps = extract("script", "scripts/ai/guard.erg", source);
-
-            assert_eq!(deps, vec![AssetUUID::new_v5("scripts/combat/damage.erg")]);
+        /// Returns a module importing two others, one twice, and its dependencies by [`resolved`], sorted.
+        fn importing_module() -> (&'static [u8], Vec<AssetUUID>) {
+            let source: &'static [u8] = br#"import "combat/damage.erg";
+                                            import "shared.erg";
+                                            import "combat/damage.erg";
+                                            fn void Main() { }"#;
+            let mut expected = vec![
+                resolved("scripts/combat/damage.erg"),
+                resolved("scripts/shared.erg"),
+            ];
+            expected.sort();
+            (source, expected)
         }
 
-        /// An import means the same thing wherever it is written, which is what
-        /// lets a file be moved without rewriting the files that import it.
-        #[test]
-        fn an_import_is_relative_to_the_root_not_to_the_importing_file() {
-            let source = br#"import "shared.erg"; fn void Main() { }"#;
-
-            let shallow = extract("script", "scripts/a.erg", source);
-            let deep = extract("script", "scripts/very/deep/b.erg", source);
-
-            assert_eq!(shallow, deep, "the same import names the same module");
-            assert_eq!(shallow, vec![AssetUUID::new_v5("scripts/shared.erg")]);
+        /// Returns the reader the registration of `kind` gives, failing when it gives none.
+        fn registered_reader(kind: AssetKind) -> DependenciesOf {
+            inventory::iter::<DecoderRegistration>
+                .into_iter()
+                .find(|registration| registration.kind == kind)
+                .unwrap_or_else(|| panic!("a decoder of `{}` is registered", kind.name()))
+                .dependencies_of
+                .unwrap_or_else(|| panic!("the `{}` registration has no reader", kind.name()))
         }
 
-        /// **An import names its module in normal form**, as the compiler reads
-        /// it: `./combat/damage.erg` and `combat\damage.erg` are `combat/damage.erg`.
-        #[test]
-        fn an_import_spelled_another_way_depends_on_the_module_it_names() {
-            let source = br#"import "./combat/damage.erg";
-                             import "combat\\damage.erg";
-                             fn void Main() { }"#;
-            let deps = extract("script", "scripts/ai/guard.erg", source);
-
-            assert_eq!(deps, vec![AssetUUID::new_v5("scripts/combat/damage.erg")]);
+        /// Returns what `reader` reads in `bytes`, sorted and deduplicated as the index keeps it.
+        fn read_with(reader: DependenciesOf, path: &str, bytes: &[u8]) -> Vec<AssetUUID> {
+            let mut deps = reader(path, bytes, &resolved);
+            deps.sort();
+            deps.dedup();
+            deps
         }
 
-        /// **An import the compiler refuses names no module**, so it is no dependency.
+        /// **Only the material and script registrations read dependencies**, and
+        /// they read what the index lists for a material's textures and a module's imports.
         #[test]
-        fn an_import_that_names_no_module_is_no_dependency() {
-            let source = br#"import "../outside.erg"; fn void Main() { }"#;
-            let deps = extract("script", "scripts/main.erg", source);
+        fn index_dependencies_come_from_decoder_registrations() {
+            let with_reader: BTreeSet<&str> = inventory::iter::<DecoderRegistration>
+                .into_iter()
+                .filter(|registration| registration.dependencies_of.is_some())
+                .map(|registration| registration.kind.name())
+                .collect();
+            assert_eq!(
+                with_reader,
+                BTreeSet::from([kinds::MATERIAL.name(), kinds::SCRIPT.name()]),
+                "every other registered kind has no reader"
+            );
 
-            assert!(deps.is_empty(), "{deps:?}");
+            let (kmat, textures) = textured_material();
+            let read = read_with(registered_reader(kinds::MATERIAL), MATERIAL_PATH, &kmat);
+            assert_eq!(read, textures, "a material depends on its textures");
+
+            let (module, imports) = importing_module();
+            let read = read_with(registered_reader(kinds::SCRIPT), SCRIPT_PATH, module);
+            assert_eq!(read, imports, "a module depends on the modules it imports");
         }
 
-        /// **An import the engine serves from memory names no file**, so it is no
-        /// dependency: the compiler never reads `scripts/engine/components.erg`.
+        /// **The reader of a kind is that of its decoder registrations**: material
+        /// and script have one; the kinds whose files name no asset have none.
         #[test]
-        fn an_import_the_engine_serves_is_no_dependency() {
-            let source = br#"import "engine/components.erg"; fn void Main() { }"#;
-            let deps = extract("script", "scripts/main.erg", source);
-
-            assert!(deps.is_empty(), "{deps:?}");
-        }
-
-        /// **An import of a renamed module depends on the module's frozen UUID**,
-        /// the one the module is indexed under, not its new path's default.
-        #[test]
-        fn an_import_of_a_renamed_module_depends_on_its_frozen_uuid() {
-            let dir = tempfile::tempdir().expect("a project folder");
-            let mut registry = AssetIdRegistry::load_or_unread(&crate::trust::FileGuard::new(
-                dir.path(),
-                crate::trust::Trust::Project,
-                crate::trust::Refusals::detached(),
-            ));
-            registry.rename("scripts/combat/hurt.erg", "scripts/combat/damage.erg");
-            let source = br#"import "combat/damage.erg"; fn void Main() { }"#;
-
-            let deps = extract_through(&registry, "scripts/ai/guard.erg", source);
-
-            assert_eq!(deps, vec![AssetUUID::new_v5("scripts/combat/hurt.erg")]);
-            assert_eq!(deps, vec![registry.resolve("scripts/combat/damage.erg")]);
-        }
-
-        /// **An import of a module at a path whose default another path holds**
-        /// depends on the module's derived UUID, never on the renamed one's.
-        #[test]
-        fn an_import_of_a_module_at_a_held_default_depends_on_its_derived_uuid() {
-            let dir = tempfile::tempdir().expect("a project folder");
-            let mut registry = AssetIdRegistry::load_or_unread(&crate::trust::FileGuard::new(
-                dir.path(),
-                crate::trust::Trust::Project,
-                crate::trust::Refusals::detached(),
-            ));
-            registry.rename("scripts/shared.erg", "scripts/common.erg");
-            let source = br#"import "shared.erg"; fn void Main() { }"#;
-
-            let deps = extract_through(&registry, "scripts/main.erg", source);
-
-            let derived = registry.resolve("scripts/shared.erg");
-            assert_ne!(derived, AssetUUID::new_v5("scripts/shared.erg"));
-            assert_eq!(deps, vec![derived]);
-        }
-
-        /// **A file at the top of the assets is no script**: it is never compiled,
-        /// so what it imports is no edge for hot-reload to walk.
-        #[test]
-        fn an_erg_at_the_top_level_has_no_edges() {
-            let source = br#"import "helper.erg"; fn void Main() { }"#;
-            let deps = extract("script", "guard.erg", source);
-
-            assert!(deps.is_empty(), "{deps:?}");
-        }
-
-        /// **An `.erg` outside `scripts/` has no edges**, whatever folder or case it is under.
-        #[test]
-        fn an_erg_outside_the_script_folder_has_no_edges() {
-            let source = br#"import "helper.erg"; fn void Main() { }"#;
-
-            for path in [
-                "props/x.erg",
-                "Scripts/x.erg",
-                "scriptsextra/x.erg",
-                "props/scripts/x.erg",
+        fn dependency_reader_is_that_of_the_registrations_of_the_kind() {
+            for kind in [kinds::MATERIAL, kinds::SCRIPT] {
+                assert!(
+                    dependency_reader(kind).is_some(),
+                    "`{}` has a reader",
+                    kind.name()
+                );
+            }
+            for kind in [
+                kinds::TEXTURE,
+                kinds::FONT,
+                kinds::SHADER,
+                kinds::PREFAB,
+                kinds::SCENE,
+                kinds::MESH,
+                kinds::SOUND,
             ] {
-                let deps = extract("script", path, source);
-                assert!(deps.is_empty(), "{path}: {deps:?}");
+                assert!(
+                    dependency_reader(kind).is_none(),
+                    "`{}` has no reader",
+                    kind.name()
+                );
             }
         }
 
-        /// A module's extension is `.erg` in lower case: a file in place spelled
-        /// `.ERG` is no module — nothing compiles it — and imports nothing.
+        /// **`extract_dependencies` lists what the reader of the kind reads**,
+        /// sorted and deduplicated, through the given `uuid_of`.
         #[test]
-        fn a_file_in_place_with_a_capital_extension_has_no_edges() {
-            let source = br#"import "combat/damage.erg"; fn void Main() { }"#;
-            let deps = extract("script", "scripts/ai/Guard.ERG", source);
+        fn extract_dependencies_lists_what_the_reader_of_the_kind_reads() {
+            let (kmat, textures) = textured_material();
+            let reader = dependency_reader(kinds::MATERIAL).expect("a material has a reader");
+            assert_eq!(read_with(reader, MATERIAL_PATH, &kmat), textures);
+            assert_eq!(
+                extract_dependencies(kinds::MATERIAL, MATERIAL_PATH, &kmat, &resolved),
+                textures
+            );
 
-            assert!(deps.is_empty(), "{deps:?}");
-        }
-
-        #[test]
-        fn a_script_with_no_imports_has_no_dependencies() {
-            let deps = extract("script", "scripts/leaf.erg", b"fn void Main() { }");
-            assert!(deps.is_empty());
-        }
-
-        /// Deduplicated and sorted, like every other extractor — the index
-        /// builder's contract is byte-determinism.
-        #[test]
-        fn dependencies_come_back_sorted_and_deduplicated() {
-            let source = br#"import "b.erg";
-                             import "a.erg";
-                             import "b.erg";
-                             fn void Main() { }"#;
-            let deps = extract("script", "scripts/main.erg", source);
-
-            assert_eq!(deps.len(), 2);
-            let mut sorted = deps.clone();
-            sorted.sort();
-            assert_eq!(deps, sorted);
-        }
-
-        /// Reported once, by the decoder — putting the same message in the log
-        /// twice for one mistake helps nobody.
-        #[test]
-        fn bytes_that_are_not_text_contribute_nothing() {
-            let deps = extract("script", "scripts/broken.erg", &[0xff, 0xfe]);
-            assert!(deps.is_empty());
+            let (module, imports) = importing_module();
+            let reader = dependency_reader(kinds::SCRIPT).expect("a script has a reader");
+            assert_eq!(read_with(reader, SCRIPT_PATH, module), imports);
+            assert_eq!(
+                extract_dependencies(kinds::SCRIPT, SCRIPT_PATH, module, &resolved),
+                imports
+            );
         }
     }
 }

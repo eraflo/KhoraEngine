@@ -112,9 +112,18 @@ inventory::submit! {
         register: |svc| {
             svc.register_decoder::<HeightMap>(HEIGHTMAP.name(), HeightMapDecoder);
         },
+        dependencies_of: None,
     }
 }
 ```
+
+**If your files name other assets**, give `dependencies_of` a reader: a plain
+function of the file's path under `assets/`, its bytes and a resolver that turns
+a path the bytes name into the uuid the index gives it, returning the uuids the
+file names. The index records them as the asset's direct dependencies (see
+[Assets — dependency tracking](../concepts/assets.md#dependency-tracking)); the
+material and script decoders are the examples. Leave it `None` when the files name
+nothing: the index then never opens them.
 
 The kind must be `kind_for_extension(ext)` for your extension, or the reader never
 routes your files to the decoder. An extension the engine's table does not list is

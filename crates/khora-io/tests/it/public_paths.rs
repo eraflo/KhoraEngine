@@ -165,7 +165,11 @@ fn declared_relayout_fields(x: &khora_io::script::declared_relayout::DeclaredRel
 }
 
 fn decoder_registration_fields(x: &khora_io::asset::DecoderRegistration) {
-    let _: (&khora_core::asset::AssetKind, _) = (&x.kind, &x.register);
+    let _: (
+        &khora_core::asset::AssetKind,
+        _,
+        &Option<khora_io::asset::DependenciesOf>,
+    ) = (&x.kind, &x.register, &x.dependencies_of);
 }
 
 fn sub_asset_entry_fields(x: &khora_io::asset::SubAssetEntry) {
@@ -409,6 +413,7 @@ fn module_asset_paths_still_resolve() {
     let _: fn(&mut khora_io::asset::AssetService, &str, NoContainer) =
         khora_io::asset::AssetService::register_container;
     let _ = type_name::<khora_io::asset::DecoderRegistration>();
+    let _ = type_name::<khora_io::asset::DependenciesOf>();
     let _ = decoder_registration_fields as fn(&khora_io::asset::DecoderRegistration);
     is_collect::<khora_io::asset::DecoderRegistration>();
     let _ = type_name::<khora_io::asset::DecoderRegistry>();
@@ -781,8 +786,8 @@ fn module_asset_paths_still_resolve() {
     is_default::<khora_io::asset::decoders::texture::TextureDecoder>();
     is_asset_decoder_cpu_texture::<khora_io::asset::decoders::texture::TextureDecoder>();
     let _ = khora_io::asset::extract_dependencies;
+    let _ = khora_io::asset::dependency_reader;
     let _ = khora_io::asset::should_skip_file;
-    let _ = khora_io::asset::type_has_dependency_extractor;
 }
 
 #[test]

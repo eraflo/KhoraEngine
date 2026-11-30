@@ -333,10 +333,13 @@ sixteenth of that.
 
 An asset's metadata records its **direct dependencies** — the uuids of the other
 assets it references — so a loader can fetch them without decoding the asset
-first. They are extracted while the index is built, by one function keyed on the
-asset's type name (`khora-io/src/asset/dependencies.rs`).
+first. They are read while the index is built, by the **dependency reader** of
+the kind's decoder registration (`DecoderRegistration::dependencies_of`): the
+decoder that knows a format also knows what its files name. A kind whose
+registration has no reader names nothing, and its files are never opened by the
+index: a texture or a sound costs one look at its size.
 
-Two types are extracted:
+Two kinds have a reader:
 
 - a **material** (`.kmat`) records the textures its slots name — base colour,
   metallic-roughness, normal, emissive, occlusion, specular, specular colour —
