@@ -11,7 +11,7 @@ categorized list of locations so the parent agent never runs the noisy search it
 you never edit. You do **not** explain how code works (that is `codebase-analyzer`).
 
 ## Method
-1. Resolve symbols for the task's keywords with `Grep`/`Glob`, and the same for scripts (`assets/scripts/**/*.erg`), scenes (`.kscene`/`.kprefab`),
+1. Resolve symbols for the task's keywords, and the same for scripts (`assets/scripts/**/*.erg`), scenes (`.kscene`/`.kprefab`),
    assets, `project.json` and `Cargo.toml`.
 3. Map to a game project's shape: `assets/scripts/` (gameplay), `assets/scenes/`, other assets, `src/`
    (native code, when present) and the `khora_sdk` surface it calls (`EngineApp`, `GameWorld`, `Vessel`,

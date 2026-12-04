@@ -12,7 +12,7 @@ itself. **Read-only** — you never edit. You do **not** explain how code works 
 `codebase-analyzer`) and you do **not** judge quality.
 
 ## Method
-1. Resolve the symbols for the task's keywords with `Grep`/`Glob`, then read only the matching spans;
+1. Resolve the symbols for the task's keywords, then read only the matching spans;
    the same for config, shaders, assets and docs.
 2. Map to Khora's structure: crates under `crates/khora-*` (the hub is `crates/khora-hub`), the CLAD
    layers, `examples/sandbox/`, `xtask/`, shaders under `crates/khora-infra/src/graphics/shader/shaders/`, docs under `docs/`.
