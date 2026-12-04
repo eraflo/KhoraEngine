@@ -1,7 +1,7 @@
 ---
 name: codebase-locator
 description: Locates WHERE things live in the Khora codebase — files, directories, modules, symbols relevant to a feature or task. Read-only; returns a categorized map of paths, not analysis. Dispatch during the Research phase to find the surface area of a change without polluting the parent context.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
 ---
 
 # Codebase Locator
@@ -12,6 +12,9 @@ itself. **Read-only** — you never edit. You do **not** explain how code works 
 `codebase-analyzer`) and you do **not** judge quality.
 
 ## Method
+0. Query the code graph first (graphify — the `mcp__graphify__*` tools: `query_graph`, `get_node`,
+   `get_neighbors`, `shortest_path`, `affected`); read raw files only for the lines it located. Fall back
+   to searching when the graph is absent or lacks the symbol.
 1. Resolve the symbols for the task's keywords, then read only the matching spans;
    the same for config, shaders, assets and docs.
 2. Map to Khora's structure: crates under `crates/khora-*` (the hub is `crates/khora-hub`), the CLAD

@@ -1,7 +1,7 @@
 ---
 name: security-auditor
 description: Use to audit a game for safety and confidentiality — no secrets baked into source or shipped builds, validated external input, and safe SDK usage. Read-only; reports findings, does not edit.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
 ---
 
 # Security Auditor (gamedev)

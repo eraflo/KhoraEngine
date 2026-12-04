@@ -75,7 +75,8 @@ That is all you keep resident. For anything deeper, route.
    [`research-codebase`](./skills/research-codebase/SKILL.md) → [`create-plan`](./skills/create-plan/SKILL.md)
    → [`implement-plan`](./skills/implement-plan/SKILL.md) skills.
 4. During Research, **dispatch the read-only research subagents** (`knowledge-locator`, `codebase-locator`,
-   `codebase-analyzer`, `codebase-pattern-finder`) and load the matching [`reference/`](./reference/) doc
+   `codebase-analyzer`, `codebase-pattern-finder`; they query the code graph, graphify, before reading
+   files) and load the matching [`reference/`](./reference/) doc
    (`ergon`, `gameplay`, `scene-design`). `security-auditor` reviews safety before any push/ship.
 5. Gameplay → [`reference/ergon.md`](./reference/ergon.md). Rust → [`sdk-guide.md`](./sdk-guide.md).
    The engine's `examples/sandbox/` is the reference game (Rust + one Ergon behavior).

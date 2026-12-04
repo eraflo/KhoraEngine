@@ -12,6 +12,7 @@ import {
 } from '../lib/core.mjs';
 import { PROVIDERS, generateAgentsMd } from '../lib/providers.mjs';
 import { bootstrapTools } from '../lib/tooling.mjs';
+import { installGraphifyGitHooks, removeGraphifyGitHooks } from '../lib/graphify.mjs';
 import { scanSecrets } from '../lib/secrets.mjs';
 import { sweep } from '../lib/sweep.mjs';
 import { hookPath } from '../lib/lint.mjs';
@@ -54,13 +55,14 @@ function generateFor(ctx, providers) {
   writeManifest(ctx, m);
   rewriteGitignore(ctx);
   installGitHook(ctx);
+  installGraphifyGitHooks(ctx);
   return generated;
 }
 
 function cmdInstall(ctx, args, flags) {
   const providers = resolveProviders(args);
   log.step(`Installing ${ctx.profile} wrappers: ${providers.join(', ')}`);
-  // Bootstrap tooling FIRST (rtk, ripgrep, impeccable) so the generated wrappers
+  // Bootstrap tooling FIRST (rtk, ripgrep, graphify, impeccable) so the generated wrappers
   // can reference tools that are actually present.
   bootstrapTools(ctx, { noTools: flags.has('--no-tools') });
   const generated = generateFor(ctx, providers);
@@ -117,6 +119,7 @@ function cmdUninstall(ctx, args) {
     writeManifest(ctx, m);
     rewriteGitignore(ctx);
     removeGitHook(ctx);
+    removeGraphifyGitHooks(ctx);
     log.step(`Uninstalled all ${ctx.profile} wrappers.`);
   }
 }

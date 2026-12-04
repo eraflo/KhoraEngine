@@ -116,6 +116,8 @@ export function rewriteGitignore(ctx) {
   const paths = new Set();
   paths.add('.agent/.khora-ai.json');
   paths.add('.khora/'); // project-local tool home (gitignored tool state)
+  // The code graph graphify builds (large, per machine, rebuilt after each commit).
+  paths.add('graphify-out/');
   // Per-machine Claude overrides (e.g. local permissions) live here, outside the
   // manifest, so they must never be committed.
   paths.add('.claude/settings.local.json');

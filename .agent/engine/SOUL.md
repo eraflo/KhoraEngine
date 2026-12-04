@@ -88,7 +88,8 @@ That is all you keep resident. For anything deeper, research.
    [`research-codebase`](./skills/research-codebase/SKILL.md) → [`create-plan`](./skills/create-plan/SKILL.md)
    → [`implement-plan`](./skills/implement-plan/SKILL.md) skills.
 4. During Research, **dispatch the read-only research subagents** (`knowledge-locator`, `codebase-locator`,
-   `codebase-analyzer`, `codebase-pattern-finder`) and load the matching [`reference/`](./reference/) doc
+   `codebase-analyzer`, `codebase-pattern-finder`; they query the code graph, graphify, before reading
+   files) and load the matching [`reference/`](./reference/) doc
    for domain hard rules. `security-auditor` reviews safety before any push.
 5. For a recurring task (add a lane, a family, a component, build+test…), run the matching skill in [`skills/`](./skills/).
 6. For any design / UI-UX decision, use **`/impeccable`**.

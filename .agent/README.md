@@ -74,6 +74,9 @@ node .agent/<profile>/installer/bin/khora-ai.mjs list            # show install 
    - a **secret-scan** `pre-commit` hook — blocks commits containing secrets.
 3. **Bootstraps tooling** (best-effort, `--no-tools` to skip): **rtk** (Rust Token Killer — detected, or
    installed from [rtk-ai/rtk](https://github.com/rtk-ai/rtk) and added to PATH if missing), **ripgrep**,
+   **graphify** (the code graph agents query first — installed with uv, pipx or pip if missing, the graph
+   built into the gitignored `graphify-out/`, refreshed by a `post-commit`/`post-merge`/`post-rewrite`/
+   `post-checkout` block, served to Claude Code by a generated `.mcp.json` and steered to by its hooks),
    and **impeccable** (the `/impeccable` design authority). Project-local tool state lives in a gitignored
    `.khora/` folder.
 4. **Gitignores every generated artifact** via a managed block in `.gitignore`, and records the install in

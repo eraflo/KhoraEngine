@@ -1,7 +1,7 @@
 ---
 name: test-writer
 description: Writes the tests for a planned change BEFORE it is implemented, from the plan or spec alone — each test must fail, for the right reason, when it is handed back. Writes tests and compile-only signature stubs (`todo!()` bodies), never logic. Dispatch at the start of the Implement phase, in a fresh context, before the main agent writes any implementation.
-tools: Read, Grep, Glob, Write, Edit, Bash
+tools: Read, Grep, Glob, Write, Edit, Bash, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
 ---
 
 # Test Writer

@@ -5,6 +5,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { writeFileRecording, copyTreeRecording, exists, log } from './core.mjs';
+import { GRAPHIFY_RULE, MCP_SERVER, mergeGraphifyHooks, which, writeMcpJson } from './graphify.mjs';
 
 // Remove every child of `dir` except the names in `keep`. Used before a
 // verbatim copy so files dropped from the canonical source (e.g. a retired
@@ -82,6 +83,8 @@ ${e.identity}
 ${e.rules.map((r) => `- ${r}`).join('\n')}
 
 ## Tooling
+${GRAPHIFY_RULE}
+
 Token-optimized commands via **rtk**. For any design /
 UI-UX task, use **\`/impeccable\`**. For non-trivial work, follow the **RPI** loop
 (\`/research-codebase\` → \`/create-plan\` → \`/implement-plan\`); dispatch read-only research subagents
@@ -105,7 +108,14 @@ export function generateClaude(ctx, generated) {
   const settingsPath = path.join(root, '.claude', 'settings.json');
   let settings = {};
   if (exists(settingsPath)) { try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch {} }
-  settings.hooks = mergeClaudeHooks(settings.hooks ?? {}, ctx);
+  settings.hooks = mergeGraphifyHooks(mergeClaudeHooks(settings.hooks ?? {}, ctx));
+  // The code graph, served to agents (and their subagents) as an MCP server the
+  // project approves, so no prompt asks for it.
+  const served = writeMcpJson(ctx, generated);
+  const approved = new Set(settings.enabledMcpjsonServers ?? []);
+  if (served) approved.add(MCP_SERVER); else approved.delete(MCP_SERVER);
+  if (approved.size) settings.enabledMcpjsonServers = [...approved].sort();
+  else delete settings.enabledMcpjsonServers;
   // Strip the legacy headroom redirect if a previous install wrote it. Headroom only
   // ever routed the `claude` CLI, never the Desktop GUI (which hard-codes its endpoint),
   // so the integration was removed; this cleans it up on the next regeneration.
@@ -114,7 +124,7 @@ export function generateClaude(ctx, generated) {
     if (Object.keys(settings.env).length === 0) delete settings.env;
   }
   writeFileRecording(ctx, settingsPath, JSON.stringify(settings, null, 2) + '\n', generated);
-  log.ok('Claude Code wrappers (CLAUDE.md, .claude/agents, .claude/skills, .claude/settings.json)');
+  log.ok('Claude Code wrappers (CLAUDE.md, .claude/agents, .claude/skills, .claude/settings.json, .mcp.json)');
 }
 
 export function mergeClaudeHooks(hooks, ctx) {
@@ -162,6 +172,7 @@ Hard rules:
 ${e.rules.map((r) => `- ${r}`).join('\n')}
 
 Full rules in \`${canon(ctx.profile, 'RULES.md')}\`; map in \`${canon(ctx.profile, 'index.md')}\`.
+${GRAPHIFY_RULE}
 For design, use /impeccable.
 `;
   writeFileRecording(ctx, path.join(rulesDir, '000-index.mdc'), index, generated);
@@ -250,6 +261,9 @@ export function generateGemini(ctx, generated) {
     // Gemini reads the canonical docs through the @imports in GEMINI.md.
     _khoraAi: { profile: ctx.profile, source: canon(ctx.profile, '') },
   };
+  // The code graph, as for Claude Code.
+  const mcp = which('graphify-mcp');
+  if (mcp) settings.mcpServers = { [MCP_SERVER]: { command: mcp, args: ['graphify-out/graph.json'] } };
   writeFileRecording(ctx, path.join(root, '.gemini', 'settings.json'), JSON.stringify(settings, null, 2) + '\n', generated);
   log.ok('Gemini CLI wrappers (GEMINI.md, .gemini/settings.json)');
 }

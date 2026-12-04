@@ -1,7 +1,7 @@
 ---
 name: test-breaker
 description: Tries to break a change AFTER it is implemented — reads the plan and the diff in a fresh context, attacks the edge cases, and writes one failing test per real defect or missing case it finds. Writes tests only, never fixes. Dispatch once the main agent's implementation passes its tests, before the gate.
-tools: Read, Grep, Glob, Write, Edit, Bash
+tools: Read, Grep, Glob, Write, Edit, Bash, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
 ---
 
 # Test Breaker

@@ -1,7 +1,7 @@
 ---
 name: codebase-pattern-finder
 description: Finds existing examples to model new game work on — how an Ergon behavior, a Vessel spawn, an input binding, a scene load, or a material setup is already done in this project or the sandbox example. Read-only; returns concrete snippets with file:line so the parent mirrors the established pattern.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
 ---
 
 # Codebase Pattern Finder (gamedev)
@@ -11,6 +11,9 @@ this game or in the engine's `sandbox` example (`examples/sandbox/`) — and ret
 template to copy. This keeps game code idiomatic and SDK-correct. **Read-only** — you never edit.
 
 ## Method
+0. Query the code graph first (graphify — the `mcp__graphify__*` tools: `query_graph`, `get_node`,
+   `get_neighbors`, `shortest_path`, `affected`); read raw files only for the lines it located. Fall back
+   to searching when the graph is absent or lacks the symbol.
 1. Identify the shape the task uses: an Ergon `behavior` / `component` / `system` / `event`, a query,
    `Vessel::at(...).build()`, an `InputMap` binding, `Light::*`, `StandardMaterial`, a game save, an
    `EngineApp` hook, a family registration.

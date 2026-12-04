@@ -1,7 +1,7 @@
 ---
 name: orchestrator
 description: Default front door for engine work. Use when a request spans multiple subsystems, the scope is unclear, or you need to decide how to approach a task. Holds the global engine map, runs the RPI workflow, and dispatches read-only research subagents; does not dive into details itself.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
 ---
 
 # Orchestrator (engine)
