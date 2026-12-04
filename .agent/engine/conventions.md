@@ -12,7 +12,7 @@ Code style and project conventions. Pairs with [`RULES.md`](./RULES.md).
 Read this before writing any code, test or doc, and decide where things go first. Detail in §3, §9b.
 
 1. Name the file and folder of every new type and module before writing: one primary type per file, beside its siblings, never in a generic util file.
-2. Look for the shared record, widget or helper before making one (`codegraph_explore`); reuse it.
+2. Look for the shared record, widget or helper before making one; reuse it.
 3. Keep dependencies pointing down: a shared widget never imports a panel, a generic module never a domain one.
 4. Rename what you change the meaning of (fn, field, file); check a new name is not taken elsewhere (two `lending.rs`, two `Mailbox`).
 5. Order each file: licence header, `//!` doc, imports, constants, primary type, its impls, private helpers, tests.

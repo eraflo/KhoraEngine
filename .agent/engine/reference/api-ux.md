@@ -45,7 +45,7 @@ private.
 - Keep the gamedev profile ([`../../gamedev/`](../../gamedev/)) in sync: a public-API change should be
   reflected in the gamedev `sdk-guide.md` and skills.
 
-Use codegraph to check what each re-export pulls in.
+Check what each re-export pulls in.
 
 ## Skills
 - [`add-a-component`](../skills/add-a-component/SKILL.md) — when surfacing a new component to game code.

@@ -82,7 +82,7 @@ ${e.identity}
 ${e.rules.map((r) => `- ${r}`).join('\n')}
 
 ## Tooling
-Query the **codegraph** MCP before grepping. Token-optimized commands via **rtk**. For any design /
+Token-optimized commands via **rtk**. For any design /
 UI-UX task, use **\`/impeccable\`**. For non-trivial work, follow the **RPI** loop
 (\`/research-codebase\` → \`/create-plan\` → \`/implement-plan\`); dispatch read-only research subagents
 for context control (see \`${canon(p, 'workflow-rpi.md')}\`). When implementing: **tests first** by the
@@ -162,7 +162,7 @@ Hard rules:
 ${e.rules.map((r) => `- ${r}`).join('\n')}
 
 Full rules in \`${canon(ctx.profile, 'RULES.md')}\`; map in \`${canon(ctx.profile, 'index.md')}\`.
-Query codegraph before grepping. For design, use /impeccable.
+For design, use /impeccable.
 `;
   writeFileRecording(ctx, path.join(rulesDir, '000-index.mdc'), index, generated);
 

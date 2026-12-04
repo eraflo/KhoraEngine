@@ -16,7 +16,7 @@ load what the task needs, not the whole tree.
 | [`RULES.md`](./RULES.md) | always | Must always / never, boundaries, permission model. |
 | [`workflow-rpi.md`](./workflow-rpi.md) | always | The Research → Plan → Implement loop + context discipline. |
 | [`conventions.md`](./conventions.md) | on demand | Naming, code patterns, file layout, bind-group budget. |
-| [`architecture.md`](./architecture.md) | on demand | CLAD map, crate map, trait map, components, file locations, codegraph. |
+| [`architecture.md`](./architecture.md) | on demand | CLAD map, crate map, trait map, components, file locations. |
 | [`security-privacy.md`](./security-privacy.md) | on demand | No dangerous code, never push secrets. |
 
 ## Knowledge (persistent memory)
@@ -85,7 +85,6 @@ during Research and Implement. Replaces the former per-domain "expert" agents.
 |---|---|
 | [`../README.md`](../README.md) | Profiles overview + installer commands. |
 | [`../../docs/src/`](../../docs/src/) | The book (human narrative), built by the docs site in `docs/site/`. |
-| codegraph MCP | Symbol/edge graph — query before grepping (see [`architecture.md`](./architecture.md)). |
 
 ---
 

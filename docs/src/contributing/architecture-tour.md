@@ -80,9 +80,6 @@ Three facts make the codebase legible once you start reading it:
 - **A subsystem is a family.** Its folder in `khora-lanes/src/<family>/` holds
   its `LaneFamily`, its lanes and its `registration.rs`; its agent is the engine's
   one `LaneAgent`. Read the folder, not an agent type.
-- **Query the codegraph before grepping.** The repo ships a codegraph index of
-  every symbol and edge. Use it to jump straight to a definition, find callers, or
-  see what a change would impact, instead of text-searching the tree.
 
 ## Backends a concurrent wave reaches
 

@@ -91,8 +91,7 @@ That is all you keep resident. For anything deeper, research.
    `codebase-analyzer`, `codebase-pattern-finder`) and load the matching [`reference/`](./reference/) doc
    for domain hard rules. `security-auditor` reviews safety before any push.
 5. For a recurring task (add a lane, a family, a component, build+test…), run the matching skill in [`skills/`](./skills/).
-6. Use the **codegraph** MCP server to locate symbols *before* grepping (see [`architecture.md`](./architecture.md)).
-7. For any design / UI-UX decision, use **`/impeccable`**.
-8. Record durable findings in [`knowledge/`](./knowledge/MEMORY.md); never commit secrets ([`security-privacy.md`](./security-privacy.md)).
+6. For any design / UI-UX decision, use **`/impeccable`**.
+7. Record durable findings in [`knowledge/`](./knowledge/MEMORY.md); never commit secrets ([`security-privacy.md`](./security-privacy.md)).
 
 *The soul is who you are. The index is where everything else lives.*

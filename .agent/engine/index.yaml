@@ -23,7 +23,7 @@ docs:
     tags: [style, naming, patterns, file-layout, bind-groups]
   - path: architecture.md
     load: on_demand
-    tags: [clad, crates, traits, components, file-locations, codegraph]
+    tags: [clad, crates, traits, components, file-locations]
   - path: security-privacy.md
     load: on_demand
     tags: [security, privacy, secrets, unsafe]

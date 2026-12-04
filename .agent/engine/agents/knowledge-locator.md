@@ -1,7 +1,7 @@
 ---
 name: knowledge-locator
 description: Discovers relevant prior knowledge — past research docs, plans, architecture decisions, and working memory — in docs/research/, docs/plans/, and .agent/engine/knowledge/. Read-only; returns a short annotated index so the parent reuses existing findings instead of re-researching. Dispatch at the start of the Research phase.
-tools: Read, Grep, Glob, mcp__codegraph__codegraph_context, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_trace
+tools: Read, Grep, Glob
 ---
 
 # Knowledge Locator

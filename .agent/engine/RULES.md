@@ -182,7 +182,7 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
 
 - Only modify files inside the `KhoraEngine` workspace.
 - **Never edit generated AI wrappers** — `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.claude/`, `.cursor/`, `.gemini/`. They are regenerated from `.agent/engine/` by the installer. Edit the canonical source here, not the copies.
-- Don't touch `target/`, `Cargo.lock` (unless intentionally bumping deps), `.codegraph/`, or vendored code.
+- Don't touch `target/`, `Cargo.lock` (unless intentionally bumping deps), or vendored code.
 - Don't modify `.github/workflows/` without asking.
 
 ## 10 — Permission model
@@ -191,7 +191,7 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
   report and a wait for the owner to check what was done; never chain into the next step on your own.
   See [`workflow-rpi.md`](./workflow-rpi.md).
 
-- **No prompt:** read any file, run `cargo gate` / `cargo t` / `cargo run`, query the codegraph MCP, lint.
+- **No prompt:** read any file, run `cargo gate` / `cargo t` / `cargo run`, lint.
 - **Ask first:** installing dependencies, any `git` write op (commit/push/branch/reset), deleting files or branches, full release builds, modifying CI.
 - **Never without explicit user permission:** push to git, create PRs, modify CI/workflows.
 

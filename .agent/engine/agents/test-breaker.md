@@ -1,7 +1,7 @@
 ---
 name: test-breaker
 description: Tries to break a change AFTER it is implemented — reads the plan and the diff in a fresh context, attacks the edge cases, and writes one failing test per real defect or missing case it finds. Writes tests only, never fixes. Dispatch once the main agent's implementation passes its tests, before the gate.
-tools: Read, Grep, Glob, Write, Edit, Bash, mcp__codegraph__codegraph_context, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_trace
+tools: Read, Grep, Glob, Write, Edit, Bash
 ---
 
 # Test Breaker

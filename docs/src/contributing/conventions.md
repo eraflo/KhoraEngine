@@ -14,8 +14,7 @@ Decide where things go before writing any code, test or doc:
 
 1. Name the file and folder of every new type and module first: one primary type
    per file, beside its siblings, never in a generic util file.
-2. Look for the shared record, widget or helper before making one (the codegraph
-   first); reuse it.
+2. Look for the shared record, widget or helper before making one; reuse it.
 3. Keep dependencies pointing down: a shared widget never imports a panel, a
    generic module never a domain one.
 4. Rename what you change the meaning of (a function, a field, a file); check a

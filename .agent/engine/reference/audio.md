@@ -25,7 +25,7 @@ Spatial 3D audio mixing, the RT-thread mix bus boundary, device/stream lifecycle
   per-frame state, no new agent type.
 - No `unwrap()` on device open / stream errors — log and degrade gracefully (see `sandbox` `main.rs` audio setup).
 
-Audio goes through the `AudioMixBus` (the RT-thread boundary). Use codegraph to map the device / stream /
+Audio goes through the `AudioMixBus` (the RT-thread boundary). Map the device / stream /
 mixing-lane wiring before editing — confirm the data path in code rather than assuming it.
 
 ## Skills

@@ -57,7 +57,7 @@ function generateFor(ctx, providers) {
 function cmdInstall(ctx, args, flags) {
   const providers = resolveProviders(args);
   log.step(`Installing ${ctx.profile} wrappers: ${providers.join(', ')}`);
-  // Bootstrap tooling FIRST (rtk, codegraph, impeccable) so the generated wrappers
+  // Bootstrap tooling FIRST (rtk, ripgrep, impeccable) so the generated wrappers
   // can reference tools that are actually present.
   bootstrapTools(ctx, { noTools: flags.has('--no-tools') });
   const generated = generateFor(ctx, providers);

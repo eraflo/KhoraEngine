@@ -23,7 +23,7 @@
 //! the tests here run them over the whole tree.
 //!
 //! Rust checks scan `crates/*/src`, `xtask/src` and `examples/*/src`. Every
-//! walk skips `target/`, `.git/`, `.codegraph/` and `node_modules/` at any
+//! walk skips `target/`, `.git/` and `node_modules/` at any
 //! depth; the generated wrappers and tool state at the root (`.claude/`,
 //! `.cursor/`, `.gemini/`, `.gitagent/`, `.khora/`, `.impeccable/`,
 //! `.dist/`); and any directory holding a `.git` entry — a worktree,

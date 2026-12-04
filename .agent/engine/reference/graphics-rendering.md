@@ -32,7 +32,7 @@ HDR/tone mapping, post-processing, GPU occupancy and synchronization (no Vulkan 
 - Decoders normalise: a glTF decoded as a `Mesh` is its default scene as one mesh (node transforms baked, strips/fans → lists, flat normals when NORMAL is absent).
 - For any visual-design decision (editor look, debug viz style), use `/impeccable`.
 
-Use codegraph to trace lane↔shader↔backend wiring before editing.
+Trace lane↔shader↔backend wiring before editing.
 
 ## Skills
 - [`add-a-shader`](../skills/add-a-shader/SKILL.md) — add a `.wgsl` + pipeline (4-group budget).

@@ -7,12 +7,6 @@ Dense reference for AI agents. Full narrative in [`../../docs/src/concepts/clad.
 
 ---
 
-## 0 — Use codegraph first
-
-A **codegraph** MCP server indexes every symbol, edge and file in the workspace (~1 s behind writes).
-Query `codegraph_explore` with a question or the symbol names before grepping or reading whole files:
-it returns their source and the call paths between them. Use Read/Grep only for what it did not cover.
-
 ## 1 — CLAD layers
 
 ```

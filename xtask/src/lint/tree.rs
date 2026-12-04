@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// Directory names never walked into, wherever they appear.
-pub const SKIP_DIRS: &[&str] = &["target", ".git", ".codegraph", "node_modules"];
+pub const SKIP_DIRS: &[&str] = &["target", ".git", "node_modules"];
 
 /// Directories at the repository root never walked into: generated AI
 /// wrappers and tool state, not part of the tree the checks govern.
@@ -28,7 +28,6 @@ pub const SKIP_ROOT_DIRS: &[&str] = &[
     ".claude",
     ".cursor",
     ".gemini",
-    ".codegraph",
     ".gitagent",
     ".khora",
     ".impeccable",
@@ -83,11 +82,10 @@ pub fn child_dirs(dir: &Path) -> Vec<PathBuf> {
 
 /// Tells whether the walkers must not enter the directory `path`:
 ///
-/// - one named in `SKIP_DIRS` (`target/`, `.git/`, `.codegraph/`,
-///   `node_modules/`), at any depth;
+/// - one named in `SKIP_DIRS` (`target/`, `.git/`, `node_modules/`), at any depth;
 /// - one named in `SKIP_ROOT_DIRS`, directly under the repository root
 ///   (generated wrappers and tool state: `.claude/`, `.cursor/`, `.gemini/`,
-///   `.codegraph/`, `.gitagent/`, `.khora/`, `.impeccable/`, `.dist/`);
+///   `.gitagent/`, `.khora/`, `.impeccable/`, `.dist/`);
 /// - one holding a `.git` entry, file or directory — another checkout (a git
 ///   worktree, a submodule, a nested clone) whose files are copies, not this
 ///   tree's. Only directories below the walk's start are tested, so the

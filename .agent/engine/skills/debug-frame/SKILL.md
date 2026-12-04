@@ -8,7 +8,7 @@ description: Investigates a per-frame problem or a GORNA budget decision — wro
 ## Approach
 1. **Reproduce** with `cargo run -p sandbox` (or the editor); capture the exact log lines and `RUST_LOG=debug`
    for the suspect subsystem.
-2. **Locate** the path with codegraph: `codegraph_trace` from the agent's `execute` to the lane, or from
+2. **Locate** the path: from the agent's `execute` to the lane, or from
    `offer → allocate → decide → apply`.
 3. **Inspect the descent**: which row did the agent choose, within which envelope (`Report.over_budget`)?
    The share is `decide` in `crates/khora-control/src/gorna/decide.rs` (admission, plan, share in its siblings); cost prediction in `cost_model.rs`;

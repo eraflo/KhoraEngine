@@ -1,5 +1,5 @@
-// Best-effort, idempotent, non-fatal tooling bootstrap: rtk, codegraph,
-// impeccable. Failures only warn — they never block an install.
+// Best-effort, idempotent, non-fatal tooling bootstrap: rtk,
+// ripgrep, impeccable. Failures only warn — they never block an install.
 // Project-local tools live in a gitignored `.khora/` folder.
 
 import { execFileSync, execSync } from 'node:child_process';
@@ -25,7 +25,6 @@ export function bootstrapTools(ctx, { noTools }) {
   ensureKhoraDir(ctx);
   rtk();
   ripgrep();
-  codegraph();
   impeccable();
 }
 
@@ -97,23 +96,6 @@ function ripgrep() {
       log.warn('ripgrep (rg) missing and no cargo — rtk falls back to slow exec. Install rg: winget install BurntSushi.ripgrep.MSVC / brew install ripgrep');
     }
   } catch (e) { log.warn(`ripgrep: ${e.message}`); }
-}
-
-// ── codegraph: manages its own .codegraph/ index ───────────────────────────
-function codegraph() {
-  try {
-    if (!has('codegraph')) {
-      // npm is a .cmd on Windows (execFile needs shell). The MCP server in
-      // .mcp.json points at this CLI (`codegraph serve --mcp`).
-      log.info('codegraph CLI not found — installing @colbymchenry/codegraph globally…');
-      try { execSync('npm install -g @colbymchenry/codegraph', { stdio: 'inherit', timeout: 300000 }); log.ok('codegraph installed (npm -g)'); }
-      catch { log.warn('codegraph install failed — `npm i -g @colbymchenry/codegraph` (agents fall back to grep)'); return; }
-    }
-    // Refresh the index. Never reinstall when present: reinstalling over the
-    // running codegraph daemon EPERMs on Windows (locked node.exe).
-    try { run('codegraph', ['index', '.'], { timeout: 300000 }); log.ok('codegraph index refreshed'); }
-    catch { log.ok('codegraph present'); }
-  } catch (e) { log.warn(`codegraph: ${e.message}`); }
 }
 
 // ── impeccable: design skill (writes provider files via npx; nothing to keep) ─

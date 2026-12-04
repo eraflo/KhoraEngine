@@ -8,7 +8,7 @@ Dead-code removal, deprecated-API collapse, stale-pattern fixes, unused-import/w
 consolidating duplicated logic — never a feature change.
 
 ## How to work
-- Use codegraph (`codegraph_impact`, `codegraph_callers`) to prove a symbol is truly unused before deleting it.
+- Prove a symbol is truly unused (no caller, no re-export) before deleting it.
 - One concern per change; keep diffs minimal and reviewable.
 - Don't "helpfully" refactor adjacent code the task didn't ask for.
 - Match the surrounding code's idioms, comment density, and naming.

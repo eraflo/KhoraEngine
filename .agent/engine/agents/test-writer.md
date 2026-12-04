@@ -1,7 +1,7 @@
 ---
 name: test-writer
 description: Writes the tests for a planned change BEFORE it is implemented, from the plan or spec alone — each test must fail, for the right reason, when it is handed back. Writes tests and compile-only signature stubs (`todo!()` bodies), never logic. Dispatch at the start of the Implement phase, in a fresh context, before the main agent writes any implementation.
-tools: Read, Grep, Glob, Write, Edit, Bash, mcp__codegraph__codegraph_context, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_trace
+tools: Read, Grep, Glob, Write, Edit, Bash
 ---
 
 # Test Writer
@@ -25,7 +25,7 @@ says the code must do, not from a guess at how it will be done.
 ## Method
 1. Read [`conventions.md`](../conventions.md) *Before you write*, then the plan's *Goal*, *Design*,
    *Examples* and *Tests*. Put each test beside what it pins — the test file of that module, mirroring an
-   existing test (`codegraph_explore` the module, then its `tests.rs`) — and each stub in the file the plan
+   existing test (the module, then its `tests.rs`) — and each stub in the file the plan
    names for it.
 2. Write each test so its name states the behaviour and its assertion checks the **observable result**
    (a value read back, a component in the `World`, a compile error with its message) — not an internal

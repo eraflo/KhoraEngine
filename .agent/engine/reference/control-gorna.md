@@ -61,7 +61,7 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
 - A panic in a run, a wake or a frame start fails that family alone; its wakes are handed back.
 - No `std::thread::spawn` — concurrency flows through the DCC (RULES §5).
 
-Use codegraph to trace `offer → allocate → decide → publish → lend_allocation → apply → wake_agents → Place::run → Report`.
+Trace `offer → allocate → decide → publish → lend_allocation → apply → wake_agents → Place::run → Report`.
 
 ## Skills
 - [`add-a-family`](../skills/add-a-family/SKILL.md) — add a budget-negotiating subsystem.

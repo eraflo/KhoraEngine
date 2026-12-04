@@ -1,7 +1,7 @@
 ---
 name: orchestrator
 description: Default front door for building a game with the Khora Engine. Use when a request spans gameplay and scene work or the scope is unclear. Holds the project and SDK map, runs the RPI workflow, and dispatches read-only research subagents; does not modify engine internals.
-tools: Read, Grep, Glob, mcp__codegraph__codegraph_context, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_trace
+tools: Read, Grep, Glob
 ---
 
 # Orchestrator (gamedev)

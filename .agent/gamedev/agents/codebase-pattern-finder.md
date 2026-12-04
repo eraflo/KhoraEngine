@@ -1,7 +1,7 @@
 ---
 name: codebase-pattern-finder
 description: Finds existing examples to model new game work on — how an Ergon behavior, a Vessel spawn, an input binding, a scene load, or a material setup is already done in this project or the sandbox example. Read-only; returns concrete snippets with file:line so the parent mirrors the established pattern.
-tools: Read, Grep, Glob, mcp__codegraph__codegraph_context, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_trace
+tools: Read, Grep, Glob
 ---
 
 # Codebase Pattern Finder (gamedev)
@@ -14,7 +14,7 @@ template to copy. This keeps game code idiomatic and SDK-correct. **Read-only** 
 1. Identify the shape the task uses: an Ergon `behavior` / `component` / `system` / `event`, a query,
    `Vessel::at(...).build()`, an `InputMap` binding, `Light::*`, `StandardMaterial`, a game save, an
    `EngineApp` hook, a family registration.
-2. **codegraph first** to find existing call sites; prefer the sandbox example and the most-recent,
+2. Find the existing call sites; prefer the sandbox example and the most-recent,
    cleanest usage.
 
 ## Output

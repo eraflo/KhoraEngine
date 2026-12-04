@@ -24,7 +24,7 @@ explicit-SIMD hot-loop kernels.
 - Invertibility is relative to the matrix's own scale (`is_invertible(det, product of column lengths)`, shared by
   `Mat3::inverse`, `Mat4::inverse`, `affine_inverse`); a determinant whose reciprocal overflows is refused.
 
-Use codegraph to find every caller before changing a public math signature (it ripples widely).
+Find every caller before changing a public math signature (it ripples widely).
 
 ## Skills
 - [`build-and-test`](../skills/build-and-test/SKILL.md) — math has dense unit tests; run them.

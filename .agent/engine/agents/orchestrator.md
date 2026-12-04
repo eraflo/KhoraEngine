@@ -1,7 +1,7 @@
 ---
 name: orchestrator
 description: Default front door for engine work. Use when a request spans multiple subsystems, the scope is unclear, or you need to decide how to approach a task. Holds the global engine map, runs the RPI workflow, and dispatches read-only research subagents; does not dive into details itself.
-tools: Read, Grep, Glob, mcp__codegraph__codegraph_context, mcp__codegraph__codegraph_search, mcp__codegraph__codegraph_explore, mcp__codegraph__codegraph_node, mcp__codegraph__codegraph_trace
+tools: Read, Grep, Glob
 ---
 
 # Orchestrator (engine)
@@ -42,7 +42,6 @@ Load the matching on-demand doc for hard rules and key files: `graphics-renderin
 `math`, `ecs-data`, `control-gorna`, `editor-ui-ux`, `api-ux`, `documentation`, `deprecation`.
 
 ## Always
-- Query the **codegraph** MCP before grepping (see [`../architecture.md`](../architecture.md) §0).
 - For a recurring task, run the matching skill in [`../skills/`](../skills/).
 - For any design/UI-UX decision, use **`/impeccable`** (`audit` / `critique` / `polish`).
 - Never commit secrets ([`../security-privacy.md`](../security-privacy.md)); never push without permission.
