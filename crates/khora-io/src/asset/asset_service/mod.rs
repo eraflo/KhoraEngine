@@ -23,10 +23,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
-use khora_core::asset::{AssetHandle, AssetSource, AssetUUID, DecodeRequest, Stored};
+use khora_core::asset::{AssetHandle, AssetSource, AssetUUID, DecodeRequest, NamedAsset, Stored};
 use khora_core::event::{Channel, WhenFull};
-use khora_core::sync::LockExt;
-use khora_data::assets::Assets;
+use khora_core::sync::{LockExt, RwLockExt};
+use khora_data::assets::{AssetStore, AssetValueRegistration, InsertFn};
 use khora_telemetry::MetricsRegistry;
 
 use super::change::{AssetChanged, CHANGE_BACKLOG};
@@ -37,9 +37,7 @@ use super::io::AssetIo;
 use super::manifest::PackManifest;
 use super::reader::AssetReader;
 use crate::asset::AssetIndex;
-use any_assets::AnyAssets;
 
-mod any_assets;
 mod invalidation;
 mod sub_assets;
 
@@ -47,15 +45,24 @@ mod sub_assets;
 /// is refused and asked for again on a later frame.
 pub(super) const REQUEST_BACKLOG: usize = 4096;
 
-/// The asset service: a cache of decoded assets by UUID, loaded on demand.
+/// The asset service: assets decoded by UUID, on demand, into the engine's store.
 ///
-/// A service, not an agent: loading has no strategy to negotiate.
+/// The [`AssetStore`] is its cache: a decoded value lands there and nowhere
+/// else, and the service keeps only which copies it decoded. A service, not an
+/// agent: loading has no strategy to negotiate.
 pub struct AssetService {
     /// What decoding reads, shared with whoever decodes off this service's lock.
     ///
     /// Replaced, never changed in place, while a reader is out.
     pub(super) reader: Arc<AssetReader>,
-    pub(super) storages: HashMap<TypeId, Box<dyn AnyAssets>>,
+    /// The store decoded values land in: the engine's once given, its own until then.
+    pub(super) store: AssetStore,
+    /// The copies in `store`, by asset and type, this service decoded and
+    /// whose files did not change since: what it serves as ready.
+    ///
+    /// A copy the store holds and this set lacks is another service's, or the
+    /// last good copy of a changed file: it is decoded again.
+    pub(super) current: HashSet<(AssetUUID, TypeId)>,
     pub(super) load_count: usize,
     /// Each opened container by its file's uuid, shared by its extracted sub-assets.
     opened: HashMap<AssetUUID, Arc<dyn Any + Send + Sync>>,
@@ -78,28 +85,27 @@ pub struct AssetService {
     ///
     /// A change to one is a change to the container. Kept across invalidations.
     pub(super) external_files: HashMap<AssetUUID, Vec<String>>,
-    /// The assets whose last [`load`](Self::load) failed.
+    /// The assets, by uuid and type, whose last decode as that type failed.
     ///
     /// Forgotten when any asset changes or the index is replaced: only such a
     /// change can fix what made a load fail.
-    pub(super) failed: HashSet<AssetUUID>,
+    pub(super) failed: HashSet<(AssetUUID, TypeId)>,
     /// Where [`request`](Self::request) files a decode for the `loading` family.
     pub(super) requests: Channel<DecodeRequest>,
     /// The assets, by uuid and type, with a decode filed and not taken in.
     pub(super) pending: HashSet<(AssetUUID, TypeId)>,
-    /// How each type a request named goes into the caches once decoded.
-    pub(super) installers: HashMap<TypeId, super::off_frame::Installer>,
+    /// How a decoded value of each type a typed request named goes into the
+    /// store, for a type no [`AssetValueRegistration`] binds.
+    pub(super) inserters: HashMap<TypeId, InsertFn>,
     /// Each asset's generation, which a decode in flight holds to.
     pub(super) generations: Arc<Generations>,
     /// The changed assets whose new value is being decoded, for `asset_reload`.
     reloading: HashSet<AssetUUID>,
     /// The assets, by uuid and type, the asset resolver asked for and has not seen land.
     pub(super) resolving: HashSet<(AssetUUID, TypeId)>,
-    /// The last good copy of each asset being decoded again, by asset and type.
-    ///
-    /// Served to a reference resolved meanwhile; never cached, so the new value
-    /// replaces it when it lands.
-    pub(super) meanwhile: HashMap<(AssetUUID, TypeId), Box<dyn Any + Send + Sync>>,
+    /// The assets, by uuid and type, whose store copy is served while they are
+    /// decoded again: the last good copy, replaced when the new value lands.
+    pub(super) meanwhile: HashSet<(AssetUUID, TypeId)>,
     /// The project whose loose `assets/` it serves; `None` for a pack.
     ///
     /// A project index filed off the frame is taken in only for this project.
@@ -142,7 +148,8 @@ impl AssetService {
                 refusals: None,
                 trust: crate::trust::Trust::Project,
             }),
-            storages: HashMap::new(),
+            store: AssetStore::new(),
+            current: HashSet::new(),
             load_count: 0,
             opened: HashMap::new(),
             served_subs: HashMap::new(),
@@ -154,11 +161,11 @@ impl AssetService {
             failed: HashSet::new(),
             requests: Channel::bounded(REQUEST_BACKLOG, WhenFull::Reject),
             pending: HashSet::new(),
-            installers: HashMap::new(),
+            inserters: HashMap::new(),
             generations: Arc::new(Generations::default()),
             reloading: HashSet::new(),
             resolving: HashSet::new(),
-            meanwhile: HashMap::new(),
+            meanwhile: HashSet::new(),
             project_root: None,
         }
     }
@@ -237,49 +244,61 @@ impl AssetService {
         self.reader_mut().decoders.register::<A>(type_name, decoder);
     }
 
-    /// Loads and decodes the asset `uuid` on the calling thread; returns its cached handle.
+    /// Loads and decodes the asset `uuid` on the calling thread; returns its stored handle.
+    ///
+    /// The value lands in the store as a decode off the frame does.
     ///
     /// # Errors
     /// When the asset is not indexed, cannot be read, or does not decode as `A`.
     pub fn load<A: Stored>(&mut self, uuid: &AssetUUID) -> Result<AssetHandle<A>> {
-        let type_id = TypeId::of::<A>();
-
-        let storage = self
-            .storages
-            .entry(type_id)
-            .or_insert_with(|| Box::new(Assets::<A>::new()));
-
-        let assets = storage
-            .as_any_mut()
-            .downcast_mut::<Assets<A>>()
-            .ok_or_else(|| anyhow!("Mismatched asset storage type"))?;
-
-        if let Some(handle) = assets.get(uuid) {
-            return Ok(handle.clone());
+        let key = (*uuid, TypeId::of::<A>());
+        if let Some(handle) = self.current_copy::<A>(uuid) {
+            return Ok(handle);
         }
-
         let (asset, container) = match self.decode_uncached::<A>(uuid) {
             Ok(decoded) => decoded,
             Err(e) => {
-                self.failed.insert(*uuid);
+                self.failed.insert(key);
                 return Err(e);
             }
         };
-        self.failed.remove(uuid);
         if let Some(container) = container {
             self.served_subs.entry(container).or_default().insert(*uuid);
         }
-        self.served.insert(*uuid);
-        self.inherited_mut().remove(uuid);
         let handle = AssetHandle::new(asset);
-        self.storages
-            .get_mut(&type_id)
-            .and_then(|storage| storage.as_any_mut().downcast_mut::<Assets<A>>())
-            .ok_or_else(|| anyhow!("Mismatched asset storage type"))?
+        self.store
+            .store::<A>()
+            .write_recovered()
             .insert(*uuid, handle.clone());
-
-        self.load_count += 1;
+        self.landed(key);
         Ok(handle)
+    }
+
+    /// Returns the copy of `uuid` as an `A` this service decoded into the store, if it holds one.
+    ///
+    /// A copy the store lost is not this service's: it is decoded again.
+    pub(super) fn current_copy<A: Stored>(&mut self, uuid: &AssetUUID) -> Option<AssetHandle<A>> {
+        let key = (*uuid, TypeId::of::<A>());
+        if !self.current.contains(&key) {
+            return None;
+        }
+        let copy = self.store.store::<A>().read_recovered().get(uuid).cloned();
+        if copy.is_none() {
+            self.current.remove(&key);
+        }
+        copy
+    }
+
+    /// Records that the copy of `key` in the store is the one this service decoded.
+    pub(super) fn landed(&mut self, key: (AssetUUID, TypeId)) {
+        let (uuid, _) = key;
+        self.current.insert(key);
+        self.failed.remove(&key);
+        self.served.insert(uuid);
+        self.inherited_mut().remove(&uuid);
+        // The new value serves in place of the last good copy.
+        self.meanwhile.remove(&key);
+        self.load_count += 1;
     }
 
     /// Returns the asset `uuid` if cached, else files its decode off the frame.
@@ -289,6 +308,47 @@ impl AssetService {
     /// failed and nothing changed since.
     pub fn request<A: Stored>(&mut self, uuid: &AssetUUID) -> super::requested::Requested<A> {
         self.request_off_frame(uuid)
+    }
+
+    /// Returns whether the asset `asset` names is in the store, else files its decode off the frame.
+    ///
+    /// A kind whose values have no type answers [`Failed`](super::RequestState::Failed).
+    pub fn request_named(&mut self, asset: NamedAsset) -> super::RequestState {
+        let NamedAsset { uuid, kind } = asset;
+        let Some(binding) = AssetValueRegistration::of_kind(kind) else {
+            log::warn!("asset {uuid}: the kind `{kind}` has no value to decode");
+            return super::RequestState::Failed;
+        };
+        let key = (uuid, (binding.value)());
+        if self.current.contains(&key) {
+            if (binding.holds)(&self.store, uuid) {
+                return super::RequestState::Ready;
+            }
+            self.current.remove(&key);
+        }
+        if self.failed.contains(&key) {
+            return super::RequestState::Failed;
+        }
+        self.file_decode(key);
+        super::RequestState::Pending
+    }
+
+    /// Returns the store this service decodes into.
+    pub fn store(&self) -> &AssetStore {
+        &self.store
+    }
+
+    /// Decodes into `store` from now on.
+    ///
+    /// Nothing the store already holds is ready for this service until it decodes it,
+    /// unless `store` is the one it decodes into already.
+    pub fn use_store(&mut self, store: AssetStore) {
+        if self.store.is_same(&store) {
+            return;
+        }
+        self.store = store;
+        self.current.clear();
+        self.meanwhile.clear();
     }
 
     /// Returns the channel this service files its decode requests on.
@@ -361,11 +421,11 @@ impl AssetService {
         Ok(())
     }
 
-    /// Returns whether the last [`load`](Self::load) of `uuid` failed and nothing changed since.
+    /// Returns whether the last decode of `uuid`, as any type, failed and nothing changed since.
     ///
     /// Loading it again would fail the same way, so a caller resolving every tick skips it.
     pub fn has_failed(&self, uuid: &AssetUUID) -> bool {
-        self.failed.contains(uuid)
+        self.failed.iter().any(|(failed, _)| failed == uuid)
     }
 
     /// Returns the total number of assets loaded so far.
@@ -373,9 +433,9 @@ impl AssetService {
         self.load_count
     }
 
-    /// Returns the number of cached asset type storages.
-    pub fn cached_type_count(&self) -> usize {
-        self.storages.len()
+    /// Returns how many copies in the store this service decoded and whose files did not change since.
+    pub fn cached_count(&self) -> usize {
+        self.current.len()
     }
 }
 

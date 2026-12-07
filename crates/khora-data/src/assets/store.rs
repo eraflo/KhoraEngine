@@ -20,7 +20,8 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use khora_core::asset::Stored;
+use khora_core::asset::{AssetHandle, AssetUUID, Stored};
+use khora_core::sync::RwLockExt;
 
 use crate::assets::Assets;
 
@@ -57,12 +58,32 @@ impl AssetStore {
             .expect("AssetStore type mismatch for TypeId")
             .clone()
     }
+
+    /// Returns whether `other` shares this store's sub-stores.
+    pub fn is_same(&self, other: &AssetStore) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
+    /// Puts `value` into the `Assets<T>` sub-store under `uuid`.
+    ///
+    /// # Errors
+    ///
+    /// Gives `value` back, storing nothing, when it is no `T`.
+    pub fn insert_boxed<T: Stored>(
+        &self,
+        uuid: AssetUUID,
+        value: Box<dyn Any + Send>,
+    ) -> Result<(), Box<dyn Any + Send>> {
+        let value = value.downcast::<T>()?;
+        self.store::<T>()
+            .write_recovered()
+            .insert(uuid, AssetHandle::new(*value));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use khora_core::asset::AssetUUID;
-
     use super::*;
     use crate::assets::{Arrival, ArrivalKind, ArrivalsRead};
 

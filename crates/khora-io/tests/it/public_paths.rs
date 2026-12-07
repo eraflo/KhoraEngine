@@ -372,7 +372,15 @@ fn module_asset_paths_still_resolve() {
     let _ = khora_io::asset::AssetService::invalidate_through;
     let _ = khora_io::asset::AssetService::reindex;
     let _ = khora_io::asset::AssetService::load_count;
-    let _ = khora_io::asset::AssetService::cached_type_count;
+    let _ = khora_io::asset::AssetService::cached_count;
+    let _ = khora_io::asset::AssetService::request_named;
+    let _ = khora_io::asset::AssetService::store;
+    let _ = khora_io::asset::AssetService::use_store;
+    let _ = [
+        khora_io::asset::RequestState::Ready,
+        khora_io::asset::RequestState::Pending,
+        khora_io::asset::RequestState::Failed,
+    ];
     let _: fn(&khora_io::asset::AssetService) -> std::sync::Arc<khora_io::asset::AssetReader> =
         khora_io::asset::AssetService::reader;
     let _ = type_name::<khora_io::asset::AssetReader>();

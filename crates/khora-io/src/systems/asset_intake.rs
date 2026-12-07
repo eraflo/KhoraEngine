@@ -51,8 +51,10 @@ pub fn take_in_decoded(runtime: &Runtime) {
         return;
     };
     let mut service = service.lock_recovered();
+    // Decoded values land in the engine's store, hub or not.
+    service.use_store(store.clone());
     for decoded in decoded {
-        service.take_in(decoded, store);
+        service.take_in(decoded);
     }
 }
 

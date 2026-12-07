@@ -61,24 +61,32 @@ From a uuid to a decoded asset is one short chain:
 <li><strong>The I/O.</strong> An <code>AssetIo</code> backend reads the raw bytes: <code>FileLoader</code> from the assets folder, <code>PackLoader</code> from the pack. A part of another asset is read from its container.</li>
 <li><strong>The reader.</strong> The bytes are checked before any decoder sees them: a pack entry against the signed manifest's hash, any file against its type's size cap and its decoder's recognition of its first bytes. A refused file is never decoded.</li>
 <li><strong>The decoder.</strong> The decoder registered under the type's name turns the bytes into a typed asset, within its limits; a decoder that panics is caught.</li>
-<li><strong>The service.</strong> The asset is cached under its uuid and an <code>AssetHandle</code> is handed back.</li>
+<li><strong>The service.</strong> The asset lands in the engine's asset store under its uuid and an <code>AssetHandle</code> is handed back.</li>
 <li><strong>Two ways in.</strong> <code>load</code> does it all on the calling thread; <code>request</code> files it to the <code>loading</code> family, off the frame.</li>
 </ol>
 </figure>
 
 The **`AssetService`** (`khora-io/src/asset/asset_service/`) is the front of that
-chain. It holds the index, the decoders, the I/O backend and a cache per asset
-type. An **`AssetHandle<T>`** is a shared pointer to one decoded copy: cloning it
-is cheap, and many entities sharing a mesh share one copy in memory.
+chain. It holds the index, the decoders and the I/O backend. Its cache is the
+engine's **asset store** (`AssetStore`): a decoded value lands there and nowhere
+else, and the service keeps only which copies it decoded and whose files have not
+changed since. A copy the store holds that this service did not decode (the last
+good copy of a changed file, or a copy from the project open before) is decoded
+again before it is served as ready. An **`AssetHandle<T>`** is a shared pointer to
+one decoded copy: cloning it is cheap, and many entities sharing a mesh share one
+copy in memory.
 
-- **`load::<A>(&uuid)`** reads and decodes on the calling thread, caches, and
-  returns the handle — or the cached one if the asset is already loaded. It
+- **`load::<A>(&uuid)`** reads and decodes on the calling thread, stores, and
+  returns the handle — or the stored one if the asset is already loaded. It
   returns an error when the uuid is not indexed, its bytes cannot be read, or
   they do not decode as `A`.
-- **`request::<A>(&uuid)`** returns the cached copy at once if there is one
+- **`request::<A>(&uuid)`** returns the stored copy at once if there is one
   (`Requested::Ready`); otherwise it files the decode and answers
   `Requested::Pending` until it lands, or `Requested::Failed` once its last decode
-  failed and no asset changed since. The **`loading` family** decodes what was
+  as `A` failed and no asset changed since. **`request_named`** does the same for
+  an asset named by its uuid and kind (`NamedAsset`), with no Rust type at hand:
+  the kind's `AssetValueRegistration` says which type its values have and how one
+  goes into the store. The **`loading` family** decodes what was
   filed, away from the frame, and the `asset_intake` DataSystem takes the results
   in at the next frame boundary.
 
@@ -86,7 +94,7 @@ The engine's own systems only request: the asset resolver (below) files what it
 lacks and stores it on a later frame, so no frame waits for the disk.
 
 Loading is a **service**, and decoding is a **family**. The service has nothing
-to choose: an asset is in its cache or it is not. The decoding work, though, is
+to choose: an asset is in the store or it is not. The decoding work, though, is
 done by the `loading` family's lane, which runs under the budget like every other
 family (see [Agents and Lanes](./agents-and-lanes.md)), so a burst of decodes
 competes for the frame instead of stealing it.
@@ -147,8 +155,8 @@ a frame where no reference changed costs it no row. For each one:
 - a local source is built (a procedural mesh generated, an inline material
   copied) into the store under its uuid, unless the store holds that copy
   already;
-- an asset is requested from the `AssetService`. One cached is stored now; one
-  being decoded lands in the store at a frame boundary, through the
+- an asset is requested from the `AssetService`. One the service decoded is
+  in the store already; one being decoded lands in the store at a frame boundary, through the
   `asset_intake`, with no reference read again;
 - a mesh made in code needs nothing; one the store does not hold draws nothing,
   and is logged.
@@ -384,7 +392,7 @@ new file turns out to be broken. This is **hot reload**.
 </div>
 <ol class="kp-steps-text">
 <li><strong>A file is saved.</strong> The watcher hears the change and passes it on, if the folder's budget of changes for this second is not spent.</li>
-<li><strong>Invalidated.</strong> The asset service drops its cached copy of the file, of every part it served, and of every container that read the file beside its own, and announces each on its change stream.</li>
+<li><strong>Invalidated.</strong> The asset service stops serving as ready its copy of the file, of every part it served, and of every container that read the file beside its own, and announces each on its change stream. The store keeps those copies: they are the last good ones.</li>
 <li><strong>Asked for again.</strong> At <code>PreExtract</code>, <code>asset_reload</code> takes the announced changes and requests a fresh copy of each one the asset store holds. The decode runs off the frame; meanwhile the last good copy keeps serving.</li>
 <li><strong>The new copy lands.</strong> It replaces the old one in the store under the same uuid, which every entity naming it reads. The residency reads that arrival and makes the GPU copy again; the one made from the old copy is retired.</li>
 <li><strong>Or it does not decode.</strong> The file was caught half-written: the last good copy stays, and is kept until the file changes again.</li>
@@ -404,8 +412,9 @@ every indexed file is invalidated and the folder is indexed again. The engine's
 script and shader pumps read the same watch, and recompile or reapply
 everything of a rescanned folder (below).
 
-**Invalidating.** `AssetService::invalidate` drops the cached copy and
-**announces** the change; handles already out keep the old value. Invalidation
+**Invalidating.** `AssetService::invalidate` stops serving the stored copy as
+ready, leaves it in the store as the last good copy, and **announces** the
+change; handles already out keep the old value. Invalidation
 spreads:
 
 - to every part the file served (a glTF's meshes, materials, textures), even
@@ -467,8 +476,8 @@ shaders compose is a [shader overlay](./trust.md#shader-overlays).
 
 ## What stays in memory
 
-The service keeps every asset it decoded until that asset changes: dropping the
-last handle does not unload it, and loading it again is a cache hit. What is
+The store keeps every asset the service decoded: dropping the last handle does
+not unload it, and loading it again finds the stored copy. What is
 freed while the game runs is the **device** side: the GPU meshes and materials no
 live entity references are released by the eviction service, a few each frame
 (see [Residency — eviction](./residency.md#eviction)).

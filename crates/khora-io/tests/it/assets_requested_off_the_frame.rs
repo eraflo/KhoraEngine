@@ -103,8 +103,10 @@ impl Project {
         .expect("an asset service over the project");
         service.register_inventory_decoders();
         service.register_decoder::<Mesh>("mesh", MeshDispatcher::default());
-        let service = Arc::new(Mutex::new(service));
+        // The engine gives its store to the service at boot.
         let store = AssetStore::new();
+        service.use_store(store.clone());
+        let service = Arc::new(Mutex::new(service));
         let reserve = Reserve::new();
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());

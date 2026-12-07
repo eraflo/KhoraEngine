@@ -17,6 +17,7 @@
 mod arrivals;
 mod asset_value_registration;
 mod audio;
+mod followed;
 mod inline_material;
 mod journal;
 mod local_source_registration;
@@ -27,8 +28,9 @@ mod storage;
 mod store;
 
 pub use arrivals::*;
-pub use asset_value_registration::AssetValueRegistration;
+pub use asset_value_registration::{AssetValueRegistration, InsertFn};
 pub use audio::*;
+pub use followed::Followed;
 pub use local_source_registration::{
     check_local_source_shapes, check_local_sources, LocalSourceRegistration, ReadLocalFn,
 };

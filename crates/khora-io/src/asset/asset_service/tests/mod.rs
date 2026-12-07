@@ -18,7 +18,10 @@
 mod announcements;
 mod loading;
 mod reader;
+mod store_as_cache;
 mod sub_assets;
+mod swapped_in;
+mod unbound_value;
 
 use std::fs;
 

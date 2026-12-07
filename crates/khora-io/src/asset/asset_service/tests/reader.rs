@@ -80,7 +80,7 @@ fn a_reader_decode_touches_none_of_the_services_caches() {
         "decoding one asset twice decodes it twice"
     );
     assert_eq!(svc.load_count(), 0, "a reader decode is no load");
-    assert_eq!(svc.cached_type_count(), 0, "a reader decode caches nothing");
+    assert_eq!(svc.cached_count(), 0, "a reader decode caches nothing");
 
     svc.load::<TestNote>(&note()).unwrap();
     assert_eq!(

@@ -22,14 +22,16 @@ use std::sync::Arc;
 
 use khora_core::asset::{AssetHandle, AssetUUID, Stored};
 use khora_core::event::Channel;
-use khora_data::assets::Assets;
+use khora_core::sync::RwLockExt;
 
 use super::AssetService;
 use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
 
 impl AssetService {
-    /// Drops the cached copies of `uuid`; returns whether any storage held one.
+    /// Stops serving the copies of `uuid` as ready; returns whether this service held one.
     ///
+    /// The store keeps them: each is the last good copy the engine shows until
+    /// its new value lands.
     /// Its sub-assets and the containers reading its file are dropped with it,
     /// each path a container reads matched by the UUID the index gives it. Only
     /// an asset has a UUID: a changed file that is no asset (a glTF's `.bin`)
@@ -103,11 +105,9 @@ impl AssetService {
             // A decode in flight that read it is of the bytes before the
             // change: it is never installed.
             self.generations.bump(target);
-            for storage in self.storages.values_mut() {
-                if storage.remove_uuid(target) {
-                    any = true;
-                }
-            }
+            let held = self.current.len();
+            self.current.retain(|(uuid, _)| uuid != target);
+            any |= self.current.len() != held;
             announce(&self.changes, &self.changes_lost, *target);
         }
         any
@@ -123,7 +123,7 @@ impl AssetService {
         self.reloading.extend(uuids);
     }
 
-    /// Serves `handle`, the last good copy of `uuid`, until `uuid` is invalidated again.
+    /// Serves `handle`, the last good copy of `uuid`, as ready until `uuid` is invalidated again.
     ///
     /// For an asset whose current bytes did not decode. Refused (`false`) for a
     /// copy a replaced service served, no copy of this service's asset.
@@ -131,16 +131,17 @@ impl AssetService {
         if self.inherited_mut().contains(uuid) {
             return false;
         }
-        let storage = self
-            .storages
-            .entry(TypeId::of::<A>())
-            .or_insert_with(|| Box::new(Assets::<A>::new()));
-        if let Some(assets) = storage.as_any_mut().downcast_mut::<Assets<A>>() {
-            assets.insert(*uuid, handle);
-            self.served.insert(*uuid);
-            return true;
+        {
+            let copies = self.store.store::<A>();
+            let mut copies = copies.write_recovered();
+            // The store holding it already is told nothing new.
+            if copies.get(uuid) != Some(&handle) {
+                copies.insert(*uuid, handle);
+            }
         }
-        false
+        self.current.insert((*uuid, TypeId::of::<A>()));
+        self.served.insert(*uuid);
+        true
     }
 
     /// Takes every asset announced since the last call, for the engine to replace its copies.
@@ -174,20 +175,17 @@ impl AssetService {
 
     /// Announces every asset `outgoing`, the service this one replaces, ever served.
     ///
-    /// The engine's copies of them may be stale. They are inherited: an overflow
-    /// still names them, and none is kept as a last good copy of this service's.
+    /// The engine's copies of them may be stale. They are inherited until this
+    /// service decodes them: an overflow still names them, and none is served
+    /// meanwhile or kept as a last good copy of this service's. Even one this
+    /// service served too: the store's copy of it is `outgoing`'s.
     pub fn announce_replacing(&self, outgoing: &AssetService) {
         let mut replaced: HashSet<AssetUUID> = outgoing.inherited_mut().clone();
         replaced.extend(outgoing.served.iter().copied());
         for uuid in &replaced {
             announce(&self.changes, &self.changes_lost, *uuid);
         }
-        let mut inherited = self.inherited_mut();
-        inherited.extend(
-            replaced
-                .into_iter()
-                .filter(|uuid| !self.served.contains(uuid)),
-        );
+        self.inherited_mut().extend(replaced);
     }
 }
 

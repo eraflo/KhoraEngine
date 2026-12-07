@@ -163,7 +163,7 @@ impl Reload<'_> {
                 self.pending.borrow_mut().insert(*uuid);
                 // A reference resolved meanwhile is served what the engine
                 // already shows.
-                svc.serve_meanwhile(uuid, last_good.clone());
+                svc.serve_meanwhile::<A>(uuid);
                 return Reloaded::Pending;
             }
             // The decode failed: a part its container stopped holding is

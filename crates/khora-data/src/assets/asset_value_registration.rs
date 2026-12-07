@@ -15,12 +15,20 @@
 //! [`AssetValueRegistration`], the Rust type an asset kind's values have, and
 //! the bindings of the kinds whose values core defines.
 
-use std::any::TypeId;
+use std::any::{Any, TypeId};
+use std::sync::OnceLock;
 
 use khora_core::asset::font::Font;
-use khora_core::asset::{Asset, AssetKind, Material};
+use khora_core::asset::{Asset, AssetKind, AssetUUID, Material};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
+use khora_core::sync::RwLockExt;
+
+use super::{ArrivalKind, ArrivalsRead, AssetStore, Followed};
+
+/// Puts a boxed value into a store under a uuid; gives back a value of another type.
+pub type InsertFn =
+    fn(&AssetStore, AssetUUID, Box<dyn Any + Send>) -> Result<(), Box<dyn Any + Send>>;
 
 /// Binds an asset kind to the Rust type of its values.
 ///
@@ -31,6 +39,16 @@ pub struct AssetValueRegistration {
     pub kind: AssetKind,
     /// Returns the `TypeId` of the kind's values.
     pub value: fn() -> TypeId,
+    /// Returns whether a store holds a copy of the kind's value under a uuid.
+    pub holds: fn(&AssetStore, AssetUUID) -> bool,
+    /// Puts a boxed value of the kind into a store under a uuid.
+    ///
+    /// A value of another type is given back.
+    pub insert: InsertFn,
+    /// Removes the copy a store holds under a uuid.
+    pub remove: fn(&AssetStore, AssetUUID),
+    /// Adds to a [`Followed`] what a reader of the kind's store learned since its last read.
+    pub follow: fn(&AssetStore, &'static str, &mut Followed),
 }
 
 impl AssetValueRegistration {
@@ -39,6 +57,100 @@ impl AssetValueRegistration {
         Self {
             kind: A::KIND,
             value: TypeId::of::<A>,
+            holds: holds::<A>,
+            insert: insert::<A>,
+            remove: remove::<A>,
+            follow: follow::<A>,
+        }
+    }
+
+    /// Returns the binding of `kind`, `None` for a kind whose values have no type.
+    pub fn of_kind(kind: AssetKind) -> Option<&'static Self> {
+        let table = table();
+        table
+            .by_kind
+            .binary_search_by(|registration| registration.kind.cmp(&kind))
+            .ok()
+            .map(|at| table.by_kind[at])
+    }
+
+    /// Returns the binding of the kind whose values are of type `value`, if any.
+    pub fn of_value(value: TypeId) -> Option<&'static Self> {
+        let table = table();
+        table
+            .by_value
+            .binary_search_by(|(type_id, _)| type_id.cmp(&value))
+            .ok()
+            .map(|at| table.by_value[at].1)
+    }
+}
+
+/// Every [`AssetValueRegistration`], sorted by kind and by value type, read once.
+struct BindingTable {
+    /// The bindings, by kind.
+    by_kind: Vec<&'static AssetValueRegistration>,
+    /// The bindings, by the `TypeId` of their values.
+    by_value: Vec<(TypeId, &'static AssetValueRegistration)>,
+}
+
+/// Returns the table of every submitted binding.
+///
+/// A kind is bound once; were it bound twice, either binding may be found.
+fn table() -> &'static BindingTable {
+    static TABLE: OnceLock<BindingTable> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut by_kind: Vec<&'static AssetValueRegistration> =
+            inventory::iter::<AssetValueRegistration>
+                .into_iter()
+                .collect();
+        by_kind.sort_by_key(|registration| registration.kind);
+        let mut by_value: Vec<(TypeId, &'static AssetValueRegistration)> = by_kind
+            .iter()
+            .map(|registration| ((registration.value)(), *registration))
+            .collect();
+        by_value.sort_by_key(|(value, _)| *value);
+        BindingTable { by_kind, by_value }
+    })
+}
+
+/// Returns whether `store` holds an `A` under `uuid`.
+fn holds<A: Asset>(store: &AssetStore, uuid: AssetUUID) -> bool {
+    store.store::<A>().read_recovered().contains(&uuid)
+}
+
+/// Puts `value` into `store`'s `Assets<A>` under `uuid`; gives it back when it is no `A`.
+fn insert<A: Asset>(
+    store: &AssetStore,
+    uuid: AssetUUID,
+    value: Box<dyn Any + Send>,
+) -> Result<(), Box<dyn Any + Send>> {
+    store.insert_boxed::<A>(uuid, value)
+}
+
+/// Removes the `A` `store` holds under `uuid`.
+fn remove<A: Asset>(store: &AssetStore, uuid: AssetUUID) {
+    store.store::<A>().write_recovered().remove(&uuid);
+}
+
+/// Adds to `out` what `reader` learned of `store`'s `Assets<A>` since its last read.
+///
+/// After a resync only `resynced` is set: the reader reads the whole store itself.
+fn follow<A: Asset>(store: &AssetStore, reader: &'static str, out: &mut Followed) {
+    let assets = store.store::<A>();
+    let assets = assets.read_recovered();
+    match assets.arrivals(reader) {
+        ArrivalsRead::Resync => out.resynced = true,
+        ArrivalsRead::Since(arrivals) => {
+            for arrival in arrivals {
+                match arrival.kind {
+                    ArrivalKind::Landed | ArrivalKind::Replaced => {
+                        if let Some(value) = assets.get(&arrival.uuid) {
+                            value.dependencies(&mut out.dependencies);
+                        }
+                    }
+                    ArrivalKind::Gone => out.gone.push(arrival.uuid),
+                }
+            }
         }
     }
 }
@@ -52,9 +164,20 @@ inventory::submit!(AssetValueRegistration::of::<Font>());
 
 #[cfg(test)]
 mod tests {
-    use khora_core::asset::kinds;
+    use khora_core::asset::{kinds, NamedAsset, StandardMaterial};
+    use khora_core::renderer::api::gpu_scene::create_cube;
 
     use super::*;
+
+    /// The reader the tests follow a store as.
+    const READER: &str = "value_registration_tests";
+
+    /// Returns what `READER` learned of `registration`'s kind in `store` since its last read.
+    fn followed(registration: &AssetValueRegistration, store: &AssetStore) -> Followed {
+        let mut out = Followed::default();
+        (registration.follow)(store, READER, &mut out);
+        out
+    }
 
     /// A binding names the value type's own kind and type.
     #[test]
@@ -62,5 +185,148 @@ mod tests {
         let binding = AssetValueRegistration::of::<Mesh>();
         assert_eq!(binding.kind, kinds::MESH);
         assert_eq!((binding.value)(), TypeId::of::<Mesh>());
+    }
+
+    /// A binding puts a value of its kind into the store, gives a value of
+    /// another type back, and follows what landed and went.
+    #[test]
+    fn a_value_registration_inserts_and_follows_its_kind() {
+        let store = AssetStore::new();
+        let meshes = AssetValueRegistration::of::<Mesh>();
+        let cube = AssetUUID::new_v5("meshes/cube.obj");
+
+        let landed = (meshes.insert)(&store, cube, Box::new(create_cube(1.0)));
+        assert!(landed.is_ok(), "a boxed mesh goes into the store");
+        assert!(
+            store.store::<Mesh>().read().unwrap().contains(&cube),
+            "it lands in Assets<Mesh>"
+        );
+        assert!((meshes.holds)(&store, cube), "the binding sees the copy");
+
+        let stray = AssetUUID::new_v5("meshes/stray.obj");
+        let given_back = (meshes.insert)(&store, stray, Box::new(7_u32))
+            .expect_err("a value of another type is refused");
+        assert_eq!(
+            given_back.downcast_ref::<u32>(),
+            Some(&7),
+            "given back as it was"
+        );
+        assert!(!(meshes.holds)(&store, stray), "nothing landed for it");
+
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        assert!(
+            followed(&materials, &store).resynced,
+            "a new reader reads the whole store"
+        );
+        let base = AssetUUID::new_v5("textures/base.png");
+        let normal = AssetUUID::new_v5("textures/normal.png");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let material: Box<dyn Material> = Box::new(StandardMaterial {
+            base_color_texture: Some(base),
+            normal_map: Some(normal),
+            ..Default::default()
+        });
+        assert!((materials.insert)(&store, brick, Box::new(material)).is_ok());
+        assert_eq!(
+            followed(&materials, &store),
+            Followed {
+                dependencies: vec![
+                    NamedAsset {
+                        uuid: base,
+                        kind: kinds::TEXTURE,
+                    },
+                    NamedAsset {
+                        uuid: normal,
+                        kind: kinds::TEXTURE,
+                    },
+                ],
+                gone: Vec::new(),
+                resynced: false,
+            },
+            "a landed material names its textures"
+        );
+
+        (materials.remove)(&store, brick);
+        assert!(!(materials.holds)(&store, brick), "the copy went");
+        assert_eq!(
+            followed(&materials, &store),
+            Followed {
+                dependencies: Vec::new(),
+                gone: vec![brick],
+                resynced: false,
+            },
+            "a removed copy is followed as gone"
+        );
+    }
+
+    /// Every bound kind is found by its name and by its value type, the two
+    /// lookups agreeing; a kind or a type with no binding finds none.
+    #[test]
+    fn a_kind_is_found_by_name_and_by_value() {
+        for registration in inventory::iter::<AssetValueRegistration> {
+            let value = (registration.value)();
+            let by_kind = AssetValueRegistration::of_kind(registration.kind)
+                .unwrap_or_else(|| panic!("`{}` is found by name", registration.kind));
+            let by_value = AssetValueRegistration::of_value(value)
+                .unwrap_or_else(|| panic!("`{}` is found by value", registration.kind));
+            assert_eq!(by_kind.kind, registration.kind);
+            assert_eq!((by_kind.value)(), value, "`{}` by name", registration.kind);
+            assert_eq!(
+                by_value.kind, registration.kind,
+                "`{}` by value",
+                registration.kind
+            );
+        }
+        let mesh = AssetValueRegistration::of_kind(kinds::MESH).expect("a mesh is bound");
+        assert_eq!((mesh.value)(), TypeId::of::<Mesh>());
+        assert_eq!(
+            AssetValueRegistration::of_value(TypeId::of::<Mesh>()).map(|binding| binding.kind),
+            Some(kinds::MESH)
+        );
+
+        assert!(
+            AssetValueRegistration::of_kind(AssetKind::__declare("no_such_kind")).is_none(),
+            "an unknown name"
+        );
+        assert!(
+            AssetValueRegistration::of_kind(kinds::SCENE).is_none(),
+            "a kind whose values have no type"
+        );
+        assert!(
+            AssetValueRegistration::of_value(TypeId::of::<u32>()).is_none(),
+            "a type no kind binds"
+        );
+    }
+
+    /// A value replaced under its uuid is followed by what the new value names.
+    #[test]
+    fn a_replaced_value_is_followed_by_what_it_names() {
+        let store = AssetStore::new();
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let old_texture = AssetUUID::new_v5("textures/old.png");
+        let new_texture = AssetUUID::new_v5("textures/new.png");
+        let naming = |texture| -> Box<dyn Material> {
+            Box::new(StandardMaterial {
+                base_color_texture: Some(texture),
+                ..Default::default()
+            })
+        };
+        assert!((materials.insert)(&store, brick, Box::new(naming(old_texture))).is_ok());
+        let _ = followed(&materials, &store);
+
+        assert!((materials.insert)(&store, brick, Box::new(naming(new_texture))).is_ok());
+        assert_eq!(
+            followed(&materials, &store),
+            Followed {
+                dependencies: vec![NamedAsset {
+                    uuid: new_texture,
+                    kind: kinds::TEXTURE,
+                }],
+                gone: Vec::new(),
+                resynced: false,
+            },
+            "the replacing material names its texture"
+        );
     }
 }

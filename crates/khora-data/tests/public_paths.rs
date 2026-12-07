@@ -260,7 +260,7 @@ fn local_source_registration_fields(x: &khora_data::assets::LocalSourceRegistrat
 }
 
 fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistration) {
-    let _ = (&x.kind, &x.value);
+    let _ = (&x.kind, &x.value, &x.holds, &x.insert, &x.remove, &x.follow);
 }
 
 fn saved_local_source_items<A, S: khora_data::assets::SavedLocalSource<A>>() {
@@ -1023,6 +1023,11 @@ fn module_assets_paths_still_resolve() {
     let _ = type_name::<khora_data::assets::AssetValueRegistration>();
     let _ = asset_value_registration_fields as fn(&khora_data::assets::AssetValueRegistration);
     let _ = khora_data::assets::AssetValueRegistration::of::<khora_data::assets::SoundData>;
+    let _ = khora_data::assets::AssetValueRegistration::of_kind;
+    let _ = khora_data::assets::AssetValueRegistration::of_value;
+    let _ = type_name::<khora_data::assets::InsertFn>();
+    let followed = khora_data::assets::Followed::default();
+    let _ = (&followed.dependencies, &followed.gone, &followed.resynced);
     let _ = type_name::<khora_data::assets::LocalSourceRegistration>();
     let _ = local_source_registration_fields as fn(&khora_data::assets::LocalSourceRegistration);
     let _ = khora_data::assets::LocalSourceRegistration::named;
@@ -1104,6 +1109,8 @@ fn module_assets_paths_still_resolve() {
     );
     let _ = khora_data::assets::AssetStore::new;
     let _ = khora_data::assets::AssetStore::store::<khora_data::assets::SoundData>;
+    let _ = khora_data::assets::AssetStore::is_same;
+    let _ = khora_data::assets::AssetStore::insert_boxed::<khora_data::assets::SoundData>;
     is_clone::<khora_data::assets::AssetStore>();
     is_default::<khora_data::assets::AssetStore>();
 }

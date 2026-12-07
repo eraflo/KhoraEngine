@@ -15,36 +15,32 @@
 //! Assets decoded off the frame: a missing asset is filed once, decoded by the `loading`
 //! family, and taken in at a frame's boundary unless a file it read changed meanwhile.
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use khora_core::asset::{
-    AssetDecoding, AssetHandle, AssetSource, AssetUUID, DecodeRequest, Decoded, Stored,
-};
+use khora_core::asset::{AssetDecoding, AssetSource, AssetUUID, DecodeRequest, Decoded, Stored};
 use khora_core::event::{Channel, WhenFull};
 use khora_core::lane::Lease;
-use khora_core::sync::LockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
-use khora_data::assets::{AssetStore, Assets};
+use khora_data::assets::{AssetStore, AssetValueRegistration};
 
 use super::requested::Requested;
 use super::AssetService;
-
-/// How a decoded value of one type goes into the service's cache and the
-/// engine's store.
-pub(super) type Installer = fn(&mut AssetService, &AssetStore, AssetUUID, Box<dyn Any + Send>);
 
 impl AssetService {
     pub(super) fn request_off_frame<A: Stored>(&mut self, uuid: &AssetUUID) -> Requested<A> {
         match self.request_decoded::<A>(uuid) {
             // Being decoded again after a change: the last good copy serves
             // meanwhile.
-            Requested::Pending => self
-                .meanwhile
-                .get(&(*uuid, TypeId::of::<A>()))
-                .and_then(|copy| copy.downcast_ref::<AssetHandle<A>>())
-                .map_or(Requested::Pending, |copy| Requested::Ready(copy.clone())),
+            Requested::Pending if self.meanwhile.contains(&(*uuid, TypeId::of::<A>())) => self
+                .store
+                .store::<A>()
+                .read_recovered()
+                .get(uuid)
+                .cloned()
+                .map_or(Requested::Pending, Requested::Ready),
             requested => requested,
         }
     }
@@ -53,64 +49,71 @@ impl AssetService {
     ///
     /// So it says whether a reloaded asset's new value landed, as `asset_reload` asks.
     pub(crate) fn request_decoded<A: Stored>(&mut self, uuid: &AssetUUID) -> Requested<A> {
-        let type_id = TypeId::of::<A>();
-        let storage = self
-            .storages
-            .entry(type_id)
-            .or_insert_with(|| Box::new(Assets::<A>::new()));
-        if let Some(handle) = storage
-            .as_any_mut()
-            .downcast_mut::<Assets<A>>()
-            .and_then(|assets| assets.get(uuid))
-        {
-            return Requested::Ready(handle.clone());
+        let key = (*uuid, TypeId::of::<A>());
+        if let Some(handle) = self.current_copy::<A>(uuid) {
+            return Requested::Ready(handle);
         }
-        if self.failed.contains(uuid) {
+        if self.failed.contains(&key) {
             return Requested::Failed;
         }
-        self.installers.entry(type_id).or_insert(install::<A>);
+        // A type no registration binds goes into the store through its own insert.
+        if AssetValueRegistration::of_value(key.1).is_none() {
+            self.inserters
+                .entry(key.1)
+                .or_insert(AssetStore::insert_boxed::<A>);
+        }
+        self.file_decode(key);
+        Requested::Pending
+    }
+
+    /// Files the decode of `key` for the `loading` family, unless one is out.
+    pub(super) fn file_decode(&mut self, key: (AssetUUID, TypeId)) {
+        let (uuid, type_id) = key;
         // Filed once while its decode is out; again only once a lease turned
         // that decode down — it read a file that changed since.
-        let key = (*uuid, type_id);
-        let abandoned = self.generations.take_abandoned(*uuid, type_id);
-        if !self.pending.contains(&key) || abandoned {
-            self.pending.insert(key);
-            let dropped = self.requests.dropped();
-            self.requests.send(DecodeRequest {
-                uuid: *uuid,
-                type_id,
-                generation: self.generations.now(),
-            });
-            // Refused by a full backlog: asked for again on a later frame.
-            if self.requests.dropped() != dropped {
-                self.pending.remove(&(*uuid, type_id));
-                log::warn!("asset {uuid}: the decode backlog is full, asked for again later");
-            }
+        let abandoned = self.generations.take_abandoned(uuid, type_id);
+        if self.pending.contains(&key) && !abandoned {
+            return;
         }
-        Requested::Pending
+        self.pending.insert(key);
+        let dropped = self.requests.dropped();
+        self.requests.send(DecodeRequest {
+            uuid,
+            type_id,
+            generation: self.generations.now(),
+        });
+        // Refused by a full backlog: asked for again on a later frame.
+        if self.requests.dropped() != dropped {
+            self.pending.remove(&key);
+            log::warn!("asset {uuid}: the decode backlog is full, asked for again later");
+        }
     }
 
     /// Takes in one decode the `loading` family staged, at a frame's boundary.
     ///
-    /// The value goes into this service's cache and its handle into `store`; a
-    /// failure is answered [`Requested::Failed`] until an asset changes.
-    pub fn take_in(&mut self, decoded: Decoded, store: &AssetStore) {
+    /// The value lands in the store; a failure is answered
+    /// [`Requested::Failed`] for its type until an asset changes.
+    pub fn take_in(&mut self, decoded: Decoded) {
         let Decoded {
             uuid,
             type_id,
             value,
             external_files,
         } = decoded;
-        self.pending.remove(&(uuid, type_id));
+        let key = (uuid, type_id);
+        self.pending.remove(&key);
         let value = match value {
             Ok(value) => value,
             Err(error) => {
                 log::warn!("asset {uuid} could not be decoded: {error}");
-                self.failed.insert(uuid);
+                self.failed.insert(key);
                 return;
             }
         };
-        let Some(install) = self.installers.get(&type_id).copied() else {
+        let insert = AssetValueRegistration::of_value(type_id)
+            .map(|binding| binding.insert)
+            .or_else(|| self.inserters.get(&type_id).copied());
+        let Some(insert) = insert else {
             log::warn!("asset {uuid} was decoded as a type nothing asked for; dropped");
             return;
         };
@@ -120,18 +123,27 @@ impl AssetService {
         if let Some(container) = self.container_of(&uuid) {
             self.served_subs.entry(container).or_default().insert(uuid);
         }
-        install(self, store, uuid, value);
+        // A synchronous load of it landed first: that copy stays the one
+        // served, so whoever holds it and the store agree.
+        if self.current.contains(&key) {
+            self.meanwhile.remove(&key);
+            return;
+        }
+        if insert(&self.store, uuid, value).is_err() {
+            log::warn!("asset {uuid} was decoded as another type than asked for; dropped");
+            return;
+        }
+        self.landed(key);
     }
 
-    /// Serves `handle`, the engine's copy of `uuid`, while `uuid` is decoded again.
+    /// Serves the store's copy of `uuid` as an `A` while `uuid` is decoded again.
     ///
     /// Not a copy a replaced service served: that is no copy of this project's asset.
-    pub(crate) fn serve_meanwhile<A: Stored>(&mut self, uuid: &AssetUUID, handle: AssetHandle<A>) {
+    pub(crate) fn serve_meanwhile<A: Stored>(&mut self, uuid: &AssetUUID) {
         if self.inherited_mut().contains(uuid) {
             return;
         }
-        self.meanwhile
-            .insert((*uuid, TypeId::of::<A>()), Box::new(handle));
+        self.meanwhile.insert((*uuid, TypeId::of::<A>()));
     }
 
     /// Stops serving a last good copy of `uuid` as an `A`, once its reload has settled.
@@ -164,6 +176,15 @@ impl AssetService {
         self.generations.bump_all();
         outgoing.pending.clear();
         self.pending.clear();
+        // The engine's store goes with the engine's place: what this service
+        // decoded elsewhere is not in it, and nothing in it is its own yet.
+        if !self.store.is_same(&outgoing.store) {
+            std::mem::swap(&mut self.store, &mut outgoing.store);
+            for service in [&mut *self, &mut *outgoing] {
+                service.current.clear();
+                service.meanwhile.clear();
+            }
+        }
     }
 
     /// Files this service's later decode requests on `requests`, its `loading` family's.
@@ -189,47 +210,6 @@ impl AssetService {
             Ok((_, AssetSource::Sub { container, .. })) => Some(*container),
             _ => None,
         }
-    }
-}
-
-/// Puts a decoded `A` into `service`'s cache and `store`, counted as served.
-fn install<A: Stored>(
-    service: &mut AssetService,
-    store: &AssetStore,
-    uuid: AssetUUID,
-    value: Box<dyn Any + Send>,
-) {
-    let Ok(asset) = value.downcast::<A>() else {
-        log::warn!("asset {uuid} was decoded as another type than asked for; dropped");
-        return;
-    };
-    // A synchronous load of it landed first: that handle stays the one
-    // served, so whoever holds it and the store agree.
-    let cached = service
-        .storages
-        .get_mut(&TypeId::of::<A>())
-        .and_then(|storage| storage.as_any_mut().downcast_mut::<Assets<A>>())
-        .and_then(|assets| assets.get(&uuid).cloned());
-    let fresh = cached.is_none();
-    let handle = cached.unwrap_or_else(|| AssetHandle::new(*asset));
-    service.failed.remove(&uuid);
-    service.served.insert(uuid);
-    service.inherited_mut().remove(&uuid);
-    if let Some(assets) = service
-        .storages
-        .get_mut(&TypeId::of::<A>())
-        .and_then(|storage| storage.as_any_mut().downcast_mut::<Assets<A>>())
-    {
-        assets.insert(uuid, handle.clone());
-    }
-    // The new value serves in place of the last good copy.
-    service.settle_meanwhile::<A>(&uuid);
-    if fresh {
-        service.load_count += 1;
-    }
-    match store.store::<A>().write() {
-        Ok(mut stored) => stored.insert(uuid, handle),
-        Err(_) => log::error!("the asset store is poisoned; asset {uuid} is not stored"),
     }
 }
 
@@ -341,9 +321,14 @@ impl DecodeHub {
         {
             return;
         }
-        service
-            .lock_recovered()
-            .use_decode_requests(self.requests.clone(), Arc::clone(&self.generations));
+        {
+            let mut service = service.lock_recovered();
+            service.use_decode_requests(self.requests.clone(), Arc::clone(&self.generations));
+            // Decoded values land in the engine's store.
+            if let Some(store) = runtime.resources.get::<AssetStore>() {
+                service.use_store(store.clone());
+            }
+        }
         *self.attached.lock_recovered() = Some(service);
     }
 }
