@@ -174,10 +174,7 @@ fn a_decoded_value_lands_in_the_store_once() {
 #[test]
 fn a_value_of_a_kind_known_by_name_is_requested() {
     let engine = Engine::new(&[(BODY_FONT, FONT_BYTES.to_vec())]);
-    let font = NamedAsset {
-        uuid: uuid_of(BODY_FONT),
-        kind: kinds::FONT,
-    };
+    let font = NamedAsset::asset(uuid_of(BODY_FONT), kinds::FONT);
 
     assert_eq!(engine.svc().request_named(font), RequestState::Pending);
     assert_eq!(engine.frame(), 1, "one decode filed and taken in");
@@ -199,10 +196,7 @@ fn a_value_of_a_kind_known_by_name_is_requested() {
 #[test]
 fn a_kind_with_no_value_type_is_failed_by_name() {
     let engine = Engine::new(&[]);
-    let scene = NamedAsset {
-        uuid: uuid_of("scenes/main.kscene"),
-        kind: kinds::SCENE,
-    };
+    let scene = NamedAsset::asset(uuid_of("scenes/main.kscene"), kinds::SCENE);
 
     assert_eq!(engine.svc().request_named(scene), RequestState::Failed);
     assert!(

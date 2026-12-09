@@ -17,14 +17,24 @@
 //! scheduler runs it.
 
 mod material_textures;
+mod one_resolver;
 mod reference_forms;
 mod ui_assets;
 mod watched_references;
 
-use khora_core::asset::{InlineMaterial, ProceduralMesh, StandardMaterial};
+use std::any::TypeId;
+use std::collections::HashSet;
+
+use khora_core::asset::{
+    AssetHandle, AssetUUID, InlineMaterial, LocalSource, Material, ProceduralMesh,
+    StandardMaterial, Stored,
+};
+use khora_core::ecs::entity::EntityId;
 use khora_core::math::LinearRgba;
+use khora_core::renderer::api::gpu_scene::Mesh;
+use khora_core::renderer::api::resource::CpuTexture;
 use khora_data::assets::{Arrival, ArrivalKind, ArrivalsRead};
-use khora_data::ecs::{HandleComponent, Observer};
+use khora_data::ecs::{AssetRef, HandleComponent, Observer};
 
 use super::*;
 

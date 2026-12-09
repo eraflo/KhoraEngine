@@ -252,13 +252,23 @@ impl World {
         let mut layout = decl.layout;
         layout.kept_for(decl.provenance);
         let columns = Arc::new(PackedColumns::new(Arc::new(layout)));
-        self.storage.registry.register_declared(
+        let key = self.storage.registry.register_declared(
             &decl.name,
             decl.domain,
             decl.provenance,
             decl.resumable,
             columns,
-        )
+        )?;
+        self.observe_if_naming_assets(key);
+        Ok(key)
+    }
+
+    /// Observes the declared component `key` when a field of it can name an
+    /// asset: the asset resolver reads its rows written since its last run.
+    fn observe_if_naming_assets(&mut self, key: ComponentKey) {
+        if crate::assets::declared_names_assets(self, key) {
+            self.observe(key);
+        }
     }
 
     /// Gives a declared component new fields, rebuilding every row by field name.
@@ -367,6 +377,7 @@ impl World {
         self.storage
             .registry
             .set_columns(key, Arc::new(PackedColumns::new(layout)));
+        self.observe_if_naming_assets(key);
         Ok(report)
     }
 

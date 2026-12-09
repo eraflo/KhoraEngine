@@ -215,10 +215,7 @@ impl crate::asset::Asset for Box<dyn Material> {
         out.extend(
             self.textures()
                 .into_iter()
-                .map(|uuid| crate::asset::NamedAsset {
-                    uuid,
-                    kind: crate::asset::kinds::TEXTURE,
-                }),
+                .map(|uuid| crate::asset::NamedAsset::asset(uuid, crate::asset::kinds::TEXTURE)),
         );
     }
 }

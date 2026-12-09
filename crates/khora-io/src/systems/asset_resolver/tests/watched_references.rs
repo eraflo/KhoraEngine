@@ -33,15 +33,15 @@ const RESOLVER: &str = "asset_resolver";
 ///
 /// The service has the registered decoders; the runtime holds a shared
 /// `AssetStore` and the reserve the `loading` family stages into.
-struct Project {
-    dir: TempDir,
-    service: Arc<Mutex<AssetService>>,
-    store: AssetStore,
-    runtime: Runtime,
+pub(super) struct Project {
+    pub(super) dir: TempDir,
+    pub(super) service: Arc<Mutex<AssetService>>,
+    pub(super) store: AssetStore,
+    pub(super) runtime: Runtime,
 }
 
 impl Project {
-    fn new(files: &[(&str, Vec<u8>)]) -> Self {
+    pub(super) fn new(files: &[(&str, Vec<u8>)]) -> Self {
         let dir = tempfile::tempdir().expect("a temporary project");
         for (rel, bytes) in files {
             write_file(dir.path(), rel, bytes);
@@ -61,8 +61,10 @@ impl Project {
         )
         .expect("an asset service over the project");
         service.register_inventory_decoders();
-        let service = Arc::new(Mutex::new(service));
+        // The boot gives the service the runtime's store.
         let store = AssetStore::new();
+        service.use_store(store.clone());
+        let service = Arc::new(Mutex::new(service));
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
         runtime.resources.insert(khora_core::lane::Reserve::new());
@@ -78,7 +80,7 @@ impl Project {
     /// Runs the registered data system `name` once, as the scheduler's runner does.
     ///
     /// It is handed the tick of its last run; its writes carry this one.
-    fn run_system(&self, world: &mut World, name: &'static str) {
+    pub(super) fn run_system(&self, world: &mut World, name: &'static str) {
         let observer = Observer::DataSystem(name);
         let ctx = khora_data::ecs::SystemContext {
             since: world.observer_last_seen(observer),
@@ -95,21 +97,27 @@ impl Project {
         world.end_run();
     }
 
-    /// One frame of the asset systems, whose resolver run reports the reference rows it read.
+    /// One frame of the asset systems; returns what its resolver run did.
     ///
     /// The boundary's intake, then the registered reload and the
     /// resolver. Nothing is decoded during it: what it files waits for
     /// [`Self::decode`].
-    fn counted_frame(&self, world: &mut World) -> usize {
+    pub(super) fn frame(&self, world: &mut World) -> Resolved {
         crate::systems::asset_intake::take_in_decoded(&self.runtime);
         self.run_system(world, "asset_reload");
         let observer = Observer::DataSystem(RESOLVER);
         let since = world.observer_last_seen(observer);
         let tick = world.begin_run();
-        let visited = resolve_references(world, &self.runtime, since);
+        let resolved = resolve(world, &self.runtime, since);
         world.note_observer_run(observer, tick);
         world.end_run();
-        visited
+        resolved
+    }
+
+    /// One frame of the asset systems; returns how many reference rows its
+    /// resolver run read because they changed.
+    fn counted_frame(&self, world: &mut World) -> usize {
+        self.frame(world).rows_read
     }
 
     /// Frames until nothing more is filed, each followed by the `loading` family's run.
@@ -122,23 +130,24 @@ impl Project {
 
     /// One run of the `loading` family between two frames; returns how
     /// many decodes it took.
-    fn decode(&self) -> usize {
+    pub(super) fn decode(&self) -> usize {
         crate::systems::asset_intake::tests::decode_filed(&self.runtime)
     }
 
-    fn write(&self, rel: &str, bytes: &[u8]) {
+    pub(super) fn write(&self, rel: &str, bytes: &[u8]) {
         write_file(self.dir.path(), rel, bytes);
     }
 
     /// Announces the asset `uuid` changed, as the editor's hot reload does.
-    fn invalidate(&self, uuid: &AssetUUID) {
+    pub(super) fn invalidate(&self, uuid: &AssetUUID) {
         self.service
             .lock()
             .expect("the service's lock")
             .invalidate(uuid);
     }
 
-    fn stored<A: Stored>(&self, uuid: &AssetUUID) -> Option<AssetHandle<A>> {
+    /// The copy the store holds under `uuid`, if any.
+    pub(super) fn stored<A: Stored>(&self, uuid: &AssetUUID) -> Option<AssetHandle<A>> {
         self.store
             .store::<A>()
             .read()
@@ -148,7 +157,7 @@ impl Project {
     }
 
     /// The roughness of the `StandardMaterial` the store holds under `uuid`.
-    fn stored_roughness(&self, uuid: &AssetUUID) -> Option<f32> {
+    pub(super) fn stored_roughness(&self, uuid: &AssetUUID) -> Option<f32> {
         self.stored::<Box<dyn Material>>(uuid).map(|material| {
             let material: &dyn Material = &**material;
             material
@@ -160,6 +169,7 @@ impl Project {
     }
 }
 
+/// Writes `bytes` at `rel` under `root`, making its folders.
 fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().expect("a parent folder")).expect("the folders");
@@ -167,7 +177,7 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
 }
 
 /// A real PNG of `width` x `height`, encoded in memory.
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     let img = image::RgbaImage::from_pixel(width, height, image::Rgba([90, 60, 30, 255]));
     image::DynamicImage::ImageRgba8(img)
@@ -181,7 +191,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 
 /// The `.kmat` RON form of a `StandardMaterial` of `roughness`, whose
 /// base-colour slot names `base_color_texture` when it is `Some`.
-fn kmat(roughness: f32, base_color_texture: Option<AssetUUID>) -> Vec<u8> {
+pub(super) fn kmat(roughness: f32, base_color_texture: Option<AssetUUID>) -> Vec<u8> {
     let texture = match base_color_texture {
         Some(uuid) => {
             let tex = serde_json::to_value(uuid)
@@ -226,25 +236,6 @@ fn tinted(red: f32) -> AssetRef<Box<dyn Material>> {
         base_color: LinearRgba::new(red, 0.5, 0.5, 1.0),
         ..Default::default()
     })))
-}
-
-/// The resolver watches both references, so a write to either is a change it reads.
-#[test]
-fn the_resolver_observes_mesh_and_material_references() {
-    let resolver = inventory::iter::<DataSystemRegistration>
-        .into_iter()
-        .find(|system| system.name == RESOLVER)
-        .expect("the resolver is registered");
-    let observed: Vec<ComponentKey> = resolver.observes.iter().map(|key| key()).collect();
-    for (key, name) in [
-        (ComponentKey::of::<AssetRef<Mesh>>(), "AssetRef<Mesh>"),
-        (
-            ComponentKey::of::<AssetRef<Box<dyn Material>>>(),
-            "AssetRef<Box<dyn Material>>",
-        ),
-    ] {
-        assert!(observed.contains(&key), "observes {name}: {observed:?}");
-    }
 }
 
 /// A `AssetRef<Mesh>` and a `AssetRef<Box<dyn Material>>` given other values are resolved on the next run.
@@ -532,7 +523,7 @@ fn a_material_made_in_code_is_asked_of_no_file() {
         .service
         .lock()
         .expect("the service's lock")
-        .take_resolving();
+        .in_flight();
     assert!(
         waited.iter().all(|(uuid, _)| *uuid != made),
         "a made material is waited for as a file: {waited:?}"
@@ -612,19 +603,18 @@ fn a_reference_moved_between_forms_names_each_copy() {
 mod references_removed {
     use super::*;
 
-    /// The assets the resolver still waits for, taken from the service.
+    /// The assets the resolver still waits for: the decodes in flight.
     fn waited_for(project: &Project) -> HashSet<(AssetUUID, TypeId)> {
         project
             .service
             .lock()
             .expect("the service's lock")
-            .take_resolving()
+            .in_flight()
     }
 
     /// An asset that failed, or that no file holds, is not waited for
     /// once the last reference naming it is gone.
     #[test]
-    #[ignore = "a known defect: the wanted set keeps assets no reference names; the generic resolver's liveness pruning (phase G2 of the plan) fixes it"]
     fn an_asset_no_reference_names_is_not_waited_for() {
         let broken_path = "materials/broken.kmat";
         let broken = AssetUUID::new_v5(broken_path);
@@ -652,7 +642,6 @@ mod references_removed {
 
     /// A failed asset fixed on disk after its last reference left is not decoded.
     #[test]
-    #[ignore = "a known defect: a failed asset no reference names is decoded again on any change; the event-driven wanted set (phase G2) fixes it"]
     fn a_fixed_asset_no_reference_names_is_not_decoded() {
         let kmat_path = "materials/broken.kmat";
         let mat = AssetUUID::new_v5(kmat_path);
@@ -729,7 +718,6 @@ mod arrivals_lost {
     /// A mesh whose file left in a frame of more arrivals than the
     /// journal keeps is asked for again once its file is back.
     #[test]
-    #[ignore = "a known defect: a Gone lost in a resync is never wanted again; the resolver's resync recovery (phase G2) fixes it"]
     fn a_mesh_gone_in_a_flood_of_arrivals_comes_back_with_its_file() {
         let obj_path = "meshes/back.obj";
         let mesh = AssetUUID::new_v5(obj_path);

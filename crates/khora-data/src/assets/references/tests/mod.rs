@@ -16,8 +16,10 @@
 //! back, the registrations that find them, and a value made in code left out
 //! of a save.
 
+mod changed_rows;
 mod containers;
 mod declared;
+mod local_sources;
 mod refused_shapes;
 mod registration;
 mod session_only;
@@ -27,7 +29,7 @@ use std::collections::HashSet;
 use khora_core::asset::font::Font;
 use khora_core::asset::{
     kinds, AssetKind, AssetUUID, LocalSource, Material, NamedAsset, ProceduralMesh,
-    ProceduralMeshKind,
+    ProceduralMeshKind, ReferenceForm,
 };
 use khora_core::ecs::PersistentId;
 use khora_core::renderer::api::gpu_scene::Mesh;
@@ -223,9 +225,25 @@ fn refusal_of(name: &str) -> Option<String> {
     check_component_shapes([registered(name)]).err()
 }
 
-/// `uuid`, named as an asset of `kind`.
+/// `uuid`, named as a project asset of `kind`.
 fn named(uuid: AssetUUID, kind: AssetKind) -> NamedAsset {
-    NamedAsset { uuid, kind }
+    NamedAsset::asset(uuid, kind)
+}
+
+/// `uuid`, named as a local source of `kind` by its content.
+fn local(uuid: AssetUUID, kind: AssetKind) -> NamedAsset {
+    NamedAsset {
+        form: ReferenceForm::Local,
+        ..NamedAsset::asset(uuid, kind)
+    }
+}
+
+/// `uuid`, named as a value of `kind` made in code.
+fn made(uuid: AssetUUID, kind: AssetKind) -> NamedAsset {
+    NamedAsset {
+        form: ReferenceForm::Made,
+        ..NamedAsset::asset(uuid, kind)
+    }
 }
 
 /// What `value` names, each asset once.

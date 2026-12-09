@@ -19,7 +19,8 @@ use khora_core::asset::NamedAsset;
 use khora_core::Runtime;
 
 use super::{AssetReferences, ReferenceScan};
-use crate::ecs::{Component, ComponentKey, World};
+use crate::assets::AssetStore;
+use crate::ecs::{Component, ComponentKey, Tick, World};
 
 /// Names a component or a resource that can hold asset references.
 ///
@@ -48,6 +49,7 @@ impl AssetReferenceRegistration {
                 key: ComponentKey::of::<T>,
                 names_assets,
                 scan: scan_rows::<T>,
+                scan_changed: scan_rows_changed::<T>,
             },
         }
     }
@@ -60,6 +62,7 @@ impl AssetReferenceRegistration {
             holder,
             scan: ReferenceScan::Resource {
                 scan: scan_resource::<T>,
+                scan_building: scan_resource_building::<T>,
             },
         }
     }
@@ -97,6 +100,36 @@ fn scan_rows<T: Component + AssetReferences>(world: &World, out: &mut Vec<NamedA
                 }
             }
         }
+    }
+}
+
+/// Appends what each row of `T` written since `since` names, building into `store` each local source it lacks.
+fn scan_rows_changed<T: Component + AssetReferences>(
+    world: &World,
+    since: Tick,
+    store: &AssetStore,
+    out: &mut Vec<NamedAsset>,
+) {
+    for entity in world.holders_changed_since(ComponentKey::of::<T>(), since) {
+        match world.get::<T>(entity) {
+            Some(value) => value.references_building(store, out),
+            None => {
+                if let Some(value) = world.clone_component::<T>(entity) {
+                    value.references_building(store, out);
+                }
+            }
+        }
+    }
+}
+
+/// Appends what the resource `T` of `runtime` names, building into `store` each local source it lacks.
+fn scan_resource_building<T: AssetReferences + Send + Sync + 'static>(
+    runtime: &Runtime,
+    store: &AssetStore,
+    out: &mut Vec<NamedAsset>,
+) {
+    if let Some(resource) = runtime.resources.get::<T>() {
+        resource.references_building(store, out);
     }
 }
 

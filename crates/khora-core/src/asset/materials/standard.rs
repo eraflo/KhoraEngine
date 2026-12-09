@@ -468,10 +468,7 @@ mod tests {
         let expected: Vec<crate::asset::NamedAsset> = boxed
             .textures()
             .into_iter()
-            .map(|uuid| crate::asset::NamedAsset {
-                uuid,
-                kind: crate::asset::kinds::TEXTURE,
-            })
+            .map(|uuid| crate::asset::NamedAsset::asset(uuid, crate::asset::kinds::TEXTURE))
             .collect();
         assert_eq!(expected.len(), 3, "the material names three texture slots");
         assert_eq!(dependencies, expected);

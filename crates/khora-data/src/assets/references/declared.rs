@@ -18,7 +18,7 @@
 use khora_core::asset::NamedAsset;
 use khora_core::script::{ErgonType, ScriptValue};
 
-use crate::ecs::World;
+use crate::ecs::{Tick, World};
 
 /// Appends to `out` every asset named by a field of a declared component in `world`.
 ///
@@ -26,6 +26,19 @@ use crate::ecs::World;
 /// through optionals and arrays (`Prefab?`, `Sound[]`, `Prefab?[]`); a `null`
 /// names nothing.
 pub fn declared_references(world: &World, out: &mut Vec<NamedAsset>) {
+    collect_rows(world, None, out);
+}
+
+/// Appends to `out` every asset named by a field of a declared component row written since `since`.
+///
+/// As [`declared_references`], over the rows written after `since` only;
+/// `Tick(0)` reads every row.
+pub fn declared_references_changed(world: &World, since: Tick, out: &mut Vec<NamedAsset>) {
+    collect_rows(world, Some(since), out);
+}
+
+/// Appends what the declared rows name: every row, or those written after `since` when given.
+fn collect_rows(world: &World, since: Option<Tick>, out: &mut Vec<NamedAsset>) {
     for vtable in world.components().iter() {
         if vtable.rust.is_some() {
             continue;
@@ -40,7 +53,11 @@ pub fn declared_references(world: &World, out: &mut Vec<NamedAsset>) {
         if asset_fields.is_empty() {
             continue;
         }
-        for entity in world.holders(vtable.key) {
+        let holders = match since {
+            Some(since) => world.holders_changed_since(vtable.key, since),
+            None => world.holders(vtable.key),
+        };
+        for entity in holders {
             let Some(row) = world.row(entity, vtable.key) else {
                 continue;
             };
@@ -51,6 +68,17 @@ pub fn declared_references(world: &World, out: &mut Vec<NamedAsset>) {
             }
         }
     }
+}
+
+/// Returns whether a field of the declared component `key` in `world` can name an asset.
+pub(crate) fn declared_names_assets(world: &World, key: crate::ecs::ComponentKey) -> bool {
+    let Some(vtable) = world.components().vtable(key) else {
+        return false;
+    };
+    let Some(layout) = vtable.columns.packed() else {
+        return false;
+    };
+    (0..layout.fields().len()).any(|slot| layout.ty(slot).is_some_and(names_assets))
 }
 
 /// Returns whether a field of type `ty` can name an asset.
@@ -66,10 +94,9 @@ fn names_assets(ty: &ErgonType) -> bool {
 fn collect(ty: &ErgonType, value: &ScriptValue, out: &mut Vec<NamedAsset>) {
     match (ty, value) {
         (_, ScriptValue::Null) => {}
-        (ErgonType::Asset(kind), ScriptValue::Asset(uuid)) => out.push(NamedAsset {
-            uuid: *uuid,
-            kind: *kind,
-        }),
+        (ErgonType::Asset(kind), ScriptValue::Asset(uuid)) => {
+            out.push(NamedAsset::asset(*uuid, *kind));
+        }
         (ErgonType::Optional(inner), value) => collect(inner, value, out),
         (ErgonType::Array(inner), ScriptValue::Array(items)) => {
             for item in items {

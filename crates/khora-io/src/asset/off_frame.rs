@@ -16,7 +16,6 @@
 //! family, and taken in at a frame's boundary unless a file it read changed meanwhile.
 
 use std::any::TypeId;
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::{AssetDecoding, AssetSource, AssetUUID, DecodeRequest, Decoded, Stored};
@@ -85,6 +84,7 @@ impl AssetService {
         // Refused by a full backlog: asked for again on a later frame.
         if self.requests.dropped() != dropped {
             self.pending.remove(&key);
+            self.reconcile = true;
             log::warn!("asset {uuid}: the decode backlog is full, asked for again later");
         }
     }
@@ -151,23 +151,32 @@ impl AssetService {
         self.meanwhile.remove(&(*uuid, TypeId::of::<A>()));
     }
 
-    /// Takes the assets, by uuid and type, the asset resolver asked for and has not seen land.
-    pub(crate) fn take_resolving(&mut self) -> HashSet<(AssetUUID, TypeId)> {
-        std::mem::take(&mut self.resolving)
+    /// Returns the assets, by uuid and type, whose decode is filed and not taken in.
+    #[cfg(test)]
+    pub(crate) fn in_flight(&self) -> std::collections::HashSet<(AssetUUID, TypeId)> {
+        self.pending.clone()
     }
 
-    /// Keeps `wanted` among the assets the asset resolver asked for and has not seen land.
-    pub(crate) fn keep_resolving(&mut self, wanted: impl IntoIterator<Item = (AssetUUID, TypeId)>) {
-        self.resolving.extend(wanted);
+    /// Returns whether what the references name must be read whole again, and clears it.
+    ///
+    /// Set when what was asked may not come: an asset invalidated, the index
+    /// replaced, the decode channel replaced or adopted, a request a full
+    /// backlog refused, a decode its lease turned down. A turned-down decode
+    /// is out of flight: the next request files it again.
+    pub(crate) fn take_reconcile(&mut self) -> bool {
+        for key in self.generations.take_all_abandoned() {
+            self.pending.remove(&key);
+            self.reconcile = true;
+        }
+        std::mem::take(&mut self.reconcile)
     }
 
     /// Takes over the decode request channel of `outgoing`, the service it replaces.
     ///
-    /// A service swapped into the engine's place so keeps reaching the `loading` family,
-    /// and the assets the resolver waits for are asked of it.
+    /// A service swapped into the engine's place so keeps reaching the `loading` family;
+    /// what the references name is read whole again and asked of it.
     pub fn adopt_decode_requests(&mut self, outgoing: &mut AssetService) {
-        let waited = outgoing.take_resolving();
-        self.keep_resolving(waited);
+        self.reconcile = true;
         std::mem::swap(&mut self.requests, &mut outgoing.requests);
         // The channel's stamps come of `outgoing`'s counter, so this service
         // counts on it; what was in flight read the other project, so none of
@@ -202,6 +211,7 @@ impl AssetService {
         self.generations = generations;
         self.generations.bump_all();
         self.pending.clear();
+        self.reconcile = true;
     }
 
     /// Returns the container file of `uuid`, when it is a sub-asset.

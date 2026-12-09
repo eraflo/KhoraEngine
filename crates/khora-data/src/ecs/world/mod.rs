@@ -194,6 +194,12 @@ impl World {
                 world.observe(key());
             }
         }
+        // The asset resolver reads the rows of every holder of references written since its last run.
+        for registration in crate::assets::AssetReferenceRegistration::holders() {
+            if let crate::assets::ReferenceScan::Component { key, .. } = registration.scan {
+                world.observe(key());
+            }
+        }
         // A generic component can't self-register via the derive: it has no
         // single `TypeId`.
         world.register_component::<HandleComponent<Font>>(SemanticDomain::Ui);

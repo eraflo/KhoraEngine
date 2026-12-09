@@ -36,10 +36,10 @@ fn a_derived_component_lists_its_reference_fields() {
     assert_eq!(
         out.into_iter().collect::<HashSet<_>>(),
         HashSet::from([
-            named(LocalSource::<Mesh>::uuid(&sphere), kinds::MESH),
+            local(LocalSource::<Mesh>::uuid(&sphere), kinds::MESH),
             named(icon, kinds::TEXTURE),
             named(title, kinds::FONT),
-            named(made, kinds::FONT),
+            super::made(made, kinds::FONT),
         ])
     );
 
@@ -122,7 +122,7 @@ fn an_asset_ref_component_is_registered() {
         scanned(scan, &world),
         HashSet::from([
             named(rock, kinds::MESH),
-            named(
+            local(
                 LocalSource::<Mesh>::uuid(&ProceduralMesh::unit_cube()),
                 kinds::MESH
             ),

@@ -148,17 +148,21 @@ each names one uuid:
   saved, and a load drops one it reads.
 
 **The resolver.** The **`asset_resolver`** DataSystem, at `PreExtract`, reads
-only the references written since its last run (it observes `AssetRef<Mesh>`
-and `AssetRef<Box<dyn Material>>`, see [Change detection](./change-detection.md)):
-a frame where no reference changed costs it no row. For each one:
+only the rows of references written since its last run: a world observes every
+component that holds references, and a component a script declares with a field
+naming an asset from its declaration on (see
+[Change detection](./change-detection.md)). A frame where no reference changed
+costs it no row. Each asset a row names comes with the form it is named in:
 
-- a local source is built (a procedural mesh generated, an inline material
-  copied) into the store under its uuid, unless the store holds that copy
-  already;
+- a local source is built into the store under its uuid as the row is read (a
+  procedural mesh generated, an inline material copied), unless the store holds
+  that copy already. It is built from its saved form, the bytes a save writes,
+  so what is built and what is saved agree; two rows carrying one content build
+  one copy;
 - an asset is requested from the `AssetService`. One the service decoded is
   in the store already; one being decoded lands in the store at a frame boundary, through the
   `asset_intake`, with no reference read again;
-- a mesh made in code needs nothing; one the store does not hold draws nothing,
+- a value made in code needs nothing; one the store does not hold draws nothing,
   and is logged.
 
 So changing a reference — another mesh, a material's colour edited in the
@@ -167,19 +171,23 @@ uuid, where its residency makes the GPU copy. A copy the store already holds is
 not stored again: two entities naming one asset share one copy, on the CPU and
 on the GPU.
 
-**What waits.** The resolver keeps the assets it asked for and has not seen
-land, by uuid and type, and asks for them again each frame until they do: one
-whose decode was turned down (a file changed under it) is filed again, one
-still decoding is not. A **failed decode** is logged once, as a warning, and is
-not filed again until a file of the project changes; then it is, with the
-reference unchanged. There is no fallback asset. An asset whose copy left the
-store because its file was deleted waits the same way, and comes back with its
-file.
+**What a value names follows it.** Each frame the resolver also reads what
+arrived in the store of every kind: a value that lands or is replaced — built by
+the resolver, decoded, or reloaded — has the assets it names (its
+`dependencies`: a material's textures) asked for in turn.
 
-**Textures follow their material.** The resolver reads what arrives in the
-material store: a material that lands or is replaced — stored by the resolver,
-decoded, or reloaded — has the textures it names that the store lacks asked
-for, and followed the same way until they land.
+**What waits.** The resolver keeps no list of what it asked for. When something
+may leave a named asset without its copy — a file of the project changed, the
+index replaced, a service swapped in, a decode turned down, a copy gone from the
+store, or the resolver fallen behind the store's arrivals — the service asks for
+a **reconcile**, and the resolver reads once everything named: every row of every
+holder, every resource, every declared field, and what every stored value names.
+Each asset is asked for again; one the store holds is ready at once, one still
+decoding is not filed twice. A **failed decode** is logged once, as a warning,
+and is not filed again until a file of the project changes; that change asks for
+a reconcile, and the asset is filed again with the reference unchanged. There is
+no fallback asset. An asset whose copy left the store because its file was
+deleted comes back the same way, with its file.
 
 A UI text's font is resolved by the same system onto the entity, as a
 `HandleComponent<Font>` the text systems read; a UI image's texture goes to the
@@ -190,8 +198,9 @@ store.
 A reference need not be a component of its own: a field of a component can hold
 one, or several (`Option<AssetRef<CpuTexture>>`, `Vec<AssetRef<Font>>`). What a
 value names is read through one trait, `AssetReferences` (`khora_data::assets`):
-`references` lists each asset as a `NamedAsset`, its uuid and its kind, a local
-source by the uuid of its content. A value names what its **saved form** names:
+`references` lists each asset as a `NamedAsset`, its uuid, its kind and the form
+naming it (`ReferenceForm`: `Asset`, `Local` or `Made`), a local source by the
+uuid of its content. A value names what its **saved form** names:
 every `Serialize` type implements the trait by walking its serialized form with a
 serializer that writes nothing, the path a save writes it by, so what is listed
 and what is saved agree by construction. However a reference is held (a struct
@@ -200,7 +209,10 @@ copy-on-write list), it is met where a save meets it, and a value that holds non
 names nothing. A component holding an internally tagged or untagged enum, or a
 flattened field, is refused when the engine boots (see
 [Serialization](./serialization.md#shapes-a-saved-value-cannot-hold)). The walk allocates nothing and writes
-no local source: a reference hands its uuid alone. A component's serde form is
+nothing: a reference hands its uuid alone. The resolver's walk
+(`references_building`) is the same, and also builds into the store the local
+source a reference carries that the store lacks, from the reference's saved
+form, through its kind's `LocalSourceRegistration`. A component's serde form is
 its mirror's (see [The ECS](./ecs.md)), so a field tagged `#[component(skip)]`,
 never saved, names nothing. Whether a value holds one made in code is never
 asked of it: a save hears of it as it writes the value (see
@@ -209,8 +221,8 @@ asked of it: a save hears of it as it writes the value (see
 Every component a derive saves, and every holder of references the engine
 registers by hand, is listed once as an `AssetReferenceRegistration` (through
 `inventory`): its name and how its references are read, a `ReferenceScan`. A
-component's scan reads every row of it in a world, in place when the row is
-stored whole. Which components are **holders** comes from their traced schema,
+component's scan reads the rows of it written since a tick (every row since
+`Tick(0)`), in place when the row is stored whole. Which components are **holders** comes from their traced schema,
 computed once: a component whose saved form can name an asset, at any depth, is
 one (`ComponentRegistration::names_assets`); `AssetReferenceRegistration::holders`
 lists them with every resource. A resource's scan reads the runtime's copy of
@@ -220,7 +232,8 @@ which catches a component registered by hand without its registration. A
 component a script declares has no Rust type to scan: `declared_references`
 reads every declared field typed with an asset kind, through optionals and
 arrays (`Prefab?`, `Sound[]`, `Prefab?[]`), and names each value's uuid as that
-kind; a `null` names nothing.
+kind; a `null` names nothing. `declared_references_changed` reads only the rows
+written since a tick.
 
 A reference field is saved in the forms the component `AssetRef<A>` is saved in
 (see [Serialization](./serialization.md#how-components-serialize)), and a

@@ -22,7 +22,8 @@ mod reference_scan;
 mod registration;
 
 pub use asset_references::AssetReferences;
-pub use declared::declared_references;
+pub(crate) use declared::declared_names_assets;
+pub use declared::{declared_references, declared_references_changed};
 pub use reference_scan::ReferenceScan;
 pub use registration::AssetReferenceRegistration;
 

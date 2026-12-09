@@ -68,6 +68,8 @@ impl AssetService {
         uuid_of: &dyn Fn(&str) -> Option<AssetUUID>,
     ) -> bool {
         self.failed.clear();
+        // What failed or was in flight may come now: the references are read again.
+        self.reconcile = true;
         let mut any = false;
         let mut pending = vec![uuid];
         let mut seen = HashSet::new();

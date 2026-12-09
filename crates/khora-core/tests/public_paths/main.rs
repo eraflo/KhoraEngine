@@ -204,7 +204,19 @@ fn alpha_mode_variants(x: &khora_core::asset::AlphaMode) {
 }
 
 fn named_asset_fields(x: &khora_core::asset::NamedAsset) {
-    let _: (&khora_core::asset::AssetUUID, &khora_core::asset::AssetKind) = (&x.uuid, &x.kind);
+    let _: (
+        &khora_core::asset::AssetUUID,
+        &khora_core::asset::AssetKind,
+        &khora_core::asset::ReferenceForm,
+    ) = (&x.uuid, &x.kind, &x.form);
+}
+
+fn reference_form_variants(x: &khora_core::asset::ReferenceForm) {
+    match x {
+        khora_core::asset::ReferenceForm::Asset => {}
+        khora_core::asset::ReferenceForm::Local => {}
+        khora_core::asset::ReferenceForm::Made => {}
+    }
 }
 
 fn procedural_mesh_kind_variants(x: &khora_core::asset::ProceduralMeshKind) {
@@ -1606,6 +1618,14 @@ fn module_asset_paths_still_resolve() {
     is_debug::<khora_core::asset::NamedAsset>();
     is_eq::<khora_core::asset::NamedAsset>();
     is_hash::<khora_core::asset::NamedAsset>();
+    let _ = khora_core::asset::NamedAsset::asset;
+    let _ = type_name::<khora_core::asset::ReferenceForm>();
+    let _ = reference_form_variants as fn(&khora_core::asset::ReferenceForm);
+    is_clone::<khora_core::asset::ReferenceForm>();
+    is_copy::<khora_core::asset::ReferenceForm>();
+    is_debug::<khora_core::asset::ReferenceForm>();
+    is_eq::<khora_core::asset::ReferenceForm>();
+    is_hash::<khora_core::asset::ReferenceForm>();
     let _ = type_name::<khora_core::asset::NoLocalSource>();
     is_clone::<khora_core::asset::NoLocalSource>();
     is_copy::<khora_core::asset::NoLocalSource>();
@@ -3440,6 +3460,7 @@ mod paths_used_by_other_crates {
     use khora_core::asset::NoLocalSource as _; // khora-data
     use khora_core::asset::ProceduralMesh as _; // khora-data, khora-editor, khora-io, khora-sdk
     use khora_core::asset::ProceduralMeshKind as _; // khora-data, khora-editor, khora-io, khora-sdk
+    use khora_core::asset::ReferenceForm as _; // khora-data, khora-io
     use khora_core::asset::ScriptModule as _; // khora-io
     use khora_core::asset::StandardMaterial as _; // khora-data, khora-io, khora-sdk
     use khora_core::asset::Stored as _; // khora-agents, khora-data, khora-io

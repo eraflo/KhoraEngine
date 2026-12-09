@@ -19,9 +19,10 @@ mod walk_error;
 
 use std::fmt;
 
-use khora_core::asset::{AssetKind, AssetUUID, NamedAsset};
+use khora_core::asset::{AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use serde::ser::{self, Serialize};
 
+use crate::assets::{AssetStore, AssetValueRegistration, LocalSourceRegistration};
 use crate::scene::record::{ASSET_VARIANT, MADE_VARIANT, OWN_RECORD_NAME};
 use walk_error::WalkError;
 
@@ -36,6 +37,8 @@ use walk_error::WalkError;
 /// dropped; nothing is allocated.
 pub(super) struct ReferenceCollector<'o> {
     out: &'o mut Vec<NamedAsset>,
+    /// The store each local source met is built into when it lacks it; none to only list.
+    store: Option<&'o AssetStore>,
     /// What the value being serialized is to the collector.
     at: At,
 }
@@ -43,13 +46,28 @@ pub(super) struct ReferenceCollector<'o> {
 impl<'o> ReferenceCollector<'o> {
     /// Returns a collector of the references of a whole value, into `out`.
     pub(super) fn new(out: &'o mut Vec<NamedAsset>) -> Self {
-        Self { out, at: At::Value }
+        Self {
+            out,
+            store: None,
+            at: At::Value,
+        }
+    }
+
+    /// Returns a collector of the references of a whole value, into `out`,
+    /// building into `store` each local source it lacks.
+    pub(super) fn building(out: &'o mut Vec<NamedAsset>, store: &'o AssetStore) -> Self {
+        Self {
+            out,
+            store: Some(store),
+            at: At::Value,
+        }
     }
 
     /// Returns a collector of the value nested at `at`, into the same list.
     fn nested(&mut self, at: At) -> ReferenceCollector<'_> {
         ReferenceCollector {
             out: &mut *self.out,
+            store: self.store,
             at,
         }
     }
@@ -69,7 +87,13 @@ impl ser::Serializer for &mut ReferenceCollector<'_> {
     /// A reference writes its compact form; only its local source's payload
     /// is told otherwise, and answers with its uuid.
     fn is_human_readable(&self) -> bool {
-        matches!(self.at, At::Identity { local: true, .. })
+        matches!(
+            self.at,
+            At::Identity {
+                form: ReferenceForm::Local,
+                ..
+            }
+        )
     }
 
     fn serialize_bool(self, _: bool) -> Walked {
@@ -124,13 +148,14 @@ impl ser::Serializer for &mut ReferenceCollector<'_> {
 
     /// The sixteen bytes of the uuid a reference's form names, where one is due.
     fn serialize_bytes(self, bytes: &[u8]) -> Walked {
-        if let At::Identity { kind, .. } = self.at {
+        if let At::Identity { kind, form } = self.at {
             let bytes: [u8; 16] = bytes
                 .try_into()
                 .map_err(|_| WalkError("an asset reference names no uuid".to_owned()))?;
             self.out.push(NamedAsset {
                 uuid: AssetUUID::from_bytes(bytes),
                 kind,
+                form,
             });
         }
         Ok(())
@@ -180,8 +205,19 @@ impl ser::Serializer for &mut ReferenceCollector<'_> {
                 "an asset reference to `{name}`, a kind no registration declares"
             )));
         };
-        let local = variant != ASSET_VARIANT && variant != MADE_VARIANT;
-        value.serialize(&mut self.nested(At::Identity { kind, local }))
+        let form = match variant {
+            ASSET_VARIANT => ReferenceForm::Asset,
+            MADE_VARIANT => ReferenceForm::Made,
+            _ => ReferenceForm::Local,
+        };
+        let listed = self.out.len();
+        value.serialize(&mut self.nested(At::Identity { kind, form }))?;
+        if let (ReferenceForm::Local, Some(store)) = (form, self.store) {
+            if let Some(named) = self.out.get(listed) {
+                build_local(store, kind, variant, named.uuid, value);
+            }
+        }
+        Ok(())
     }
 
     fn serialize_seq(self, _: Option<usize>) -> Result<Self, WalkError> {
@@ -313,14 +349,51 @@ enum At {
     Value,
     /// Inside a reference: the enum naming its kind and its form.
     Form,
-    /// The payload of a reference's form: the uuid it names, as `kind`.
+    /// The payload of a reference's form: the uuid it names, as `kind`, in `form`.
     ///
-    /// `local` when the form is a local source, which is asked for its uuid.
-    Identity { kind: AssetKind, local: bool },
+    /// A local source is asked for its uuid.
+    Identity {
+        kind: AssetKind,
+        form: ReferenceForm,
+    },
 }
 
 /// The result of walking one value.
 type Walked = Result<(), WalkError>;
+
+/// Builds into `store` the local source `payload` carries, of `kind` and
+/// carried by `variant`, unless `store` holds `uuid`.
+///
+/// The payload is written in its positional form, the bytes a snapshot
+/// keeps, and read back by the source's registration. A source that does
+/// not build is logged: the reference draws nothing.
+fn build_local<T: Serialize + ?Sized>(
+    store: &AssetStore,
+    kind: AssetKind,
+    variant: &str,
+    uuid: AssetUUID,
+    payload: &T,
+) {
+    let held =
+        AssetValueRegistration::of_kind(kind).is_some_and(|binding| (binding.holds)(store, uuid));
+    if held {
+        return;
+    }
+    let Some(registration) = LocalSourceRegistration::named(kind, variant) else {
+        log::warn!("a `{variant}` {kind} reference has no local source registered to build it");
+        return;
+    };
+    // MessagePack is no human-readable format: the payload writes its bytes.
+    let built = rmp_serde::to_vec(payload)
+        .map_err(|error| error.to_string())
+        .and_then(|encoded| {
+            rmp_serde::from_slice::<Vec<u8>>(&encoded).map_err(|error| error.to_string())
+        })
+        .and_then(|bytes| (registration.publish)(&bytes, store));
+    if let Err(error) = built {
+        log::warn!("the `{variant}` {kind} {uuid} could not be built: {error}");
+    }
+}
 
 #[cfg(test)]
 mod tests;

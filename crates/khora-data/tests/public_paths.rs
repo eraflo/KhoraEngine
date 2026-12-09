@@ -235,17 +235,22 @@ fn reference_scan_variants(x: &khora_data::assets::ReferenceScan) {
             key,
             names_assets,
             scan,
+            scan_changed,
         } => {
-            let _ = (key, names_assets, scan);
+            let _ = (key, names_assets, scan, scan_changed);
         }
-        khora_data::assets::ReferenceScan::Resource { scan } => {
-            let _ = scan;
+        khora_data::assets::ReferenceScan::Resource {
+            scan,
+            scan_building,
+        } => {
+            let _ = (scan, scan_building);
         }
     }
 }
 
 fn asset_references_items<T: khora_data::assets::AssetReferences>() {
     let _ = T::references;
+    let _ = T::references_building;
 }
 
 fn local_source_registration_fields(x: &khora_data::assets::LocalSourceRegistration) {
@@ -256,11 +261,20 @@ fn local_source_registration_fields(x: &khora_data::assets::LocalSourceRegistrat
         &x.schema,
         &x.unsupported_shape,
         &x.schema_stopped_at,
+        &x.publish,
     );
 }
 
 fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistration) {
-    let _ = (&x.kind, &x.value, &x.holds, &x.insert, &x.remove, &x.follow);
+    let _ = (
+        &x.kind,
+        &x.value,
+        &x.holds,
+        &x.insert,
+        &x.remove,
+        &x.follow,
+        &x.stored_dependencies,
+    );
 }
 
 fn saved_local_source_items<A, S: khora_data::assets::SavedLocalSource<A>>() {
@@ -1037,6 +1051,11 @@ fn module_assets_paths_still_resolve() {
         khora_core::asset::ProceduralMesh,
     >())
     .read;
+    let _: khora_data::assets::PublishLocalFn = (khora_data::assets::LocalSourceRegistration::of::<
+        khora_core::renderer::api::gpu_scene::Mesh,
+        khora_core::asset::ProceduralMesh,
+    >())
+    .publish;
     let _ = |none: std::iter::Empty<&khora_data::assets::LocalSourceRegistration>| {
         khora_data::assets::check_local_sources(none)
     };
@@ -1061,6 +1080,7 @@ fn module_assets_paths_still_resolve() {
     asset_references_items::<Vec<khora_data::ecs::AssetRef<Mesh>>>();
     asset_references_items::<khora_data::gpu::ibl::EnvironmentMap>();
     let _ = khora_data::assets::declared_references;
+    let _ = khora_data::assets::declared_references_changed;
     saved_local_source_items::<Mesh, khora_core::asset::ProceduralMesh>();
     saved_local_source_items::<Box<dyn Material>, khora_core::asset::InlineMaterial>();
     saved_local_source_items::<Mesh, NoLocalSource>();
@@ -1690,6 +1710,7 @@ fn module_ecs_paths_still_resolve() {
     let _ = khora_data::ecs::World::add_runtime_component;
     let _ = khora_data::ecs::World::remove_component_by_key;
     let _ = khora_data::ecs::World::row;
+    let _ = khora_data::ecs::World::holders_changed_since;
     let _ = khora_data::ecs::World::row_mut;
     is_ui_layout_view::<khora_data::ecs::World>();
     is_default::<khora_data::ecs::World>();

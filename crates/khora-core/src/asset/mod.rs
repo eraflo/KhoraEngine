@@ -52,6 +52,7 @@ mod named_asset;
 mod no_local_source;
 mod procedural_mesh;
 mod procedural_mesh_kind;
+mod reference_form;
 /// Ergon script modules, as the asset system holds them.
 pub mod script;
 mod stored;
@@ -77,6 +78,7 @@ pub use named_asset::NamedAsset;
 pub use no_local_source::NoLocalSource;
 pub use procedural_mesh::ProceduralMesh;
 pub use procedural_mesh_kind::ProceduralMeshKind;
+pub use reference_form::ReferenceForm;
 pub use script::ScriptModule;
 pub use stored::Stored;
 

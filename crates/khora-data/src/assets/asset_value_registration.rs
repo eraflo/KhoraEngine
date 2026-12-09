@@ -19,7 +19,7 @@ use std::any::{Any, TypeId};
 use std::sync::OnceLock;
 
 use khora_core::asset::font::Font;
-use khora_core::asset::{Asset, AssetKind, AssetUUID, Material};
+use khora_core::asset::{Asset, AssetKind, AssetUUID, Material, NamedAsset};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::sync::RwLockExt;
@@ -49,6 +49,8 @@ pub struct AssetValueRegistration {
     pub remove: fn(&AssetStore, AssetUUID),
     /// Adds to a [`Followed`] what a reader of the kind's store learned since its last read.
     pub follow: fn(&AssetStore, &'static str, &mut Followed),
+    /// Appends to a list every asset the kind's values in a store name.
+    pub stored_dependencies: fn(&AssetStore, &mut Vec<NamedAsset>),
 }
 
 impl AssetValueRegistration {
@@ -61,6 +63,7 @@ impl AssetValueRegistration {
             insert: insert::<A>,
             remove: remove::<A>,
             follow: follow::<A>,
+            stored_dependencies: stored_dependencies::<A>,
         }
     }
 
@@ -155,6 +158,17 @@ fn follow<A: Asset>(store: &AssetStore, reader: &'static str, out: &mut Followed
     }
 }
 
+/// Appends to `out` every asset the `A`s `store` holds name.
+fn stored_dependencies<A: Asset>(store: &AssetStore, out: &mut Vec<NamedAsset>) {
+    let assets = store.store::<A>();
+    let assets = assets.read_recovered();
+    for uuid in assets.keys() {
+        if let Some(value) = assets.get(&uuid) {
+            value.dependencies(out);
+        }
+    }
+}
+
 inventory::collect!(AssetValueRegistration);
 
 inventory::submit!(AssetValueRegistration::of::<Mesh>());
@@ -164,7 +178,7 @@ inventory::submit!(AssetValueRegistration::of::<Font>());
 
 #[cfg(test)]
 mod tests {
-    use khora_core::asset::{kinds, NamedAsset, StandardMaterial};
+    use khora_core::asset::{kinds, StandardMaterial};
     use khora_core::renderer::api::gpu_scene::create_cube;
 
     use super::*;
@@ -231,14 +245,8 @@ mod tests {
             followed(&materials, &store),
             Followed {
                 dependencies: vec![
-                    NamedAsset {
-                        uuid: base,
-                        kind: kinds::TEXTURE,
-                    },
-                    NamedAsset {
-                        uuid: normal,
-                        kind: kinds::TEXTURE,
-                    },
+                    NamedAsset::asset(base, kinds::TEXTURE),
+                    NamedAsset::asset(normal, kinds::TEXTURE),
                 ],
                 gone: Vec::new(),
                 resynced: false,
@@ -319,14 +327,52 @@ mod tests {
         assert_eq!(
             followed(&materials, &store),
             Followed {
-                dependencies: vec![NamedAsset {
-                    uuid: new_texture,
-                    kind: kinds::TEXTURE,
-                }],
+                dependencies: vec![NamedAsset::asset(new_texture, kinds::TEXTURE)],
                 gone: Vec::new(),
                 resynced: false,
             },
             "the replacing material names its texture"
         );
+    }
+
+    /// A kind lists what every value of it a store holds names: a stored
+    /// material's textures, as project assets; a kind naming nothing lists nothing.
+    #[test]
+    fn a_kind_lists_what_its_stored_values_name() {
+        let store = AssetStore::new();
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        let base = AssetUUID::new_v5("textures/base.png");
+        let normal = AssetUUID::new_v5("textures/normal.png");
+        let roof = AssetUUID::new_v5("textures/roof.png");
+        let naming = |base_color, normal_map| -> Box<dyn Material> {
+            Box::new(StandardMaterial {
+                base_color_texture: Some(base_color),
+                normal_map,
+                ..Default::default()
+            })
+        };
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let tile = AssetUUID::new_v5("materials/tile.kmat");
+        assert!((materials.insert)(&store, brick, Box::new(naming(base, Some(normal)))).is_ok());
+        assert!((materials.insert)(&store, tile, Box::new(naming(roof, None))).is_ok());
+
+        let mut named = Vec::new();
+        (materials.stored_dependencies)(&store, &mut named);
+        let named: std::collections::HashSet<NamedAsset> = named.into_iter().collect();
+        assert_eq!(
+            named,
+            std::collections::HashSet::from([
+                NamedAsset::asset(base, kinds::TEXTURE),
+                NamedAsset::asset(normal, kinds::TEXTURE),
+                NamedAsset::asset(roof, kinds::TEXTURE),
+            ]),
+            "every stored material's textures"
+        );
+
+        let meshes = AssetValueRegistration::of::<Mesh>();
+        assert!((meshes.insert)(&store, brick, Box::new(create_cube(1.0))).is_ok());
+        let mut none = Vec::new();
+        (meshes.stored_dependencies)(&store, &mut none);
+        assert!(none.is_empty(), "a mesh names nothing: {none:?}");
     }
 }

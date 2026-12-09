@@ -32,10 +32,13 @@ pub use asset_value_registration::{AssetValueRegistration, InsertFn};
 pub use audio::*;
 pub use followed::Followed;
 pub use local_source_registration::{
-    check_local_source_shapes, check_local_sources, LocalSourceRegistration, ReadLocalFn,
+    check_local_source_shapes, check_local_sources, LocalSourceRegistration, PublishLocalFn,
+    ReadLocalFn,
 };
+pub(crate) use references::declared_names_assets;
 pub use references::{
-    declared_references, AssetReferenceRegistration, AssetReferences, ReferenceScan,
+    declared_references, declared_references_changed, AssetReferenceRegistration, AssetReferences,
+    ReferenceScan,
 };
 pub use saved_local_source::SavedLocalSource;
 pub use storage::*;

@@ -134,7 +134,7 @@ fn environment_map_defaults_to_procedural() {
 fn resource_references(runtime: &Runtime) -> HashSet<NamedAsset> {
     let mut out = Vec::new();
     for registration in inventory::iter::<AssetReferenceRegistration> {
-        if let ReferenceScan::Resource { scan } = registration.scan {
+        if let ReferenceScan::Resource { scan, .. } = registration.scan {
             scan(runtime, &mut out);
         }
     }
@@ -150,10 +150,7 @@ fn the_environment_map_names_its_texture() {
     runtime.resources.insert(EnvironmentMap::from_asset(sky));
     assert_eq!(
         resource_references(&runtime),
-        HashSet::from([NamedAsset {
-            uuid: sky,
-            kind: kinds::TEXTURE,
-        }])
+        HashSet::from([NamedAsset::asset(sky, kinds::TEXTURE)])
     );
 
     let mut procedural = Runtime::new();

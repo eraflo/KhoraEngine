@@ -23,7 +23,7 @@ use khora_core::script::{
 };
 
 use super::World;
-use crate::ecs::ComponentKey;
+use crate::ecs::{ComponentKey, Tick};
 use crate::scene::component_registration::registration_for;
 
 /// A component a program runs, a behavior or a system, and the module that declares it.
@@ -153,6 +153,19 @@ impl World {
 
     /// Returns every entity holding component `key`, without reading its values.
     pub fn holders(&self, key: ComponentKey) -> Vec<EntityId> {
+        self.holders_written(key, None)
+    }
+
+    /// Returns every entity holding component `key` written after `since`, without reading its values.
+    ///
+    /// A row whose write the world cannot rule out is returned; `Tick(0)`
+    /// returns every holder.
+    pub fn holders_changed_since(&self, key: ComponentKey, since: Tick) -> Vec<EntityId> {
+        self.holders_written(key, Some(since))
+    }
+
+    /// Returns every entity holding `key`, only those written after `since` when given.
+    fn holders_written(&self, key: ComponentKey, since: Option<Tick>) -> Vec<EntityId> {
         let Some(domain) = self
             .storage
             .registry
@@ -166,10 +179,17 @@ impl World {
             if !page.columns.contains_key(&key) {
                 continue;
             }
+            let ticks = since.and_then(|since| Some((page.ticks.get(&key)?, since)));
+            if ticks.is_some_and(|(ticks, since)| ticks.summary <= since) {
+                continue;
+            }
             holders.extend(
                 page.entities
                     .iter()
                     .enumerate()
+                    .filter(|&(row, _)| {
+                        ticks.is_none_or(|(ticks, since)| ticks.changed_since(row, since))
+                    })
                     .filter(|&(row, &entity)| self.holds_at(entity, domain, page_id, row))
                     .map(|(_, &entity)| entity),
             );

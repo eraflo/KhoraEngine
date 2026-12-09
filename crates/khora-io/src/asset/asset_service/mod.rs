@@ -101,8 +101,9 @@ pub struct AssetService {
     pub(super) generations: Arc<Generations>,
     /// The changed assets whose new value is being decoded, for `asset_reload`.
     reloading: HashSet<AssetUUID>,
-    /// The assets, by uuid and type, the asset resolver asked for and has not seen land.
-    pub(super) resolving: HashSet<(AssetUUID, TypeId)>,
+    /// Whether what the references name must be read whole again: what was
+    /// asked may not come. Read and cleared by the asset resolver.
+    pub(super) reconcile: bool,
     /// The assets, by uuid and type, whose store copy is served while they are
     /// decoded again: the last good copy, replaced when the new value lands.
     pub(super) meanwhile: HashSet<(AssetUUID, TypeId)>,
@@ -164,7 +165,7 @@ impl AssetService {
             inserters: HashMap::new(),
             generations: Arc::new(Generations::default()),
             reloading: HashSet::new(),
-            resolving: HashSet::new(),
+            reconcile: false,
             meanwhile: HashSet::new(),
             project_root: None,
         }
@@ -313,8 +314,10 @@ impl AssetService {
     /// Returns whether the asset `asset` names is in the store, else files its decode off the frame.
     ///
     /// A kind whose values have no type answers [`Failed`](super::RequestState::Failed).
+    /// An asset no file of the index holds is served by the store's copy (a
+    /// value made in code, named by a value that names it by uuid alone).
     pub fn request_named(&mut self, asset: NamedAsset) -> super::RequestState {
-        let NamedAsset { uuid, kind } = asset;
+        let NamedAsset { uuid, kind, .. } = asset;
         let Some(binding) = AssetValueRegistration::of_kind(kind) else {
             log::warn!("asset {uuid}: the kind `{kind}` has no value to decode");
             return super::RequestState::Failed;
@@ -328,6 +331,9 @@ impl AssetService {
         }
         if self.failed.contains(&key) {
             return super::RequestState::Failed;
+        }
+        if self.reader.index.get_metadata(&uuid).is_none() && (binding.holds)(&self.store, uuid) {
+            return super::RequestState::Ready;
         }
         self.file_decode(key);
         super::RequestState::Pending
@@ -415,6 +421,7 @@ impl AssetService {
             AssetIndex::new(index_bytes).context("Failed to decode replacement VFS index bytes")?;
         self.reader_mut().index = Arc::new(new_index);
         self.failed.clear();
+        self.reconcile = true;
         // Every decode in flight read the old index.
         self.generations.bump_all();
         self.pending.clear();

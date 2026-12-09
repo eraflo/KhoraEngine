@@ -14,13 +14,26 @@
 
 //! [`NamedAsset`], an asset named by its uuid and its kind.
 
-use super::{AssetKind, AssetUUID};
+use super::{AssetKind, AssetUUID, ReferenceForm};
 
-/// An asset named by its uuid, with the kind it is of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// An asset named by its uuid, with the kind it is of and the form naming it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NamedAsset {
     /// The asset's identity.
     pub uuid: AssetUUID,
     /// The kind the asset is of.
     pub kind: AssetKind,
+    /// The form in which the asset is named.
+    pub form: ReferenceForm,
+}
+
+impl NamedAsset {
+    /// Returns the project asset `uuid` of `kind`, named in the asset form.
+    pub const fn asset(uuid: AssetUUID, kind: AssetKind) -> Self {
+        Self {
+            uuid,
+            kind,
+            form: ReferenceForm::Asset,
+        }
+    }
 }

@@ -17,10 +17,11 @@
 
 use std::collections::HashSet;
 
-use khora_core::asset::{Asset, AssetKind, LocalSource};
+use khora_core::asset::{Asset, AssetHandle, AssetKind, LocalSource};
 use khora_core::ecs::entity::EntityId;
+use khora_core::sync::RwLockExt;
 
-use super::SavedLocalSource;
+use super::{AssetStore, SavedLocalSource};
 use crate::scene::record::{
     EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ASSET_VARIANT,
     MADE_VARIANT,
@@ -30,6 +31,9 @@ use crate::scene::schema::trace_refusal;
 /// Reads a local source's record: returns its positional form and what the read adapted.
 pub type ReadLocalFn =
     fn(&Record, &mut dyn ReferenceReader) -> Result<(Vec<u8>, Vec<ReportEntry>), RecordError>;
+
+/// Builds a local source from its positional form into a store, unless the store holds it.
+pub type PublishLocalFn = fn(&[u8], &AssetStore) -> Result<(), String>;
 
 /// Names one local source by its kind and the variant of a reference that carries it.
 ///
@@ -55,6 +59,11 @@ pub struct LocalSourceRegistration {
     pub unsupported_shape: fn() -> Option<String>,
     /// Returns the first field of the source's saved forms where their trace stopped.
     pub schema_stopped_at: fn() -> Option<String>,
+    /// Builds the source written by position in `bytes` into a store, under
+    /// the uuid of its content, unless the store holds that uuid.
+    ///
+    /// Returns why the source could not be read back.
+    pub publish: PublishLocalFn,
 }
 
 impl LocalSourceRegistration {
@@ -67,6 +76,7 @@ impl LocalSourceRegistration {
             schema: <S as SavedLocalSource<A>>::schema,
             unsupported_shape: <S as SavedLocalSource<A>>::unsupported_shape,
             schema_stopped_at: <S as SavedLocalSource<A>>::schema_stopped_at,
+            publish: publish_local::<A, S>,
         }
     }
 
@@ -151,12 +161,43 @@ fn read_local<A, S: SavedLocalSource<A>>(
     Ok((bytes, report))
 }
 
+/// Builds the `S` written by position in `bytes` into `store`'s `Assets<A>`, unless it holds its uuid.
+///
+/// # Errors
+/// When `bytes` hold no `S`.
+fn publish_local<A: Asset, S: SavedLocalSource<A>>(
+    bytes: &[u8],
+    store: &AssetStore,
+) -> Result<(), String> {
+    let source = S::from_positional(bytes, &mut NoEntities).map_err(|error| error.0)?;
+    let uuid = source.uuid();
+    let copies = store.store::<A>();
+    if copies.read_recovered().contains(&uuid) {
+        return Ok(());
+    }
+    // Built outside the lock: a build may be long (a generated mesh).
+    let built = AssetHandle::new(source.build());
+    let mut copies = copies.write_recovered();
+    if !copies.contains(&uuid) {
+        copies.insert(uuid, built);
+    }
+    Ok(())
+}
+
 /// The references of a local source written by position: it holds no entity.
 struct NoEntities;
 
 impl ReferenceWriter for NoEntities {
     fn write_entity(&mut self, _: EntityId) -> EntityRef {
         EntityRef::Outside
+    }
+}
+
+impl ReferenceReader for NoEntities {
+    fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {
+        Err(RecordError(format!(
+            "a local source holds no entity: {reference:?}"
+        )))
     }
 }
 
@@ -167,6 +208,7 @@ mod tests {
     use khora_core::renderer::api::gpu_scene::Mesh;
 
     use super::*;
+    use crate::assets::{Arrival, ArrivalKind, ArrivalsRead};
     use crate::scene::record::VariantPayload;
 
     /// Reads no entity: a local source holds none.
@@ -187,6 +229,7 @@ mod tests {
             schema: || (0, true),
             unsupported_shape: || None,
             schema_stopped_at: || None,
+            publish: |_, _| Ok(()),
         }
     }
 
@@ -262,6 +305,51 @@ mod tests {
                     && refusal.contains("a flattened field")
             }),
             "{refusal:?}"
+        );
+    }
+
+    /// A local source written by position is built into the store once, under
+    /// the uuid of its content.
+    ///
+    /// Published again, the store holds it and nothing lands; bytes that read
+    /// back as no source are refused.
+    #[test]
+    fn a_local_source_is_published_under_its_uuid_unless_held() {
+        const READER: &str = "local_source_registration_tests";
+        let registration = LocalSourceRegistration::of::<Mesh, ProceduralMesh>();
+        let cube = ProceduralMesh::unit_cube();
+        let uuid = LocalSource::<Mesh>::uuid(&cube);
+        let mut bytes = Vec::new();
+        SavedLocalSource::<Mesh>::to_positional(&cube, &mut bytes, &mut NoEntities)
+            .expect("a procedural mesh is written by position");
+        let store = AssetStore::new();
+        let arrived = || match store.store::<Mesh>().read().unwrap().arrivals(READER) {
+            ArrivalsRead::Since(arrivals) => arrivals,
+            ArrivalsRead::Resync => Vec::new(),
+        };
+        let _ = arrived();
+
+        assert_eq!((registration.publish)(&bytes, &store), Ok(()));
+        assert!(
+            store.store::<Mesh>().read().unwrap().contains(&uuid),
+            "the cube is built under the uuid of its content"
+        );
+        assert_eq!(
+            arrived(),
+            vec![Arrival {
+                uuid,
+                kind: ArrivalKind::Landed,
+            }]
+        );
+
+        assert_eq!((registration.publish)(&bytes, &store), Ok(()));
+        assert!(
+            arrived().is_empty(),
+            "a source the store holds is not built again"
+        );
+        assert!(
+            (registration.publish)(&[], &store).is_err(),
+            "bytes holding no source are refused"
         );
     }
 }

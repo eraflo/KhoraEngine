@@ -225,33 +225,86 @@ fn load_raw_verifies_against_manifest_and_rejects_corruption() {
     );
 }
 
-/// What the resolver waits for is kept between its runs, and goes with the
-/// requests to a service that takes over from this one.
+/// A service swapped into the engine's place asks for what the references
+/// name to be read whole again, as what was in flight is dropped; read once,
+/// the ask is cleared.
 #[test]
-fn the_assets_the_resolver_waits_for_move_to_the_service_taking_over() {
-    let wanted = (
-        AssetUUID::new_v5("meshes/late.obj"),
-        std::any::TypeId::of::<u32>(),
-    );
+fn a_swapped_in_service_asks_for_a_reconcile() {
     let mut outgoing = AssetService::empty();
-    outgoing.keep_resolving([wanted]);
-    assert_eq!(
-        outgoing.take_resolving(),
-        std::collections::HashSet::from([wanted]),
-        "kept, then taken"
-    );
-    assert!(outgoing.take_resolving().is_empty(), "taken once");
-
-    outgoing.keep_resolving([wanted]);
     let mut incoming = AssetService::empty();
+    let _ = incoming.take_reconcile();
+
     incoming.adopt_decode_requests(&mut outgoing);
+
     assert!(
-        outgoing.take_resolving().is_empty(),
-        "the service moving out waits for nothing"
+        incoming.take_reconcile(),
+        "the service moving in asks for a reconcile"
     );
+    assert!(!incoming.take_reconcile(), "read once, it is clear");
+}
+
+/// An invalidated asset asks for a reconcile, so what names it is asked
+/// again; read once, the ask is cleared.
+#[test]
+fn an_invalidated_asset_asks_for_a_reconcile() {
+    let mut svc = AssetService::empty();
+    let _ = svc.take_reconcile();
+
+    svc.invalidate(&AssetUUID::new_v5("materials/brick.kmat"));
+
+    assert!(svc.take_reconcile(), "an invalidation asks for a reconcile");
+    assert!(!svc.take_reconcile(), "read once, it is clear");
+}
+
+/// A replaced index asks for a reconcile: what left or came back is asked
+/// again by what names it.
+#[test]
+fn a_replaced_index_asks_for_a_reconcile() {
+    let dir = tempdir().unwrap();
+    let bytes = IndexBuilder::new(crate::trust::FileGuard::new(
+        dir.path(),
+        crate::trust::Trust::Project,
+        crate::trust::Refusals::detached(),
+    ))
+    .build_index_bytes()
+    .unwrap();
+    let mut svc = AssetService::empty();
+    let _ = svc.take_reconcile();
+
+    svc.reindex(&bytes).expect("the index is replaced");
+
+    assert!(svc.take_reconcile(), "a reindex asks for a reconcile");
+    assert!(!svc.take_reconcile(), "read once, it is clear");
+}
+
+/// A decode filed is in flight until it is taken in, failed or not.
+#[test]
+fn a_filed_decode_is_in_flight_until_taken_in() {
+    use khora_core::renderer::api::gpu_scene::Mesh;
+
+    let uuid = AssetUUID::new_v5("meshes/late.obj");
+    let key = (uuid, std::any::TypeId::of::<Mesh>());
+    let mut svc = AssetService::empty();
+    assert!(svc.in_flight().is_empty(), "nothing filed yet");
+
+    assert!(matches!(
+        svc.request::<Mesh>(&uuid),
+        crate::asset::Requested::Pending
+    ));
     assert_eq!(
-        incoming.take_resolving(),
-        std::collections::HashSet::from([wanted]),
-        "the service moving in is asked for it"
+        svc.in_flight(),
+        std::collections::HashSet::from([key]),
+        "the filed decode is in flight"
+    );
+
+    svc.take_in(khora_core::asset::Decoded {
+        uuid,
+        type_id: key.1,
+        value: Err("no such file".to_owned()),
+        external_files: Vec::new(),
+    });
+    assert!(
+        svc.in_flight().is_empty(),
+        "a decode taken in is no longer in flight"
     );
 }

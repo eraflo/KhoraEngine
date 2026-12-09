@@ -393,10 +393,7 @@ fn a_derived_component_with_reference_fields_is_a_registered_holder() {
         worn: AssetRef::Asset(worn),
         spare: Some(AssetRef::Asset(spare)),
     };
-    let named = |uuid| NamedAsset {
-        uuid,
-        kind: kinds::MESH,
-    };
+    let named = |uuid| NamedAsset::asset(uuid, kinds::MESH);
     let mut out = Vec::new();
     skin.references(&mut out);
     assert_eq!(out, vec![named(worn), named(spare)]);
@@ -431,10 +428,7 @@ fn a_recursive_struct_lists_the_references_of_its_whole_tree() {
     };
     let mut out = Vec::new();
     line.references(&mut out);
-    let named = |uuid| NamedAsset {
-        uuid,
-        kind: kinds::MESH,
-    };
+    let named = |uuid| NamedAsset::asset(uuid, kinds::MESH);
     assert_eq!(out.len(), 2, "{out:?}");
     assert!(
         out.contains(&named(asked)) && out.contains(&named(answer)),

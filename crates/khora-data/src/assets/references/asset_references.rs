@@ -18,6 +18,7 @@ use khora_core::asset::NamedAsset;
 use serde::Serialize;
 
 use super::reference_collector::ReferenceCollector;
+use crate::assets::AssetStore;
 
 /// Lists the assets a value names, each by its uuid and its kind.
 ///
@@ -68,12 +69,27 @@ pub trait AssetReferences {
     /// A value whose own serialization fails names what was walked before it
     /// failed; the failure is logged as a warning.
     fn references(&self, out: &mut Vec<NamedAsset>);
+
+    /// Appends to `out` what [`references`](Self::references) lists, and
+    /// builds into `store` each local source it lacks.
+    ///
+    /// A local source is built through its kind's
+    /// [`LocalSourceRegistration`](crate::assets::LocalSourceRegistration)
+    /// and inserted under the uuid of its content, once per distinct content;
+    /// a source that fails to build is logged as a warning.
+    fn references_building(&self, store: &AssetStore, out: &mut Vec<NamedAsset>);
 }
 
 /// Names what the value's serialized form names, walked without writing it.
 impl<T: Serialize + ?Sized> AssetReferences for T {
     fn references(&self, out: &mut Vec<NamedAsset>) {
         if let Err(error) = self.serialize(&mut ReferenceCollector::new(out)) {
+            log::warn!("a value could not be walked for the assets it names: {error}");
+        }
+    }
+
+    fn references_building(&self, store: &AssetStore, out: &mut Vec<NamedAsset>) {
+        if let Err(error) = self.serialize(&mut ReferenceCollector::building(out, store)) {
             log::warn!("a value could not be walked for the assets it names: {error}");
         }
     }

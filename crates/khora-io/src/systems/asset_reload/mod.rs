@@ -19,7 +19,6 @@
 //! keeps serving. An asset the index says is gone is dropped at once. The
 //! store's arrivals tell the residencies, which make the GPU copies again.
 
-use std::any::TypeId;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -30,14 +29,13 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
-use khora_core::sync::{LockExt, RwLockExt};
+use khora_core::sync::RwLockExt;
 use khora_core::Runtime;
 use khora_data::ecs::{
     Component, DataSystemRegistration, HandleComponent, SystemContext, TickPhase, World,
 };
 use khora_data::AssetStore;
 
-use super::asset_resolver::load_textures;
 use crate::asset::{AssetService, Requested};
 
 /// What decoding a changed asset again gave.
@@ -222,44 +220,28 @@ impl Reload<'_> {
 
     /// Replaces in the store every changed material it holds; returns those uuids.
     ///
-    /// The textures a stored material names are asked for when one of them
-    /// changed and the store lacks it; the resolver follows them until they land.
+    /// A replaced material lands in the store as `Replaced`: the resolver
+    /// asks for the textures it names.
     fn materials(&self, changed: &HashSet<AssetUUID>) -> HashSet<AssetUUID> {
         let Some(store) = self.store else {
             return HashSet::new();
         };
-        let mut affected = Vec::new();
-        let mut naming = Vec::new();
-        {
+        let affected: Vec<(AssetUUID, AssetHandle<Box<dyn Material>>)> = {
             let materials = store.store::<Box<dyn Material>>();
             let held = materials.read_recovered();
-            for uuid in held.keys() {
-                let Some(material) = held.get(&uuid) else {
-                    continue;
-                };
-                if changed.contains(&uuid) {
-                    affected.push((uuid, material.clone()));
-                } else if material
-                    .textures()
-                    .iter()
-                    .any(|texture| changed.contains(texture))
-                {
-                    naming.push(material.clone());
-                }
-            }
-        }
-
+            changed
+                .iter()
+                .filter_map(|uuid| held.get(uuid).map(|material| (*uuid, material.clone())))
+                .collect()
+        };
         let mut held = HashSet::new();
         for (uuid, current) in affected {
             held.insert(uuid);
             match self.reload::<Box<dyn Material>>(&uuid, &current) {
                 Reloaded::Fresh(material) => self.publish(uuid, &material),
                 Reloaded::Gone => self.forget::<Box<dyn Material>>(&uuid),
-                Reloaded::Kept | Reloaded::Pending => naming.push(current),
+                Reloaded::Kept | Reloaded::Pending => {}
             }
-        }
-        for material in naming {
-            self.load_material_textures(&**material);
         }
         held
     }
@@ -321,22 +303,6 @@ impl Reload<'_> {
             }
         }
         held
-    }
-
-    /// Asks for the textures `material` names that the store lacks.
-    ///
-    /// The resolver follows those not landed yet until they do.
-    fn load_material_textures(&self, material: &dyn Material) {
-        let Some(store) = self.store else {
-            return;
-        };
-        let mut svc = self.service.lock_recovered();
-        let waiting = load_textures(material, &store.store::<CpuTexture>(), &mut svc);
-        svc.keep_resolving(
-            waiting
-                .into_iter()
-                .map(|uuid| (uuid, TypeId::of::<CpuTexture>())),
-        );
     }
 
     /// Stores `handle` as the copy of `uuid`, unless it is the one held.

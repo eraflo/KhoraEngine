@@ -232,38 +232,29 @@ fn resolving_a_material_loads_every_texture_slot_it_sets() {
     }
 }
 
+/// A texture the service has decoded is served from the store to the next
+/// material naming it: only the texture missing goes through the service.
 #[test]
-fn a_texture_already_in_the_store_is_not_reloaded() {
+fn a_texture_already_decoded_is_not_decoded_again() {
     let kept_path = "textures/kept.png";
     let fresh_path = "textures/fresh.png";
     let kept = AssetUUID::new_v5(kept_path);
     let fresh = AssetUUID::new_v5(fresh_path);
     let project = Project::new(&[(kept_path, png(8, 8)), (fresh_path, png(2, 2))]);
 
-    // Something else already published `kept` (a 1x1 stand-in, unlike
-    // the 8x8 file on disk).
-    let already = AssetHandle::new(CpuTexture {
-        pixels: vec![255; 4],
-        size: khora_core::math::Extent3D {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        format: khora_core::renderer::api::resource::TextureFormat::Rgba8Unorm,
-        mip_level_count: 1,
-        sample_count: khora_core::renderer::api::resource::SampleCount::X1,
-        dimension: khora_core::renderer::api::resource::TextureDimension::D2,
-        usage: khora_core::renderer::api::resource::TextureUsage::COPY_DST
-            | khora_core::renderer::api::resource::TextureUsage::TEXTURE_BINDING,
-    });
-    project
-        .store
-        .store::<CpuTexture>()
-        .write()
-        .unwrap()
-        .insert(kept, already.clone());
-
     let mut world = World::new();
+    world.spawn(AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(
+        Box::new(StandardMaterial {
+            base_color_texture: Some(kept),
+            ..Default::default()
+        }),
+    )));
+    project.tick(&mut world);
+    let already = project
+        .texture(&kept)
+        .expect("the texture the first material names is decoded");
+    assert_eq!(project.load_count(), 1, "one texture decoded");
+
     world.spawn(AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(
         Box::new(StandardMaterial {
             base_color_texture: Some(kept),
@@ -271,20 +262,19 @@ fn a_texture_already_in_the_store_is_not_reloaded() {
             ..Default::default()
         }),
     )));
-
     project.tick(&mut world);
 
     assert!(
         project.texture(&fresh).is_some(),
-        "the texture missing from the store is loaded"
+        "the texture missing from the store is decoded"
     );
     assert!(
         project.texture(&kept) == Some(already),
-        "the texture already in the store keeps its handle"
+        "the texture already decoded keeps its handle"
     );
     assert_eq!(
         project.load_count(),
-        1,
+        2,
         "only the missing texture goes through the AssetService"
     );
 }

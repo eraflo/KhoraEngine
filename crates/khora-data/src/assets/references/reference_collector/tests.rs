@@ -18,7 +18,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, LinkedList, VecDeque};
 
 use khora_core::asset::{
-    kinds, Asset, AssetKind, AssetUUID, LocalSource, NamedAsset, ProceduralMesh, Stored,
+    kinds, Asset, AssetKind, AssetUUID, LocalSource, NamedAsset, ProceduralMesh, ReferenceForm,
+    Stored,
 };
 use khora_core::math::Vec3;
 use khora_core::renderer::api::gpu_scene::Mesh;
@@ -110,11 +111,7 @@ impl SavedLocalSource<Hum> for Pitch {
 /// A mesh reference to `path`, and what it names.
 fn mesh(path: &str) -> (AssetRef<Mesh>, NamedAsset) {
     let uuid = AssetUUID::new_v5(path);
-    let named = NamedAsset {
-        uuid,
-        kind: kinds::MESH,
-    };
-    (AssetRef::Asset(uuid), named)
+    (AssetRef::Asset(uuid), NamedAsset::asset(uuid, kinds::MESH))
 }
 
 /// What walking `value` lists, in order.
@@ -270,9 +267,9 @@ fn a_component_holding_a_reference_serde_writes_through_its_own_serializer_is_re
 fn a_local_source_and_a_made_value_name_their_uuid() {
     let cube = ProceduralMesh::unit_cube();
     let made = AssetUUID::new();
-    let named = |uuid| NamedAsset {
-        uuid,
-        kind: kinds::MESH,
+    let named = |uuid, form| NamedAsset {
+        form,
+        ..NamedAsset::asset(uuid, kinds::MESH)
     };
 
     assert_eq!(
@@ -280,7 +277,10 @@ fn a_local_source_and_a_made_value_name_their_uuid() {
             AssetRef::<Mesh>::Local(cube.clone()),
             AssetRef::Made(made)
         ]),
-        vec![named(LocalSource::<Mesh>::uuid(&cube)), named(made)]
+        vec![
+            named(LocalSource::<Mesh>::uuid(&cube), ReferenceForm::Local),
+            named(made, ReferenceForm::Made)
+        ]
     );
 }
 
@@ -291,8 +291,36 @@ fn a_local_source_is_listed_without_writing_it() {
     assert_eq!(
         listed(&AssetRef::<Hum>::Local(Pitch)),
         vec![NamedAsset {
-            uuid: AssetUUID::new_v5("pitch/hum"),
-            kind: kinds::SOUND,
+            form: ReferenceForm::Local,
+            ..NamedAsset::asset(AssetUUID::new_v5("pitch/hum"), kinds::SOUND)
         }]
+    );
+}
+
+/// Each form of a reference is listed with its form: a project asset, a
+/// local source by its content, a value made in code.
+#[test]
+fn a_reference_form_is_listed_with_its_reference() {
+    let rock = AssetUUID::new_v5("meshes/rock.gltf");
+    let cube = ProceduralMesh::unit_cube();
+    let made = AssetUUID::new();
+
+    let forms: Vec<(AssetUUID, ReferenceForm)> = listed(&vec![
+        AssetRef::<Mesh>::Asset(rock),
+        AssetRef::Local(cube.clone()),
+        AssetRef::Made(made),
+    ])
+    .into_iter()
+    .map(|named| (named.uuid, named.form))
+    .collect();
+
+    assert_eq!(
+        forms,
+        vec![
+            (rock, ReferenceForm::Asset),
+            (LocalSource::<Mesh>::uuid(&cube), ReferenceForm::Local),
+            (made, ReferenceForm::Made),
+        ],
+        "each reference is listed with the form naming it"
     );
 }

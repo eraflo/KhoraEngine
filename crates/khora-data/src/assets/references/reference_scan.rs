@@ -17,7 +17,8 @@
 use khora_core::asset::NamedAsset;
 use khora_core::Runtime;
 
-use crate::ecs::{ComponentKey, World};
+use crate::assets::AssetStore;
+use crate::ecs::{ComponentKey, Tick, World};
 
 /// How the references of one holder are read.
 pub enum ReferenceScan {
@@ -29,10 +30,16 @@ pub enum ReferenceScan {
         names_assets: fn() -> bool,
         /// Appends what every row of the component names.
         scan: fn(&World, &mut Vec<NamedAsset>),
+        /// Appends what each row written since a tick names, building into
+        /// the store each local source it lacks; `Tick(0)` reads every row.
+        scan_changed: fn(&World, Tick, &AssetStore, &mut Vec<NamedAsset>),
     },
     /// A resource of the runtime.
     Resource {
         /// Appends what the resource names, nothing when the runtime holds none.
         scan: fn(&Runtime, &mut Vec<NamedAsset>),
+        /// Appends what the resource names, building into the store each
+        /// local source it lacks; nothing when the runtime holds none.
+        scan_building: fn(&Runtime, &AssetStore, &mut Vec<NamedAsset>),
     },
 }

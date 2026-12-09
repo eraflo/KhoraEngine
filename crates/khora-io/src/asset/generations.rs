@@ -60,6 +60,11 @@ impl Generations {
         self.0.lock_recovered().abandoned.remove(&(uuid, type_id))
     }
 
+    /// Takes every decode turned down since the last take.
+    pub(crate) fn take_all_abandoned(&self) -> Vec<(AssetUUID, TypeId)> {
+        self.0.lock_recovered().abandoned.drain().collect()
+    }
+
     /// Returns whether nothing changed at all after `filed`.
     pub(crate) fn nothing_changed_since(&self, filed: u64) -> bool {
         self.now() <= filed
