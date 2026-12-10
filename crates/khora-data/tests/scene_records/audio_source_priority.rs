@@ -12,10 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An audio source's priority is authored: a scene keeps it, and a scene
-//! saved before sources had one loads them at the default priority.
+//! An audio source's priority and sound are authored: a scene keeps them, and
+//! a scene saved before sources had a priority loads them at the default one.
 
-use khora_data::ecs::{AudioSource, World, DEFAULT_PRIORITY};
+use khora_core::asset::AssetUUID;
+use khora_data::ecs::{AssetRef, AudioSource, World, DEFAULT_PRIORITY};
 use khora_data::scene::record::{Record, ReportKind};
 
 use super::*;
@@ -91,5 +92,34 @@ fn a_source_saved_without_a_priority_loads_at_the_default_and_says_so() {
             "{name}: `AudioSource.priority` is not reported defaulted: {:?}",
             applied.report
         );
+    }
+}
+
+/// **An audio source is saved with its sound**: the sound it plays comes back
+/// from every encoding as it was saved, and a source playing none comes back
+/// playing none.
+#[test]
+fn an_audio_source_is_saved_with_its_sound() {
+    let bell = AssetUUID::new_v5("sounds/bell.wav");
+    for sound in [Some(AssetRef::Asset(bell)), None] {
+        let (src, id) = world_with(AudioSource {
+            sound: sound.clone(),
+            ..AudioSource::default()
+        });
+
+        for (name, encoding) in every_encoding() {
+            let record = capture_world(&src).expect("captures");
+            let back = through(&record, name, encoding);
+            let mut dst = World::new();
+            let applied = apply(&mut dst, &back, Identity::Keep)
+                .unwrap_or_else(|e| panic!("{name}: the load failed: {e}"));
+            assert!(applied.report.is_clean(), "{name}: {:?}", applied.report);
+            let twin = dst.entity_with_id(id).expect("loaded");
+            assert_eq!(
+                dst.get::<AudioSource>(twin).map(|s| s.sound.clone()),
+                Some(sound.clone()),
+                "{name}"
+            );
+        }
     }
 }

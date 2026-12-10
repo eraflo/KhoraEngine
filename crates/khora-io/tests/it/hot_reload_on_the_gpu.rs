@@ -48,9 +48,7 @@ use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, 
 use khora_core::renderer::error::{RenderError, ResourceError};
 use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice, PipelineSystem};
 use khora_core::Runtime;
-use khora_data::ecs::{
-    AssetRef, DataSystemRegistration, HandleComponent, Observer, SystemContext, World,
-};
+use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
 use khora_data::{AssetEviction, AssetStore, ProjectionRegistry};
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_telemetry::MetricsRegistry;
@@ -517,14 +515,14 @@ impl Project {
 /// Asserts no entity of `entities` carries a GPU mesh or GPU material tag.
 fn assert_untagged(world: &World, entities: &[EntityId]) {
     for entity in entities {
-        assert!(
-            world.get::<HandleComponent<GpuMesh>>(*entity).is_none(),
-            "{entity:?} carries no GPU mesh tag"
-        );
-        assert!(
-            world.get::<HandleComponent<GpuMaterial>>(*entity).is_none(),
-            "{entity:?} carries no GPU material tag"
-        );
+        let tags: Vec<String> = world
+            .components()
+            .iter()
+            .filter(|vtable| world.row(*entity, vtable.key).is_some())
+            .map(|vtable| vtable.name.to_string())
+            .filter(|name| name.starts_with("HandleComponent"))
+            .collect();
+        assert_eq!(tags, Vec::<String>::new(), "{entity:?} carries no GPU tag");
     }
 }
 

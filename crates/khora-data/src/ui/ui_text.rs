@@ -15,9 +15,10 @@
 //! The typography of a UI text element.
 
 use khora_core::asset::font::Font;
-use khora_core::asset::AssetUUID;
 use khora_core::math::Vec4;
 use khora_macros::Component;
+
+use crate::ecs::AssetRef;
 
 /// Typography settings for a text element.
 #[derive(Debug, Clone, PartialEq, Component)]
@@ -25,9 +26,9 @@ use khora_macros::Component;
 pub struct UiText {
     /// The string to display.
     pub content: String,
-    /// The font: [`Font::BUILT_IN`] (the default) for the engine's built-in
-    /// face, or the id of a font asset.
-    pub font: AssetUUID,
+    /// The font asset the text is shaped in; `None` (the default) for the
+    /// engine's built-in face.
+    pub font: Option<AssetRef<Font>>,
     /// Font size in pixels.
     pub size: f32,
     /// Text color RGBA.
@@ -35,11 +36,12 @@ pub struct UiText {
 }
 
 impl UiText {
-    /// Returns the core UI text type.
+    /// Returns the core UI text type, whose font is [`Font::BUILT_IN`] when
+    /// the text names none.
     pub fn to_core(&self) -> khora_core::ui::types::UiText {
         khora_core::ui::types::UiText {
             content: self.content.clone(),
-            font: self.font,
+            font: self.font.as_ref().map_or(Font::BUILT_IN, AssetRef::uuid),
             size: self.size,
             color: self.color,
         }
@@ -50,7 +52,7 @@ impl Default for UiText {
     fn default() -> Self {
         Self {
             content: String::new(),
-            font: Font::BUILT_IN,
+            font: None,
             size: 16.0,
             color: Vec4::new(0.0, 0.0, 0.0, 1.0),
         }
@@ -60,10 +62,22 @@ impl Default for UiText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use khora_core::asset::font::Font;
+    use khora_core::asset::AssetUUID;
 
     #[test]
     fn a_default_text_uses_the_built_in_font() {
-        assert_eq!(UiText::default().font, Font::BUILT_IN);
+        let text = UiText::default();
+        assert_eq!(text.font, None, "a new text names no font asset");
+        assert_eq!(text.to_core().font, Font::BUILT_IN);
+    }
+
+    #[test]
+    fn a_text_naming_a_font_carries_its_uuid_to_the_core_type() {
+        let font = AssetUUID::new_v5("fonts/body.ttf");
+        let text = UiText {
+            font: Some(AssetRef::Asset(font)),
+            ..Default::default()
+        };
+        assert_eq!(text.to_core().font, font);
     }
 }

@@ -21,11 +21,12 @@ use khora_control::substrate::run_data_systems;
 use khora_core::asset::font::Font;
 use khora_core::asset::AssetDecoding;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
-use khora_core::sync::LockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::TextShaper;
 use khora_core::Runtime;
-use khora_data::ecs::{TickPhase, World};
+use khora_data::ecs::{AssetRef, TickPhase, World};
 use khora_data::ui::{UiText, UiTextLayout, UiTransform};
+use khora_data::AssetStore;
 use khora_infra::ParleyShaper;
 
 /// **"Hello" in the built-in font is five glyphs on one line.** The
@@ -39,7 +40,7 @@ fn hello_in_the_built_in_font_is_laid_out_in_five_glyphs() {
         UiTransform::default(),
         UiText {
             content: "Hello".to_owned(),
-            font: Font::BUILT_IN,
+            font: None,
             size: 16.0,
             ..Default::default()
         },
@@ -106,14 +107,15 @@ impl TextShaper for RecordingShaper {
     }
 }
 
-fn font_handle(data: &[u8]) -> khora_data::ecs::HandleComponent<Font> {
-    khora_data::ecs::HandleComponent {
-        handle: khora_core::asset::AssetHandle::new(Font {
+/// Puts a [`BODY`] font of `data` in `store`: it lands, or replaces the copy there.
+fn store_body(store: &AssetStore, data: &[u8]) {
+    store.store::<Font>().write_recovered().insert(
+        BODY,
+        khora_core::asset::AssetHandle::new(Font {
             name: "Body".to_owned(),
             data: data.to_vec(),
         }),
-        uuid: BODY,
-    }
+    );
 }
 
 fn pre_extract(world: &mut World, runtime: &Runtime) {
@@ -171,29 +173,31 @@ fn settle(world: &mut World, runtime: &Runtime) {
 /// **A text whose font was refused stays without a layout when edited.** A
 /// reload that hands the shaper data it cannot read takes the text's layout
 /// away; editing the text afterwards must not bring back a layout shaped in
-/// the font's previous data, which the entity has stopped holding. Parley keeps a
+/// the font's previous data, which the store has replaced. Parley keeps a
 /// font's last good registration when a new one is refused, so a reshape
 /// that does not know of the refusal finds the old font still there.
 #[test]
 fn a_text_whose_font_was_refused_stays_without_a_layout_when_edited() {
+    let store = AssetStore::new();
+    store_body(&store, INTER);
     let mut world = World::new();
     let entity = world.spawn((
         UiTransform::default(),
         UiText {
             content: "Readable".to_owned(),
-            font: BODY,
+            font: Some(AssetRef::Asset(BODY)),
             size: 16.0,
             ..Default::default()
         },
-        font_handle(INTER),
     ));
     let mut runtime = Runtime::new();
+    runtime.resources.insert(store.clone());
     let shaper: Arc<dyn TextShaper> = Arc::new(ParleyShaper::new());
     runtime.backends.insert(shaper);
     pre_extract(&mut world, &runtime);
     assert!(world.get::<UiTextLayout>(entity).is_some(), "laid out");
 
-    assert!(world.set_component(entity, font_handle(b"not a font")));
+    store_body(&store, b"not a font");
     pre_extract(&mut world, &runtime);
     assert!(
         world.get::<UiTextLayout>(entity).is_none(),
@@ -205,7 +209,7 @@ fn a_text_whose_font_was_refused_stays_without_a_layout_when_edited() {
 
     assert!(
         world.get::<UiTextLayout>(entity).is_none(),
-        "the entity still holds the refused font: {:?}",
+        "the store still holds the refused font: {:?}",
         world.get::<UiTextLayout>(entity)
     );
 }
@@ -213,12 +217,10 @@ fn a_text_whose_font_was_refused_stays_without_a_layout_when_edited() {
 /// **An edited font file is registered again and its texts reshaped.** The
 /// editor's hot reload invalidates the file's asset; the next frames
 /// (`asset_reload`, `asset_resolver`, `ui_text_layout`, with what they ask
-/// for decoded off the frame) must bring the new file to the text's font
-/// handle, so that the shaper is handed it.
+/// for decoded off the frame) must bring the new file to the store, so that
+/// the shaper is handed it.
 #[test]
 fn an_edited_font_file_is_registered_again_with_the_shaper() {
-    use khora_data::ecs::HandleComponent;
-    use khora_data::AssetStore;
     use khora_io::asset::{AssetIdRegistry, AssetService};
     use khora_telemetry::MetricsRegistry;
 
@@ -240,13 +242,17 @@ fn an_edited_font_file_is_registered_again_with_the_shaper() {
         Arc::new(MetricsRegistry::new()),
     )
     .expect("the project opens");
+    // The boot gives the service the runtime's store.
+    let store = AssetStore::new();
+    let mut service = service;
+    service.use_store(store.clone());
     let service = Arc::new(Mutex::new(service));
     let shaper = Arc::new(RecordingShaper {
         inner: ParleyShaper::new(),
         registered: Mutex::new(Vec::new()),
     });
     let mut runtime = Runtime::new();
-    runtime.resources.insert(AssetStore::new());
+    runtime.resources.insert(store.clone());
     runtime.resources.insert(Reserve::new());
     runtime.services.insert(service.clone());
     let backend: Arc<dyn TextShaper> = shaper.clone();
@@ -257,7 +263,7 @@ fn an_edited_font_file_is_registered_again_with_the_shaper() {
         UiTransform::default(),
         UiText {
             content: "Hot".to_owned(),
-            font,
+            font: Some(AssetRef::Asset(font)),
             size: 16.0,
             ..Default::default()
         },
@@ -277,14 +283,15 @@ fn an_edited_font_file_is_registered_again_with_the_shaper() {
     settle(&mut world, &runtime);
 
     assert_eq!(
-        world
-            .get::<HandleComponent<Font>>(entity)
-            .expect("the text keeps its font handle")
-            .handle
+        store
+            .store::<Font>()
+            .read_recovered()
+            .get(&font)
+            .expect("the store keeps the font")
             .data
             .len(),
         edited.len(),
-        "the handle holds the edited file"
+        "the store holds the edited file"
     );
     assert_eq!(
         shaper.registered.lock_recovered().last(),
@@ -320,9 +327,13 @@ impl FontProject {
             Arc::new(khora_telemetry::MetricsRegistry::new()),
         )
         .expect("the project opens");
+        // The boot gives the service the runtime's store.
+        let store = AssetStore::new();
+        let mut service = service;
+        service.use_store(store.clone());
         let service = Arc::new(Mutex::new(service));
         let mut runtime = Runtime::new();
-        runtime.resources.insert(khora_data::AssetStore::new());
+        runtime.resources.insert(store);
         runtime.resources.insert(Reserve::new());
         runtime.services.insert(service.clone());
         let shaper: Arc<dyn TextShaper> = Arc::new(ParleyShaper::new());
@@ -365,7 +376,7 @@ impl FontProject {
             UiTransform::default(),
             UiText {
                 content: "Hot".to_owned(),
-                font,
+                font: Some(AssetRef::Asset(font)),
                 size: 16.0,
                 ..Default::default()
             },

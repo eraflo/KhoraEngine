@@ -20,6 +20,6 @@ use serde::{Deserialize, Serialize};
 /// Visual image of a UI element.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct UiImage {
-    /// The ID of the image asset.
-    pub texture: AssetUUID,
+    /// The image asset shown, `None` for the element's box alone.
+    pub texture: Option<AssetUUID>,
 }

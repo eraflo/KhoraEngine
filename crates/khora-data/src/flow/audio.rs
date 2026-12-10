@@ -18,6 +18,7 @@
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::affine_transform::AffineTransform;
 use khora_core::math::Vec3;
+use khora_core::sync::RwLockExt;
 use khora_core::Runtime;
 
 use crate::assets::SoundData;
@@ -26,7 +27,8 @@ use crate::ecs::{
 };
 use crate::flow::{Flow, Selection};
 use crate::register_flow;
-use khora_core::asset::AssetHandle;
+use crate::AssetStore;
+use khora_core::asset::{AssetHandle, AssetUUID};
 
 pub use super::audio_playback_writeback::{AudioPlaybackUpdate, AudioPlaybackWriteback};
 
@@ -35,8 +37,11 @@ pub use super::audio_playback_writeback::{AudioPlaybackUpdate, AudioPlaybackWrit
 pub struct AudioSourceSnapshot {
     /// Origin entity (used to key the writeback).
     pub entity: EntityId,
-    /// Sound data the source plays.
+    /// Sound data the source plays: the store's copy of its sound, or an
+    /// empty sound while it names none or its sound has not landed.
     pub handle: AssetHandle<SoundData>,
+    /// The uuid the source's sound reference names; `None` when it names none.
+    pub sound: Option<AssetUUID>,
     /// World-space position of the source.
     pub position: Vec3,
     /// Linear gain.
@@ -47,7 +52,7 @@ pub struct AudioSourceSnapshot {
     pub autoplay: bool,
     /// How much the source matters when it competes for a voice.
     pub priority: u8,
-    /// Playback state, copied from the component each frame.
+    /// Playback state, copied from the entity's `PlaybackState` each frame.
     ///
     /// The lane's changes go back through [`AudioPlaybackWriteback`].
     pub state: Option<PlaybackState>,
@@ -80,17 +85,26 @@ impl Flow for AudioFlow {
     const NAME: &'static str = "audio";
     const ROLE: crate::ecs::Role = crate::ecs::Role::Serves(khora_core::audio::AUDIO);
 
-    /// Keyed by the Audio and Spatial epochs: the projection reads no runtime
-    /// state.
-    fn cache_key(&self, world: &World, _runtime: &Runtime) -> Option<u64> {
+    /// Keyed by the Audio and Spatial epochs and by the writes to the
+    /// store's sounds: a sound that lands is projected the frame it lands.
+    fn cache_key(&self, world: &World, runtime: &Runtime) -> Option<u64> {
+        let sounds = runtime.resources.get::<AssetStore>().map_or(0, |store| {
+            store.store::<SoundData>().read_recovered().writes()
+        });
         Some(crate::flow::combine_cache_key([
             world.instance_id(),
             world.domain_epoch(SemanticDomain::Audio),
             world.domain_epoch(SemanticDomain::Spatial),
+            sounds,
         ]))
     }
 
-    fn project(&self, world: &World, sel: &Selection, _runtime: &Runtime) -> Self::View {
+    fn project(&self, world: &World, sel: &Selection, runtime: &Runtime) -> Self::View {
+        let sounds = runtime
+            .resources
+            .get::<AssetStore>()
+            .map(AssetStore::store::<SoundData>);
+        let sounds = sounds.as_ref().map(|sounds| sounds.read_recovered());
         let source_count = world.query::<&AudioSource>().count();
         let listener = world
             .query::<(&AudioListener, &GlobalTransform)>()
@@ -104,21 +118,29 @@ impl Flow for AudioFlow {
         let mut sources = Vec::with_capacity(source_count);
         // The entity keys the writeback: the playback update lands on the
         // source it was made for, whichever sources the View leaves out.
-        for (entity, source, transform) in
-            world.query::<(EntityId, &AudioSource, &GlobalTransform)>()
-        {
+        for (entity, source, transform, playing) in world.query::<(
+            EntityId,
+            &AudioSource,
+            &GlobalTransform,
+            Option<&PlaybackState>,
+        )>() {
             if !sel.admits(entity) {
                 continue;
             }
             sources.push(AudioSourceSnapshot {
                 entity,
-                handle: source.handle.clone(),
+                handle: source
+                    .sound
+                    .as_ref()
+                    .and_then(|sound| sounds.as_ref()?.get(&sound.uuid()).cloned())
+                    .unwrap_or_else(AssetHandle::dangling),
+                sound: source.sound.as_ref().map(|sound| sound.uuid()),
                 position: transform.0.translation(),
                 volume: source.volume,
                 looping: source.looping,
                 autoplay: source.autoplay,
                 priority: source.priority,
-                state: source.state.clone(),
+                state: playing.cloned(),
             });
         }
 
@@ -135,13 +157,40 @@ register_flow!(AudioFlow);
 
 #[cfg(test)]
 mod tests {
+    use khora_core::asset::{AssetHandle, AssetUUID};
     use khora_core::ecs::entity::EntityId;
     use khora_core::renderer::light::{DirectionalLight, LightType};
+    use khora_core::sync::RwLockExt;
     use khora_core::Runtime;
 
     use super::AudioFlow;
-    use crate::ecs::{AudioSource, Camera, GlobalTransform, Light, World};
+    use crate::assets::SoundData;
+    use crate::ecs::{AssetRef, AudioSource, Camera, GlobalTransform, Light, World};
     use crate::flow::{Flow, Selection};
+    use crate::AssetStore;
+
+    /// A runtime holding `store`, as the engine's holds its asset store.
+    fn runtime_with(store: &AssetStore) -> Runtime {
+        let mut runtime = Runtime::new();
+        runtime.resources.insert(store.clone());
+        runtime
+    }
+
+    /// A one-channel sound of `frames` samples.
+    fn sound(frames: usize) -> AssetHandle<SoundData> {
+        AssetHandle::new(SoundData {
+            samples: vec![0.25; frames],
+            channels: 1,
+            sample_rate: 48_000,
+        })
+    }
+
+    /// The sound of the one source a projection of `world` over `runtime` carries.
+    fn projected_sound(world: &World, runtime: &Runtime) -> AssetHandle<SoundData> {
+        let view = AudioFlow.project(world, &Selection::new(), runtime);
+        assert_eq!(view.sources.len(), 1, "one source");
+        view.sources[0].handle.clone()
+    }
 
     /// The sources of a fresh projection, in the view's order.
     fn sources(world: &World) -> Vec<EntityId> {
@@ -183,5 +232,112 @@ mod tests {
             key,
             "the projection changed ({before:?} -> {after:?}), the cached view must not be served"
         );
+    }
+
+    /// **The audio view follows a landing sound.**
+    ///
+    /// The sound a source names lands in the store with no component
+    /// written: the flow's cache key changes, so the view that carried no
+    /// sound is not served again.
+    #[test]
+    fn the_audio_view_follows_a_landing_sound() {
+        let store = AssetStore::new();
+        let runtime = runtime_with(&store);
+        let bell = AssetUUID::new_v5("sounds/bell.wav");
+        let mut world = World::new();
+        world.spawn((
+            GlobalTransform::identity(),
+            AudioSource::new(AssetRef::Asset(bell)),
+        ));
+        world.begin_run();
+        world.end_run();
+        let before = AudioFlow.cache_key(&world, &runtime);
+
+        store
+            .store::<SoundData>()
+            .write_recovered()
+            .insert(bell, sound(64));
+
+        assert_ne!(
+            AudioFlow.cache_key(&world, &runtime),
+            before,
+            "the sound landed: the cached view, without it, must not be served"
+        );
+    }
+
+    /// **A source is projected with the store's copy of its sound.**
+    #[test]
+    fn a_source_is_projected_with_its_stored_sound() {
+        let store = AssetStore::new();
+        let runtime = runtime_with(&store);
+        let bell = AssetUUID::new_v5("sounds/bell.wav");
+        let copy = sound(64);
+        store
+            .store::<SoundData>()
+            .write_recovered()
+            .insert(bell, copy.clone());
+        let mut world = World::new();
+        world.spawn((
+            GlobalTransform::identity(),
+            AudioSource::new(AssetRef::Asset(bell)),
+        ));
+
+        assert_eq!(
+            projected_sound(&world, &runtime),
+            copy,
+            "the snapshot carries the stored copy"
+        );
+    }
+
+    /// **The audio view carries the sound a source names.**
+    ///
+    /// The snapshot's `sound` is the uuid of the source's reference, landed in
+    /// the store or not, and `None` for a source that names none.
+    #[test]
+    fn the_audio_view_carries_the_sound_a_source_names() {
+        let store = AssetStore::new();
+        let runtime = runtime_with(&store);
+        let bell = AssetUUID::new_v5("sounds/bell.wav");
+        let missing = AssetUUID::new_v5("sounds/missing.wav");
+        store
+            .store::<SoundData>()
+            .write_recovered()
+            .insert(bell, sound(64));
+        for (source, named) in [
+            (AudioSource::new(AssetRef::Asset(bell)), Some(bell)),
+            (AudioSource::new(AssetRef::Asset(missing)), Some(missing)),
+            (AudioSource::default(), None),
+        ] {
+            let mut world = World::new();
+            world.spawn((GlobalTransform::identity(), source.clone()));
+
+            let view = AudioFlow.project(&world, &Selection::new(), &runtime);
+
+            assert_eq!(view.sources.len(), 1, "one source");
+            assert_eq!(
+                view.sources[0].sound, named,
+                "{source:?}: the snapshot names the sound its reference names"
+            );
+        }
+    }
+
+    /// **A source whose sound has not landed, or that names none, plays
+    /// nothing**: it is projected with an empty sound.
+    #[test]
+    fn a_source_without_a_stored_sound_is_projected_silent() {
+        let store = AssetStore::new();
+        let runtime = runtime_with(&store);
+        for source in [
+            AudioSource::new(AssetRef::Asset(AssetUUID::new_v5("sounds/missing.wav"))),
+            AudioSource::default(),
+        ] {
+            let mut world = World::new();
+            world.spawn((GlobalTransform::identity(), source.clone()));
+
+            assert!(
+                projected_sound(&world, &runtime).samples.is_empty(),
+                "{source:?} plays nothing"
+            );
+        }
     }
 }

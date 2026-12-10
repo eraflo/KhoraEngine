@@ -28,7 +28,7 @@ use khora_core::ui::types::{UiRect, UiVal};
 use serde_json::json;
 
 use crate::ecs::{
-    AudioListener, Camera, Collider, Light, Name, Parent, ProjectionType, RigidBody,
+    AssetRef, AudioListener, Camera, Collider, Light, Name, Parent, ProjectionType, RigidBody,
     SerializableAudioListener, SerializableCamera, SerializableCollider, SerializableLight,
     SerializableName, SerializableParent, SerializableRigidBody, SerializableTag,
     SerializableTransform, Tag, Transform,
@@ -422,10 +422,12 @@ fn every_persisted_type_survives_the_self_describing_form() {
         ..UiStyle::default()
     }));
     assert_self_describes(&SerializableUiStyle::from(UiStyle::default()));
-    assert_self_describes(&SerializableUiImage::from(UiImage { texture }));
+    assert_self_describes(&SerializableUiImage::from(UiImage {
+        texture: Some(AssetRef::Asset(texture)),
+    }));
     assert_self_describes(&SerializableUiText::from(UiText {
         content: "Start".into(),
-        font: texture,
+        font: Some(AssetRef::Asset(texture)),
         size: 18.0,
         color: Vec4::new(1.0, 1.0, 1.0, 1.0),
     }));

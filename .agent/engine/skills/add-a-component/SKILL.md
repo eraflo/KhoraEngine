@@ -29,8 +29,8 @@ Components live in `crates/khora-data/src/ecs/components/`. The `#[derive(Compon
 3. Field attributes: `#[component(skip)]` for GPU handles / runtime caches. Do **not** reach for
    `#[component(no_serializable)]`: it removes the `ComponentRegistration` outright — the component is then
    never saved, never inspected, never found by name.
-4. The derive self-registers via `inventory` — there is no registration list to edit. Only generics
-   (`HandleComponent<T>`) and hand-written impls stay explicit in `World::new`.
+4. The derive self-registers via `inventory` — there is no registration list to edit. Only hand-written
+   impls stay explicit in `World::new`.
 5. **Snapshots:** `FastestLoad` needs the mirror's serde format traced in full (`schema_complete()`); a
    field type the tracer cannot follow makes the component unguarded and the save falls back to compact.
    Check with a snapshot round-trip (see `khora-data/tests/snapshot_unguarded.rs`).
@@ -49,8 +49,8 @@ Components live in `crates/khora-data/src/ecs/components/`. The `#[derive(Compon
 - Never change what an existing field *means* under the same name — records are matched by name.
 
 ## Rules
-- Components are `'static + Send + Sync`. Don't store raw asset data inline — use `AssetHandle<T>` /
-  `HandleComponent<T>` / `AssetRef<A>`.
+- Components are `'static + Send + Sync`. Don't store raw asset data inline — name the asset with
+  an `AssetRef<A>` field; its copy lives in the asset store.
 
 ## Verify
 `cargo xtask lint-file <every .rs touched>`; `cargo t -p khora-data`; then `cargo gate`. For storage/layout details, consult [`../../reference/ecs-data.md`](../../reference/ecs-data.md).

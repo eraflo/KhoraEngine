@@ -35,7 +35,6 @@ use khora_data::assets::{
 use khora_data::ecs::{DataSystemRegistration, SystemContext, Tick, TickPhase, World};
 use khora_data::AssetStore;
 
-use super::ui_asset_resolver;
 use crate::asset::AssetService;
 use resolved::Resolved;
 
@@ -50,8 +49,6 @@ fn asset_resolver_system(
     ctx: SystemContext,
 ) {
     resolve(world, runtime, ctx.since);
-    ui_asset_resolver::resolve_ui_fonts(world, runtime);
-    ui_asset_resolver::resolve_ui_images(world, runtime);
 }
 
 /// Asks for every asset the references changed since `since` name, and the
@@ -145,14 +142,13 @@ fn ask(
     let mut svc = service.map(LockExt::lock_recovered);
     for asset in named {
         // A kind with no value (a scene) is loaded by whoever reads it, never here.
-        if AssetValueRegistration::of_kind(asset.kind).is_none() {
+        let Some(binding) = AssetValueRegistration::of_kind(asset.kind) else {
             continue;
-        }
+        };
+        let held = (binding.holds)(store, asset.uuid);
         match asset.form {
             ReferenceForm::Local => {}
             ReferenceForm::Made => {
-                let held = AssetValueRegistration::of_kind(asset.kind)
-                    .is_some_and(|binding| (binding.holds)(store, asset.uuid));
                 if !held {
                     log::warn!(
                         "asset_resolver: a {} made in code ({}) the asset store does not hold is \
@@ -167,6 +163,9 @@ fn ask(
                     svc.request_named(asset);
                     asked += 1;
                 }
+                // With no service, the store's copy serves (a value made in
+                // code, named by a value that names it by uuid alone).
+                None if held => {}
                 None => log::error!(
                     "asset_resolver: no asset service; the {} {} is not loaded",
                     asset.kind,

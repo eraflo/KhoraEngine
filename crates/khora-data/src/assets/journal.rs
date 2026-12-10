@@ -55,6 +55,11 @@ impl Journal {
         self.kept
     }
 
+    /// Returns how many arrivals this journal has recorded, dropped ones included.
+    pub(crate) fn recorded(&self) -> u64 {
+        self.first + self.entries.len() as u64
+    }
+
     /// Records `arrival`, dropping the oldest entry once more than `kept` are held.
     pub(crate) fn record(&mut self, arrival: Arrival) {
         self.entries.push_back(arrival);

@@ -466,15 +466,17 @@ fn no_entity_carries_a_cpu_handle() {
         "the reloaded material replaces its copy in the store"
     );
     for entity in entities {
-        assert!(
-            world.get::<HandleComponent<Mesh>>(entity).is_none(),
-            "{entity:?} carries no CPU mesh"
-        );
-        assert!(
-            world
-                .get::<HandleComponent<Box<dyn Material>>>(entity)
-                .is_none(),
-            "{entity:?} carries no CPU material"
+        let mut held: Vec<String> = world
+            .components()
+            .iter()
+            .filter(|vtable| world.row(entity, vtable.key).is_some())
+            .map(|vtable| vtable.name.to_string())
+            .collect();
+        held.sort();
+        assert_eq!(
+            held,
+            vec!["AssetRef<Box<dyn Material>>", "AssetRef<Mesh>"],
+            "{entity:?} carries its references and no CPU copy"
         );
     }
 }

@@ -16,6 +16,7 @@
 //! here: the store's arrivals and copies, and the resolver run as the
 //! scheduler runs it.
 
+mod audio_sources;
 mod material_textures;
 mod one_resolver;
 mod reference_forms;
@@ -34,7 +35,7 @@ use khora_core::math::LinearRgba;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_data::assets::{Arrival, ArrivalKind, ArrivalsRead};
-use khora_data::ecs::{AssetRef, HandleComponent, Observer};
+use khora_data::ecs::{AssetRef, Observer};
 
 use super::*;
 

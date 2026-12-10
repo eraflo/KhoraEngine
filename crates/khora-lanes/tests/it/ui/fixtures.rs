@@ -86,7 +86,7 @@ use khora_core::ui::text::{
 };
 use khora_core::ui::types::UiRect;
 use khora_core::Runtime;
-use khora_data::ecs::{DataSystemRegistration, SystemContext, Tick, World};
+use khora_data::ecs::{AssetRef, DataSystemRegistration, SystemContext, Tick, World};
 use khora_data::render::{PassDescriptor, ResourceId, UiPassSlot};
 use khora_data::ui::{
     ExtractedUiNode, ExtractedUiText, GlyphAtlas, GlyphSlot, UiBorder, UiColor, UiImage,
@@ -1279,7 +1279,9 @@ pub fn styled_node(pos: Vec2, size: Vec2, color: Vec4, width: f32, radius: f32) 
 /// A node showing the image `texture`.
 pub fn image_node(pos: Vec2, size: Vec2, texture: AssetUUID) -> ExtractedUiNode {
     ExtractedUiNode {
-        image: Some(UiImage { texture }),
+        image: Some(UiImage {
+            texture: Some(AssetRef::Asset(texture)),
+        }),
         ..node(pos, size)
     }
 }

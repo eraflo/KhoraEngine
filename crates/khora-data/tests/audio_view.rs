@@ -15,22 +15,17 @@
 //! What the `AudioFlow` projects of a source: everything the mixing lane
 //! ranks and mixes it by.
 
-use khora_core::asset::AssetHandle;
+use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_core::Runtime;
-use khora_data::assets::SoundData;
-use khora_data::ecs::{AudioSource, GlobalTransform, World};
+use khora_data::ecs::{AssetRef, AudioSource, GlobalTransform, World};
 use khora_data::flow::{AudioFlow, Flow, Selection};
 
 /// A source's priority reaches the View the mixer ranks voices from.
 #[test]
 fn a_source_priority_reaches_the_audio_view() {
     let mut world = World::new();
-    let sound = AssetHandle::new(SoundData {
-        samples: vec![0.01; 64],
-        channels: 1,
-        sample_rate: 48_000,
-    });
+    let sound = AssetRef::Asset(AssetUUID::new_v5("sounds/hum.wav"));
     for priority in [3, 250] {
         world.spawn((
             AudioSource {

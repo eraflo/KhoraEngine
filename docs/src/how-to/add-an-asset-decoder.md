@@ -153,11 +153,11 @@ that pattern.
 
 A decoded asset is never stored inline on an entity: it is reached through its
 uuid and an `AssetHandle<T>`. The engine resolves on its own only what entities
-name through `AssetRef<Mesh>`, `AssetRef<Box<dyn Material>>`, a UI font and a UI
-image. A new asset kind
-is resolved by its user: a system that `request`s it from the `AssetService` and
-writes the handle where it is needed, or a component holding a
-`HandleComponent<T>`. An asset a device must hold — a GPU texture, a buffer —
+name through an `AssetRef<A>`, wherever it sits in a component or a resource:
+an `AssetRef<Mesh>`, a material, a UI font or image, a sound. A new asset kind
+is resolved the same way once its value is registered: a field holding an
+`AssetRef` of it is read by the resolver, and its copy lands in the store, where
+its reader looks it up by uuid. An asset a device must hold — a GPU texture, a buffer —
 reaches it through a [residency](../concepts/residency.md).
 
 ## Step 5 — Verify it works

@@ -45,7 +45,7 @@ fn hello_in_the_built_in_font_is_four_mask_glyphs_in_the_r8_atlas() {
         UiTransform::default(),
         UiText {
             content: "Hello".to_owned(),
-            font: Font::BUILT_IN,
+            font: None,
             size: 16.0,
             ..Default::default()
         },
@@ -113,7 +113,7 @@ fn hi_through_pre_extract_and_the_ui_flow_is_two_resident_glyphs() {
         },
         UiText {
             content: "Hi".to_owned(),
-            font: Font::BUILT_IN,
+            font: None,
             size: 16.0,
             color: gold,
         },

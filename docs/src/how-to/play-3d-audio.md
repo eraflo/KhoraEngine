@@ -27,18 +27,19 @@ khora_sdk::Vessel::at(world, Vec3::new(0.0, 2.0, 10.0))
 
 ## Emit a positional sound
 
-An `AudioSource` carries an `AssetHandle<SoundData>` plus playback flags. Build one with
-`AudioSource::new(handle)` (which sets `autoplay = true`) and place it in the world with a
+An `AudioSource` names its sound with an `AssetRef<SoundData>` (saved with the scene) plus
+playback flags. Build one with `AudioSource::new(sound)` (which sets `autoplay = true`) and place it in the world with a
 `Transform` + `GlobalTransform`. Spatialization is automatic: a source that has a
 `GlobalTransform` is panned and attenuated relative to the listener.
 
 ```rust
 use khora_sdk::khora_data::ecs::AudioSource;
-use khora_sdk::prelude::ecs::{GlobalTransform, Transform};
+use khora_sdk::prelude::ecs::{AssetRef, GlobalTransform, Transform};
 use khora_sdk::prelude::math::Vec3;
+use khora_sdk::prelude::AssetUUID;
 
-// `clip: AssetHandle<SoundData>` from the asset service or a decoded buffer.
-let mut footstep = AudioSource::new(clip);
+// The sound is decoded off the frame; the source plays it once it lands.
+let mut footstep = AudioSource::new(AssetRef::Asset(AssetUUID::new_v5("sounds/step.wav")));
 footstep.volume = 0.7;
 
 world.spawn((

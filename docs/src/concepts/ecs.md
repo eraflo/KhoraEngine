@@ -98,8 +98,8 @@ The same derive carries what saving and checking need to know, as attributes:
   registered and `World::spawn` refuses it.
 - `provenance = …` — who writes it (below).
 - `resumable` — runtime state a **game save** keeps anyway, because play cannot
-  resume without it. No Rust component has it; a behavior's state companion,
-  declared while the engine runs, is resumable.
+  resume without it: an audio source's `PlaybackState`, and a behavior's state
+  companion, declared while the engine runs.
 - `formerly = "OldName"` — on the type or on a field: a save written under the
   older name still loads, read as today's name and reported as renamed.
 - `check = Type::check` — a function naming the values the engine cannot use
@@ -159,8 +159,7 @@ because a copy would be stale until recomputed.
 ### Registration
 
 A component is stored only if its type is registered — by the derive, or in
-`World::new` for the few written by hand (generic ones such as
-`HandleComponent<T>`). `World::spawn` panics on one that is not, and on a bundle
+`World::new` for the few written by hand. `World::spawn` panics on one that is not, and on a bundle
 naming a component twice; `World::try_spawn` returns the error instead
 (`SpawnError::ComponentNotRegistered`, `SpawnError::ComponentNamedTwice`), before
 anything is allocated. An unregistered component, stored, would sit where no query

@@ -386,7 +386,7 @@ alone. The major groups:
 
 | Group | Re-exported types (selection) |
 |---|---|
-| Engine + ECS | `EngineCore`, `EngineBootstrap`, `GameWorld`, `DeclaredComponentError`, `Vessel`, `spawn_*`, `HandleComponent` |
+| Engine + ECS | `EngineCore`, `EngineBootstrap`, `GameWorld`, `DeclaredComponentError`, `Vessel`, `spawn_*` |
 | App traits | `EngineApp`, `PhaseProvider`, `WindowProvider`, `GameIdentity`, `ENGINE_VERSION` |
 | Bootstrap | `run_winit`, `run_default`, `WinitAppRunner`, `WinitWindowProvider`, `RuntimeConfig`, `DEFAULT_SCENE_REL_PATH` |
 | Startup | `Readiness`, `ReadinessHold`, `ReadinessProgress`, `ReadinessState`, `ReadinessTicket` |

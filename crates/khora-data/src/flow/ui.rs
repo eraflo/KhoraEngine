@@ -68,7 +68,7 @@ fn extract_nodes(world: &World, scene: &mut UiScene) {
             size: transform.size,
             color: color.copied(),
             border: border.copied(),
-            image: image.copied(),
+            image: image.cloned(),
             z_index: transform.z_index,
         });
     }
@@ -92,18 +92,18 @@ fn project_texts(world: &World, scene: &mut UiScene) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::ecs::{HandleComponent, SemanticDomain, World};
-    use crate::flow::{Flow, Selection};
-    use crate::ui::components::{UiText, UiTransform};
-    use crate::ui::{ExtractedUiText, UiScene, UiTextLayout};
-    use khora_core::asset::font::Font;
+    use std::sync::Arc;
+
     use khora_core::asset::AssetUUID;
     use khora_core::math::{Vec2, Vec4};
     use khora_core::ui::text::ShapedGlyph;
     use khora_core::Runtime;
-    use std::any::TypeId;
-    use std::sync::Arc;
+
+    use super::*;
+    use crate::ecs::{AssetRef, World};
+    use crate::flow::{Flow, Selection};
+    use crate::ui::components::{UiText, UiTransform};
+    use crate::ui::{ExtractedUiText, UiScene, UiTextLayout};
 
     /// The font the tests' layouts name.
     const BODY: AssetUUID = AssetUUID::from_bytes(*b"khora:test:flow!");
@@ -119,7 +119,7 @@ mod tests {
     fn text(content: &str, color: Vec4) -> UiText {
         UiText {
             content: content.to_owned(),
-            font: BODY,
+            font: Some(AssetRef::Asset(BODY)),
             size: 18.0,
             color,
         }
@@ -142,14 +142,6 @@ mod tests {
     /// The flow over `world`, with a runtime holding nothing at all.
     fn project(world: &World) -> UiScene {
         UiFlow.project(world, &Selection::new(), &Runtime::default())
-    }
-
-    #[test]
-    fn a_font_handle_is_a_ui_component_of_every_world() {
-        assert_eq!(
-            World::new().component_domain(TypeId::of::<HandleComponent<Font>>()),
-            Some(SemanticDomain::Ui)
-        );
     }
 
     /// **A text with a layout projects its glyphs, font, size, colour, layer

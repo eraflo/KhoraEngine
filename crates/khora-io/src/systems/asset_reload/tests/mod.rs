@@ -22,6 +22,7 @@ mod materials;
 mod meshes;
 mod recovery;
 mod registration;
+mod sounds;
 mod steady_state;
 mod textures;
 

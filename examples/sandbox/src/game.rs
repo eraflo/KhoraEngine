@@ -61,13 +61,14 @@ impl EngineApp for SandboxGame {
         }
     }
 
-    /// The scene's environment, inserted before the first tick, and therefore
-    /// before the one-time IBL bake reads it.
+    /// The scene's environment, inserted before the first tick and the IBL bake.
+    ///
+    /// Its texture is made in code (`setup` stores it), so no file is asked for it.
     fn provide(&self, runtime: &mut Runtime) {
         let env_uuid = khora_sdk::khora_core::asset::AssetUUID::new_v5(ENV_ASSET_NAME);
-        runtime
-            .resources
-            .insert(khora_sdk::EnvironmentMap::from_asset(env_uuid));
+        runtime.resources.insert(khora_sdk::EnvironmentMap {
+            texture: Some(khora_sdk::prelude::ecs::AssetRef::Made(env_uuid)),
+        });
     }
 
     fn setup(&mut self, world: &mut GameWorld, runtime: &Runtime) {

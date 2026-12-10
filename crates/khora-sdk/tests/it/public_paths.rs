@@ -631,11 +631,6 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_sdk::GizmoMode>,
         PhantomData::<khora_core::ui::editor::GizmoMode>,
     );
-    let _ = type_name::<khora_sdk::HandleComponent<khora_sdk::SoundData>>();
-    same_type(
-        PhantomData::<khora_sdk::HandleComponent<khora_sdk::SoundData>>,
-        PhantomData::<khora_data::ecs::HandleComponent<khora_sdk::SoundData>>,
-    );
     let _ = type_name::<khora_sdk::tool_ui::Icon>();
     same_type(
         PhantomData::<khora_sdk::tool_ui::Icon>,
@@ -2080,7 +2075,6 @@ mod paths_used_by_other_crates {
     use khora_sdk::FileSystemResolver as _; // khora-editor
     use khora_sdk::GameWorld as _; // khora-editor, sandbox
     use khora_sdk::GizmoMode as _; // khora-editor
-    use khora_sdk::HandleComponent as _; // khora-editor
     use khora_sdk::IndexBuilder as _; // khora-editor
     use khora_sdk::InputEvent as _; // khora-editor, sandbox
     use khora_sdk::KeyCode as _; // khora-editor, sandbox

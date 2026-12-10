@@ -25,12 +25,14 @@ use khora_core::asset::font::Font;
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::lane::OutputDeck;
 use khora_core::math::Vec2;
+use khora_core::sync::RwLockExt;
 use khora_core::ui::text::{
     FontError, FontFamily, ShapeError, ShapeRequest, ShapedText, TextShaper,
 };
 use khora_core::Runtime;
-use khora_data::ecs::{DataSystemRegistration, HandleComponent, SystemContext, Tick, World};
+use khora_data::ecs::{AssetRef, DataSystemRegistration, SystemContext, Tick, World};
 use khora_data::ui::{UiText, UiTextLayout, UiTransform};
+use khora_data::AssetStore;
 
 /// The system allocator, keeping the most memory ever held at once.
 struct Peak;
@@ -82,38 +84,39 @@ impl TextShaper for Accepting {
 
 const BODY: AssetUUID = AssetUUID::from_bytes(*b"khora:test:body!");
 
-/// **Texts sharing a font do not copy it once each.** The resolver hands
-/// every text naming a font the same handle, so a scene of many texts in one
-/// font holds its file once; laying them out — registering the font once —
-/// must not hold one copy of the file per text along the way.
+/// **Texts sharing a font do not copy it once each.** The store holds one
+/// copy of a font every text naming it shapes with, so a scene of many texts
+/// in one font holds its file once; laying them out — registering the font
+/// once — must not hold one copy of the file per text along the way.
 #[test]
 fn many_texts_sharing_a_font_do_not_copy_it_once_each() {
     const TEXTS: usize = 256;
     const FONT_BYTES: usize = 1 << 20;
 
     let mut world = World::new();
-    let handle = AssetHandle::new(Font {
-        name: "Body".to_owned(),
-        data: vec![7; FONT_BYTES],
-    });
+    let store = AssetStore::new();
+    store.store::<Font>().write_recovered().insert(
+        BODY,
+        AssetHandle::new(Font {
+            name: "Body".to_owned(),
+            data: vec![7; FONT_BYTES],
+        }),
+    );
     let entities: Vec<_> = (0..TEXTS)
         .map(|i| {
             world.spawn((
                 UiTransform::default(),
                 UiText {
                     content: format!("text {i}"),
-                    font: BODY,
+                    font: Some(AssetRef::Asset(BODY)),
                     size: 16.0,
                     ..Default::default()
-                },
-                HandleComponent {
-                    handle: handle.clone(),
-                    uuid: BODY,
                 },
             ))
         })
         .collect();
     let mut runtime = Runtime::new();
+    runtime.resources.insert(store);
     let shaper: Arc<dyn TextShaper> = Arc::new(Accepting);
     runtime.backends.insert(shaper);
     let system = inventory::iter::<DataSystemRegistration>

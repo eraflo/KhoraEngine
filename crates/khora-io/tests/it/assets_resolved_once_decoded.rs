@@ -25,10 +25,11 @@ use std::sync::Arc;
 
 use khora_core::asset::font::Font;
 use khora_core::asset::{AssetUUID, Material};
+use khora_core::ecs::entity::EntityId;
 use khora_core::math::Vec2;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
-use khora_data::ecs::{AssetRef, HandleComponent, World};
+use khora_data::ecs::{AssetRef, World};
 use khora_data::ui::components::{UiImage, UiText, UiTransform};
 use khora_io::asset::{AssetService, FileLoader, MeshDispatcher};
 use khora_telemetry::MetricsRegistry;
@@ -115,6 +116,18 @@ fn kmat_with_base_color_texture(texture: AssetUUID) -> Vec<u8> {
         }}"#
     )
     .into_bytes()
+}
+
+/// The names of the components `entity` holds, sorted.
+fn held(world: &World, entity: EntityId) -> Vec<String> {
+    let mut names: Vec<String> = world
+        .components()
+        .iter()
+        .filter(|vtable| world.row(entity, vtable.key).is_some())
+        .map(|vtable| vtable.name.to_string())
+        .collect();
+    names.sort();
+    names
 }
 
 fn ui_transform() -> UiTransform {
@@ -259,10 +272,11 @@ fn a_material_asset_and_its_texture_resolve_once_decoded_off_the_frame() {
 
 // ─── UI ─────────────────────────────────────────────────────────────────────
 
-/// **A text's font resolves once decoded off the frame**: no handle on the
-/// frame that asks, the font's handle and bytes once it landed.
+/// **A text's font lands in the store once decoded off the frame**: not on
+/// the frame that asks, with its bytes once it landed, and nothing is
+/// attached to the text.
 #[test]
-fn a_text_font_resolves_once_its_decode_landed() {
+fn a_text_font_lands_once_its_decode_landed() {
     let path = "fonts/body.ttf";
     let font = AssetUUID::new_v5(path);
     let project = Project::new(&[(path, b"\0\x01\0\0font file bytes")]);
@@ -271,28 +285,29 @@ fn a_text_font_resolves_once_its_decode_landed() {
         ui_transform(),
         UiText {
             content: "Hello".to_owned(),
-            font,
+            font: Some(AssetRef::Asset(font)),
             ..Default::default()
         },
     ));
 
     project.frame(&mut world);
     assert!(
-        world.get::<HandleComponent<Font>>(entity).is_none(),
-        "the frame that asks resolves nothing"
+        !project.stored::<Font>(&font),
+        "the frame that asks lands nothing"
     );
 
-    let resolved = settle(&project, &mut world, 3, |world| {
-        world.get::<HandleComponent<Font>>(entity).is_some()
-    });
+    let landed = settle(&project, &mut world, 3, |_| project.stored::<Font>(&font));
 
-    assert!(resolved, "the font resolves");
-    let held = world
-        .get::<HandleComponent<Font>>(entity)
-        .expect("the font");
-    assert_eq!(held.uuid, font);
-    assert_eq!(held.handle.data, b"\0\x01\0\0font file bytes");
-    assert!(project.stored::<Font>(&font));
+    assert!(landed, "the font lands");
+    assert_eq!(
+        stored_copy::<Font>(&project, &font).map(|copy| copy.data.clone()),
+        Some(b"\0\x01\0\0font file bytes".to_vec())
+    );
+    assert_eq!(
+        held(&world, entity),
+        vec!["UiText", "UiTransform"],
+        "nothing is attached to the text"
+    );
 }
 
 /// **A UI image lands in the store once decoded off the frame**, not on the
@@ -303,7 +318,12 @@ fn a_ui_image_lands_in_the_store_once_decoded() {
     let texture = AssetUUID::new_v5(path);
     let project = Project::new(&[(path, &png(3, 2))]);
     let mut world = World::new();
-    world.spawn((ui_transform(), UiImage { texture }));
+    world.spawn((
+        ui_transform(),
+        UiImage {
+            texture: Some(AssetRef::Asset(texture)),
+        },
+    ));
 
     for _ in 0..3 {
         project.frame(&mut world);
@@ -336,7 +356,7 @@ fn a_text_font_whose_decode_failed_is_not_requested_every_frame() {
         ui_transform(),
         UiText {
             content: "Hello".to_owned(),
-            font,
+            font: Some(AssetRef::Asset(font)),
             ..Default::default()
         },
     ));
@@ -352,5 +372,5 @@ fn a_text_font_whose_decode_failed_is_not_requested_every_frame() {
         "the failed font is decoded once, not once a frame"
     );
     assert!(project.svc().has_failed(&font));
-    assert!(world.get::<HandleComponent<Font>>(entity).is_none());
+    assert_eq!(held(&world, entity), vec!["UiText", "UiTransform"]);
 }

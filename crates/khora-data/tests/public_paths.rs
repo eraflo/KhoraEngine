@@ -183,11 +183,11 @@ fn query_plan_fields(x: &khora_data::ecs::QueryPlan) {
 }
 
 fn playback_state_fields(x: &khora_data::ecs::PlaybackState) {
-    let _ = (&x.cursor,);
+    let _ = (&x.sound, &x.cursor, &x.ended);
 }
 
 fn audio_source_fields(x: &khora_data::ecs::AudioSource) {
-    let _ = (&x.handle, &x.volume, &x.looping, &x.autoplay, &x.state);
+    let _ = (&x.sound, &x.volume, &x.looping, &x.autoplay, &x.priority);
 }
 
 fn projection_type_variants(x: &khora_data::ecs::ProjectionType) {
@@ -207,10 +207,6 @@ fn children_fields(x: &khora_data::ecs::Children) {
 
 fn global_transform_fields(x: &khora_data::ecs::GlobalTransform) {
     let _ = (&x.0,);
-}
-
-fn handle_component_fields(x: &khora_data::ecs::HandleComponent<khora_data::assets::SoundData>) {
-    let _ = (&x.handle, &x.uuid);
 }
 
 fn light_fields(x: &khora_data::ecs::Light) {
@@ -600,6 +596,7 @@ fn audio_source_snapshot_fields(x: &khora_data::flow::audio::AudioSourceSnapshot
     let _ = (
         &x.entity,
         &x.handle,
+        &x.sound,
         &x.position,
         &x.volume,
         &x.looping,
@@ -1100,6 +1097,7 @@ fn module_assets_paths_still_resolve() {
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::keys;
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::len;
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::is_empty;
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::writes;
     is_clone::<khora_data::assets::Assets<khora_data::assets::SoundData>>();
     is_default::<khora_data::assets::Assets<khora_data::assets::SoundData>>();
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::with_arrivals_kept;
@@ -1121,6 +1119,11 @@ fn module_assets_paths_still_resolve() {
     let _ = khora_data::assets::ArrivalsRead::Since(Vec::new());
     let _ = khora_data::assets::ArrivalsRead::Resync;
     is_debug::<khora_data::assets::ArrivalsRead>();
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::changes;
+    is_debug::<khora_data::assets::AssetChanges<khora_data::assets::SoundData>>();
+    let _ = |c: khora_data::assets::AssetChanges<khora_data::assets::SoundData>| {
+        (c.arrived, c.gone, c.resynced)
+    };
     let _ = type_name::<khora_data::assets::AssetStore>();
     let _ = type_name::<khora_data::AssetStore>();
     same_type(
@@ -1284,6 +1287,9 @@ fn module_ecs_paths_still_resolve() {
     is_default::<khora_data::ecs::AudioListener>();
     let _ = type_name::<khora_data::ecs::PlaybackState>();
     let _ = playback_state_fields as fn(&khora_data::ecs::PlaybackState);
+    let _ = khora_data::ecs::PlaybackState::at;
+    let _ = khora_data::ecs::PlaybackState::ended;
+    let _ = khora_data::ecs::PlaybackState::check;
     is_clone::<khora_data::ecs::PlaybackState>();
     is_debug::<khora_data::ecs::PlaybackState>();
     is_partial_eq::<khora_data::ecs::PlaybackState>();
@@ -1333,11 +1339,6 @@ fn module_ecs_paths_still_resolve() {
     is_debug::<khora_data::ecs::GlobalTransform>();
     is_default::<khora_data::ecs::GlobalTransform>();
     is_partial_eq::<khora_data::ecs::GlobalTransform>();
-    let _ = type_name::<khora_data::ecs::HandleComponent<khora_data::assets::SoundData>>();
-    let _ = handle_component_fields
-        as fn(&khora_data::ecs::HandleComponent<khora_data::assets::SoundData>);
-    is_clone::<khora_data::ecs::HandleComponent<khora_data::assets::SoundData>>();
-    is_component::<khora_data::ecs::HandleComponent<khora_data::assets::SoundData>>();
     let _ = type_name::<khora_data::ecs::Light>();
     let _ = light_fields as fn(&khora_data::ecs::Light);
     let _ = khora_data::ecs::Light::new;
@@ -2613,7 +2614,6 @@ fn module_ui_paths_still_resolve() {
     let _ = khora_data::ui::components::UiImage::to_core;
     is_clone::<khora_data::ui::components::UiImage>();
     is_component::<khora_data::ui::components::UiImage>();
-    is_copy::<khora_data::ui::components::UiImage>();
     is_debug::<khora_data::ui::components::UiImage>();
     is_default::<khora_data::ui::components::UiImage>();
     is_partial_eq::<khora_data::ui::components::UiImage>();
@@ -2780,7 +2780,6 @@ fn paths_used_by_other_crates_still_resolve() {
     let _ = type_name::<khora_data::ecs::GlobalTransform>(); // khora-agents, khora-io, khora-sdk
     let _ = khora_data::ecs::GlobalTransform::at_position; // khora-agents
     let _ = khora_data::ecs::GlobalTransform::default; // khora-agents
-    let _ = type_name::<khora_data::ecs::HandleComponent<khora_data::assets::SoundData>>(); // khora-agents, khora-io, khora-sdk
     let _ = type_name::<khora_data::ecs::KinematicCharacterController>(); // khora-agents
     let _ = type_name::<khora_data::ecs::Light>(); // khora-agents, khora-sdk
     let _ = type_name::<khora_data::ecs::AssetRef<Box<dyn Material>>>(); // khora-io, khora-sdk

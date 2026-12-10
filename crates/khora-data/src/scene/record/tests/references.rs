@@ -21,7 +21,7 @@ use khora_core::script::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::ecs::{Children, Parent, SerializableChildren, SerializableParent};
+use crate::ecs::{AssetRef, Children, Parent, SerializableChildren, SerializableParent};
 use crate::flow::companion::{companion_row, companion_snapshot};
 use crate::ui::{SerializableUiImage, UiImage};
 
@@ -291,17 +291,16 @@ fn an_asset_uuid_is_kept_verbatim() {
     assert_eq!(to_record(&texture, &mut table), Ok(Record::Asset(texture)));
     assert_eq!(read::<AssetUUID>(&Record::Asset(texture)), Ok(texture));
 
-    let image = SerializableUiImage::from(UiImage { texture });
+    let image = SerializableUiImage::from(UiImage {
+        texture: Some(AssetRef::Asset(texture)),
+    });
     let record = to_record(&image, &mut table).expect("writes");
-    assert_eq!(
-        record,
-        structure(
-            "SerializableUiImage",
-            vec![("texture", Record::Asset(texture))]
-        )
+    assert!(
+        format!("{record:?}").contains(&format!("{:?}", Record::Asset(texture))),
+        "the image's texture is an asset in its record: {record:?}"
     );
     let back: SerializableUiImage = read(&record).expect("reads");
-    assert_eq!(back.texture, texture);
+    assert_eq!(back.texture, Some(AssetRef::Asset(texture)));
 
     let material = StandardMaterial {
         base_color_texture: Some(texture),
@@ -339,8 +338,10 @@ fn json_of_entity_id_is_unchanged() {
     let uuid: AssetUUID = serde_json::from_str(uuid_json).expect("parses");
     assert_eq!(serde_json::to_string(&uuid).expect("serializes"), uuid_json);
     assert_eq!(
-        serde_json::to_string(&SerializableUiImage::from(UiImage { texture: uuid }))
-            .expect("serializes"),
-        r#"{"texture":"67e55044-10b1-426f-9247-bb680e5fe0c8"}"#
+        serde_json::to_string(&SerializableUiImage::from(UiImage {
+            texture: Some(AssetRef::Asset(uuid))
+        }))
+        .expect("serializes"),
+        r#"{"texture":{"Asset":"67e55044-10b1-426f-9247-bb680e5fe0c8"}}"#
     );
 }

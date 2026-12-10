@@ -28,7 +28,7 @@ use khora_agents::registered_agent::{lane_agents, registered_agents};
 use khora_core::agent::gorna::AgentId;
 use khora_core::agent::registration::{check_registrations, AgentRegistration, BootError};
 use khora_core::agent::{Agent, AgentImportance, ExecutionPhase};
-use khora_core::asset::AssetHandle;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::audio::{AudioMixBus, StreamInfo};
 use khora_core::gpu::DeviceCaps;
 use khora_core::lane::family::Semantics;
@@ -36,10 +36,15 @@ use khora_core::lane::guard::{SinkKind, SourceKind};
 use khora_core::lane::io::FrameId;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::math::Vec3;
+use khora_core::sync::RwLockExt;
 use khora_core::{EngineContext, Runtime};
 use khora_data::assets::SoundData;
-use khora_data::ecs::{AudioSource, GlobalTransform, World};
+use khora_data::ecs::{
+    AssetRef, AudioSource, DataSystemRegistration, GlobalTransform, PlaybackState, SystemContext,
+    Tick, World,
+};
 use khora_data::flow::{AudioFlow, AudioPlaybackWriteback, AudioView, Flow, Selection};
+use khora_data::AssetStore;
 use khora_lanes::audio::AudioFamily;
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
@@ -96,21 +101,96 @@ fn counting_mix() -> Arc<CountingMix> {
     })
 }
 
-/// The view the `AudioFlow` projects from `count` playing sources.
+/// A mix bus counting the stream frames it was given that hold a sound.
+struct ListeningMix {
+    heard: AtomicUsize,
+}
+
+impl AudioMixBus for ListeningMix {
+    fn stream_info(&self) -> StreamInfo {
+        StreamInfo {
+            channels: 2,
+            sample_rate: 48_000,
+        }
+    }
+
+    fn write_block(&self, samples: &[f32]) {
+        let heard = samples
+            .chunks(2)
+            .filter(|frame| frame.iter().any(|sample| *sample != 0.0))
+            .count();
+        self.heard.fetch_add(heard, Ordering::SeqCst);
+    }
+
+    fn pull(&self, out: &mut [f32]) {
+        out.fill(0.0);
+    }
+}
+
+/// The playback writeback `DataSystem`, as the engine collects it.
+fn playback_writeback() -> &'static DataSystemRegistration {
+    khora_script::inventory::iter::<DataSystemRegistration>
+        .into_iter()
+        .find(|system| system.name == "audio_playback_writeback")
+        .expect("the audio playback writeback is registered")
+}
+
+/// Runs one frame of `world` as the engine does: the flow projects, the
+/// family mixes, the writeback applies.
+fn run_audio_frame(
+    world: &mut World,
+    runtime: &Arc<Runtime>,
+    agent: &mut khora_agents::lane_agent::LaneAgent,
+    frame: u64,
+) {
+    let permit = agent.contention();
+    let id = agent.id();
+    let mut bus = LaneBus::new();
+    bus.set_frame(FrameId(frame));
+    bus.publish(AudioFlow.project(world, &Selection::new(), runtime));
+    let mut deck = OutputDeck::new();
+    {
+        let mut context =
+            EngineContext::for_agent(Arc::clone(runtime), &bus, &mut deck, &permit, Some(id));
+        khora_agents::lane_agent::run_frame(agent, &mut context);
+    }
+    world.begin_run();
+    (playback_writeback().run)(
+        world,
+        runtime,
+        &mut deck,
+        SystemContext {
+            since: Tick(0),
+            resumed: false,
+            scope: None,
+        },
+    );
+    world.end_run();
+}
+
+/// The view the `AudioFlow` projects from `count` sources playing one tone
+/// the runtime's asset store holds.
 fn view_of_sources(count: usize) -> AudioView {
-    let tone = AssetHandle::new(SoundData {
-        samples: vec![0.01; 4096],
-        channels: 1,
-        sample_rate: 48_000,
-    });
+    let tone = AssetUUID::new_v5("sounds/tone.wav");
+    let store = AssetStore::new();
+    store.store::<SoundData>().write_recovered().insert(
+        tone,
+        AssetHandle::new(SoundData {
+            samples: vec![0.01; 4096],
+            channels: 1,
+            sample_rate: 48_000,
+        }),
+    );
     let mut world = World::new();
     for k in 0..count {
         world.spawn((
-            AudioSource::new(tone.clone()),
+            AudioSource::new(AssetRef::Asset(tone)),
             GlobalTransform::at_position(Vec3::new(k as f32, 0.0, 0.0)),
         ));
     }
-    AudioFlow.project(&world, &Selection::new(), &Runtime::new())
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(store);
+    AudioFlow.project(&world, &Selection::new(), &runtime)
 }
 
 // ─── The registration ───────────────────────────────────────────────────────
@@ -284,4 +364,188 @@ fn the_audio_agent_mixes_a_frame_into_its_playback_slot() {
         "every source is playing"
     );
     assert_eq!(mix.blocks.load(Ordering::SeqCst), 1, "one block was mixed");
+}
+
+/// **An autoplay one-shot plays once.** Frame after frame, as the engine runs
+/// them (the flow projects, the family mixes, the writeback applies), a
+/// non-looping source that starts by itself is heard to its sound's end, and
+/// never again over the frames after it.
+#[test]
+fn an_autoplay_one_shot_plays_once() {
+    // A block and a half: the sound ends inside the second frame.
+    const SOUND_FRAMES: usize = 1500;
+    const FRAMES_RUN: u64 = 8;
+    let blip = AssetUUID::new_v5("sounds/blip.wav");
+    let store = AssetStore::new();
+    store.store::<SoundData>().write_recovered().insert(
+        blip,
+        AssetHandle::new(SoundData {
+            samples: vec![0.01; SOUND_FRAMES],
+            channels: 1,
+            sample_rate: 48_000,
+        }),
+    );
+    let mix = Arc::new(ListeningMix {
+        heard: AtomicUsize::new(0),
+    });
+    let mut runtime = Runtime::new();
+    runtime
+        .resources
+        .insert(Arc::clone(&mix) as Arc<dyn AudioMixBus>);
+    runtime.resources.insert(store);
+    let runtime = Arc::new(runtime);
+    let mut world = World::new();
+    let source = world.spawn((
+        AudioSource::new(AssetRef::Asset(blip)),
+        GlobalTransform::identity(),
+    ));
+    let mut agent = lane_agent(audio_registration(), &DeviceCaps::default());
+    let permit = agent.contention();
+    let id = agent.id();
+
+    for frame in 1..=FRAMES_RUN {
+        let mut bus = LaneBus::new();
+        bus.set_frame(FrameId(frame));
+        bus.publish(AudioFlow.project(&world, &Selection::new(), &runtime));
+        let mut deck = OutputDeck::new();
+        {
+            let mut context =
+                EngineContext::for_agent(Arc::clone(&runtime), &bus, &mut deck, &permit, Some(id));
+            khora_agents::lane_agent::run_frame(&mut agent, &mut context);
+        }
+        world.begin_run();
+        (playback_writeback().run)(
+            &mut world,
+            &runtime,
+            &mut deck,
+            SystemContext {
+                since: Tick(0),
+                resumed: false,
+                scope: None,
+            },
+        );
+        world.end_run();
+    }
+
+    assert_eq!(
+        mix.heard.load(Ordering::SeqCst),
+        SOUND_FRAMES,
+        "over {FRAMES_RUN} frames the one-shot is heard once, to its end, and never restarted"
+    );
+    assert_eq!(
+        world.get::<PlaybackState>(source),
+        Some(&PlaybackState::ended(blip, SOUND_FRAMES as f64)),
+        "the ended one-shot keeps its playback state, ended at its sound's end"
+    );
+}
+
+/// **A loaded one-shot that ended stays ended while its sound lands.** A game
+/// save brings a source's state back at its sound's end before the sound is
+/// decoded: over the frames the sound is not in the store yet, and the frames
+/// after it lands, the one-shot is never heard again.
+#[test]
+fn a_loaded_ended_one_shot_stays_ended_while_its_sound_lands() {
+    const SOUND_FRAMES: usize = 1500;
+    let blip = AssetUUID::new_v5("sounds/blip.wav");
+    let store = AssetStore::new();
+    let mix = Arc::new(ListeningMix {
+        heard: AtomicUsize::new(0),
+    });
+    let mut runtime = Runtime::new();
+    runtime
+        .resources
+        .insert(Arc::clone(&mix) as Arc<dyn AudioMixBus>);
+    runtime.resources.insert(store.clone());
+    let runtime = Arc::new(runtime);
+    let mut world = World::new();
+    let ended = PlaybackState::ended(blip, SOUND_FRAMES as f64);
+    let source = world.spawn((
+        AudioSource::new(AssetRef::Asset(blip)),
+        GlobalTransform::identity(),
+        ended.clone(),
+    ));
+    let mut agent = lane_agent(audio_registration(), &DeviceCaps::default());
+
+    // The sound is still decoding.
+    run_audio_frame(&mut world, &runtime, &mut agent, 1);
+    store.store::<SoundData>().write_recovered().insert(
+        blip,
+        AssetHandle::new(SoundData {
+            samples: vec![0.01; SOUND_FRAMES],
+            channels: 1,
+            sample_rate: 48_000,
+        }),
+    );
+    for frame in 2..=8 {
+        run_audio_frame(&mut world, &runtime, &mut agent, frame);
+    }
+
+    assert_eq!(
+        mix.heard.load(Ordering::SeqCst),
+        0,
+        "a one-shot the save says ended must not play again once its sound lands"
+    );
+    assert_eq!(
+        world.get::<PlaybackState>(source),
+        Some(&ended),
+        "the loaded state is kept while its sound is not in the store"
+    );
+}
+
+/// **A reloaded one-shot that ended stays ended.** Its sound replaced in the
+/// store under the same uuid by a longer one, as a hot reload of an edited
+/// file replaces it, the source is not heard again.
+#[test]
+fn a_one_shot_that_ended_stays_ended_when_its_sound_is_reloaded_longer() {
+    const SOUND_FRAMES: usize = 1500;
+    let blip = AssetUUID::new_v5("sounds/blip.wav");
+    let copy = |frames: usize| {
+        AssetHandle::new(SoundData {
+            samples: vec![0.01; frames],
+            channels: 1,
+            sample_rate: 48_000,
+        })
+    };
+    let store = AssetStore::new();
+    store
+        .store::<SoundData>()
+        .write_recovered()
+        .insert(blip, copy(SOUND_FRAMES));
+    let mix = Arc::new(ListeningMix {
+        heard: AtomicUsize::new(0),
+    });
+    let mut runtime = Runtime::new();
+    runtime
+        .resources
+        .insert(Arc::clone(&mix) as Arc<dyn AudioMixBus>);
+    runtime.resources.insert(store.clone());
+    let runtime = Arc::new(runtime);
+    let mut world = World::new();
+    let source = world.spawn((
+        AudioSource::new(AssetRef::Asset(blip)),
+        GlobalTransform::identity(),
+    ));
+    let mut agent = lane_agent(audio_registration(), &DeviceCaps::default());
+    for frame in 1..=4 {
+        run_audio_frame(&mut world, &runtime, &mut agent, frame);
+    }
+
+    store
+        .store::<SoundData>()
+        .write_recovered()
+        .insert(blip, copy(2 * SOUND_FRAMES));
+    for frame in 5..=8 {
+        run_audio_frame(&mut world, &runtime, &mut agent, frame);
+    }
+
+    assert_eq!(
+        mix.heard.load(Ordering::SeqCst),
+        SOUND_FRAMES,
+        "the one-shot is heard once, its reload does not start it again"
+    );
+    assert_eq!(
+        world.get::<PlaybackState>(source),
+        Some(&PlaybackState::ended(blip, SOUND_FRAMES as f64)),
+        "the state still names the reloaded sound, ended where the first copy ended"
+    );
 }

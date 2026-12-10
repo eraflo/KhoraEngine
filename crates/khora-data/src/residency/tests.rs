@@ -358,9 +358,7 @@ mod by_arrival {
     use khora_core::renderer::GraphicsDevice;
     use khora_core::Runtime;
 
-    use crate::ecs::{
-        AssetRef, DataSystemRegistration, HandleComponent, Observer, SystemContext, World,
-    };
+    use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
     use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
     use crate::{AssetEviction, AssetStore, ProjectionRegistry};
 
@@ -849,13 +847,17 @@ mod by_arrival {
             gpu.gpu_mesh(mesh_uuid).is_some() && gpu.gpu_material(material_uuid).is_some(),
             "the mesh and the material are resident"
         );
-        assert!(
-            world.get::<HandleComponent<GpuMesh>>(entity).is_none(),
-            "the entity carries no GPU mesh tag"
-        );
-        assert!(
-            world.get::<HandleComponent<GpuMaterial>>(entity).is_none(),
-            "the entity carries no GPU material tag"
+        let mut held: Vec<String> = world
+            .components()
+            .iter()
+            .filter(|vtable| world.row(entity, vtable.key).is_some())
+            .map(|vtable| vtable.name.to_string())
+            .collect();
+        held.sort();
+        assert_eq!(
+            held,
+            vec!["AssetRef<Box<dyn Material>>", "AssetRef<Mesh>"],
+            "the entity carries its references and no GPU tag"
         );
     }
 

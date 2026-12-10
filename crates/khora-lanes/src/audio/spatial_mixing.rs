@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use khora_core::agent::gorna::StrategyId;
+use khora_core::asset::AssetUUID;
 use khora_core::audio::{AudioMixBus, StreamInfo};
 use khora_core::lane::cost::{Cost, PerDevice};
 use khora_core::lane::level::{Impact, Level};
@@ -217,10 +218,8 @@ pub struct SpatialMixingInputs<'f> {
 /// place with a finite volume.
 fn plays(source: &AudioSourceSnapshot) -> bool {
     let frames = frames_of(source);
-    let before_its_end = match &source.state {
-        Some(state) => source.looping || state.cursor < frames as f64,
-        None => source.autoplay,
-    };
+    let before_its_end = starting_state(source)
+        .is_some_and(|state| source.looping || (!state.ended && state.cursor < frames as f64));
     let placed = [source.position.x, source.position.y, source.position.z]
         .iter()
         .all(|axis| axis.is_finite());
@@ -239,11 +238,40 @@ fn frames_of(source: &AudioSourceSnapshot) -> usize {
 
 /// Returns the state `source` starts the frame in: its own, or the start of its
 /// sound when it plays by itself.
+///
+/// A state naming another sound than the source's, or at no finite cursor,
+/// counts as none: a sound swapped on a source never resumes where the old one
+/// was. An ended state on a source that now loops starts its sound again.
 fn starting_state(source: &AudioSourceSnapshot) -> Option<PlaybackState> {
+    let sound = source.sound?;
     match &source.state {
-        Some(state) => Some(state.clone()),
-        None if source.autoplay => Some(PlaybackState { cursor: 0.0 }),
-        None => None,
+        Some(state) if state.sound == sound && state.cursor.is_finite() => {
+            if state.ended && source.looping {
+                Some(PlaybackState::at(sound, 0.0))
+            } else {
+                Some(state.clone())
+            }
+        }
+        _ if source.autoplay => Some(PlaybackState::at(sound, 0.0)),
+        _ => None,
+    }
+}
+
+/// Returns what `source` reports while its sound has no frame to play.
+///
+/// The sound has not landed yet, or is empty: the state it holds is kept,
+/// unchanged, when that is its starting state; otherwise `None`.
+fn waiting(source: &AudioSourceSnapshot, starting: &PlaybackState) -> Option<PlaybackState> {
+    source.state.clone().filter(|held| held == starting)
+}
+
+/// Returns the state of a one-shot whose cursor moved to `cursor`: ended at
+/// the sound's end once it reached it.
+fn one_shot_at(sound: AssetUUID, cursor: f64, end: f64) -> PlaybackState {
+    if cursor >= end {
+        PlaybackState::ended(sound, end)
+    } else {
+        PlaybackState::at(sound, cursor)
     }
 }
 
@@ -275,8 +303,8 @@ fn rank(source: &AudioSourceSnapshot, listener: Option<AffineTransform>) -> Rank
     }
 }
 
-/// Mixes one block of `source` into `block` and returns its state after it,
-/// `None` once it stopped.
+/// Mixes one block of `source` into `block` and returns its state after it:
+/// at the sound's end once a one-shot ended, `None` when it does not play.
 fn mix_voice(
     source: &AudioSourceSnapshot,
     listener: Option<AffineTransform>,
@@ -288,7 +316,10 @@ fn mix_voice(
     let frames = frames_of(source);
     let channels = stream.channels as usize;
     if frames == 0 || channels == 0 {
-        return None;
+        return waiting(source, &state);
+    }
+    if state.ended {
+        return Some(state);
     }
     let sound_channels = sound.channels as usize;
     let ratio = playback_ratio(source, stream);
@@ -301,7 +332,9 @@ fn mix_voice(
     for frame in 0..block.len() / channels {
         if cursor >= end {
             if !source.looping {
-                return None;
+                // Ended: the state stays, at the sound's end, so the source is
+                // not started again.
+                return Some(PlaybackState::ended(state.sound, end));
             }
             cursor %= end;
         }
@@ -326,7 +359,11 @@ fn mix_voice(
         }
         cursor += ratio;
     }
-    Some(PlaybackState { cursor })
+    if source.looping {
+        return Some(PlaybackState::at(state.sound, cursor));
+    }
+    // A one-shot that read its last frame in this block ends there.
+    Some(one_shot_at(state.sound, cursor, end))
 }
 
 /// Returns how many frames of `source`'s sound one frame of the stream plays.
@@ -335,12 +372,15 @@ fn playback_ratio(source: &AudioSourceSnapshot, stream: &StreamInfo) -> f64 {
 }
 
 /// Advances a virtual voice by one block, as [`mix_voice`] would have, without
-/// mixing it: the same stop, the same wraps.
+/// mixing it: the same end, the same wraps.
 fn advance_voice(source: &AudioSourceSnapshot, stream: &StreamInfo) -> Option<PlaybackState> {
     let state = starting_state(source)?;
     let frames = frames_of(source) as f64;
     if frames == 0.0 {
-        return None;
+        return waiting(source, &state);
+    }
+    if state.ended {
+        return Some(state);
     }
     let ratio = playback_ratio(source, stream);
     let block = FRAMES_PER_TICK as f64;
@@ -350,11 +390,13 @@ fn advance_voice(source: &AudioSourceSnapshot, stream: &StreamInfo) -> Option<Pl
     let last_read = cursor + (block - 1.0) * ratio;
     let cursor = if last_read >= frames {
         if !source.looping {
-            return None;
+            return Some(PlaybackState::ended(state.sound, frames));
         }
         last_read.rem_euclid(frames) + ratio
-    } else {
+    } else if source.looping {
         cursor + block * ratio
+    } else {
+        return Some(one_shot_at(state.sound, cursor + block * ratio, frames));
     };
-    Some(PlaybackState { cursor })
+    Some(PlaybackState::at(state.sound, cursor))
 }

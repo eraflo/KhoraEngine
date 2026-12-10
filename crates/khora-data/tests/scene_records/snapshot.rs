@@ -167,7 +167,7 @@ fn a_snapshot_keeps_identities_and_references() {
         AssetRef::<Box<dyn Material>>::Asset(AssetUUID::new_v5("materials/rock.kmat")),
     ));
     let panel = src.spawn(UiImage {
-        texture: AssetUUID::new_v5("textures/wall.png"),
+        texture: Some(AssetRef::Asset(AssetUUID::new_v5("textures/wall.png"))),
     });
     for child in [first, second, third] {
         src.set_parent(child, Some(root));
@@ -259,8 +259,11 @@ fn a_snapshot_keeps_identities_and_references() {
         "the material asset reference is kept"
     );
     assert_eq!(
-        dst.get::<UiImage>(twin(panel)).map(|image| image.texture),
-        Some(AssetUUID::new_v5("textures/wall.png"))
+        dst.get::<UiImage>(twin(panel))
+            .map(|image| image.texture.clone()),
+        Some(Some(AssetRef::Asset(AssetUUID::new_v5(
+            "textures/wall.png"
+        ))))
     );
 
     // Identities of both kinds, and a later spawn does not take one of them.

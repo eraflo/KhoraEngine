@@ -25,7 +25,6 @@
 //! exactly those voices were mixed, whatever the mixing formula.
 
 use khora_core::math::Vec3;
-use khora_data::ecs::PlaybackState;
 
 use super::fixtures::{
     assert_same_mix, constant, max_difference, ramp, sine, sound, view_of, Mixer, Voice,
@@ -257,7 +256,7 @@ fn a_virtual_voice_advances_as_far_as_a_real_one() {
 }
 
 /// A virtual voice whose sound ends during the frame stops, as a mixed one
-/// does: its update says stopped.
+/// does: its update stands at its sound's end.
 #[test]
 fn a_virtual_voice_stops_at_the_end_of_its_sound() {
     let loud_tone = constant(0.01, 8192);
@@ -269,14 +268,15 @@ fn a_virtual_voice_stops_at_the_end_of_its_sound() {
     let capped = Mixer::mono().mix(EIGHT_VOICES, view_of(None, &voices));
     let alone = Mixer::mono().mix(ALL_VOICES, view_of(None, &voices[target..]));
 
+    let at_the_end = Some(voices[target].ended_at(64.0));
     assert_eq!(
         alone.state_of(0),
-        None,
+        at_the_end,
         "mixed, the short sound ends in the frame"
     );
     assert_eq!(
         capped.state_of(target),
-        None,
+        at_the_end,
         "virtual, the short sound ends in the frame too"
     );
 }
@@ -334,9 +334,7 @@ fn a_virtual_voice_keeps_pace_with_a_mixed_one_deep_in_a_long_track() {
         .map(|_| Voice::playing(&loud_tone, 1.0).looping())
         .collect();
     let mut deep = Voice::playing(&track, 0.05);
-    deep.state = Some(PlaybackState {
-        cursor: 44_100.0 * 50.0,
-    });
+    deep.state = Some(deep.state_at(44_100.0 * 50.0));
     voices.push(deep.clone());
     let target = voices.len() - 1;
     let mut alone_voices = vec![deep];

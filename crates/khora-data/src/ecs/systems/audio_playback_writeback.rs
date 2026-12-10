@@ -13,13 +13,14 @@
 // limitations under the License.
 
 //! Writes the playback states the `SpatialMixingLane` left in the
-//! [`AudioPlaybackWriteback`] deck slot back to the `AudioSource` components.
+//! [`AudioPlaybackWriteback`] deck slot back to each source's [`PlaybackState`].
 
 use crate::ecs::SystemContext;
+use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::Runtime;
 
-use crate::ecs::{AudioSource, DataSystemRegistration, TickPhase, World};
+use crate::ecs::{AudioSource, DataSystemRegistration, PlaybackState, TickPhase, World};
 use crate::flow::AudioPlaybackWriteback;
 
 fn audio_playback_writeback(
@@ -28,16 +29,49 @@ fn audio_playback_writeback(
     deck: &mut OutputDeck,
     _ctx: SystemContext,
 ) {
+    // A playback state outlives nothing: its source removed, it goes, so a
+    // source added back starts from its own start.
+    let orphaned: Vec<EntityId> = world
+        .query::<(EntityId, &PlaybackState)>()
+        .map(|(entity, _)| entity)
+        .filter(|&entity| world.get::<AudioSource>(entity).is_none())
+        .collect();
+    for entity in orphaned {
+        let _ = world.remove_component::<PlaybackState>(entity);
+    }
+
     let drained = deck.take::<AudioPlaybackWriteback>();
     if drained.updates.is_empty() {
         return;
     }
 
     // Each update names its source: a source the View left out (one with no
-    // transform) or one despawned since is simply not updated.
+    // transform) or one despawned since is simply not updated. The state is
+    // its entity's own component, apart from the source: a playing source's
+    // authored values are never written. A state unchanged is not written.
     for update in drained.updates {
-        if let Some(mut source) = world.get_mut::<AudioSource>(update.entity) {
-            source.state = update.new_state;
+        if world.get::<AudioSource>(update.entity).is_none() {
+            continue;
+        }
+        let held = world.get::<PlaybackState>(update.entity).cloned();
+        match (held, update.new_state) {
+            (Some(_), None) => {
+                let _ = world.remove_component::<PlaybackState>(update.entity);
+            }
+            (None, Some(state)) => {
+                if let Err(error) = world.add_component(update.entity, state) {
+                    log::warn!(
+                        "audio_playback_writeback: {:?} keeps no playback state: {error:?}",
+                        update.entity
+                    );
+                }
+            }
+            (Some(held), Some(state)) if held != state => {
+                if let Some(mut playing) = world.get_mut::<PlaybackState>(update.entity) {
+                    *playing = state;
+                }
+            }
+            _ => {}
         }
     }
 }

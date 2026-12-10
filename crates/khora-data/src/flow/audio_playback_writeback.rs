@@ -20,12 +20,13 @@ use khora_core::ecs::entity::EntityId;
 use crate::ecs::PlaybackState;
 
 /// A playback change the mixing lane made to one source, applied to its
-/// `AudioSource` by the `audio_playback_writeback` `DataSystem`.
+/// entity's `PlaybackState` by the `audio_playback_writeback` `DataSystem`.
 #[derive(Debug, Clone)]
 pub struct AudioPlaybackUpdate {
     /// Target entity.
     pub entity: EntityId,
-    /// New playback state. `None` means "stopped" (cursor reset).
+    /// New playback state: at the sound's end once a one-shot ended. `None`
+    /// means the source does not play, and drops a held state.
     pub new_state: Option<PlaybackState>,
 }
 

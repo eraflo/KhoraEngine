@@ -42,7 +42,7 @@ use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId};
 use khora_core::renderer::error::ResourceError;
 use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice};
 use khora_core::Runtime;
-use khora_data::ecs::{DataSystemRegistration, World};
+use khora_data::ecs::{AssetRef, DataSystemRegistration, World};
 use khora_data::ui::components::{UiImage, UiTransform};
 use khora_data::ui::UiImageAtlas;
 use khora_data::AssetStore;
@@ -426,7 +426,9 @@ fn an_image_changed_on_disk_is_uploaded_again() {
             size: Vec2::new(32.0, 32.0),
             z_index: 0,
         },
-        UiImage { texture: uuid },
+        UiImage {
+            texture: Some(AssetRef::Asset(uuid)),
+        },
     ));
 
     project.settle(&mut world);
@@ -522,7 +524,12 @@ fn a_refused_image_leaves_the_atlas_room_for_the_next() {
         .expect("the texture store")
         .insert(badge, decoded(2, 2, vec![255; 16]));
     let mut world = World::new();
-    world.spawn((transform, UiImage { texture: badge }));
+    world.spawn((
+        transform,
+        UiImage {
+            texture: Some(AssetRef::Asset(badge)),
+        },
+    ));
     frame(&mut world);
     assert!(atlas.get_rect(&badge).is_some(), "the badge is placed");
 
@@ -544,7 +551,12 @@ fn a_refused_image_leaves_the_atlas_room_for_the_next() {
         .write()
         .expect("the texture store")
         .insert(icon, decoded(2, 2, vec![0; 16]));
-    world.spawn((transform, UiImage { texture: icon }));
+    world.spawn((
+        transform,
+        UiImage {
+            texture: Some(AssetRef::Asset(icon)),
+        },
+    ));
     frame(&mut world);
     assert!(
         atlas.get_rect(&icon).is_some(),
@@ -594,7 +606,9 @@ fn a_replaced_image_moves_to_its_new_rect() {
             size: Vec2::new(32.0, 32.0),
             z_index: 0,
         },
-        UiImage { texture: badge },
+        UiImage {
+            texture: Some(AssetRef::Asset(badge)),
+        },
     ));
     frame(&mut world);
     let first = atlas.get_rect(&badge).expect("the badge is placed");
@@ -687,7 +701,9 @@ impl Residency {
                 size: Vec2::new(32.0, 32.0),
                 z_index: 0,
             },
-            UiImage { texture: image },
+            UiImage {
+                texture: Some(AssetRef::Asset(image)),
+            },
         ));
         self.shown.push((image, entity));
     }
@@ -769,6 +785,37 @@ fn replacing_an_image_again_and_again_never_fills_the_atlas() {
         residency.frame();
         residency.assert_drawn(badge, fill, &format!("copy {fill}"));
     }
+}
+
+/// **An image naming no texture places nothing**: beside an image naming one,
+/// which is drawn, it uploads nothing of its own and the atlas holds the
+/// other alone.
+#[test]
+fn an_image_naming_no_texture_places_nothing() {
+    let mut residency = Residency::new();
+    residency.world.spawn((
+        UiTransform {
+            pos: Vec2::new(0.0, 0.0),
+            size: Vec2::new(32.0, 32.0),
+            z_index: 0,
+        },
+        UiImage::default(),
+    ));
+    residency.frame();
+    assert!(
+        residency.device.uploads_of(SIDE, SIDE).is_empty(),
+        "an image naming no texture uploads nothing"
+    );
+
+    let badge = residency.show("ui/badge.png", 7);
+    residency.frame();
+
+    residency.assert_drawn(badge, 7, "the image naming a texture");
+    assert_eq!(
+        residency.device.uploads_of(SIDE, SIDE).len(),
+        1,
+        "one upload, the named image's"
+    );
 }
 
 /// **An image the full atlas had no room for fits once a rebuild drops the

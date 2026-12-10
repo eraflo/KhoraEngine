@@ -70,6 +70,7 @@ as a child node and parent it under the panel:
 
 ```rust
 use khora_sdk::khora_data::ui::{UiNode, UiText};
+use khora_sdk::prelude::ecs::AssetRef;
 use khora_sdk::prelude::math::Vec4;
 use khora_sdk::prelude::AssetUUID;
 
@@ -77,7 +78,8 @@ let label = world.spawn((
     UiNode::default(),
     UiText {
         content: "Hello, world.".to_owned(),
-        font: AssetUUID::new_v5("fonts/inter.ttf"),
+        // `None` shapes the text in the engine's built-in face.
+        font: Some(AssetRef::Asset(AssetUUID::new_v5("fonts/inter.ttf"))),
         size: 14.0,
         color: Vec4::new(1.0, 1.0, 1.0, 1.0),
     },
@@ -87,10 +89,11 @@ world.set_parent(label, Some(panel));
 
 ## Add an image
 
-`UiImage` references a texture by UUID; the layout node sizes it:
+`UiImage` references a texture; the layout node sizes it:
 
 ```rust
 use khora_sdk::khora_data::ui::{UiImage, UiNode, UiVal};
+use khora_sdk::prelude::ecs::AssetRef;
 use khora_sdk::prelude::AssetUUID;
 
 let icon = world.spawn((
@@ -99,7 +102,9 @@ let icon = world.spawn((
         height: UiVal::Px(48.0),
         ..Default::default()
     },
-    UiImage { texture: AssetUUID::new_v5("ui/coin.png") },
+    UiImage {
+        texture: Some(AssetRef::Asset(AssetUUID::new_v5("ui/coin.png"))),
+    },
 ));
 world.set_parent(icon, Some(panel));
 ```

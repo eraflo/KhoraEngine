@@ -14,14 +14,14 @@
 
 //! A generic, type-safe storage for loaded asset handles.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use khora_core::asset::{AssetHandle, AssetUUID, Stored};
 use khora_core::sync::LockExt;
 
 use crate::assets::journal::Journal;
-use crate::assets::{Arrival, ArrivalKind, ArrivalsRead, ARRIVALS_KEPT};
+use crate::assets::{Arrival, ArrivalKind, ArrivalsRead, AssetChanges, ARRIVALS_KEPT};
 
 /// The in-memory cache of loaded assets of type `A`, keyed by UUID.
 ///
@@ -128,6 +128,46 @@ impl<A: Stored> Assets<A> {
         self.journal.lock_recovered().read(reader)
     }
 
+    /// Reads what changed since `reader` last read, each touched uuid once, and moves its cursor.
+    ///
+    /// A touched uuid is listed in `arrived` with the copy held now, or in
+    /// `gone`. A reader that must resync gets every stored copy as arrived.
+    pub fn changes(&self, reader: &'static str) -> AssetChanges<A> {
+        let (touched, resynced): (Vec<AssetUUID>, bool) = match self.arrivals(reader) {
+            ArrivalsRead::Since(arrivals) => {
+                let mut seen = HashSet::new();
+                let touched = arrivals
+                    .into_iter()
+                    .map(|arrival| arrival.uuid)
+                    .filter(|uuid| seen.insert(*uuid))
+                    .collect();
+                (touched, false)
+            }
+            ArrivalsRead::Resync => (self.keys().collect(), true),
+        };
+        let mut changes = AssetChanges {
+            arrived: Vec::new(),
+            gone: Vec::new(),
+            resynced,
+        };
+        for uuid in touched {
+            match self.storage.get(&uuid) {
+                Some(copy) => changes.arrived.push((uuid, copy.clone())),
+                None => changes.gone.push(uuid),
+            }
+        }
+        changes
+    }
+
+    /// Returns how many arrivals the store has recorded: it grows on every
+    /// insert and every removal of a held copy.
+    ///
+    /// Read without a reader's cursor, so a flow reading the store can fold
+    /// it into its cache key.
+    pub fn writes(&self) -> u64 {
+        self.journal.lock_recovered().recorded()
+    }
+
     /// Returns the number of entries the arrivals journal holds.
     #[cfg(test)]
     fn arrivals_held(&self) -> usize {
@@ -208,6 +248,75 @@ mod tests {
         // Its only reader fell past the cap: no reader can read what is left.
         assert_eq!(assets.arrivals_held(), 0);
         assert_eq!(assets.arrivals(RESIDENCY), ArrivalsRead::Resync);
+    }
+
+    /// What `reader` reads of `assets` changes now: sorted `(uuid, copy)`
+    /// arrivals, sorted gone uuids, and whether it resynced.
+    ///
+    /// Checks each arrived copy is the one the store holds now.
+    fn changes_now(
+        assets: &Assets<TestAsset>,
+        reader: &'static str,
+    ) -> (Vec<(AssetUUID, String)>, Vec<AssetUUID>, bool) {
+        let AssetChanges {
+            arrived,
+            mut gone,
+            resynced,
+        } = assets.changes(reader);
+        let mut arrived: Vec<(AssetUUID, String)> = arrived
+            .into_iter()
+            .map(|(id, handle)| {
+                assert_eq!(
+                    assets.get(&id),
+                    Some(&handle),
+                    "an arrived copy is the one the store holds"
+                );
+                let TestAsset(name) = &*handle;
+                (id, name.clone())
+            })
+            .collect();
+        arrived.sort();
+        gone.sort();
+        (arrived, gone, resynced)
+    }
+
+    /// Returns `(uuid(name), copy)` as [`changes_now`] lists an arrival.
+    fn arrived(name: &str, copy: &str) -> (AssetUUID, String) {
+        (uuid(name), copy.to_owned())
+    }
+
+    #[test]
+    fn a_store_counts_its_writes() {
+        let mut assets = Assets::<TestAsset>::new();
+        assert_eq!(assets.writes(), 0, "a new store has recorded nothing");
+
+        assets.insert(uuid("a"), copy("first"));
+        assert_eq!(assets.writes(), 1, "an insert");
+        assets.insert(uuid("a"), copy("second"));
+        assert_eq!(assets.writes(), 2, "a replace");
+        assets.remove(&uuid("a"));
+        assert_eq!(assets.writes(), 3, "a removal");
+
+        assets.remove(&uuid("a"));
+        assets.remove(&uuid("never-held"));
+        assert_eq!(assets.writes(), 3, "removing nothing writes nothing");
+    }
+
+    #[test]
+    fn a_store_counts_its_writes_past_what_its_readers_dropped() {
+        const KEPT: usize = 2;
+        let mut assets = store_read_by(KEPT, &[RESIDENCY]);
+        for i in 0..5 {
+            assets.insert(uuid(&format!("mesh-{i}")), copy("copy"));
+            assets.arrivals(RESIDENCY);
+        }
+        assert_eq!(
+            assets.arrivals_held(),
+            0,
+            "the premise: every entry was read"
+        );
+
+        assert_eq!(assets.writes(), 5, "every write is counted, read or not");
     }
 
     #[test]
@@ -473,5 +582,101 @@ mod tests {
         assert!(!assets.contains(&uuid));
         // Removing again returns None (idempotent).
         assert!(assets.remove(&uuid).is_none());
+    }
+
+    #[test]
+    fn a_first_read_of_changes_lists_every_stored_copy() {
+        let mut assets = Assets::<TestAsset>::new();
+        assets.insert(uuid("a"), copy("a v1"));
+        assets.insert(uuid("b"), copy("b v1"));
+
+        let mut expected = vec![arrived("a", "a v1"), arrived("b", "b v1")];
+        expected.sort();
+        assert_eq!(changes_now(&assets, RESIDENCY), (expected, vec![], true));
+        assert_eq!(
+            changes_now(&assets, RESIDENCY),
+            (vec![], vec![], false),
+            "nothing changed since the first read"
+        );
+    }
+
+    #[test]
+    fn a_reader_past_the_cap_reads_every_stored_copy_in_its_changes() {
+        const KEPT: usize = 2;
+        let mut assets = store_read_by(KEPT, &[RESIDENCY]);
+        assets.insert(uuid("a"), copy("a"));
+        assets.insert(uuid("b"), copy("b"));
+        assets.insert(uuid("c"), copy("c"));
+        assets.remove(&uuid("a"));
+
+        let (arrived_now, _, resynced) = changes_now(&assets, RESIDENCY);
+        let mut expected = vec![arrived("b", "b"), arrived("c", "c")];
+        expected.sort();
+        assert_eq!(arrived_now, expected);
+        assert!(resynced, "a reader that lost arrivals resyncs");
+    }
+
+    #[test]
+    fn changes_list_each_uuid_once_with_its_latest_copy() {
+        let mut assets = store_read_by(ARRIVALS_KEPT, &[RESIDENCY]);
+        assets.insert(uuid("a"), copy("first"));
+        assets.insert(uuid("a"), copy("second"));
+        assets.insert(uuid("a"), copy("third"));
+
+        assert_eq!(
+            changes_now(&assets, RESIDENCY),
+            (vec![arrived("a", "third")], vec![], false)
+        );
+    }
+
+    #[test]
+    fn a_copy_removed_since_is_gone() {
+        let mut assets = Assets::<TestAsset>::new();
+        assets.insert(uuid("a"), copy("a"));
+        changes_now(&assets, RESIDENCY);
+
+        assets.remove(&uuid("a"));
+        // Landed and removed between two reads: touched, and not held.
+        assets.insert(uuid("b"), copy("b"));
+        assets.remove(&uuid("b"));
+
+        let mut gone = vec![uuid("a"), uuid("b")];
+        gone.sort();
+        assert_eq!(changes_now(&assets, RESIDENCY), (vec![], gone, false));
+    }
+
+    #[test]
+    fn a_copy_gone_then_back_has_arrived() {
+        let mut assets = Assets::<TestAsset>::new();
+        assets.insert(uuid("a"), copy("first"));
+        changes_now(&assets, RESIDENCY);
+
+        assets.remove(&uuid("a"));
+        assets.insert(uuid("a"), copy("second"));
+
+        assert_eq!(
+            changes_now(&assets, RESIDENCY),
+            (vec![arrived("a", "second")], vec![], false)
+        );
+    }
+
+    #[test]
+    fn each_reader_reads_its_own_changes() {
+        let mut assets = Assets::<TestAsset>::new();
+        changes_now(&assets, RESIDENCY);
+        changes_now(&assets, TEXT_LAYOUT);
+
+        assets.insert(uuid("a"), copy("a"));
+
+        let landed_a = (vec![arrived("a", "a")], vec![], false);
+        let nothing = (vec![], vec![], false);
+        assert_eq!(changes_now(&assets, RESIDENCY), landed_a);
+        assert_eq!(changes_now(&assets, RESIDENCY), nothing, "read once");
+        assert_eq!(
+            changes_now(&assets, TEXT_LAYOUT),
+            landed_a,
+            "the other reader still has it"
+        );
+        assert_eq!(changes_now(&assets, TEXT_LAYOUT), nothing, "read once");
     }
 }

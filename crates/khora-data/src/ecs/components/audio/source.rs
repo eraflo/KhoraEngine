@@ -14,31 +14,22 @@
 
 //! [`AudioSource`], an entity that emits sound.
 
-use crate::assets::SoundData;
-use khora_core::asset::AssetHandle;
 use khora_macros::Component;
-use serde::{Deserialize, Serialize};
+
+use crate::assets::SoundData;
+use crate::ecs::AssetRef;
 
 /// The priority a source has unless its author gave it another.
 pub const DEFAULT_PRIORITY: u8 = 128;
 
-/// Where a playing sound is in its samples, written back from the audio mixing lane.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PlaybackState {
-    /// The position in the sample data, in frames.
-    ///
-    /// An `f64`: in `f32`, a block's advance rounds once a track runs past a
-    /// few minutes, and the voice drifts off its rate.
-    pub cursor: f64,
-}
-
 /// A sound emitted from its entity's position, heard through the `AudioListener`.
+///
+/// Where it is in its sound while it plays is its entity's [`PlaybackState`](super::PlaybackState).
 #[derive(Debug, Clone, Component)]
 #[component(domain = Audio)]
 pub struct AudioSource {
-    /// The sound to play; not saved.
-    #[component(skip)]
-    pub handle: AssetHandle<SoundData>,
+    /// The sound to play; `None` plays nothing.
+    pub sound: Option<AssetRef<SoundData>>,
     /// The gain applied to the sound: `1.0` plays it as recorded, `0.0` silences it.
     pub volume: f32,
     /// Whether the sound starts over when it ends.
@@ -50,40 +41,37 @@ pub struct AudioSource {
     /// A higher priority wins however loud the others are; equal priorities
     /// are ranked by loudness at the listener. Default [`DEFAULT_PRIORITY`] (128).
     pub priority: u8,
-    /// The playback position, `None` until the sound plays; owned by the audio engine, not saved.
-    #[component(skip)]
-    pub state: Option<PlaybackState>,
 }
 
 impl Default for AudioSource {
     fn default() -> Self {
         Self {
-            handle: AssetHandle::dangling(),
+            sound: None,
             volume: 1.0,
             looping: false,
             autoplay: false,
             priority: DEFAULT_PRIORITY,
-            state: None,
         }
     }
 }
 
 impl AudioSource {
-    /// Creates a source of `handle` at full volume that plays as soon as it is added.
-    pub fn new(handle: AssetHandle<SoundData>) -> Self {
+    /// Creates a source of `sound` at full volume that plays as soon as it is added.
+    pub fn new(sound: AssetRef<SoundData>) -> Self {
         Self {
-            handle,
+            sound: Some(sound),
             volume: 1.0,
             looping: false,
             autoplay: true,
             priority: DEFAULT_PRIORITY,
-            state: None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use khora_core::asset::AssetUUID;
+
     use super::*;
 
     /// A source an author gave no priority sits in the middle of the range,
@@ -92,8 +80,19 @@ mod tests {
     fn a_source_has_the_default_priority_unless_given_one() {
         assert_eq!(AudioSource::default().priority, DEFAULT_PRIORITY);
         assert_eq!(
-            AudioSource::new(AssetHandle::dangling()).priority,
+            AudioSource::new(AssetRef::Asset(AssetUUID::new())).priority,
             DEFAULT_PRIORITY
         );
+    }
+
+    /// A new source names the sound it was made with; a default one names none.
+    #[test]
+    fn a_source_names_the_sound_it_was_made_with() {
+        let sound = AssetUUID::new_v5("sounds/bell.wav");
+        assert_eq!(
+            AudioSource::new(AssetRef::Asset(sound)).sound,
+            Some(AssetRef::Asset(sound))
+        );
+        assert_eq!(AudioSource::default().sound, None);
     }
 }

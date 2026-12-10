@@ -16,11 +16,9 @@
 
 use std::{any::TypeId, collections::HashSet};
 
-use khora_core::asset::font::Font;
 use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::component_registry::ComponentRegistry;
-use crate::ecs::components::HandleComponent;
 use crate::ecs::entity_store::EntityStore;
 use crate::ecs::page::PageIndex;
 use crate::ecs::planner::QueryPlanner;
@@ -200,11 +198,6 @@ impl World {
                 world.observe(key());
             }
         }
-        // A generic component can't self-register via the derive: it has no
-        // single `TypeId`.
-        world.register_component::<HandleComponent<Font>>(SemanticDomain::Ui);
-
-        // Idempotent with the explicit call above: same type, same domain.
         for reg in inventory::iter::<crate::ecs::ComponentDomainRegistration> {
             (reg.register)(&mut world);
         }

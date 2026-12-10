@@ -99,9 +99,10 @@ engine computes or keeps while running — are never written to a scene. A few o
 them are needed to *resume* a game rather than restart it, and declare
 themselves **resumable**:
 
-A Rust component says so with `#[component(provenance = Runtime, resumable)]`;
-none does today. The resumable kinds are declared while the engine runs: a
-behavior's state companion, `Guard#state`, registered `Runtime` and resumable
+A Rust component says so with `#[component(provenance = Runtime, resumable)]`:
+an audio source's `PlaybackState`, so a loaded game resumes each sound where it
+was and a sound that already played does not play again. The other resumable
+kinds are declared while the engine runs: a behavior's state companion, `Guard#state`, registered `Runtime` and resumable
 beside the `Guard` its script declares; and a [system](./scripting/behaviors-and-systems.md#a-system-at-a-glance)'s
 component with its companion, `Regeneration` and `Regeneration#state`.
 

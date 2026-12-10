@@ -30,7 +30,7 @@ use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::sync::RwLockExt;
 use khora_core::Runtime;
 
-use crate::ecs::World;
+use crate::ecs::{AssetRef, World};
 use crate::ui::components::UiImage;
 use crate::ui::image_atlas::{LeftOut, Placement};
 use crate::ui::UiImageAtlas;
@@ -105,7 +105,7 @@ fn image_on_gpu_system(
         let textures = textures.read_recovered();
         world
             .query::<&UiImage>()
-            .map(|image| image.texture)
+            .filter_map(|image| image.texture.as_ref().map(AssetRef::uuid))
             .filter(|texture| seen.insert(*texture))
             .map(|uuid| (uuid, textures.get(&uuid).cloned()))
             .collect()

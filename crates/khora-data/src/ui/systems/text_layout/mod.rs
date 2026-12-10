@@ -20,20 +20,27 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use khora_core::asset::font::Font;
-use khora_core::asset::{AssetHandle, AssetUUID};
+use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
+use khora_core::sync::RwLockExt;
 use khora_core::ui::text::{ShapeRequest, TextShaper};
 use khora_core::Runtime;
 
+use crate::assets::Assets;
 use crate::ecs::{
-    Changed, ComponentKey, DataSystemRegistration, HandleComponent, SystemContext, Tick, TickPhase,
-    World,
+    AssetRef, Changed, ComponentKey, DataSystemRegistration, SystemContext, TickPhase, World,
 };
 use crate::ui::{UiText, UiTextLayout};
+use crate::AssetStore;
 
-/// Shapes the texts whose `UiText` or font handle changed since `ctx.since`,
-/// and registers with the shaper the fonts whose handle changed.
+/// The reader `ui_text_layout` reads the store's font arrivals as.
+const TEXT_LAYOUT: &str = "ui_text_layout";
+
+/// Shapes the texts whose `UiText` or font changed since its last run.
+///
+/// A font changes when it lands in the store, is replaced or goes; the
+/// fonts that arrived are registered with the shaper first.
 pub(crate) fn ui_text_layout(
     world: &mut World,
     runtime: &Runtime,
@@ -43,17 +50,21 @@ pub(crate) fn ui_text_layout(
     let Some(shaper) = runtime.backends.get::<Arc<dyn TextShaper>>() else {
         return;
     };
+    let store = runtime.resources.get::<AssetStore>();
 
-    // The fonts whose file is new — loaded, or replaced by a hot reload —
-    // registered once each, their file copied once, whatever number of
-    // texts use them.
-    let changed_handles: Vec<EntityId> = world
-        .query::<(EntityId, Changed<HandleComponent<Font>>)>()
-        .since(ctx.since)
-        .map(|(entity, _)| entity)
-        .collect();
+    // The fonts whose file is new — landed, or replaced by a hot reload —
+    // registered once each, whatever number of texts use them.
+    let (arrived, gone) = store
+        .map(|store| {
+            let changes = store.store::<Font>().read_recovered().changes(TEXT_LAYOUT);
+            (changes.arrived, changes.gone)
+        })
+        .unwrap_or_default();
     let mut readable: HashMap<AssetUUID, bool> = HashMap::new();
-    for (font, handle) in new_fonts(world, ctx.since) {
+    for (font, handle) in arrived {
+        if font == Font::BUILT_IN {
+            continue;
+        }
         let registered = match shaper.register_font(font, Arc::from(&handle.data[..])) {
             Ok(_) => true,
             Err(error) => {
@@ -63,21 +74,27 @@ pub(crate) fn ui_text_layout(
         };
         readable.insert(font, registered);
     }
+    let gone: HashSet<AssetUUID> = gone
+        .into_iter()
+        .filter(|font| *font != Font::BUILT_IN)
+        .collect();
 
-    // The texts to shape: their text changed, their font handle did, or
-    // their font was registered again — the shaper holds one file per
-    // font, so every text in that font is shaped with the registered file.
+    // The texts to shape: their text changed, or their font arrived or
+    // went — the shaper holds one file per font, so every text in that
+    // font is shaped with the registered file.
     let mut dirty: HashSet<EntityId> = world
         .query::<(EntityId, Changed<UiText>)>()
         .since(ctx.since)
         .map(|(entity, _)| entity)
         .collect();
-    dirty.extend(changed_handles.iter().copied());
-    if !readable.is_empty() {
+    if !readable.is_empty() || !gone.is_empty() {
         dirty.extend(
             world
                 .query::<(EntityId, &UiText)>()
-                .filter(|(_, text)| readable.contains_key(&text.font))
+                .filter(|(_, text)| {
+                    let font = font_uuid(text);
+                    readable.contains_key(&font) || gone.contains(&font)
+                })
                 .map(|(entity, _)| entity),
         );
     }
@@ -86,8 +103,12 @@ pub(crate) fn ui_text_layout(
     let mut dirty: Vec<EntityId> = dirty.into_iter().collect();
     dirty.sort_by_key(|entity| (entity.index, entity.generation));
 
+    let fonts = store.map(AssetStore::store::<Font>);
+    let fonts = fonts.as_ref().map(|fonts| fonts.read_recovered());
+    let fonts = fonts.as_deref();
+
     // A layout outlives nothing it was made from: its text gone, or the
-    // font it needs gone from the entity. Removing a component moves a
+    // font it needs gone from the store. Removing a component moves a
     // row — it is not a write — so this is checked for every layout.
     let stale: Vec<EntityId> = world
         .query::<(EntityId, &UiTextLayout)>()
@@ -98,7 +119,7 @@ pub(crate) fn ui_text_layout(
                     (e.index, e.generation)
                 })
                 .is_err()
-                && font_of(world, *entity).is_none()
+                && font_of(world, fonts, *entity).is_none()
         })
         .collect();
 
@@ -110,7 +131,7 @@ pub(crate) fn ui_text_layout(
             unshaped.push(entity);
             continue;
         };
-        let Some(font) = font_of(world, entity) else {
+        let Some(font) = font_of(world, fonts, entity) else {
             unshaped.push(entity);
             continue;
         };
@@ -158,58 +179,22 @@ pub(crate) fn ui_text_layout(
     }
 }
 
-/// Returns the font `entity`'s text is shaped with, `None` while it is not
-/// resolved.
+/// Returns the font `entity`'s text is shaped with, `None` while `fonts` lacks it.
 ///
-/// The built-in font, or the one the entity's own handle holds when that
-/// handle names the text's font.
-fn font_of(world: &World, entity: EntityId) -> Option<AssetUUID> {
-    let text = world.get::<UiText>(entity)?;
-    if text.font == Font::BUILT_IN {
+/// The built-in font needs no copy in the store.
+fn font_of(world: &World, fonts: Option<&Assets<Font>>, entity: EntityId) -> Option<AssetUUID> {
+    let font = font_uuid(world.get::<UiText>(entity)?);
+    if font == Font::BUILT_IN {
         return Some(Font::BUILT_IN);
     }
-    let handle = world.get::<HandleComponent<Font>>(entity)?;
-    (handle.uuid == text.font).then_some(text.font)
+    fonts
+        .is_some_and(|fonts| fonts.contains(&font))
+        .then_some(font)
 }
 
-/// Returns the fonts whose file is new since `since`, each once, with its
-/// first changed handle in page order.
-///
-/// New: a changed `HandleComponent<Font>` holds a file no unchanged handle
-/// holds. A text spawned in a font shares its handle; a reload replaces it on
-/// every entity. `Font::BUILT_IN` is never new. Both text systems register
-/// fonts by this rule.
-pub(crate) fn new_fonts(world: &World, since: Tick) -> Vec<(AssetUUID, AssetHandle<Font>)> {
-    let changed: Vec<(EntityId, AssetUUID, AssetHandle<Font>)> = world
-        .query::<(
-            EntityId,
-            &HandleComponent<Font>,
-            Changed<HandleComponent<Font>>,
-        )>()
-        .since(since)
-        .map(|(entity, handle, _)| (entity, handle.uuid, handle.handle.clone()))
-        .collect();
-    if changed.is_empty() {
-        return Vec::new();
-    }
-    let changed_entities: HashSet<EntityId> = changed.iter().map(|(entity, ..)| *entity).collect();
-    let held_before: Vec<(AssetUUID, AssetHandle<Font>)> = world
-        .query::<(EntityId, &HandleComponent<Font>)>()
-        .filter(|(entity, _)| !changed_entities.contains(entity))
-        .map(|(_, handle)| (handle.uuid, handle.handle.clone()))
-        .collect();
-    let mut seen: HashSet<AssetUUID> = HashSet::new();
-    changed
-        .into_iter()
-        .filter(|(_, font, handle)| {
-            *font != Font::BUILT_IN
-                && !held_before
-                    .iter()
-                    .any(|(held, data)| held == font && data == handle)
-        })
-        .filter(|(_, font, _)| seen.insert(*font))
-        .map(|(_, font, handle)| (font, handle))
-        .collect()
+/// Returns the uuid of the font `text` is shaped in: [`Font::BUILT_IN`] when it names none.
+fn font_uuid(text: &UiText) -> AssetUUID {
+    text.font.as_ref().map_or(Font::BUILT_IN, AssetRef::uuid)
 }
 
 inventory::submit! {
@@ -219,10 +204,7 @@ inventory::submit! {
         run: ui_text_layout,
         order_hint: 0,
         runs_after: &["asset_resolver"],
-        observes: &[
-            ComponentKey::of::<UiText>,
-            ComponentKey::of::<HandleComponent<Font>>,
-        ],
+        observes: &[ComponentKey::of::<UiText>],
         role: crate::ecs::Role::Upkeep,
     }
 }

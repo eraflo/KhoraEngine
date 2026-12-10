@@ -25,18 +25,21 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use khora_core::asset::AssetHandle;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::audio::{AudioMixBus, StreamInfo};
 use khora_core::gpu::GpuSetup;
 use khora_core::lane::erased::{AnyLane, Erased, LaneRun, RunOutcome};
 use khora_core::lane::io::{FrameId, InputSource, OutputSink};
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::math::Vec3;
-use khora_core::sync::LockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 use khora_data::assets::SoundData;
-use khora_data::ecs::{AudioListener, AudioSource, GlobalTransform, PlaybackState, World};
+use khora_data::ecs::{
+    AssetRef, AudioListener, AudioSource, GlobalTransform, PlaybackState, World,
+};
 use khora_data::flow::{AudioFlow, AudioPlaybackWriteback, AudioView, Flow, Selection};
+use khora_data::AssetStore;
 use khora_lanes::audio::SpatialMixingLane;
 
 // ─── Levels ─────────────────────────────────────────────────────────────────
@@ -93,6 +96,15 @@ pub fn empty() -> AssetHandle<SoundData> {
     })
 }
 
+/// The uuid a source names `sound` by: one per sound, kept across views.
+///
+/// It is derived from where the sound is held in memory, so a sound cloned
+/// keeps it and two sounds alive at once never share it.
+pub fn sound_uuid(sound: &AssetHandle<SoundData>) -> AssetUUID {
+    let data: *const SoundData = &**sound;
+    AssetUUID::new_v5(&format!("test-sound@{data:p}"))
+}
+
 // ─── Sources ────────────────────────────────────────────────────────────────
 
 /// One `AudioSource`, where it is and how it plays.
@@ -104,6 +116,8 @@ pub struct Voice {
     pub looping: bool,
     pub autoplay: bool,
     pub state: Option<PlaybackState>,
+    /// Whether its sound is in the asset store; a sound still decoding is not.
+    pub landed: bool,
 }
 
 impl Voice {
@@ -116,6 +130,7 @@ impl Voice {
             looping: false,
             autoplay: true,
             state: None,
+            landed: true,
         }
     }
 
@@ -131,6 +146,22 @@ impl Voice {
         self
     }
 
+    /// The state of this source at `cursor` in its sound.
+    pub fn state_at(&self, cursor: f64) -> PlaybackState {
+        PlaybackState::at(sound_uuid(&self.sound), cursor)
+    }
+
+    /// The state of this source played to its end, at `end` in its sound.
+    pub fn ended_at(&self, end: f64) -> PlaybackState {
+        PlaybackState::ended(sound_uuid(&self.sound), end)
+    }
+
+    /// The same source, its sound named but not yet in the asset store.
+    pub fn not_landed(mut self) -> Self {
+        self.landed = false;
+        self
+    }
+
     /// The same source, not playing and not starting on its own.
     pub fn stopped(mut self) -> Self {
         self.autoplay = false;
@@ -141,20 +172,37 @@ impl Voice {
 
 /// The `AudioView` the `AudioFlow` projects from a world holding `voices`, in
 /// that order, and a listener at `listener` when there is one.
+///
+/// Each voice's sound is in the runtime's asset store, unless it has not
+/// landed, named by its source with its [`sound_uuid`].
 pub fn view_of(listener: Option<Vec3>, voices: &[Voice]) -> AudioView {
     let mut world = World::new();
+    let store = AssetStore::new();
     if let Some(at) = listener {
         world.spawn((AudioListener, GlobalTransform::at_position(at)));
     }
     for voice in voices {
-        let mut source = AudioSource::new(voice.sound.clone());
+        let sound = sound_uuid(&voice.sound);
+        if voice.landed {
+            store
+                .store::<SoundData>()
+                .write_recovered()
+                .insert(sound, voice.sound.clone());
+        }
+        let mut source = AudioSource::new(AssetRef::Asset(sound));
         source.volume = voice.volume;
         source.looping = voice.looping;
         source.autoplay = voice.autoplay;
-        source.state = voice.state.clone();
-        world.spawn((source, GlobalTransform::at_position(voice.position)));
+        let entity = world.spawn((source, GlobalTransform::at_position(voice.position)));
+        if let Some(state) = voice.state.clone() {
+            world
+                .add_component(entity, state)
+                .expect("a playing voice keeps its state");
+        }
     }
-    let view = AudioFlow.project(&world, &Selection::new(), &Runtime::new());
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(store);
+    let view = AudioFlow.project(&world, &Selection::new(), &runtime);
     assert_eq!(
         view.sources.len(),
         voices.len(),
@@ -259,6 +307,28 @@ impl Mixed {
             [update] => update.new_state.clone(),
             [] => panic!("source {k} got no playback update"),
             many => panic!("source {k} got {} playback updates", many.len()),
+        }
+    }
+
+    /// The playback state reported for the one source of the view naming
+    /// `voice`'s sound, found by that sound rather than by its place in the view.
+    ///
+    /// The view lists sources holding a state apart from those holding none,
+    /// so its order is the spawn order only when no voice holds a state.
+    pub fn state_of_voice(&self, voice: &Voice) -> Option<PlaybackState> {
+        let sound = sound_uuid(&voice.sound);
+        let found: Vec<usize> = self
+            .view
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source.sound == Some(sound))
+            .map(|(k, _)| k)
+            .collect();
+        match found.as_slice() {
+            [k] => self.state_of(*k),
+            [] => panic!("no source of the view names the voice's sound"),
+            many => panic!("{} sources of the view name the voice's sound", many.len()),
         }
     }
 

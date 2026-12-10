@@ -20,20 +20,18 @@
 //! store's arrivals tell the residencies, which make the GPU copies again.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::font::Font;
 use khora_core::asset::{AssetHandle, AssetUUID, Material, Stored};
-use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::sync::RwLockExt;
 use khora_core::Runtime;
-use khora_data::ecs::{
-    Component, DataSystemRegistration, HandleComponent, SystemContext, TickPhase, World,
-};
+use khora_data::assets::SoundData;
+use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
 use khora_data::AssetStore;
 
 use crate::asset::{AssetService, Requested};
@@ -66,7 +64,7 @@ impl<A: Stored> Clone for Reloaded<A> {
 }
 
 fn asset_reload_system(
-    world: &mut World,
+    _world: &mut World,
     runtime: &Runtime,
     _deck: &mut OutputDeck,
     _ctx: SystemContext,
@@ -98,14 +96,17 @@ fn asset_reload_system(
         pending: RefCell::new(HashSet::new()),
     };
     reload.textures(&changed);
-    let held_materials = reload.materials(&changed);
-    let held_meshes = reload.meshes(&changed);
-    let held_fonts = reload.fonts(world, &changed);
+    let held_materials = reload.held::<Box<dyn Material>>(&changed);
+    let held_meshes = reload.held::<Mesh>(&changed);
+    let held_fonts = reload.held::<Font>(&changed);
+    let held_sounds = reload.held::<SoundData>(&changed);
 
     // A changed asset of which no copy is held: the resolver decodes it
     // afresh when a reference names it again.
     for uuid in &changed {
-        if held_materials.contains(uuid) || held_meshes.contains(uuid) || held_fonts.contains(uuid)
+        if [&held_materials, &held_meshes, &held_fonts, &held_sounds]
+            .iter()
+            .any(|held| held.contains(uuid))
         {
             continue;
         }
@@ -117,9 +118,9 @@ fn asset_reload_system(
             svc.settle_meanwhile::<Box<dyn Material>>(uuid);
             svc.settle_meanwhile::<Mesh>(uuid);
             svc.settle_meanwhile::<Font>(uuid);
+            svc.settle_meanwhile::<SoundData>(uuid);
             svc.settle_meanwhile::<CpuTexture>(uuid);
         }
-        reload.forget::<Font>(uuid);
     }
 
     // What is still being decoded is looked at again on the next pass.
@@ -218,87 +219,28 @@ impl Reload<'_> {
         }
     }
 
-    /// Replaces in the store every changed material it holds; returns those uuids.
+    /// Replaces in the store every changed `A` it holds; returns those uuids.
     ///
-    /// A replaced material lands in the store as `Replaced`: the resolver
-    /// asks for the textures it names.
-    fn materials(&self, changed: &HashSet<AssetUUID>) -> HashSet<AssetUUID> {
+    /// A replaced copy lands in the store as `Replaced`: its readers follow
+    /// it, and the resolver asks for what it names (a material's textures).
+    fn held<A: Stored>(&self, changed: &HashSet<AssetUUID>) -> HashSet<AssetUUID> {
         let Some(store) = self.store else {
             return HashSet::new();
         };
-        let affected: Vec<(AssetUUID, AssetHandle<Box<dyn Material>>)> = {
-            let materials = store.store::<Box<dyn Material>>();
-            let held = materials.read_recovered();
+        let affected: Vec<(AssetUUID, AssetHandle<A>)> = {
+            let copies = store.store::<A>();
+            let held = copies.read_recovered();
             changed
                 .iter()
-                .filter_map(|uuid| held.get(uuid).map(|material| (*uuid, material.clone())))
+                .filter_map(|uuid| held.get(uuid).map(|copy| (*uuid, copy.clone())))
                 .collect()
         };
         let mut held = HashSet::new();
         for (uuid, current) in affected {
             held.insert(uuid);
-            match self.reload::<Box<dyn Material>>(&uuid, &current) {
-                Reloaded::Fresh(material) => self.publish(uuid, &material),
-                Reloaded::Gone => self.forget::<Box<dyn Material>>(&uuid),
-                Reloaded::Kept | Reloaded::Pending => {}
-            }
-        }
-        held
-    }
-
-    /// Replaces in the store every changed mesh it holds; returns those uuids.
-    fn meshes(&self, changed: &HashSet<AssetUUID>) -> HashSet<AssetUUID> {
-        let Some(store) = self.store else {
-            return HashSet::new();
-        };
-        let affected: Vec<(AssetUUID, AssetHandle<Mesh>)> = {
-            let meshes = store.store::<Mesh>();
-            let held = meshes.read_recovered();
-            changed
-                .iter()
-                .filter_map(|uuid| held.get(uuid).map(|mesh| (*uuid, mesh.clone())))
-                .collect()
-        };
-        let mut held = HashSet::new();
-        for (uuid, current) in affected {
-            held.insert(uuid);
-            match self.reload::<Mesh>(&uuid, &current) {
-                Reloaded::Fresh(mesh) => self.publish(uuid, &mesh),
-                Reloaded::Gone => self.forget::<Mesh>(&uuid),
-                Reloaded::Kept | Reloaded::Pending => {}
-            }
-        }
-        held
-    }
-
-    /// Replaces every entity's resolved font that changed, under its uuid.
-    ///
-    /// The handle written again tells the text systems to lay their texts out
-    /// anew. Returns the changed fonts some entity holds.
-    fn fonts(&self, world: &mut World, changed: &HashSet<AssetUUID>) -> HashSet<AssetUUID> {
-        let affected: Vec<(EntityId, AssetUUID, AssetHandle<Font>)> = world
-            .query::<(EntityId, &HandleComponent<Font>)>()
-            .filter(|(_, resolved)| changed.contains(&resolved.uuid))
-            .map(|(entity, resolved)| (entity, resolved.uuid, resolved.handle.clone()))
-            .collect();
-
-        let mut held = HashSet::new();
-        let mut reloaded: HashMap<AssetUUID, Reloaded<Font>> = HashMap::new();
-        for (entity, uuid, current) in affected {
-            held.insert(uuid);
-            let outcome = reloaded
-                .entry(uuid)
-                .or_insert_with(|| self.reload::<Font>(&uuid, &current))
-                .clone();
-            match outcome {
-                Reloaded::Fresh(font) => {
-                    self.publish(uuid, &font);
-                    world.set_component(entity, HandleComponent { handle: font, uuid });
-                }
-                Reloaded::Gone => {
-                    self.forget::<Font>(&uuid);
-                    drop_component::<HandleComponent<Font>>(world, entity);
-                }
+            match self.reload::<A>(&uuid, &current) {
+                Reloaded::Fresh(copy) => self.publish(uuid, &copy),
+                Reloaded::Gone => self.forget::<A>(&uuid),
                 Reloaded::Kept | Reloaded::Pending => {}
             }
         }
@@ -321,13 +263,6 @@ impl Reload<'_> {
         if let Some(store) = self.store {
             store.store::<A>().write_recovered().remove(uuid);
         }
-    }
-}
-
-/// Removes `C` from `entity`; a missing component is nothing to remove.
-fn drop_component<C: Component>(world: &mut World, entity: EntityId) {
-    if let Err(e) = world.remove_component::<C>(entity) {
-        log::trace!("asset_reload: removing a component from {entity:?} skipped: {e:?}");
     }
 }
 

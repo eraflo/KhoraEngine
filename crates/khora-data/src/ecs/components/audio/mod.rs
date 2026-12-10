@@ -15,7 +15,9 @@
 //! The audio components: sources and the listener.
 
 mod listener;
+mod playback_state;
 mod source;
 
 pub use listener::*;
+pub use playback_state::*;
 pub use source::*;

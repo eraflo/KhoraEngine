@@ -479,3 +479,18 @@ fn access_snapshot_uses_short_names() {
         "Transform's access is recorded under its name"
     );
 }
+
+/// **No component holds a copy of an asset**: a fresh world registers no
+/// `HandleComponent<_>` of any kind; a value lives in the asset store, named
+/// by its uuid.
+#[test]
+fn no_handle_component_is_registered() {
+    let world = World::new();
+    let handles: Vec<String> = world
+        .components()
+        .iter()
+        .map(|vtable| vtable.name.to_string())
+        .filter(|name| name.starts_with("HandleComponent"))
+        .collect();
+    assert_eq!(handles, Vec::<String>::new(), "registered: {handles:?}");
+}

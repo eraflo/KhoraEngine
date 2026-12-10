@@ -148,3 +148,51 @@ fn a_component_without_references_is_no_holder() {
         );
     }
 }
+
+/// The engine's text, image and audio source components hold references:
+/// each is registered, and its scan names the asset its row names.
+#[test]
+fn the_text_image_and_audio_source_name_their_assets() {
+    use crate::ecs::AudioSource;
+    use crate::ui::{UiImage, UiText};
+
+    let font = AssetUUID::new_v5("fonts/body.ttf");
+    let icon = AssetUUID::new_v5("ui/icon.png");
+    let bell = AssetUUID::new_v5("sounds/bell.wav");
+    let mut world = World::new();
+    world.spawn(UiText {
+        font: Some(AssetRef::Asset(font)),
+        ..UiText::default()
+    });
+    world.spawn(UiImage {
+        texture: Some(AssetRef::Asset(icon)),
+    });
+    world.spawn(AudioSource::new(AssetRef::Asset(bell)));
+
+    for (key, expected) in [
+        (ComponentKey::of::<UiText>(), named(font, kinds::FONT)),
+        (ComponentKey::of::<UiImage>(), named(icon, kinds::TEXTURE)),
+        (ComponentKey::of::<AudioSource>(), named(bell, kinds::SOUND)),
+    ] {
+        let scan = component_scan(key)
+            .unwrap_or_else(|| panic!("{key:?} holds references: it is registered"));
+        assert_eq!(scanned(scan, &world), HashSet::from([expected]), "{key:?}");
+        assert!(world.is_observed(key), "{key:?} is observed by the world");
+    }
+}
+
+/// An image naming no texture names nothing: a default `UiImage`, as
+/// "+ Add Component" makes it, lists no reference, and a world holding one
+/// gives the resolver nothing to ask for.
+#[test]
+fn a_ui_image_without_texture_names_nothing() {
+    use crate::ui::UiImage;
+
+    assert_eq!(UiImage::default().texture, None);
+    assert_eq!(listed(&UiImage::default()), HashSet::new());
+
+    let mut world = World::new();
+    world.spawn(UiImage::default());
+    let scan = component_scan(ComponentKey::of::<UiImage>()).expect("`UiImage` holds references");
+    assert_eq!(scanned(scan, &world), HashSet::new());
+}

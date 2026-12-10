@@ -43,10 +43,11 @@ pub(super) fn instances_of(scene: &UiScene, atlas: &UiImageAtlas) -> Vec<UiInsta
             let color = node.color.map(|c| c.0).unwrap_or(Vec4::ONE);
             let radius = node.border.map(|b| b.radius).unwrap_or(0.0);
             let border = node.border.map(|b| b.width.left.max(0.0)).unwrap_or(0.0);
-            let has_image = if node.image.is_some() { 1.0 } else { 0.0 };
-            let (uv_min, uv_max) = node
-                .image
-                .and_then(|image| atlas.get_rect(&image.texture))
+            // An image naming no texture draws its box alone.
+            let texture = node.image.as_ref().and_then(|image| image.texture.as_ref());
+            let has_image = if texture.is_some() { 1.0 } else { 0.0 };
+            let (uv_min, uv_max) = texture
+                .and_then(|texture| atlas.get_rect(&texture.uuid()))
                 .map(|rect| (rect.min.into(), rect.max.into()))
                 .unwrap_or(([0.0, 0.0], [1.0, 1.0]));
             UiInstanceData {
@@ -63,11 +64,43 @@ pub(super) fn instances_of(scene: &UiScene, atlas: &UiImageAtlas) -> Vec<UiInsta
 
 #[cfg(test)]
 mod tests {
+    use khora_core::math::Vec2;
+    use khora_data::ui::{ExtractedUiNode, UiImage};
+
     use super::*;
+
+    /// A scene of one node showing `image`.
+    fn scene_with(image: Option<UiImage>) -> UiScene {
+        UiScene {
+            nodes: vec![ExtractedUiNode {
+                pos: Vec2::new(0.0, 0.0),
+                size: Vec2::new(32.0, 32.0),
+                color: None,
+                border: None,
+                image,
+                z_index: 0,
+            }],
+            texts: Vec::new(),
+        }
+    }
 
     #[test]
     fn ui_instances_are_sixty_four_bytes() {
         // Sixteen floats, the stride of `UiInstance` in `ui.wgsl`.
         assert_eq!(std::mem::size_of::<UiInstanceData>(), 64);
+    }
+
+    /// **An image naming no texture draws its box alone**: it samples no
+    /// atlas, as a node with no image does.
+    #[test]
+    fn an_image_naming_no_texture_draws_its_box_alone() {
+        let atlas = UiImageAtlas::new();
+        let boxed = instances_of(&scene_with(None), &atlas);
+        let textureless = instances_of(&scene_with(Some(UiImage::default())), &atlas);
+
+        assert_eq!(
+            textureless[0].params[2], boxed[0].params[2],
+            "`UiImage {{ texture: None }}` must not sample the image atlas"
+        );
     }
 }

@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! The `ui_text_layout` `DataSystem`, run against a shaper that records what it
-//! is asked: what is shaped, when, and with what it is registered.
+//! is asked (what is shaped, when, and with what it is registered) and the
+//! asset store its fonts land in.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -23,17 +24,19 @@ use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::math::Vec2;
-use khora_core::sync::LockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::{
     FontError, FontFamily, ShapeError, ShapeRequest, ShapedGlyph, ShapedText, TextShaper,
 };
 use khora_core::Runtime;
 
 use super::ui_text_layout;
+use crate::assets::ARRIVALS_KEPT;
 use crate::ecs::{
-    ComponentKey, DataSystemRegistration, HandleComponent, SystemContext, Tick, TickPhase, World,
+    AssetRef, ComponentKey, DataSystemRegistration, SystemContext, Tick, TickPhase, World,
 };
 use crate::ui::{UiText, UiTextLayout, UiTransform};
+use crate::AssetStore;
 
 /// A font asset the tests load.
 const BODY: AssetUUID = AssetUUID::from_bytes(*b"khora:test:body!");
@@ -144,59 +147,70 @@ fn fake_shape(text: &str, size_px: f32) -> ShapedText {
     }
 }
 
-/// A world, a runtime and the system's last-seen tick: each `run` is one run
-/// of the system as the runner makes it, handed the tick of its previous run.
+/// A world, a runtime holding the fake shaper and an asset store, and the
+/// system's last-seen tick: each `run` is one run of the system as the runner
+/// makes it, handed the tick of its previous run.
 struct Scene {
     world: World,
     runtime: Runtime,
     shaper: Arc<FakeShaper>,
+    store: AssetStore,
     last_seen: Tick,
 }
 
 impl Scene {
-    /// A scene whose runtime holds the fake shaper.
+    /// A scene whose runtime holds the fake shaper and the store.
     fn new() -> Self {
-        let shaper = Arc::new(FakeShaper::new());
+        let mut scene = Self::without_a_shaper();
+        let backend: Arc<dyn TextShaper> = scene.shaper.clone();
+        scene.runtime.backends.insert(backend);
+        scene
+    }
+
+    /// A scene whose runtime holds the store and no shaper.
+    fn without_a_shaper() -> Self {
+        let store = AssetStore::new();
         let mut runtime = Runtime::new();
-        let backend: Arc<dyn TextShaper> = shaper.clone();
-        runtime.backends.insert(backend);
+        runtime.resources.insert(store.clone());
         Self {
             world: World::new(),
             runtime,
-            shaper,
-            last_seen: Tick(0),
-        }
-    }
-
-    /// A scene whose runtime holds no shaper.
-    fn without_a_shaper() -> Self {
-        Self {
-            world: World::new(),
-            runtime: Runtime::new(),
             shaper: Arc::new(FakeShaper::new()),
+            store,
             last_seen: Tick(0),
         }
     }
 
-    /// Spawns a placed text.
-    fn text(&mut self, content: &str, font: AssetUUID, size: f32) -> EntityId {
+    /// Spawns a placed text in `font`, `None` for the built-in face.
+    fn text(&mut self, content: &str, font: Option<AssetUUID>, size: f32) -> EntityId {
         self.world
             .spawn((UiTransform::default(), text(content, font, size)))
     }
 
-    /// Spawns a placed text holding the handle of its font.
-    fn text_with_handle(
-        &mut self,
-        content: &str,
-        font: AssetUUID,
-        size: f32,
-        data: &[u8],
-    ) -> EntityId {
-        self.world.spawn((
-            UiTransform::default(),
-            text(content, font, size),
-            font_handle(font, data),
-        ))
+    /// Puts a font of `data` in the store under `uuid`: it lands, or replaces
+    /// the copy there.
+    fn font(&self, uuid: AssetUUID, data: &[u8]) {
+        self.store
+            .store::<Font>()
+            .write_recovered()
+            .insert(uuid, font_copy(data));
+    }
+
+    /// Takes the font `uuid` out of the store.
+    fn drop_font(&self, uuid: AssetUUID) {
+        assert!(
+            self.store
+                .store::<Font>()
+                .write_recovered()
+                .remove(&uuid)
+                .is_some(),
+            "the store held {uuid}"
+        );
+    }
+
+    /// Names `font` as `entity`'s font, `None` for the built-in face.
+    fn set_font(&mut self, entity: EntityId, font: Option<AssetUUID>) {
+        self.world.get_mut::<UiText>(entity).expect("a text").font = font.map(AssetRef::Asset);
     }
 
     /// One run of the system.
@@ -231,23 +245,21 @@ impl Scene {
     }
 }
 
-fn text(content: &str, font: AssetUUID, size: f32) -> UiText {
+fn text(content: &str, font: Option<AssetUUID>, size: f32) -> UiText {
     UiText {
         content: content.to_owned(),
-        font,
+        font: font.map(AssetRef::Asset),
         size,
         ..Default::default()
     }
 }
 
-fn font_handle(uuid: AssetUUID, data: &[u8]) -> HandleComponent<Font> {
-    HandleComponent {
-        handle: AssetHandle::new(Font {
-            name: "Body".to_owned(),
-            data: data.to_vec(),
-        }),
-        uuid,
-    }
+/// A copy of a font whose file is `data`.
+fn font_copy(data: &[u8]) -> AssetHandle<Font> {
+    AssetHandle::new(Font {
+        name: "Body".to_owned(),
+        data: data.to_vec(),
+    })
 }
 
 fn request(content: &str, font: AssetUUID, size_px: f32) -> Request {
@@ -266,7 +278,7 @@ fn request(content: &str, font: AssetUUID, size_px: f32) -> Request {
 #[test]
 fn a_text_is_shaped_once_and_not_again_when_nothing_changed() {
     let mut scene = Scene::new();
-    let entity = scene.text("Hello", Font::BUILT_IN, 16.0);
+    let entity = scene.text("Hello", None, 16.0);
 
     scene.run();
     assert!(scene.layout(entity).is_some(), "laid out on its first run");
@@ -292,7 +304,8 @@ fn a_text_is_shaped_once_and_not_again_when_nothing_changed() {
 #[test]
 fn the_layout_holds_what_the_shaper_returned() {
     let mut scene = Scene::new();
-    let entity = scene.text_with_handle("ab\ncde", BODY, 20.0, b"body v1");
+    scene.font(BODY, b"body v1");
+    let entity = scene.text("ab\ncde", Some(BODY), 20.0);
 
     scene.run();
 
@@ -317,8 +330,8 @@ fn the_layout_holds_what_the_shaper_returned() {
 #[test]
 fn editing_a_text_s_content_reshapes_it_alone() {
     let mut scene = Scene::new();
-    let edited = scene.text("before", Font::BUILT_IN, 16.0);
-    let other = scene.text("other", Font::BUILT_IN, 16.0);
+    let edited = scene.text("before", None, 16.0);
+    let other = scene.text("other", None, 16.0);
     scene.run();
     let other_layout = scene.layout(other).expect("laid out");
     let from = scene.shaper.requests().len();
@@ -351,8 +364,8 @@ fn editing_a_text_s_content_reshapes_it_alone() {
 #[test]
 fn editing_a_text_s_size_reshapes_it_alone() {
     let mut scene = Scene::new();
-    let edited = scene.text("grow", Font::BUILT_IN, 16.0);
-    let other = scene.text("stay", Font::BUILT_IN, 16.0);
+    let edited = scene.text("grow", None, 16.0);
+    let other = scene.text("stay", None, 16.0);
     scene.run();
     let other_layout = scene.layout(other).expect("laid out");
     let from = scene.shaper.requests().len();
@@ -374,24 +387,19 @@ fn editing_a_text_s_size_reshapes_it_alone() {
     );
 }
 
-/// **Editing a text's font reshapes it alone**, in the new font — once,
-/// though its `UiText` and its font handle both changed.
+/// **Editing a text's font reshapes it alone**, once, in the new font the
+/// store holds.
 #[test]
 fn editing_a_text_s_font_reshapes_it_alone() {
     let mut scene = Scene::new();
-    let edited = scene.text("restyle", Font::BUILT_IN, 16.0);
-    let other = scene.text("stay", Font::BUILT_IN, 16.0);
+    scene.font(BODY, b"body v1");
+    let edited = scene.text("restyle", None, 16.0);
+    let other = scene.text("stay", None, 16.0);
     scene.run();
     let other_layout = scene.layout(other).expect("laid out");
     let from = scene.shaper.requests().len();
 
-    // What an edit and the resolver after it do: the font changes, and its
-    // handle is attached.
-    scene.world.get_mut::<UiText>(edited).expect("a text").font = BODY;
-    scene
-        .world
-        .add_component(edited, font_handle(BODY, b"body v1"))
-        .expect("the handle attaches");
+    scene.set_font(edited, Some(BODY));
     scene.run();
 
     assert_eq!(
@@ -407,18 +415,34 @@ fn editing_a_text_s_font_reshapes_it_alone() {
     );
 }
 
+/// **A text renamed to the built-in face is shaped in it**, whatever font it
+/// named before.
+#[test]
+fn a_text_renamed_to_the_built_in_face_is_shaped_in_it() {
+    let mut scene = Scene::new();
+    scene.font(BODY, b"body v1");
+    let entity = scene.text("plain", Some(BODY), 16.0);
+    scene.run();
+    assert_eq!(scene.layout(entity).expect("laid out").font, BODY);
+
+    scene.set_font(entity, None);
+    scene.run();
+
+    assert_eq!(scene.layout(entity).expect("laid out").font, Font::BUILT_IN);
+}
+
 // --- the font ---
 
-/// **The built-in font needs no handle.** Every shaper knows it from its
-/// construction, so nothing is registered.
+/// **A text naming no font is shaped in the built-in face**, with nothing
+/// stored and nothing registered: every shaper knows it from its construction.
 #[test]
-fn the_built_in_font_shapes_without_a_handle() {
+fn a_text_naming_no_font_shapes_in_the_built_in_face() {
     let mut scene = Scene::new();
-    let entity = scene.text("Built in", Font::BUILT_IN, 16.0);
+    let entity = scene.text("Built in", None, 16.0);
 
     scene.run();
 
-    let layout = scene.layout(entity).expect("laid out without a handle");
+    let layout = scene.layout(entity).expect("laid out with nothing stored");
     assert_eq!(layout.font, Font::BUILT_IN);
     assert!(
         scene.shaper.registrations().is_empty(),
@@ -427,83 +451,84 @@ fn the_built_in_font_shapes_without_a_handle() {
     );
 }
 
-/// **A text whose font is not resolved has no layout.**
+/// **A text whose font the store lacks has no layout.**
 #[test]
-fn a_text_whose_font_is_not_resolved_has_no_layout() {
+fn a_text_whose_font_is_not_stored_has_no_layout() {
     let mut scene = Scene::new();
-    let entity = scene.text("Waiting", BODY, 16.0);
+    let entity = scene.text("Waiting", Some(BODY), 16.0);
 
     scene.run();
 
     assert_eq!(scene.layout(entity), None);
 }
 
-/// **A text needs its own handle.**
-///
-/// Not only a shaper that knows the font: a text whose handle has not arrived
-/// yet has no layout, though another text had the same font registered.
+/// **A text in a stored font is laid out without any component of its
+/// own**: the store's copy is the one every text naming the font shapes with.
 #[test]
-fn a_text_without_its_own_font_handle_has_no_layout_though_another_loaded_the_font() {
+fn a_text_in_a_stored_font_is_laid_out_with_no_component_attached() {
     let mut scene = Scene::new();
-    let loaded = scene.text_with_handle("Loaded", BODY, 16.0, b"body v1");
-    let waiting = scene.text("Waiting", BODY, 16.0);
+    scene.font(BODY, b"body v1");
+    let entity = scene.text("Stored", Some(BODY), 16.0);
 
     scene.run();
 
-    assert!(scene.layout(loaded).is_some(), "the text with its handle");
-    assert_eq!(scene.layout(waiting), None, "the one without has none");
+    assert_eq!(scene.layout(entity).expect("laid out").font, BODY);
+    let mut held: Vec<String> = scene
+        .world
+        .components()
+        .iter()
+        .filter(|vtable| scene.world.row(entity, vtable.key).is_some())
+        .map(|vtable| vtable.name.to_string())
+        .collect();
+    held.sort();
+    assert_eq!(
+        held,
+        vec!["UiText", "UiTextLayout", "UiTransform"],
+        "the text holds its layout and what it was spawned with"
+    );
 }
 
-/// **When the font handle arrives, a later run shapes the text**, registering
-/// the font first.
+/// **When its font lands, a later run shapes the text**, registering the
+/// font first.
 #[test]
-fn a_text_waiting_for_its_font_is_shaped_when_the_handle_arrives() {
+fn a_text_waiting_for_its_font_is_shaped_when_the_font_lands() {
     let mut scene = Scene::new();
-    let entity = scene.text("Waiting", BODY, 16.0);
+    let entity = scene.text("Waiting", Some(BODY), 16.0);
     scene.run();
     scene.run();
-    assert_eq!(scene.layout(entity), None, "nothing until the handle");
+    assert_eq!(scene.layout(entity), None, "nothing until the font lands");
 
-    scene
-        .world
-        .add_component(entity, font_handle(BODY, b"body v1"))
-        .expect("the handle attaches");
+    scene.font(BODY, b"body v1");
     scene.run();
 
-    let layout = scene
-        .layout(entity)
-        .expect("laid out once the handle is here");
+    let layout = scene.layout(entity).expect("laid out once the font landed");
     assert_eq!(layout.font, BODY);
     assert_eq!(
         scene.shaper.registrations(),
         vec![(BODY, b"body v1".to_vec())],
-        "the font was registered with the handle's data"
+        "the font was registered with the stored copy's data"
     );
 }
 
-/// **A handle naming another font is not the text's font.**
-///
-/// Between an edit of the font and the resolver's next run, the entity still
-/// holds the old font's handle: the text has no layout until the new handle
-/// arrives.
+/// **A text switched to a font the store lacks has no layout until it
+/// lands**: its layout in the former font is not kept.
 #[test]
-fn a_text_whose_handle_names_another_font_has_no_layout_until_its_own_arrives() {
+fn a_text_switched_to_a_font_not_stored_has_no_layout_until_it_lands() {
     let mut scene = Scene::new();
-    let entity = scene.text_with_handle("Switch", BODY, 16.0, b"body v1");
+    scene.font(BODY, b"body v1");
+    let entity = scene.text("Switch", Some(BODY), 16.0);
     scene.run();
     assert!(scene.layout(entity).is_some());
 
-    scene.world.get_mut::<UiText>(entity).expect("a text").font = TITLE;
+    scene.set_font(entity, Some(TITLE));
     scene.run();
     assert_eq!(
         scene.layout(entity),
         None,
-        "the BODY handle does not lay out a TITLE text"
+        "the BODY copy does not lay out a TITLE text"
     );
 
-    assert!(scene
-        .world
-        .set_component(entity, font_handle(TITLE, b"title v1")));
+    scene.font(TITLE, b"title v1");
     scene.run();
     assert_eq!(scene.layout(entity).expect("laid out").font, TITLE);
 }
@@ -513,8 +538,9 @@ fn a_text_whose_handle_names_another_font_has_no_layout_until_its_own_arrives() 
 #[test]
 fn two_texts_sharing_a_font_register_it_once_in_a_run() {
     let mut scene = Scene::new();
-    let first = scene.text_with_handle("First", BODY, 16.0, b"body v1");
-    let second = scene.text_with_handle("Second", BODY, 16.0, b"body v1");
+    scene.font(BODY, b"body v1");
+    let first = scene.text("First", Some(BODY), 16.0);
+    let second = scene.text("Second", Some(BODY), 16.0);
 
     scene.run();
 
@@ -530,26 +556,22 @@ fn two_texts_sharing_a_font_register_it_once_in_a_run() {
     assert_eq!(scene.shaper.registrations().len(), 1, "not again");
 }
 
-/// **A replaced font handle is a reload.**
+/// **A font reloaded reshapes its texts.**
 ///
-/// The resolver replaces the handle on every text using the font
-/// (`set_component`); the next run registers the new data once and reshapes
-/// those texts, and no other.
+/// Its copy replaced in the store, the next run registers the new data once
+/// and reshapes the texts in that font, and no other.
 #[test]
-fn a_replaced_font_handle_re_registers_the_font_once_and_reshapes_its_texts() {
+fn a_font_reloaded_reshapes_its_texts() {
     let mut scene = Scene::new();
-    let first = scene.text_with_handle("First", BODY, 16.0, b"body v1");
-    let second = scene.text_with_handle("Second", BODY, 16.0, b"body v1");
-    let unrelated = scene.text("Unrelated", Font::BUILT_IN, 16.0);
+    scene.font(BODY, b"body v1");
+    let first = scene.text("First", Some(BODY), 16.0);
+    let second = scene.text("Second", Some(BODY), 16.0);
+    let unrelated = scene.text("Unrelated", None, 16.0);
     scene.run();
     let registered = scene.shaper.registrations().len();
     let shaped = scene.shaper.requests().len();
 
-    for entity in [first, second] {
-        assert!(scene
-            .world
-            .set_component(entity, font_handle(BODY, b"body v2")));
-    }
+    scene.font(BODY, b"body v2");
     scene.run();
 
     assert_eq!(
@@ -571,6 +593,8 @@ fn a_replaced_font_handle_re_registers_the_font_once_and_reshapes_its_texts() {
         vec!["First".to_owned(), "Second".to_owned()],
         "both texts in the font, and not the unrelated one"
     );
+    assert!(scene.layout(first).is_some());
+    assert!(scene.layout(second).is_some());
     assert!(scene.layout(unrelated).is_some());
 }
 
@@ -580,8 +604,8 @@ fn a_replaced_font_handle_re_registers_the_font_once_and_reshapes_its_texts() {
 #[test]
 fn removing_a_text_removes_its_layout_and_nothing_else() {
     let mut scene = Scene::new();
-    let removed = scene.text("Gone", Font::BUILT_IN, 16.0);
-    let kept = scene.text("Kept", Font::BUILT_IN, 16.0);
+    let removed = scene.text("Gone", None, 16.0);
+    let kept = scene.text("Kept", None, 16.0);
     scene.run();
     let kept_layout = scene.layout(kept).expect("laid out");
 
@@ -599,25 +623,91 @@ fn removing_a_text_removes_its_layout_and_nothing_else() {
     assert_eq!(scene.layout(kept), Some(kept_layout), "the other untouched");
 }
 
-/// **A text losing its font handle loses its layout.**
+/// **A font gone from the store unshapes its texts**: they lose their
+/// layout and keep their text; a text in another font keeps its layout.
 #[test]
-fn a_text_losing_its_font_handle_loses_its_layout() {
+fn a_font_gone_unshapes_its_texts() {
     let mut scene = Scene::new();
-    let entity = scene.text_with_handle("Unloaded", BODY, 16.0, b"body v1");
+    scene.font(BODY, b"body v1");
+    let first = scene.text("First", Some(BODY), 16.0);
+    let second = scene.text("Second", Some(BODY), 16.0);
+    let unrelated = scene.text("Unrelated", None, 16.0);
     scene.run();
-    assert!(scene.layout(entity).is_some());
+    assert!(scene.layout(first).is_some(), "the premise: laid out");
+    let unrelated_layout = scene.layout(unrelated).expect("laid out");
 
-    scene
-        .world
-        .remove_component::<HandleComponent<Font>>(entity)
-        .expect("the handle is removed");
+    scene.drop_font(BODY);
     scene.run();
 
-    assert_eq!(scene.layout(entity), None);
-    assert!(
-        scene.world.get::<UiText>(entity).is_some(),
-        "the text stays"
+    assert_eq!(scene.layout(first), None, "the first text is unshaped");
+    assert_eq!(scene.layout(second), None, "the second text is unshaped");
+    assert!(scene.world.get::<UiText>(first).is_some(), "the text stays");
+    assert_eq!(
+        scene.layout(unrelated),
+        Some(unrelated_layout),
+        "a text in another font is untouched"
     );
+}
+
+/// **A font gone then back reshapes its texts**: they lose their layout
+/// while the store lacks it, and get it back once it lands again.
+#[test]
+fn a_font_gone_then_back_reshapes_its_texts() {
+    let mut scene = Scene::new();
+    scene.font(BODY, b"body v1");
+    let entity = scene.text("Back", Some(BODY), 16.0);
+    scene.run();
+    assert!(scene.layout(entity).is_some(), "the premise: laid out");
+
+    scene.drop_font(BODY);
+    scene.run();
+    assert_eq!(scene.layout(entity), None, "unshaped while gone");
+
+    let registered = scene.shaper.registrations().len();
+    scene.font(BODY, b"body v1");
+    scene.run();
+
+    assert_eq!(
+        scene.layout(entity).expect("laid out again").font,
+        BODY,
+        "the text gets its layout back"
+    );
+    assert_eq!(
+        scene.registrations_since(registered),
+        vec![(BODY, b"body v1".to_vec())],
+        "the font that landed again is registered again"
+    );
+}
+
+/// **A run that lost arrivals registers every stored font.**
+///
+/// More fonts land between two runs than the store's journal keeps: the
+/// system reads a resync and treats every stored font as arrived, so a text
+/// waiting for one of them is laid out.
+#[test]
+fn a_run_that_lost_arrivals_registers_every_stored_font() {
+    let mut scene = Scene::new();
+    let entity = scene.text("Waiting", Some(BODY), 16.0);
+    scene.run();
+    assert_eq!(scene.layout(entity), None, "the premise: waiting");
+
+    scene.font(BODY, b"body v1");
+    for i in 0..ARRIVALS_KEPT {
+        scene.font(
+            AssetUUID::new_v5(&format!("fonts/filler-{i}.ttf")),
+            b"filler",
+        );
+    }
+    scene.run();
+
+    assert!(
+        scene
+            .shaper
+            .registrations()
+            .contains(&(BODY, b"body v1".to_vec())),
+        "the font whose landing was lost is registered"
+    );
+    assert_eq!(scene.layout(entity).expect("laid out").font, BODY);
 }
 
 // --- no shaper, a refusing shaper ---
@@ -626,8 +716,9 @@ fn a_text_losing_its_font_handle_loses_its_layout() {
 #[test]
 fn without_a_shaper_the_system_does_nothing() {
     let mut scene = Scene::without_a_shaper();
-    let built_in = scene.text("Built in", Font::BUILT_IN, 16.0);
-    let loaded = scene.text_with_handle("Loaded", BODY, 16.0, b"body v1");
+    scene.font(BODY, b"body v1");
+    let built_in = scene.text("Built in", None, 16.0);
+    let loaded = scene.text("Loaded", Some(BODY), 16.0);
 
     scene.run();
     scene.run();
@@ -643,7 +734,8 @@ fn without_a_shaper_the_system_does_nothing() {
 #[test]
 fn a_shaper_refusal_is_not_retried_every_frame() {
     let mut scene = Scene::new();
-    let entity = scene.text_with_handle("Broken", BROKEN, 16.0, UNREADABLE);
+    scene.font(BROKEN, UNREADABLE);
+    let entity = scene.text("Broken", Some(BROKEN), 16.0);
 
     scene.run();
     assert_eq!(scene.layout(entity), None, "refused, so no layout");
@@ -666,15 +758,12 @@ fn a_shaper_refusal_is_not_retried_every_frame() {
 #[test]
 fn a_refused_reshape_removes_the_old_layout() {
     let mut scene = Scene::new();
-    let entity = scene.text("Was fine", Font::BUILT_IN, 16.0);
+    let entity = scene.text("Was fine", None, 16.0);
     scene.run();
     assert!(scene.layout(entity).is_some());
 
-    scene.world.get_mut::<UiText>(entity).expect("a text").font = BROKEN;
-    scene
-        .world
-        .add_component(entity, font_handle(BROKEN, UNREADABLE))
-        .expect("the handle attaches");
+    scene.font(BROKEN, UNREADABLE);
+    scene.set_font(entity, Some(BROKEN));
     scene.run();
 
     assert_eq!(scene.layout(entity), None);
@@ -683,12 +772,12 @@ fn a_refused_reshape_removes_the_old_layout() {
 // --- the registration ---
 
 /// **Registered in `PreExtract`, after the asset resolver, observing the text
-/// and its font handle.**
+/// alone.**
 ///
-/// The resolver attaches and replaces the font handles this system reads, and
-/// the two observed components are what it reads `Changed` of.
+/// The fonts it shapes with are read from the store's arrivals, not from a
+/// component: `UiText` is the one component it reads `Changed` of.
 #[test]
-fn the_registration_runs_in_pre_extract_after_the_asset_resolver_observing_text_and_font() {
+fn the_registration_runs_in_pre_extract_after_the_asset_resolver_observing_the_text() {
     let registration = inventory::iter::<DataSystemRegistration>
         .into_iter()
         .find(|registration| registration.name == "ui_text_layout")
@@ -701,13 +790,10 @@ fn the_registration_runs_in_pre_extract_after_the_asset_resolver_observing_text_
         registration.runs_after
     );
     let observed: Vec<ComponentKey> = registration.observes.iter().map(|key| key()).collect();
-    assert!(
-        observed.contains(&ComponentKey::of::<UiText>()),
-        "observes UiText"
-    );
-    assert!(
-        observed.contains(&ComponentKey::of::<HandleComponent<Font>>()),
-        "observes the font handle"
+    assert_eq!(
+        observed,
+        vec![ComponentKey::of::<UiText>()],
+        "observes UiText, and nothing else"
     );
 }
 
@@ -716,21 +802,21 @@ fn the_registration_runs_in_pre_extract_after_the_asset_resolver_observing_text_
 /// **A font registered again reshapes every text laid out in it.**
 ///
 /// The shaper holds one font per id, so registering new data under an id
-/// changes the font of every text naming it — not only of the entity whose
-/// handle brought the data. That happens when a text is spawned after its
-/// font's file changed: the resolver loads the new file for the new text, while
-/// the older texts keep the handle they had. Their layouts were made from data
-/// the shaper has dropped, and the glyph ids in them name glyphs of the former
+/// changes the font of every text naming it, not only of a text spawned in
+/// the run its new copy landed in. Their layouts were made from data the
+/// shaper has dropped, and the glyph ids in them name glyphs of the former
 /// file.
 #[test]
 fn a_font_registered_again_reshapes_every_text_laid_out_in_it() {
     let mut scene = Scene::new();
-    scene.text_with_handle("First", BODY, 16.0, b"body v1");
-    scene.text_with_handle("Second", BODY, 16.0, b"body v1");
+    scene.font(BODY, b"body v1");
+    scene.text("First", Some(BODY), 16.0);
+    scene.text("Second", Some(BODY), 16.0);
     scene.run();
     let shaped = scene.shaper.requests().len();
 
-    scene.text_with_handle("Third", BODY, 16.0, b"body v2");
+    scene.font(BODY, b"body v2");
+    scene.text("Third", Some(BODY), 16.0);
     scene.run();
 
     assert_eq!(
@@ -747,22 +833,21 @@ fn a_font_registered_again_reshapes_every_text_laid_out_in_it() {
     assert_eq!(
         reshaped,
         vec!["First".to_owned(), "Second".to_owned(), "Third".to_owned()],
-        "every text in BODY is laid out in what BODY now is"
+        "every text in BODY is laid out in what BODY now is, once"
     );
 }
 
-/// **A refused font laid out once its handle is replaced by a readable
-/// one**: the refusal is not remembered past the handle that caused it.
+/// **A refused font lays its text out once a readable copy replaces it**:
+/// the refusal is not remembered past the copy that caused it.
 #[test]
-fn a_refused_font_lays_its_text_out_once_a_readable_handle_replaces_it() {
+fn a_refused_font_lays_its_text_out_once_a_readable_copy_replaces_it() {
     let mut scene = Scene::new();
-    let entity = scene.text_with_handle("Fixed", BROKEN, 16.0, UNREADABLE);
+    scene.font(BROKEN, UNREADABLE);
+    let entity = scene.text("Fixed", Some(BROKEN), 16.0);
     scene.run();
     assert_eq!(scene.layout(entity), None, "refused first");
 
-    assert!(scene
-        .world
-        .set_component(entity, font_handle(BROKEN, b"broken, fixed")));
+    scene.font(BROKEN, b"broken, fixed");
     scene.run();
 
     assert_eq!(
@@ -785,7 +870,7 @@ fn laying_texts_out_keeps_them_in_the_order_they_were_spawned() {
     for _ in 0..4 {
         let mut scene = Scene::new();
         let spawned: Vec<EntityId> = (0..32)
-            .map(|i| scene.text(&format!("text {i}"), Font::BUILT_IN, 16.0))
+            .map(|i| scene.text(&format!("text {i}"), None, 16.0))
             .collect();
 
         scene.run();
@@ -806,7 +891,7 @@ fn laying_texts_out_keeps_them_in_the_order_they_were_spawned() {
 #[test]
 fn an_edit_is_seen_though_the_text_moved_page_before_the_run() {
     let mut scene = Scene::new();
-    let entity = scene.text("before", Font::BUILT_IN, 16.0);
+    let entity = scene.text("before", None, 16.0);
     scene.run();
     let from = scene.shaper.requests().len();
 
@@ -849,31 +934,22 @@ fn a_layout_is_derived_and_never_saved() {
 
 /// **A text spawned in a font already registered reshapes it alone.**
 ///
-/// The resolver hands every text naming a font the same handle; a new text's
-/// handle is new on its entity, but the font's data is what the shaper already
-/// holds. Registering it again, and reshaping every text in the font, would
-/// make each text spawned in a custom font — a chat line, a damage number —
-/// cost a parse of the font file and a reshape of all its texts.
+/// The font's copy is the one the shaper already holds. Registering it again,
+/// and reshaping every text in the font, would make each text spawned in a
+/// custom font (a chat line, a damage number) cost a parse of the font file
+/// and a reshape of all its texts.
 #[test]
 fn a_text_spawned_in_a_font_already_registered_reshapes_it_alone() {
     let mut scene = Scene::new();
-    let shared = font_handle(BODY, b"body v1");
+    scene.font(BODY, b"body v1");
     for content in ["First", "Second"] {
-        scene.world.spawn((
-            UiTransform::default(),
-            text(content, BODY, 16.0),
-            shared.clone(),
-        ));
+        scene.text(content, Some(BODY), 16.0);
     }
     scene.run();
     let registered = scene.shaper.registrations().len();
     let shaped = scene.shaper.requests().len();
 
-    let third = scene.world.spawn((
-        UiTransform::default(),
-        text("Third", BODY, 16.0),
-        shared.clone(),
-    ));
+    let third = scene.text("Third", Some(BODY), 16.0);
     scene.run();
 
     assert!(scene.layout(third).is_some(), "the new text is laid out");
@@ -889,20 +965,20 @@ fn a_text_spawned_in_a_font_already_registered_reshapes_it_alone() {
     );
 }
 
-/// **A handle named after the built-in font does not replace it.**
+/// **A font stored under the built-in face's id does not replace it.**
 ///
-/// The built-in face is no asset: every text naming it shapes with the one the
-/// shaper was built with, whatever handle some entity carries under its id. A
+/// The built-in face is no asset: every text naming none shapes with the one
+/// the shaper was built with, whatever the store holds under its id. A
 /// refused registration under that id would drop the built-in face from the
 /// shaper, and every built-in text with it.
 #[test]
-fn a_handle_named_after_the_built_in_font_does_not_replace_it() {
+fn a_font_stored_under_the_built_in_id_does_not_replace_it() {
     let mut scene = Scene::new();
-    let entity = scene.text("Built in", Font::BUILT_IN, 16.0);
+    let entity = scene.text("Built in", None, 16.0);
     scene.run();
     assert!(scene.layout(entity).is_some());
 
-    scene.world.spawn(font_handle(Font::BUILT_IN, UNREADABLE));
+    scene.font(Font::BUILT_IN, UNREADABLE);
     scene.run();
 
     assert!(
@@ -918,118 +994,4 @@ fn a_handle_named_after_the_built_in_font_does_not_replace_it() {
         scene.layout(entity).is_some(),
         "the built-in text keeps its layout"
     );
-}
-
-// --- the fonts new this run: the rule both text systems register by ---
-
-/// The fonts `new_fonts` names for what changed since the last call, as
-/// `(font, file)`, sorted; one call stands for one run of a system.
-fn fonts_new_this_run(scene: &mut Scene) -> Vec<(AssetUUID, Vec<u8>)> {
-    let tick = scene.world.begin_run();
-    let fonts = super::new_fonts(&scene.world, scene.last_seen);
-    scene.world.end_run();
-    scene.last_seen = tick;
-    let mut fonts: Vec<(AssetUUID, Vec<u8>)> = fonts
-        .into_iter()
-        .map(|(font, handle)| (font, handle.data.clone()))
-        .collect();
-    fonts.sort();
-    fonts
-}
-
-/// **A font loaded is new once**, whatever the number of texts holding it,
-/// and not on a run where nothing changed.
-#[test]
-fn a_font_loaded_is_new_once_whatever_the_number_of_its_texts() {
-    let mut scene = Scene::new();
-    scene.text_with_handle("First", BODY, 16.0, b"body v1");
-    scene.text_with_handle("Second", BODY, 16.0, b"body v1");
-
-    assert_eq!(
-        fonts_new_this_run(&mut scene),
-        vec![(BODY, b"body v1".to_vec())]
-    );
-    assert_eq!(fonts_new_this_run(&mut scene), vec![], "nothing changed");
-}
-
-/// **Two fonts loaded in one run are both new**, each once.
-#[test]
-fn two_fonts_loaded_in_one_run_are_both_new() {
-    let mut scene = Scene::new();
-    scene.text_with_handle("Body", BODY, 16.0, b"body v1");
-    scene.text_with_handle("Title", TITLE, 16.0, b"title v1");
-
-    let mut expected = vec![(BODY, b"body v1".to_vec()), (TITLE, b"title v1".to_vec())];
-    expected.sort();
-    assert_eq!(fonts_new_this_run(&mut scene), expected);
-}
-
-/// **A text spawned sharing a held file brings no new font**: the resolver
-/// hands it the handle the other texts hold.
-#[test]
-fn a_text_spawned_sharing_a_held_file_brings_no_new_font() {
-    let mut scene = Scene::new();
-    let shared = font_handle(BODY, b"body v1");
-    scene.world.spawn((
-        UiTransform::default(),
-        text("First", BODY, 16.0),
-        shared.clone(),
-    ));
-    fonts_new_this_run(&mut scene);
-
-    scene.world.spawn((
-        UiTransform::default(),
-        text("Second", BODY, 16.0),
-        shared.clone(),
-    ));
-
-    assert_eq!(fonts_new_this_run(&mut scene), vec![]);
-}
-
-/// **A replaced handle brings its font once**, though every text in the font
-/// had its handle replaced.
-#[test]
-fn a_replaced_handle_brings_its_font_once_whatever_the_number_of_its_texts() {
-    let mut scene = Scene::new();
-    let first = scene.text_with_handle("First", BODY, 16.0, b"body v1");
-    let second = scene.text_with_handle("Second", BODY, 16.0, b"body v1");
-    fonts_new_this_run(&mut scene);
-
-    for entity in [first, second] {
-        assert!(scene
-            .world
-            .set_component(entity, font_handle(BODY, b"body v2")));
-    }
-
-    assert_eq!(
-        fonts_new_this_run(&mut scene),
-        vec![(BODY, b"body v2".to_vec())]
-    );
-}
-
-/// **A text spawned with a new file of a held font brings that file.**
-///
-/// The resolver loaded the font again for it, the older texts keep the file
-/// they had.
-#[test]
-fn a_text_spawned_with_a_new_file_of_a_held_font_brings_it() {
-    let mut scene = Scene::new();
-    scene.text_with_handle("First", BODY, 16.0, b"body v1");
-    fonts_new_this_run(&mut scene);
-
-    scene.text_with_handle("Second", BODY, 16.0, b"body v2");
-
-    assert_eq!(
-        fonts_new_this_run(&mut scene),
-        vec![(BODY, b"body v2".to_vec())]
-    );
-}
-
-/// **The built-in font is never new**, whatever handle carries its id.
-#[test]
-fn the_built_in_font_is_never_new() {
-    let mut scene = Scene::new();
-    scene.world.spawn(font_handle(Font::BUILT_IN, UNREADABLE));
-
-    assert_eq!(fonts_new_this_run(&mut scene), vec![]);
 }

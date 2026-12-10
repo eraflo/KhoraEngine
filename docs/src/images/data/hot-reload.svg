@@ -1,6 +1,6 @@
 <svg id="fig-data-hot-reload" class="kp-figure" viewBox="0 0 760 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-data-hot-reload-title kp-data-hot-reload-desc">
-  <title id="kp-data-hot-reload-title">Hot reload: a saved file reaches the entities holding it, or leaves them their last good copy</title>
-  <desc id="kp-data-hot-reload-desc">A texture file is saved. The watcher passes the change on within its budget. The asset service drops its cached copy, the parts it served and the containers reading it, and announces each. At PreExtract, asset_reload requests a fresh copy of each changed asset an entity holds; it is decoded off the frame while the entity keeps showing its last good copy. When the new copy lands it replaces the old one under the same uuid and the old GPU copy is retired. When the new bytes do not decode, the last good copy stays until the file changes again.</desc>
+  <title id="kp-data-hot-reload-title">Hot reload: a saved file replaces the store's copy, or leaves its last good copy</title>
+  <desc id="kp-data-hot-reload-desc">A texture file is saved. The watcher passes the change on within its budget. The asset service marks its copy in the store stale, with the parts it served and the containers reading it, and announces each. At PreExtract, asset_reload requests a fresh copy of each changed asset the store holds; it is decoded off the frame while the store keeps serving its last good copy. When the new copy lands it replaces the old one under the same uuid and the old GPU copy is retired. When the new bytes do not decode, the last good copy stays until the file changes again.</desc>
   <style>
     #fig-data-hot-reload { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
     #fig-data-hot-reload .kp-bg { fill: var(--k-bg-0, #090d17); }
@@ -35,11 +35,11 @@
   <text class="kp-station" x="44" y="56">The file</text>
   <text class="kp-station" x="229" y="56">The asset service</text>
   <text class="kp-station" x="414" y="56">The reload</text>
-  <text class="kp-station" x="599" y="56">The entities</text>
+  <text class="kp-station" x="599" y="56">The asset store</text>
   <text class="kp-mono" x="44" y="76">textures/wall.png</text>
-  <text class="kp-mono" x="229" y="76">its cache</text>
+  <text class="kp-mono" x="229" y="76">AssetService</text>
   <text class="kp-mono" x="414" y="76">asset_reload</text>
-  <text class="kp-mono" x="599" y="76">HandleComponent</text>
+  <text class="kp-mono" x="599" y="76">Assets&lt;T&gt;</text>
   <text class="kp-note" x="44" y="94">watched, 512 events/s</text>
   <text class="kp-note" x="229" y="94">announces each change</text>
   <text class="kp-note" x="414" y="94">PreExtract, each frame</text>

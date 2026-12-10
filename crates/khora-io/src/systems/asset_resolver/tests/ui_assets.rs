@@ -12,115 +12,82 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! UI assets: the resolver gives each `UiText` the font it names and
-//! loads every `UiImage` texture into the shared `Assets<CpuTexture>`.
+//! UI assets: the font a `UiText` names and the texture a `UiImage` names are
+//! asked for like any reference, land in the store, and are read from it;
+//! nothing is attached to the entity.
 
-use std::fs;
-use std::path::Path;
+use std::sync::Mutex;
 
 use khora_core::asset::font::Font;
 use khora_core::math::Vec2;
-use khora_core::renderer::api::resource::CpuTexture;
-use khora_data::ui::components::{UiImage, UiText, UiTransform};
-use khora_telemetry::MetricsRegistry;
-use tempfile::TempDir;
+use khora_core::sync::LockExt;
+use khora_core::ui::text::{
+    FontError, FontFamily, ShapeError, ShapeRequest, ShapedText, TextShaper,
+};
+use khora_data::ui::{UiImage, UiText, UiTextLayout, UiTransform};
 
+use super::watched_references::{png, Project};
 use super::*;
-use crate::asset::{FileLoader, IndexBuilder};
 
-/// A project assets dir on disk, served by a real `AssetService` in a runtime.
-///
-/// Its decoders are the registered ones; the runtime holds a shared
-/// `AssetStore`.
-struct Project {
-    _dir: TempDir,
-    service: Arc<Mutex<AssetService>>,
-    store: AssetStore,
-    runtime: Runtime,
+/// The bytes of a font file; the font decoder keeps them as they are.
+// A TrueType file starts with these bytes: the font decoder reads only
+// what does.
+const FONT_BYTES: &[u8] = b"\0\x01\0\0font file bytes";
+
+/// A `TextShaper` that records the fonts it is given; it knows the built-in
+/// face from the start and shapes in every font it was given, in no glyph.
+#[derive(Default)]
+struct RecordingShaper {
+    registered: Mutex<Vec<(AssetUUID, Vec<u8>)>>,
 }
 
-impl Project {
-    fn new(files: &[(&str, Vec<u8>)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        for (rel, bytes) in files {
-            write_file(dir.path(), rel, bytes);
+impl RecordingShaper {
+    /// Every registration, in call order.
+    fn registrations(&self) -> Vec<(AssetUUID, Vec<u8>)> {
+        self.registered.lock_recovered().clone()
+    }
+}
+
+impl TextShaper for RecordingShaper {
+    fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<FontFamily, FontError> {
+        self.registered.lock_recovered().push((id, data.to_vec()));
+        Ok(FontFamily {
+            name: "Recorded".to_owned(),
+        })
+    }
+
+    fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedText, ShapeError> {
+        let known = request.font == Font::BUILT_IN
+            || self
+                .registered
+                .lock_recovered()
+                .iter()
+                .any(|(id, _)| *id == request.font);
+        if !known {
+            return Err(ShapeError::UnknownFont(request.font));
         }
-        let index_bytes = IndexBuilder::new(crate::trust::FileGuard::new(
-            dir.path(),
-            crate::trust::Trust::Project,
-            crate::trust::Refusals::detached(),
-        ))
-        .build_index_bytes()
-        .unwrap();
-        let mut service = AssetService::new(
-            &index_bytes,
-            Box::new(FileLoader::new(dir.path())),
-            Arc::new(MetricsRegistry::new()),
-            None,
-        )
-        .unwrap();
-        service.register_inventory_decoders();
-        let service = Arc::new(Mutex::new(service));
-
-        let store = AssetStore::new();
-        let mut runtime = Runtime::default();
-        runtime.resources.insert(store.clone());
-        runtime.resources.insert(khora_core::lane::Reserve::new());
-        runtime.services.insert(service.clone());
-        Self {
-            _dir: dir,
-            service,
-            store,
-            runtime,
-        }
-    }
-
-    /// Frames of the resolver until what it asked for is decoded off
-    /// the frame and taken in at a boundary.
-    fn resolve(&self, world: &mut World) {
-        resolve_settled(world, &self.runtime);
-    }
-
-    fn font(&self, uuid: &AssetUUID) -> Option<AssetHandle<Font>> {
-        self.store
-            .store::<Font>()
-            .read()
-            .unwrap()
-            .get(uuid)
-            .cloned()
-    }
-
-    fn texture(&self, uuid: &AssetUUID) -> Option<AssetHandle<CpuTexture>> {
-        self.store
-            .store::<CpuTexture>()
-            .read()
-            .unwrap()
-            .get(uuid)
-            .cloned()
-    }
-
-    fn load_count(&self) -> usize {
-        self.service.lock().unwrap().load_count()
+        Ok(ShapedText {
+            glyphs: Vec::new(),
+            size: Vec2::ZERO,
+            lines: 1,
+        })
     }
 }
 
-fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
-    let path = root.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
+/// A project of `files` whose runtime also holds a recording shaper.
+fn project_with_a_shaper(files: &[(&str, Vec<u8>)]) -> (Project, Arc<RecordingShaper>) {
+    let mut project = Project::new(files);
+    let shaper = Arc::new(RecordingShaper::default());
+    let backend: Arc<dyn TextShaper> = shaper.clone();
+    project.runtime.backends.insert(backend);
+    (project, shaper)
 }
 
-/// A real PNG of `width` x `height`, encoded in memory.
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let img = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
-    image::DynamicImage::ImageRgba8(img)
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .expect("encode png");
-    bytes
+/// Runs frames until nothing more is filed, each followed by the `loading` family's run.
+fn settle(project: &Project, world: &mut World) {
+    crate::systems::asset_intake::tests::settle(&project.runtime, world, |world| {
+        project.frame(world);
+    });
 }
 
 fn transform() -> UiTransform {
@@ -131,134 +98,228 @@ fn transform() -> UiTransform {
     }
 }
 
-fn text(font: AssetUUID) -> UiText {
+/// A text naming the font asset `font`; `None` for the built-in face.
+fn text(font: Option<AssetUUID>) -> UiText {
     UiText {
         content: "Hello".to_owned(),
-        font,
+        font: font.map(AssetRef::Asset),
         ..Default::default()
     }
 }
 
-fn font_handle(uuid: AssetUUID, data: &[u8]) -> HandleComponent<Font> {
-    HandleComponent {
-        handle: AssetHandle::new(Font {
-            name: "Stale".to_owned(),
-            data: data.to_vec(),
-        }),
-        uuid,
+/// An image naming the texture asset `texture`.
+fn image(texture: AssetUUID) -> UiImage {
+    UiImage {
+        texture: Some(AssetRef::Asset(texture)),
     }
 }
 
-/// The bytes of a font file; the font decoder keeps them as they are.
-// A TrueType file starts with these bytes: the font decoder reads only
-// what does.
-const FONT_BYTES: &[u8] = b"\0\x01\0\0font file bytes";
+/// The names of the components `entity` holds, sorted.
+fn held(world: &World, entity: EntityId) -> Vec<String> {
+    let mut names: Vec<String> = world
+        .components()
+        .iter()
+        .filter(|vtable| world.row(entity, vtable.key).is_some())
+        .map(|vtable| vtable.name.to_string())
+        .collect();
+    names.sort();
+    names
+}
 
+/// **A text's font is loaded, and the text shaped with it**: the font lands
+/// in the store, the shaper is given its file, the text is laid out in it,
+/// and the entity is given nothing but its layout.
 #[test]
-fn a_text_naming_a_font_asset_gets_its_handle_and_the_font_lands_in_the_store() {
+fn a_text_font_is_loaded_and_shaped() {
     let path = "fonts/body.ttf";
     let font = AssetUUID::new_v5(path);
-    let project = Project::new(&[(path, FONT_BYTES.to_vec())]);
+    let (project, shaper) = project_with_a_shaper(&[(path, FONT_BYTES.to_vec())]);
     let mut world = World::new();
-    let entity = world.spawn((transform(), text(font)));
+    let entity = world.spawn((transform(), text(Some(font))));
 
-    project.resolve(&mut world);
+    settle(&project, &mut world);
+    project.run_system(&mut world, "ui_text_layout");
 
-    let resolved = world
-        .get::<HandleComponent<Font>>(entity)
-        .expect("the text's font is resolved onto the entity");
-    assert_eq!(resolved.uuid, font);
-    assert_eq!(resolved.handle.data, FONT_BYTES);
     let stored = project
-        .font(&font)
-        .expect("the font is loaded into Assets<Font>");
+        .stored::<Font>(&font)
+        .expect("the font lands in the store");
     assert_eq!(stored.data, FONT_BYTES);
-}
-
-#[test]
-fn a_font_handle_naming_another_font_is_replaced_by_the_named_one() {
-    let path = "fonts/title.ttf";
-    let font = AssetUUID::new_v5(path);
-    let project = Project::new(&[(path, FONT_BYTES.to_vec())]);
-    let mut world = World::new();
-    let entity = world.spawn((
-        transform(),
-        text(font),
-        font_handle(AssetUUID::new(), b"former font"),
-    ));
-
-    project.resolve(&mut world);
-
-    let resolved = world
-        .get::<HandleComponent<Font>>(entity)
-        .expect("the entity keeps a font handle");
-    assert_eq!(resolved.uuid, font, "the handle follows the text's font");
-    assert_eq!(resolved.handle.data, FONT_BYTES);
-}
-
-#[test]
-fn a_resolved_font_is_not_loaded_again() {
-    let path = "fonts/body.ttf";
-    let font = AssetUUID::new_v5(path);
-    let project = Project::new(&[(path, FONT_BYTES.to_vec())]);
-    let mut world = World::new();
-    world.spawn((transform(), text(font)));
-
-    project.resolve(&mut world);
-    let loads = project.load_count();
-    project.resolve(&mut world);
-
-    assert_eq!(loads, 1, "the font is loaded once");
-    assert_eq!(project.load_count(), loads, "steady state loads nothing");
-}
-
-#[test]
-fn a_built_in_font_loads_nothing_and_drops_a_stale_handle() {
-    let project = Project::new(&[]);
-    let mut world = World::new();
-    let entity = world.spawn((
-        transform(),
-        text(Font::BUILT_IN),
-        font_handle(AssetUUID::new(), b"former font"),
-    ));
-
-    project.resolve(&mut world);
-
-    assert_eq!(project.load_count(), 0, "the built-in face is no asset");
-    assert!(
-        world.get::<HandleComponent<Font>>(entity).is_none(),
-        "a text in the built-in font holds no font handle"
+    assert_eq!(
+        shaper.registrations(),
+        vec![(font, FONT_BYTES.to_vec())],
+        "the shaper is given the stored font's file"
+    );
+    assert_eq!(
+        world.get::<UiTextLayout>(entity).map(|layout| layout.font),
+        Some(font),
+        "the text is laid out in its font"
+    );
+    assert_eq!(
+        held(&world, entity),
+        vec!["UiText", "UiTextLayout", "UiTransform"],
+        "no component is attached but the layout"
     );
 }
 
+/// **A text naming no font is shaped in the built-in face**: nothing is
+/// asked of the service, nothing is registered with the shaper.
 #[test]
-fn a_ui_image_texture_is_loaded_into_the_store() {
-    let path = "ui/icon.png";
-    let texture = AssetUUID::new_v5(path);
-    let project = Project::new(&[(path, png(3, 2))]);
+fn a_text_without_font_uses_the_built_in_face() {
+    let (project, shaper) = project_with_a_shaper(&[]);
     let mut world = World::new();
-    world.spawn((transform(), UiImage { texture }));
+    let entity = world.spawn((transform(), text(None)));
 
-    project.resolve(&mut world);
+    for frame in 0..3 {
+        assert_eq!(
+            project.frame(&mut world).requested,
+            0,
+            "frame {frame}: the built-in face is asked of no file"
+        );
+        assert_eq!(project.decode(), 0, "frame {frame}: no decode filed");
+    }
+    project.run_system(&mut world, "ui_text_layout");
 
-    let stored = project
-        .texture(&texture)
-        .expect("the image is loaded into Assets<CpuTexture>");
-    assert_eq!((stored.size.width, stored.size.height), (3, 2));
+    assert_eq!(
+        world.get::<UiTextLayout>(entity).map(|layout| layout.font),
+        Some(Font::BUILT_IN),
+        "the text is laid out in the built-in face"
+    );
+    assert!(shaper.registrations().is_empty(), "nothing registered");
 }
 
+/// **A UI image's texture is asked for once**, when its row is written: it
+/// lands, and the frames after ask for nothing, though the image stays.
 #[test]
-fn a_ui_image_texture_already_in_the_store_is_not_reloaded() {
+fn a_ui_image_texture_is_requested_once() {
     let path = "ui/icon.png";
     let texture = AssetUUID::new_v5(path);
     let project = Project::new(&[(path, png(3, 2))]);
     let mut world = World::new();
-    world.spawn((transform(), UiImage { texture }));
+    world.spawn((transform(), image(texture)));
 
-    project.resolve(&mut world);
-    let loads = project.load_count();
-    project.resolve(&mut world);
+    assert_eq!(
+        project.frame(&mut world).requested,
+        1,
+        "the written row asks for its texture"
+    );
+    assert_eq!(project.decode(), 1, "the texture is filed for decoding");
+    project.frame(&mut world);
 
-    assert_eq!(loads, 1, "the image is loaded once");
-    assert_eq!(project.load_count(), loads, "steady state loads nothing");
+    let stored = project
+        .stored::<CpuTexture>(&texture)
+        .expect("the texture lands in the store");
+    assert_eq!((stored.size.width, stored.size.height), (3, 2));
+    for frame in 0..10 {
+        assert_eq!(
+            project.frame(&mut world),
+            Resolved::default(),
+            "frame {frame}: no row read, nothing asked"
+        );
+        assert_eq!(project.decode(), 0, "frame {frame}: no request filed");
+    }
+}
+
+/// **Texts naming one font share one decode** and one copy in the store.
+#[test]
+fn texts_naming_one_font_share_one_decode() {
+    let path = "fonts/body.ttf";
+    let font = AssetUUID::new_v5(path);
+    let project = Project::new(&[(path, FONT_BYTES.to_vec())]);
+    let mut world = World::new();
+    world.spawn((transform(), text(Some(font))));
+    world.spawn((transform(), text(Some(font))));
+    watch::<Font>(&project.store);
+
+    project.frame(&mut world);
+    assert_eq!(project.decode(), 1, "the font is decoded once");
+    settle(&project, &mut world);
+
+    assert_eq!(
+        arrived::<Font>(&project.store),
+        vec![Arrival {
+            uuid: font,
+            kind: ArrivalKind::Landed,
+        }],
+        "one copy, landed once"
+    );
+}
+
+/// **A text renamed to another font has that font loaded**, and a text
+/// renamed to the built-in face asks for nothing.
+#[test]
+fn a_text_renamed_to_another_font_has_it_loaded() {
+    let (title, body) = ("fonts/title.ttf", "fonts/body.ttf");
+    let (title_id, body_id) = (AssetUUID::new_v5(title), AssetUUID::new_v5(body));
+    let project = Project::new(&[
+        (title, b"\0\x01\0\0title bytes".to_vec()),
+        (body, b"\0\x01\0\0body bytes".to_vec()),
+    ]);
+    let mut world = World::new();
+    let entity = world.spawn((transform(), text(None)));
+    settle(&project, &mut world);
+
+    for (font, bytes) in [
+        (title_id, b"\0\x01\0\0title bytes".as_slice()),
+        (body_id, b"\0\x01\0\0body bytes".as_slice()),
+    ] {
+        world.get_mut::<UiText>(entity).expect("a text").font = Some(AssetRef::Asset(font));
+        settle(&project, &mut world);
+        assert_eq!(
+            project.stored::<Font>(&font).map(|copy| copy.data.clone()),
+            Some(bytes.to_vec()),
+            "the font the text now names lands"
+        );
+    }
+
+    world.get_mut::<UiText>(entity).expect("a text").font = None;
+    assert_eq!(
+        project.frame(&mut world).requested,
+        0,
+        "the built-in face is asked of no file"
+    );
+    assert_eq!(project.decode(), 0);
+}
+
+/// **A UI image that fails to decode is not decoded again on every frame.**
+#[test]
+fn a_ui_image_that_fails_to_decode_is_not_decoded_again_every_frame() {
+    let path = "ui/broken.png";
+    let texture = AssetUUID::new_v5(path);
+    let project = Project::new(&[(path, b"not an image".to_vec())]);
+    let mut world = World::new();
+    world.spawn((transform(), image(texture)));
+
+    project.frame(&mut world);
+    assert_eq!(project.decode(), 1, "the image is filed once");
+    for frame in 0..10 {
+        project.frame(&mut world);
+        assert_eq!(project.decode(), 0, "frame {frame}: the failure is kept");
+    }
+    assert!(
+        project.stored::<CpuTexture>(&texture).is_none(),
+        "undecodable bytes give no texture"
+    );
+}
+
+/// **A text font that fails to load is not decoded again on every frame.**
+#[test]
+fn a_text_font_that_fails_to_load_is_not_decoded_again_every_frame() {
+    let path = "fonts/gone.ttf";
+    let font = AssetUUID::new_v5(path);
+    let project = Project::new(&[(path, FONT_BYTES.to_vec())]);
+    // The font is indexed, then its file disappears.
+    std::fs::remove_file(project.dir.path().join(path)).expect("remove the font file");
+    let mut world = World::new();
+    world.spawn((transform(), text(Some(font))));
+
+    project.frame(&mut world);
+    assert_eq!(project.decode(), 1, "the font is filed once");
+    for frame in 0..10 {
+        project.frame(&mut world);
+        assert_eq!(project.decode(), 0, "frame {frame}: the failure is kept");
+    }
+    assert!(
+        project.stored::<Font>(&font).is_none(),
+        "a missing font lands nothing"
+    );
 }

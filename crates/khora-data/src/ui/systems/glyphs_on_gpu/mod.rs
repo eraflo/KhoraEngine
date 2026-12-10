@@ -19,24 +19,26 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use khora_core::asset::font::Font;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::renderer::GraphicsDevice;
+use khora_core::sync::RwLockExt;
 use khora_core::ui::text::{GlyphImage, GlyphKey, GlyphKind, GlyphRasterizer};
 use khora_core::Runtime;
 
-use super::text_layout::new_fonts;
-use crate::ecs::{
-    Changed, ComponentKey, DataSystemRegistration, HandleComponent, SystemContext, TickPhase, World,
-};
+use crate::ecs::{Changed, ComponentKey, DataSystemRegistration, SystemContext, TickPhase, World};
 use crate::ui::glyph_atlas::{LeftOut, Placement};
 use crate::ui::{GlyphAtlas, UiTextLayout};
+use crate::AssetStore;
+
+/// The reader `glyphs_on_gpu` reads the store's font arrivals as.
+const GLYPHS_ON_GPU: &str = "glyphs_on_gpu";
 
 /// Makes every glyph of the layouts changed since `ctx.since` resident in the
 /// glyph atlas.
 ///
-/// It first registers the fonts new this run with the rasteriser. An atlas
+/// It first registers with the rasteriser the fonts that landed in the store
+/// or were replaced since its last run. An atlas
 /// built again holds the glyphs of every layout.
 pub(crate) fn glyphs_on_gpu(
     world: &mut World,
@@ -54,7 +56,21 @@ pub(crate) fn glyphs_on_gpu(
 
     // A font whose file is new: registered, and its glyphs made again.
     let mut new = HashSet::new();
-    for (font, handle) in new_fonts(world, ctx.since) {
+    let arrived = runtime
+        .resources
+        .get::<AssetStore>()
+        .map(|store| {
+            store
+                .store::<khora_core::asset::font::Font>()
+                .read_recovered()
+                .changes(GLYPHS_ON_GPU)
+                .arrived
+        })
+        .unwrap_or_default();
+    for (font, handle) in arrived {
+        if font == khora_core::asset::font::Font::BUILT_IN {
+            continue;
+        }
         if let Err(error) = rasterizer.register_font(font, Arc::from(&handle.data[..])) {
             log::warn!("glyphs_on_gpu: font {font} cannot be read: {error}");
         }
@@ -230,10 +246,7 @@ inventory::submit! {
         run: glyphs_on_gpu,
         order_hint: 0,
         runs_after: &["ui_text_layout"],
-        observes: &[
-            ComponentKey::of::<UiTextLayout>,
-            ComponentKey::of::<HandleComponent<Font>>,
-        ],
+        observes: &[ComponentKey::of::<UiTextLayout>],
         role: crate::ecs::Role::Upkeep,
     }
 }

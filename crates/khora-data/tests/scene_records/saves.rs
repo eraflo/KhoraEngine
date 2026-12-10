@@ -18,9 +18,13 @@
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_core::script::{FrozenValue, ScriptSnapshot, ScriptValue};
-use khora_data::ecs::{BodyMotion, FieldKind, Light, Name, Tag, Transform};
+use khora_data::ecs::{
+    AssetRef, AudioSource, BodyMotion, FieldKind, Light, Name, PlaybackState, Tag, Transform,
+};
 use khora_data::flow::companion::{companion_row, companion_snapshot};
-use khora_data::scene::{capture_save, compose, prepare_game, SaveRecord};
+use khora_data::scene::{
+    capture_save, compose, prepare_game, read_save_file, write_save_file, SaveRecord,
+};
 
 use super::declared_components::{
     attach, declare_behavior, field, field_of, fields_of, set_field, with_fields,
@@ -408,6 +412,65 @@ fn a_resumable_runtime_component_is_kept_and_a_non_resumable_one_is_not() {
         Some(ScriptValue::Float(4.0)),
         "the behavior's field, as the run tuned it"
     );
+}
+
+/// **A game save keeps a playback state.**
+///
+/// A source's state comes back from a game save through every encoding, so
+/// its sound resumes where it was and a one-shot that ended stays ended; a
+/// scene never holds it.
+#[test]
+fn a_game_save_keeps_a_playback_state() {
+    let bell = AssetUUID::new_v5("sounds/bell.wav");
+    let mut world = World::new();
+    let sources = [
+        PlaybackState::at(bell, 1234.5),
+        PlaybackState::ended(bell, 4096.0),
+    ]
+    .map(|state| {
+        let source = world.spawn((
+            Transform::identity(),
+            AudioSource::new(AssetRef::Asset(bell)),
+        ));
+        world.mark_authored(source).expect("authored");
+        (source, state)
+    });
+    let base = capture_world(&world).expect("captures");
+    for (source, state) in &sources {
+        world
+            .add_component(*source, state.clone())
+            .expect("the source plays");
+    }
+    let sources = sources.map(|(source, state)| (id(&world, source), state));
+
+    let scene = capture_world(&world).expect("captures");
+    for (source, state) in &sources {
+        assert!(
+            cells_of(&scene, *source)
+                .iter()
+                .all(|(name, _)| name != "PlaybackState"),
+            "a scene never holds a playback state ({state:?})"
+        );
+    }
+
+    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    for (name, encoding) in every_encoding() {
+        let file = write_save_file(&save, encoding)
+            .unwrap_or_else(|e| panic!("{name}: the save encodes: {e}"));
+        let file = khora_core::scene::SceneFile::from_bytes(&file.to_bytes())
+            .unwrap_or_else(|e| panic!("{name}: the save file parses: {e:?}"));
+        let back = read_save_file(&file).unwrap_or_else(|e| panic!("{name}: the save reads: {e}"));
+
+        let dst = load(&through(&base, name, encoding), &back);
+
+        for (source, state) in &sources {
+            assert_eq!(
+                dst.get::<PlaybackState>(twin(&dst, *source)),
+                Some(state),
+                "{name}: the loaded source resumes its sound where it was"
+            );
+        }
+    }
 }
 
 /// An entity inside resumed state — a register of a sequence frozen at an

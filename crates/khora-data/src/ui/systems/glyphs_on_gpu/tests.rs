@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! The `glyphs_on_gpu` `DataSystem`, run against a device that records the
-//! textures it makes, what is uploaded into them and what is destroyed, and a
-//! rasteriser that records what it is asked.
+//! textures it makes, what is uploaded into them and what is destroyed, a
+//! rasteriser that records what it is asked, and the asset store its fonts
+//! land in.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -39,17 +40,16 @@ use khora_core::renderer::api::resource::{
 use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId};
 use khora_core::renderer::error::ResourceError;
 use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice};
-use khora_core::sync::LockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::{
     FontError, GlyphImage, GlyphKey, GlyphKind, GlyphRasterizer, ShapedGlyph,
 };
 use khora_core::Runtime;
 
 use super::glyphs_on_gpu;
-use crate::ecs::{
-    ComponentKey, DataSystemRegistration, HandleComponent, SystemContext, Tick, TickPhase, World,
-};
+use crate::ecs::{ComponentKey, DataSystemRegistration, SystemContext, Tick, TickPhase, World};
 use crate::ui::{GlyphAtlas, UiTextLayout, UiTransform};
+use crate::AssetStore;
 
 /// A font asset the tests load.
 const BODY: AssetUUID = AssetUUID::from_bytes(*b"khora:test:body!");
@@ -421,11 +421,13 @@ const ALL: Parts = Parts {
     atlas: true,
 };
 
-/// A world, a runtime and the system's last-seen tick: each `run` is one run
-/// of the system as the runner makes it, handed the tick of its previous run.
+/// A world, a runtime holding an asset store and the system's last-seen tick:
+/// each `run` is one run of the system as the runner makes it, handed the tick
+/// of its previous run.
 struct Scene {
     world: World,
     runtime: Runtime,
+    store: AssetStore,
     device: Arc<GlyphDevice>,
     rasterizer: Arc<FakeRasterizer>,
     atlas: Arc<GlyphAtlas>,
@@ -443,13 +445,15 @@ impl Scene {
         Self::build(GlyphAtlas::new(size), ALL)
     }
 
-    /// A scene whose runtime holds only the `parts` asked for. The device,
-    /// the rasteriser and the atlas are kept to be read either way.
+    /// A scene whose runtime holds the store and only the `parts` asked for.
+    /// The device, the rasteriser and the atlas are kept to be read either way.
     fn build(atlas: GlyphAtlas, parts: Parts) -> Self {
         let device = Arc::new(GlyphDevice::default());
         let rasterizer = Arc::new(FakeRasterizer::default());
         let atlas = Arc::new(atlas);
+        let store = AssetStore::new();
         let mut runtime = Runtime::new();
+        runtime.resources.insert(store.clone());
         if parts.device {
             let backend: Arc<dyn GraphicsDevice> = device.clone();
             runtime.backends.insert(backend);
@@ -464,6 +468,7 @@ impl Scene {
         Self {
             world: World::new(),
             runtime,
+            store,
             device,
             rasterizer,
             atlas,
@@ -471,23 +476,19 @@ impl Scene {
         }
     }
 
-    /// Spawns a laid-out text in `font`, with no font handle.
+    /// Spawns a laid-out text in `font`.
     fn text(&mut self, font: AssetUUID, glyphs: &[(u16, f32)]) -> EntityId {
         self.world
             .spawn((UiTransform::default(), layout(font, SIZE, glyphs)))
     }
 
-    /// Spawns a laid-out text holding `handle`, in the font it names.
-    fn text_with_handle(
-        &mut self,
-        handle: &HandleComponent<Font>,
-        glyphs: &[(u16, f32)],
-    ) -> EntityId {
-        self.world.spawn((
-            UiTransform::default(),
-            layout(handle.uuid, SIZE, glyphs),
-            handle.clone(),
-        ))
+    /// Puts a font of `data` in the store under `uuid`: it lands, or replaces
+    /// the copy there.
+    fn font(&self, uuid: AssetUUID, data: &[u8]) {
+        self.store
+            .store::<Font>()
+            .write_recovered()
+            .insert(uuid, font_copy(data));
     }
 
     /// Lays `entity`'s text out again, as `ui_text_layout` does when its text
@@ -569,14 +570,12 @@ fn key(font: AssetUUID, id: u16) -> GlyphKey {
     GlyphKey::new(font, id, SIZE, 0.0)
 }
 
-fn font_handle(uuid: AssetUUID, data: &[u8]) -> HandleComponent<Font> {
-    HandleComponent {
-        handle: AssetHandle::new(Font {
-            name: "Body".to_owned(),
-            data: data.to_vec(),
-        }),
-        uuid,
-    }
+/// A copy of a font whose file is `data`.
+fn font_copy(data: &[u8]) -> AssetHandle<Font> {
+    AssetHandle::new(Font {
+        name: "Body".to_owned(),
+        data: data.to_vec(),
+    })
 }
 
 // --- resident after one run ---
@@ -605,11 +604,10 @@ fn every_glyph_of_a_layout_is_resident_after_one_run() {
 #[test]
 fn a_glyph_is_keyed_by_its_layout_s_font_and_size_and_its_own_x() {
     let mut scene = Scene::new();
-    let body = font_handle(BODY, b"body v1");
+    scene.font(BODY, b"body v1");
     scene.world.spawn((
         UiTransform::default(),
         layout(BODY, 15.9, &[(b'a' as u16, 3.27)]),
-        body,
     ));
 
     scene.run();
@@ -1075,15 +1073,15 @@ fn more_glyphs_in_use_than_an_empty_atlas_holds_neither_hangs_nor_panics() {
 /// **A reloaded font registers with the rasteriser once, and its glyphs are
 /// rasterised again.**
 ///
-/// The resolver replaces the handle on every text in the font, and
-/// `ui_text_layout` lays those texts out again; the glyphs of the old file are
-/// not drawn for the new one. A text in another font keeps its glyphs.
+/// Its copy is replaced in the store, and `ui_text_layout` lays its texts out
+/// again; the glyphs of the old file are not drawn for the new one. A text in
+/// another font keeps its glyphs.
 #[test]
 fn a_reloaded_font_registers_once_and_its_glyphs_are_rasterised_again() {
     let mut scene = Scene::new();
-    let v1 = font_handle(BODY, b"body v1");
-    let first = scene.text_with_handle(&v1, &chars("a"));
-    let second = scene.text_with_handle(&v1, &chars("b"));
+    scene.font(BODY, b"body v1");
+    let first = scene.text(BODY, &chars("a"));
+    let second = scene.text(BODY, &chars("b"));
     scene.text(Font::BUILT_IN, &chars("a"));
     scene.run();
     assert_eq!(
@@ -1095,9 +1093,8 @@ fn a_reloaded_font_registers_once_and_its_glyphs_are_rasterised_again() {
     let built_in_a = key(Font::BUILT_IN, b'a' as u16);
     assert_eq!(scene.rasterizer.times_asked(&a), 1);
 
-    let v2 = font_handle(BODY, b"body v2");
+    scene.font(BODY, b"body v2");
     for (entity, text) in [(first, "a"), (second, "b")] {
-        assert!(scene.world.set_component(entity, v2.clone()));
         scene.relayout(entity, BODY, &chars(text));
     }
     scene.run();
@@ -1123,16 +1120,16 @@ fn a_reloaded_font_registers_once_and_its_glyphs_are_rasterised_again() {
 
 /// **A text spawned in a font already registered registers nothing.**
 ///
-/// It shares the handle the other texts hold, so its font's file is not new,
-/// and the glyphs it shares with them are not made again.
+/// Its font's copy in the store is the one registered, so its file is not
+/// new, and the glyphs it shares with the other texts are not made again.
 #[test]
 fn a_text_spawned_in_a_font_already_registered_registers_nothing() {
     let mut scene = Scene::new();
-    let shared = font_handle(BODY, b"body v1");
-    scene.text_with_handle(&shared, &chars("a"));
+    scene.font(BODY, b"body v1");
+    scene.text(BODY, &chars("a"));
     scene.run();
 
-    scene.text_with_handle(&shared, &chars("ab"));
+    scene.text(BODY, &chars("ab"));
     scene.run();
 
     assert_eq!(
@@ -1143,13 +1140,13 @@ fn a_text_spawned_in_a_font_already_registered_registers_nothing() {
     assert!(scene.atlas.slot(&key(BODY, b'b' as u16)).is_some());
 }
 
-/// **A handle named after the built-in font is never registered**: the
-/// built-in face is the engine's, never a handle's to replace.
+/// **A font stored under the built-in face's id is never registered**: the
+/// built-in face is the engine's, never a stored copy's to replace.
 #[test]
-fn a_handle_named_after_the_built_in_font_is_never_registered() {
+fn a_font_stored_under_the_built_in_id_is_never_registered() {
     let mut scene = Scene::new();
     scene.text(Font::BUILT_IN, &chars("a"));
-    scene.world.spawn(font_handle(Font::BUILT_IN, b"impostor"));
+    scene.font(Font::BUILT_IN, b"impostor");
 
     scene.run();
 
@@ -1167,11 +1164,11 @@ fn a_handle_named_after_the_built_in_font_is_never_registered() {
 // --- a missing entry ---
 
 /// The texts the missing-entry tests run over: one built-in, one in a font
-/// with its handle.
+/// the store holds.
 fn spawn_texts(scene: &mut Scene) {
     scene.text(Font::BUILT_IN, &chars("Built in"));
-    let body = font_handle(BODY, b"body v1");
-    scene.text_with_handle(&body, &chars("Body"));
+    scene.font(BODY, b"body v1");
+    scene.text(BODY, &chars("Body"));
 }
 
 /// **Without a device nothing happens**: no font registered, no glyph
@@ -1241,12 +1238,12 @@ fn without_an_atlas_nothing_happens() {
 // --- the registration ---
 
 /// **Registered in `PreExtract`, after `ui_text_layout`, observing the layout
-/// and the font handle.**
+/// alone.**
 ///
-/// The layouts it reads are written by `ui_text_layout` the same tick, and the
-/// two observed components are what it reads `Changed` of.
+/// The layouts it reads are written by `ui_text_layout` the same tick; the
+/// fonts it registers are read from the store's arrivals, not a component.
 #[test]
-fn the_registration_runs_in_pre_extract_after_ui_text_layout_observing_layout_and_font() {
+fn the_registration_runs_in_pre_extract_after_ui_text_layout_observing_the_layout() {
     let registration = inventory::iter::<DataSystemRegistration>
         .into_iter()
         .find(|registration| registration.name == "glyphs_on_gpu")
@@ -1259,13 +1256,62 @@ fn the_registration_runs_in_pre_extract_after_ui_text_layout_observing_layout_an
         registration.runs_after
     );
     let observed: Vec<ComponentKey> = registration.observes.iter().map(|key| key()).collect();
-    assert!(
-        observed.contains(&ComponentKey::of::<UiTextLayout>()),
-        "observes UiTextLayout"
+    assert_eq!(
+        observed,
+        vec![ComponentKey::of::<UiTextLayout>()],
+        "observes UiTextLayout, and nothing else"
     );
+}
+
+// --- the store's fonts ---
+
+/// **A font that lands is registered, and its laid-out glyphs made.**
+///
+/// A text laid out in a font before its copy reached the store gets its
+/// glyphs made again once the font lands and is registered.
+#[test]
+fn a_font_that_lands_is_registered_and_its_glyphs_made_again() {
+    let mut scene = Scene::new();
+    scene.text(BODY, &chars("a"));
+    scene.run();
     assert!(
-        observed.contains(&ComponentKey::of::<HandleComponent<Font>>()),
-        "observes the font handle"
+        scene.rasterizer.registrations().is_empty(),
+        "the premise: no font stored yet"
+    );
+
+    scene.font(BODY, b"body v1");
+    scene.run();
+
+    assert_eq!(
+        scene.rasterizer.registrations(),
+        vec![(BODY, b"body v1".to_vec())]
+    );
+    assert_eq!(
+        scene.rasterizer.times_asked(&key(BODY, b'a' as u16)),
+        2,
+        "'a' made again in the registered font"
+    );
+}
+
+/// **The glyphs read the store's fonts with a reader of their own**: the
+/// text layout reading the arrivals first takes nothing from them.
+#[test]
+fn a_font_read_by_the_text_layout_is_still_registered_for_the_glyphs() {
+    let mut scene = Scene::new();
+    scene.run();
+    scene.font(BODY, b"body v1");
+    scene.text(BODY, &chars("a"));
+    let _ = scene
+        .store
+        .store::<Font>()
+        .read_recovered()
+        .arrivals("ui_text_layout");
+
+    scene.run();
+
+    assert_eq!(
+        scene.rasterizer.registrations(),
+        vec![(BODY, b"body v1".to_vec())]
     );
 }
 
@@ -1405,16 +1451,16 @@ fn rebuilding_the_mask_atlas_rasterises_no_colour_glyph_nor_space_again() {
 
 /// **Attaching a layout to a text does not make its font new.**
 ///
-/// The font's file was registered when its handle arrived; `ui_text_layout`
+/// The font's file was registered when its copy landed; `ui_text_layout`
 /// attaching the text's first layout later moves the entity's row, which is not
 /// a new file: the rasteriser is not handed the font again, and its glyphs are
 /// not made again.
 #[test]
 fn attaching_a_layout_to_a_text_does_not_make_its_font_new() {
     let mut scene = Scene::new();
-    let body = font_handle(BODY, b"body v1");
-    scene.text_with_handle(&body, &chars("a"));
-    let later = scene.world.spawn((UiTransform::default(), body.clone()));
+    scene.font(BODY, b"body v1");
+    scene.text(BODY, &chars("a"));
+    let later = scene.world.spawn(UiTransform::default());
     scene.run();
     assert_eq!(scene.rasterizer.registrations().len(), 1);
 

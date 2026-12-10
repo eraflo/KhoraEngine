@@ -52,8 +52,20 @@ audio mix bus  ──→  device callback fills the output buffer
 The lane never queries the World and never touches the device directly. It reads
 the projected View, mixes, and writes the bus — a clean CLAD descent. Where each
 source is in its sound (its playback cursor) is written into the family's deck,
-and a maintenance step applies it back onto the source components, so the lane
-itself stays a read-and-write-outputs projector rather than a World mutator.
+and a maintenance step applies it back onto the source's entity, as a
+`PlaybackState` component of its own (runtime state: never in a scene, kept by a
+game save), so the lane
+itself stays a read-and-write-outputs projector rather than a World mutator. The
+source itself is not written while it plays: what its author set, and the sound
+it names, change only when edited. The state is added when the source first
+plays and stays. A one-shot that ended is marked ended, at its sound's end, so
+an autoplay source plays once, even if its sound is later reloaded longer;
+removing the state plays it again, and so does switching the source to loop.
+The state names the sound it is a position in: give the source another sound and
+the old state no longer counts, so an autoplay source plays the new sound from
+its start and any other source waits to be started. While a source's sound has
+not landed yet, its state waits unchanged: a loaded game save resumes each sound
+where it was once the sound is decoded.
 
 The audio family honours a **scope**: switched on for the entities holding one
 marker component only (`Activation::scope`, as the editor's sound preview does),
@@ -61,8 +73,8 @@ it mixes those entities' sources and no other.
 
 ## The spatial model
 
-Two ECS components define the scene. A **source** carries the sound handle, a
-volume, a priority and looping/autoplay flags; a **listener** marks the entity
+Two ECS components define the scene. A **source** names its sound (an asset
+reference, saved with the scene), a volume, a priority and looping/autoplay flags; a **listener** marks the entity
 whose pose is the ear. The first entity carrying the listener component (together
 with a world-space transform) is the active listener.
 

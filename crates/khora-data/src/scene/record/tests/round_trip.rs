@@ -31,7 +31,7 @@ use khora_core::ui::types::{UiFlexDirection, UiRect, UiVal};
 
 use super::*;
 use crate::ecs::{
-    ActiveEvents, AudioListener, AudioSource, BodyMotion, Camera, Children, Collider,
+    ActiveEvents, AssetRef, AudioListener, AudioSource, BodyMotion, Camera, Children, Collider,
     GlobalTransform, KinematicCharacterController, Light, Name, Parent, PhysicsDebugData,
     ProjectionType, RigidBody, SerializableActiveEvents, SerializableAudioListener,
     SerializableAudioSource, SerializableBodyMotion, SerializableCamera, SerializableChildren,
@@ -175,6 +175,25 @@ fn busy_snapshot(target: EntityId) -> ScriptSnapshot {
             }),
         },
     }
+}
+
+/// An audio source's record holds the sound it plays as an asset reference;
+/// a source playing nothing comes back playing nothing.
+#[test]
+fn an_audio_source_record_holds_its_sound_as_an_asset() {
+    let bell = AssetUUID::new_v5("sounds/bell.wav");
+    let source = SerializableAudioSource::from(AudioSource::new(AssetRef::Asset(bell)));
+    let record = to_record(&source, &mut IdTable::default()).expect("writes");
+    assert!(
+        format!("{record:?}").contains(&format!("{:?}", Record::Asset(bell))),
+        "the sound is in the record as an asset: {record:?}"
+    );
+    let back = AudioSource::from(round_trip(&source));
+    assert_eq!(back.sound, Some(AssetRef::Asset(bell)), "the sound is kept");
+
+    let silent = SerializableAudioSource::from(AudioSource::default());
+    let back = AudioSource::from(round_trip(&silent));
+    assert_eq!(back.sound, None, "a source with no sound stays silent");
 }
 
 /// Every persisted component mirror, and every type nested in one, comes back
@@ -394,7 +413,10 @@ fn every_persisted_type_round_trips() {
     assert_round_trips(&SerializableUiColor::from(UiColor(Vec4::new(
         0.2, 0.4, 0.6, 0.8,
     ))));
-    assert_round_trips(&SerializableUiImage::from(UiImage { texture }));
+    assert_round_trips(&SerializableUiImage::from(UiImage {
+        texture: Some(AssetRef::Asset(texture)),
+    }));
+    assert_round_trips(&SerializableUiImage::from(UiImage::default()));
     assert_round_trips(&SerializableUiBorder::from(UiBorder {
         width: UiRect::all(1.0),
         color: UiColor(Vec4::new(0.0, 0.0, 0.0, 1.0)),
@@ -414,10 +436,11 @@ fn every_persisted_type_round_trips() {
     }
     assert_round_trips(&SerializableUiText::from(UiText {
         content: "Start".into(),
-        font,
+        font: Some(AssetRef::Asset(font)),
         size: 18.0,
         color: Vec4::new(1.0, 1.0, 1.0, 1.0),
     }));
+    assert_round_trips(&SerializableUiText::from(UiText::default()));
 
     // Meshes and materials, as their authored references carry them.
     for kind in [

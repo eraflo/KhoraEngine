@@ -208,7 +208,7 @@ pub fn sample_world() -> (World, Sample) {
             volume: 0.5,
             looping: true,
             autoplay: false,
-            ..AudioSource::default()
+            ..AudioSource::new(AssetRef::Asset(AssetUUID::new_v5("sounds/hum.wav")))
         },
     );
     world.set_parent(grandchild, Some(child));
@@ -319,7 +319,9 @@ pub fn sample_world() -> (World, Sample) {
             ..UiStyle::default()
         },
         UiColor(Vec4::new(0.2, 0.4, 0.6, 0.8)),
-        UiImage { texture: wall },
+        UiImage {
+            texture: Some(AssetRef::Asset(wall)),
+        },
     ));
     add(
         &mut world,
@@ -344,7 +346,7 @@ pub fn sample_world() -> (World, Sample) {
         panel,
         UiText {
             content: "Start".into(),
-            font,
+            font: Some(AssetRef::Asset(font)),
             size: 18.0,
             color: Vec4::new(1.0, 1.0, 1.0, 1.0),
         },

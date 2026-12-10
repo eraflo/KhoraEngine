@@ -50,7 +50,7 @@ pub fn registration_for(type_id: TypeId) -> Option<&'static ComponentRegistratio
 
 /// Returns the registered provenance of a component by its `type_name`.
 ///
-/// `None` for a type that never registered: a `HandleComponent<T>`, or one
+/// `None` for a type that never registered: one written by hand, or one
 /// tagged `#[component(no_serializable)]`.
 pub fn provenance_of(type_name: &str) -> Option<ComponentProvenance> {
     registration_of(type_name).map(|reg| reg.provenance)
@@ -109,17 +109,19 @@ mod tests {
         );
     }
 
-    /// No Rust component is resumable: a behavior resumes from its state companion.
+    /// The Rust components a game save resumes are exactly the listed ones.
     ///
-    /// Marking one decides how its domain reads it back on load.
+    /// Today: an audio source's place in its sound. A behavior resumes from
+    /// its state companion, registered at run time. Marking one decides how its domain reads it back on load, so a new one
+    /// is added here deliberately.
     #[test]
-    fn no_rust_component_is_resumed() {
+    fn the_resumed_rust_components_are_the_listed_ones() {
         let resumed: Vec<&str> = inventory::iter::<ComponentRegistration>
             .into_iter()
             .filter(|reg| reg.is_resumed())
             .map(|reg| reg.type_name)
             .collect();
-        assert!(resumed.is_empty(), "{resumed:?}");
+        assert_eq!(resumed, ["PlaybackState"]);
     }
 
     /// Resumable is about what the engine wrote: no component an author or a

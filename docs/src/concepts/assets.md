@@ -189,9 +189,12 @@ a reconcile, and the asset is filed again with the reference unchanged. There is
 no fallback asset. An asset whose copy left the store because its file was
 deleted comes back the same way, with its file.
 
-A UI text's font is resolved by the same system onto the entity, as a
-`HandleComponent<Font>` the text systems read; a UI image's texture goes to the
-store.
+A UI text's font, a UI image's texture and an audio source's sound are
+references like any other (`Option<AssetRef<…>>` fields): resolved by the same
+system into the store, where their readers look them up by uuid. The text
+systems follow the font store's arrivals, so a font that lands, is replaced or
+goes shapes its texts again; the audio flow folds the sound store's writes
+(`Assets::writes`) into its cache key, so a sound that lands is heard.
 
 ### References held by fields
 

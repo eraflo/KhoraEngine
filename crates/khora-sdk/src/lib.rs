@@ -220,7 +220,6 @@ pub use khora_data;
 pub use khora_core;
 pub use khora_core::math::Mat4;
 pub use khora_core::renderer::traits::RenderSystem;
-pub use khora_data::ecs::HandleComponent;
 
 // Scene I/O
 pub use khora_data::scene::ComponentRegistration;

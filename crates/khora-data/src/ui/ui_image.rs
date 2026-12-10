@@ -14,22 +14,24 @@
 
 //! The image a UI element shows.
 
-use khora_core::asset::AssetUUID;
+use khora_core::renderer::api::resource::CpuTexture;
 use khora_macros::Component;
 
+use crate::ecs::AssetRef;
+
 /// Visual image of a UI element.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Component)]
+#[derive(Debug, Clone, Default, PartialEq, Component)]
 #[component(domain = Ui)]
 pub struct UiImage {
-    /// The ID of the image asset.
-    pub texture: AssetUUID,
+    /// The image shown; `None` (the default) draws the element's box alone.
+    pub texture: Option<AssetRef<CpuTexture>>,
 }
 
 impl UiImage {
     /// Returns the core UI image type.
     pub fn to_core(&self) -> khora_core::ui::types::UiImage {
         khora_core::ui::types::UiImage {
-            texture: self.texture,
+            texture: self.texture.as_ref().map(AssetRef::uuid),
         }
     }
 }
