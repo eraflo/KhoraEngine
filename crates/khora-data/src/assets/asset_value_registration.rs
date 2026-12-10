@@ -51,6 +51,10 @@ pub struct AssetValueRegistration {
     pub follow: fn(&AssetStore, &'static str, &mut Followed),
     /// Appends to a list every asset the kind's values in a store name.
     pub stored_dependencies: fn(&AssetStore, &mut Vec<NamedAsset>),
+    /// Appends to a list every asset the copy a store holds under a uuid names.
+    ///
+    /// Nothing when the store holds no copy of the kind under that uuid.
+    pub dependencies_of: fn(&AssetStore, AssetUUID, &mut Vec<NamedAsset>),
 }
 
 impl AssetValueRegistration {
@@ -64,6 +68,7 @@ impl AssetValueRegistration {
             remove: remove::<A>,
             follow: follow::<A>,
             stored_dependencies: stored_dependencies::<A>,
+            dependencies_of: dependencies_of::<A>,
         }
     }
 
@@ -166,6 +171,13 @@ fn stored_dependencies<A: Asset>(store: &AssetStore, out: &mut Vec<NamedAsset>) 
         if let Some(value) = assets.get(&uuid) {
             value.dependencies(out);
         }
+    }
+}
+
+/// Appends to `out` every asset the `A` `store` holds under `uuid` names.
+fn dependencies_of<A: Asset>(store: &AssetStore, uuid: AssetUUID, out: &mut Vec<NamedAsset>) {
+    if let Some(value) = store.store::<A>().read_recovered().get(&uuid) {
+        value.dependencies(out);
     }
 }
 
@@ -374,5 +386,53 @@ mod tests {
         let mut none = Vec::new();
         (meshes.stored_dependencies)(&store, &mut none);
         assert!(none.is_empty(), "a mesh names nothing: {none:?}");
+    }
+
+    /// A binding lists what the one copy a store holds under a uuid names: a
+    /// material's textures; a mesh, nothing; a uuid the store does not hold, nothing.
+    #[test]
+    fn a_binding_lists_what_one_stored_copy_names() {
+        let store = AssetStore::new();
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        let base = AssetUUID::new_v5("textures/base.png");
+        let normal = AssetUUID::new_v5("textures/normal.png");
+        let roof = AssetUUID::new_v5("textures/roof.png");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let tile = AssetUUID::new_v5("materials/tile.kmat");
+        let naming = |base_color, normal_map| -> Box<dyn Material> {
+            Box::new(StandardMaterial {
+                base_color_texture: Some(base_color),
+                normal_map,
+                ..Default::default()
+            })
+        };
+        assert!((materials.insert)(&store, brick, Box::new(naming(base, Some(normal)))).is_ok());
+        assert!((materials.insert)(&store, tile, Box::new(naming(roof, None))).is_ok());
+
+        let mut named = Vec::new();
+        (materials.dependencies_of)(&store, brick, &mut named);
+        let named: std::collections::HashSet<NamedAsset> = named.into_iter().collect();
+        assert_eq!(
+            named,
+            std::collections::HashSet::from([
+                NamedAsset::asset(base, kinds::TEXTURE),
+                NamedAsset::asset(normal, kinds::TEXTURE),
+            ]),
+            "the textures of that one material, not of the other stored beside it"
+        );
+
+        let meshes = AssetValueRegistration::of::<Mesh>();
+        let cube = AssetUUID::new_v5("meshes/cube.obj");
+        assert!((meshes.insert)(&store, cube, Box::new(create_cube(1.0))).is_ok());
+        let mut of_mesh = Vec::new();
+        (meshes.dependencies_of)(&store, cube, &mut of_mesh);
+        assert!(of_mesh.is_empty(), "a mesh names nothing: {of_mesh:?}");
+
+        let mut of_absent = Vec::new();
+        (materials.dependencies_of)(&store, cube, &mut of_absent);
+        assert!(
+            of_absent.is_empty(),
+            "the store holds no material under that uuid: {of_absent:?}"
+        );
     }
 }

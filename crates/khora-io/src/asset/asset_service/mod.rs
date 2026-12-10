@@ -23,10 +23,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
-use khora_core::asset::{AssetHandle, AssetSource, AssetUUID, DecodeRequest, NamedAsset, Stored};
+use khora_core::asset::{AssetHandle, AssetSource, AssetUUID, DecodeRequest, Stored};
 use khora_core::event::{Channel, WhenFull};
 use khora_core::sync::{LockExt, RwLockExt};
-use khora_data::assets::{AssetStore, AssetValueRegistration, InsertFn};
+use khora_data::assets::{AssetStore, InsertFn};
 use khora_telemetry::MetricsRegistry;
 
 use super::change::{AssetChanged, CHANGE_BACKLOG};
@@ -39,6 +39,7 @@ use super::reader::AssetReader;
 use crate::asset::AssetIndex;
 
 mod invalidation;
+mod named_requests;
 mod sub_assets;
 
 /// How many decode requests wait for the `loading` family; past it, a request
@@ -95,7 +96,7 @@ pub struct AssetService {
     /// The assets, by uuid and type, with a decode filed and not taken in.
     pub(super) pending: HashSet<(AssetUUID, TypeId)>,
     /// How a decoded value of each type a typed request named goes into the
-    /// store, for a type no [`AssetValueRegistration`] binds.
+    /// store, for a type no [`AssetValueRegistration`](khora_data::assets::AssetValueRegistration) binds.
     pub(super) inserters: HashMap<TypeId, InsertFn>,
     /// Each asset's generation, which a decode in flight holds to.
     pub(super) generations: Arc<Generations>,
@@ -311,34 +312,6 @@ impl AssetService {
         self.request_off_frame(uuid)
     }
 
-    /// Returns whether the asset `asset` names is in the store, else files its decode off the frame.
-    ///
-    /// A kind whose values have no type answers [`Failed`](super::RequestState::Failed).
-    /// An asset no file of the index holds is served by the store's copy (a
-    /// value made in code, named by a value that names it by uuid alone).
-    pub fn request_named(&mut self, asset: NamedAsset) -> super::RequestState {
-        let NamedAsset { uuid, kind, .. } = asset;
-        let Some(binding) = AssetValueRegistration::of_kind(kind) else {
-            log::warn!("asset {uuid}: the kind `{kind}` has no value to decode");
-            return super::RequestState::Failed;
-        };
-        let key = (uuid, (binding.value)());
-        if self.current.contains(&key) {
-            if (binding.holds)(&self.store, uuid) {
-                return super::RequestState::Ready;
-            }
-            self.current.remove(&key);
-        }
-        if self.failed.contains(&key) {
-            return super::RequestState::Failed;
-        }
-        if self.reader.index.get_metadata(&uuid).is_none() && (binding.holds)(&self.store, uuid) {
-            return super::RequestState::Ready;
-        }
-        self.file_decode(key);
-        super::RequestState::Pending
-    }
-
     /// Returns the store this service decodes into.
     pub fn store(&self) -> &AssetStore {
         &self.store
@@ -408,6 +381,13 @@ impl AssetService {
     /// Returns the inherited set, poisoning ignored: it holds plain uuids.
     pub(super) fn inherited_mut(&self) -> std::sync::MutexGuard<'_, HashSet<AssetUUID>> {
         self.inherited.lock_recovered()
+    }
+
+    /// Returns whether the store's copy of `uuid` came from a service this one replaced.
+    ///
+    /// Such a copy is no copy of this project's asset, not even a last good one.
+    pub(crate) fn is_inherited(&self, uuid: &AssetUUID) -> bool {
+        self.inherited_mut().contains(uuid)
     }
 
     /// Replaces the index with the one `index_bytes` encode, keeping cached handles.

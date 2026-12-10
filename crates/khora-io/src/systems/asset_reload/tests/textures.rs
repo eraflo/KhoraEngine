@@ -154,3 +154,137 @@ fn a_reload_that_fails_to_decode_keeps_the_last_good_value() {
         assert!(material_of(&project, &world, entity).is_some());
     }
 }
+
+/// A material the store holds that no entity names, naming a texture.
+///
+/// The texture's file changes: the reload files no decode of it, and its copy
+/// stays as it was.
+#[test]
+fn a_changed_texture_only_an_unnamed_material_names_is_not_decoded_again() {
+    let tex_path = "textures/orphan.png";
+    let tex = AssetUUID::new_v5(tex_path);
+    let kmat_path = "materials/orphan.kmat";
+    let mat = AssetUUID::new_v5(kmat_path);
+    let project = Project::new(&[(tex_path, png(2, 2)), (kmat_path, kmat(0.5, Some(tex)))]);
+    let mut world = World::new();
+    let entity = world.spawn(AssetRef::<Box<dyn Material>>::Asset(mat));
+    project.tick(&mut world);
+    world.despawn(entity);
+    project.tick(&mut world);
+    assert!(
+        project.stored_material(&mat).is_some() && project.texture(&tex).is_some(),
+        "the premise: the store keeps the material nothing names and its texture"
+    );
+    project.watch::<CpuTexture>();
+
+    project.write(tex_path, &png(5, 5));
+    project.invalidate(&tex);
+    // The reload alone: the resolver reads every stored value's dependencies
+    // after a change, so it would ask for the texture itself.
+    project.reload_frame(&mut world);
+    assert_eq!(
+        project.decode(),
+        0,
+        "the reload files no decode of a texture only an unnamed material names"
+    );
+    project.reload_frame(&mut world);
+
+    let kept = project
+        .texture(&tex)
+        .expect("the copy is left in the store");
+    assert_eq!(
+        (kept.size.width, kept.size.height),
+        (2, 2),
+        "the copy is left as it was"
+    );
+    assert!(
+        project.arrived::<CpuTexture>(&tex).is_empty(),
+        "neither replaced nor gone"
+    );
+}
+
+/// The same texture, its material named by an entity: the reload decodes the
+/// texture again and replaces it in the store.
+#[test]
+fn a_changed_texture_a_named_material_names_is_decoded_again() {
+    let tex_path = "textures/worn.png";
+    let tex = AssetUUID::new_v5(tex_path);
+    let kmat_path = "materials/worn.kmat";
+    let mat = AssetUUID::new_v5(kmat_path);
+    let project = Project::new(&[(tex_path, png(2, 2)), (kmat_path, kmat(0.5, Some(tex)))]);
+    let mut world = World::new();
+    world.spawn(AssetRef::<Box<dyn Material>>::Asset(mat));
+    project.tick(&mut world);
+    assert!(
+        project.texture(&tex).is_some(),
+        "the premise: the texture the material names landed"
+    );
+    project.watch::<CpuTexture>();
+
+    project.write(tex_path, &png(5, 5));
+    project.invalidate(&tex);
+    // The reload alone: the resolver would ask for the texture after a change
+    // even if the reload did not.
+    project.reload_frame(&mut world);
+    assert_eq!(
+        project.decode(),
+        1,
+        "the reload files the texture a named material names"
+    );
+    project.reload_frame(&mut world);
+
+    let after = project.texture(&tex).expect("the texture stays stored");
+    assert_eq!(
+        (after.size.width, after.size.height),
+        (5, 5),
+        "the store serves the new image"
+    );
+    assert_eq!(
+        project.arrived::<CpuTexture>(&tex),
+        vec![ArrivalKind::Replaced],
+        "replaced in the store: the material residency makes the material again"
+    );
+}
+
+/// A material made in code, stored by hand and named by an entity, naming a
+/// texture file: the texture's file changes, and the reload decodes it again.
+#[test]
+fn a_changed_texture_a_material_made_in_code_names_is_decoded_again() {
+    let tex_path = "textures/made.png";
+    let tex = AssetUUID::new_v5(tex_path);
+    let made = AssetUUID::new();
+    let project = Project::new(&[(tex_path, png(2, 2))]);
+    project
+        .store
+        .store::<Box<dyn Material>>()
+        .write()
+        .unwrap()
+        .insert(
+            made,
+            AssetHandle::new(Box::new(StandardMaterial {
+                base_color_texture: Some(tex),
+                ..Default::default()
+            }) as Box<dyn Material>),
+        );
+    let mut world = World::new();
+    world.spawn(AssetRef::<Box<dyn Material>>::Made(made));
+    project.tick(&mut world);
+    assert!(
+        project.texture(&tex).is_some(),
+        "the premise: the texture the made material names landed"
+    );
+
+    project.write(tex_path, &png(5, 5));
+    project.invalidate(&tex);
+    // The reload alone: the resolver would ask for the texture after a change
+    // even if the reload did not.
+    project.reload_frame(&mut world);
+    assert_eq!(
+        project.decode(),
+        1,
+        "the reload files the texture a material made in code names"
+    );
+    project.reload_frame(&mut world);
+    let after = project.texture(&tex).expect("the texture stays stored");
+    assert_eq!((after.size.width, after.size.height), (5, 5));
+}

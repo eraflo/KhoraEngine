@@ -270,6 +270,7 @@ fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistratio
         &x.remove,
         &x.follow,
         &x.stored_dependencies,
+        &x.dependencies_of,
     );
 }
 
@@ -1037,6 +1038,9 @@ fn module_assets_paths_still_resolve() {
     let _ = khora_data::assets::AssetValueRegistration::of_kind;
     let _ = khora_data::assets::AssetValueRegistration::of_value;
     let _ = type_name::<khora_data::assets::InsertFn>();
+    let _ = type_name::<khora_data::assets::NamedSet>();
+    let _ = khora_data::assets::NamedSet::scan;
+    let _ = khora_data::assets::NamedSet::names;
     let followed = khora_data::assets::Followed::default();
     let _ = (&followed.dependencies, &followed.gone, &followed.resynced);
     let _ = type_name::<khora_data::assets::LocalSourceRegistration>();

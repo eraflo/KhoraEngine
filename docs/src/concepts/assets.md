@@ -409,7 +409,7 @@ new file turns out to be broken. This is **hot reload**.
 <ol class="kp-steps-text">
 <li><strong>A file is saved.</strong> The watcher hears the change and passes it on, if the folder's budget of changes for this second is not spent.</li>
 <li><strong>Invalidated.</strong> The asset service stops serving as ready its copy of the file, of every part it served, and of every container that read the file beside its own, and announces each on its change stream. The store keeps those copies: they are the last good ones.</li>
-<li><strong>Asked for again.</strong> At <code>PreExtract</code>, <code>asset_reload</code> takes the announced changes and requests a fresh copy of each one the asset store holds. The decode runs off the frame; meanwhile the last good copy keeps serving.</li>
+<li><strong>Asked for again.</strong> At <code>PreExtract</code>, <code>asset_reload</code> takes the announced changes and requests a fresh copy of each one the asset store holds and something names. The decode runs off the frame; meanwhile the last good copy keeps serving.</li>
 <li><strong>The new copy lands.</strong> It replaces the old one in the store under the same uuid, which every entity naming it reads. The residency reads that arrival and makes the GPU copy again; the one made from the old copy is retired.</li>
 <li><strong>Or it does not decode.</strong> The file was caught half-written: the last good copy stays, and is kept until the file changes again.</li>
 </ol>
@@ -454,9 +454,11 @@ Reloading too much costs time; missing a change would leave a stale copy on
 screen.
 
 **Reloading.** The **`asset_reload`** DataSystem, early in `PreExtract`, takes
-the announced changes and requests a fresh copy of every changed texture,
-material and mesh the asset store holds, and every changed font a text holds. It
-visits no entity: one decode per asset, however many entities name it:
+the announced changes and, for every kind of asset — the engine's and any a game
+registers — requests a fresh copy of each changed asset the asset store holds and
+something **names**: a reference in a component, a resource or a script-declared
+field, or an asset such a reference names in turn (a named material's textures).
+It visits no entity: one decode per asset, however many entities name it:
 
 - until the new copy lands, the **last good copy** keeps serving — and a
   reference resolved meanwhile is served it too, so a new entity shows what the
@@ -472,8 +474,9 @@ visits no entity: one decode per asset, however many entities name it:
 - an asset gone from the index, or a part its container no longer holds, is
   dropped from the store; the references naming it stay, and draw nothing
   until it is back;
-- a changed asset the store does not hold has no copy to replace: the resolver
-  decodes it afresh when a reference names it again;
+- a changed asset the store does not hold, or holds but nothing names, is not
+  decoded by the reload: the resolver decodes it afresh when a reference names
+  it again;
 - a stored material naming a changed texture the store lacks has that texture
   asked for again.
 

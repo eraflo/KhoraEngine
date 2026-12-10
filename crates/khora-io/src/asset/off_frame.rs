@@ -136,19 +136,19 @@ impl AssetService {
         self.landed(key);
     }
 
-    /// Serves the store's copy of `uuid` as an `A` while `uuid` is decoded again.
+    /// Serves the store's copy of `uuid`, of the values `type_id` names, while `uuid` is decoded again.
     ///
     /// Not a copy a replaced service served: that is no copy of this project's asset.
-    pub(crate) fn serve_meanwhile<A: Stored>(&mut self, uuid: &AssetUUID) {
-        if self.inherited_mut().contains(uuid) {
+    pub(crate) fn serve_meanwhile(&mut self, uuid: AssetUUID, type_id: TypeId) {
+        if self.inherited_mut().contains(&uuid) {
             return;
         }
-        self.meanwhile.insert((*uuid, TypeId::of::<A>()));
+        self.meanwhile.insert((uuid, type_id));
     }
 
-    /// Stops serving a last good copy of `uuid` as an `A`, once its reload has settled.
-    pub(crate) fn settle_meanwhile<A: Stored>(&mut self, uuid: &AssetUUID) {
-        self.meanwhile.remove(&(*uuid, TypeId::of::<A>()));
+    /// Stops serving a last good copy of `uuid`, of the values `type_id` names, once its reload has settled.
+    pub(crate) fn settle_meanwhile(&mut self, uuid: AssetUUID, type_id: TypeId) {
+        self.meanwhile.remove(&(uuid, type_id));
     }
 
     /// Returns the assets, by uuid and type, whose decode is filed and not taken in.

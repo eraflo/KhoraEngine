@@ -20,9 +20,8 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use khora_core::asset::{AssetHandle, AssetUUID, Stored};
+use khora_core::asset::AssetUUID;
 use khora_core::event::Channel;
-use khora_core::sync::RwLockExt;
 
 use super::AssetService;
 use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
@@ -125,24 +124,17 @@ impl AssetService {
         self.reloading.extend(uuids);
     }
 
-    /// Serves `handle`, the last good copy of `uuid`, as ready until `uuid` is invalidated again.
+    /// Serves the store's copy of `uuid`, of the values `type_id` names, as
+    /// ready until `uuid` is invalidated again: its last good copy.
     ///
     /// For an asset whose current bytes did not decode. Refused (`false`) for a
     /// copy a replaced service served, no copy of this service's asset.
-    pub fn keep<A: Stored>(&mut self, uuid: &AssetUUID, handle: AssetHandle<A>) -> bool {
-        if self.inherited_mut().contains(uuid) {
+    pub(crate) fn keep_held(&mut self, uuid: AssetUUID, type_id: TypeId) -> bool {
+        if self.inherited_mut().contains(&uuid) {
             return false;
         }
-        {
-            let copies = self.store.store::<A>();
-            let mut copies = copies.write_recovered();
-            // The store holding it already is told nothing new.
-            if copies.get(uuid) != Some(&handle) {
-                copies.insert(*uuid, handle);
-            }
-        }
-        self.current.insert((*uuid, TypeId::of::<A>()));
-        self.served.insert(*uuid);
+        self.current.insert((uuid, type_id));
+        self.served.insert(uuid);
         true
     }
 

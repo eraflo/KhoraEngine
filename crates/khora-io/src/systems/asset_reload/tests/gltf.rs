@@ -381,3 +381,42 @@ fn a_buffer_repaired_after_a_broken_save_refreshes_the_gltf_parts() {
         "the mesh part reads the repaired buffer"
     );
 }
+
+/// A glTF saved again without the mesh an entity names: the mesh part is
+/// dropped from the store once its decode fails, its container opening
+/// without it.
+#[test]
+fn a_named_part_its_reexported_container_no_longer_holds_is_dropped() {
+    let rel = "models/emptied.gltf";
+    let (gltf, buffer) = gltf_shape(&TRIANGLE, [1.0, 0.0, 0.0, 1.0], "emptied.bin");
+    let project = Project::new(&[
+        (rel, gltf),
+        ("models/emptied.bin", buffer),
+        ("models/emptied.png", png(2, 2)),
+    ]);
+    let file = AssetUUID::new_v5(rel);
+    let mesh = AssetUUID::sub_asset(file, "mesh0/prim0");
+    let mut world = World::new();
+    let entity = world.spawn(AssetRef::<Mesh>::Asset(mesh));
+    project.tick(&mut world);
+    assert!(
+        project.stored_mesh(&mesh).is_some(),
+        "the premise: the mesh part resolves"
+    );
+    project.watch::<Mesh>();
+
+    project.write(rel, &gltf_with_one_textured_material("emptied.png"));
+    project.invalidate(&file);
+    reindex(&project);
+    project.tick(&mut world);
+
+    assert!(
+        mesh_of(&project, &world, entity).is_none(),
+        "the store drops the part its container stopped holding"
+    );
+    assert_eq!(
+        project.arrived::<Mesh>(&mesh),
+        vec![ArrivalKind::Gone],
+        "gone from the store: the residency retires its GPU copy"
+    );
+}

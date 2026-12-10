@@ -593,6 +593,70 @@ fn a_service_handed_over_mid_reload_lands_the_incoming_mesh() {
     assert!(reloading(&project).is_empty());
 }
 
+/// A texture nothing names when the editor hands its project's service over,
+/// whose file at the same path in the incoming project does not decode.
+///
+/// The copy the store holds is the outgoing project's: once an entity names
+/// the texture again, it is never shown.
+#[test]
+fn a_copy_a_replaced_service_served_is_never_shown_once_named_again() {
+    let tex_path = "textures/handed_over.png";
+    let tex = AssetUUID::new_v5(tex_path);
+    let project = Project::new(&[(tex_path, png(2, 2))]);
+    let naming = || {
+        AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(Box::new(StandardMaterial {
+            base_color_texture: Some(tex),
+            ..Default::default()
+        })))
+    };
+    let mut world = World::new();
+    let entity = world.spawn(naming());
+    project.tick(&mut world);
+    world.despawn(entity);
+    project.tick(&mut world);
+    assert!(
+        project.texture(&tex).is_some(),
+        "the premise: the store keeps the outgoing project's texture"
+    );
+
+    let other = tempfile::tempdir().unwrap();
+    write_file(
+        &other.path().join("assets"),
+        tex_path,
+        b"definitely not an image",
+    );
+    let mut own = AssetService::open_loose_files(
+        other.path(),
+        &AssetIdRegistry::load_or_unread(&crate::trust::FileGuard::new(
+            other.path(),
+            crate::trust::Trust::Project,
+            crate::trust::Refusals::detached(),
+        )),
+        Arc::new(MetricsRegistry::new()),
+    )
+    .unwrap();
+    {
+        let mut target = project.service.lock().unwrap();
+        std::mem::swap(&mut own, &mut *target);
+        target.announce_replacing(&own);
+        target.adopt_decode_requests(&mut own);
+    }
+    for _ in 0..4 {
+        project.decode();
+        project.frame(&mut world);
+    }
+
+    world.spawn(naming());
+    for _ in 0..4 {
+        project.decode();
+        project.frame(&mut world);
+    }
+    assert!(
+        project.texture(&tex).is_none(),
+        "the outgoing project's image is no copy of the incoming project's texture"
+    );
+}
+
 /// The decode backlog is full on the frame a change is seen: the reload
 /// is asked for again later and lands.
 #[test]
@@ -830,7 +894,6 @@ fn a_second_change_while_the_last_good_copy_is_served_lands_only_the_newest() {
 /// Its new value would replace a copy nothing draws, and the residency would
 /// make that copy resident again.
 #[test]
-#[ignore = "a known defect: the reload decodes again an asset nothing names; the generic reload (phase G3) fixes it"]
 fn a_changed_asset_no_reference_names_is_not_decoded_again() {
     let obj_path = "meshes/left.obj";
     let mesh = AssetUUID::new_v5(obj_path);
@@ -852,5 +915,59 @@ fn a_changed_asset_no_reference_names_is_not_decoded_again() {
         project.arrived::<Mesh>(&mesh),
         Vec::<ArrivalKind>::new(),
         "no copy of it lands for the residency to make resident"
+    );
+}
+
+/// The entity naming a changed mesh is despawned while a full backlog keeps its decode from being filed.
+///
+/// On the next frame the mesh leaves the assets still reloading, and its
+/// decode is not filed again: nothing names it.
+#[test]
+fn an_asset_no_longer_named_mid_reload_is_not_asked_again() {
+    let obj_path = "meshes/unnamed_mid.obj";
+    let mesh = AssetUUID::new_v5(obj_path);
+    let project = Project::new(&[(obj_path, TRIANGLE_OBJ.as_bytes().to_vec())]);
+    let mut world = World::new();
+    let entity = world.spawn(AssetRef::<Mesh>::Asset(mesh));
+    project.tick(&mut world);
+
+    let requests = project.service.lock().unwrap().decode_requests();
+    let mut i = 0;
+    let dropped = requests.dropped();
+    while requests.dropped() == dropped {
+        requests.send(khora_core::asset::DecodeRequest {
+            uuid: AssetUUID::new_v5(&format!("filler/{i}")),
+            type_id: std::any::TypeId::of::<Mesh>(),
+            generation: 0,
+        });
+        i += 1;
+    }
+    project.write(obj_path, QUAD_OBJ.as_bytes());
+    project.invalidate(&mesh);
+    project.frame(&mut world);
+    requests.drain();
+    assert!(
+        reloading(&project).contains(&mesh),
+        "the premise: the refused decode leaves the mesh reloading"
+    );
+
+    world.despawn(entity);
+    project.frame(&mut world);
+    assert!(
+        !reloading(&project).contains(&mesh),
+        "a mesh nothing names leaves the assets still reloading"
+    );
+    for frame in 0..3 {
+        assert_eq!(
+            project.decode(),
+            0,
+            "frame {frame}: no decode of the mesh is filed again"
+        );
+        project.frame(&mut world);
+    }
+    assert_eq!(
+        project.stored_mesh(&mesh).map(|mesh| mesh.positions.len()),
+        Some(3),
+        "the copy is left as it was"
     );
 }

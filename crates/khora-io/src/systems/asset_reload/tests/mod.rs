@@ -16,6 +16,7 @@
 //! here: a project on disk served into a runtime, the copies its entities
 //! name, and the files written into it.
 
+mod game_kinds;
 mod gltf;
 mod loading_family;
 mod materials;
@@ -136,6 +137,14 @@ impl Project {
         crate::systems::asset_intake::take_in_decoded(&self.runtime);
         self.run_system(world, "asset_reload");
         self.run_system(world, "asset_resolver");
+    }
+
+    /// [`Self::frame`] without the resolver: the boundary's intake, then the reload alone.
+    ///
+    /// What is filed during it, the reload filed.
+    fn reload_frame(&self, world: &mut World) {
+        crate::systems::asset_intake::take_in_decoded(&self.runtime);
+        self.run_system(world, "asset_reload");
     }
 
     /// One run of the `loading` family between two frames: every decode

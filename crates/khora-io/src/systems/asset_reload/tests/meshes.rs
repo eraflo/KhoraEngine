@@ -89,3 +89,35 @@ fn an_asset_gone_from_the_index_is_dropped() {
         "the authored reference is the author's, and stays"
     );
 }
+
+/// A mesh copy no entity names, its file deleted and the folder listed again.
+///
+/// The copy is dropped on the frame the change is seen, with no decode.
+#[test]
+fn an_asset_gone_from_the_index_is_dropped_even_when_nothing_names_it() {
+    let obj_path = "meshes/unnamed_gone.obj";
+    let mesh = AssetUUID::new_v5(obj_path);
+    let project = Project::new(&[(obj_path, TRIANGLE_OBJ.as_bytes().to_vec())]);
+    let mut world = World::new();
+    let entity = world.spawn(AssetRef::<Mesh>::Asset(mesh));
+    project.tick(&mut world);
+    world.despawn(entity);
+    project.tick(&mut world);
+    assert!(
+        project.stored_mesh(&mesh).is_some(),
+        "the premise: the store keeps the mesh nothing names"
+    );
+    project.watch::<Mesh>();
+
+    project.remove_and_reindex(obj_path);
+    project.invalidate(&mesh);
+    project.frame(&mut world);
+
+    assert_eq!(project.decode(), 0, "a file gone is not decoded");
+    assert!(project.stored_mesh(&mesh).is_none(), "the store drops it");
+    assert_eq!(
+        project.arrived::<Mesh>(&mesh),
+        vec![ArrivalKind::Gone],
+        "gone from the store: the residency retires its GPU copy"
+    );
+}

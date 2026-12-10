@@ -22,6 +22,7 @@ mod followed;
 mod inline_material;
 mod journal;
 mod local_source_registration;
+mod named;
 mod procedural_mesh;
 mod references;
 mod saved_local_source;
@@ -37,6 +38,7 @@ pub use local_source_registration::{
     check_local_source_shapes, check_local_sources, LocalSourceRegistration, PublishLocalFn,
     ReadLocalFn,
 };
+pub use named::NamedSet;
 pub(crate) use references::declared_names_assets;
 pub use references::{
     declared_references, declared_references_changed, AssetReferenceRegistration, AssetReferences,
