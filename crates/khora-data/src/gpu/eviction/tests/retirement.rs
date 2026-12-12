@@ -17,8 +17,8 @@
 
 use super::*;
 
-/// The retired projection is freed even though entities still name its
-/// uuid: they wait for a fresh projection, not for the old resources.
+/// The retired copies are freed even though entities still name their
+/// uuid: they wait for a fresh copy, not for the old resources.
 #[test]
 fn tick_frees_the_retired_resources() {
     let store = AssetStore::new();
@@ -36,12 +36,18 @@ fn tick_frees_the_retired_resources() {
         .insert(uuid, AssetHandle::new(mesh_with_buffers(20, 21)));
     spawn_material_ref(&mut world, uuid);
     spawn_mesh_ref(&mut world, uuid);
+    let device = Arc::new(DestroyRecorder::default());
+    let runtime = runtime_with(&store, device.clone());
     let mut eviction = AssetEviction::new();
-    let device = DestroyRecorder::default();
 
     eviction.retire_material(&store, &uuid);
-    eviction.retire_mesh(&store, &uuid);
-    eviction.tick(&store, &world, &device);
+    run_meshes(&mut world, &runtime);
+    assert_eq!(
+        retired_meshes(&store),
+        1,
+        "the premise: the mesh is retired"
+    );
+    eviction.tick(&world, &runtime);
 
     assert_eq!(
         device.buffers(),
@@ -52,14 +58,14 @@ fn tick_frees_the_retired_resources() {
     assert_eq!(device.textures(), vec![TextureId(12)]);
     assert_eq!(device.views(), vec![TextureViewId(13)]);
     assert_eq!(eviction.retired_count(), 0, "nothing is freed twice");
+    assert_eq!(retired_meshes(&store), 0, "nothing is freed twice");
     assert_eq!(eviction.last_evicted_count(), 2);
 }
 
 #[test]
 fn retired_resources_are_freed_beyond_the_orphan_budget() {
     let store = AssetStore::new();
-    let world = World::new();
-    let mut eviction = AssetEviction::with_budget(1);
+    let mut world = World::new();
     let uuids: Vec<AssetUUID> = (0..3).map(|_| AssetUUID::new()).collect();
     for (i, uuid) in uuids.iter().enumerate() {
         store.store::<GpuMesh>().write().unwrap().insert(
@@ -67,36 +73,43 @@ fn retired_resources_are_freed_beyond_the_orphan_budget() {
             AssetHandle::new(mesh_with_buffers(100 + 2 * i, 101 + 2 * i)),
         );
     }
-    for uuid in &uuids {
-        eviction.retire_mesh(&store, uuid);
-    }
-    let device = DestroyRecorder::default();
+    let device = Arc::new(DestroyRecorder::default());
+    let runtime = runtime_with(&store, device.clone());
+    run_meshes(&mut world, &runtime);
+    assert_eq!(
+        retired_meshes(&store),
+        3,
+        "the premise: the meshes are retired"
+    );
+    let mut eviction = AssetEviction::with_budget(1);
 
-    eviction.tick(&store, &world, &device);
+    eviction.tick(&world, &runtime);
 
     assert_eq!(
         device.buffer_destroys(),
         6,
         "the three retired meshes are all freed in one tick"
     );
-    assert_eq!(eviction.retired_count(), 0);
+    assert_eq!(retired_meshes(&store), 0);
     assert_eq!(eviction.last_evicted_count(), 3);
 }
 
 #[test]
 fn retiring_a_mesh_leaves_the_material_of_the_same_uuid() {
     let store = AssetStore::new();
+    let mut world = World::new();
     let uuid = AssetUUID::new();
     cache_mesh(&store, uuid);
     cache_material(&store, uuid);
-    let mut eviction = AssetEviction::new();
 
-    eviction.retire_mesh(&store, &uuid);
-    eviction.retire_mesh(&store, &AssetUUID::new());
+    run_meshes(
+        &mut world,
+        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
+    );
 
     assert_eq!(mesh_count(&store), 0, "the mesh leaves the store");
     assert_eq!(material_count(&store), 1, "the material stays");
-    assert_eq!(eviction.retired_count(), 1);
+    assert_eq!(retired_meshes(&store), 1);
 }
 
 #[test]

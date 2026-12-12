@@ -33,6 +33,8 @@ pub enum ReferenceScan {
         /// Appends what each row written since a tick names, building into
         /// the store each local source it lacks; `Tick(0)` reads every row.
         scan_changed: fn(&World, Tick, &AssetStore, &mut Vec<NamedAsset>),
+        /// Appends what each row written since a tick names, building nothing.
+        read_changed: fn(&World, Tick, &mut Vec<NamedAsset>),
     },
     /// A resource of the runtime.
     Resource {

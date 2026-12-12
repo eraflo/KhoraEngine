@@ -2925,8 +2925,9 @@ const KHORA_DATA_SRC: &str = "crates/khora-data/src";
 const RESIDENCY: &str = "residency";
 
 /// What `residency/` holds besides the residencies: its module, which defines
-/// `register_residency!`, and the tests of the residencies.
-const RESIDENCY_FOLDER_FILES: &[&str] = &["mod.rs", "tests.rs"];
+/// `register_residency!`, the tests of the residencies, and the runner every
+/// residency registered with that macro is run by.
+const RESIDENCY_FOLDER_FILES: &[&str] = &["mod.rs", "tests.rs", "runner/"];
 
 /// The residencies the engine ships, one entry each under `residency/`: a
 /// file `<residency>.rs` or a folder `<residency>/`.
@@ -2953,7 +2954,7 @@ fn residencies_live_in_residency() {
 }
 
 /// One entry per residency. `crates/khora-data/src/residency/` holds `mod.rs`,
-/// `tests.rs`, and otherwise only entries named for a residency: a file
+/// `tests.rs`, the `runner/` folder, and otherwise only entries named for a residency: a file
 /// `<what>_on_<device>.rs`, or a folder `<what>_on_<device>/` whose `mod.rs`
 /// is the module, never both for one residency. Each registers exactly one
 /// (one `register_residency!` call outside comments and tests; a folder's
@@ -3425,10 +3426,12 @@ fn residency_folder_check_names_what_is_not_one_entry_per_residency() {
             "register_residency!(name = \"fake\", run = run);\n",
         ),
         ("clip_on_cpu.rs", ONE),
+        ("runner/mod.rs", ""),
     ];
     let bad: &[(&str, &str)] = &[
         ("mod.rs", MODULE),
         ("tests.rs", ""),
+        ("runner/mod.rs", ""),
         ("image_on_gpu.rs", ONE),
         ("mesh_on_gpu.rs", NONE),
         ("atlas_on_gpu.rs", TWO),

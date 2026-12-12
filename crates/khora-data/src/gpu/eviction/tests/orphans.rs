@@ -88,6 +88,7 @@ fn budget_bounds_evictions_per_call() {
     );
 }
 
+/// **An orphaned GPU mesh is evicted; a named one is kept.**
 #[test]
 fn evicts_orphaned_mesh_and_respects_liveness() {
     let store = AssetStore::new();
@@ -97,9 +98,18 @@ fn evicts_orphaned_mesh_and_respects_liveness() {
     cache_mesh(&store, live);
     cache_mesh(&store, orphan);
     spawn_mesh_ref(&mut world, live);
+    let mut eviction = AssetEviction::new();
 
-    let removed = take_orphans::<GpuMesh>(&store, &world, 16);
-    assert_eq!(removed.len(), 1);
+    eviction.tick(
+        &world,
+        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
+    );
+
+    assert_eq!(
+        eviction.last_evicted_count(),
+        1,
+        "the orphan alone is freed"
+    );
     assert_eq!(mesh_count(&store), 1);
     assert!(store.store::<GpuMesh>().read().unwrap().contains(&live));
 }
@@ -122,9 +132,9 @@ fn evicting_a_material_frees_its_specular_maps() {
             ..material_stub()
         }),
     );
-    let device = RecordingDevice::default();
+    let device = Arc::new(RecordingDevice::default());
 
-    AssetEviction::new().tick(&store, &world, &device);
+    AssetEviction::new().tick(&world, &runtime_with(&store, device.clone()));
 
     assert_eq!(material_count(&store), 0, "the orphan is evicted");
     let views = device.destroyed_views();

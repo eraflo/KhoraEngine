@@ -20,17 +20,28 @@
 mod image_on_gpu;
 mod material_on_gpu;
 mod mesh_on_gpu;
+mod runner;
 
 pub use image_on_gpu::{AtlasTarget, ImageOnGpu};
 pub use mesh_on_gpu::MeshOnGpu;
+pub use runner::{
+    named_since, run_residency, MadeFrom, MadeWith, ResidencyLedger, ResidencyRegistration, Wanted,
+};
 
 /// Registers a residency's `DataSystem`: at `PreExtract`, after the asset
 /// reload and the resolver, so it sees this frame's copies of the assets.
 ///
-/// `observes` names the components whose changes the residency reads with
-/// `Changed<T>` since its last run.
+/// The first form runs the residency `R` by the generic runner,
+/// [`run_residency`], and registers its [`ResidencyRegistration`]: `wanted`
+/// says which sources get a copy ([`Wanted`]), `after` names the residencies
+/// its sources' dependencies are made by.
+///
+/// The second form registers a system written by hand; `observes` names the
+/// components whose changes it reads with `Changed<T>` since its last run.
 ///
 /// ```ignore
+/// register_residency!(MeshOnGpu, wanted = Named);
+/// register_residency!(Branch, wanted = Named, after = [Leaf::NAME]);
 /// register_residency!(name = ImageOnGpu::NAME, run = image_on_gpu_system);
 /// register_residency!(
 ///     name = "gpu_material_sync",
@@ -41,6 +52,29 @@ pub use mesh_on_gpu::MeshOnGpu;
 /// ```
 #[macro_export]
 macro_rules! register_residency {
+    (
+        $residency:ty, wanted = $wanted:ident
+        $(, after = [$($after:expr),* $(,)?])?
+        $(,)?
+    ) => {
+        inventory::submit! {
+            $crate::ecs::DataSystemRegistration {
+                name: <$residency as ::khora_core::residency::Residency>::NAME,
+                phase: $crate::ecs::TickPhase::PreExtract,
+                run: $crate::residency::run_residency::<$residency>,
+                order_hint: 0,
+                runs_after: &["asset_reload", "asset_resolver" $($(, $after)*)?],
+                observes: &[],
+                role: $crate::ecs::Role::Upkeep,
+            }
+        }
+        inventory::submit! {
+            $crate::residency::ResidencyRegistration::of::<$residency>(
+                $crate::residency::Wanted::$wanted,
+                &[$($($after),*)?],
+            )
+        }
+    };
     (
         name = $name:expr,
         run = $run:path

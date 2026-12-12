@@ -1,0 +1,352 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The residency runner: one `DataSystem` body for every [`Residency`].
+//!
+//! It reads what changed since its last run — the sources that landed, the
+//! dependencies' copies made again, the references written — and, for each
+//! uuid, takes the copy off when its source went, waits while a dependency
+//! has no device copy, leaves a current copy alone and otherwise makes it.
+//! A copy replaced or taken off is retired, and released at the next
+//! maintenance, after the frame's render.
+
+mod ledger;
+mod made_from;
+mod registration;
+mod wanted;
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, RwLock};
+
+use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset};
+use khora_core::lane::OutputDeck;
+use khora_core::residency::Residency;
+use khora_core::sync::{LockExt, RwLockExt};
+use khora_core::Runtime;
+
+pub use ledger::ResidencyLedger;
+pub use made_from::{MadeFrom, MadeWith};
+pub use registration::ResidencyRegistration;
+pub use wanted::Wanted;
+
+use crate::assets::{
+    declared_references_changed, ArrivalsRead, AssetReferenceRegistration, AssetStore,
+    AssetValueRegistration, Assets, Followed, NamedSet, ReferenceScan,
+};
+use crate::ecs::{SystemContext, Tick, World};
+
+/// Runs the residency `R` for one frame: the body of its `DataSystem`.
+///
+/// Does nothing while the runtime has no asset store, or `R` no target.
+pub fn run_residency<R: Residency>(
+    world: &mut World,
+    runtime: &Runtime,
+    _deck: &mut OutputDeck,
+    ctx: SystemContext,
+) {
+    let Some(store) = runtime.resources.get::<AssetStore>() else {
+        return;
+    };
+    let Some(registration) = ResidencyRegistration::named(R::NAME) else {
+        return;
+    };
+    let Some(mut target) = R::target(runtime) else {
+        return;
+    };
+    Runner::<R> {
+        world,
+        runtime,
+        store,
+        registration,
+        since: ctx.since,
+        ledger: store.ledger::<ResidencyLedger<R>>(),
+        sources: store.store::<R::Source>(),
+        copies: store.store::<R::Resident>(),
+    }
+    .run(&mut target);
+}
+
+/// One run of the residency `R`.
+struct Runner<'a, R: Residency> {
+    world: &'a World,
+    runtime: &'a Runtime,
+    store: &'a AssetStore,
+    registration: &'static ResidencyRegistration,
+    since: Tick,
+    ledger: Arc<ResidencyLedger<R>>,
+    sources: Arc<RwLock<Assets<R::Source>>>,
+    copies: Arc<RwLock<Assets<R::Resident>>>,
+}
+
+impl<R: Residency> Runner<'_, R> {
+    fn run(&self, target: &mut R::Target<'_>) {
+        let mut queue = self.candidates();
+        let mut reclaimed = false;
+        while let Some(uuid) = queue.pop_front() {
+            let source = {
+                let sources = self.sources.read_recovered();
+                sources.get(&uuid).cloned().zip(sources.generation(&uuid))
+            };
+            let Some((source, generation)) = source else {
+                self.retire(&uuid);
+                self.ledger.made.lock_recovered().forget(&uuid);
+                continue;
+            };
+            if self.registration.wanted == Wanted::Dependency
+                && !self.registration.wanted_as_dependency(self.store, uuid)
+            {
+                // No copy depends on it: one held would go stale unseen.
+                self.retire(&uuid);
+                self.ledger.made.lock_recovered().forget(&uuid);
+                continue;
+            }
+
+            // The dependencies another residency makes, and their device copies.
+            let mut named = Vec::new();
+            source.dependencies(&mut named);
+            let mut linked = Vec::new();
+            let mut with = MadeWith::new();
+            let mut missing = false;
+            for NamedAsset {
+                uuid: dependency,
+                kind,
+                ..
+            } in named
+            {
+                let Some(maker) = ResidencyRegistration::dependency_of_kind(kind) else {
+                    continue;
+                };
+                if linked.contains(&dependency) {
+                    continue;
+                }
+                linked.push(dependency);
+                match (maker.copy_generation)(self.store, dependency) {
+                    Some(copy) => with.push((dependency, copy)),
+                    None => {
+                        (maker.ask)(self.store, dependency);
+                        missing = true;
+                    }
+                }
+            }
+            if missing {
+                self.retire(&uuid);
+                self.ledger.made.lock_recovered().wait(uuid, linked);
+                continue;
+            }
+            if self
+                .ledger
+                .made
+                .lock_recovered()
+                .is_current(&uuid, generation, &with)
+                && self.copies.read_recovered().contains(&uuid)
+            {
+                continue;
+            }
+
+            match R::make(&source, target) {
+                Ok(copy) => {
+                    let stale = {
+                        let mut copies = self.copies.write_recovered();
+                        let stale = copies.remove(&uuid);
+                        copies.insert(uuid, AssetHandle::new(copy));
+                        stale
+                    };
+                    if let Some(stale) = stale {
+                        registration::retire_taken::<R>(self.store, uuid, stale);
+                    }
+                    self.ledger
+                        .made
+                        .lock_recovered()
+                        .made(uuid, generation, with);
+                }
+                Err(refusal) if refusal.no_room && !reclaimed => {
+                    reclaimed = true;
+                    if R::reclaim(target) {
+                        // Every copy stood on the room given back: each is taken
+                        // off, then made again; one not made again holds no room.
+                        let held: Vec<AssetUUID> = self.copies.read_recovered().keys().collect();
+                        held.iter().for_each(|held| self.retire(held));
+                        self.ledger.made.lock_recovered().forget_every_copy();
+                        queue.push_front(uuid);
+                        queue.extend(held.into_iter().filter(|held| *held != uuid));
+                    } else {
+                        log::error!("{refusal}");
+                        self.ledger.made.lock_recovered().refuse(uuid);
+                    }
+                }
+                Err(refusal) => {
+                    log::error!("{refusal}");
+                    self.ledger.made.lock_recovered().refuse(uuid);
+                }
+            }
+        }
+    }
+
+    /// Returns every uuid whose copy may differ from its source, once each.
+    fn candidates(&self) -> VecDeque<AssetUUID> {
+        let mut seen = HashSet::new();
+        let mut queue = VecDeque::new();
+        let mut push = |uuid: AssetUUID| {
+            if seen.insert(uuid) {
+                queue.push_back(uuid);
+            }
+        };
+
+        {
+            let mut made = self.ledger.made.lock_recovered();
+            made.take_refused().into_iter().for_each(&mut push);
+        }
+        let asked = std::mem::take(&mut *self.ledger.asked.lock_recovered());
+        asked.into_iter().for_each(&mut push);
+
+        // The sources that landed, were replaced or went.
+        let read = self.sources.read_recovered().arrivals(R::NAME);
+        match read {
+            ArrivalsRead::Since(arrivals) => {
+                arrivals.iter().for_each(|arrival| push(arrival.uuid));
+            }
+            ArrivalsRead::Resync => {
+                self.wanted_sources().into_iter().for_each(&mut push);
+                let held: Vec<AssetUUID> = self.copies.read_recovered().keys().collect();
+                held.into_iter().for_each(&mut push);
+                let known: Vec<AssetUUID> = self.ledger.made.lock_recovered().known().collect();
+                known.into_iter().for_each(&mut push);
+            }
+        }
+
+        // The dependencies whose device copy was made, made again or taken off.
+        for maker in inventory::iter::<ResidencyRegistration> {
+            if maker.wanted != Wanted::Dependency || maker.name == R::NAME {
+                continue;
+            }
+            match (maker.copy_arrivals)(self.store, R::NAME) {
+                ArrivalsRead::Since(arrivals) => {
+                    let made = self.ledger.made.lock_recovered();
+                    let woken: Vec<AssetUUID> = arrivals
+                        .iter()
+                        .flat_map(|arrival| made.dependents_of(&arrival.uuid))
+                        .collect();
+                    drop(made);
+                    woken.into_iter().for_each(&mut push);
+                }
+                ArrivalsRead::Resync => {
+                    let linked: Vec<AssetUUID> =
+                        self.ledger.made.lock_recovered().linked().collect();
+                    linked.into_iter().for_each(&mut push);
+                }
+            }
+        }
+
+        // A source named again after its copy was evicted.
+        if self.registration.wanted == Wanted::Named {
+            self.named_again().into_iter().for_each(&mut push);
+        }
+        queue
+    }
+
+    /// Returns the stored sources without a copy that something names again.
+    ///
+    /// Read from the references written since the last run, what the values
+    /// that landed since name, and, while a stored source has no copy, the
+    /// resources, which have no change ticks; each closed over what the stored
+    /// values name.
+    fn named_again(&self) -> Vec<AssetUUID> {
+        let mut named = Vec::new();
+        named_since(self.world, self.since, &mut named);
+        let mut resynced = false;
+        for binding in inventory::iter::<AssetValueRegistration> {
+            if binding.kind == <R::Source as Asset>::KIND {
+                continue;
+            }
+            let mut followed = Followed::default();
+            (binding.follow)(self.store, R::NAME, &mut followed);
+            named.append(&mut followed.dependencies);
+            resynced |= followed.resynced;
+        }
+        if resynced {
+            return self.wanted_sources();
+        }
+        // Every copy's source is stored once the run's arrivals are read, so a
+        // store holding fewer copies than sources is one with a source to make.
+        // A source missed for a frame by that count is found on the next: the
+        // resources are read again while it lacks its copy.
+        let sources = self.sources.read_recovered();
+        let copies = self.copies.read_recovered();
+        if copies.len() < sources.len() {
+            for registration in AssetReferenceRegistration::holders() {
+                if let ReferenceScan::Resource { scan, .. } = registration.scan {
+                    scan(self.runtime, &mut named);
+                }
+            }
+        }
+        if named.is_empty() {
+            return Vec::new();
+        }
+
+        let mut seen = HashSet::new();
+        let mut again = Vec::new();
+        while let Some(NamedAsset { uuid, kind, .. }) = named.pop() {
+            if !seen.insert((uuid, kind)) {
+                continue;
+            }
+            if kind == <R::Source as Asset>::KIND
+                && sources.contains(&uuid)
+                && !copies.contains(&uuid)
+            {
+                again.push(uuid);
+            }
+            if let Some(binding) = AssetValueRegistration::of_kind(kind) {
+                (binding.dependencies_of)(self.store, uuid, &mut named);
+            }
+        }
+        again
+    }
+
+    /// Returns every stored source the residency wants a copy of, for a resync.
+    fn wanted_sources(&self) -> Vec<AssetUUID> {
+        let stored: Vec<AssetUUID> = self.sources.read_recovered().keys().collect();
+        match self.registration.wanted {
+            Wanted::Named => {
+                let named = NamedSet::scan(self.world, self.runtime, self.store);
+                stored
+                    .into_iter()
+                    .filter(|uuid| named.names(*uuid, <R::Source as Asset>::KIND))
+                    .collect()
+            }
+            Wanted::Dependency => stored
+                .into_iter()
+                .filter(|uuid| self.registration.wanted_as_dependency(self.store, *uuid))
+                .collect(),
+        }
+    }
+
+    /// Takes the copy of `uuid` out of the store, released at the next
+    /// maintenance, with every copy made on it.
+    fn retire(&self, uuid: &AssetUUID) {
+        registration::retire_copy::<R>(self.store, *uuid);
+    }
+}
+
+/// Appends what the references written since `since` name, building nothing.
+pub fn named_since(world: &World, since: Tick, out: &mut Vec<NamedAsset>) {
+    for registration in AssetReferenceRegistration::holders() {
+        if let ReferenceScan::Component { read_changed, .. } = registration.scan {
+            read_changed(world, since, out);
+        }
+    }
+    declared_references_changed(world, since, out);
+}
+
+#[cfg(test)]
+mod tests;

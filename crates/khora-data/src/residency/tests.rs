@@ -80,9 +80,10 @@ mod mesh_on_gpu {
     //! What the mesh residency does with a device that refuses its buffers.
 
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use khora_core::asset::{AssetHandle, AssetUUID};
+    use khora_core::lane::OutputDeck;
     use khora_core::math::dimension::{Extent3D, Origin3D};
     use khora_core::renderer::api::command::{
         BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId,
@@ -103,10 +104,11 @@ mod mesh_on_gpu {
     use khora_core::renderer::traits::CommandEncoder;
     use khora_core::renderer::GraphicsDevice;
     use khora_core::residency::Residency;
+    use khora_core::Runtime;
 
-    use crate::ecs::{AssetRef, Tick, World};
-    use crate::residency::MeshOnGpu;
-    use crate::{AssetStore, ProjectionRegistry};
+    use crate::ecs::{AssetRef, Observer, SystemContext, World};
+    use crate::residency::{run_residency, MeshOnGpu};
+    use crate::AssetStore;
 
     /// A device that refuses every index buffer while `refuse_indices` is
     /// set, and records the buffers it made and the ones given back.
@@ -302,16 +304,34 @@ mod mesh_on_gpu {
         );
     }
 
+    /// Runs the mesh residency once, as the scheduler's runner does.
+    fn run_meshes(world: &mut World, runtime: &Runtime) {
+        let observer = Observer::DataSystem(MeshOnGpu::NAME);
+        let ctx = SystemContext {
+            since: world.observer_last_seen(observer),
+            resumed: world.observer_resumes(observer),
+            scope: None,
+        };
+        let tick = world.begin_run();
+        run_residency::<MeshOnGpu>(world, runtime, &mut OutputDeck::new(), ctx);
+        world.note_observer_run(observer, tick);
+        world.end_run();
+    }
+
     /// **A refused mesh is tried again.**
     ///
-    /// The store holds a mesh an entity names; `sync_meshes` leaves it
-    /// without a GPU copy while the device refuses it, and makes it under its
-    /// uuid on the next sync once the device accepts.
+    /// The store holds a mesh an entity names; the runner leaves it without a
+    /// GPU copy while the device refuses it, and makes it under its uuid on
+    /// the next run once the device accepts, though nothing arrived between.
     #[test]
     fn a_refused_mesh_is_uploaded_once_the_device_accepts() {
         let store = AssetStore::new();
-        let projection = ProjectionRegistry::new(store.clone());
-        let device = IndexRefusing::refusing();
+        let device = Arc::new(IndexRefusing::refusing());
+        let mut runtime = Runtime::default();
+        runtime.resources.insert(store.clone());
+        runtime
+            .backends
+            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
         let uuid = AssetUUID::new_v5("meshes/plane");
         store
             .store::<Mesh>()
@@ -328,11 +348,11 @@ mod mesh_on_gpu {
                 .contains(&uuid)
         };
 
-        projection.sync_meshes(&world, Tick(0), &device, None);
+        run_meshes(&mut world, &runtime);
         assert!(!resident(&store), "a refused mesh has no GPU copy");
 
         device.refuse_indices.store(false, Ordering::Relaxed);
-        projection.sync_meshes(&world, Tick(0), &device, None);
+        run_meshes(&mut world, &runtime);
         assert!(
             resident(&store),
             "the mesh is uploaded once the device accepts it"
@@ -356,10 +376,12 @@ mod by_arrival {
     };
     use khora_core::renderer::traits::PipelineSystem;
     use khora_core::renderer::GraphicsDevice;
+    use khora_core::residency::Residency;
     use khora_core::Runtime;
 
     use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
     use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+    use crate::residency::MeshOnGpu;
     use crate::{AssetEviction, AssetStore, ProjectionRegistry};
 
     /// The registered data system called `name`.
@@ -676,6 +698,58 @@ mod by_arrival {
                 "the gone copy's {buffer:?} is given back: {destroyed:?}"
             );
         }
+    }
+
+    /// **A mesh's release is the only way its buffers are freed.**
+    ///
+    /// A mesh is replaced, then nothing names it. Nothing is freed during the
+    /// runs; each maintenance frees exactly what `MeshOnGpu::release` frees
+    /// for the copy it lets go: the old copy once retired, the new one once
+    /// evicted, each buffer once.
+    #[test]
+    fn mesh_release_is_the_only_way_its_buffers_are_freed() {
+        let released_by = |mesh: &GpuMesh| {
+            let probe = RecordingDevice::default();
+            let mut target: &dyn GraphicsDevice = &probe;
+            MeshOnGpu::release(mesh, &mut target);
+            probe.destroyed_buffers()
+        };
+        let gpu = Gpu::new();
+        let mut world = World::new();
+        let uuid = AssetUUID::new_v5("meshes/plane.obj");
+        let naming = world.spawn(AssetRef::<Mesh>::Asset(uuid));
+        gpu.land_mesh(uuid, create_plane(1.0, 0.0));
+        gpu.frame(&mut world);
+        let Some(first) = gpu.gpu_mesh(uuid) else {
+            panic!("the premise: the landed mesh is resident");
+        };
+
+        gpu.land_mesh(uuid, create_plane(2.0, 0.0));
+        gpu.frame(&mut world);
+        let Some(second) = gpu.gpu_mesh(uuid) else {
+            panic!("the premise: the replaced mesh is resident");
+        };
+        assert!(
+            gpu.device.destroyed_buffers().is_empty(),
+            "nothing is freed during the runs"
+        );
+
+        gpu.evict(&mut world);
+        assert_eq!(
+            gpu.device.destroyed_buffers(),
+            released_by(&first),
+            "the old copy is freed by its release, and nothing else"
+        );
+
+        world.despawn(naming);
+        gpu.evict(&mut world);
+        let mut expected = released_by(&first);
+        expected.extend(released_by(&second));
+        assert_eq!(
+            gpu.device.destroyed_buffers(),
+            expected,
+            "the evicted copy is freed by its release; no buffer is freed twice"
+        );
     }
 
     /// **A material waits for its textures, then becomes resident.**

@@ -13,10 +13,17 @@
 // limitations under the License.
 
 use super::*;
+use crate::asset::{AssetKind, NamedAsset, NoLocalSource};
 
 /// A CPU asset: a number.
 struct Number(u32);
 impl Stored for Number {}
+impl Asset for Number {
+    const KIND: AssetKind = AssetKind::__declare("number");
+    type LocalSource = NoLocalSource;
+    fn dependencies(&self, _out: &mut Vec<NamedAsset>) {}
+}
+impl Stored for u32 {}
 
 /// A device that counts what it made and what it was given back.
 #[derive(Default)]
@@ -36,19 +43,20 @@ impl Residency for Doubled {
     type Resident = u32;
     type Target<'a> = &'a mut Counter;
 
+    fn target(_runtime: &Runtime) -> Option<&'static mut Counter> {
+        None
+    }
+
     fn make(source: &Number, target: &mut &mut Counter) -> Result<u32, ResidencyError> {
         if target.refuse {
-            return Err(ResidencyError {
-                residency: Self::NAME,
-                reason: "refused".to_owned(),
-            });
+            return Err(ResidencyError::refused(Self::NAME, "refused"));
         }
         target.made.push(source.0);
         Ok(source.0 * 2)
     }
 
-    fn release(resident: u32, target: &mut &mut Counter) {
-        target.released.push(resident);
+    fn release(resident: &u32, target: &mut &mut Counter) {
+        target.released.push(*resident);
     }
 }
 
@@ -159,4 +167,26 @@ fn source_is_the_copy_the_resident_was_made_from() {
     );
     store.insert(key(), 100);
     assert!(store.source(&key()).is_none(), "placed by hand");
+}
+
+/// **A target with no room says so; a refusal does not.**
+///
+/// Only a no-room error is one [`Residency::reclaim`] may help; both name
+/// their residency and reason when shown.
+#[test]
+fn a_no_room_error_may_be_reclaimed_and_a_refusal_may_not() {
+    let full = ResidencyError::no_room("atlas", "the page is full");
+    let refused = ResidencyError::refused("atlas", "the device is lost");
+    assert!(full.no_room, "no room is one reclaim may give back");
+    assert!(!refused.no_room, "a refusal is not");
+    assert_eq!(full.to_string(), "atlas: the page is full");
+    assert_eq!(refused.to_string(), "atlas: the device is lost");
+}
+
+/// **A residency gives back no room by default.**
+#[test]
+fn a_residency_reclaims_nothing_by_default() {
+    let mut counter = Counter::default();
+    assert!(!Doubled::reclaim(&mut &mut counter));
+    assert!(counter.released.is_empty(), "nothing is released");
 }

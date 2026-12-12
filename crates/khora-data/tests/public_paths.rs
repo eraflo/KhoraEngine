@@ -232,8 +232,9 @@ fn reference_scan_variants(x: &khora_data::assets::ReferenceScan) {
             names_assets,
             scan,
             scan_changed,
+            read_changed,
         } => {
-            let _ = (key, names_assets, scan, scan_changed);
+            let _ = (key, names_assets, scan, scan_changed, read_changed);
         }
         khora_data::assets::ReferenceScan::Resource {
             scan,
@@ -1964,9 +1965,54 @@ fn module_gpu_paths_still_resolve() {
         PhantomData::<khora_data::gpu::projection::ProjectionRegistry>,
     );
     let _ = khora_data::gpu::projection::ProjectionRegistry::new;
-    let _ = khora_data::gpu::projection::ProjectionRegistry::sync_meshes;
     let _ = khora_data::gpu::projection::ProjectionRegistry::sync_materials;
     is_clone::<khora_data::gpu::projection::ProjectionRegistry>();
+}
+
+#[test]
+fn module_residency_paths_still_resolve() {
+    type Mesh = khora_data::residency::MeshOnGpu;
+    let _ = type_name::<khora_data::residency::MeshOnGpu>();
+    let _ = khora_data::residency::run_residency::<Mesh>;
+    let _ = khora_data::residency::named_since;
+    let _ = type_name::<khora_data::residency::ResidencyLedger<Mesh>>();
+    is_default::<khora_data::residency::ResidencyLedger<Mesh>>();
+    let _ = khora_data::residency::ResidencyLedger::<Mesh>::retired_count;
+    let _ = khora_data::residency::ResidencyLedger::<Mesh>::is_waiting;
+    let _ = khora_data::residency::ResidencyLedger::<Mesh>::depends_on;
+    let _ = type_name::<khora_data::residency::MadeFrom<Mesh>>();
+    is_default::<khora_data::residency::MadeFrom<Mesh>>();
+    let _: khora_data::residency::MadeWith = Vec::new();
+    let _ = type_name::<khora_data::residency::ResidencyRegistration>();
+    let _ = khora_data::residency::ResidencyRegistration::of::<Mesh>;
+    let _ = khora_data::residency::ResidencyRegistration::in_order;
+    let _ = khora_data::residency::ResidencyRegistration::named;
+    let _ = khora_data::residency::ResidencyRegistration::dependency_of_kind;
+    let _ = khora_data::residency::ResidencyRegistration::dependents;
+    let _ = khora_data::residency::ResidencyRegistration::wanted_as_dependency;
+    let _ = |registration: &khora_data::residency::ResidencyRegistration| {
+        (
+            registration.name,
+            registration.source_kind,
+            registration.wanted,
+            registration.after,
+            registration.free_retired,
+            registration.evict,
+            registration.copy_generation,
+            registration.ask,
+            registration.depends_on,
+            registration.copy_arrivals,
+        )
+    };
+    let _ = [
+        khora_data::residency::Wanted::Named,
+        khora_data::residency::Wanted::Dependency,
+    ];
+    is_copy::<khora_data::residency::Wanted>();
+    is_debug::<khora_data::residency::Wanted>();
+    is_eq::<khora_data::residency::Wanted>();
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::generation;
+    let _ = khora_data::AssetStore::ledger::<khora_data::residency::ResidencyLedger<Mesh>>;
 }
 
 #[test]

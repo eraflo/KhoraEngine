@@ -23,10 +23,12 @@ mod retirement;
 use std::sync::Mutex;
 
 use khora_core::asset::InlineMaterial;
+use khora_core::lane::OutputDeck;
 use khora_core::renderer::api::command::{
     BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId, CommandBufferId,
 };
 use khora_core::renderer::api::device::GraphicsAdapterInfo;
+use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::pipeline::{
     ComputePipelineDescriptor, ComputePipelineId, PipelineLayoutDescriptor, PipelineLayoutId,
     PrimitiveTopology, RenderPipelineDescriptor, RenderPipelineId,
@@ -40,6 +42,38 @@ use khora_core::renderer::error::ResourceError;
 use khora_core::renderer::traits::CommandEncoder;
 
 use super::*;
+use crate::ecs::{Observer, SystemContext};
+use crate::residency::{run_residency, MeshOnGpu, ResidencyLedger};
+
+/// A runtime holding `store` and `device`, where the eviction and the residencies reach them.
+fn runtime_with(store: &AssetStore, device: Arc<dyn GraphicsDevice>) -> Runtime {
+    let mut runtime = Runtime::default();
+    runtime.resources.insert(store.clone());
+    runtime.backends.insert(device);
+    runtime
+}
+
+/// Runs the mesh residency once, as the scheduler's runner does.
+///
+/// Its first run reads the whole store: a GPU mesh whose `Mesh` the store
+/// lacks is taken out of the store and retired.
+fn run_meshes(world: &mut World, runtime: &Runtime) {
+    let observer = Observer::DataSystem(<MeshOnGpu as khora_core::residency::Residency>::NAME);
+    let ctx = SystemContext {
+        since: world.observer_last_seen(observer),
+        resumed: world.observer_resumes(observer),
+        scope: None,
+    };
+    let tick = world.begin_run();
+    run_residency::<MeshOnGpu>(world, runtime, &mut OutputDeck::new(), ctx);
+    world.note_observer_run(observer, tick);
+    world.end_run();
+}
+
+/// Returns how many retired GPU meshes wait for the next maintenance.
+fn retired_meshes(store: &AssetStore) -> usize {
+    store.ledger::<ResidencyLedger<MeshOnGpu>>().retired_count()
+}
 
 /// A cache-only `GpuMaterial` stub (no real GPU resources) — enough to
 /// exercise the device-free selection/removal logic.

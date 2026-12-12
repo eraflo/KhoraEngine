@@ -33,19 +33,21 @@ The contract is the `Residency` trait (`khora-core/src/residency/mod.rs`):
 pub trait Residency: Send + Sync + 'static {
     const NAME: &'static str;        // its DataSystem's name
     const DEVICE: DeviceClass;       // Cpu, Gpu, Npu or Other
-    type Source: Stored;
-    type Resident: Clone + Send + Sync;
+    type Source: Asset;
+    type Resident: Stored;
     type Target<'a>;
 
+    fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
     fn make(source: &Self::Source, target: &mut Self::Target<'_>)
         -> Result<Self::Resident, ResidencyError>;
-    fn release(resident: Self::Resident, target: &mut Self::Target<'_>);
+    fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
+    fn reclaim(target: &mut Self::Target<'_>) -> bool { false }
 }
 ```
 
-A residency knows how to make a resident and how to give one back. It does not
-know which copies it already made, nor when an asset changed: its **store**
-does.
+A residency knows where it makes its copies (`target`, `None` while the runtime
+has no such device), how to make one and how to give one back. It does not know
+which copies it already made, nor when an asset changed: the **runner** does.
 
 ## The residencies the engine has
 
@@ -54,12 +56,12 @@ Three live in `khora-data/src/residency/`, all on the GPU:
 | Residency | Source → resident | Target | Store |
 |---|---|---|---|
 | `image_on_gpu` (`ImageOnGpu`) | `CpuTexture` → `AtlasRect` | `AtlasTarget`: the device and the UI atlas | `Resident<ImageOnGpu>`, held by the `UiImageAtlas` resource |
-| `gpu_mesh_sync` (`MeshOnGpu`) | `Mesh` → `AssetHandle<GpuMesh>` | the `GraphicsDevice` | `Assets<GpuMesh>` in the `AssetStore`, through the `ProjectionRegistry` |
+| `gpu_mesh_sync` (`MeshOnGpu`) | `Mesh` → `GpuMesh` | the `GraphicsDevice` | `Assets<GpuMesh>` in the `AssetStore`, kept by the runner |
 | `gpu_material_sync` | a material → `GpuMaterial` | the device and the pipeline system | `Assets<GpuMaterial>` in the `AssetStore` |
 
 - `image_on_gpu` places every image a `UiImage` names in the UI atlas, and is
   the one built entirely on the store described below.
-- `gpu_mesh_sync` implements the trait for the upload and keeps its residents in
+- `gpu_mesh_sync` is run by the **runner** (below), which keeps its copies in
   the asset store, under each mesh's uuid, where the render lanes look them up
   by the uuid an entity's `AssetRef<Mesh>` names. A mesh shared by many entities is
   uploaded once.
@@ -159,6 +161,43 @@ fell behind the journal's 4 096 entries, reads `Resync` instead and looks at the
 whole store. Whoever writes a store tells its readers by writing it: the
 resolver, the intake of what was decoded, the reload.
 
+### The runner
+
+A residency registered with `register_residency!(R, wanted = …, after = [...])`
+is run by one generic `DataSystem` body, `run_residency::<R>`
+(`khora-data/src/residency/runner/`). It keeps what it knows beside the copies,
+in the asset store (`AssetStore::ledger::<ResidencyLedger<R>>()`):
+
+- **`MadeFrom`**: for each copy, the **generation** of the source it was made
+  from and of each dependency's device copy. The store gives every value it
+  inserts a generation it never gives again (`Assets::generation`); the same
+  value stored again keeps its own. A record holds no handle, so it keeps no copy
+  alive.
+- the copies **retired** this frame, released at the next `Maintenance`;
+- the uuids a dependent residency **asked** for.
+
+`wanted` says which sources get a copy: `Named`, what a component, a resource or
+a script field names (a mesh); `Dependency`, what another residency's sources
+depend on (`Asset::dependencies`), made by the residency of that kind. `after`
+orders the runs, so a dependent runs after what it depends on.
+
+Each run takes, once each, the uuids whose copy may differ from its source: the
+sources that landed, were replaced or went; the dependents of a dependency's
+copy made again or taken off; the copies refused before; for a `Named`
+residency, the stored sources without a copy named again. For each:
+
+- **no source** → the copy is retired;
+- **a `Dependency` source nothing depends on** → its copy, if any, is retired;
+- **a dependency without its device copy** → the copy is retired, the
+  dependency asked for, and the copy waits: the dependency's arrival wakes it;
+- **current** (same generations, copy held) → nothing;
+- otherwise `make`. The new copy replaces the old one, which is retired.
+
+A copy retired takes every copy made on it with it, at once, in every
+residency depending on it: none stays bound to a copy the maintenance releases,
+even while its own residency does not run. They are made again from the new
+copy in the same run, since a dependent runs after its dependencies.
+
 The mesh and material residencies work per asset, never per entity:
 
 - a mesh or material that **landed or was replaced** is made, or made again,
@@ -187,10 +226,13 @@ The mesh and material residencies work per asset, never per entity:
 
 **The references.** One case no arrival covers: a GPU copy evicted because no
 reference named it (see [Eviction](#eviction)), whose CPU copy stays in the
-store. The residencies observe `AssetRef<Mesh>` and `AssetRef<Box<dyn Material>>` and read
-`Changed<…>` since their last run: a reference added or changed whose uuid has
-a CPU copy but no GPU copy is made resident again, as for an undone delete or a
-respawn. The other references cost nothing; no frame scans them.
+store. The runner of a `Named` residency reads the references written since its
+last run (every holder's `Changed<…>`, and the script-declared fields), and what
+the values that landed since name; while a stored source has no copy, it also
+reads the resources, which have no change ticks. Each is closed over what the
+stored values name. An evicted source named again is made resident again, as for
+an undone delete or a respawn. The material residency observes
+`AssetRef<Box<dyn Material>>` the same way.
 
 `image_on_gpu` collects, each frame, the textures every `UiImage` names.
 
@@ -256,15 +298,19 @@ materials are released by the **`AssetEviction`** service
 (`khora-data/src/gpu/eviction/`), ticked by the `asset_eviction` DataSystem in
 `Maintenance`, at the end of the frame:
 
-- **Retired** residents — the GPU copies a residency took out because their
-  asset was replaced or went (`AssetEviction::retire_mesh`, `retire_material`)
-  — are freed at its next tick, at the end of the frame, after the render that
-  may still read them. None is leaked.
-- **Orphans** — GPU meshes and materials no live `AssetRef<Mesh>` or `AssetRef<Box<dyn Material>>`
-  names by its uuid (an asset's, a mesh made in code, an inline material's, a
-  procedural mesh's) — are freed up to 16 a frame, materials first, so a burst
-  of despawns spreads its teardown over several frames. Retired residents do
-  not count against the 16.
+- **Retired** residents — the copies a residency took out because their
+  asset was replaced or went — are freed at its next tick, at the end of the
+  frame, after the render that may still read them, each through its
+  residency's `release`. None is leaked.
+- **Unwanted** copies are freed up to 16 a frame, so a burst of despawns spreads
+  its teardown over several frames. For a `Named` residency, a copy nothing names
+  (`NamedSet::scan`: the components, the resources, the script fields, and what
+  the stored values they name name in turn; a mesh made in code included); for a
+  `Dependency` residency, a copy no other copy depends on. The residencies are
+  visited dependents first, so a dependency is freed once nothing binds it.
+  Retired residents do not count against the 16. A copy waiting or refused that
+  nothing wants any more is forgotten, so it holds its dependencies no longer.
+- The materials still have their own path, until they move to the runner.
 
 A despawned entity whose page is not compacted yet keeps no asset alive: the query
 eviction uses skips orphan rows. Eviction removes only what nothing references,
@@ -305,17 +351,15 @@ larger than an empty atlas never causes a rebuild.
 ## Write a residency
 
 1. Implement `Residency` for a unit type: its `NAME` (its DataSystem's name),
-   its `DEVICE`, its source, resident and target, `make` (fallible) and
-   `release`.
-2. Hold a `Resident<R>` where its readers find it, and write a system that
-   collects the uuids wanted this frame, fetches their copies from the asset
-   store and calls `ensure`. Decide what a refusal costs: keep the last good
-   resident, log once.
-3. Register it with `register_residency!`.
-4. Free what nothing uses: call `evict`, or leave it to a maintenance service
-   like `AssetEviction`.
+   its `DEVICE`, its source (an `Asset`), its resident (`Stored`) and target,
+   `target`, `make` (fallible: `ResidencyError::refused`, or `no_room` when
+   `reclaim` may help) and `release`.
+2. Register it: `register_residency!(MeshOnGpu, wanted = Named);`, with
+   `after = [Other::NAME]` when its sources depend on another residency's.
+3. Readers look its copies up in the asset store, `Assets<R::Resident>`, by
+   uuid. The runner makes, remakes, retires and evicts them.
 
-`ImageOnGpu` (`khora-data/src/residency/image_on_gpu.rs`) is the example to copy.
+`MeshOnGpu` (`khora-data/src/residency/mesh_on_gpu.rs`) is the example to copy.
 
 ## Under the hood
 
@@ -342,6 +386,11 @@ nothing. Counting the changes of value along the sequence gives the result. ∎
 A failed `make` leaves the entry as it was, so the theorem holds on the successful
 calls: a refused copy is tried again on the next call with the same copy, and
 nothing is released.
+
+**On the runner.** The same theorem holds with generations in place of
+identities: a copy is made again only when its source's generation, or one of
+its dependencies' copies', is not the one `MadeFrom` recorded, and a refusal
+leaves the record and the held copy as they were.
 
 **Bounds.** A frame's eviction frees every resident retired since its last tick,
 plus at most *m* = 16 orphans. With no new orphan, a burst of *N* orphans is freed in

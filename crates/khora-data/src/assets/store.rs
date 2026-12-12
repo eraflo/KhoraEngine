@@ -32,6 +32,8 @@ use crate::assets::Assets;
 #[derive(Clone, Default)]
 pub struct AssetStore {
     inner: Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>>,
+    /// What a mechanism keeps about the copies it puts in the store, one per type.
+    ledgers: Arc<Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>,
 }
 
 impl AssetStore {
@@ -57,6 +59,24 @@ impl AssetStore {
             .downcast_ref::<Arc<RwLock<Assets<T>>>>()
             .expect("AssetStore type mismatch for TypeId")
             .clone()
+    }
+
+    /// Returns the ledger `T` kept beside the sub-stores, made empty on first access.
+    ///
+    /// A residency's runner keeps there what each copy was made from; every
+    /// clone of the store shares it.
+    ///
+    /// # Panics
+    ///
+    /// If a thread panicked while holding the store's lock.
+    pub fn ledger<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut map = self.ledgers.lock().expect("AssetStore mutex poisoned");
+        let entry = map
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(T::default()));
+        Arc::clone(entry)
+            .downcast::<T>()
+            .expect("AssetStore ledger type mismatch for TypeId")
     }
 
     /// Returns whether `other` shares this store's sub-stores.

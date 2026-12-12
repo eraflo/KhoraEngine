@@ -45,6 +45,16 @@ fn rgba8_texture(width: u32, height: u32) -> AssetHandle<CpuTexture> {
     })
 }
 
+/// A runtime holding `store` and `device`, where the eviction reaches them.
+fn maintenance_runtime(store: &AssetStore, device: &Arc<RecordingDevice>) -> Runtime {
+    let mut runtime = Runtime::default();
+    runtime.resources.insert(store.clone());
+    runtime
+        .backends
+        .insert(Arc::clone(device) as Arc<dyn GraphicsDevice>);
+    runtime
+}
+
 // --- The shared sampler ------------------------------------------------
 
 /// **A device refusing the material sampler uploads no material and panics nowhere.**
@@ -389,7 +399,7 @@ impl Material for Counted {
 fn a_resync_lets_go_of_a_material_gone_from_both_stores() {
     let store = AssetStore::new();
     let projection = ProjectionRegistry::new(store.clone());
-    let device = RecordingDevice::default();
+    let device = Arc::new(RecordingDevice::default());
     let eviction = Mutex::new(AssetEviction::new());
     let counted = AssetUUID::new_v5("materials/counted.kmat");
     let busy = AssetUUID::new_v5("materials/busy.kmat");
@@ -407,7 +417,7 @@ fn a_resync_lets_go_of_a_material_gone_from_both_stores() {
         projection.sync_materials(
             world,
             Tick(0),
-            &device,
+            &*device,
             &LayoutOnlyPipelines,
             Some(&eviction),
         );
@@ -426,7 +436,7 @@ fn a_resync_lets_go_of_a_material_gone_from_both_stores() {
     eviction
         .lock()
         .expect("the eviction")
-        .tick(&store, &world, &device);
+        .tick(&world, &maintenance_runtime(&store, &device));
     {
         let mut materials = materials.write().expect("the material store");
         materials.remove(&counted);
@@ -457,7 +467,7 @@ fn a_resync_lets_go_of_a_material_gone_from_both_stores() {
 fn a_material_the_eviction_freed_holds_no_texture_copy() {
     let store = AssetStore::new();
     let projection = ProjectionRegistry::new(store.clone());
-    let device = RecordingDevice::default();
+    let device = Arc::new(RecordingDevice::default());
     let eviction = Mutex::new(AssetEviction::new());
     let uuid = AssetUUID::new_v5("materials/painted.kmat");
     let paint = AssetUUID::new_v5("textures/paint.png");
@@ -483,7 +493,7 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
         projection.sync_materials(
             world,
             Tick(0),
-            &device,
+            &*device,
             &LayoutOnlyPipelines,
             Some(&eviction),
         );
@@ -505,7 +515,7 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
     eviction
         .lock()
         .expect("the eviction")
-        .tick(&store, &world, &device);
+        .tick(&world, &maintenance_runtime(&store, &device));
     assert!(
         !store
             .store::<GpuMaterial>()

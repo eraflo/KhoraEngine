@@ -12,19 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GPU asset eviction: frees the GPU meshes and materials no `AssetRef<Mesh>` or
-//! `AssetRef<Box<dyn Material>>` names any more, and those the residencies retired.
+//! Device copy eviction: frees the copies the residencies retired, and those nothing wants any more.
 //!
-//! The residencies make a GPU copy of every copy that lands in the store, so
-//! without this pass a despawn or an inline material edit would leak GPU memory.
+//! The residencies make a device copy of what lands in the store, so without
+//! this pass a despawn or an inline material edit would leak device memory.
 
 use std::sync::{Arc, Mutex};
 
 use khora_core::lane::OutputDeck;
-use khora_core::renderer::GraphicsDevice;
 use khora_core::Runtime;
 
-use crate::assets::AssetStore;
 use crate::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
 use crate::gpu::AssetEviction;
 
@@ -37,15 +34,8 @@ fn asset_eviction_system(
     let Some(eviction) = runtime.resources.get::<Arc<Mutex<AssetEviction>>>() else {
         return;
     };
-    let Some(store) = runtime.resources.get::<AssetStore>() else {
-        return;
-    };
-    // No graphics device (e.g. headless tick) → nothing to reclaim yet.
-    let Some(device) = runtime.backends.get::<Arc<dyn GraphicsDevice>>() else {
-        return;
-    };
     if let Ok(mut guard) = eviction.lock() {
-        guard.tick(store, world, device.as_ref());
+        guard.tick(world, runtime);
     }
 }
 

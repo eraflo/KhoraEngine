@@ -46,6 +46,11 @@ impl Residency for ImageOnGpu {
     type Resident = AtlasRect;
     type Target<'a> = AtlasTarget<'a>;
 
+    /// The atlas is placed under its own lock by the image system, which builds its target.
+    fn target(_runtime: &Runtime) -> Option<AtlasTarget<'_>> {
+        None
+    }
+
     fn make(
         source: &CpuTexture,
         target: &mut AtlasTarget<'_>,
@@ -60,9 +65,11 @@ impl Residency for ImageOnGpu {
                 &source.pixels,
                 source.format.bytes_per_pixel(),
             )
-            .ok_or_else(|| ResidencyError {
-                residency: Self::NAME,
-                reason: format!("a {width}×{height} image does not fit in the UI atlas"),
+            .ok_or_else(|| {
+                ResidencyError::no_room(
+                    Self::NAME,
+                    format!("a {width}×{height} image does not fit in the UI atlas"),
+                )
             })
     }
 
@@ -70,7 +77,7 @@ impl Residency for ImageOnGpu {
     ///
     /// A released rect stays unused until the atlas, out of room, is built
     /// again from the images in use.
-    fn release(_resident: AtlasRect, _target: &mut AtlasTarget<'_>) {}
+    fn release(_resident: &AtlasRect, _target: &mut AtlasTarget<'_>) {}
 }
 
 /// What an image is placed on: the atlas, and the device it lives on.

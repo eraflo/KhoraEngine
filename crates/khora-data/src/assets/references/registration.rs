@@ -50,6 +50,7 @@ impl AssetReferenceRegistration {
                 names_assets,
                 scan: scan_rows::<T>,
                 scan_changed: scan_rows_changed::<T>,
+                read_changed: read_rows_changed::<T>,
             },
         }
     }
@@ -92,6 +93,24 @@ inventory::collect!(AssetReferenceRegistration);
 /// A row stored whole is read in place; a field-SoA row is copied out first.
 fn scan_rows<T: Component + AssetReferences>(world: &World, out: &mut Vec<NamedAsset>) {
     for entity in world.holders(ComponentKey::of::<T>()) {
+        match world.get::<T>(entity) {
+            Some(value) => value.references(out),
+            None => {
+                if let Some(value) = world.clone_component::<T>(entity) {
+                    value.references(out);
+                }
+            }
+        }
+    }
+}
+
+/// Appends what each row of `T` written since `since` names, building nothing.
+fn read_rows_changed<T: Component + AssetReferences>(
+    world: &World,
+    since: Tick,
+    out: &mut Vec<NamedAsset>,
+) {
+    for entity in world.holders_changed_since(ComponentKey::of::<T>(), since) {
         match world.get::<T>(entity) {
             Some(value) => value.references(out),
             None => {

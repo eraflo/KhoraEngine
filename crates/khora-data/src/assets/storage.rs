@@ -31,6 +31,10 @@ use crate::assets::{Arrival, ArrivalKind, ArrivalsRead, AssetChanges, ARRIVALS_K
 /// store tells its readers by writing it.
 pub struct Assets<A: Stored> {
     storage: HashMap<AssetUUID, AssetHandle<A>>,
+    /// The generation of each value held: the one [`insert`](Self::insert) gave it.
+    generations: HashMap<AssetUUID, u64>,
+    /// The generation the next insert gives; never given twice by this store.
+    next_generation: u64,
     /// The arrivals not every reader has read; a leaf lock, so a reader
     /// holding the store's read lock can read them.
     journal: Mutex<Journal>,
@@ -48,6 +52,8 @@ impl<A: Stored> Clone for Assets<A> {
         let kept = self.journal.lock_recovered().kept();
         Self {
             storage: self.storage.clone(),
+            generations: self.generations.clone(),
+            next_generation: self.next_generation,
             journal: Mutex::new(Journal::new(kept)),
         }
     }
@@ -63,6 +69,8 @@ impl<A: Stored> Assets<A> {
     pub fn with_arrivals_kept(kept: usize) -> Self {
         Self {
             storage: HashMap::new(),
+            generations: HashMap::new(),
+            next_generation: 1,
             journal: Mutex::new(Journal::new(kept)),
         }
     }
@@ -70,8 +78,13 @@ impl<A: Stored> Assets<A> {
     /// Caches `handle` under `uuid`, replacing any handle already there.
     ///
     /// Recorded as [`ArrivalKind::Landed`] for a uuid not held, else
-    /// [`ArrivalKind::Replaced`].
+    /// [`ArrivalKind::Replaced`]. Another value gets a new
+    /// [`generation`](Self::generation); the value already held, stored again, keeps its own.
     pub fn insert(&mut self, uuid: AssetUUID, handle: AssetHandle<A>) {
+        if self.storage.get(&uuid) != Some(&handle) || !self.generations.contains_key(&uuid) {
+            self.generations.insert(uuid, self.next_generation);
+            self.next_generation += 1;
+        }
         let kind = match self.storage.insert(uuid, handle) {
             Some(_) => ArrivalKind::Replaced,
             None => ArrivalKind::Landed,
@@ -82,6 +95,16 @@ impl<A: Stored> Assets<A> {
     /// Returns the handle cached under `uuid`, if any.
     pub fn get(&self, uuid: &AssetUUID) -> Option<&AssetHandle<A>> {
         self.storage.get(uuid)
+    }
+
+    /// Returns the generation of the value held under `uuid`, if any.
+    ///
+    /// Each insert of another value gives a new one, never given twice by
+    /// this store: two values with one generation are the same value. A
+    /// clone of the store goes on from where it was cloned, so generations
+    /// are compared within one store only.
+    pub fn generation(&self, uuid: &AssetUUID) -> Option<u64> {
+        self.generations.get(uuid).copied()
     }
 
     /// Checks if an asset with the specified UUID exists in the storage.
@@ -96,6 +119,7 @@ impl<A: Stored> Assets<A> {
     /// recorded as [`ArrivalKind::Gone`]; removing nothing records nothing.
     pub fn remove(&mut self, uuid: &AssetUUID) -> Option<AssetHandle<A>> {
         let removed = self.storage.remove(uuid);
+        self.generations.remove(uuid);
         if removed.is_some() {
             self.journal.lock_recovered().record(Arrival {
                 uuid: *uuid,
@@ -568,6 +592,44 @@ mod tests {
 
         assert_eq!(assets.arrivals_held(), 0);
         assert_eq!(assets.arrivals(TEXT_LAYOUT), ArrivalsRead::Resync);
+    }
+
+    /// **A generation is never given twice.**
+    ///
+    /// Every insert gives its value a new generation, a replacement too; a
+    /// uuid removed then inserted again gets one no value had before. A value
+    /// not written keeps its own, and a uuid not held has none.
+    #[test]
+    fn a_generation_is_never_given_twice() {
+        let mut assets = Assets::<TestAsset>::new();
+        let [rock, moss] = [uuid("rock"), uuid("moss")];
+        let mut given = Vec::new();
+        let mut write = |assets: &mut Assets<TestAsset>, at: AssetUUID, name: &str| {
+            assets.insert(at, copy(name));
+            given.push(
+                assets
+                    .generation(&at)
+                    .expect("a held value has a generation"),
+            );
+        };
+        write(&mut assets, rock, "rock v1");
+        write(&mut assets, moss, "moss");
+        write(&mut assets, rock, "rock v2");
+        assets.remove(&rock);
+        assert_eq!(assets.generation(&rock), None, "a uuid not held has none");
+        write(&mut assets, rock, "rock v3");
+
+        let distinct: HashSet<u64> = given.iter().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            given.len(),
+            "no generation twice: {given:?}"
+        );
+        assert_eq!(
+            assets.generation(&moss),
+            Some(given[1]),
+            "a value not written keeps its generation"
+        );
     }
 
     #[test]

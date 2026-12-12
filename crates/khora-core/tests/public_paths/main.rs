@@ -2677,6 +2677,65 @@ fn module_platform_paths_still_resolve() {
 }
 
 #[test]
+fn module_residency_paths_still_resolve() {
+    let _ = [
+        khora_core::residency::DeviceClass::Cpu,
+        khora_core::residency::DeviceClass::Gpu,
+        khora_core::residency::DeviceClass::Npu,
+        khora_core::residency::DeviceClass::Other,
+    ];
+    is_copy::<khora_core::residency::DeviceClass>();
+    is_hash::<khora_core::residency::DeviceClass>();
+    let _: khora_core::residency::ResidentKey = khora_core::asset::AssetUUID::new_v5("key");
+    let _ = type_name::<khora_core::residency::ResidencyError>();
+    is_error::<khora_core::residency::ResidencyError>();
+    is_eq::<khora_core::residency::ResidencyError>();
+    let _ = |name: &'static str| khora_core::residency::ResidencyError::refused(name, "why");
+    let _ = |name: &'static str| khora_core::residency::ResidencyError::no_room(name, "why");
+    let _ = |error: khora_core::residency::ResidencyError| {
+        (error.residency, error.reason, error.no_room)
+    };
+    let _ = residency_trait_items::<NoResidency>;
+}
+
+/// Names every item of the `Residency` trait.
+fn residency_trait_items<R: khora_core::residency::Residency>() {
+    let _: &'static str = R::NAME;
+    let _: khora_core::residency::DeviceClass = R::DEVICE;
+    let _ = R::target;
+    let _ = R::make;
+    let _ = R::release;
+    let _ = R::reclaim;
+}
+
+/// A residency that makes nothing, to name the trait's items on.
+struct NoResidency;
+
+impl khora_core::residency::Residency for NoResidency {
+    const NAME: &'static str = "no_residency";
+    const DEVICE: khora_core::residency::DeviceClass = khora_core::residency::DeviceClass::Other;
+    type Source = khora_core::asset::font::Font;
+    type Resident = khora_core::asset::font::Font;
+    type Target<'a> = ();
+
+    fn target(_runtime: &khora_core::Runtime) -> Option<()> {
+        None
+    }
+
+    fn make(
+        _source: &khora_core::asset::font::Font,
+        _target: &mut (),
+    ) -> Result<khora_core::asset::font::Font, khora_core::residency::ResidencyError> {
+        Err(khora_core::residency::ResidencyError::refused(
+            Self::NAME,
+            "makes nothing",
+        ))
+    }
+
+    fn release(_resident: &khora_core::asset::font::Font, _target: &mut ()) {}
+}
+
+#[test]
 fn module_runtime_paths_still_resolve() {
     let _ = type_name::<khora_core::runtime::BackendKind>();
     is_registry_kind::<khora_core::runtime::BackendKind>();

@@ -13,25 +13,16 @@
 // limitations under the License.
 
 //! `MeshOnGpu`: a CPU mesh as vertex and index buffers, kept under its uuid in
-//! the `AssetStore`'s `Assets<GpuMesh>` the render lanes read. Its `DataSystem`
-//! runs [`ProjectionRegistry::sync_meshes`].
+//! the `AssetStore`'s `Assets<GpuMesh>` the render lanes read, run by the
+//! residency runner.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use khora_core::asset::{AssetHandle, AssetUUID};
-use khora_core::lane::OutputDeck;
 use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::resource::{BufferDescriptor, BufferUsage, IndexFormat};
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
-use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
-
-use crate::assets::ArrivalsRead;
-use crate::ecs::{AssetRef, Changed, SystemContext, Tick, World};
-use crate::gpu::AssetEviction;
-use crate::ProjectionRegistry;
 
 /// A mesh, as GPU buffers.
 pub struct MeshOnGpu;
@@ -40,16 +31,22 @@ impl Residency for MeshOnGpu {
     const NAME: &'static str = "gpu_mesh_sync";
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Mesh;
-    type Resident = AssetHandle<GpuMesh>;
+    type Resident = GpuMesh;
     type Target<'a> = &'a dyn GraphicsDevice;
 
-    fn make(
-        mesh: &Mesh,
-        device: &mut &dyn GraphicsDevice,
-    ) -> Result<AssetHandle<GpuMesh>, ResidencyError> {
-        let refused = |what: &str, error: &dyn std::fmt::Debug| ResidencyError {
-            residency: Self::NAME,
-            reason: format!("the device refused the {what}: {error:?}"),
+    fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
+        runtime
+            .backends
+            .get::<Arc<dyn GraphicsDevice>>()
+            .map(|device| &**device)
+    }
+
+    fn make(mesh: &Mesh, device: &mut &dyn GraphicsDevice) -> Result<GpuMesh, ResidencyError> {
+        let refused = |what: &str, error: &dyn std::fmt::Debug| {
+            ResidencyError::refused(
+                Self::NAME,
+                format!("the device refused the {what}: {error:?}"),
+            )
         };
         let vertex_data = mesh.create_vertex_buffer();
         let vertex_buffer = device
@@ -103,16 +100,16 @@ impl Residency for MeshOnGpu {
             }
         };
 
-        Ok(AssetHandle::new(GpuMesh {
+        Ok(GpuMesh {
             vertex_buffer,
             index_buffer,
             index_count,
             index_format: IndexFormat::Uint32,
             primitive_topology: mesh.primitive_type,
-        }))
+        })
     }
 
-    fn release(mesh: AssetHandle<GpuMesh>, device: &mut &dyn GraphicsDevice) {
+    fn release(mesh: &GpuMesh, device: &mut &dyn GraphicsDevice) {
         for buffer in [mesh.vertex_buffer, mesh.index_buffer] {
             if let Err(e) = device.destroy_buffer(buffer) {
                 log::warn!("{}: releasing a mesh buffer failed: {e:?}", Self::NAME);
@@ -121,127 +118,4 @@ impl Residency for MeshOnGpu {
     }
 }
 
-impl ProjectionRegistry {
-    /// Makes every mesh that arrived in the asset store resident under its uuid.
-    ///
-    /// A mesh that landed or was replaced is made (again) on the GPU, and one
-    /// gone from the store leaves it; a mesh a `AssetRef<Mesh>` changed since `since`
-    /// names, held in the store but not on the GPU, is made again. When the
-    /// arrivals were lost (a resync), the residency restores the truth: it
-    /// makes resident every mesh a `AssetRef<Mesh>` names that the store holds,
-    /// brings every resident one in line with the store, forgets what left
-    /// the store, and makes nothing else. A replaced or gone GPU copy is
-    /// handed to `eviction` to free after this frame's render (dropped unfreed
-    /// without one). A copy stored again unchanged is not made twice, and one
-    /// the device refuses is tried again on the next call. Attaches nothing to
-    /// any entity.
-    pub fn sync_meshes(
-        &self,
-        world: &World,
-        since: Tick,
-        device: &dyn GraphicsDevice,
-        eviction: Option<&Mutex<AssetEviction>>,
-    ) {
-        let cpu = self.store.store::<Mesh>();
-        let gpu = self.store.store::<GpuMesh>();
-        let mut made = self.meshes.lock_recovered();
-
-        // Every uuid whose CPU copy may differ from its GPU copy.
-        let mut arrived = made.take_refused();
-        let read = cpu.read_recovered().arrivals(MeshOnGpu::NAME);
-        match read {
-            ArrivalsRead::Since(arrivals) => {
-                arrived.extend(arrivals.iter().map(|arrival| arrival.uuid));
-            }
-            ArrivalsRead::Resync => {
-                let cpu = cpu.read_recovered();
-                arrived.extend(
-                    world
-                        .query::<&AssetRef<Mesh>>()
-                        .map(AssetRef::<Mesh>::uuid)
-                        .filter(|uuid| cpu.contains(uuid)),
-                );
-                arrived.extend(gpu.read_recovered().keys());
-                let gone: Vec<AssetUUID> = made
-                    .every_known()
-                    .filter(|uuid| !cpu.contains(uuid))
-                    .collect();
-                arrived.extend(gone);
-            }
-        }
-        // A reference named again after its GPU copy was evicted.
-        let named: HashSet<AssetUUID> = world
-            .query::<(&AssetRef<Mesh>, Changed<AssetRef<Mesh>>)>()
-            .since(since)
-            .map(|(mesh, _)| mesh.uuid())
-            .filter(|uuid| !arrived.contains(uuid))
-            .collect();
-        for uuid in named {
-            if cpu.read_recovered().contains(&uuid) && !gpu.read_recovered().contains(&uuid) {
-                arrived.insert(uuid);
-            }
-        }
-
-        for uuid in arrived {
-            let source = cpu.read_recovered().get(&uuid).cloned();
-            let Some(source) = source else {
-                retire_mesh(&self.store, eviction, &uuid);
-                made.drop_uuid(&uuid);
-                continue;
-            };
-            if made.is_made_from(&uuid, &source) && gpu.read_recovered().contains(&uuid) {
-                continue;
-            }
-            match MeshOnGpu::make(&source, &mut &*device) {
-                Ok(resident) => {
-                    retire_mesh(&self.store, eviction, &uuid);
-                    gpu.write_recovered().insert(uuid, resident);
-                    made.made(uuid, source);
-                }
-                Err(refusal) => {
-                    log::error!("{refusal}");
-                    made.refuse(uuid);
-                }
-            }
-        }
-    }
-}
-
-/// Takes the GPU mesh of `uuid` out of the store, handed to `eviction` to free.
-fn retire_mesh(
-    store: &crate::AssetStore,
-    eviction: Option<&Mutex<AssetEviction>>,
-    uuid: &AssetUUID,
-) {
-    match eviction {
-        Some(eviction) => eviction.lock_recovered().retire_mesh(store, uuid),
-        None => {
-            store.store::<GpuMesh>().write_recovered().remove(uuid);
-        }
-    }
-}
-
-fn gpu_mesh_sync_system(
-    world: &mut World,
-    runtime: &Runtime,
-    _deck: &mut OutputDeck,
-    ctx: SystemContext,
-) {
-    let Some(proj) = runtime.resources.get::<ProjectionRegistry>() else {
-        return;
-    };
-    let Some(device) = runtime.backends.get::<Arc<dyn GraphicsDevice>>() else {
-        return;
-    };
-    let eviction = runtime
-        .resources
-        .get::<Arc<Mutex<AssetEviction>>>()
-        .map(|eviction| &**eviction);
-    proj.sync_meshes(world, ctx.since, device.as_ref(), eviction);
-}
-
-crate::register_residency!(
-    name = MeshOnGpu::NAME,
-    run = gpu_mesh_sync_system,
-    observes = [AssetRef<Mesh>],
-);
+crate::register_residency!(MeshOnGpu, wanted = Named);

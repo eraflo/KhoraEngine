@@ -138,6 +138,16 @@ pub fn abandoned(abandoned: &Abandoned) -> Vec<(u32, u32)> {
 /// A CPU asset a glaze is made from.
 pub struct Recipe;
 impl Stored for Recipe {}
+impl khora_core::asset::Asset for Recipe {
+    const KIND: khora_core::asset::AssetKind = khora_core::asset::AssetKind::__declare("recipe");
+    type LocalSource = khora_core::asset::NoLocalSource;
+    fn dependencies(&self, _out: &mut Vec<khora_core::asset::NamedAsset>) {}
+}
+
+/// A glaze on the device.
+#[derive(Clone)]
+pub struct Glaze;
+impl Stored for Glaze {}
 
 /// A residency of glazes, for a lane reading `#[resident]`.
 pub struct Glazes;
@@ -146,14 +156,18 @@ impl Residency for Glazes {
     const NAME: &'static str = "glazes";
     const DEVICE: DeviceClass = DeviceClass::Cpu;
     type Source = Recipe;
-    type Resident = u32;
+    type Resident = Glaze;
     type Target<'a> = ();
 
-    fn make(_source: &Recipe, _target: &mut ()) -> Result<u32, ResidencyError> {
-        Ok(0)
+    fn target(_runtime: &khora_core::Runtime) -> Option<()> {
+        Some(())
     }
 
-    fn release(_resident: u32, _target: &mut ()) {}
+    fn make(_source: &Recipe, _target: &mut ()) -> Result<Glaze, ResidencyError> {
+        Ok(Glaze)
+    }
+
+    fn release(_resident: &Glaze, _target: &mut ()) {}
 }
 
 // ─── Families ───────────────────────────────────────────────────────────────

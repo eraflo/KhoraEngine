@@ -32,6 +32,8 @@ pub struct AtlasRect {
     pub max: crate::math::Vec2,
 }
 
+impl crate::asset::Stored for AtlasRect {}
+
 /// A dynamic texture atlas that manages allocation and GPU updates.
 pub struct TextureAtlas {
     texture: TextureId,

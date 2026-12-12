@@ -12,25 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`AssetEviction`]: releases the GPU meshes and materials no reference names.
+//! [`AssetEviction`]: releases the device copies nothing wants any more.
 //!
-//! It releases under a per-frame budget. A GPU copy is kept while some
-//! `AssetRef<Mesh>` or `AssetRef<Box<dyn Material>>` names its uuid, and its resources are freed
-//! only by an explicit `destroy_*`.
+//! It releases under a per-frame budget. A residency's copy is kept while its
+//! source is wanted ([`Wanted`](crate::residency::Wanted)); every copy is freed
+//! through its residency's `release`. A GPU material is kept while some
+//! `AssetRef<Box<dyn Material>>` names its uuid.
 
 use std::collections::HashSet;
 
+use std::sync::Arc;
+
 use khora_core::asset::{AssetHandle, AssetUUID, Material, Stored};
-use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::material::GpuMaterial;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::sync::RwLockExt;
+use khora_core::Runtime;
 
-use crate::assets::AssetStore;
+use crate::assets::{AssetStore, NamedSet};
 use crate::ecs::{AssetRef, World};
+use crate::residency::ResidencyRegistration;
 
-/// Default number of orphaned GPU assets released per frame, meshes and
-/// materials together.
+/// Default number of copies nothing wants released per frame, every residency together.
 ///
 /// Bounded so a burst of despawns spreads its teardown over several frames.
 const DEFAULT_MAX_PER_FRAME: usize = 16;
@@ -44,9 +47,6 @@ const DEFAULT_MAX_PER_FRAME: usize = 16;
 pub struct AssetEviction {
     max_per_frame: usize,
     last_evicted_count: usize,
-    /// GPU meshes taken out of the cache while still named (their asset
-    /// changed or went), freed at the next tick.
-    retired_meshes: Vec<AssetHandle<GpuMesh>>,
     /// GPU materials taken out of the cache while still named, freed at the
     /// next tick.
     retired_materials: Vec<AssetHandle<GpuMaterial>>,
@@ -58,7 +58,6 @@ impl AssetEviction {
         Self {
             max_per_frame: DEFAULT_MAX_PER_FRAME,
             last_evicted_count: 0,
-            retired_meshes: Vec::new(),
             retired_materials: Vec::new(),
         }
     }
@@ -68,66 +67,61 @@ impl AssetEviction {
         Self {
             max_per_frame,
             last_evicted_count: 0,
-            retired_meshes: Vec::new(),
             retired_materials: Vec::new(),
         }
     }
 
-    /// Frees every retired copy, then up to `max_per_frame` orphans.
+    /// Frees every retired copy, then up to `max_per_frame` copies nothing wants.
     ///
-    /// The retired copies are those the mesh and material residencies took out
-    /// of the store because their asset was replaced or went.
-    ///
-    /// Materials come before meshes; orphans beyond the budget wait for the
-    /// next frame. Retired entries are outside the budget: they are already
-    /// out of the cache.
-    pub fn tick(&mut self, store: &AssetStore, world: &World, device: &dyn GraphicsDevice) {
+    /// The retired copies are those the residencies took out of the store
+    /// because their source was replaced or went; they are outside the
+    /// budget, being already out of the store. Copies nothing wants are freed
+    /// dependents first: a material before the textures it binds.
+    pub fn tick(&mut self, world: &World, runtime: &Runtime) {
         self.last_evicted_count = 0;
-        for handle in self.retired_materials.drain(..) {
-            destroy_gpu_material(&handle, device);
-            self.last_evicted_count += 1;
+        let Some(store) = runtime.resources.get::<AssetStore>() else {
+            return;
+        };
+        let device = runtime.backends.get::<Arc<dyn GraphicsDevice>>();
+        if let Some(device) = device {
+            for handle in self.retired_materials.drain(..) {
+                destroy_gpu_material(&handle, device.as_ref());
+                self.last_evicted_count += 1;
+            }
         }
-        for handle in self.retired_meshes.drain(..) {
-            destroy_gpu_mesh(&handle, device);
-            self.last_evicted_count += 1;
+        let residencies = ResidencyRegistration::in_order();
+        for residency in &residencies {
+            self.last_evicted_count += (residency.free_retired)(runtime);
         }
-
         let mut remaining = self.max_per_frame;
         if remaining == 0 {
             return;
         }
         let retired = self.last_evicted_count;
-
-        let materials = take_orphans::<GpuMaterial>(store, world, remaining);
-        for handle in &materials {
-            destroy_gpu_material(handle, device);
-        }
-        remaining -= materials.len();
-        self.last_evicted_count += materials.len();
-
-        if remaining > 0 {
-            let meshes = take_orphans::<GpuMesh>(store, world, remaining);
-            for handle in &meshes {
-                destroy_gpu_mesh(handle, device);
+        if let Some(device) = device {
+            let materials = take_orphans::<GpuMaterial>(store, world, remaining);
+            for handle in &materials {
+                destroy_gpu_material(handle, device.as_ref());
             }
-            self.last_evicted_count += meshes.len();
+            remaining -= materials.len();
+            self.last_evicted_count += materials.len();
         }
-
+        if remaining > 0 {
+            let named = NamedSet::scan(world, runtime, store);
+            for residency in residencies.iter().rev() {
+                if remaining == 0 {
+                    break;
+                }
+                let evicted = (residency.evict)(runtime, &named, remaining);
+                remaining -= evicted;
+                self.last_evicted_count += evicted;
+            }
+        }
         if self.last_evicted_count > retired {
             log::trace!(
-                "AssetEviction: reclaimed {} orphaned GPU asset(s)",
+                "AssetEviction: reclaimed {} device copies nothing wants",
                 self.last_evicted_count - retired
             );
-        }
-    }
-
-    /// Takes the GPU mesh of `uuid` out of the store and queues it for teardown.
-    ///
-    /// Its resources are freed at the next [`tick`](Self::tick), after the
-    /// render that may still read them. A uuid with no GPU mesh queues nothing.
-    pub(crate) fn retire_mesh(&mut self, store: &AssetStore, uuid: &AssetUUID) {
-        if let Some(mesh) = store.store::<GpuMesh>().write_recovered().remove(uuid) {
-            self.retired_meshes.push(mesh);
         }
     }
 
@@ -144,7 +138,7 @@ impl AssetEviction {
     /// Returns the number of retired GPU assets waiting for the next
     /// [`tick`](Self::tick).
     pub fn retired_count(&self) -> usize {
-        self.retired_meshes.len() + self.retired_materials.len()
+        self.retired_materials.len()
     }
 
     /// Returns the number of GPU assets freed by the last [`tick`](Self::tick).
@@ -171,15 +165,6 @@ trait NamedByReference: Stored {
     /// The query skips orphan rows, so a despawned entity not yet compacted
     /// names nothing.
     fn named(world: &World) -> HashSet<AssetUUID>;
-}
-
-impl NamedByReference for GpuMesh {
-    fn named(world: &World) -> HashSet<AssetUUID> {
-        world
-            .query::<&AssetRef<Mesh>>()
-            .map(AssetRef::<Mesh>::uuid)
-            .collect()
-    }
 }
 
 impl NamedByReference for GpuMaterial {
@@ -263,18 +248,6 @@ fn destroy_gpu_material(material: &GpuMaterial, device: &dyn GraphicsDevice) {
         if let Err(e) = device.destroy_texture(texture) {
             log::warn!("AssetEviction: destroy_texture failed: {e:?}");
         }
-    }
-}
-
-/// Frees a [`GpuMesh`]'s vertex and index buffers; errors are logged.
-///
-/// An unindexed mesh still holds a real, empty index buffer.
-fn destroy_gpu_mesh(mesh: &GpuMesh, device: &dyn GraphicsDevice) {
-    if let Err(e) = device.destroy_buffer(mesh.vertex_buffer) {
-        log::warn!("AssetEviction: destroy_buffer (mesh vertex) failed: {e:?}");
-    }
-    if let Err(e) = device.destroy_buffer(mesh.index_buffer) {
-        log::warn!("AssetEviction: destroy_buffer (mesh index) failed: {e:?}");
     }
 }
 

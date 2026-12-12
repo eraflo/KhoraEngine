@@ -20,11 +20,12 @@
 //! [`Resident`](Residency::Resident)), and what it makes it on (its
 //! [`Target`](Residency::Target): the device, or a pool on it).
 //!
-//! The data layer runs each residency as a `PreExtract` `DataSystem`, after the
-//! asset reload: a [`Resident`] store remembers which copy of the source each
-//! resident was made from, so a source the reload replaced is made again and
-//! the stale resident released. Hot reload is the store's job, not each
-//! residency's.
+//! The data layer runs every residency with one runner, a `PreExtract`
+//! `DataSystem` after the asset reload. The runner remembers which copy of the
+//! source, and which device copies of its dependencies, each resident was made
+//! from: a source the reload replaced, or a dependency made again, makes it
+//! again, and the stale resident is released after the frame's render. Hot
+//! reload is the runner's job, not each residency's.
 //!
 //! Only the contract lives here; the residencies and their `DataSystem`s are in
 //! `khora-data`, the devices in `khora-infra`.
@@ -33,8 +34,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::RwLock;
 
-use crate::asset::{AssetHandle, AssetUUID, Stored};
+use crate::asset::{Asset, AssetHandle, AssetUUID, Stored};
 use crate::sync::RwLockExt;
+use crate::Runtime;
 
 /// The kind of device a residency makes its residents on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,6 +61,28 @@ pub struct ResidencyError {
     pub residency: &'static str,
     /// What the device refused, in words.
     pub reason: String,
+    /// Whether the target had no room left, which [`Residency::reclaim`] may give back.
+    pub no_room: bool,
+}
+
+impl ResidencyError {
+    /// Returns the error of a device that refused what `residency` asked, for `reason`.
+    pub fn refused(residency: &'static str, reason: impl Into<String>) -> Self {
+        Self {
+            residency,
+            reason: reason.into(),
+            no_room: false,
+        }
+    }
+
+    /// Returns the error of a target with no room left for what `residency` makes.
+    pub fn no_room(residency: &'static str, reason: impl Into<String>) -> Self {
+        Self {
+            residency,
+            reason: reason.into(),
+            no_room: true,
+        }
+    }
 }
 
 impl fmt::Display for ResidencyError {
@@ -77,12 +101,20 @@ pub trait Residency: Send + Sync + 'static {
     /// The kind of device its residents live on.
     const DEVICE: DeviceClass;
     /// The CPU asset a resident is made from.
-    type Source: Stored;
-    /// What lives on the device: handles to it, cheap to copy out.
-    type Resident: Clone + Send + Sync;
+    ///
+    /// What it depends on ([`Asset::dependencies`]) is made first, by the
+    /// residency each dependency's kind has, if any.
+    type Source: Asset;
+    /// What lives on the device: handles to it, kept in the asset store under the source's uuid.
+    type Resident: Stored;
     /// What [`make`](Self::make) and [`release`](Self::release) work on for
     /// one frame — the device, or a pool on it such as an atlas.
     type Target<'a>;
+
+    /// Returns the target this frame works on, from `runtime`'s backends and resources.
+    ///
+    /// `None` while one of them is missing: nothing is made or released.
+    fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
 
     /// Makes the resident of `source` on `target`.
     ///
@@ -95,7 +127,16 @@ pub trait Residency: Send + Sync + 'static {
     ) -> Result<Self::Resident, ResidencyError>;
 
     /// Gives `resident` back to `target`, once nothing uses it.
-    fn release(resident: Self::Resident, target: &mut Self::Target<'_>);
+    fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
+
+    /// Gives back the room `target` has no more, once [`make`](Self::make) found none.
+    ///
+    /// Returns whether it did: every resident of this residency is then made
+    /// again on the room given back. A pool that packs (an atlas) starts it
+    /// afresh. `false` by default.
+    fn reclaim(_target: &mut Self::Target<'_>) -> bool {
+        false
+    }
 }
 
 /// One resident and the copy of the source it was made from.
@@ -124,7 +165,10 @@ impl<R: Residency> Default for Resident<R> {
     }
 }
 
-impl<R: Residency> Resident<R> {
+impl<R: Residency> Resident<R>
+where
+    R::Resident: Clone,
+{
     /// Returns an empty store.
     #[must_use]
     pub fn new() -> Self {
@@ -167,7 +211,7 @@ impl<R: Residency> Resident<R> {
             },
         );
         if let Some(stale) = stale {
-            R::release(stale.resident, target);
+            R::release(&stale.resident, target);
         }
         Ok(resident)
     }
@@ -188,7 +232,7 @@ impl<R: Residency> Resident<R> {
     pub fn evict(&self, key: &ResidentKey, target: &mut R::Target<'_>) {
         let removed = self.entries.write_recovered().remove(key);
         if let Some(entry) = removed {
-            R::release(entry.resident, target);
+            R::release(&entry.resident, target);
         }
     }
 
@@ -197,7 +241,7 @@ impl<R: Residency> Resident<R> {
     pub fn evict_all(&self, target: &mut R::Target<'_>) {
         let removed = std::mem::take(&mut *self.entries.write_recovered());
         for entry in removed.into_values() {
-            R::release(entry.resident, target);
+            R::release(&entry.resident, target);
         }
     }
 
