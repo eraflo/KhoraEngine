@@ -178,6 +178,8 @@ in the asset store (`AssetStore::ledger::<ResidencyLedger<R>>()`):
   value stored again keeps its own. A record holds no handle, so it keeps no copy
   alive.
 - the copies **retired** this frame, released at the next `Maintenance`;
+- the copies **superseded**: replaced by a newer one, each kept with what it
+  was made with until no copy is made with it any more;
 - the uuids a dependent residency **asked** for.
 
 `wanted` says which sources get a copy: `Named`, what a component, a resource or
@@ -195,7 +197,26 @@ residency, the stored sources without a copy named again. For each:
 - **a dependency without its device copy** → the copy is retired, the
   dependency asked for, and the copy waits: the dependency's arrival wakes it;
 - **current** (same generations, copy held) → nothing;
-- otherwise `make`. The new copy replaces the old one, which is retired.
+- otherwise `make`. The new copy replaces the old one, which is superseded.
+
+### A replaced copy stays until its dependents are remade
+
+A copy replaced by a newer one is **superseded**, not retired. The copies made
+with it (a material on a texture, a derived form on its base) stay in the
+store, still bound to it, and are drawn as they were; the new copy's arrival
+wakes them, and each is made again on it. Nothing ever shows a frame without a
+copy it had: the old pair is drawn until the new pair is whole.
+
+At `Maintenance`, a superseded copy is released once no copy was made with it:
+none held, none in flight, none itself superseded (a superseded copy keeps what
+it was made with). Residencies release in reverse order, dependents first, so a
+dependency goes in the maintenance its last dependent goes in. A dependent whose
+remake is refused keeps its old copy, and that copy keeps its old dependency,
+until it is made again or goes.
+
+A copy whose source is gone, that nothing wants, or that is evicted is
+**retired** instead: there is nothing to remake its dependents on, so they are
+taken off with it.
 
 ### Forms: several copies of one source
 
@@ -236,7 +257,7 @@ it):
    source keeps its generation;
 3. at a frame's boundary, `residency_intake` lands it if it is still the copy in
    flight and its source and dependencies are still those it was made from. The
-   copy it replaces is retired.
+   copy it replaces is superseded.
 
 The kind of work belongs to the device's domain, not to `loading`: the GPU's is
 `GpuCopyWork`, registered from `khora-lanes/src/render/gpu_copy_work.rs` (see
@@ -252,16 +273,16 @@ on the next run. A residency not made off the frame (the UI image atlas, which
 the frame locks), or a runtime without its device's channel, makes its copies on
 the frame as above.
 
-A copy retired takes every copy made on it with it, at once, in every
-residency depending on it: none stays bound to a copy the maintenance releases,
-even while its own residency does not run. They are made again from the new
-copy in the same run, since a dependent runs after its dependencies.
+A copy retired (its source gone, evicted) takes every copy made on it with it,
+at once, in every residency depending on it: none stays bound to a copy the
+maintenance releases, even while its own residency does not run. A copy
+replaced keeps them, superseded, until they are made again on the new one.
 
 The mesh and material residencies work per asset, never per entity:
 
 - a mesh or material that **landed or was replaced** is made, or made again,
   on the GPU under its uuid; one stored again unchanged (the same handle) is not
-  made twice. The GPU copy it replaces is retired;
+  made twice. The GPU copy it replaces is superseded;
 - one **gone** from the store leaves the GPU: its GPU copy is retired, though
   an entity may still name it;
 - on a **resync** the arrivals were lost, and the residency restores the
@@ -358,9 +379,10 @@ materials are released by the **`AssetEviction`** service
 `Maintenance`, at the end of the frame:
 
 - **Retired** residents — the copies a residency took out because their
-  asset was replaced or went — are freed at its next tick, at the end of the
-  frame, after the render that may still read them, each through its
-  residency's `release`. None is leaked.
+  asset went — are freed at its next tick, at the end of the frame, after the
+  render that may still read them, each through its residency's `release`.
+  **Superseded** ones — replaced by a newer copy — are freed at the first tick
+  no copy is made with them any more. None is leaked.
 - **Unwanted** copies are freed up to 16 a frame, so a burst of despawns spreads
   its teardown over several frames. For a `Named` residency, a copy nothing names
   (`NamedSet::scan`: the components, the resources, the script fields, and what

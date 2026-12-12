@@ -23,7 +23,7 @@ use khora_core::residency::{Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 
 use super::registration::{self, ResidencyRegistration};
-use super::{MadeWith, ResidencyLedger, Wanted};
+use super::{MadeWith, RequestHold, ResidencyLedger, Wanted};
 use crate::assets::AssetStore;
 
 /// How one residency lands, or retires, a copy it made off the frame.
@@ -49,6 +49,7 @@ impl MadeCopy {
         generation: u64,
         with: MadeWith,
         outcome: Outcome<R>,
+        hold: Option<RequestHold>,
     ) -> Self {
         Self {
             landing: Box::new(Made {
@@ -57,6 +58,7 @@ impl MadeCopy {
                 generation,
                 with,
                 outcome,
+                _hold: hold,
             }),
         }
     }
@@ -101,6 +103,8 @@ struct Made<R: Residency> {
     generation: u64,
     with: MadeWith,
     outcome: Outcome<R>,
+    /// Keeps what the copy is made with until it has landed or is abandoned.
+    _hold: Option<RequestHold>,
 }
 
 impl<R: Residency> Made<R> {
@@ -163,20 +167,18 @@ impl<R: Residency> Landing for Made<R> {
             generation,
             with,
             outcome,
+            _hold,
         } = *self;
         match outcome {
             Outcome::Made(copy) => {
-                let stale = {
-                    let copies = store.store::<R::Resident>();
-                    let mut copies = copies.write_recovered();
-                    let stale = copies.remove(&uuid);
-                    copies.insert(uuid, AssetHandle::new(copy));
-                    stale
-                };
-                if let Some(stale) = stale {
-                    registration::retire_taken::<R>(store, uuid, stale);
-                }
-                ledger.made.lock_recovered().made(uuid, generation, with);
+                drop(ledger);
+                registration::replace_copy::<R>(
+                    store,
+                    uuid,
+                    AssetHandle::new(copy),
+                    generation,
+                    with,
+                );
             }
             Outcome::Refused(refusal) => {
                 log::error!("{refusal}");

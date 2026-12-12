@@ -89,8 +89,10 @@ impl AssetEviction {
                 self.last_evicted_count += 1;
             }
         }
+        // Dependents first: a superseded copy goes in the maintenance its last
+        // dependent made with it is released in.
         let residencies = ResidencyRegistration::in_order();
-        for residency in &residencies {
+        for residency in residencies.iter().rev() {
             self.last_evicted_count += (residency.free_retired)(runtime);
         }
         let mut remaining = self.max_per_frame;

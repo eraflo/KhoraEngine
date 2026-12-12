@@ -17,13 +17,15 @@
 use khora_core::asset::AssetUUID;
 use khora_core::residency::Residency;
 
-use super::MadeWith;
+use super::{MadeWith, RequestHold};
 
 /// How a run makes the copies it decides on.
 pub(super) enum Making<'m, 't, R: Residency> {
     /// On the frame, on the residency's target.
     OnFrame(&'m mut R::Target<'t>),
-    /// Off the frame: each is filed for its device's kind of work, by a filing
-    /// that returns `false` when the copy was refused.
-    Filed(&'m dyn Fn(AssetUUID, u64, MadeWith) -> bool),
+    /// Off the frame: each is filed for its device's kind of work.
+    ///
+    /// The filing returns `false` when the copy was refused; its hold keeps
+    /// what the copy is made with until it lands.
+    Filed(&'m dyn Fn(AssetUUID, u64, MadeWith, RequestHold) -> bool),
 }

@@ -19,7 +19,7 @@ use khora_core::residency::{Form, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
-use super::{ResidencyLedger, Wanted};
+use super::{MadeWith, ResidencyLedger, Superseded, Wanted};
 use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
 
 /// A residency, registered by [`register_residency!`](crate::register_residency).
@@ -48,6 +48,9 @@ pub struct ResidencyRegistration {
     pub copy_arrivals: fn(&AssetStore, &'static str) -> ArrivalsRead,
     /// Retires each of its copies made on the device copy of a dependency's uuid.
     pub unbind: fn(&AssetStore, AssetUUID),
+    /// Returns whether one of its copies, held, in flight or superseded, was
+    /// made with the copy of a uuid at a generation.
+    pub made_with: fn(&AssetStore, AssetUUID, u64) -> bool,
 }
 
 inventory::collect!(ResidencyRegistration);
@@ -67,6 +70,7 @@ impl ResidencyRegistration {
             depends_on: depends_on::<R>,
             copy_arrivals: copy_arrivals::<R>,
             unbind: unbind::<R>,
+            made_with: made_with::<R>,
         }
     }
 
@@ -141,6 +145,40 @@ pub(super) fn retire_copy<R: Residency>(store: &AssetStore, uuid: AssetUUID) {
     }
 }
 
+/// Stores `copy` as the copy of `uuid`, made from its source at `generation` with `with`.
+///
+/// The copy it replaces is superseded, not retired: the copies made with it
+/// stay in the store, bound to it, until they are made again, which its
+/// replacement's arrival asks.
+pub(super) fn replace_copy<R: Residency>(
+    store: &AssetStore,
+    uuid: AssetUUID,
+    copy: AssetHandle<R::Resident>,
+    generation: u64,
+    with: MadeWith,
+) {
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    let stale = {
+        let copies = store.store::<R::Resident>();
+        let mut copies = copies.write_recovered();
+        let stale_generation = copies.generation(&uuid);
+        let stale = copies.remove(&uuid);
+        copies.insert(uuid, copy);
+        stale.zip(stale_generation)
+    };
+    let mut made = ledger.made.lock_recovered();
+    if let Some((stale, stale_generation)) = stale {
+        let stale_with = made.with_of(&uuid).unwrap_or_default();
+        ledger.superseded.lock_recovered().push(Superseded {
+            uuid,
+            generation: stale_generation,
+            copy: stale,
+            with: stale_with,
+        });
+    }
+    made.made(uuid, generation, with);
+}
+
 /// Queues `stale`, the copy of `uuid` just taken out of the store, and retires the copies made on it.
 pub(super) fn retire_taken<R: Residency>(
     store: &AssetStore,
@@ -176,16 +214,42 @@ fn free_retired<R: Residency>(runtime: &Runtime) -> usize {
     let Some(mut target) = R::target(runtime) else {
         return 0;
     };
-    let retired: Vec<AssetHandle<R::Resident>> = std::mem::take(
-        &mut *store
-            .ledger::<ResidencyLedger<R>>()
-            .retired
-            .lock_recovered(),
-    );
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    let retired: Vec<AssetHandle<R::Resident>> =
+        std::mem::take(&mut *ledger.retired.lock_recovered());
     for copy in &retired {
         R::release(copy, &mut target);
     }
-    retired.len()
+
+    // A superseded copy goes once no copy was made with it: none held or in
+    // flight, of any residency, and none of the superseded copies kept here,
+    // which are looked at again once one is released (a derived form's base).
+    let mut kept = std::mem::take(&mut *ledger.superseded.lock_recovered());
+    let mut released = 0;
+    loop {
+        let free = kept.iter().position(|candidate| {
+            !kept
+                .iter()
+                .any(|other| other.made_with(candidate.uuid, candidate.generation))
+                && !ResidencyRegistration::dependents().any(|dependent| {
+                    (dependent.made_with)(store, candidate.uuid, candidate.generation)
+                })
+        });
+        let Some(free) = free else {
+            break;
+        };
+        let copy = kept.swap_remove(free);
+        R::release(&copy.copy, &mut target);
+        released += 1;
+    }
+    ledger.superseded.lock_recovered().extend(kept);
+    retired.len() + released
+}
+
+fn made_with<R: Residency>(store: &AssetStore, dependency: AssetUUID, generation: u64) -> bool {
+    store
+        .ledger::<ResidencyLedger<R>>()
+        .made_with(dependency, generation)
 }
 
 fn evict<R: Residency>(runtime: &Runtime, named: &NamedSet, budget: usize) -> usize {

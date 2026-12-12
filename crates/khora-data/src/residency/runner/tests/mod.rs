@@ -28,6 +28,7 @@ mod naming;
 mod off_the_frame;
 mod off_the_frame_dependencies;
 mod reclaiming;
+mod superseding;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};

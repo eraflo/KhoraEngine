@@ -543,3 +543,276 @@ fn a_dependency_an_in_flight_copy_is_made_on_stays_until_it_lands() {
     );
     assert_eq!(studio.uploads_of("blue"), 1, "the slip is uploaded once");
 }
+
+/// **A dependent stays in the store while its remake is in flight.**
+///
+/// The slip's new copy lands: the pot's copy made on the old slip stays in
+/// the store, and so does the old slip, through the maintenances, while the
+/// pot is filed and made again off the frame. Once the new pot lands, the
+/// next maintenance releases the old pot and the old slip.
+#[test]
+fn a_dependent_stays_in_the_store_while_its_remake_is_in_flight() {
+    let (slip, pot) = (
+        AssetUUID::new_v5("glaze/slip"),
+        AssetUUID::new_v5("glaze/pot"),
+    );
+    let mut studio = Studio::new(&[pot]);
+    studio.land_slip(slip, "slip v1");
+    studio.land_glaze(pot, "pot", &[slip]);
+    studio.settle(pot);
+    let (Some(old_slip), Some(old_pot)) = (studio.slip_copy(slip), studio.glaze_copy(pot)) else {
+        panic!("the premise: the glaze and its slip are on the device");
+    };
+
+    studio.land_slip(slip, "slip v2");
+    studio.frame();
+    studio.fire_filed();
+    assert_eq!(
+        studio.slip_copy(slip).map(|copy| copy.label),
+        Some("slip v2"),
+        "the premise: the slip's new copy landed"
+    );
+    assert_eq!(
+        studio.glaze_copy(pot),
+        Some(old_pot),
+        "the pot stays in the store, still the copy made on the old slip"
+    );
+    studio.maintenance();
+    assert!(
+        !studio.device.destroyed_buffers().contains(&old_slip.buffer),
+        "the old slip is kept: the pot in the store was made with it"
+    );
+
+    studio.frame();
+    let filed = studio.filed();
+    assert_eq!(
+        uuids(&filed),
+        vec![pot],
+        "the premise: the pot is filed again, on the new slip"
+    );
+    let staging = studio.make(filed);
+    studio.maintenance();
+    assert_eq!(
+        studio.glaze_copy(pot),
+        Some(old_pot),
+        "the old pot stays while its remake is in flight"
+    );
+    let destroyed = studio.device.destroyed_buffers();
+    assert!(
+        !destroyed.contains(&old_slip.buffer) && !destroyed.contains(&old_pot.buffer),
+        "neither the old pot nor its old slip is released while the new pot is in flight"
+    );
+
+    studio.land(staging);
+    let Some(new_pot) = studio.glaze_copy(pot) else {
+        panic!("the new pot lands");
+    };
+    assert_ne!(new_pot.buffer, old_pot.buffer, "a new copy");
+    studio.maintenance();
+    let destroyed = studio.device.destroyed_buffers();
+    assert!(
+        destroyed.contains(&old_pot.buffer),
+        "the old pot is released at the maintenance after the new one landed"
+    );
+    assert!(
+        destroyed.contains(&old_slip.buffer),
+        "and so is the old slip nothing is made with any more"
+    );
+    assert!(!destroyed.contains(&new_pot.buffer), "the new pot stays");
+}
+
+/// **A superseded copy an in-flight copy is made with is kept.**
+///
+/// The glaze is filed on the slip's first copy, which no copy in the store
+/// was made with; the slip's second copy lands before the glaze does. The
+/// maintenance keeps the first slip for the glaze in flight; once that glaze
+/// lands, stale, the next maintenance releases the first slip.
+#[test]
+fn a_superseded_copy_an_in_flight_copy_is_made_with_is_kept() {
+    let (slip, pot) = (
+        AssetUUID::new_v5("glaze/slip"),
+        AssetUUID::new_v5("glaze/pot"),
+    );
+    let mut studio = Studio::new(&[pot]);
+    studio.land_slip(slip, "slip v1");
+    studio.land_glaze(pot, "pot", &[slip]);
+
+    // The glaze waits for the slip, which is asked for, filed and landed.
+    studio.frame();
+    studio.frame();
+    studio.fire_filed();
+    let Some(first_slip) = studio.slip_copy(slip) else {
+        panic!("the premise: the slip is copied for the glaze waiting on it");
+    };
+    studio.frame();
+    let filed = studio.filed();
+    assert_eq!(
+        uuids(&filed),
+        vec![pot],
+        "the premise: the glaze is filed on the slip's first copy"
+    );
+    let staging = studio.make(filed);
+
+    studio.land_slip(slip, "slip v2");
+    studio.run(Firing::NAME);
+    studio.fire_filed();
+    assert_eq!(
+        studio.slip_copy(slip).map(|copy| copy.label),
+        Some("slip v2"),
+        "the premise: the slip's second copy landed"
+    );
+    studio.maintenance();
+    assert!(
+        !studio
+            .device
+            .destroyed_buffers()
+            .contains(&first_slip.buffer),
+        "the first slip is kept: the glaze in flight is made with it"
+    );
+
+    studio.land(staging);
+    assert_eq!(
+        studio.glaze_copy(pot),
+        None,
+        "the premise: the glaze made on the first slip is stale, never stored"
+    );
+    studio.maintenance();
+    assert!(
+        studio
+            .device
+            .destroyed_buffers()
+            .contains(&first_slip.buffer),
+        "the first slip is released once no copy in flight is made with it"
+    );
+
+    studio.frame();
+    studio.fire_filed();
+    assert_eq!(
+        studio.glaze_copy(pot).map(|copy| copy.label),
+        Some("pot"),
+        "the glaze is made on the second slip"
+    );
+}
+
+/// **A superseded copy is kept while a request made with it is out, though its copy was filed again since.**
+///
+/// The glaze is filed on the slip's first copy and taken by the GPU's kind of
+/// work. The slip's second copy lands and the glaze is filed again on it
+/// before the first request lands: that request is still being made on the
+/// first slip, so the maintenance keeps the first slip until it lands.
+#[test]
+fn a_superseded_copy_is_kept_while_a_request_made_with_it_is_out_though_filed_again() {
+    let (slip, pot) = (
+        AssetUUID::new_v5("glaze/slip"),
+        AssetUUID::new_v5("glaze/pot"),
+    );
+    let mut studio = Studio::new(&[pot]);
+    studio.land_slip(slip, "slip v1");
+    studio.land_glaze(pot, "pot", &[slip]);
+    studio.frame();
+    studio.frame();
+    studio.fire_filed();
+    let Some(first_slip) = studio.slip_copy(slip) else {
+        panic!("the premise: the slip is copied for the glaze waiting on it");
+    };
+    studio.frame();
+    let out = studio.filed();
+    assert_eq!(
+        uuids(&out),
+        vec![pot],
+        "the premise: the glaze is filed on the slip's first copy"
+    );
+
+    studio.land_slip(slip, "slip v2");
+    studio.run(Firing::NAME);
+    studio.fire_filed();
+    studio.run(Glazing::NAME);
+    let again = studio.filed();
+    assert_eq!(
+        uuids(&again),
+        vec![pot],
+        "the premise: the glaze is filed again, on the slip's second copy"
+    );
+    studio.maintenance();
+    assert!(
+        !studio
+            .device
+            .destroyed_buffers()
+            .contains(&first_slip.buffer),
+        "the first slip is kept: the request taken out on it has not landed"
+    );
+
+    studio.land(studio.make(out));
+    studio.maintenance();
+    assert!(
+        studio
+            .device
+            .destroyed_buffers()
+            .contains(&first_slip.buffer),
+        "the first slip is released once that request has landed"
+    );
+}
+
+/// **A superseded copy is kept while a request made with it is out, though its copy was taken off since.**
+///
+/// The glaze is filed on the slip's first copy and taken by the GPU's kind of
+/// work. The slip's second copy lands, then the glaze leaves the store and its
+/// run takes it off: the request is still being made on the first slip, so
+/// the maintenance keeps the first slip until it lands.
+#[test]
+fn a_superseded_copy_is_kept_while_a_request_made_with_it_is_out_though_taken_off() {
+    let (slip, pot) = (
+        AssetUUID::new_v5("glaze/slip"),
+        AssetUUID::new_v5("glaze/pot"),
+    );
+    let mut studio = Studio::new(&[pot]);
+    studio.land_slip(slip, "slip v1");
+    studio.land_glaze(pot, "pot", &[slip]);
+    studio.frame();
+    studio.frame();
+    studio.fire_filed();
+    let Some(first_slip) = studio.slip_copy(slip) else {
+        panic!("the premise: the slip is copied for the glaze waiting on it");
+    };
+    studio.frame();
+    let out = studio.filed();
+    assert_eq!(
+        uuids(&out),
+        vec![pot],
+        "the premise: the glaze is filed on the slip's first copy"
+    );
+
+    studio.land_slip(slip, "slip v2");
+    studio.run(Firing::NAME);
+    studio.fire_filed();
+    assert_eq!(
+        studio.slip_copy(slip).map(|copy| copy.label),
+        Some("slip v2"),
+        "the premise: the slip's second copy landed"
+    );
+    studio
+        .store
+        .store::<Glaze>()
+        .write()
+        .expect("the glaze store")
+        .remove(&pot);
+    studio.run(Glazing::NAME);
+    studio.maintenance();
+    assert!(
+        !studio
+            .device
+            .destroyed_buffers()
+            .contains(&first_slip.buffer),
+        "the first slip is kept: the request taken out on it has not landed"
+    );
+
+    studio.land(studio.make(out));
+    studio.maintenance();
+    assert!(
+        studio
+            .device
+            .destroyed_buffers()
+            .contains(&first_slip.buffer),
+        "the first slip is released once that request has landed"
+    );
+}

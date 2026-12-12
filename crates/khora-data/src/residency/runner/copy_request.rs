@@ -21,7 +21,7 @@ use khora_core::residency::ResidencyError;
 use khora_core::sync::{LockExt, RwLockExt};
 
 use super::made_copy::Outcome;
-use super::{CopyDevice, MadeCopy, MadeOffFrame, MadeWith, ResidencyLedger};
+use super::{CopyDevice, MadeCopy, MadeOffFrame, MadeWith, RequestHold, ResidencyLedger};
 use crate::assets::AssetStore;
 
 /// How many copy requests wait for a device's kind of work before a new one is refused.
@@ -49,6 +49,8 @@ pub struct CopyRequest<D: CopyDevice> {
     pub with: MadeWith,
     /// The residency's make, typed by its device.
     make: MakeCopy<D>,
+    /// Keeps what it is made with from being released while it is out.
+    hold: Option<RequestHold>,
 }
 
 impl<D: CopyDevice> CopyRequest<D> {
@@ -64,7 +66,14 @@ impl<D: CopyDevice> CopyRequest<D> {
             generation,
             with,
             make: make_off_frame::<R>,
+            hold: None,
         }
+    }
+
+    /// Returns the request holding `hold` until it lands or is abandoned.
+    pub(crate) fn held(mut self, hold: RequestHold) -> Self {
+        self.hold = Some(hold);
+        self
     }
 
     /// Makes the copy on `reach`, reading its source in `store`; returns it staged under its lease.
@@ -103,6 +112,7 @@ impl<D: CopyDevice> Clone for CopyRequest<D> {
             generation: self.generation,
             with: self.with.clone(),
             make: self.make,
+            hold: self.hold.clone(),
         }
     }
 }
@@ -131,6 +141,7 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         uuid,
         generation,
         with,
+        hold,
         ..
     } = request;
     let ledger = store.ledger::<ResidencyLedger<R>>();
@@ -170,7 +181,7 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         Lease::new(move || sources.read_recovered().generation(&source_uuid) == Some(generation))
     });
     (
-        MadeCopy::of::<R>(ledger, uuid, generation, with, outcome),
+        MadeCopy::of::<R>(ledger, uuid, generation, with, outcome, hold),
         lease,
     )
 }

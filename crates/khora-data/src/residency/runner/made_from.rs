@@ -125,6 +125,20 @@ impl<R: Residency> MadeFrom<R> {
         self.dependents.contains_key(uuid)
     }
 
+    /// Returns whether a copy was made with the device copy of `dependency` at `generation`.
+    ///
+    /// A waiting copy was made with nothing.
+    pub fn made_with(&self, dependency: &AssetUUID, generation: u64) -> bool {
+        self.made
+            .values()
+            .any(|made| made.with.contains(&(*dependency, generation)))
+    }
+
+    /// Returns the dependencies' copies the copy of `uuid` was made with, if it was made.
+    pub(crate) fn with_of(&self, uuid: &AssetUUID) -> Option<MadeWith> {
+        self.made.get(uuid).map(|made| made.with.clone())
+    }
+
     /// Returns every uuid with a record: made, waiting or refused.
     pub fn known(&self) -> impl Iterator<Item = AssetUUID> + '_ {
         self.made

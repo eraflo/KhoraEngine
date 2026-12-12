@@ -1298,3 +1298,130 @@ fn a_form_copy_evicted_leaves_no_record_of_its_form() {
         "no glossy copy is listed once it is evicted"
     );
 }
+
+/// **A replaced base form keeps what was made on it until each is made again.**
+///
+/// The dye is steeped again: its run makes the raw and bright copies again,
+/// and the fresco keeps its copy made on the old bright one until its own
+/// run. The maintenance between releases none of the old copies: the old
+/// bright copy is kept for the fresco, the old raw one for the old bright.
+/// Once the fresco is made again, the maintenances release all three.
+#[test]
+fn a_replaced_base_form_keeps_what_was_made_on_it_until_each_is_made_again() {
+    let (dye, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let bright_uuid = AssetUUID::form_of(dye, "bright");
+    let mut show = Exhibition::new(&[fresco]);
+    show.steep(dye, "indigo");
+    show.hang(fresco, "night", &[dye_in(dye, "bright")]);
+    show.frames(4);
+    let old_raw = show.steeped(dye).expect("the raw copy is made");
+    let old_bright = show.steeped(bright_uuid).expect("the bright copy is made");
+    let old_mural = show.mural(fresco).expect("the fresco's copy is made");
+
+    show.steep(dye, "woad");
+    show.run(Tint::NAME);
+    show.run(Steep::NAME);
+    assert_eq!(
+        show.steeped(bright_uuid).map(|copy| copy.label),
+        Some("woad"),
+        "the premise: the bright copy is made again in the dye's run"
+    );
+    assert_eq!(
+        show.mural(fresco),
+        Some(old_mural),
+        "the fresco stays in the store, still the copy made on the old bright one"
+    );
+
+    show.maintenance();
+    let released = show.atelier().released_by(Steep::NAME);
+    assert!(
+        !released.contains(&old_bright),
+        "the old bright copy is kept: the fresco in the store was made on it"
+    );
+    assert!(
+        !released.contains(&old_raw),
+        "the old raw copy is kept: the old bright copy, still kept, was made on it"
+    );
+    assert!(show.atelier().released_by(Mural::NAME).is_empty());
+
+    show.run(Mural::NAME);
+    let new_mural = show.mural(fresco).expect("the fresco is made again");
+    assert_ne!(new_mural.id, old_mural.id, "a new copy");
+    for _ in 0..3 {
+        show.maintenance();
+    }
+    let released = show.atelier().released_by(Steep::NAME);
+    assert!(
+        released.contains(&old_raw) && released.contains(&old_bright),
+        "the old raw and bright copies go once nothing kept is made on them"
+    );
+    assert!(show.atelier().released_by(Mural::NAME).contains(&old_mural));
+    assert_eq!(show.mural(fresco), Some(new_mural), "the new fresco stays");
+}
+
+/// **A derived form made off the frame never leaves a frame without its copy.**
+///
+/// The dye is steeped again while its copies are made off the frame: the
+/// raw copy lands first, the bright one a boundary later. At every step the
+/// store holds a raw copy, a bright copy and the fresco: the old ones until
+/// the new ones replace them. Once all are made again, the old ones are
+/// released.
+#[test]
+fn a_derived_form_made_off_the_frame_never_leaves_a_frame_without_its_copy() {
+    let (dye, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let bright_uuid = AssetUUID::form_of(dye, "bright");
+    let mut show = Exhibition::with_easel(&[fresco]);
+    show.steep(dye, "indigo");
+    show.hang(fresco, "night", &[dye_in(dye, "bright")]);
+    for _ in 0..8 {
+        if show.mural(fresco).is_some() {
+            break;
+        }
+        show.frame();
+        let requests = show.filed();
+        show.fire(requests);
+    }
+    let old_raw = show.steeped(dye).expect("the raw copy landed");
+    let old_bright = show.steeped(bright_uuid).expect("the bright copy landed");
+    let old_mural = show.mural(fresco).expect("the fresco's copy is made");
+
+    show.steep(dye, "woad");
+    let whole = |show: &Exhibition| {
+        show.steeped(dye).is_some()
+            && show.steeped(bright_uuid).is_some()
+            && show.mural(fresco).is_some()
+    };
+    for step in 0..8 {
+        show.frame();
+        assert!(
+            whole(&show),
+            "a copy is missing after the frame of step {step}"
+        );
+        let requests = show.filed();
+        show.fire(requests);
+        assert!(
+            whole(&show),
+            "a copy is missing after the boundary of step {step}"
+        );
+        show.maintenance();
+        assert!(
+            whole(&show),
+            "a copy is missing after the maintenance of step {step}"
+        );
+    }
+
+    let raw = show.steeped(dye).expect("the raw copy");
+    let bright = show.steeped(bright_uuid).expect("the bright copy");
+    assert_eq!((raw.label, bright.label), ("woad", "woad"));
+    assert_eq!(bright.base, Some(raw.id), "made on the new raw copy");
+    assert!(
+        show.mural_made_on(
+            fresco,
+            &[(bright_uuid, show.steeped_generation(bright_uuid))]
+        ),
+        "the fresco is made again on the new bright copy"
+    );
+    let released = show.atelier().released_by(Steep::NAME);
+    assert!(released.contains(&old_raw) && released.contains(&old_bright));
+    assert!(show.atelier().released_by(Mural::NAME).contains(&old_mural));
+}

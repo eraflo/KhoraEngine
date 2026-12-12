@@ -31,6 +31,9 @@ mod made_from;
 mod made_off_frame;
 mod making;
 mod registration;
+mod request_hold;
+mod requests_out;
+mod superseded;
 mod wanted;
 
 use std::collections::{HashSet, VecDeque};
@@ -52,6 +55,9 @@ pub use made_copy::MadeCopy;
 pub use made_from::{MadeFrom, MadeWith};
 pub use made_off_frame::MadeOffFrame;
 pub use registration::ResidencyRegistration;
+pub(crate) use request_hold::RequestHold;
+pub(crate) use requests_out::RequestsOut;
+use superseded::Superseded;
 pub use wanted::Wanted;
 
 use making::Making;
@@ -117,8 +123,11 @@ pub fn run_residency_off_frame<R: MadeOffFrame>(
     let Some(registration) = ResidencyRegistration::named(R::NAME) else {
         return;
     };
-    let filing =
-        |uuid, generation, with| CopyRequest::of::<R>(uuid, generation, with).file_on(channel);
+    let filing = |uuid, generation, with, hold| {
+        CopyRequest::of::<R>(uuid, generation, with)
+            .held(hold)
+            .file_on(channel)
+    };
     Runner::<R> {
         world,
         runtime,
@@ -241,19 +250,13 @@ impl<R: Residency> Runner<'_, R> {
             };
             match R::make(&source, form, target) {
                 Ok(copy) => {
-                    let stale = {
-                        let mut copies = self.copies.write_recovered();
-                        let stale = copies.remove(&uuid);
-                        copies.insert(uuid, AssetHandle::new(copy));
-                        stale
-                    };
-                    if let Some(stale) = stale {
-                        registration::retire_taken::<R>(self.store, uuid, stale);
-                    }
-                    self.ledger
-                        .made
-                        .lock_recovered()
-                        .made(uuid, generation, with);
+                    registration::replace_copy::<R>(
+                        self.store,
+                        uuid,
+                        AssetHandle::new(copy),
+                        generation,
+                        with,
+                    );
                 }
                 Err(refusal) if refusal.no_room && !reclaimed => {
                     reclaimed = true;
@@ -283,7 +286,7 @@ impl<R: Residency> Runner<'_, R> {
     /// A refused filing is retried on the next run.
     fn file(
         &self,
-        filing: &dyn Fn(AssetUUID, u64, MadeWith) -> bool,
+        filing: &dyn Fn(AssetUUID, u64, MadeWith, RequestHold) -> bool,
         uuid: AssetUUID,
         generation: u64,
         with: MadeWith,
@@ -297,7 +300,8 @@ impl<R: Residency> Runner<'_, R> {
         if filed {
             return;
         }
-        if !filing(uuid, generation, with.clone()) {
+        let hold = self.ledger.out.hold(with.clone());
+        if !filing(uuid, generation, with.clone(), hold) {
             self.ledger.made.lock_recovered().refuse(uuid);
             return;
         }

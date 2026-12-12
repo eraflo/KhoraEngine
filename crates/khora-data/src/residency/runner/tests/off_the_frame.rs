@@ -556,8 +556,8 @@ fn a_copy_is_made_off_the_frame_and_lands_at_the_boundary() {
 /// **The current copy stays until its replacement lands.**
 ///
 /// A replaced source files a new copy; until the boundary takes that one in,
-/// the store keeps the old copy, which is then retired and released at the
-/// next maintenance, after the frame's render.
+/// the store keeps the old copy, which is then superseded and, nothing being
+/// made with it, released at the next maintenance, after the frame's render.
 #[test]
 fn the_current_copy_stays_until_its_replacement_lands() {
     let oak = AssetUUID::new_v5("clay/oak");
@@ -590,9 +590,14 @@ fn the_current_copy_stays_until_its_replacement_lands() {
         "the replaced copy outlives the boundary: the frame's render may read it"
     );
     assert_eq!(
-        shop.ledger().retired_count(),
+        shop.ledger().superseded_count(),
         1,
-        "it waits for the maintenance"
+        "it waits for the maintenance, superseded"
+    );
+    assert_eq!(
+        shop.ledger().retired_count(),
+        0,
+        "a replaced copy is not retired"
     );
 
     shop.maintenance();

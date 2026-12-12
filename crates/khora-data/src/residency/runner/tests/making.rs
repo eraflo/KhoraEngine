@@ -46,8 +46,9 @@ fn a_landed_source_is_made_once_for_every_entity_naming_it() {
 /// **A replaced source is made again; the old copy is released at maintenance.**
 ///
 /// The run that makes the new copy takes the old one out of the store but
-/// does not release it: the frame's render may still read it. The
-/// maintenance after the frame releases it, through the residency's release.
+/// does not release it: the frame's render may still read it. Replaced, it
+/// is superseded, not retired; nothing was made with it, so the maintenance
+/// after the frame releases it, through the residency's release.
 #[test]
 fn a_replaced_source_is_made_again_and_the_old_copy_released_at_maintenance() {
     let mut rig = Rig::new();
@@ -72,9 +73,14 @@ fn a_replaced_source_is_made_again_and_the_old_copy_released_at_maintenance() {
         "the old copy is not released during the run"
     );
     assert_eq!(
-        rig.branch_ledger().retired_count(),
+        rig.branch_ledger().superseded_count(),
         1,
-        "the old copy waits for the maintenance"
+        "the old copy, superseded, waits for the maintenance"
+    );
+    assert_eq!(
+        rig.branch_ledger().retired_count(),
+        0,
+        "a replaced copy is not retired"
     );
 
     rig.maintenance();
@@ -84,7 +90,7 @@ fn a_replaced_source_is_made_again_and_the_old_copy_released_at_maintenance() {
         vec![first],
         "the maintenance releases the old copy, and only it"
     );
-    assert_eq!(rig.branch_ledger().retired_count(), 0, "released once");
+    assert_eq!(rig.branch_ledger().superseded_count(), 0, "released once");
     assert_eq!(rig.branch_copy(oak), Some(second), "the new copy stays");
 }
 
