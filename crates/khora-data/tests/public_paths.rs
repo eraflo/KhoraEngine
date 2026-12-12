@@ -1903,6 +1903,11 @@ fn module_flow_paths_still_resolve() {
 
 #[test]
 fn module_gpu_paths_still_resolve() {
+    let _ = type_name::<khora_data::gpu::SharedSamplers>();
+    let _ = |samplers: khora_data::gpu::SharedSamplers| samplers.linear_repeat;
+    is_copy::<khora_data::gpu::SharedSamplers>();
+    is_debug::<khora_data::gpu::SharedSamplers>();
+    is_eq::<khora_data::gpu::SharedSamplers>();
     let _ = type_name::<khora_data::gpu::eviction::AssetEviction>();
     let _ = type_name::<khora_data::gpu::AssetEviction>();
     let _ = type_name::<khora_data::AssetEviction>();
@@ -1972,6 +1977,7 @@ fn module_gpu_paths_still_resolve() {
 #[test]
 fn module_residency_paths_still_resolve() {
     type Mesh = khora_data::residency::MeshOnGpu;
+    type GpuRequest = khora_data::residency::CopyRequest<khora_data::gpu::Gpu>;
     let _ = type_name::<khora_data::residency::MeshOnGpu>();
     let _ = khora_data::residency::run_residency::<Mesh>;
     let _ = khora_data::residency::named_since;
@@ -2013,6 +2019,41 @@ fn module_residency_paths_still_resolve() {
     is_eq::<khora_data::residency::Wanted>();
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::generation;
     let _ = khora_data::AssetStore::ledger::<khora_data::residency::ResidencyLedger<Mesh>>;
+    let _ = type_name::<khora_data::gpu::Gpu>();
+    let _: khora_core::residency::DeviceClass =
+        <khora_data::gpu::Gpu as khora_data::residency::CopyDevice>::CLASS;
+    same_type(
+        PhantomData::<<khora_data::gpu::Gpu as khora_data::residency::CopyDevice>::Reach<'static>>,
+        PhantomData::<khora_data::gpu::GpuReach<'static>>,
+    );
+    let _ =
+        |reach: khora_data::gpu::GpuReach<'static>| (reach.device, reach.pipelines, reach.samplers);
+    is_copy::<khora_data::gpu::GpuReach<'static>>();
+    let _ = type_name::<GpuRequest>();
+    let _ = |request: GpuRequest| {
+        (
+            request.uuid,
+            request.residency,
+            request.generation,
+            request.with,
+        )
+    };
+    let _ = GpuRequest::channel;
+    let _ = GpuRequest::make;
+    is_clone::<GpuRequest>();
+    is_debug::<GpuRequest>();
+    let _: usize = khora_data::residency::COPY_BACKLOG;
+}
+
+/// Names every item a residency made off the frame reaches.
+#[expect(
+    dead_code,
+    reason = "type-checked over any residency made off the frame, never called"
+)]
+fn made_off_frame_items<R: khora_data::residency::MadeOffFrame>() {
+    let _ = <R as khora_data::residency::MadeOffFrame>::copy_target;
+    let _ = khora_data::residency::run_residency_off_frame::<R>;
+    let _ = khora_data::residency::CopyRequest::<R::Device>::of::<R>;
 }
 
 #[test]

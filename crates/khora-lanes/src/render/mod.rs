@@ -21,6 +21,7 @@
 mod culling;
 mod family;
 mod forward_plus;
+mod gpu_copy_work;
 mod lit_forward;
 mod lit_inputs;
 mod neutral;
@@ -49,6 +50,7 @@ pub(crate) fn camera_distance_sq(
 
 pub use family::*;
 pub use forward_plus::*;
+pub use gpu_copy_work::*;
 pub use lit_forward::*;
 pub use shader_complexity::ShaderComplexity;
 pub use simple_unlit::*;

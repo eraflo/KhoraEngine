@@ -25,8 +25,9 @@ mod runner;
 pub use image_on_gpu::{AtlasTarget, ImageOnGpu};
 pub use mesh_on_gpu::MeshOnGpu;
 pub use runner::{
-    named_since, run_residency, take_in_copies, CopyRequest, MadeCopy, MadeFrom, MadeWith,
-    ResidencyLedger, ResidencyRegistration, Wanted, COPY_BACKLOG,
+    named_since, run_residency, run_residency_off_frame, take_in_copies, CopyDevice, CopyRequest,
+    MadeCopy, MadeFrom, MadeOffFrame, MadeWith, ResidencyLedger, ResidencyRegistration, Wanted,
+    COPY_BACKLOG,
 };
 
 /// Registers a residency's `DataSystem`: at `PreExtract`, after the asset
@@ -37,11 +38,49 @@ pub use runner::{
 /// says which sources get a copy ([`Wanted`]), `after` names the residencies
 /// its sources' dependencies are made by.
 ///
+/// With `off_frame = D`, `R` is a [`MadeOffFrame`] on the device `D`, run by
+/// [`run_residency_off_frame`]: its copies are made off the frame by the kind
+/// of work `D`'s domain registers. `D`'s class must be `R`'s `DEVICE`, or the
+/// build fails:
+///
+/// ```compile_fail,E0080
+/// # use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
+/// # use khora_core::residency::{DeviceClass, Residency, ResidencyError};
+/// # use khora_core::Runtime;
+/// # use khora_data::assets::AssetStore;
+/// # use khora_data::gpu::{Gpu, GpuReach};
+/// # use khora_data::residency::MadeOffFrame;
+/// struct MeshInHostMemory;
+///
+/// impl Residency for MeshInHostMemory {
+///     const NAME: &'static str = "mesh_in_host_memory";
+///     const DEVICE: DeviceClass = DeviceClass::Cpu;
+///     type Source = Mesh;
+///     type Resident = GpuMesh;
+///     type Target<'a> = ();
+///     fn target(_runtime: &Runtime) -> Option<()> {
+///         None
+///     }
+///     fn make(_mesh: &Mesh, _target: &mut ()) -> Result<GpuMesh, ResidencyError> {
+///         Err(ResidencyError::refused(Self::NAME, "a sketch"))
+///     }
+///     fn release(_copy: &GpuMesh, _target: &mut ()) {}
+/// }
+///
+/// impl MadeOffFrame for MeshInHostMemory {
+///     type Device = Gpu;
+///     fn copy_target<'a>(_reach: &GpuReach<'a>, _store: &'a AssetStore) {}
+/// }
+///
+/// // A residency of the host's memory, made on the GPU's channel: refused.
+/// khora_data::register_residency!(MeshInHostMemory, wanted = Named, off_frame = Gpu);
+/// ```
+///
 /// The second form registers a system written by hand; `observes` names the
 /// components whose changes it reads with `Changed<T>` since its last run.
 ///
 /// ```ignore
-/// register_residency!(MeshOnGpu, wanted = Named);
+/// register_residency!(MeshOnGpu, wanted = Named, off_frame = Gpu);
 /// register_residency!(Branch, wanted = Named, after = [Leaf::NAME]);
 /// register_residency!(name = ImageOnGpu::NAME, run = image_on_gpu_system);
 /// register_residency!(
@@ -53,6 +92,39 @@ pub use runner::{
 /// ```
 #[macro_export]
 macro_rules! register_residency {
+    (
+        $residency:ty, wanted = $wanted:ident
+        $(, after = [$($after:expr),* $(,)?])?
+        , off_frame = $device:ty
+        $(,)?
+    ) => {
+        const _: fn() = || {
+            fn made_on<R: $crate::residency::MadeOffFrame<Device = $device>>() {}
+            made_on::<$residency>();
+        };
+        const _: () = assert!(
+            <$device as $crate::residency::CopyDevice>::CLASS as u8
+                == <$residency as ::khora_core::residency::Residency>::DEVICE as u8,
+            "a residency is made off the frame on a device of its own class",
+        );
+        inventory::submit! {
+            $crate::ecs::DataSystemRegistration {
+                name: <$residency as ::khora_core::residency::Residency>::NAME,
+                phase: $crate::ecs::TickPhase::PreExtract,
+                run: $crate::residency::run_residency_off_frame::<$residency>,
+                order_hint: 0,
+                runs_after: &["asset_reload", "asset_resolver" $($(, $after)*)?],
+                observes: &[],
+                role: $crate::ecs::Role::Upkeep,
+            }
+        }
+        inventory::submit! {
+            $crate::residency::ResidencyRegistration::of::<$residency>(
+                $crate::residency::Wanted::$wanted,
+                &[$($($after),*)?],
+            )
+        }
+    };
     (
         $residency:ty, wanted = $wanted:ident
         $(, after = [$($after:expr),* $(,)?])?

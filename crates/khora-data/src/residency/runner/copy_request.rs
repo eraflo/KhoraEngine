@@ -12,20 +12,33 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`CopyRequest`]: a device copy the runner files, made off the frame by the `loading` family.
+//! [`CopyRequest`]: a device copy the runner files, made off the frame by its device's kind of work.
 
 use khora_core::asset::AssetUUID;
 use khora_core::event::{Channel, Supersedes, WhenFull};
+use khora_core::lane::Lease;
+use khora_core::residency::ResidencyError;
+use khora_core::sync::RwLockExt;
 
-use super::MadeWith;
+use super::made_copy::Outcome;
+use super::{CopyDevice, MadeCopy, MadeOffFrame, MadeWith, ResidencyLedger};
+use crate::assets::AssetStore;
 
-/// How many copy requests wait for the `loading` family before a new one is refused.
+/// How many copy requests wait for a device's kind of work before a new one is refused.
 pub const COPY_BACKLOG: usize = 4096;
 
-/// A device copy to make off the frame: the source of `uuid` at `generation`,
-/// on the dependencies' device copies `with`, by the residency `residency`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CopyRequest {
+/// Makes the copy a request names, on what the device's kind of work reaches.
+type MakeCopy<D> = for<'a> fn(
+    &'a AssetStore,
+    &<D as CopyDevice>::Reach<'a>,
+    CopyRequest<D>,
+) -> (MadeCopy, Option<Lease>);
+
+/// A device copy to make off the frame on the device `D`, carrying the make of its residency.
+///
+/// It names the source of `uuid` at `generation`, the dependencies' device
+/// copies `with` it is made on, and the residency `residency`.
+pub struct CopyRequest<D: CopyDevice> {
     /// The asset the copy is made from.
     pub uuid: AssetUUID,
     /// The residency that makes it, by name.
@@ -34,15 +47,157 @@ pub struct CopyRequest {
     pub generation: u64,
     /// The dependencies' device copies it is made on, each at its generation.
     pub with: MadeWith,
+    /// The residency's make, typed by its device.
+    make: MakeCopy<D>,
 }
 
-impl Supersedes for CopyRequest {}
+impl<D: CopyDevice> CopyRequest<D> {
+    /// Returns the request of the copy of `uuid` at `generation`, on `with`, made by the residency `R`.
+    pub fn of<R: MadeOffFrame<Device = D>>(
+        uuid: AssetUUID,
+        generation: u64,
+        with: MadeWith,
+    ) -> Self {
+        Self {
+            uuid,
+            residency: R::NAME,
+            generation,
+            with,
+            make: make_off_frame::<R>,
+        }
+    }
 
-impl CopyRequest {
-    /// Returns the channel the runner files copy requests on, holding at most [`COPY_BACKLOG`].
+    /// Makes the copy on `reach`, reading its source in `store`; returns it staged under its lease.
+    ///
+    /// The lease holds while the source is at the request's generation; a
+    /// panic of the make is a refusal.
+    pub fn make<'a>(
+        self,
+        store: &'a AssetStore,
+        reach: &D::Reach<'a>,
+    ) -> (MadeCopy, Option<Lease>) {
+        (self.make)(store, reach, self)
+    }
+
+    /// Files the request on `channel`; returns `false` when the channel, full, refused it.
+    pub fn file_on(self, channel: &Channel<CopyRequest<D>>) -> bool {
+        // `send` says nothing of a full channel: its count of refusals does.
+        let dropped = channel.dropped();
+        channel.send(self);
+        channel.dropped() == dropped
+    }
+
+    /// Returns the channel the runner files the copies of `D` on, holding at most [`COPY_BACKLOG`].
     ///
     /// A request filed while it is full is refused, and filed again on the runner's next run.
-    pub fn channel() -> Channel<CopyRequest> {
+    pub fn channel() -> Channel<CopyRequest<D>> {
         Channel::bounded(COPY_BACKLOG, WhenFull::Reject)
+    }
+}
+
+impl<D: CopyDevice> Clone for CopyRequest<D> {
+    fn clone(&self) -> Self {
+        Self {
+            uuid: self.uuid,
+            residency: self.residency,
+            generation: self.generation,
+            with: self.with.clone(),
+            make: self.make,
+        }
+    }
+}
+
+impl<D: CopyDevice> std::fmt::Debug for CopyRequest<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CopyRequest")
+            .field("uuid", &self.uuid)
+            .field("residency", &self.residency)
+            .field("generation", &self.generation)
+            .field("with", &self.with)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: CopyDevice> Supersedes for CopyRequest<D> {}
+
+/// Makes the copy `request` names on `reach`, if its source is still at the
+/// request's generation; the lease holds while it stays there.
+fn make_off_frame<'a, R: MadeOffFrame>(
+    store: &'a AssetStore,
+    reach: &<R::Device as CopyDevice>::Reach<'a>,
+    request: CopyRequest<R::Device>,
+) -> (MadeCopy, Option<Lease>) {
+    let CopyRequest {
+        uuid,
+        generation,
+        with,
+        ..
+    } = request;
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    let sources = store.store::<R::Source>();
+    let source = {
+        let held = sources.read_recovered();
+        (held.generation(&uuid) == Some(generation))
+            .then(|| held.get(&uuid).cloned())
+            .flatten()
+    };
+    let outcome = match source {
+        Some(source) => {
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut target = R::copy_target(reach, store);
+                R::make(&source, &mut target)
+            }));
+            match made {
+                Ok(Ok(copy)) => Outcome::Made(copy),
+                Ok(Err(refusal)) => Outcome::Refused(refusal),
+                Err(panic) => {
+                    let why = panic
+                        .downcast_ref::<&str>()
+                        .map(|why| (*why).to_owned())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "no message".to_owned());
+                    Outcome::Refused(ResidencyError::refused(
+                        R::NAME,
+                        format!("making the copy panicked: {why}"),
+                    ))
+                }
+            }
+        }
+        None => Outcome::NotMade,
+    };
+    let lease = matches!(outcome, Outcome::Made(_)).then(|| {
+        Lease::new(move || sources.read_recovered().generation(&uuid) == Some(generation))
+    });
+    (
+        MadeCopy::of::<R>(ledger, uuid, generation, with, outcome),
+        lease,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use khora_core::asset::AssetUUID;
+    use khora_core::event::{Channel, WhenFull};
+
+    use super::CopyRequest;
+    use crate::gpu::Gpu;
+    use crate::residency::{MadeWith, MeshOnGpu};
+
+    fn request() -> CopyRequest<Gpu> {
+        CopyRequest::of::<MeshOnGpu>(AssetUUID::new(), 1, MadeWith::new())
+    }
+
+    #[test]
+    fn file_on_says_whether_the_channel_took_the_request() {
+        let channel: Channel<CopyRequest<Gpu>> = Channel::bounded(1, WhenFull::Reject);
+        assert!(
+            request().file_on(&channel),
+            "an empty channel refused a request"
+        );
+        assert!(
+            !request().file_on(&channel),
+            "a full channel took a request"
+        );
+        assert_eq!(channel.len(), 1);
     }
 }

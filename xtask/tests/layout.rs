@@ -1738,6 +1738,139 @@ fn lanes_never_name_world() {
     );
 }
 
+/// The device modules the `loading` family never names as a path segment: the
+/// core's and the lanes' domains of a device.
+const DEVICE_MODULES: &[&str] = &["renderer", "render", "audio", "physics", "gpu"];
+
+/// The device types the `loading` family never names.
+const DEVICE_TYPES: &[&str] = &[
+    "GraphicsDevice",
+    "PipelineSystem",
+    "AudioDevice",
+    "PhysicsProvider",
+    "Gpu",
+    "GpuReach",
+    "SharedSamplers",
+    "GpuMesh",
+    "GpuMaterial",
+    "GpuTexture",
+    "AtlasTarget",
+];
+
+/// Returns whether `line` names `segment` as a path segment: a whole word
+/// next to a `::`, or one member of a group a path opens (`::{a, segment}`).
+fn names_path_segment(line: &str, segment: &str) -> bool {
+    line.match_indices(segment).any(|(at, _)| {
+        let before = &line[..at];
+        let after = &line[at + segment.len()..];
+        let bounded = !before.chars().next_back().is_some_and(is_ident_char)
+            && !after.chars().next().is_some_and(is_ident_char);
+        let in_group = before.contains("::{")
+            && before.trim_end().ends_with(['{', ','])
+            && !before[before.rfind("::{").unwrap_or(0)..].contains('}');
+        bounded && (before.ends_with("::") || after.starts_with("::") || in_group)
+    })
+}
+
+/// Returns whether `line` names a residency made on the GPU (`…OnGpu`).
+fn names_a_gpu_residency(line: &str) -> bool {
+    line.match_indices("OnGpu").any(|(at, _)| {
+        let after = line[at + "OnGpu".len()..].chars().next();
+        !after.is_some_and(is_ident_char)
+    })
+}
+
+/// Returns the logical lines of `code`, each with its 1-based first line: a
+/// `use` whose group spans several lines is one.
+fn logical_lines(code: &str) -> Vec<(usize, String)> {
+    let mut lines = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    for (index, line) in code.lines().enumerate() {
+        if let Some((first, mut joined)) = open.take() {
+            joined.push(' ');
+            joined.push_str(line.trim());
+            if line.contains(';') {
+                lines.push((first, joined));
+            } else {
+                open = Some((first, joined));
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let opens_use =
+            (trimmed.starts_with("use ") || trimmed.starts_with("pub use ")) && !line.contains(';');
+        if opens_use {
+            open = Some((index + 1, line.trim().to_owned()));
+        } else {
+            lines.push((index + 1, line.to_owned()));
+        }
+    }
+    lines.extend(open);
+    lines
+}
+
+/// The `loading` family does generic kinds of work; a device's copies are a
+/// kind its own domain registers, from its own folder. So no Rust file under
+/// `crates/khora-lanes/src/loading` names a device module (`renderer`,
+/// `render`, `audio`, `physics`, `gpu`) as a path segment, even in a group,
+/// nor a device type or a GPU residency (`…OnGpu`), outside
+/// comments: its contention holds a device only through a kind another
+/// domain registered. Keyed by file and line. Strict: not in the ratchet.
+#[test]
+fn the_loading_family_names_no_device() {
+    let root = repo_root();
+    let mut problems = Vec::new();
+    for path in walk_files(&root.join("crates/khora-lanes/src/loading")) {
+        if !has_extension(&path, "rs") {
+            continue;
+        }
+        let code = strip_rust_comments(&read_text(&path));
+        for (number, line) in logical_lines(&code) {
+            let named = DEVICE_MODULES
+                .iter()
+                .any(|module| names_path_segment(&line, module))
+                || DEVICE_TYPES.iter().any(|ty| names_word(&line, ty))
+                || names_a_gpu_residency(&line);
+            if named {
+                problems.push(format!("{}:{}: {}", rel(&root, &path), number, line.trim()));
+            }
+        }
+    }
+    problems.sort();
+    assert!(
+        problems.is_empty(),
+        "the loading family names a device — a device's copies are a kind of work its \
+         own domain registers, from its own folder:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
+/// A line under `loading/` naming the render domain's module, or a device
+/// module imported in a group, names a device for the `loading` family's
+/// check, as a `khora_core::renderer::` path does.
+#[test]
+fn a_render_domain_path_or_a_grouped_device_import_names_a_device_under_loading() {
+    let names_a_device = |line: &str| {
+        DEVICE_MODULES
+            .iter()
+            .any(|module| names_path_segment(line, module))
+            || DEVICE_TYPES.iter().any(|ty| names_word(line, ty))
+    };
+    assert!(
+        names_a_device("use khora_core::renderer::GraphicsDevice;"),
+        "the premise: a path through the core's renderer names a device"
+    );
+    for line in [
+        "pub use crate::render::GpuCopyWork;",
+        "use khora_core::{asset, renderer};",
+    ] {
+        assert!(
+            names_a_device(line),
+            "`{line}` under `loading/` names the GPU's domain, unseen by the check"
+        );
+    }
+}
+
 /// An agent reaches the runtime through `EngineContext::resource` and
 /// `::locked`, which refuse what its `contention()` did not declare; reading
 /// the context's `runtime` field directly bypasses that check. So no file

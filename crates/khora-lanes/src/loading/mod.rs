@@ -18,7 +18,6 @@
 //! [`RushLane`] loads everything filed; [`PacedLane`] only what its budget covers.
 
 mod compile_work;
-mod copy_work;
 mod decode_work;
 mod family;
 mod index_work;
@@ -30,7 +29,6 @@ mod scene_work;
 mod work;
 
 pub use compile_work::*;
-pub use copy_work::*;
 pub use decode_work::*;
 pub use family::*;
 pub use index_work::*;

@@ -16,12 +16,14 @@
 //! ([`ProjectionRegistry`]), its release once no reference names them
 //! ([`AssetEviction`]), and the image-based lighting bakes ([`ibl`]).
 
+mod copies;
 pub mod eviction;
 pub mod ibl;
 mod made_copies;
 mod material_waits;
 pub mod projection;
 
+pub use copies::{Gpu, GpuReach, SharedSamplers};
 pub use eviction::AssetEviction;
 pub use ibl::{EnvironmentMap, IblBaker, IblSource};
 pub(crate) use made_copies::MadeCopies;

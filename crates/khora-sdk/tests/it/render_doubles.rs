@@ -25,25 +25,29 @@ use khora_sdk::khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_sdk::khora_core::math::Extent2D;
 use khora_sdk::khora_core::platform::window::KhoraWindow;
 use khora_sdk::khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId,
-    CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
+    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
+    BindGroupLayoutId, CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
 };
 use khora_sdk::khora_core::renderer::api::device::{
     GraphicsAdapterInfo, RenderSettings, RenderStats,
 };
 use khora_sdk::khora_core::renderer::api::gpu_scene::RenderObject;
 use khora_sdk::khora_core::renderer::api::pipeline::{
-    ComputePipelineDescriptor, ComputePipelineId, PipelineLayoutDescriptor, PipelineLayoutId,
-    RenderPipelineDescriptor, RenderPipelineId,
+    ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, LayoutKey,
+    PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec, RenderPipelineDescriptor,
+    RenderPipelineId,
 };
 use khora_sdk::khora_core::renderer::api::resource::{
     BufferDescriptor, BufferId, IndexFormat, SamplerDescriptor, SamplerId, TextureDescriptor,
     TextureFormat, TextureId, TextureViewDescriptor, TextureViewId, ViewInfo,
 };
-use khora_sdk::khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId};
+use khora_sdk::khora_core::renderer::api::shader::{
+    ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey,
+};
 use khora_sdk::khora_core::renderer::error::{RenderError, ResourceError};
 use khora_sdk::khora_core::renderer::traits::{
-    CommandEncoder, ComputePass, FrameTargets, GpuProfiler, RenderPass, RenderPassError,
+    CommandEncoder, ComputePass, FrameTargets, GpuProfiler, PipelineSystem, RenderPass,
+    RenderPassError,
 };
 use khora_sdk::khora_core::renderer::GraphicsDevice;
 use khora_sdk::khora_core::telemetry::ResourceMonitor;
@@ -379,4 +383,47 @@ impl GraphicsDevice for QueueLog {
 pub fn insert_frame_context(runtime: &mut Runtime) {
     let context = Arc::new(khora_sdk::khora_core::renderer::api::frame::FrameContext::new());
     runtime.resources.insert(context);
+}
+
+/// A pipeline system that builds nothing: for a runtime whose GPU work makes
+/// copies only, as a mesh's, and draws nothing that needs a pipeline.
+pub struct NoPipelines;
+
+impl NoPipelines {
+    fn refused() -> RenderError {
+        RenderError::Internal("this test runtime builds no pipeline".into())
+    }
+}
+
+impl PipelineSystem for NoPipelines {
+    fn layout(
+        &self,
+        _device: &dyn GraphicsDevice,
+        _key: LayoutKey,
+        _variant: &ShaderVariantKey,
+    ) -> Result<BindGroupLayoutId, RenderError> {
+        Err(Self::refused())
+    }
+    fn inline_layout(
+        &self,
+        _device: &dyn GraphicsDevice,
+        _label: &'static str,
+        _entries: &[BindGroupLayoutEntry],
+    ) -> Result<BindGroupLayoutId, RenderError> {
+        Err(Self::refused())
+    }
+    fn pipeline(
+        &self,
+        _device: &dyn GraphicsDevice,
+        _spec: &PipelineSpec,
+    ) -> Result<RenderPipelineId, RenderError> {
+        Err(Self::refused())
+    }
+    fn compute_pipeline(
+        &self,
+        _device: &dyn GraphicsDevice,
+        _spec: &ComputePipelineSpec,
+    ) -> Result<ComputePipelineId, RenderError> {
+        Err(Self::refused())
+    }
 }

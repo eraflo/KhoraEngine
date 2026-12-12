@@ -19,21 +19,27 @@ use std::sync::{Arc, Mutex};
 
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::ecs::entity::EntityId;
+use khora_sdk::khora_core::event::Channel;
 use khora_sdk::khora_core::math::{Aabb, Vec3};
 use khora_sdk::khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_sdk::khora_core::renderer::api::pipeline::PrimitiveTopology;
+use khora_sdk::khora_core::renderer::traits::PipelineSystem;
 use khora_sdk::khora_core::renderer::GraphicsDevice;
 use khora_sdk::khora_core::sync::RwLockExt;
 use khora_sdk::khora_core::Runtime;
 use khora_sdk::khora_data::ecs::AssetRef;
 use khora_sdk::khora_data::flow::{Flow, RenderFlow, Selection};
+use khora_sdk::khora_data::gpu::Gpu;
+use khora_sdk::khora_data::residency::CopyRequest;
 use khora_sdk::khora_data::scene::record::ReportKind;
 use khora_sdk::khora_data::scene::{read_save_file, read_scene_file};
 use khora_sdk::khora_data::AssetStore;
 use khora_sdk::prelude::ecs::{GlobalTransform, Transform};
 use khora_sdk::{GameWorld, SerializationGoal, SerializationService};
 
-use crate::render_doubles::{insert_frame_context, install_renderer, QueueLog, RecordingRenderer};
+use crate::render_doubles::{
+    insert_frame_context, install_renderer, NoPipelines, QueueLog, RecordingRenderer,
+};
 
 /// One indexed triangle in the XY plane.
 fn triangle() -> Mesh {
@@ -100,6 +106,9 @@ fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
     runtime
         .backends
         .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
+    runtime
+        .backends
+        .insert(Arc::new(NoPipelines) as Arc<dyn PipelineSystem>);
     let mut engine = khora_sdk::EngineCore::<MadeInCode>::new();
     engine.bootstrap(
         MadeInCode {
@@ -220,6 +229,9 @@ fn a_mesh_made_in_code_during_play_is_drawn_once_its_copy_lands() {
     runtime
         .backends
         .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
+    runtime
+        .backends
+        .insert(Arc::new(NoPipelines) as Arc<dyn PipelineSystem>);
     let mut engine = khora_sdk::EngineCore::<MadeInPlay>::new();
     engine.bootstrap(
         MadeInPlay {
@@ -310,5 +322,53 @@ fn a_mesh_made_in_code_is_left_out_of_a_game_save() {
             .iter()
             .any(|page| page.components.iter().any(|name| name == "AssetRef<Mesh>")),
         "the game save holds a reference to a mesh made in code"
+    );
+}
+
+/// **Without a pipeline system the GPU copies are made on the frame.** A
+/// runtime whose GPU reach is not whole files nothing for the GPU copies,
+/// since nothing would make what it filed: the mesh made in code is resident
+/// after the first frame, made on it, and the GPU copy channel stays empty.
+#[test]
+fn without_a_pipeline_system_a_mesh_is_made_on_the_frame() {
+    let made: MadeInSetup = Arc::default();
+    let mut runtime = Runtime::new();
+    insert_frame_context(&mut runtime);
+    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    install_renderer(&mut runtime, renderer);
+    runtime
+        .backends
+        .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
+    let mut engine = khora_sdk::EngineCore::<MadeInCode>::new();
+    engine.bootstrap(
+        MadeInCode {
+            made: Arc::clone(&made),
+        },
+        runtime,
+    );
+    let frame_runtime = Arc::clone(engine.runtime());
+    engine.tick_with_runtime(Arc::clone(&frame_runtime));
+    assert!(
+        frame_runtime
+            .look_up::<Channel<CopyRequest<Gpu>>>()
+            .is_none_or(|channel| channel.is_empty()),
+        "a runtime with no pipeline system filed GPU copies nothing makes"
+    );
+
+    let (_, mesh) = made
+        .lock()
+        .expect("the mesh made in setup")
+        .clone()
+        .expect("setup made a mesh");
+    let AssetRef::<Mesh>::Made(uuid) = mesh else {
+        panic!("`add_mesh` gives a reference to a mesh made in code, got {mesh:?}");
+    };
+    let store = frame_runtime
+        .resources
+        .get::<AssetStore>()
+        .expect("the engine's asset store");
+    assert!(
+        store.store::<GpuMesh>().read_recovered().contains(&uuid),
+        "the mesh made in code was not made on the first frame"
     );
 }

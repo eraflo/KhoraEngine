@@ -17,6 +17,9 @@
 //! `InputSource` holding the frame's target and clear colour and the shadow
 //! frame on the deck, their two passes committed through an `OutputSink`
 //! whose passes open on a ledger device and lend its pipeline system.
+//!
+//! Beside them, the GPU copies the render domain registers as a kind of the
+//! `loading` family's work.
 
 mod bindings;
 mod cost;
@@ -24,6 +27,7 @@ mod failures;
 mod fixtures;
 mod forward_plus;
 mod forward_plus_group_3;
+mod gpu_copy_work;
 mod levels;
 mod lifecycle;
 mod light_buffer_capacity;

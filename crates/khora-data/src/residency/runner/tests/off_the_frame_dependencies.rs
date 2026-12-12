@@ -26,17 +26,19 @@ use khora_core::asset::{
 };
 use khora_core::event::Channel;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
-use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsage};
+use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsage, SamplerId};
+use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
-use khora_core::residency::{CopyTarget, DeviceClass, Residency, ResidencyError};
+use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
 
 use super::system;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
-use crate::gpu::tests::device::RecordingDevice;
-use crate::gpu::AssetEviction;
-use crate::residency::{take_in_copies, CopyRequest, ResidencyLedger, ResidencyRegistration};
+use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+use crate::gpu::{AssetEviction, SharedSamplers};
+use crate::gpu::{Gpu, GpuReach};
+use crate::residency::{take_in_copies, CopyRequest, MadeOffFrame, ResidencyLedger};
 
 khora_core::register_asset_kind!(
     /// A test-only kind: a value only the glazes depending on it want a copy of.
@@ -161,10 +163,6 @@ impl Residency for Firing {
         studio_device(runtime)
     }
 
-    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
-        Some(from.device)
-    }
-
     fn make(slip: &Slip, device: &mut &dyn GraphicsDevice) -> Result<SlipCoat, ResidencyError> {
         coat(Self::NAME, slip.label, *device).map(SlipCoat)
     }
@@ -174,7 +172,15 @@ impl Residency for Firing {
     }
 }
 
-crate::register_residency!(Firing, wanted = Dependency);
+impl MadeOffFrame for Firing {
+    type Device = Gpu;
+
+    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+        reach.device
+    }
+}
+
+crate::register_residency!(Firing, wanted = Dependency, off_frame = Gpu);
 
 /// Glazes copied off the frame, on their slips' copies.
 struct Glazing;
@@ -190,10 +196,6 @@ impl Residency for Glazing {
         studio_device(runtime)
     }
 
-    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
-        Some(from.device)
-    }
-
     fn make(glaze: &Glaze, device: &mut &dyn GraphicsDevice) -> Result<GlazeCoat, ResidencyError> {
         coat(Self::NAME, glaze.label, *device).map(GlazeCoat)
     }
@@ -203,14 +205,30 @@ impl Residency for Glazing {
     }
 }
 
-crate::register_residency!(Glazing, wanted = Named, after = [Firing::NAME]);
+impl MadeOffFrame for Glazing {
+    type Device = Gpu;
 
-/// A world and a runtime holding the asset store, a recording device, the
-/// reserve, the copy channel and a rack; the `loading` family's copy work
-/// played by hand.
+    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+        reach.device
+    }
+}
+
+crate::register_residency!(
+    Glazing,
+    wanted = Named,
+    after = [Firing::NAME],
+    off_frame = Gpu
+);
+
+/// A world and a runtime holding the asset store, the reserve, the GPU's copy
+/// channel, a rack and the whole GPU reach — a recording device, a pipeline
+/// system and the shared samplers; the GPU's kind of work played by hand, on
+/// that reach.
 struct Studio {
     store: AssetStore,
     device: Arc<RecordingDevice>,
+    pipelines: LayoutOnlyPipelines,
+    samplers: SharedSamplers,
     reserve: Reserve,
     runtime: Runtime,
     world: World,
@@ -225,13 +243,22 @@ impl Studio {
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
         runtime.resources.insert(reserve.clone());
-        runtime.resources.insert(CopyRequest::channel());
+        runtime.resources.insert(CopyRequest::<Gpu>::channel());
+        let samplers = SharedSamplers {
+            linear_repeat: SamplerId(7),
+        };
+        runtime
+            .resources
+            .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+        runtime.resources.insert(samplers);
         runtime
             .backends
             .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
         let mut studio = Self {
             store,
             device,
+            pipelines: LayoutOnlyPipelines,
+            samplers,
             reserve,
             runtime,
             world: World::new(),
@@ -292,24 +319,25 @@ impl Studio {
             );
     }
 
-    /// Takes every copy request the runners filed, as the copy work does.
-    fn filed(&self) -> Vec<CopyRequest> {
+    /// Takes every GPU copy request the runners filed, as the GPU's kind of work does.
+    fn filed(&self) -> Vec<CopyRequest<Gpu>> {
         self.runtime
             .resources
-            .get::<Channel<CopyRequest>>()
-            .expect("the studio holds the copy channel")
+            .get::<Channel<CopyRequest<Gpu>>>()
+            .expect("the studio holds the GPU's copy channel")
             .drain()
     }
 
-    /// Makes each request off the frame, as the copy work does, staged under its lease.
-    fn make(&self, requests: Vec<CopyRequest>) -> Staging {
-        let device: &dyn GraphicsDevice = &*self.device;
+    /// Makes each request off the frame by its own make, as the GPU's kind of work does, staged under its lease.
+    fn make(&self, requests: Vec<CopyRequest<Gpu>>) -> Staging {
+        let reach = GpuReach {
+            device: &*self.device,
+            pipelines: &self.pipelines,
+            samplers: &self.samplers,
+        };
         let mut staging = Staging::new();
         for request in requests {
-            let registration = ResidencyRegistration::named(request.residency)
-                .expect("a request names a registered residency");
-            let (made, lease) =
-                (registration.make_off_frame)(&self.store, &CopyTarget { device }, request);
+            let (made, lease) = request.make(&self.store, &reach);
             match lease {
                 Some(lease) => staging.stage_while(vec![made], lease),
                 None => staging.stage(vec![made]),
@@ -372,7 +400,7 @@ impl Studio {
 }
 
 /// Returns the uuid of each request of `filed`, in order.
-fn uuids(filed: &[CopyRequest]) -> Vec<AssetUUID> {
+fn uuids(filed: &[CopyRequest<Gpu>]) -> Vec<AssetUUID> {
     filed.iter().map(|request| request.uuid).collect()
 }
 

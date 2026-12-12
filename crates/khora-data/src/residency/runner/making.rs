@@ -12,13 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`CopyTarget`]: what a residency makes a copy on off the frame.
+//! [`Making`]: how one run of the residency runner makes the copies it decides on.
 
-use crate::renderer::GraphicsDevice;
+use khora_core::asset::AssetUUID;
+use khora_core::residency::Residency;
 
-/// What a copy made off the frame is made on: the device, and nothing the frame locks.
-#[derive(Clone, Copy)]
-pub struct CopyTarget<'a> {
-    /// The graphics device.
-    pub device: &'a dyn GraphicsDevice,
+use super::MadeWith;
+
+/// How a run makes the copies it decides on.
+pub(super) enum Making<'m, 't, R: Residency> {
+    /// On the frame, on the residency's target.
+    OnFrame(&'m mut R::Target<'t>),
+    /// Off the frame: each is filed for its device's kind of work, by a filing
+    /// that returns `false` when the copy was refused.
+    Filed(&'m dyn Fn(AssetUUID, u64, MadeWith) -> bool),
 }

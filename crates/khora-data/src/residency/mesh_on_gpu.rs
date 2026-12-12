@@ -21,8 +21,12 @@ use std::sync::Arc;
 use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::resource::{BufferDescriptor, BufferUsage, IndexFormat};
 use khora_core::renderer::GraphicsDevice;
-use khora_core::residency::{CopyTarget, DeviceClass, Residency, ResidencyError};
+use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
+
+use super::MadeOffFrame;
+use crate::assets::AssetStore;
+use crate::gpu::{Gpu, GpuReach};
 
 /// A mesh, as GPU buffers.
 pub struct MeshOnGpu;
@@ -36,13 +40,8 @@ impl Residency for MeshOnGpu {
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
         runtime
-            .backends
-            .get::<Arc<dyn GraphicsDevice>>()
+            .look_up::<Arc<dyn GraphicsDevice>>()
             .map(|device| &**device)
-    }
-
-    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
-        Some(from.device)
     }
 
     fn make(mesh: &Mesh, device: &mut &dyn GraphicsDevice) -> Result<GpuMesh, ResidencyError> {
@@ -122,4 +121,12 @@ impl Residency for MeshOnGpu {
     }
 }
 
-crate::register_residency!(MeshOnGpu, wanted = Named);
+impl MadeOffFrame for MeshOnGpu {
+    type Device = Gpu;
+
+    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+        reach.device
+    }
+}
+
+crate::register_residency!(MeshOnGpu, wanted = Named, off_frame = Gpu);

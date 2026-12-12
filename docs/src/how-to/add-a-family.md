@@ -132,6 +132,13 @@ leaves them free. Each kind's typed fields are declared as the lane's own, so
 the family's contention is still derived. A new kind is one file and its
 mailbox: the family and its lanes do not change.
 
+A kind need not live in the family's folder. One that reaches what another
+domain owns is registered from that domain's folder, so the family stays
+generic: the `loading` family names no device, and the GPU copies
+(`GpuCopyWork`, which reads the device, the pipeline system and the shared
+samplers) are a kind of its work registered from `khora-lanes/src/render/`. An
+xtask check keeps device paths out of `loading/`.
+
 ## Step 3 — Write its lanes
 
 Each lane implements `khora_core::lane::Lane` with `type Family = YourFamily`: the

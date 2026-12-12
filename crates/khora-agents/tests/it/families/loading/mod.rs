@@ -47,12 +47,15 @@ use khora_core::lane::family::LaneFamily;
 use khora_core::lane::guard::{SinkKind, SourceKind};
 use khora_core::lane::io::{Budget, FrameId, InputSource};
 use khora_core::lane::{LaneBus, Lease, Reserve, Staged};
+use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::scene::SerializationGoal;
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::assets::AssetStore;
 use khora_data::ecs::{Name, Transform, World};
+use khora_data::gpu::Gpu;
+use khora_data::gpu::SharedSamplers;
 use khora_data::residency::{CopyRequest, MadeCopy};
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
@@ -214,12 +217,12 @@ fn install_idle_indexing(runtime: &mut Runtime) {
         .insert(Arc::new(WatchedIndexing::default()) as Arc<dyn AssetIndexing>);
 }
 
-/// Installs in `runtime` an idle copy request channel: the family's lanes
-/// take it whatever kind of load a test files.
+/// Installs in `runtime` an idle GPU copy request channel: the family's
+/// lanes take it whatever kind of load a test files.
 fn install_idle_copies(runtime: &mut Runtime) {
     runtime
         .resources
-        .insert(Channel::<CopyRequest>::bounded(8, WhenFull::Reject));
+        .insert(Channel::<CopyRequest<Gpu>>::bounded(8, WhenFull::Reject));
 }
 
 /// A runtime as the engine wires the `loading` family over watched loaders:
@@ -387,12 +390,29 @@ fn the_loading_family_registers_two_lanes_in_the_background() {
     assert!(lanes[0].ends_with("RushLane"), "rush first: {lanes:?}");
     assert!(lanes[1].ends_with("PacedLane"), "then paced: {lanes:?}");
 
+    let gpu_copies: Vec<&Mailbox> = khora_script::inventory::iter::<Mailbox>
+        .into_iter()
+        .filter(|mailbox| (mailbox.channel)() == TypeId::of::<Channel<CopyRequest<Gpu>>>())
+        .collect();
+    assert_eq!(
+        gpu_copies.len(),
+        1,
+        "one mailbox of the GPU's copy requests: {gpu_copies:?}"
+    );
+    assert_eq!(
+        (
+            gpu_copies[0].family,
+            gpu_copies[0].reader,
+            gpu_copies[0].between_sessions
+        ),
+        (LOADING, Reader::Take, BetweenSessions::Hold),
+        "the GPU's copy requests"
+    );
     for message in [
         "::IndexRequest",
         "::DecodeRequest",
         "::SceneLoadRequest",
         "::CompileRequest",
-        "::CopyRequest",
     ] {
         let found: Vec<&Mailbox> = khora_script::inventory::iter::<Mailbox>
             .into_iter()
@@ -436,7 +456,7 @@ fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stag
             TypeId::of::<Channel<SceneLoadRequest>>(),
             TypeId::of::<Channel<CompileRequest>>(),
             TypeId::of::<Channel<DecodeRequest>>(),
-            TypeId::of::<Channel<CopyRequest>>(),
+            TypeId::of::<Channel<CopyRequest<Gpu>>>(),
         ] {
             assert!(
                 inputs.contains(&(SourceKind::Take, taken)),
@@ -526,18 +546,20 @@ fn the_loading_lanes_read_the_indexer() {
     );
 }
 
-/// **The loading lanes contend for their five request channels, their four
-/// loaders, the asset store and the device, and nothing else**: each channel
-/// locked, each loader, the store and the device read, no deck slot. A read
+/// **The loading family reads the pipeline system through the GPU copies
+/// kind**: its lanes contend for their five request channels, their four
+/// loaders, the asset store and the GPU reach the render domain's kind
+/// declares — the device, the pipeline system and the shared samplers — and
+/// nothing else: each channel locked, the rest read, no deck slot. A read
 /// more would keep a wave it does not touch from running beside it.
 #[test]
-fn the_loading_lanes_contend_for_their_five_channels_their_loaders_the_store_and_the_device_only() {
+fn the_loading_family_reads_the_pipeline_system_through_the_gpu_copies_kind() {
     let channels: HashSet<TypeId> = HashSet::from([
         TypeId::of::<Channel<IndexRequest>>(),
         TypeId::of::<Channel<SceneLoadRequest>>(),
         TypeId::of::<Channel<CompileRequest>>(),
         TypeId::of::<Channel<DecodeRequest>>(),
-        TypeId::of::<Channel<CopyRequest>>(),
+        TypeId::of::<Channel<CopyRequest<Gpu>>>(),
     ]);
     let reads: HashSet<TypeId> = HashSet::from([
         TypeId::of::<Arc<dyn AssetIndexing>>(),
@@ -546,6 +568,8 @@ fn the_loading_lanes_contend_for_their_five_channels_their_loaders_the_store_and
         TypeId::of::<Arc<dyn AssetDecoding>>(),
         TypeId::of::<AssetStore>(),
         TypeId::of::<Arc<dyn GraphicsDevice>>(),
+        TypeId::of::<Arc<dyn PipelineSystem>>(),
+        TypeId::of::<SharedSamplers>(),
     ]);
     for make in loading_registration().lanes {
         let lane = make();
@@ -560,7 +584,7 @@ fn the_loading_lanes_contend_for_their_five_channels_their_loaders_the_store_and
         assert_eq!(
             contention.reads.iter().copied().collect::<HashSet<_>>(),
             reads,
-            "{name}: each loader, the store and the device, read"
+            "{name}: each loader, the store and the GPU reach, read"
         );
         assert!(
             contention.deck.is_empty() && contention.deck_reads.is_empty(),
@@ -648,8 +672,9 @@ fn boot_accepts_the_loading_family() {
 }
 
 /// **The `loading` family boots without a device**, as a headless runtime
-/// (a server, a test) holds none, nor an asset store: its lanes read both,
-/// as optional resources, and boot requires neither.
+/// (a server, a test) holds none, nor an asset store: its lanes read the
+/// store and the whole GPU reach (device, pipeline system, shared samplers)
+/// as optional resources, and boot requires none of them.
 #[test]
 fn the_loading_family_boots_without_a_device() {
     let wired = wired(None);
@@ -660,6 +685,8 @@ fn the_loading_family_boots_without_a_device() {
         for optional in [
             TypeId::of::<AssetStore>(),
             TypeId::of::<Arc<dyn GraphicsDevice>>(),
+            TypeId::of::<Arc<dyn PipelineSystem>>(),
+            TypeId::of::<SharedSamplers>(),
         ] {
             assert!(
                 declaration
@@ -668,7 +695,7 @@ fn the_loading_family_boots_without_a_device() {
                     .any(|input| input.kind == SourceKind::Resource
                         && input.ty == optional
                         && input.optional),
-                "{}: the store and the device, read as optional resources: {:?}",
+                "{}: the store and the GPU reach, read as optional resources: {:?}",
                 lane.name(),
                 declaration.inputs()
             );
@@ -676,8 +703,10 @@ fn the_loading_family_boots_without_a_device() {
     }
     assert!(
         wired.runtime.look_up::<Arc<dyn GraphicsDevice>>().is_none()
+            && wired.runtime.look_up::<Arc<dyn PipelineSystem>>().is_none()
+            && wired.runtime.look_up::<SharedSamplers>().is_none()
             && wired.runtime.look_up::<AssetStore>().is_none(),
-        "the premise: the runtime holds no device and no store"
+        "the premise: the runtime holds no GPU reach and no store"
     );
 
     assert_eq!(

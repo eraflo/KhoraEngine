@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Copies made off the frame: the runner files them, the `loading` family's
-//! work is played by hand, and the boundary lands them.
+//! Copies made off the frame: the runner files them on their device's
+//! channel, the device's kind of work is played by hand, and the boundary
+//! lands them.
 //!
-//! `Kiln` makes its copies off the frame (its copy target is the device);
-//! `Hearth`, of the same clay, has no copy target and makes on the frame. Both
-//! upload a buffer holding the clay's label to a recording device, and run only
-//! in a runtime holding a `Shelf`, the resource naming the clay.
+//! `Kiln` makes its copies off the frame on the GPU; `Potter`, of the same
+//! clay, off the frame on `Wheel`, a test-only device; `Hearth` makes on the
+//! frame. Each uploads a buffer holding the clay's label to a recording
+//! device, and runs only in a runtime holding a `Shelf`, the resource naming
+//! the clay.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -28,18 +30,20 @@ use khora_core::asset::{
 };
 use khora_core::event::Channel;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
-use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsage};
+use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsage, SamplerId};
+use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
-use khora_core::residency::{CopyTarget, DeviceClass, Residency, ResidencyError};
+use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
 
 use super::system;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
-use crate::gpu::tests::device::RecordingDevice;
-use crate::gpu::AssetEviction;
+use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+use crate::gpu::{AssetEviction, SharedSamplers};
+use crate::gpu::{Gpu, GpuReach};
 use crate::residency::{
-    take_in_copies, CopyRequest, ResidencyLedger, ResidencyRegistration, COPY_BACKLOG,
+    take_in_copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger, COPY_BACKLOG,
 };
 
 khora_core::register_asset_kind!(
@@ -79,6 +83,12 @@ impl Stored for Fired {}
 struct Baked(Fired);
 
 impl Stored for Baked {}
+
+/// The copy `Potter` makes, of the same clay.
+#[derive(Debug)]
+struct Thrown(Fired);
+
+impl Stored for Thrown {}
 
 /// A resource naming clay: what keeps it wanted.
 #[derive(serde::Serialize)]
@@ -133,7 +143,15 @@ fn quench(residency: &'static str, fired: &Fired, device: &dyn GraphicsDevice) {
     }
 }
 
-/// Clay fired off the frame, on the device its copy target gives.
+/// A test-only device whose copies are made off the frame: what its kind of work reaches is a graphics device.
+struct Wheel;
+
+impl CopyDevice for Wheel {
+    type Reach<'a> = &'a dyn GraphicsDevice;
+    const CLASS: DeviceClass = DeviceClass::Other;
+}
+
+/// Clay fired off the frame, on the GPU.
 struct Kiln;
 
 impl Residency for Kiln {
@@ -147,10 +165,6 @@ impl Residency for Kiln {
         workshop_device(runtime)
     }
 
-    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
-        Some(from.device)
-    }
-
     fn make(clay: &Clay, device: &mut &dyn GraphicsDevice) -> Result<Fired, ResidencyError> {
         fire(Self::NAME, clay, *device)
     }
@@ -160,9 +174,53 @@ impl Residency for Kiln {
     }
 }
 
-crate::register_residency!(Kiln, wanted = Named);
+impl MadeOffFrame for Kiln {
+    type Device = Gpu;
 
-/// Clay baked on the frame: no copy target, as a target the frame locks.
+    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+        reach.device
+    }
+}
+
+crate::register_residency!(Kiln, wanted = Named, off_frame = Gpu);
+
+/// Clay thrown off the frame, on the `Wheel`.
+struct Potter;
+
+impl Residency for Potter {
+    const NAME: &'static str = "residency_runner_potter";
+    const DEVICE: DeviceClass = DeviceClass::Other;
+    type Source = Clay;
+    type Resident = Thrown;
+    type Target<'a> = &'a dyn GraphicsDevice;
+
+    fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
+        workshop_device(runtime)
+    }
+
+    fn make(clay: &Clay, device: &mut &dyn GraphicsDevice) -> Result<Thrown, ResidencyError> {
+        fire(Self::NAME, clay, *device).map(Thrown)
+    }
+
+    fn release(thrown: &Thrown, device: &mut &dyn GraphicsDevice) {
+        quench(Self::NAME, &thrown.0, *device);
+    }
+}
+
+impl MadeOffFrame for Potter {
+    type Device = Wheel;
+
+    fn copy_target<'a>(
+        reach: &&'a dyn GraphicsDevice,
+        _store: &'a AssetStore,
+    ) -> &'a dyn GraphicsDevice {
+        *reach
+    }
+}
+
+crate::register_residency!(Potter, wanted = Named, off_frame = Wheel);
+
+/// Clay baked on the frame, as a target the frame locks.
 struct Hearth;
 
 impl Residency for Hearth {
@@ -187,21 +245,33 @@ impl Residency for Hearth {
 
 crate::register_residency!(Hearth, wanted = Named);
 
-/// A world and a runtime holding the asset store, a recording device, the
-/// reserve and a shelf; the `loading` family's copy work played by hand.
+/// A world and a runtime holding the asset store, the reserve, a shelf and
+/// the whole GPU reach — a recording device, a pipeline system and the shared
+/// samplers; the GPU's kind of work played by hand, on that reach.
 struct Workshop {
     store: AssetStore,
     device: Arc<RecordingDevice>,
+    pipelines: LayoutOnlyPipelines,
+    samplers: SharedSamplers,
     reserve: Reserve,
     runtime: Runtime,
     world: World,
 }
 
 impl Workshop {
-    /// A workshop whose shelf names `named`, holding the copy channel: copies are made off the frame.
+    /// A workshop whose shelf names `named`, holding the GPU's copy channel: its copies are made off the frame.
     fn new(named: &[AssetUUID]) -> Self {
         let mut shop = Self::without_channel(named);
-        shop.runtime.resources.insert(CopyRequest::channel());
+        shop.runtime.resources.insert(CopyRequest::<Gpu>::channel());
+        shop
+    }
+
+    /// A workshop holding the copy channels of both the GPU and the `Wheel`.
+    fn with_every_channel(named: &[AssetUUID]) -> Self {
+        let mut shop = Self::new(named);
+        shop.runtime
+            .resources
+            .insert(CopyRequest::<Wheel>::channel());
         shop
     }
 
@@ -210,7 +280,14 @@ impl Workshop {
         let store = AssetStore::new();
         let device = Arc::new(RecordingDevice::default());
         let reserve = Reserve::new();
+        let samplers = SharedSamplers {
+            linear_repeat: SamplerId(7),
+        };
         let mut runtime = Runtime::default();
+        runtime
+            .resources
+            .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+        runtime.resources.insert(samplers);
         runtime.resources.insert(store.clone());
         runtime.resources.insert(reserve.clone());
         runtime.resources.insert(Shelf(
@@ -222,18 +299,28 @@ impl Workshop {
         Self {
             store,
             device,
+            pipelines: LayoutOnlyPipelines,
+            samplers,
             reserve,
             runtime,
             world: World::new(),
         }
     }
 
-    /// The channel the runner files its copy requests on.
-    fn channel(&self) -> &Channel<CopyRequest> {
+    /// The channel the runner files the GPU's copy requests on.
+    fn channel(&self) -> &Channel<CopyRequest<Gpu>> {
         self.runtime
             .resources
-            .get::<Channel<CopyRequest>>()
-            .expect("the workshop holds the copy channel")
+            .get::<Channel<CopyRequest<Gpu>>>()
+            .expect("the workshop holds the GPU's copy channel")
+    }
+
+    /// The channel the runner files the `Wheel`'s copy requests on.
+    fn wheel_channel(&self) -> &Channel<CopyRequest<Wheel>> {
+        self.runtime
+            .resources
+            .get::<Channel<CopyRequest<Wheel>>>()
+            .expect("the workshop holds the wheel's copy channel")
     }
 
     /// Runs the data system `name` once: handed the tick of its last run, its writes stamped with this one.
@@ -287,20 +374,26 @@ impl Workshop {
             .expect("the store holds the clay")
     }
 
-    /// Takes every copy request the runner filed, as the `loading` family's copy work does.
-    fn filed(&self) -> Vec<CopyRequest> {
+    /// Takes every GPU copy request the runner filed, as the GPU's kind of work does.
+    fn filed(&self) -> Vec<CopyRequest<Gpu>> {
         self.channel().drain()
     }
 
-    /// Makes each request off the frame, as the copy work does, staged under its lease.
-    fn make(&self, requests: Vec<CopyRequest>) -> Staging {
-        let device: &dyn GraphicsDevice = &*self.device;
+    /// What the GPU's kind of work reaches: the recording device, the pipelines and the samplers.
+    fn reach(&self) -> GpuReach<'_> {
+        GpuReach {
+            device: &*self.device,
+            pipelines: &self.pipelines,
+            samplers: &self.samplers,
+        }
+    }
+
+    /// Makes each request off the frame by its own make, as the GPU's kind of work does, staged under its lease.
+    fn make(&self, requests: Vec<CopyRequest<Gpu>>) -> Staging {
+        let reach = self.reach();
         let mut staging = Staging::new();
         for request in requests {
-            let registration = ResidencyRegistration::named(request.residency)
-                .expect("a request names a registered residency");
-            let (made, lease) =
-                (registration.make_off_frame)(&self.store, &CopyTarget { device }, request);
+            let (made, lease) = request.make(&self.store, &reach);
             match lease {
                 Some(lease) => staging.stage_while(vec![made], lease),
                 None => staging.stage(vec![made]),
@@ -346,6 +439,16 @@ impl Workshop {
             .map(|copy| copy.0)
     }
 
+    /// The copy `Potter` holds for `uuid`.
+    fn thrown(&self, uuid: AssetUUID) -> Option<Fired> {
+        self.store
+            .store::<Thrown>()
+            .read()
+            .expect("the potter's copies")
+            .get(&uuid)
+            .map(|copy| copy.0)
+    }
+
     /// How many buffers were uploaded holding `label`.
     fn uploads_of(&self, label: &str) -> usize {
         self.device.uploads_of(label.as_bytes())
@@ -376,8 +479,25 @@ impl Workshop {
 }
 
 /// Returns the uuid of each request of `filed`, in order.
-fn uuids(filed: &[CopyRequest]) -> Vec<AssetUUID> {
+fn uuids<D: CopyDevice>(filed: &[CopyRequest<D>]) -> Vec<AssetUUID> {
     filed.iter().map(|request| request.uuid).collect()
+}
+
+/// Returns what each request of `filed` names, in order: its uuid, residency, generation and dependencies.
+fn described<D: CopyDevice>(
+    filed: &[CopyRequest<D>],
+) -> Vec<(AssetUUID, &'static str, u64, MadeWith)> {
+    filed
+        .iter()
+        .map(|request| {
+            (
+                request.uuid,
+                request.residency,
+                request.generation,
+                request.with.clone(),
+            )
+        })
+        .collect()
 }
 
 /// **A copy is made off the frame and lands at the boundary.**
@@ -396,13 +516,8 @@ fn a_copy_is_made_off_the_frame_and_lands_at_the_boundary() {
     assert_eq!(shop.copy(oak), None);
     let filed = shop.filed();
     assert_eq!(
-        filed,
-        vec![CopyRequest {
-            uuid: oak,
-            residency: Kiln::NAME,
-            generation: shop.generation(oak),
-            with: Vec::new(),
-        }],
+        described(&filed),
+        vec![(oak, Kiln::NAME, shop.generation(oak), Vec::new())],
         "one request, for the source's generation"
     );
 
@@ -643,12 +758,11 @@ fn a_full_copy_channel_files_again_next_run() {
     let oak = AssetUUID::new_v5("clay/oak");
     let mut shop = Workshop::new(&[oak]);
     for index in 0..COPY_BACKLOG {
-        shop.channel().send(CopyRequest {
-            uuid: AssetUUID::new_v5(&format!("clay/filler/{index}")),
-            residency: "residency_runner_nobody",
-            generation: 0,
-            with: Vec::new(),
-        });
+        shop.channel().send(CopyRequest::<Gpu>::of::<Kiln>(
+            AssetUUID::new_v5(&format!("clay/filler/{index}")),
+            0,
+            Vec::new(),
+        ));
     }
     shop.land(oak, "oak");
 
@@ -675,8 +789,8 @@ fn a_full_copy_channel_files_again_next_run() {
 
 /// **Without the copy channel, copies are made on the frame.**
 ///
-/// A runtime no `loading` family serves holds no channel: the run makes the
-/// copy itself, once, and the boundary leaves it in the store.
+/// A runtime no device's kind of work serves holds no channel: the run makes
+/// the copy itself, once, and the boundary leaves it in the store.
 #[test]
 fn without_the_copy_channel_copies_are_made_on_the_frame() {
     let oak = AssetUUID::new_v5("clay/oak");
@@ -700,12 +814,67 @@ fn without_the_copy_channel_copies_are_made_on_the_frame() {
     assert_eq!(shop.uploads_of("oak"), 1, "made once");
 }
 
-/// **A residency with no copy target makes on the frame**, though the
-/// runtime holds the copy channel: nothing is filed for it.
+/// **With no channel for its device, a copy is made on the frame.**
+///
+/// The runtime holds the GPU's channel only: `Potter`, made on the `Wheel`,
+/// makes its copy in the run, once, and files nothing on the GPU's channel.
 #[test]
-fn a_residency_with_no_copy_target_makes_on_the_frame() {
+fn with_no_channel_for_its_device_a_copy_is_made_on_the_frame() {
     let oak = AssetUUID::new_v5("clay/oak");
     let mut shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak");
+
+    shop.run(Potter::NAME);
+
+    assert_eq!(
+        shop.thrown(oak).map(|copy| copy.label),
+        Some("oak"),
+        "made and stored by the run"
+    );
+    assert!(
+        shop.filed().is_empty(),
+        "nothing filed on another device's channel"
+    );
+    shop.run(Potter::NAME);
+    assert_eq!(shop.uploads_of("oak"), 1, "made once");
+}
+
+/// **A GPU residency makes on the frame while the GPU reach is not whole.**
+///
+/// The runtime holds the GPU's channel and the device, but no pipeline
+/// system, or no shared samplers: the GPU's kind of work could make nothing,
+/// so `Kiln` makes its copy in the run, once, and files nothing.
+#[test]
+fn a_gpu_residency_makes_on_the_frame_while_the_gpu_reach_is_not_whole() {
+    let oak = AssetUUID::new_v5("clay/oak");
+    for missing in ["the pipeline system", "the shared samplers"] {
+        let mut shop = Workshop::new(&[oak]);
+        if missing == "the pipeline system" {
+            shop.runtime.resources.remove::<Arc<dyn PipelineSystem>>();
+        } else {
+            shop.runtime.resources.remove::<SharedSamplers>();
+        }
+        shop.land(oak, "oak");
+
+        shop.run(Kiln::NAME);
+
+        assert_eq!(
+            shop.copy(oak).map(|copy| copy.label),
+            Some("oak"),
+            "made and stored by the run without {missing}"
+        );
+        assert!(shop.filed().is_empty(), "nothing filed without {missing}");
+        shop.run(Kiln::NAME);
+        assert_eq!(shop.uploads_of("oak"), 1, "made once without {missing}");
+    }
+}
+
+/// **A residency made on the frame files nothing**, though the runtime holds
+/// a copy channel for every device: `Hearth` makes its copy in the run.
+#[test]
+fn a_residency_made_on_the_frame_files_nothing() {
+    let oak = AssetUUID::new_v5("clay/oak");
+    let mut shop = Workshop::with_every_channel(&[oak]);
     shop.land(oak, "oak");
 
     shop.run(Hearth::NAME);
@@ -715,5 +884,92 @@ fn a_residency_with_no_copy_target_makes_on_the_frame() {
         Some("oak"),
         "made and stored by the run"
     );
-    assert!(shop.filed().is_empty(), "nothing filed");
+    assert!(shop.filed().is_empty(), "nothing on the GPU's channel");
+    assert!(
+        shop.wheel_channel().is_empty(),
+        "nothing on the wheel's channel"
+    );
+}
+
+/// **A copy is filed on its own device's channel.**
+///
+/// With a channel for each device, `Kiln` files on the GPU's and `Potter` on
+/// the `Wheel`'s, each request naming its residency; neither run makes a copy.
+#[test]
+fn a_copy_is_filed_on_its_own_devices_channel() {
+    let oak = AssetUUID::new_v5("clay/oak");
+    let mut shop = Workshop::with_every_channel(&[oak]);
+    shop.land(oak, "oak");
+    let generation = shop.generation(oak);
+
+    shop.run(Kiln::NAME);
+    shop.run(Potter::NAME);
+
+    assert_eq!(
+        described(&shop.filed()),
+        vec![(oak, Kiln::NAME, generation, Vec::new())],
+        "the GPU's channel holds the kiln's request only"
+    );
+    assert_eq!(
+        described(&shop.wheel_channel().drain()),
+        vec![(oak, Potter::NAME, generation, Vec::new())],
+        "the wheel's channel holds the potter's request only"
+    );
+    assert_eq!(shop.uploads_of("oak"), 0, "nothing made on the frame");
+}
+
+/// **A request makes the copy of the residency it was made for.**
+///
+/// Made by hand for `Kiln` and run on the GPU's reach, it reads the source at
+/// its generation and uploads it, though no runner filed it; the copy is
+/// staged under a lease that holds while the source stays at that generation.
+#[test]
+fn a_request_makes_the_copy_of_the_residency_it_was_made_for() {
+    let oak = AssetUUID::new_v5("clay/oak");
+    let shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak");
+    let request = CopyRequest::<Gpu>::of::<Kiln>(oak, shop.generation(oak), Vec::new());
+    assert_eq!(
+        (request.uuid, request.residency, request.generation),
+        (oak, Kiln::NAME, shop.generation(oak)),
+        "the request names the source, the residency and the generation"
+    );
+
+    let (_made, lease) = request.make(&shop.store, &shop.reach());
+
+    assert_eq!(shop.uploads_of("oak"), 1, "the kiln's make ran");
+    let Some(lease) = lease else {
+        panic!("a copy made is staged under a lease");
+    };
+    assert!(
+        lease.holds(),
+        "the lease holds while the source is unchanged"
+    );
+    shop.land(oak, "oak v2");
+    assert!(
+        !lease.holds(),
+        "the lease breaks once the source is replaced"
+    );
+}
+
+/// **A request for a generation gone makes nothing.**
+///
+/// The source was replaced since the request was filed: the make reads no
+/// source, uploads nothing and stages under no lease.
+#[test]
+fn a_request_for_a_generation_gone_makes_nothing() {
+    let oak = AssetUUID::new_v5("clay/oak");
+    let shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak v1");
+    let request = CopyRequest::<Gpu>::of::<Kiln>(oak, shop.generation(oak), Vec::new());
+    shop.land(oak, "oak v2");
+
+    let (_made, lease) = request.make(&shop.store, &shop.reach());
+
+    assert_eq!(
+        shop.uploads_of("oak v1") + shop.uploads_of("oak v2"),
+        0,
+        "nothing made"
+    );
+    assert!(lease.is_none(), "nothing staged under a lease");
 }

@@ -100,11 +100,7 @@ pub(super) fn install_engine_resources(runtime: &mut Runtime, input_events: &Cha
         runtime.resources.insert(khora_core::lane::Reserve::new());
     }
 
-    // Where the residencies file the device copies the `loading` family
-    // makes off the frame.
-    runtime
-        .resources
-        .insert(khora_data::residency::CopyRequest::channel());
+    install_gpu_copies(runtime);
 
     // Which families run, known from setup on.
     runtime
@@ -163,5 +159,29 @@ pub(super) fn install_scripting_and_loading(runtime: &mut Runtime) {
         runtime
             .resources
             .insert(Arc::new(super::readiness::Readiness::new()));
+    }
+}
+
+/// Installs the GPU copies' channel, and the shared samplers made on the device.
+///
+/// The residencies file their GPU copies on the channel; the samplers are made
+/// on the device the app's bootstrap installed. The channel is always there, as the `loading` family takes from it; while
+/// the runtime holds no whole GPU reach (no device, no pipeline system, or no
+/// samplers), the residencies make their GPU copies on the frame instead.
+fn install_gpu_copies(runtime: &mut Runtime) {
+    use khora_core::renderer::GraphicsDevice;
+    use khora_data::gpu::Gpu;
+    use khora_data::gpu::SharedSamplers;
+    use khora_data::residency::CopyRequest;
+
+    runtime.resources.insert(CopyRequest::<Gpu>::channel());
+    let Some(device) = runtime.look_up::<Arc<dyn GraphicsDevice>>().cloned() else {
+        return;
+    };
+    match SharedSamplers::make(&*device) {
+        Ok(samplers) => runtime.resources.insert(samplers),
+        Err(refusal) => {
+            log::error!("No shared sampler, so every GPU copy is made on the frame: {refusal}");
+        }
     }
 }

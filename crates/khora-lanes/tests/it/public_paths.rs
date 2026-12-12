@@ -45,6 +45,7 @@ fn is_deserialize_owned<T: serde::de::DeserializeOwned>() {}
 fn is_eq<T: Eq>() {}
 fn is_lane_family<T: khora_core::lane::family::LaneFamily>() {}
 fn is_typed_lane<T: khora_core::lane::Lane>() {}
+fn is_work<T: khora_core::lane::work::Work>() {}
 fn is_ord<T: Ord>() {}
 fn is_partial_eq<T: PartialEq>() {}
 fn is_partial_ord<T: PartialOrd>() {}
@@ -241,6 +242,19 @@ fn module_render_lane_paths_still_resolve() {
     is_lane_family::<khora_lanes::render::RenderFamily>();
     let _ = type_name::<khora_lanes::render::RenderOutputs<'static>>();
     is_typed_lane::<khora_lanes::render::SimpleUnlitLane>();
+    let _ = type_name::<khora_lanes::render::GpuCopyWork>();
+    is_work::<khora_lanes::render::GpuCopyWork>();
+    let _ = |inputs: khora_lanes::render::GpuCopyInputs<'static>| {
+        (
+            inputs.copies,
+            inputs.store,
+            inputs.device,
+            inputs.pipelines,
+            inputs.samplers,
+        )
+    };
+    let _ = |outputs: khora_lanes::render::GpuCopyOutputs| outputs.made;
+    is_default::<khora_lanes::render::GpuCopyOutputs>();
 }
 
 #[test]

@@ -21,11 +21,14 @@
 //! A copy replaced or taken off is retired, and released at the next
 //! maintenance, after the frame's render.
 
+mod copy_device;
 mod copy_request;
 mod intake;
 mod ledger;
 mod made_copy;
 mod made_from;
+mod made_off_frame;
+mod making;
 mod registration;
 mod wanted;
 
@@ -35,18 +38,21 @@ use std::sync::{Arc, RwLock};
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset};
 use khora_core::event::Channel;
 use khora_core::lane::OutputDeck;
-use khora_core::renderer::GraphicsDevice;
-use khora_core::residency::{CopyTarget, Residency};
+use khora_core::residency::Residency;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
+pub use copy_device::CopyDevice;
 pub use copy_request::{CopyRequest, COPY_BACKLOG};
 pub use intake::take_in_copies;
 pub use ledger::ResidencyLedger;
 pub use made_copy::MadeCopy;
 pub use made_from::{MadeFrom, MadeWith};
+pub use made_off_frame::MadeOffFrame;
 pub use registration::ResidencyRegistration;
 pub use wanted::Wanted;
+
+use making::Making;
 
 use crate::assets::{
     declared_references_changed, ArrivalsRead, AssetReferenceRegistration, AssetStore,
@@ -54,7 +60,7 @@ use crate::assets::{
 };
 use crate::ecs::{SystemContext, Tick, World};
 
-/// Runs the residency `R` for one frame: the body of its `DataSystem`.
+/// Runs the residency `R` for one frame, its copies made on the frame: the body of its `DataSystem`.
 ///
 /// Does nothing while the runtime has no asset store, or `R` no target.
 pub fn run_residency<R: Residency>(
@@ -82,7 +88,46 @@ pub fn run_residency<R: Residency>(
         sources: store.store::<R::Source>(),
         copies: store.store::<R::Resident>(),
     }
-    .run(&mut target);
+    .run(Making::OnFrame(&mut target));
+}
+
+/// Runs the residency `R`, made off the frame, for one frame: the body of its `DataSystem`.
+///
+/// Its copies are filed on the runtime's `Channel<CopyRequest<R::Device>>`,
+/// each carrying its make, for the kind of work its device's domain
+/// registers; with no channel for its device, the frame makes them.
+pub fn run_residency_off_frame<R: MadeOffFrame>(
+    world: &mut World,
+    runtime: &Runtime,
+    deck: &mut OutputDeck,
+    ctx: SystemContext,
+) {
+    let channel = runtime
+        .look_up::<Channel<CopyRequest<R::Device>>>()
+        .filter(|_| <R::Device as CopyDevice>::ready(runtime));
+    let Some(channel) = channel else {
+        run_residency::<R>(world, runtime, deck, ctx);
+        return;
+    };
+    let Some(store) = runtime.resources.get::<AssetStore>() else {
+        return;
+    };
+    let Some(registration) = ResidencyRegistration::named(R::NAME) else {
+        return;
+    };
+    let filing =
+        |uuid, generation, with| CopyRequest::of::<R>(uuid, generation, with).file_on(channel);
+    Runner::<R> {
+        world,
+        runtime,
+        store,
+        registration,
+        since: ctx.since,
+        ledger: store.ledger::<ResidencyLedger<R>>(),
+        sources: store.store::<R::Source>(),
+        copies: store.store::<R::Resident>(),
+    }
+    .run(Making::Filed(&filing));
 }
 
 /// One run of the residency `R`.
@@ -98,8 +143,7 @@ struct Runner<'a, R: Residency> {
 }
 
 impl<R: Residency> Runner<'_, R> {
-    fn run(&self, target: &mut R::Target<'_>) {
-        let filing = self.filing();
+    fn run(&self, mut making: Making<'_, '_, R>) {
         let mut queue = self.candidates();
         let mut reclaimed = false;
         while let Some(uuid) = queue.pop_front() {
@@ -166,12 +210,13 @@ impl<R: Residency> Runner<'_, R> {
                 continue;
             }
 
-            if let Some(channel) = filing {
-                // The current copy stays until the one filed lands.
-                self.file(channel, uuid, generation, with);
-                continue;
-            }
-
+            let target = match &mut making {
+                Making::Filed(filing) => {
+                    self.file(*filing, uuid, generation, with);
+                    continue;
+                }
+                Making::OnFrame(target) => &mut **target,
+            };
             match R::make(&source, target) {
                 Ok(copy) => {
                     let stale = {
@@ -211,26 +256,12 @@ impl<R: Residency> Runner<'_, R> {
         }
     }
 
-    /// Returns the channel the copies are filed on, when they are made off the frame.
+    /// Files the copy of `uuid` at `generation` on `with`, unless that very copy is in flight.
     ///
-    /// They are when the residency can make a copy on what the copy work
-    /// reads and the runtime holds the channel the `loading` family takes;
-    /// otherwise the frame makes them.
-    fn filing(&self) -> Option<&Channel<CopyRequest>> {
-        let channel = self.runtime.look_up::<Channel<CopyRequest>>()?;
-        let device = self.runtime.look_up::<Arc<dyn GraphicsDevice>>()?;
-        R::copy_target(&CopyTarget { device: &**device })
-            .is_some()
-            .then_some(channel)
-    }
-
-    /// Files the copy of `uuid`, from the source generation `generation` and
-    /// `with`, unless that very copy is in flight.
-    ///
-    /// A channel full refuses it: it is filed again on the next run.
+    /// A refused filing is retried on the next run.
     fn file(
         &self,
-        channel: &Channel<CopyRequest>,
+        filing: &dyn Fn(AssetUUID, u64, MadeWith) -> bool,
         uuid: AssetUUID,
         generation: u64,
         with: MadeWith,
@@ -244,14 +275,7 @@ impl<R: Residency> Runner<'_, R> {
         if filed {
             return;
         }
-        let dropped = channel.dropped();
-        channel.send(CopyRequest {
-            uuid,
-            residency: R::NAME,
-            generation,
-            with: with.clone(),
-        });
-        if channel.dropped() > dropped {
+        if !filing(uuid, generation, with.clone()) {
             self.ledger.made.lock_recovered().refuse(uuid);
             return;
         }

@@ -27,8 +27,9 @@
 //! request channels and four fake loaders, recorded, its outputs committed
 //! into a staging a reserve then receives, and what it left in its fields
 //! given back. It reads no `World`, no bus, and locks nothing.
-
-mod copies;
+//!
+//! The runtime and the runs are shared with the tests of the kinds other
+//! domains register for the family, such as the render domain's GPU copies.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeSet, HashMap};
@@ -50,6 +51,7 @@ use khora_core::lane::{LaneBus, Lease, OutputDeck, Reserve, Staging};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
+use khora_data::gpu::Gpu;
 use khora_data::residency::CopyRequest;
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
@@ -314,7 +316,7 @@ fn index(ticket: u64, root: &str) -> IndexRequest {
     }
 }
 
-fn uuid(path: &str) -> AssetUUID {
+pub(crate) fn uuid(path: &str) -> AssetUUID {
     AssetUUID::new_v5(path)
 }
 
@@ -345,13 +347,13 @@ fn declarations(module: &str) -> ScriptDeclarations {
 /// A runtime as the engine wires the `loading` family: the five request
 /// channels and the four loaders — and handles on each, for the test. It
 /// holds no asset store and no device, so no copy is made.
-struct Filed {
-    runtime: Runtime,
+pub(crate) struct Filed {
+    pub(crate) runtime: Runtime,
     indexes: Channel<IndexRequest>,
     scenes: Channel<SceneLoadRequest>,
     scripts: Channel<CompileRequest>,
     assets: Channel<DecodeRequest>,
-    copies: Channel<CopyRequest>,
+    pub(crate) copies: Channel<CopyRequest<Gpu>>,
     loading: Arc<FakeLoading>,
     compiler: Arc<FakeCompiler>,
     decoding: Arc<FakeDecoding>,
@@ -369,10 +371,10 @@ fn install_indexing(runtime: &mut Runtime, indexing: &Arc<FakeIndexing>) -> Chan
     indexes
 }
 
-/// Installs in `runtime` the copy request channel: the family's lanes take
-/// it whatever kind of load a test files.
-fn install_copies(runtime: &mut Runtime) -> Channel<CopyRequest> {
-    let copies = Channel::<CopyRequest>::bounded(64, WhenFull::Reject);
+/// Installs in `runtime` the GPU's copy request channel: the family's lanes
+/// take it whatever kind of load a test files.
+fn install_copies(runtime: &mut Runtime) -> Channel<CopyRequest<Gpu>> {
+    let copies = Channel::<CopyRequest<Gpu>>::bounded(64, WhenFull::Reject);
     runtime.resources.insert(copies.clone());
     copies
 }
@@ -418,7 +420,7 @@ impl Filed {
 
     /// An echoing compiler, and a decoder knowing every asset of `paths`
     /// (each decoding to its position in the list).
-    fn knowing(paths: &[&str]) -> Self {
+    pub(crate) fn knowing(paths: &[&str]) -> Self {
         let known: Vec<(AssetUUID, u32)> = paths
             .iter()
             .enumerate()
@@ -448,7 +450,7 @@ impl Filed {
         self
     }
 
-    fn file_assets(&self, paths: &[&str]) -> &Self {
+    pub(crate) fn file_assets(&self, paths: &[&str]) -> &Self {
         for path in paths {
             self.assets.send(asset(path));
         }
@@ -493,7 +495,7 @@ impl Filed {
 /// background, lent `budget` when given: its inputs fetched, the lane
 /// recorded, its outputs committed into the staging returned — not yet
 /// received by a reserve — and what it left given back.
-fn run(lane: &mut dyn AnyLane, filed: &Filed, budget: Option<Duration>) -> Staging {
+pub(crate) fn run(lane: &mut dyn AnyLane, filed: &Filed, budget: Option<Duration>) -> Staging {
     let bus = LaneBus::new();
     let mut source = InputSource::new(FrameId(0), &bus, &filed.runtime);
     if let Some(time) = budget {
@@ -527,7 +529,7 @@ fn quote(lane: &dyn AnyLane, filed: &Filed, budget: Option<Duration>) -> Cost {
 }
 
 /// What `stagings` land in a fresh reserve, as frame starts receive them.
-fn landed(stagings: impl IntoIterator<Item = Staging>) -> Reserve {
+pub(crate) fn landed(stagings: impl IntoIterator<Item = Staging>) -> Reserve {
     let reserve = Reserve::new();
     for staging in stagings {
         reserve.receive(staging);
@@ -535,11 +537,11 @@ fn landed(stagings: impl IntoIterator<Item = Staging>) -> Reserve {
     reserve
 }
 
-fn rush() -> Erased<RushLane> {
+pub(crate) fn rush() -> Erased<RushLane> {
     Erased::new(RushLane)
 }
 
-fn paced() -> Erased<PacedLane> {
+pub(crate) fn paced() -> Erased<PacedLane> {
     Erased::new(PacedLane)
 }
 
@@ -551,7 +553,7 @@ fn tickets(reserve: &Reserve) -> Vec<LoadTicket> {
         .collect()
 }
 
-fn decoded_uuids(reserve: &Reserve) -> Vec<AssetUUID> {
+pub(crate) fn decoded_uuids(reserve: &Reserve) -> Vec<AssetUUID> {
     reserve
         .take::<Decoded>()
         .iter()

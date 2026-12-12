@@ -2733,8 +2733,6 @@ fn module_residency_paths_still_resolve() {
         (error.residency, error.reason, error.no_room)
     };
     let _ = residency_trait_items::<NoResidency>;
-    let _ = type_name::<khora_core::residency::CopyTarget<'static>>();
-    let _ = |target: khora_core::residency::CopyTarget<'static>| target.device;
 }
 
 /// Names every item of the `Residency` trait.
@@ -2745,7 +2743,6 @@ fn residency_trait_items<R: khora_core::residency::Residency>() {
     let _ = R::make;
     let _ = R::release;
     let _ = R::reclaim;
-    let _ = R::copy_target;
 }
 
 /// A residency that makes nothing, to name the trait's items on.
