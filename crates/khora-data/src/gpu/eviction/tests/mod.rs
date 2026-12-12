@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! Tests of the asset eviction, by behaviour; the helpers they share live
-//! here: GPU copy stubs, the store and reference helpers, and a device
-//! recording what it is asked to destroy.
+//! here: GPU copy stubs, the store and reference helpers, the runs of the
+//! mesh and material residencies, and a device recording what it is asked to
+//! destroy.
 
 mod liveness;
 mod orphans;
@@ -39,40 +40,76 @@ use khora_core::renderer::api::resource::{
 };
 use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey};
 use khora_core::renderer::error::ResourceError;
-use khora_core::renderer::traits::CommandEncoder;
+use khora_core::renderer::traits::{CommandEncoder, PipelineSystem};
+use khora_core::residency::Residency;
 
-use super::*;
-use crate::ecs::{Observer, SystemContext};
-use crate::residency::{run_residency, MeshOnGpu, ResidencyLedger};
+use std::collections::HashSet;
+use std::sync::Arc;
 
-/// A runtime holding `store` and `device`, where the eviction and the residencies reach them.
+use khora_core::asset::{AssetHandle, AssetUUID, Material};
+use khora_core::renderer::api::material::GpuMaterial;
+use khora_core::renderer::GraphicsDevice;
+use khora_core::Runtime;
+
+use super::AssetEviction;
+use crate::assets::AssetStore;
+use crate::ecs::{AssetRef, Observer, SystemContext, World};
+use crate::gpu::tests::device::LayoutOnlyPipelines;
+use crate::gpu::SharedSamplers;
+use crate::residency::{run_residency, MaterialOnGpu, MeshOnGpu, ResidencyLedger};
+
+/// A runtime holding `store`, `device`, a pipeline system and the shared
+/// samplers, where the eviction and the residencies reach them.
 fn runtime_with(store: &AssetStore, device: Arc<dyn GraphicsDevice>) -> Runtime {
     let mut runtime = Runtime::default();
     runtime.resources.insert(store.clone());
+    runtime
+        .resources
+        .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+    runtime.resources.insert(SharedSamplers {
+        linear_repeat: SamplerId(0),
+    });
     runtime.backends.insert(device);
     runtime
 }
 
-/// Runs the mesh residency once, as the scheduler's runner does.
+/// Runs the residency `R` once on the frame, as the scheduler's runner does.
 ///
-/// Its first run reads the whole store: a GPU mesh whose `Mesh` the store
+/// Its first run reads the whole store: a GPU copy whose source the store
 /// lacks is taken out of the store and retired.
-fn run_meshes(world: &mut World, runtime: &Runtime) {
-    let observer = Observer::DataSystem(<MeshOnGpu as khora_core::residency::Residency>::NAME);
+fn run_on_the_frame<R: Residency>(world: &mut World, runtime: &Runtime) {
+    let observer = Observer::DataSystem(R::NAME);
     let ctx = SystemContext {
         since: world.observer_last_seen(observer),
         resumed: world.observer_resumes(observer),
         scope: None,
     };
     let tick = world.begin_run();
-    run_residency::<MeshOnGpu>(world, runtime, &mut OutputDeck::new(), ctx);
+    run_residency::<R>(world, runtime, &mut OutputDeck::new(), ctx);
     world.note_observer_run(observer, tick);
     world.end_run();
+}
+
+/// Runs the mesh residency once, as the scheduler's runner does.
+fn run_meshes(world: &mut World, runtime: &Runtime) {
+    run_on_the_frame::<MeshOnGpu>(world, runtime);
+}
+
+/// Runs the material residency once, as the scheduler's runner does.
+fn run_materials(world: &mut World, runtime: &Runtime) {
+    run_on_the_frame::<MaterialOnGpu>(world, runtime);
 }
 
 /// Returns how many retired GPU meshes wait for the next maintenance.
 fn retired_meshes(store: &AssetStore) -> usize {
     store.ledger::<ResidencyLedger<MeshOnGpu>>().retired_count()
+}
+
+/// Returns how many retired GPU materials wait for the next maintenance.
+fn retired_materials(store: &AssetStore) -> usize {
+    store
+        .ledger::<ResidencyLedger<MaterialOnGpu>>()
+        .retired_count()
 }
 
 /// A cache-only `GpuMaterial` stub (no real GPU resources) — enough to
@@ -85,15 +122,8 @@ fn material_stub() -> GpuMaterial {
         normal_view: None,
         emissive_view: None,
         occlusion_view: None,
-        base_color_texture: None,
-        metallic_roughness_texture: None,
-        normal_texture: None,
-        emissive_texture: None,
-        occlusion_texture: None,
         specular_view: None,
         specular_color_view: None,
-        specular_texture: None,
-        specular_color_texture: None,
         sampler: SamplerId(0),
         bind_group: BindGroupId(0),
         variant: ShaderVariantKey::empty(),
@@ -304,13 +334,12 @@ impl GraphicsDevice for DestroyRecorder {
     }
 }
 
-/// A material owning a uniform buffer, a bind group and one texture with
-/// its view, each id distinct from every other stub's.
+/// A material owning a uniform buffer and a bind group, and binding the
+/// view of a texture's copy, each id distinct from every other stub's.
 fn textured_material(base: usize) -> GpuMaterial {
     GpuMaterial {
         uniform_buffer: BufferId(base),
         bind_group: BindGroupId(base + 1),
-        base_color_texture: Some(TextureId(base + 2)),
         base_color_view: Some(TextureViewId(base + 3)),
         ..material_stub()
     }

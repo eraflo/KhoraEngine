@@ -32,11 +32,12 @@ use khora_lanes::render::RenderFamily;
 
 use crate::families::shadows::fixtures::{Pipelines, SubmitLog};
 
-/// A device that has storage buffers and runs compute shaders: every lane of
-/// the family stays on its menu.
+/// A device that has storage buffers, runs compute shaders and views a
+/// texture in other formats: every lane of the family stays on its menu.
 pub const EVERY_CAP: DeviceCaps = DeviceCaps {
     storage_buffers: true,
     compute: true,
+    view_formats: true,
 };
 
 /// The render family's registration, as the engine collects it.

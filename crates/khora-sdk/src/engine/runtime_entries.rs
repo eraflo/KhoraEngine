@@ -34,14 +34,11 @@ pub(super) fn install_engine_resources(runtime: &mut Runtime, input_events: &Cha
     host_views.set(khora_data::render::WireframeView::default());
     runtime.resources.insert(Arc::new(host_views));
 
-    // The engine-wide store of GPU assets and its projection. The app fills the
-    // CPU textures, as it owns the `AssetService`; the projection only uploads
-    // them, since `khora-data` cannot depend on `khora-io`. Neither needs a
-    // device, so an app can register assets from its `setup`.
-    let asset_store = khora_data::AssetStore::new();
-    let proj_registry = khora_data::ProjectionRegistry::new(asset_store.clone());
-    runtime.resources.insert(asset_store);
-    runtime.resources.insert(proj_registry);
+    // The engine-wide store of assets and of their device copies. The app fills
+    // the CPU copies, as it owns the `AssetService`; the residencies make the
+    // device copies of what is named. It needs no device, so an app can
+    // register assets from its `setup`.
+    runtime.resources.insert(khora_data::AssetStore::new());
 
     // The scene environment baked into image-based lighting, once, by the
     // `ibl_bake` system on the first frame a device is available.

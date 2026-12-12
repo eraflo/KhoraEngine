@@ -123,6 +123,7 @@ fn forward_plus_is_on_the_renderers_menu_over_a_capable_device() {
         boot_on(DeviceCaps {
             storage_buffers: true,
             compute: true,
+            ..DeviceCaps::default()
         }),
         by_name(vec![
             StrategyId::LowPower,
@@ -134,6 +135,7 @@ fn forward_plus_is_on_the_renderers_menu_over_a_capable_device() {
         boot_on(DeviceCaps {
             storage_buffers: true,
             compute: false,
+            ..DeviceCaps::default()
         }),
         by_name(vec![StrategyId::LowPower, StrategyId::Balanced]),
         "no compute, no Forward+"

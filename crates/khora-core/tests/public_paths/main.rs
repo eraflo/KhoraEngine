@@ -2751,6 +2751,7 @@ fn residency_trait_items<R: khora_core::residency::Residency>() {
     let _ = R::target;
     let _ = R::make;
     let _ = R::derives;
+    let _ = R::derive;
     let _ = R::needs;
     let _ = R::release;
     let _ = R::reclaim;

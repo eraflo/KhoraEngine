@@ -31,5 +31,5 @@ pub mod scene;
 pub mod ui;
 
 pub use assets::AssetStore;
-pub use gpu::{AssetEviction, EnvironmentMap, IblBaker, IblSource, ProjectionRegistry};
+pub use gpu::{AssetEviction, EnvironmentMap, IblBaker, IblSource};
 pub use ui::components::*;

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Residencies: meshes, materials and UI images made usable by the GPU across frames.
+//! Residencies: meshes, textures, materials and UI images made usable by the GPU across frames.
 //!
 //! Each is a [`Residency`](khora_core::residency::Residency) registered with
 //! [`register_residency!`](crate::register_residency).
@@ -21,14 +21,17 @@ mod image_on_gpu;
 mod material_on_gpu;
 mod mesh_on_gpu;
 mod runner;
+mod texture_on_gpu;
 
 pub use image_on_gpu::{AtlasTarget, ImageOnGpu};
+pub use material_on_gpu::{MaterialOnGpu, MaterialProjector};
 pub use mesh_on_gpu::MeshOnGpu;
 pub use runner::{
     named_since, run_residency, run_residency_off_frame, take_in_copies, CopyDevice, CopyRequest,
     MadeCopy, MadeFrom, MadeOffFrame, MadeWith, ResidencyLedger, ResidencyRegistration, Wanted,
     COPY_BACKLOG,
 };
+pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu};
 
 /// Registers a residency's `DataSystem`: at `PreExtract`, after the asset
 /// reload and the resolver, so it sees this frame's copies of the assets.

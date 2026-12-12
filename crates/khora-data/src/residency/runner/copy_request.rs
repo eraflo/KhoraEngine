@@ -51,6 +51,8 @@ pub struct CopyRequest<D: CopyDevice> {
     make: MakeCopy<D>,
     /// Keeps what it is made with from being released while it is out.
     hold: Option<RequestHold>,
+    /// The base copy a derived form is made on; `None` for a copy of its own.
+    base: Option<AssetUUID>,
 }
 
 impl<D: CopyDevice> CopyRequest<D> {
@@ -67,7 +69,14 @@ impl<D: CopyDevice> CopyRequest<D> {
             with,
             make: make_off_frame::<R>,
             hold: None,
+            base: None,
         }
+    }
+
+    /// Returns the request of a form made on the base copy `base`, or of a copy of its own (`None`).
+    pub(crate) fn on_base(mut self, base: Option<AssetUUID>) -> Self {
+        self.base = base;
+        self
     }
 
     /// Returns the request holding `hold` until it lands or is abandoned.
@@ -113,6 +122,7 @@ impl<D: CopyDevice> Clone for CopyRequest<D> {
             with: self.with.clone(),
             make: self.make,
             hold: self.hold.clone(),
+            base: self.base,
         }
     }
 }
@@ -142,6 +152,7 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         generation,
         with,
         hold,
+        base: base_uuid,
         ..
     } = request;
     let ledger = store.ledger::<ResidencyLedger<R>>();
@@ -153,11 +164,31 @@ fn make_off_frame<'a, R: MadeOffFrame>(
             .then(|| held.get(&source_uuid).cloned())
             .flatten()
     };
-    let outcome = match source {
-        Some(source) => {
+    // A derived form is made from its base copy at the generation it was filed
+    // on; another one in the store makes nothing, and it is asked again.
+    let base = match base_uuid {
+        None => Some(None),
+        Some(base_uuid) => {
+            let filed_on = with
+                .iter()
+                .find(|(dependency, _)| *dependency == base_uuid)
+                .map(|(_, generation)| *generation);
+            let copies = store.store::<R::Resident>();
+            let held = copies.read_recovered();
+            (filed_on.is_some() && held.generation(&base_uuid) == filed_on)
+                .then(|| held.get(&base_uuid).cloned())
+                .flatten()
+                .map(Some)
+        }
+    };
+    let outcome = match source.zip(base) {
+        Some((source, base)) => {
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut target = R::copy_target(reach, store);
-                R::make(&source, form, &mut target)
+                match &base {
+                    Some(base) => R::derive(base, form, &mut target),
+                    None => R::make(&source, form, &mut target),
+                }
             }));
             match made {
                 Ok(Ok(copy)) => Outcome::Made(copy),

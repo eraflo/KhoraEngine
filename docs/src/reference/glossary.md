@@ -677,8 +677,8 @@ the GPU, a UI image's rect in the GPU atlas, a material's uniforms. A residency
 (the `Residency` trait, `khora-core/src/residency/`) names what it starts from
 (its `Source`, a CPU asset), what it makes (its `Resident`) and what it makes it
 on (its `Target`). Each runs as a `PreExtract` DataSystem, registered with
-`register_residency!` in `khora-data/src/residency/` (`MeshOnGpu`, `ImageOnGpu`,
-`gpu_material_sync`); its store remembers which copy of the source each resident
+`register_residency!` in `khora-data/src/residency/` (`MeshOnGpu`, `TextureOnGpu`,
+`MaterialOnGpu`, `ImageOnGpu`); its store remembers which copy of the source each resident
 was made from, so a hot-reloaded asset is made again. An asset's copy on a device
 is a residency, never a lane's state. See [Residency](../concepts/residency.md).
 

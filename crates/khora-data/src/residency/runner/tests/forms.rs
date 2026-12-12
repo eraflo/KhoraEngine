@@ -15,9 +15,9 @@
 //! Forms: one source made in several aspects, each a copy of its own.
 //!
 //! `Tint` copies a pigment plain or glossy, each form a copy of its own.
-//! `Steep` copies a dye raw or bright, the bright form made from the raw one;
-//! its copies are made off the frame on an `Easel` while the runtime holds the
-//! easel's channel, on the frame otherwise. `Mural` copies a fresco a `Gallery`
+//! `Steep` copies a dye raw or bright, the bright form derived from the raw
+//! copy; its copies are made off the frame on an `Easel` while the runtime
+//! holds the easel's channel, on the frame otherwise. `Mural` copies a fresco a `Gallery`
 //! names, made on the pigments and dyes of its slots, each in the form its slot
 //! names. All three make on an `Atelier`, a resource recording every make and
 //! release: without it in the runtime they have no target.
@@ -79,10 +79,9 @@ impl Asset for Pigment {
     fn dependencies(&self, _out: &mut Vec<NamedAsset>) {}
 }
 
-/// A dye: its label, and the uuid it is stored under, so its bright make finds its raw copy.
+/// A dye: its label.
 #[derive(Debug)]
 struct Dye {
-    uuid: AssetUUID,
     label: &'static str,
 }
 
@@ -137,7 +136,9 @@ inventory::submit! {
     AssetReferenceRegistration::resource::<Gallery>("ResidencyRunnerGallery")
 }
 
-/// A copy made in the atelier: its id there, the label of its source, its form's label, and the id of the base copy it was made on.
+/// A copy made in the atelier: its id there, the label of its source, its
+/// form's label, and the id of the base copy it was derived from (none for a
+/// copy made from its source).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stroke {
     id: u64,
@@ -245,17 +246,16 @@ impl Atelier {
     }
 }
 
-/// What every residency here makes on: the atelier, and the store the bright form reads its base in.
+/// What every residency here makes on: the atelier.
 struct Canvas<'a> {
     atelier: &'a Atelier,
-    store: &'a AssetStore,
 }
 
 /// Returns the canvas of a runtime holding an atelier and an asset store.
 fn canvas(runtime: &Runtime) -> Option<Canvas<'_>> {
+    runtime.resources.get::<AssetStore>()?;
     Some(Canvas {
         atelier: runtime.resources.get::<Atelier>()?,
-        store: runtime.resources.get::<AssetStore>()?,
     })
 }
 
@@ -340,7 +340,7 @@ impl Residency for Tint {
 
 crate::register_residency!(Tint, wanted = Dependency);
 
-/// A dye in the atelier: copied raw, or bright on its raw copy.
+/// A dye in the atelier: copied raw from the dye, or derived bright from its raw copy.
 struct Steep;
 
 impl Residency for Steep {
@@ -355,34 +355,40 @@ impl Residency for Steep {
         canvas(runtime)
     }
 
+    /// Makes a copy from the dye, recording no base: a bright copy made this
+    /// way is one never derived from its raw copy.
     fn make(
         dye: &Dye,
         strength: Strength,
         canvas: &mut Canvas<'_>,
     ) -> Result<SteepCopy, ResidencyError> {
-        // The bright copy is made on the raw one: it records the raw copy it found.
-        let base = match strength {
-            Strength::Raw => None,
-            Strength::Bright => canvas
-                .store
-                .store::<SteepCopy>()
-                .read_recovered()
-                .get(&dye.uuid)
-                .map(|raw| raw.0.id),
-        };
         Ok(SteepCopy(canvas.atelier.make(
             Self::NAME,
             dye.label,
             strength.label(),
-            base,
+            None,
         )))
     }
 
-    fn derives(strength: Strength) -> Option<Strength> {
+    fn derives(strength: Strength, _runtime: &Runtime) -> Option<Strength> {
         match strength {
             Strength::Raw => None,
             Strength::Bright => Some(Strength::Raw),
         }
+    }
+
+    /// Derives the copy in `strength` from `raw`, recording the raw copy it was given.
+    fn derive(
+        raw: &SteepCopy,
+        strength: Strength,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<SteepCopy, ResidencyError> {
+        Ok(SteepCopy(canvas.atelier.make(
+            Self::NAME,
+            raw.0.label,
+            strength.label(),
+            Some(raw.0.id),
+        )))
     }
 
     fn release(copy: &SteepCopy, canvas: &mut Canvas<'_>) {
@@ -393,11 +399,8 @@ impl Residency for Steep {
 impl MadeOffFrame for Steep {
     type Device = Easel;
 
-    fn copy_target<'a>(reach: &&'a Atelier, store: &'a AssetStore) -> Canvas<'a> {
-        Canvas {
-            atelier: reach,
-            store,
-        }
+    fn copy_target<'a>(reach: &&'a Atelier, _store: &'a AssetStore) -> Canvas<'a> {
+        Canvas { atelier: reach }
     }
 }
 
@@ -574,7 +577,7 @@ impl Exhibition {
             .store::<Dye>()
             .write()
             .expect("the dye store")
-            .insert(uuid, AssetHandle::new(Dye { uuid, label }));
+            .insert(uuid, AssetHandle::new(Dye { label }));
     }
 
     /// Lands a fresco labelled `label`, painted with `slots`, under `uuid`.
@@ -980,6 +983,110 @@ fn a_derived_form_off_the_frame_waits_for_its_base_to_land() {
     }
     show.mural(fresco)
         .expect("the fresco is made on the bright copy once it landed");
+}
+
+/// **A derived form is derived from its base copy in the store, never made from its source.**
+///
+/// On the frame, the run that makes the dye's raw copy derives the bright
+/// one from it: the copy it is handed is the raw copy the store holds.
+#[test]
+fn a_derived_form_is_derived_from_the_base_copy_in_the_store_on_the_frame() {
+    let (dye, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let bright_uuid = AssetUUID::form_of(dye, "bright");
+    let mut show = Exhibition::new(&[fresco]);
+    show.steep(dye, "indigo");
+    show.hang(fresco, "night", &[dye_in(dye, "bright")]);
+
+    show.frames(2);
+
+    let raw = show.steeped(dye).expect("the raw copy is made");
+    let bright = show.steeped(bright_uuid).expect("the bright copy is made");
+    assert_eq!(
+        bright.base,
+        Some(raw.id),
+        "derived from the raw copy the store holds"
+    );
+    for made in show.atelier().made_by(Steep::NAME) {
+        if made.form == "bright" {
+            assert!(
+                made.base.is_some(),
+                "no bright copy is made from its dye: {made:?}"
+            );
+        }
+    }
+}
+
+/// **A derived request finding another base copy in the store makes nothing.**
+///
+/// Off the frame, the bright copy is filed on the raw copy at one
+/// generation. Made while the store holds the raw copy at another, nothing
+/// is derived: a request derives only from the copy it was filed on, which
+/// the same request, made on that copy, is derived from.
+#[test]
+fn a_derived_request_finding_another_base_copy_in_the_store_makes_nothing() {
+    let (dye, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let bright_uuid = AssetUUID::form_of(dye, "bright");
+    let mut show = Exhibition::with_easel(&[fresco]);
+    show.steep(dye, "indigo");
+    show.hang(fresco, "night", &[dye_in(dye, "bright")]);
+    let mut bright_request = None;
+    for _ in 0..8 {
+        show.frame();
+        let mut requests = show.filed();
+        let bright = requests
+            .iter()
+            .position(|request| request.uuid == bright_uuid);
+        if let Some(at) = bright {
+            bright_request = Some(requests.swap_remove(at));
+            show.fire(requests);
+            break;
+        }
+        show.fire(requests);
+    }
+    let filed = bright_request.expect("the bright copy is filed once its raw copy landed");
+    let raw_generation = show.steeped_generation(dye);
+    assert_eq!(
+        filed.with,
+        vec![(dye, raw_generation)],
+        "the premise: filed on the raw copy the store holds"
+    );
+    let dye_generation = show
+        .store
+        .store::<Dye>()
+        .read_recovered()
+        .generation(&dye)
+        .expect("the store holds the dye");
+
+    let made_before = show.atelier().made_by(Steep::NAME).len();
+    let on_another =
+        CopyRequest::<Easel>::of::<Steep>(bright_uuid, dye_generation, vec![(dye, u64::MAX)])
+            .on_base(Some(dye));
+    show.fire(vec![on_another]);
+    assert_eq!(
+        show.atelier().made_by(Steep::NAME).len(),
+        made_before,
+        "nothing is derived from a raw copy the request was not filed on"
+    );
+    assert_eq!(show.steeped(bright_uuid), None, "no bright copy lands");
+
+    show.fire(vec![filed]);
+    let raw = show.steeped(dye).expect("the raw copy is held");
+    let derived: Vec<Stroke> = show
+        .atelier()
+        .made_by(Steep::NAME)
+        .into_iter()
+        .filter(|made| made.form == "bright")
+        .collect();
+    assert_eq!(
+        derived.len(),
+        1,
+        "the request on the raw copy held is derived: {derived:?}"
+    );
+    assert_eq!(
+        derived[0].base,
+        Some(raw.id),
+        "derived from the raw copy it was filed on"
+    );
 }
 
 /// **A repainted source remakes every form of it.**

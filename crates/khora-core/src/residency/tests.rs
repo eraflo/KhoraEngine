@@ -252,5 +252,25 @@ fn a_residency_needs_its_dependencies_in_their_base_form_by_default() {
 /// **A residency derives no form from another by default.**
 #[test]
 fn a_residency_derives_no_form_by_default() {
-    assert_eq!(Summed::derives(()), None);
+    assert_eq!(Summed::derives((), &crate::Runtime::default()), None);
+}
+
+/// **A residency that derives no form refuses to derive one, and makes nothing.**
+///
+/// `derive` is only called for a form `derives` names: by default there is
+/// none, so a call is refused, the device left untouched.
+#[test]
+fn a_residency_that_derives_no_form_refuses_to_derive_one() {
+    let mut counter = Counter::default();
+    let derived = Doubled::derive(&6, (), &mut &mut counter);
+    let Err(refusal) = derived else {
+        panic!("a residency that derives no form derived {derived:?}");
+    };
+    assert_eq!(
+        refusal.residency,
+        Doubled::NAME,
+        "refused by the residency asked"
+    );
+    assert!(!refusal.no_room, "a refusal, not a target out of room");
+    assert!(counter.made.is_empty(), "nothing is made on the device");
 }

@@ -31,12 +31,36 @@ use super::entries::{WgpuSamplerEntry, WgpuTextureEntry, WgpuTextureViewEntry};
 use super::WgpuDevice;
 
 impl WgpuDevice {
+    /// Returns whether a texture may be viewed in a format other than its own.
+    ///
+    /// The adapter's downlevel flags say it once the render system gave the
+    /// adapter; before, the backend does: OpenGL and WebGL cannot.
+    pub(super) fn view_formats_supported(&self) -> bool {
+        match self.internal.adapter_handle.get() {
+            Some(adapter) => adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::VIEW_FORMATS),
+            None => self.wgpu_device().adapter_info().backend != wgpu::Backend::Gl,
+        }
+    }
+
     /// Allocates a texture, counts its size as VRAM, and registers it under
     /// a new id.
     pub(super) fn allocate_texture(
         &self,
         descriptor: &api_tex::TextureDescriptor,
     ) -> Result<api_tex::TextureId, ResourceError> {
+        let other_views = descriptor
+            .view_formats
+            .iter()
+            .any(|format| *format != descriptor.format);
+        if other_views && !self.view_formats_supported() {
+            return Err(ResourceError::BackendError(format!(
+                "this device cannot view a texture in another format ({:?} as {:?})",
+                descriptor.format, descriptor.view_formats
+            )));
+        }
         let wgpu_texture_descriptor = wgpu::TextureDescriptor {
             label: descriptor.label.as_deref(),
             size: descriptor.size.into_wgpu(),

@@ -24,4 +24,6 @@ pub struct DeviceCaps {
     pub storage_buffers: bool,
     /// Whether the graphics device runs compute shaders.
     pub compute: bool,
+    /// Whether a texture may be viewed in a format other than its own, such as its sRGB twin.
+    pub view_formats: bool,
 }

@@ -183,3 +183,24 @@ impl<R: Residency> MadeFrom<R> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use khora_core::asset::AssetUUID;
+
+    use super::MadeFrom;
+    use crate::residency::MeshOnGpu;
+
+    #[test]
+    fn take_refused_hands_over_each_refused_copy_once() {
+        let mut made = MadeFrom::<MeshOnGpu>::default();
+        let uuid = AssetUUID::new();
+        made.refuse(uuid);
+
+        assert_eq!(
+            made.take_refused().into_iter().collect::<Vec<_>>(),
+            vec![uuid]
+        );
+        assert!(made.take_refused().is_empty(), "taken once");
+    }
+}

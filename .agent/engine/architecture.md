@@ -73,7 +73,7 @@ The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, 
 | `LaneInputs` / `LaneOutputs` | `lane/contract/io/` | `#[derive(LaneInputs)]` / `#[derive(LaneOutputs)]` |
 | `PassSlot` | `lane/contract/io/pass.rs` | the pass slots, ordered by `register_pass!` |
 | `Agent` | `agent/mod.rs` | `LaneAgent` only (xtask `only_lane_agent_implements_agent`) |
-| `Residency` | `residency/mod.rs` | `MeshOnGpu`, `ImageOnGpu` (`khora-data/src/residency/`; the material residency, `gpu_material_sync`, registers there without the trait) |
+| `Residency` | `residency/mod.rs` | `MeshOnGpu`, `TextureOnGpu`, `MaterialOnGpu`, `ImageOnGpu` (`khora-data/src/residency/`) |
 | `RenderSystem`, `GraphicsDevice`, `PipelineSystem` | `renderer/traits/` | `WgpuRenderSystem`, `WgpuDevice`, `WgpuPipelineSystem` |
 | `PhysicsProvider` | `physics/mod.rs` | `RapierPhysicsWorld` |
 | `AudioDevice`, `AudioMixBus` | `audio/` | `CpalAudioDevice`, `DefaultMixBus` |

@@ -211,6 +211,7 @@ impl GraphicsDevice for WgpuDevice {
             storage_buffers: limits.max_storage_buffers_per_shader_stage > 0,
             compute: limits.max_compute_workgroups_per_dimension > 0
                 && limits.max_compute_invocations_per_workgroup > 0,
+            view_formats: self.view_formats_supported(),
         }
     }
 

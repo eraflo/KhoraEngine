@@ -17,7 +17,7 @@
 use crate::asset::Stored;
 use crate::renderer::api::command::BindGroupId;
 use crate::renderer::api::material::MaterialGpuBindings;
-use crate::renderer::api::resource::{BufferId, SamplerId, TextureId, TextureViewId};
+use crate::renderer::api::resource::{BufferId, SamplerId, TextureViewId};
 use crate::renderer::api::shader::ShaderVariantKey;
 
 /// GPU-ready material: its uniform buffer, declared texture maps, shared
@@ -25,9 +25,9 @@ use crate::renderer::api::shader::ShaderVariantKey;
 ///
 /// A view is `Some` only for a map the material declares, and
 /// [`variant`](Self::variant) records exactly that set of `HAS_*` flags. The
-/// material owns its buffer, textures, views and bind group, freed on
-/// eviction; the sampler is the engine's, never freed with it. Each
-/// `*_texture` is `Some` exactly when its `*_view` is.
+/// material owns its buffer and bind group, freed with it; each view is its
+/// texture's shared GPU copy, and the sampler the engine's, neither freed
+/// with it.
 #[derive(Debug, Clone)]
 pub struct GpuMaterial {
     /// `MaterialUniforms` uniform buffer (base color, factors, …).
@@ -42,27 +42,10 @@ pub struct GpuMaterial {
     pub emissive_view: Option<TextureViewId>,
     /// Ambient-occlusion texture view, if declared.
     pub occlusion_view: Option<TextureViewId>,
-    /// Base-color texture backing [`base_color_view`](Self::base_color_view),
-    /// owned by this material and freed on eviction.
-    pub base_color_texture: Option<TextureId>,
-    /// Metallic-roughness texture backing
-    /// [`metallic_roughness_view`](Self::metallic_roughness_view).
-    pub metallic_roughness_texture: Option<TextureId>,
-    /// Normal texture backing [`normal_view`](Self::normal_view).
-    pub normal_texture: Option<TextureId>,
-    /// Emissive texture backing [`emissive_view`](Self::emissive_view).
-    pub emissive_texture: Option<TextureId>,
-    /// Ambient-occlusion texture backing [`occlusion_view`](Self::occlusion_view).
-    pub occlusion_texture: Option<TextureId>,
     /// Specular-strength texture view (alpha channel), if declared.
     pub specular_view: Option<TextureViewId>,
     /// Specular-colour texture view (rgb), if declared.
     pub specular_color_view: Option<TextureViewId>,
-    /// Specular-strength texture backing [`specular_view`](Self::specular_view).
-    pub specular_texture: Option<TextureId>,
-    /// Specular-colour texture backing
-    /// [`specular_color_view`](Self::specular_color_view).
-    pub specular_color_texture: Option<TextureId>,
     /// Filtering sampler shared by all maps (engine-owned; NOT freed on eviction).
     pub sampler: SamplerId,
     /// Prebuilt group-2 bind group bound by lit lanes.
@@ -116,15 +99,8 @@ mod tests {
             normal_view: None,
             emissive_view: None,
             occlusion_view: None,
-            base_color_texture: None,
-            metallic_roughness_texture: None,
-            normal_texture: None,
-            emissive_texture: None,
-            occlusion_texture: None,
             specular_view: Some(TextureViewId(7)),
             specular_color_view: Some(TextureViewId(8)),
-            specular_texture: Some(TextureId(17)),
-            specular_color_texture: Some(TextureId(18)),
             sampler: SamplerId(9),
             bind_group: BindGroupId(2),
             variant: ShaderVariantKey::empty(),

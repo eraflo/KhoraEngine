@@ -69,7 +69,10 @@ fn a_gpu_copy_no_reference_names_is_evicted() {
     );
 }
 
-/// **A GPU material no reference names is evicted.**
+/// **A GPU material no reference names is evicted, through its residency's release.**
+///
+/// Its release gives back its bind group and buffer; the views it binds are
+/// its textures' copies, left to them.
 #[test]
 fn a_gpu_material_no_reference_names_is_evicted() {
     let store = AssetStore::new();
@@ -98,6 +101,11 @@ fn a_gpu_material_no_reference_names_is_evicted() {
         "no reference names it any more: it is evicted"
     );
     assert_eq!(device.bind_groups(), vec![BindGroupId(41)]);
+    assert_eq!(device.buffers(), HashSet::from([BufferId(40)]));
+    assert!(
+        device.views().is_empty(),
+        "the view it binds is its texture's copy, not the material's"
+    );
 }
 
 /// **A GPU mesh still named is kept.**

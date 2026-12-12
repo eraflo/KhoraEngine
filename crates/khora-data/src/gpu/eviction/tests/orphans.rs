@@ -27,9 +27,18 @@ fn keeps_referenced_material_evicts_orphan() {
     cache_material(&store, live);
     cache_material(&store, orphan);
     spawn_material_ref(&mut world, live);
+    let mut eviction = AssetEviction::new();
 
-    let removed = take_orphans::<GpuMaterial>(&store, &world, 16);
-    assert_eq!(removed.len(), 1, "exactly the orphan is removed");
+    eviction.tick(
+        &world,
+        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
+    );
+
+    assert_eq!(
+        eviction.last_evicted_count(),
+        1,
+        "exactly the orphan is removed"
+    );
     assert_eq!(material_count(&store), 1, "cache no longer grows unbounded");
     assert!(
         store.store::<GpuMaterial>().read().unwrap().contains(&live),
@@ -47,9 +56,14 @@ fn nothing_evicted_when_all_referenced() {
     cache_material(&store, b);
     spawn_material_ref(&mut world, a);
     spawn_material_ref(&mut world, b);
+    let mut eviction = AssetEviction::new();
 
-    let removed = take_orphans::<GpuMaterial>(&store, &world, 16);
-    assert!(removed.is_empty());
+    eviction.tick(
+        &world,
+        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
+    );
+
+    assert_eq!(eviction.last_evicted_count(), 0);
     assert_eq!(material_count(&store), 2);
 }
 
@@ -59,15 +73,18 @@ fn despawn_makes_material_evictable() {
     let mut world = World::new();
     let uuid = AssetUUID::new();
     cache_material(&store, uuid);
+    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let mut eviction = AssetEviction::new();
 
-    // Spawn then despawn: the query skips the orphaned row, so the UUID is
+    // Spawn then despawn: the scan skips the orphaned row, so the UUID is
     // out of use and becomes evictable.
     let entity = spawn_material_ref(&mut world, uuid);
-    assert_eq!(take_orphans::<GpuMaterial>(&store, &world, 16).len(), 0);
+    eviction.tick(&world, &runtime);
+    assert_eq!(material_count(&store), 1, "named: kept");
 
     world.despawn(entity);
-    let removed = take_orphans::<GpuMaterial>(&store, &world, 16);
-    assert_eq!(removed.len(), 1);
+    eviction.tick(&world, &runtime);
+    assert_eq!(eviction.last_evicted_count(), 1);
     assert_eq!(material_count(&store), 0);
 }
 
@@ -78,9 +95,15 @@ fn budget_bounds_evictions_per_call() {
     for _ in 0..5 {
         cache_material(&store, AssetUUID::new());
     }
+    let mut eviction = AssetEviction::with_budget(2);
+
     // No live refs → all 5 are orphans, but the budget caps the batch.
-    let removed = take_orphans::<GpuMaterial>(&store, &world, 2);
-    assert_eq!(removed.len(), 2);
+    eviction.tick(
+        &world,
+        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
+    );
+
+    assert_eq!(eviction.last_evicted_count(), 2);
     assert_eq!(
         material_count(&store),
         3,
@@ -114,9 +137,13 @@ fn evicts_orphaned_mesh_and_respects_liveness() {
     assert!(store.store::<GpuMesh>().read().unwrap().contains(&live));
 }
 
+/// **Evicting a material leaves its specular maps' views to their textures.**
+///
+/// The material gives back its bind group and its buffer; the views it
+/// binds are its textures' shared copies, which it does not own.
 #[test]
-fn evicting_a_material_frees_its_specular_maps() {
-    use khora_core::renderer::api::resource::{TextureId, TextureViewId};
+fn evicting_a_material_leaves_its_specular_maps_views_to_their_textures() {
+    use khora_core::renderer::api::resource::TextureViewId;
 
     use crate::gpu::tests::device::RecordingDevice;
 
@@ -125,10 +152,10 @@ fn evicting_a_material_frees_its_specular_maps() {
     store.store::<GpuMaterial>().write().unwrap().insert(
         AssetUUID::new(),
         AssetHandle::new(GpuMaterial {
+            uniform_buffer: BufferId(60),
+            bind_group: BindGroupId(61),
             specular_view: Some(TextureViewId(71)),
             specular_color_view: Some(TextureViewId(72)),
-            specular_texture: Some(TextureId(81)),
-            specular_color_texture: Some(TextureId(82)),
             ..material_stub()
         }),
     );
@@ -137,15 +164,12 @@ fn evicting_a_material_frees_its_specular_maps() {
     AssetEviction::new().tick(&world, &runtime_with(&store, device.clone()));
 
     assert_eq!(material_count(&store), 0, "the orphan is evicted");
-    let views = device.destroyed_views();
-    let textures = device.destroyed_textures();
-    for view in [TextureViewId(71), TextureViewId(72)] {
-        assert!(views.contains(&view), "{view:?} freed: {views:?}");
-    }
-    for texture in [TextureId(81), TextureId(82)] {
-        assert!(
-            textures.contains(&texture),
-            "{texture:?} freed: {textures:?}"
-        );
-    }
+    assert_eq!(device.destroyed_bind_groups(), vec![BindGroupId(61)]);
+    assert_eq!(device.destroyed_buffers(), vec![BufferId(60)]);
+    assert!(
+        device.destroyed_views().is_empty(),
+        "the views are the textures' copies: {:?}",
+        device.destroyed_views()
+    );
+    assert!(device.destroyed_textures().is_empty());
 }

@@ -3064,7 +3064,12 @@ const RESIDENCY_FOLDER_FILES: &[&str] = &["mod.rs", "tests.rs", "runner/"];
 
 /// The residencies the engine ships, one entry each under `residency/`: a
 /// file `<residency>.rs` or a folder `<residency>/`.
-const RESIDENCIES: &[&str] = &["image_on_gpu", "mesh_on_gpu", "material_on_gpu"];
+const RESIDENCIES: &[&str] = &[
+    "image_on_gpu",
+    "mesh_on_gpu",
+    "texture_on_gpu",
+    "material_on_gpu",
+];
 
 /// The residency holding the material projection.
 const MATERIAL_RESIDENCY: &str = "material_on_gpu";
@@ -3092,8 +3097,8 @@ fn residencies_live_in_residency() {
 /// is the module, never both for one residency. Each registers exactly one
 /// (one `register_residency!` call outside comments and tests; a folder's
 /// files counted together, its `tests.rs`, `tests/` and `#![cfg(test)]` files
-/// aside). The engine's three — `image_on_gpu`, `mesh_on_gpu` and
-/// `material_on_gpu` — are among them. A new residency adds its entry; no
+/// aside). The engine's four — `image_on_gpu`, `mesh_on_gpu`,
+/// `texture_on_gpu` and `material_on_gpu` — are among them. A new residency adds its entry; no
 /// helper file and no folder not named for a residency sits beside them.
 /// Strict: not in the ratchet.
 #[test]
@@ -3108,34 +3113,30 @@ fn the_residency_folder_holds_one_entry_per_residency() {
 }
 
 /// What the material projection is made of, each as the text that declares
-/// it: it moved out of `gpu/projection.rs` into the material residency.
+/// it: the residency, its target, and what decides a material's variant.
 const MATERIAL_PROJECTION_ITEMS: &[&str] = &[
-    "fn sync_materials",
-    "fn sampler",
+    "struct MaterialOnGpu",
     "struct MaterialProjector",
     "fn alpha_mask_cutoff",
-    "fn material_textures_ready",
     "fn material_variant",
 ];
 
 /// The names of the material projection, which `gpu/projection.rs` must not
 /// spell in code, its tests included: the material tests live with them.
 const MATERIAL_PROJECTION_NAMES: &[&str] = &[
-    "sync_materials",
+    "MaterialOnGpu",
     "MaterialProjector",
     "alpha_mask_cutoff",
-    "material_textures_ready",
     "material_variant",
 ];
 
 /// The material residency holds the material projection. Its module,
 /// `crates/khora-data/src/residency/material_on_gpu` (its file
 /// `material_on_gpu.rs` or any file of its folder `material_on_gpu/`),
-/// declares `ProjectionRegistry::sync_materials` and `sampler`,
-/// `MaterialProjector`, `alpha_mask_cutoff`, `material_textures_ready` and
-/// `material_variant`; `crates/khora-data/src/gpu/projection.rs` keeps the
-/// registry and the mesh half, and spells none of them in code (comments do
-/// not count), tests included.
+/// declares `MaterialOnGpu`, `MaterialProjector`, `alpha_mask_cutoff` and
+/// `material_variant`; `crates/khora-data/src/gpu/projection.rs`, while it
+/// exists, spells none of them in code (comments do not count), tests
+/// included.
 #[test]
 fn the_material_projection_lives_in_its_residency() {
     let root = repo_root();
@@ -3552,6 +3553,8 @@ fn residency_folder_check_names_what_is_not_one_entry_per_residency() {
         ),
         ("image_on_gpu.rs", ONE),
         ("mesh_on_gpu.rs", ONE),
+        ("texture_on_gpu/mod.rs", ONE),
+        ("texture_on_gpu/gpu_texture.rs", ""),
         ("material_on_gpu/mod.rs", ONE),
         ("material_on_gpu/projector.rs", ""),
         (
@@ -3567,6 +3570,7 @@ fn residency_folder_check_names_what_is_not_one_entry_per_residency() {
         ("runner/mod.rs", ""),
         ("image_on_gpu.rs", ONE),
         ("mesh_on_gpu.rs", NONE),
+        ("texture_on_gpu.rs", ONE),
         ("atlas_on_gpu.rs", TWO),
         ("helpers.rs", ""),
         ("material/mod.rs", ONE),

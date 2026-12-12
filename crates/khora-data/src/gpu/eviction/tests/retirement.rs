@@ -18,7 +18,9 @@
 use super::*;
 
 /// The retired copies are freed even though entities still name their
-/// uuid: they wait for a fresh copy, not for the old resources.
+/// uuid: they wait for a fresh copy, not for the old resources. Each is
+/// freed through its residency's release: a material gives back its bind
+/// group and buffer, not the view it binds.
 #[test]
 fn tick_frees_the_retired_resources() {
     let store = AssetStore::new();
@@ -40,8 +42,13 @@ fn tick_frees_the_retired_resources() {
     let runtime = runtime_with(&store, device.clone());
     let mut eviction = AssetEviction::new();
 
-    eviction.retire_material(&store, &uuid);
+    run_materials(&mut world, &runtime);
     run_meshes(&mut world, &runtime);
+    assert_eq!(
+        retired_materials(&store),
+        1,
+        "the premise: the material is retired"
+    );
     assert_eq!(
         retired_meshes(&store),
         1,
@@ -55,9 +62,12 @@ fn tick_frees_the_retired_resources() {
         "the material's uniform buffer and the mesh's two buffers"
     );
     assert_eq!(device.bind_groups(), vec![BindGroupId(11)]);
-    assert_eq!(device.textures(), vec![TextureId(12)]);
-    assert_eq!(device.views(), vec![TextureViewId(13)]);
-    assert_eq!(eviction.retired_count(), 0, "nothing is freed twice");
+    assert!(device.textures().is_empty(), "the material owns no texture");
+    assert!(
+        device.views().is_empty(),
+        "the view the material binds is its texture's copy"
+    );
+    assert_eq!(retired_materials(&store), 0, "nothing is freed twice");
     assert_eq!(retired_meshes(&store), 0, "nothing is freed twice");
     assert_eq!(eviction.last_evicted_count(), 2);
 }
@@ -115,15 +125,16 @@ fn retiring_a_mesh_leaves_the_material_of_the_same_uuid() {
 #[test]
 fn retiring_a_material_leaves_the_mesh_of_the_same_uuid() {
     let store = AssetStore::new();
+    let mut world = World::new();
     let uuid = AssetUUID::new();
     cache_mesh(&store, uuid);
     cache_material(&store, uuid);
-    let mut eviction = AssetEviction::new();
+    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
 
-    eviction.retire_material(&store, &uuid);
-    eviction.retire_material(&store, &uuid);
+    run_materials(&mut world, &runtime);
+    run_materials(&mut world, &runtime);
 
     assert_eq!(material_count(&store), 0, "the material leaves the store");
     assert_eq!(mesh_count(&store), 1, "the mesh stays");
-    assert_eq!(eviction.retired_count(), 1, "queued once");
+    assert_eq!(retired_materials(&store), 1, "queued once");
 }

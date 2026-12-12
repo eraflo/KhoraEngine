@@ -123,9 +123,10 @@ pub fn run_residency_off_frame<R: MadeOffFrame>(
     let Some(registration) = ResidencyRegistration::named(R::NAME) else {
         return;
     };
-    let filing = |uuid, generation, with, hold| {
+    let filing = |uuid, generation, with, hold, base| {
         CopyRequest::of::<R>(uuid, generation, with)
             .held(hold)
+            .on_base(base)
             .file_on(channel)
     };
     Runner::<R> {
@@ -185,11 +186,23 @@ impl<R: Residency> Runner<'_, R> {
             let mut linked = Vec::new();
             let mut with = MadeWith::new();
             let mut missing = false;
-            if let Some(base) = R::derives(form) {
+            let mut base_copy_held = None;
+            let mut derived_from = None;
+            if let Some(base) = R::derives(form, self.runtime) {
                 let base_copy = AssetUUID::form_of(source_uuid, base.label());
+                derived_from = Some(base_copy);
                 linked.push(base_copy);
-                match (self.registration.copy_generation)(self.store, base_copy) {
-                    Some(copy) => with.push((base_copy, copy)),
+                let held = {
+                    let copies = self.copies.read_recovered();
+                    copies
+                        .generation(&base_copy)
+                        .zip(copies.get(&base_copy).cloned())
+                };
+                match held {
+                    Some((copy, handle)) => {
+                        with.push((base_copy, copy));
+                        base_copy_held = Some(handle);
+                    }
                     None => {
                         (self.registration.ask)(self.store, source_uuid, base.label());
                         missing = true;
@@ -243,12 +256,16 @@ impl<R: Residency> Runner<'_, R> {
 
             let target = match &mut making {
                 Making::Filed(filing) => {
-                    self.file(*filing, uuid, generation, with);
+                    self.file(*filing, uuid, generation, with, derived_from);
                     continue;
                 }
                 Making::OnFrame(target) => &mut **target,
             };
-            match R::make(&source, form, target) {
+            let made = match &base_copy_held {
+                Some(base) => R::derive(base, form, target),
+                None => R::make(&source, form, target),
+            };
+            match made {
                 Ok(copy) => {
                     registration::replace_copy::<R>(
                         self.store,
@@ -286,10 +303,11 @@ impl<R: Residency> Runner<'_, R> {
     /// A refused filing is retried on the next run.
     fn file(
         &self,
-        filing: &dyn Fn(AssetUUID, u64, MadeWith, RequestHold) -> bool,
+        filing: &dyn Fn(AssetUUID, u64, MadeWith, RequestHold, Option<AssetUUID>) -> bool,
         uuid: AssetUUID,
         generation: u64,
         with: MadeWith,
+        base: Option<AssetUUID>,
     ) {
         let filed = self
             .ledger
@@ -301,7 +319,7 @@ impl<R: Residency> Runner<'_, R> {
             return;
         }
         let hold = self.ledger.out.hold(with.clone());
-        if !filing(uuid, generation, with.clone(), hold) {
+        if !filing(uuid, generation, with.clone(), hold, base) {
             self.ledger.made.lock_recovered().refuse(uuid);
             return;
         }

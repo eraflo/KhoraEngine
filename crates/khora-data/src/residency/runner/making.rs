@@ -26,6 +26,7 @@ pub(super) enum Making<'m, 't, R: Residency> {
     /// Off the frame: each is filed for its device's kind of work.
     ///
     /// The filing returns `false` when the copy was refused; its hold keeps
-    /// what the copy is made with until it lands.
-    Filed(&'m dyn Fn(AssetUUID, u64, MadeWith, RequestHold) -> bool),
+    /// what the copy is made with until it lands, and a derived form names
+    /// the base copy it is made on.
+    Filed(&'m dyn Fn(AssetUUID, u64, MadeWith, RequestHold, Option<AssetUUID>) -> bool),
 }

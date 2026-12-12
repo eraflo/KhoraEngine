@@ -135,12 +135,34 @@ pub trait Residency: Send + Sync + 'static {
         target: &mut Self::Target<'_>,
     ) -> Result<Self::Resident, ResidencyError>;
 
-    /// Returns the form `form` is made from, of the same source, which its copy then depends on.
+    /// Returns the form `form` is made from on the runtime's device, of the same source, which its copy then depends on.
     ///
-    /// `None` by default: each form is a copy of its own.
-    fn derives(form: Self::Form) -> Option<Self::Form> {
-        let _ = form;
+    /// `None` by default: each form is a copy of its own, made by
+    /// [`make`](Self::make). A device that cannot derive a form (an sRGB view
+    /// on a device without view formats) answers `None` for it.
+    fn derives(form: Self::Form, runtime: &Runtime) -> Option<Self::Form> {
+        let _ = (form, runtime);
         None
+    }
+
+    /// Makes the resident of a form [`derives`](Self::derives) names, on `base`, its base form's copy.
+    ///
+    /// [`make`](Self::make) makes every form not derived, from the source.
+    ///
+    /// # Errors
+    ///
+    /// A [`ResidencyError`] when the device refuses it; by default, a refusal:
+    /// a residency that derives no form makes none this way.
+    fn derive(
+        base: &Self::Resident,
+        form: Self::Form,
+        target: &mut Self::Target<'_>,
+    ) -> Result<Self::Resident, ResidencyError> {
+        let _ = (base, target);
+        Err(ResidencyError::refused(
+            Self::NAME,
+            format!("it derives no form, asked for {form:?}"),
+        ))
     }
 
     /// Appends to `out` the dependencies a copy of `source` is made on, each in the form it needs.

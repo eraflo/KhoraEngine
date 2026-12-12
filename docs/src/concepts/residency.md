@@ -41,7 +41,9 @@ pub trait Residency: Send + Sync + 'static {
     fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
     fn make(source: &Self::Source, form: Self::Form, target: &mut Self::Target<'_>)
         -> Result<Self::Resident, ResidencyError>;
-    fn derives(form: Self::Form) -> Option<Self::Form> { None }
+    fn derives(form: Self::Form, runtime: &Runtime) -> Option<Self::Form> { None }
+    fn derive(base: &Self::Resident, form: Self::Form, target: &mut Self::Target<'_>)
+        -> Result<Self::Resident, ResidencyError> { /* refused */ }
     fn needs(source: &Self::Source, out: &mut Vec<Needed>) { /* its dependencies, base form */ }
     fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
     fn reclaim(target: &mut Self::Target<'_>) -> bool { false }
@@ -55,13 +57,14 @@ which copies it already made, nor when an asset changed: the **runner** does.
 
 ## The residencies the engine has
 
-Three live in `khora-data/src/residency/`, all on the GPU:
+Four live in `khora-data/src/residency/`, all on the GPU:
 
 | Residency | Source → resident | Target | Store |
 |---|---|---|---|
 | `image_on_gpu` (`ImageOnGpu`) | `CpuTexture` → `AtlasRect` | `AtlasTarget`: the device and the UI atlas | `Resident<ImageOnGpu>`, held by the `UiImageAtlas` resource |
 | `gpu_mesh_sync` (`MeshOnGpu`) | `Mesh` → `GpuMesh` | the `GraphicsDevice` | `Assets<GpuMesh>` in the `AssetStore`, kept by the runner |
-| `gpu_material_sync` | a material → `GpuMaterial` | the device and the pipeline system | `Assets<GpuMaterial>` in the `AssetStore` |
+| `gpu_texture_sync` (`TextureOnGpu`) | `CpuTexture` → `GpuTexture`, in two forms | the `GraphicsDevice` | `Assets<GpuTexture>` in the `AssetStore`, kept by the runner |
+| `gpu_material_sync` (`MaterialOnGpu`) | a material → `GpuMaterial` | `MaterialProjector`: the device, the pipeline system, the shared sampler, the store | `Assets<GpuMaterial>` in the `AssetStore`, kept by the runner |
 
 - `image_on_gpu` places every image a `UiImage` names in the UI atlas, and is
   the one built entirely on the store described below.
@@ -69,13 +72,22 @@ Three live in `khora-data/src/residency/`, all on the GPU:
   the asset store, under each mesh's uuid, where the render lanes look them up
   by the uuid an entity's `AssetRef<Mesh>` names. A mesh shared by many entities is
   uploaded once.
-- `gpu_material_sync` is registered as a residency but does not implement the
-  trait: a material's upload needs the pipeline layout of its variant and every
-  texture it names decoded first. It uploads the material's uniforms and
-  textures and builds its bind group against the layout the lit pipeline binds
-  for that variant, kept under the material's uuid. It runs after the meshes.
+- `gpu_texture_sync` makes what a material needs: a texture is uploaded once,
+  in its linear format with its sRGB format among its view formats (the
+  `Linear` form, under the texture's uuid), and read as colour through a view
+  of that upload (the `Srgb` form, derived from it, owning no texture). A
+  device without texture view formats (OpenGL, WebGL: `DeviceCaps::view_formats`)
+  uploads the `Srgb` form as a copy of its own instead. Two
+  materials naming one texture, or one naming it in two slots, share its
+  upload. It is `wanted = Dependency`: only a texture a material needs has a
+  copy.
+- `gpu_material_sync` uploads a material's uniforms and builds its bind group
+  against the layout the lit pipeline binds for its variant, binding the views
+  of its textures' copies in the form each slot reads (`needs`: colour maps
+  sRGB, data maps linear). It runs after the textures; releasing it gives back
+  its bind group and buffer, never a texture.
 
-Neither attaches anything to an entity: a GPU copy belongs to its asset, not to
+The three run by the runner are made off the frame on the GPU. None attaches anything to an entity: a GPU copy belongs to its asset, not to
 the entities naming it.
 
 The glyphs of UI text are made resident by `glyphs_on_gpu`, a `DataSystem` that
@@ -117,10 +129,10 @@ registration:
 ```rust
 register_residency!(name = ImageOnGpu::NAME, run = image_on_gpu_system);
 register_residency!(
-    name = GPU_MATERIAL_SYNC,
-    run = gpu_material_sync_system,
-    after = ["gpu_mesh_sync"],
-    observes = [AssetRef<Box<dyn Material>>],
+    MaterialOnGpu,
+    wanted = Named,
+    after = [TextureOnGpu::NAME],
+    off_frame = Gpu
 );
 ```
 
@@ -141,11 +153,11 @@ assets into the service and the asset store, before the simulation and well
 before `PreExtract`. Inside `PreExtract`, the systems run in the order their `runs_after` lists
 give, ties broken by their `order_hint` and then their name: `asset_reload`
 (hint −6), then `asset_resolver` (−5), then the residencies (0), with
-`gpu_material_sync` after `gpu_mesh_sync`. A `runs_after` naming a system of
+`gpu_material_sync` after `gpu_texture_sync`. A `runs_after` naming a system of
 another phase is ignored: phases already order those.
 
 A residency needs its device: without a `GraphicsDevice` in the runtime (a
-headless run), each of the three returns at once and makes nothing.
+headless run), each returns at once and makes nothing.
 
 ## How a residency is fed
 
@@ -233,8 +245,11 @@ source says `type Form = ()`.
   label)`); by default it needs each of its source's dependencies in its base
   form. Only a form something needs is made, and it goes when nothing needs it.
 - A form `derives` from another of the same source (mips made from the base
-  copy) is made on that copy: it waits for it, is made after it in the same run
-  on the frame, or once it has landed off the frame, and goes with it.
+  copy) is made on that copy, by `derive(base, form, target)`: it waits for it,
+  is made after it in the same run on the frame, or once it has landed off the
+  frame, and goes with it. Whether a form derives can depend on the device
+  (`derives(form, runtime)`); one that does not is made by `make`, from its
+  source, as a copy of its own.
 - A source replaced remakes every form of it; a source gone takes them all off.
 
 ### Copies made off the frame
@@ -292,17 +307,13 @@ The mesh and material residencies work per asset, never per entity:
   with its CPU copy (made again if it changed, retired if it went), forgets
   every uuid it remembers that left the store, and makes nothing else. A copy
   the eviction freed because nothing names it stays freed;
-- a material whose textures are not all decoded **waits**. The residency keeps,
-  for each texture, the materials naming it, and for each resident material the
-  copies of the textures it was built from: a texture that arrives wakes those
-  materials and only those. A waiting one is made; a resident one is made again
-  if a texture it was built from differs from the store's copy, or is gone, so a repainted
-  image reaches every material naming it. A texture resync wakes the same way:
-  a material whose textures are the same copies is kept. A material whose GPU
-  copy is gone (freed by the eviction, or retired) lets go of those texture
-  copies, and keeps its links: named again, it is made again;
-- a build the device refuses half way gives back every texture, view and
-  buffer it made, and is tried again on the next run.
+- a material whose textures have no GPU copy yet **waits**: it asks the texture
+  residency for each, in the form its slot reads, and a copy that lands wakes
+  the materials waiting on it and only those. A texture repainted is uploaded
+  once and remakes every material binding it, which keep drawing their old
+  copies until then;
+- a build the device refuses half way gives back the buffer it made, never a
+  texture, and is tried again on the next run.
 
 **The references.** One case no arrival covers: a GPU copy evicted because no
 reference named it (see [Eviction](#eviction)), whose CPU copy stays in the
@@ -364,8 +375,9 @@ caller decides what is kept.
 | An image larger than an empty atlas | No rebuild could hold it, so none is made. Its last good copy is drawn instead, across rebuilds. The refusal is logged once; a new copy is tried on the next frame. |
 | A mesh's vertex buffer | The mesh has no GPU copy, logged as an error. The next frame tries again; once the device accepts, the mesh is uploaded under its uuid. A replaced mesh refused keeps its last good GPU copy meanwhile. |
 | A mesh's index buffer | The same, and the vertex buffer already made for it is given back to the device first. |
-| The material sampler | No material is uploaded while the device refuses it, logged as an error; what arrived meanwhile is tried on the next run. The sampler is made once, the first time the device accepts it, and shared by every material. |
-| A material texture or bind group | That material is not uploaded this run, after a logged error, and every texture, view and buffer its build made is given back. The next run tries it again; a replaced material keeps its last good GPU copy meanwhile. |
+| The material sampler | Made at boot on the app's device (`SharedSamplers`), shared by every material. Without it no material is made off the frame, nor on it. |
+| A texture's upload or view | The texture has no GPU copy, logged as an error, and the materials needing it wait; the next run tries again. |
+| A material's buffer, layout or bind group | That material is not uploaded this run, after a logged error, and the buffer its build made is given back. The next run tries it again; a replaced material keeps its last good GPU copy meanwhile. |
 
 What is *missing* is not a refusal. A material whose textures are not decoded yet
 waits, with no warning, until they land. A mesh with no material reference is

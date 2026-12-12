@@ -232,10 +232,12 @@ fn forward_plus_leaves_the_menu_without_storage_buffers_or_compute() {
         DeviceCaps {
             storage_buffers: true,
             compute: false,
+            ..DeviceCaps::default()
         },
         DeviceCaps {
             storage_buffers: false,
             compute: true,
+            ..DeviceCaps::default()
         },
     ];
     for caps in without {

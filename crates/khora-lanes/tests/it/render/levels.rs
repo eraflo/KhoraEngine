@@ -64,6 +64,7 @@ fn forward_plus_runs_only_with_storage_buffers_and_compute() {
         let caps = DeviceCaps {
             storage_buffers,
             compute,
+            ..DeviceCaps::default()
         };
         assert_eq!(lane.supports(&caps), supported, "{caps:?}");
     }

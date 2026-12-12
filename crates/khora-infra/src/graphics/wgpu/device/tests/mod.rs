@@ -14,10 +14,12 @@
 
 //! The device's tests: its buffer descriptors, its capabilities, how it
 //! holds up when many threads call it at once, the render passes its encoders
-//! begin, and the video memory the platform gives it.
+//! begin, the view formats a texture may be read in, and the video memory
+//! the platform gives it.
 
 mod buffer_descriptor;
 mod caps;
 mod concurrency;
 mod render_pass;
+mod texture_view_formats;
 mod vram;

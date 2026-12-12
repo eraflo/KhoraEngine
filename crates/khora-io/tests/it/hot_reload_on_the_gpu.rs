@@ -26,6 +26,7 @@ use khora_core::asset::{
     StandardMaterial,
 };
 use khora_core::ecs::entity::EntityId;
+use khora_core::gpu::DeviceCaps;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
 use khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_core::renderer::api::command::{
@@ -47,9 +48,12 @@ use khora_core::renderer::api::resource::{
 use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey};
 use khora_core::renderer::error::{RenderError, ResourceError};
 use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice, PipelineSystem};
+use khora_core::residency::Residency;
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-use khora_data::{AssetEviction, AssetStore, ProjectionRegistry};
+use khora_data::gpu::SharedSamplers;
+use khora_data::residency::{MaterialOnGpu, TextureOnGpu};
+use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_telemetry::MetricsRegistry;
 
@@ -104,6 +108,15 @@ impl GpuLedger {
 
     fn destroyed_buffers(&self) -> Vec<BufferId> {
         self.ledger().destroyed_buffers.clone()
+    }
+
+    /// Returns how many textures `width` pixels wide were made.
+    fn textures_of_width(&self, width: u32) -> usize {
+        self.ledger()
+            .textures
+            .iter()
+            .filter(|(_, size)| size.width == width)
+            .count()
     }
 
     /// The size of the texture `view` was made on.
@@ -252,6 +265,13 @@ impl GraphicsDevice for GpuLedger {
     fn supports_feature(&self, _feature_name: &str) -> bool {
         false
     }
+    // A modern GPU: a texture's sRGB form is a view of its one upload.
+    fn caps(&self) -> DeviceCaps {
+        DeviceCaps {
+            view_formats: true,
+            ..DeviceCaps::default()
+        }
+    }
 }
 
 /// A pipeline system whose every material layout is one fixed id.
@@ -350,9 +370,10 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
 }
 
 /// A project on disk, opened as the editor opens one and served into a
-/// runtime with a device, the asset store and its GPU projection, the
-/// material layouts, the eviction, and the reserve the `loading` family
-/// stages its decodes into.
+/// runtime with a device, the asset store, the material layouts, the shared
+/// samplers, the eviction, and the reserve the `loading` family stages its
+/// decodes into. It holds no copy channel: the device copies are made on the
+/// frame.
 struct Project {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -388,7 +409,7 @@ impl Project {
         runtime.resources.insert(store.clone());
         runtime
             .resources
-            .insert(ProjectionRegistry::new(store.clone()));
+            .insert(SharedSamplers::make(&*device).expect("the device makes the samplers"));
         runtime
             .resources
             .insert(Arc::new(MaterialLayouts) as Arc<dyn PipelineSystem>);
@@ -421,7 +442,8 @@ impl Project {
             "asset_reload",
             "asset_resolver",
             "gpu_mesh_sync",
-            "gpu_material_sync",
+            TextureOnGpu::NAME,
+            MaterialOnGpu::NAME,
             "asset_eviction",
         ] {
             let observer = Observer::DataSystem(name);
@@ -644,7 +666,8 @@ fn references_edited_back_are_made_resident_again() {
 ///
 /// One entity names a `.kmat` whose base colour is the image, another an
 /// inline material naming the same image. Once the image is saved larger
-/// and lands, both GPU materials are made again, bound to the new image.
+/// and lands, it is uploaded once, and both GPU materials are made again,
+/// bound to the new image.
 #[test]
 fn a_repainted_texture_remakes_every_material_naming_it_on_the_gpu() {
     let image = "textures/paint.png";
@@ -702,5 +725,10 @@ fn a_repainted_texture_remakes_every_material_naming_it_on_the_gpu() {
             "the material {uuid:?} binds the repainted image"
         );
     }
+    assert_eq!(
+        project.device.textures_of_width(5),
+        1,
+        "the repainted image is uploaded once for both materials"
+    );
     assert_untagged(&world, &entities);
 }

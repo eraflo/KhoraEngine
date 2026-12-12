@@ -18,6 +18,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use khora_core::gpu::DeviceCaps;
 use khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_core::renderer::api::command::{
     BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
@@ -41,8 +42,28 @@ use khora_core::sync::LockExt;
 /// One texture the device created.
 #[derive(Debug, Clone)]
 pub(crate) struct CreatedTexture {
+    pub id: TextureId,
     pub format: TextureFormat,
     pub size: Extent3D,
+    /// The formats its views may take besides its own.
+    pub view_formats: Vec<TextureFormat>,
+}
+
+/// One texture view the device created: the texture it is of, and the format it asked, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CreatedView {
+    pub view: TextureViewId,
+    pub texture: TextureId,
+    pub format: Option<TextureFormat>,
+}
+
+/// One resource the device was asked to destroy, in the order it was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Destroyed {
+    Buffer(BufferId),
+    Texture(TextureId),
+    View(TextureViewId),
+    BindGroup(BindGroupId),
 }
 
 /// One bind group entry the device was handed: its binding and, for a texture
@@ -58,11 +79,13 @@ struct Log {
     next_id: usize,
     buffers_with_data: Vec<(BufferId, Vec<u8>)>,
     textures: Vec<CreatedTexture>,
-    views: Vec<(TextureViewId, TextureId)>,
+    views: Vec<CreatedView>,
     bind_groups: Vec<Vec<BoundEntry>>,
     destroyed_buffers: Vec<BufferId>,
     destroyed_textures: Vec<TextureId>,
     destroyed_views: Vec<TextureViewId>,
+    destroyed_bind_groups: Vec<BindGroupId>,
+    destroyed: Vec<Destroyed>,
     samplers: Vec<SamplerId>,
 }
 
@@ -74,14 +97,28 @@ impl Log {
 }
 
 /// Records every resource created and destroyed; creation succeeds, but for a
-/// sampler while told to refuse them (`refuse_samplers`).
+/// sampler while told to refuse them (`refuse_samplers`), and for a texture
+/// with view formats on a device that has none (`without_view_formats`).
 #[derive(Debug, Default)]
 pub(crate) struct RecordingDevice {
     log: Mutex<Log>,
     refuse_samplers: AtomicBool,
+    /// Whether the device cannot view a texture in another format than its
+    /// own, as an OpenGL or WebGL backend cannot.
+    no_view_formats: bool,
 }
 
 impl RecordingDevice {
+    /// A recording device that cannot view a texture in another format than its own.
+    ///
+    /// Its caps say so, and it refuses a texture asking for view formats.
+    pub fn without_view_formats() -> Self {
+        Self {
+            no_view_formats: true,
+            ..Self::default()
+        }
+    }
+
     /// The bytes of every buffer created with data, in creation order.
     pub fn buffers_with_data(&self) -> Vec<Vec<u8>> {
         self.log
@@ -124,12 +161,22 @@ impl RecordingDevice {
 
     /// The texture a view was created on.
     pub fn texture_of_view(&self, view: TextureViewId) -> Option<TextureId> {
+        self.view(view).map(|created| created.texture)
+    }
+
+    /// The view `view` as it was created, if this device created it.
+    pub fn view(&self, view: TextureViewId) -> Option<CreatedView> {
         self.log
             .lock_recovered()
             .views
             .iter()
-            .find(|(v, _)| *v == view)
-            .map(|(_, texture)| *texture)
+            .find(|created| created.view == view)
+            .copied()
+    }
+
+    /// Every texture view created, in creation order.
+    pub fn views(&self) -> Vec<CreatedView> {
+        self.log.lock_recovered().views.clone()
     }
 
     /// The entries of every bind group created, in creation order.
@@ -143,6 +190,22 @@ impl RecordingDevice {
 
     pub fn destroyed_views(&self) -> Vec<TextureViewId> {
         self.log.lock_recovered().destroyed_views.clone()
+    }
+
+    /// Every bind group destroyed, in order.
+    pub fn destroyed_bind_groups(&self) -> Vec<BindGroupId> {
+        self.log.lock_recovered().destroyed_bind_groups.clone()
+    }
+
+    /// Every resource destroyed, of any kind, in the order the device was asked.
+    pub fn destroyed(&self) -> Vec<Destroyed> {
+        self.log.lock_recovered().destroyed.clone()
+    }
+
+    /// Returns how many resources the device created: buffers, textures, views and bind groups.
+    pub fn created_count(&self) -> usize {
+        let log = self.log.lock_recovered();
+        log.buffers_with_data.len() + log.textures.len() + log.views.len() + log.bind_groups.len()
     }
 
     /// Every sampler created, in creation order.
@@ -217,7 +280,10 @@ impl GraphicsDevice for RecordingDevice {
     fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
         Ok(())
     }
-    fn destroy_bind_group(&self, _id: BindGroupId) -> Result<(), ResourceError> {
+    fn destroy_bind_group(&self, id: BindGroupId) -> Result<(), ResourceError> {
+        let mut log = self.log.lock_recovered();
+        log.destroyed_bind_groups.push(id);
+        log.destroyed.push(Destroyed::BindGroup(id));
         Ok(())
     }
     fn create_buffer(&self, _d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
@@ -235,7 +301,9 @@ impl GraphicsDevice for RecordingDevice {
         Ok(id)
     }
     fn destroy_buffer(&self, id: BufferId) -> Result<(), ResourceError> {
-        self.log.lock_recovered().destroyed_buffers.push(id);
+        let mut log = self.log.lock_recovered();
+        log.destroyed_buffers.push(id);
+        log.destroyed.push(Destroyed::Buffer(id));
         Ok(())
     }
     fn write_buffer(&self, _id: BufferId, _offset: u64, _data: &[u8]) -> Result<(), ResourceError> {
@@ -250,16 +318,25 @@ impl GraphicsDevice for RecordingDevice {
         Box::new(std::future::ready(Ok(())))
     }
     fn create_texture(&self, d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
+        if self.no_view_formats && !d.view_formats.is_empty() {
+            return Err(ResourceError::BackendError(
+                "this device has no view formats".into(),
+            ));
+        }
         let mut log = self.log.lock_recovered();
         let id = TextureId(log.next());
         log.textures.push(CreatedTexture {
+            id,
             format: d.format,
             size: d.size,
+            view_formats: d.view_formats.to_vec(),
         });
         Ok(id)
     }
     fn destroy_texture(&self, id: TextureId) -> Result<(), ResourceError> {
-        self.log.lock_recovered().destroyed_textures.push(id);
+        let mut log = self.log.lock_recovered();
+        log.destroyed_textures.push(id);
+        log.destroyed.push(Destroyed::Texture(id));
         Ok(())
     }
     fn write_texture(
@@ -275,15 +352,21 @@ impl GraphicsDevice for RecordingDevice {
     fn create_texture_view(
         &self,
         texture: TextureId,
-        _d: &TextureViewDescriptor,
+        d: &TextureViewDescriptor,
     ) -> Result<TextureViewId, ResourceError> {
         let mut log = self.log.lock_recovered();
         let id = TextureViewId(log.next());
-        log.views.push((id, texture));
+        log.views.push(CreatedView {
+            view: id,
+            texture,
+            format: d.format,
+        });
         Ok(id)
     }
     fn destroy_texture_view(&self, id: TextureViewId) -> Result<(), ResourceError> {
-        self.log.lock_recovered().destroyed_views.push(id);
+        let mut log = self.log.lock_recovered();
+        log.destroyed_views.push(id);
+        log.destroyed.push(Destroyed::View(id));
         Ok(())
     }
     fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
@@ -315,6 +398,12 @@ impl GraphicsDevice for RecordingDevice {
     }
     fn supports_feature(&self, _feature_name: &str) -> bool {
         false
+    }
+    fn caps(&self) -> DeviceCaps {
+        DeviceCaps {
+            view_formats: !self.no_view_formats,
+            ..DeviceCaps::default()
+        }
     }
 }
 

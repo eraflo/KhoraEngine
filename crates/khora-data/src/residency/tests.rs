@@ -14,7 +14,10 @@
 
 //! Where the residencies sit in the tick.
 
+use khora_core::residency::Residency;
+
 use crate::ecs::{DataSystemRegistration, TickPhase};
+use crate::residency::{MaterialOnGpu, TextureOnGpu};
 
 /// The registered data system called `name`, if any.
 fn data_system(name: &str) -> Option<&'static DataSystemRegistration> {
@@ -25,14 +28,20 @@ fn data_system(name: &str) -> Option<&'static DataSystemRegistration> {
 
 /// **Residencies run before the agents, after the reload.**
 ///
-/// The UI images, the meshes and the materials are made resident in
-/// `PreExtract`, before the Flows project and the agents draw, and after
-/// `asset_reload` replaced the copies of whatever changed, so a changed asset
-/// reaches the device the frame it changed. The mesh and material residencies
-/// keep their registered names, which saves and telemetry know them by.
+/// The UI images, the meshes, the textures and the materials are made
+/// resident in `PreExtract`, before the Flows project and the agents draw,
+/// and after `asset_reload` replaced the copies of whatever changed, so a
+/// changed asset reaches the device the frame it changed. The mesh and
+/// material residencies keep their registered names, which saves and
+/// telemetry know them by.
 #[test]
 fn residency_runs_before_agents() {
-    for name in ["image_on_gpu", "gpu_mesh_sync", "gpu_material_sync"] {
+    for name in [
+        "image_on_gpu",
+        "gpu_mesh_sync",
+        TextureOnGpu::NAME,
+        "gpu_material_sync",
+    ] {
         let Some(residency) = data_system(name) else {
             panic!("the `{name}` residency is not registered");
         };
@@ -49,22 +58,25 @@ fn residency_runs_before_agents() {
     }
 }
 
-/// **Materials are made resident after meshes.**
+/// **Materials are made resident after the textures they bind.**
 ///
-/// `gpu_material_sync` orders after `gpu_mesh_sync`, one order every frame;
-/// both order after the resolver, which stores this frame's copies of the
-/// assets the references name.
+/// The material residency orders after the texture residency, one order
+/// every frame; the meshes, the textures and the materials order after the
+/// resolver, which stores this frame's copies of the assets the references
+/// name.
 #[test]
-fn the_material_residency_runs_after_the_mesh_residency() {
-    let Some(materials) = data_system("gpu_material_sync") else {
-        panic!("the `gpu_material_sync` residency is not registered");
+fn the_material_residency_runs_after_the_texture_residency() {
+    let Some(materials) = data_system(MaterialOnGpu::NAME) else {
+        panic!("the `{}` residency is not registered", MaterialOnGpu::NAME);
     };
     assert!(
-        materials.runs_after.contains(&"gpu_mesh_sync"),
-        "`gpu_material_sync` orders after gpu_mesh_sync; it runs after {:?}",
+        materials.runs_after.contains(&TextureOnGpu::NAME),
+        "`{}` orders after `{}`; it runs after {:?}",
+        MaterialOnGpu::NAME,
+        TextureOnGpu::NAME,
         materials.runs_after
     );
-    for name in ["gpu_mesh_sync", "gpu_material_sync"] {
+    for name in ["gpu_mesh_sync", TextureOnGpu::NAME, MaterialOnGpu::NAME] {
         let Some(residency) = data_system(name) else {
             panic!("the `{name}` residency is not registered");
         };
@@ -372,17 +384,18 @@ mod by_arrival {
     use khora_core::renderer::api::gpu_scene::{create_plane, GpuMesh, Mesh};
     use khora_core::renderer::api::material::GpuMaterial;
     use khora_core::renderer::api::resource::{
-        CpuTexture, SampleCount, TextureDimension, TextureFormat, TextureUsage,
+        CpuTexture, SampleCount, SamplerId, TextureDimension, TextureFormat, TextureUsage,
     };
     use khora_core::renderer::traits::PipelineSystem;
     use khora_core::renderer::GraphicsDevice;
-    use khora_core::residency::Residency;
+    use khora_core::residency::{Form, Residency};
     use khora_core::Runtime;
 
     use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
     use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
-    use crate::residency::MeshOnGpu;
-    use crate::{AssetEviction, AssetStore, ProjectionRegistry};
+    use crate::gpu::SharedSamplers;
+    use crate::residency::{GpuTexture, MaterialOnGpu, MeshOnGpu, TextureForm, TextureOnGpu};
+    use crate::{AssetEviction, AssetStore};
 
     /// The registered data system called `name`.
     fn system(name: &'static str) -> &'static DataSystemRegistration {
@@ -410,8 +423,9 @@ mod by_arrival {
     }
 
     /// A runtime holding what the residencies and the eviction need: the asset
-    /// store, the projection over it, a recording device, the material layouts
-    /// and the eviction service.
+    /// store, a recording device, the material layouts, the shared samplers
+    /// and the eviction service. It holds no copy channel: the copies are
+    /// made on the frame.
     struct Gpu {
         store: AssetStore,
         device: Arc<RecordingDevice>,
@@ -424,9 +438,9 @@ mod by_arrival {
             let device = Arc::new(RecordingDevice::default());
             let mut runtime = Runtime::default();
             runtime.resources.insert(store.clone());
-            runtime
-                .resources
-                .insert(ProjectionRegistry::new(store.clone()));
+            runtime.resources.insert(SharedSamplers {
+                linear_repeat: SamplerId(7),
+            });
             runtime
                 .resources
                 .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
@@ -459,10 +473,14 @@ mod by_arrival {
             world.end_run();
         }
 
-        /// One frame of the residencies: meshes, then materials.
+        /// One frame of the residencies: meshes, textures, then materials.
+        ///
+        /// A material is made the frame after the one it asks its textures
+        /// in: their residency runs first.
         fn frame(&self, world: &mut World) {
             self.run(world, "gpu_mesh_sync");
-            self.run(world, "gpu_material_sync");
+            self.run(world, TextureOnGpu::NAME);
+            self.run(world, MaterialOnGpu::NAME);
         }
 
         /// The end-of-frame eviction.
@@ -525,6 +543,16 @@ mod by_arrival {
                 .expect("the gpu material store")
                 .get(&uuid)
                 .cloned()
+        }
+
+        /// The GPU copy of the texture `uuid` in `form`, if resident.
+        fn gpu_texture(&self, uuid: AssetUUID, form: TextureForm) -> Option<GpuTexture> {
+            self.store
+                .store::<GpuTexture>()
+                .read()
+                .expect("the gpu texture store")
+                .get(&AssetUUID::form_of(uuid, form.label()))
+                .map(|copy| **copy)
         }
     }
 
@@ -798,10 +826,18 @@ mod by_arrival {
         let Some(view) = resident.base_color_view else {
             panic!("the resident material binds its base colour texture");
         };
+        let Some(srgb) = gpu.gpu_texture(texture, TextureForm::Srgb) else {
+            panic!("the texture's sRGB copy is resident");
+        };
+        assert_eq!(
+            view, srgb.view,
+            "the material binds the texture's sRGB copy"
+        );
         assert_eq!(
             gpu.device.texture_of_view(view),
-            resident.base_color_texture,
-            "the view is of the texture the material owns"
+            gpu.gpu_texture(texture, TextureForm::Linear)
+                .map(|linear| linear.texture),
+            "the view is of the texture's one upload"
         );
     }
 
@@ -1044,9 +1080,11 @@ mod by_arrival {
 
     /// **A texture stored again as the same copy remakes no material; another copy does.**
     ///
-    /// The material is built from the texture's copy: the same handle stored
-    /// again changes nothing, while a new handle of equal content is a new
-    /// copy, which the material is made again from.
+    /// The material is built on the texture's GPU copy, made from its CPU
+    /// copy: the same handle stored again changes nothing, while a new handle
+    /// of equal content is a new copy, which the texture and then the
+    /// material are made again from, in one frame. The first frame asks the
+    /// texture, the second makes the material on it.
     #[test]
     fn a_texture_stored_again_remakes_its_material_only_as_another_copy() {
         let gpu = Gpu::new();
@@ -1062,6 +1100,7 @@ mod by_arrival {
                 ..Default::default()
             },
         );
+        gpu.frame(&mut world);
         gpu.frame(&mut world);
         let Some(first) = gpu.gpu_material(material) else {
             panic!("the premise: the material is resident");
@@ -1104,7 +1143,7 @@ mod by_arrival {
     ///
     /// A resident material names a texture. More copies of another texture
     /// arrive in one frame than the journal keeps; the material's texture is
-    /// the same copy, so its GPU copy is kept, not made a second time.
+    /// the same copy, so neither it nor the material is made a second time.
     #[test]
     fn a_texture_resync_remakes_no_material_whose_textures_are_unchanged() {
         let gpu = Gpu::new();
@@ -1121,6 +1160,7 @@ mod by_arrival {
                 ..Default::default()
             },
         );
+        gpu.frame(&mut world);
         gpu.frame(&mut world);
         let Some(before) = gpu.gpu_material(material) else {
             panic!("the premise: the material is resident");
@@ -1141,12 +1181,14 @@ mod by_arrival {
             1,
             "the material is made once"
         );
+        assert_eq!(gpu.device.textures().len(), 1, "the texture is made once");
     }
 
     /// **A texture gone from the store takes its materials off the GPU until it lands again.**
     ///
     /// The material itself does not change: it waits for its texture, with
-    /// no fallback, and is made again the frame the texture lands again.
+    /// no fallback, and is made again the frame the texture lands again. The
+    /// texture's copies go with it, given back at the maintenance.
     #[test]
     fn a_texture_gone_takes_its_materials_off_the_gpu_until_it_lands_again() {
         let gpu = Gpu::new();
@@ -1163,8 +1205,13 @@ mod by_arrival {
             },
         );
         gpu.frame(&mut world);
-        let Some(first) = gpu.gpu_material(material) else {
-            panic!("the premise: the material is resident");
+        gpu.frame(&mut world);
+        assert!(
+            gpu.gpu_material(material).is_some(),
+            "the premise: the material is resident"
+        );
+        let Some(first) = gpu.gpu_texture(paint, TextureForm::Linear) else {
+            panic!("the premise: the texture's copy is resident");
         };
 
         gpu.store
@@ -1177,12 +1224,14 @@ mod by_arrival {
             gpu.gpu_material(material).is_none(),
             "a material whose texture is gone is not resident"
         );
-        gpu.evict(&mut world);
-        let Some(first_texture) = first.base_color_texture else {
-            panic!("the premise: the material owned its texture");
-        };
         assert!(
-            gpu.device.destroyed_textures().contains(&first_texture),
+            gpu.gpu_texture(paint, TextureForm::Srgb).is_none()
+                && gpu.gpu_texture(paint, TextureForm::Linear).is_none(),
+            "the texture's copies are taken off with it"
+        );
+        gpu.evict(&mut world);
+        assert!(
+            gpu.device.destroyed_textures().contains(&first.texture),
             "the GPU copy taken off gives its texture back"
         );
 

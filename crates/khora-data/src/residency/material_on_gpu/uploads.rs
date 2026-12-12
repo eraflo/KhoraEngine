@@ -14,7 +14,7 @@
 
 //! What one material build made on the device, given back unless it succeeds.
 
-use khora_core::renderer::api::resource::{BufferId, TextureId, TextureViewId};
+use khora_core::renderer::api::resource::BufferId;
 use khora_core::renderer::GraphicsDevice;
 
 use super::GPU_MATERIAL_SYNC;
@@ -22,10 +22,9 @@ use super::GPU_MATERIAL_SYNC;
 /// What one material build made on the device, given back unless the build succeeds.
 ///
 /// A build that stops half way leaks nothing, however many times it is tried.
+/// Its textures are their own copies': a build makes none.
 pub(super) struct MaterialUploads<'a> {
     device: &'a dyn GraphicsDevice,
-    textures: Vec<TextureId>,
-    views: Vec<TextureViewId>,
     buffers: Vec<BufferId>,
     /// Set once the build succeeded: its material owns what was made.
     kept: bool,
@@ -36,21 +35,9 @@ impl<'a> MaterialUploads<'a> {
     pub(super) fn new(device: &'a dyn GraphicsDevice) -> Self {
         Self {
             device,
-            textures: Vec::new(),
-            views: Vec::new(),
             buffers: Vec::new(),
             kept: false,
         }
-    }
-
-    /// Notes a texture this build made.
-    pub(super) fn texture(&mut self, texture: TextureId) {
-        self.textures.push(texture);
-    }
-
-    /// Notes a texture view this build made.
-    pub(super) fn view(&mut self, view: TextureViewId) {
-        self.views.push(view);
     }
 
     /// Notes a buffer this build made.
@@ -65,20 +52,10 @@ impl<'a> MaterialUploads<'a> {
 }
 
 impl Drop for MaterialUploads<'_> {
-    /// Gives back, views first, what a build that did not succeed made; errors are logged.
+    /// Gives back what a build that did not succeed made; errors are logged.
     fn drop(&mut self) {
         if self.kept {
             return;
-        }
-        for view in self.views.drain(..) {
-            if let Err(e) = self.device.destroy_texture_view(view) {
-                log::warn!("{GPU_MATERIAL_SYNC}: releasing a texture view failed: {e:?}");
-            }
-        }
-        for texture in self.textures.drain(..) {
-            if let Err(e) = self.device.destroy_texture(texture) {
-                log::warn!("{GPU_MATERIAL_SYNC}: releasing a texture failed: {e:?}");
-            }
         }
         for buffer in self.buffers.drain(..) {
             if let Err(e) = self.device.destroy_buffer(buffer) {

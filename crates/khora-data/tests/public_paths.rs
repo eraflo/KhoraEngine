@@ -93,7 +93,6 @@ mod every_pub_mod {
     use khora_data::gpu as _;
     use khora_data::gpu::eviction as _;
     use khora_data::gpu::ibl as _;
-    use khora_data::gpu::projection as _;
     use khora_data::physics as _;
     use khora_data::physics::collision as _;
     use khora_data::render as _;
@@ -1958,20 +1957,42 @@ fn module_gpu_paths_still_resolve() {
     let _ = khora_data::gpu::ibl::IblBaker::ensure_baked;
     let _ = khora_data::gpu::ibl::IblBaker::bindings;
     is_default::<khora_data::gpu::ibl::IblBaker>();
-    let _ = type_name::<khora_data::gpu::projection::ProjectionRegistry>();
-    let _ = type_name::<khora_data::gpu::ProjectionRegistry>();
-    let _ = type_name::<khora_data::ProjectionRegistry>();
+}
+
+#[test]
+fn module_texture_and_material_residency_paths_resolve() {
+    type Texture = khora_data::residency::TextureOnGpu;
+    type Material = khora_data::residency::MaterialOnGpu;
+    let _ = type_name::<Texture>();
+    let _ = type_name::<Material>();
+    let _ = khora_data::residency::run_residency_off_frame::<Texture>;
+    let _ = khora_data::residency::run_residency_off_frame::<Material>;
+    let _ = |copy: khora_data::residency::GpuTexture| {
+        (copy.texture, copy.view, copy.owns_texture, copy.format)
+    };
+    is_copy::<khora_data::residency::GpuTexture>();
+    is_debug::<khora_data::residency::GpuTexture>();
+    is_eq::<khora_data::residency::GpuTexture>();
+    let _ = [
+        khora_data::residency::TextureForm::Linear,
+        khora_data::residency::TextureForm::Srgb,
+    ];
     same_type(
-        PhantomData::<khora_data::gpu::ProjectionRegistry>,
-        PhantomData::<khora_data::gpu::projection::ProjectionRegistry>,
+        PhantomData::<<Texture as khora_core::residency::Residency>::Form>,
+        PhantomData::<khora_data::residency::TextureForm>,
     );
     same_type(
-        PhantomData::<khora_data::ProjectionRegistry>,
-        PhantomData::<khora_data::gpu::projection::ProjectionRegistry>,
+        PhantomData::<<Material as khora_core::residency::Residency>::Target<'static>>,
+        PhantomData::<khora_data::residency::MaterialProjector<'static>>,
     );
-    let _ = khora_data::gpu::projection::ProjectionRegistry::new;
-    let _ = khora_data::gpu::projection::ProjectionRegistry::sync_materials;
-    is_clone::<khora_data::gpu::projection::ProjectionRegistry>();
+    let _ = |projector: khora_data::residency::MaterialProjector<'static>| {
+        (
+            projector.device,
+            projector.pipelines,
+            projector.sampler,
+            projector.store,
+        )
+    };
 }
 
 #[test]
@@ -2853,7 +2874,6 @@ fn paths_used_by_other_crates_still_resolve() {
     let _ = type_name::<khora_data::EnvironmentMap>(); // khora-sdk
     let _ = type_name::<khora_data::IblBaker>(); // khora-agents
     let _ = khora_data::IblBaker::new; // khora-sdk
-    let _ = khora_data::ProjectionRegistry::new; // khora-sdk
     let _ = type_name::<khora_data::assets::Assets<khora_data::assets::SoundData>>(); // khora-agents, khora-io, khora-lanes
     let _ = type_name::<khora_data::assets::SoundData>(); // khora-io, khora-lanes, khora-sdk
     let _ = type_name::<khora_data::ecs::AudioSource>(); // khora-sdk

@@ -21,7 +21,8 @@ snapshot, atomic loads, game saves and prefab links.
 - Residencies: the trait in `crates/khora-core/src/residency/mod.rs` (`Residency`, `Resident<R>`,
   `DeviceClass`); `register_residency!` and one entry per residency in `crates/khora-data/src/residency/`,
   a file or a folder with its `mod.rs` (`MeshOnGpu` as `gpu_mesh_sync`, `ImageOnGpu` into the UI atlas,
-  `gpu_material_sync` in `material_on_gpu/`: the residency, `projector.rs`, `uploads.rs`).
+  `TextureOnGpu` in `texture_on_gpu/` (a texture's linear upload and its sRGB view, two forms),
+  `MaterialOnGpu` in `material_on_gpu/`: the residency, `projector.rs`, `uploads.rs`).
 - Derive macro: `crates/khora-macros/src/component/` (`mod.rs` the derive, one file per part it builds;
   `saved_view.rs` the component's `Serialize` through a borrowed view of its saved fields and
   `Deserialize` through its mirror; `references.rs` its `AssetReferenceRegistration`).
