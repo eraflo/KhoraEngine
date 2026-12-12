@@ -2289,7 +2289,12 @@ fn every_lane_module_path_names_its_items() {
     let _ = type_name::<khora_core::lane::io::FixedStep>();
     let _ = type_name::<khora_core::lane::io::Budget>();
     let _ = type_name::<khora_core::lane::io::Declaration>();
+    let _ = khora_core::lane::io::Declaration::read_optional::<()>;
+    let _ = |declared: &khora_core::lane::io::Declared<khora_core::lane::guard::SourceKind>| {
+        declared.optional
+    };
     let _ = type_name::<khora_core::lane::io::InputSource<'static>>();
+    let _ = khora_core::lane::io::InputSource::<'static>::optional_entry::<()>;
     let _ = type_name::<khora_core::lane::io::OutputSink<'static>>();
     let _: std::time::Duration = khora_core::lane::io::LOCK_WAIT;
     let _: std::time::Duration = khora_core::lane::io::MAX_LOCK_WAIT;
@@ -2728,6 +2733,8 @@ fn module_residency_paths_still_resolve() {
         (error.residency, error.reason, error.no_room)
     };
     let _ = residency_trait_items::<NoResidency>;
+    let _ = type_name::<khora_core::residency::CopyTarget<'static>>();
+    let _ = |target: khora_core::residency::CopyTarget<'static>| target.device;
 }
 
 /// Names every item of the `Residency` trait.
@@ -2738,6 +2745,7 @@ fn residency_trait_items<R: khora_core::residency::Residency>() {
     let _ = R::make;
     let _ = R::release;
     let _ = R::reclaim;
+    let _ = R::copy_target;
 }
 
 /// A residency that makes nothing, to name the trait's items on.

@@ -88,6 +88,8 @@ pub struct Declared<K> {
     pub ty: TypeId,
     /// That type's name, for messages.
     pub type_name: &'static str,
+    /// Whether the lane runs without it: boot does not require the runtime to hold it.
+    pub optional: bool,
 }
 
 impl<K> Declared<K> {
@@ -97,6 +99,7 @@ impl<K> Declared<K> {
             kind,
             ty: TypeId::of::<T>(),
             type_name: std::any::type_name::<T>(),
+            optional: false,
         }
     }
 }
@@ -118,6 +121,21 @@ impl Declaration {
         kind: SourceKind,
     ) -> &mut Self {
         self.inputs.push(Declared::of::<T>(field, kind));
+        self
+    }
+
+    /// Declares the input `field`, read from `kind` as the type `T`, which the lane can run without.
+    ///
+    /// It counts in the contention like any read; boot does not require the runtime to hold it.
+    pub fn read_optional<T: ?Sized + 'static>(
+        &mut self,
+        field: &'static str,
+        kind: SourceKind,
+    ) -> &mut Self {
+        self.inputs.push(Declared {
+            optional: true,
+            ..Declared::of::<T>(field, kind)
+        });
         self
     }
 

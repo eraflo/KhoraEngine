@@ -14,18 +14,18 @@
 
 //! [`ResidencyLedger`]: what the runner keeps about one residency's copies.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::residency::Residency;
 use khora_core::sync::LockExt;
 
-use super::MadeFrom;
+use super::{MadeFrom, MadeWith};
 
 /// What the runner keeps about the copies of the residency `R`, beside them in the asset store.
 ///
-/// Its locks are taken in this order: `made`, then `asked` or `retired`, each a leaf.
+/// Its locks are taken in this order: `made`, then `asked`, `retired` or `in_flight`, each a leaf.
 /// No lock of one ledger is held while another residency's is taken.
 pub struct ResidencyLedger<R: Residency> {
     /// What each copy was made from, and which wait.
@@ -34,6 +34,9 @@ pub struct ResidencyLedger<R: Residency> {
     pub(crate) retired: Mutex<Vec<AssetHandle<R::Resident>>>,
     /// The sources a dependent residency waits for, made on the next run.
     pub(crate) asked: Mutex<HashSet<AssetUUID>>,
+    /// The copies filed to be made off the frame, each with the source
+    /// generation and the dependencies' copies it is made from.
+    pub(crate) in_flight: Mutex<HashMap<AssetUUID, (u64, MadeWith)>>,
 }
 
 impl<R: Residency> Default for ResidencyLedger<R> {
@@ -42,6 +45,7 @@ impl<R: Residency> Default for ResidencyLedger<R> {
             made: Mutex::new(MadeFrom::default()),
             retired: Mutex::new(Vec::new()),
             asked: Mutex::new(HashSet::new()),
+            in_flight: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -57,8 +61,17 @@ impl<R: Residency> ResidencyLedger<R> {
         self.made.lock_recovered().is_waiting(uuid)
     }
 
-    /// Returns whether a copy, made or waiting, depends on `uuid`.
+    /// Returns whether a copy, made, waiting or in flight, depends on `uuid`.
+    ///
+    /// A copy in flight holds the dependencies it is made on until it lands:
+    /// none is evicted from under it.
     pub fn depends_on(&self, uuid: &AssetUUID) -> bool {
-        self.made.lock_recovered().depends_on(uuid)
+        if self.made.lock_recovered().depends_on(uuid) {
+            return true;
+        }
+        self.in_flight
+            .lock_recovered()
+            .values()
+            .any(|(_, with)| with.iter().any(|(dependency, _)| dependency == uuid))
     }
 }

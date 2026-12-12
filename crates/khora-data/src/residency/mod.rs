@@ -25,7 +25,8 @@ mod runner;
 pub use image_on_gpu::{AtlasTarget, ImageOnGpu};
 pub use mesh_on_gpu::MeshOnGpu;
 pub use runner::{
-    named_since, run_residency, MadeFrom, MadeWith, ResidencyLedger, ResidencyRegistration, Wanted,
+    named_since, run_residency, take_in_copies, CopyRequest, MadeCopy, MadeFrom, MadeWith,
+    ResidencyLedger, ResidencyRegistration, Wanted, COPY_BACKLOG,
 };
 
 /// Registers a residency's `DataSystem`: at `PreExtract`, after the asset

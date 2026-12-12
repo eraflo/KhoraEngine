@@ -21,7 +21,7 @@ use std::sync::Arc;
 use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::resource::{BufferDescriptor, BufferUsage, IndexFormat};
 use khora_core::renderer::GraphicsDevice;
-use khora_core::residency::{DeviceClass, Residency, ResidencyError};
+use khora_core::residency::{CopyTarget, DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
 
 /// A mesh, as GPU buffers.
@@ -39,6 +39,10 @@ impl Residency for MeshOnGpu {
             .backends
             .get::<Arc<dyn GraphicsDevice>>()
             .map(|device| &**device)
+    }
+
+    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
+        Some(from.device)
     }
 
     fn make(mesh: &Mesh, device: &mut &dyn GraphicsDevice) -> Result<GpuMesh, ResidencyError> {

@@ -28,6 +28,8 @@
 //! into a staging a reserve then receives, and what it left in its fields
 //! given back. It reads no `World`, no bus, and locks nothing.
 
+mod copies;
+
 use std::any::{Any, TypeId};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -48,6 +50,7 @@ use khora_core::lane::{LaneBus, Lease, OutputDeck, Reserve, Staging};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
+use khora_data::residency::CopyRequest;
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
 };
@@ -339,14 +342,16 @@ fn declarations(module: &str) -> ScriptDeclarations {
 
 // ─── The runtime ────────────────────────────────────────────────────────────
 
-/// A runtime as the engine wires the `loading` family: the four request
-/// channels and the four loaders — and handles on each, for the test.
+/// A runtime as the engine wires the `loading` family: the five request
+/// channels and the four loaders — and handles on each, for the test. It
+/// holds no asset store and no device, so no copy is made.
 struct Filed {
     runtime: Runtime,
     indexes: Channel<IndexRequest>,
     scenes: Channel<SceneLoadRequest>,
     scripts: Channel<CompileRequest>,
     assets: Channel<DecodeRequest>,
+    copies: Channel<CopyRequest>,
     loading: Arc<FakeLoading>,
     compiler: Arc<FakeCompiler>,
     decoding: Arc<FakeDecoding>,
@@ -364,6 +369,14 @@ fn install_indexing(runtime: &mut Runtime, indexing: &Arc<FakeIndexing>) -> Chan
     indexes
 }
 
+/// Installs in `runtime` the copy request channel: the family's lanes take
+/// it whatever kind of load a test files.
+fn install_copies(runtime: &mut Runtime) -> Channel<CopyRequest> {
+    let copies = Channel::<CopyRequest>::bounded(64, WhenFull::Reject);
+    runtime.resources.insert(copies.clone());
+    copies
+}
+
 impl Filed {
     /// Nothing filed yet; the decoder knows `known`, the compiler is
     /// `compiler`.
@@ -376,6 +389,7 @@ impl Filed {
         let indexing = FakeIndexing::new();
         let mut runtime = Runtime::new();
         let indexes = install_indexing(&mut runtime, &indexing);
+        let copies = install_copies(&mut runtime);
         runtime.resources.insert(scenes.clone());
         runtime.resources.insert(scripts.clone());
         runtime.resources.insert(assets.clone());
@@ -394,6 +408,7 @@ impl Filed {
             scenes,
             scripts,
             assets,
+            copies,
             loading,
             compiler,
             decoding,
@@ -470,6 +485,7 @@ impl Filed {
             && self.scenes.is_empty()
             && self.scripts.is_empty()
             && self.assets.is_empty()
+            && self.copies.is_empty()
     }
 }
 
@@ -1131,6 +1147,7 @@ fn a_decoder_that_panics_loses_no_scene_load_taken_beside_it() {
     let loading = FakeLoading::new(&scenes);
     let mut runtime = Runtime::new();
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
+    let _copies = install_copies(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -1229,6 +1246,7 @@ fn a_compiler_that_panics_on_one_root_fails_that_root_alone() {
     let decoding = FakeDecoding::knowing(&[(uuid("a.png"), 7)]);
     let mut runtime = Runtime::new();
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
+    let _copies = install_copies(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -1539,6 +1557,7 @@ fn a_panicking_compile_still_lands_its_tickets() {
     let loading = FakeLoading::new(&scenes);
     let mut runtime = Runtime::new();
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
+    let _copies = install_copies(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -1645,6 +1664,7 @@ fn a_compile_done_whose_root_was_unmounted_while_it_waited_is_abandoned_and_only
     let compiler = Arc::new(LeasingCompiler::default());
     let mut runtime = Runtime::new();
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
+    let _copies = install_copies(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());

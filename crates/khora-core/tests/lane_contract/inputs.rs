@@ -24,7 +24,9 @@ use khora_core::lane::io::{Budget, Declaration, Declared, FrameId, InputSource, 
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::Runtime;
 
-use crate::fixtures::{Contacts, Counter, EveryInput, MixSettings, Positions, SharedCounter};
+use crate::fixtures::{
+    Contacts, Counter, EveryInput, MaybeMixInputs, MixSettings, Positions, SharedCounter,
+};
 
 /// The comparable part of a declared input: field, source, type.
 fn entries(declared: &[Declared<SourceKind>]) -> BTreeSet<(&'static str, SourceKind, TypeId)> {
@@ -188,5 +190,59 @@ fn an_optional_budget_is_none_until_one_is_lent() {
         [("budget", SourceKind::Budget, TypeId::of::<Budget>())]
             .into_iter()
             .collect()
+    );
+}
+
+/// **An optional resource is fetched when the runtime holds it, `None` when
+/// not**: never refused, and the fetch reaches the read it declared either way.
+#[test]
+fn an_optional_resource_is_fetched_when_held_and_none_when_not() {
+    let frame = FrameId(4);
+    let bus = LaneBus::new();
+    let mut held = Runtime::new();
+    held.resources.insert(MixSettings { gain: 2.0 });
+    let bare = Runtime::new();
+
+    let mut source = InputSource::new(frame, &bus, &held);
+    let inputs = MaybeMixInputs::fetch(&mut source).expect("an optional read is never refused");
+    assert_eq!(inputs.settings, Some(&MixSettings { gain: 2.0 }));
+    assert_eq!(
+        entries(source.touched().inputs()),
+        [(
+            "settings",
+            SourceKind::Resource,
+            TypeId::of::<MixSettings>()
+        )]
+        .into_iter()
+        .collect(),
+        "the fetch reached the read it declared"
+    );
+
+    let mut source = InputSource::new(frame, &bus, &bare);
+    let inputs = MaybeMixInputs::fetch(&mut source).expect("an optional read is never refused");
+    assert_eq!(inputs.settings, None, "`None` when the runtime holds none");
+    assert_eq!(
+        source.optional_entry::<MixSettings>("settings", SourceKind::Resource),
+        None,
+        "the source itself answers `None`"
+    );
+    assert_eq!(
+        entries(source.touched().inputs()),
+        [(
+            "settings",
+            SourceKind::Resource,
+            TypeId::of::<MixSettings>()
+        )]
+        .into_iter()
+        .collect(),
+        "a read of nothing is still reached"
+    );
+
+    let mut declared = Declaration::default();
+    declared.read_optional::<MixSettings>("settings", SourceKind::Resource);
+    assert!(
+        declared.inputs().iter().all(|input| input.optional),
+        "`read_optional` declares an optional read: {:?}",
+        declared.inputs()
     );
 }

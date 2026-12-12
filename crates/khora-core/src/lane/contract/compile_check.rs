@@ -154,6 +154,18 @@ impl<'f, T: Any + Send + Sync> ResourceField<'f> for &'f T {
         src.entry::<T>(field, SourceKind::Resource)
     }
 }
+/// `Option<&'f T>`, a runtime entry the lane can run without.
+///
+/// Declared like any read, so it counts in the contention; boot does not
+/// require the runtime to hold it, and the fetch gives `None` without it.
+impl<'f, T: Any + Send + Sync> ResourceField<'f> for Option<&'f T> {
+    fn declare(d: &mut Declaration, field: &'static str) {
+        d.read_optional::<T>(field, SourceKind::Resource);
+    }
+    fn fetch(src: &mut InputSource<'f>, field: &'static str) -> Result<Self, InputRefusal> {
+        Ok(src.optional_entry::<T>(field, SourceKind::Resource))
+    }
+}
 
 /// A field type `#[locked]` accepts: `Locked<'f, T>`.
 #[diagnostic::on_unimplemented(

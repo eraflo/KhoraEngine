@@ -100,6 +100,12 @@ pub(super) fn install_engine_resources(runtime: &mut Runtime, input_events: &Cha
         runtime.resources.insert(khora_core::lane::Reserve::new());
     }
 
+    // Where the residencies file the device copies the `loading` family
+    // makes off the frame.
+    runtime
+        .resources
+        .insert(khora_data::residency::CopyRequest::channel());
+
     // Which families run, known from setup on.
     runtime
         .resources

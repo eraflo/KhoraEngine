@@ -38,6 +38,10 @@ use crate::asset::{Asset, AssetHandle, AssetUUID, Stored};
 use crate::sync::RwLockExt;
 use crate::Runtime;
 
+mod copy_target;
+
+pub use copy_target::CopyTarget;
+
 /// The kind of device a residency makes its residents on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceClass {
@@ -115,6 +119,19 @@ pub trait Residency: Send + Sync + 'static {
     ///
     /// `None` while one of them is missing: nothing is made or released.
     fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
+
+    /// Returns the target a copy is made on off the frame, from `from`.
+    ///
+    /// `None` makes every copy on the frame, through [`target`](Self::target):
+    /// a target the frame locks (an atlas) is never reached off it. `None` by default.
+    ///
+    /// Off the frame a copy refused for want of room is refused like any
+    /// other, never [`reclaim`](Self::reclaim)ed: a target that packs its
+    /// residents makes them on the frame.
+    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<Self::Target<'a>> {
+        let _ = from;
+        None
+    }
 
     /// Makes the resident of `source` on `target`.
     ///

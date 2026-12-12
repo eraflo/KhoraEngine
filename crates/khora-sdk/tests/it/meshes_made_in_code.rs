@@ -55,6 +55,9 @@ fn triangle() -> Mesh {
 /// reference `add_mesh` gave it.
 type MadeInSetup = Arc<Mutex<Option<(EntityId, AssetRef<Mesh>)>>>;
 
+/// How many frames a GPU copy made off the frame may take to land.
+const MAX_FRAMES: usize = 500;
+
 /// An application whose setup spawns one entity drawn with a mesh made in code.
 struct MadeInCode {
     made: MadeInSetup,
@@ -84,8 +87,8 @@ impl khora_sdk::EngineApp for MadeInCode {
 
 /// **A mesh made in code draws, and a scene save leaves it out, said so.**
 /// `add_mesh` gives an `AssetRef::Made` whose mesh is in the engine's asset
-/// store; after two frames it is resident and its entity is in the render
-/// view. Saving the scene reports the reference `NotSaved` on that entity,
+/// store; once its GPU copy, made off the frame, lands, it is resident and
+/// its entity is in the render view. Saving the scene reports the reference `NotSaved` on that entity,
 /// and the file holds the entity without it.
 #[test]
 fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
@@ -105,9 +108,7 @@ fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
         runtime,
     );
     let frame_runtime = Arc::clone(engine.runtime());
-    for _ in 0..2 {
-        engine.tick_with_runtime(Arc::clone(&frame_runtime));
-    }
+    engine.tick_with_runtime(Arc::clone(&frame_runtime));
 
     let (entity, mesh) = made
         .lock()
@@ -125,9 +126,19 @@ fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
         store.store::<Mesh>().read_recovered().contains(&uuid),
         "the mesh made in code is not in the engine's asset store"
     );
+    // The copy is made off the frame: it lands at the boundary of a frame
+    // after the `loading` family's run ended.
+    let resident = (0..MAX_FRAMES).any(|_| {
+        if store.store::<GpuMesh>().read_recovered().contains(&uuid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        engine.tick_with_runtime(Arc::clone(&frame_runtime));
+        false
+    }) || store.store::<GpuMesh>().read_recovered().contains(&uuid);
     assert!(
-        store.store::<GpuMesh>().read_recovered().contains(&uuid),
-        "the mesh made in code was not made resident"
+        resident,
+        "the mesh made in code was not made resident within {MAX_FRAMES} frames"
     );
     let world = engine
         .game_world_mut()
@@ -195,12 +206,12 @@ impl khora_sdk::EngineApp for MadeInPlay {
     }
 }
 
-/// **A mesh made in code during play is drawn the frame it is made.** The
-/// update that makes it runs before the resolver and the residency, so after
-/// that one frame its GPU copy is resident and its entity is in the render
-/// view, naming it.
+/// **A mesh made in code during play is drawn once its GPU copy lands.** The
+/// residency files its copy, the `loading` family makes it off the frame, and a
+/// later frame's boundary lands it: within a bounded number of frames it is
+/// resident and its entity is in the render view, naming it.
 #[test]
-fn a_mesh_made_in_code_during_play_is_drawn_the_frame_it_is_made() {
+fn a_mesh_made_in_code_during_play_is_drawn_once_its_copy_lands() {
     let made: MadeInSetup = Arc::default();
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
@@ -230,9 +241,19 @@ fn a_mesh_made_in_code_during_play_is_drawn_the_frame_it_is_made() {
         .resources
         .get::<AssetStore>()
         .expect("the engine's asset store");
+    // The copy is made off the frame: it lands at the boundary of a frame
+    // after the `loading` family's run ended.
+    let resident = (0..MAX_FRAMES).any(|_| {
+        if store.store::<GpuMesh>().read_recovered().contains(&uuid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        engine.tick_with_runtime(Arc::clone(&frame_runtime));
+        false
+    }) || store.store::<GpuMesh>().read_recovered().contains(&uuid);
     assert!(
-        store.store::<GpuMesh>().read_recovered().contains(&uuid),
-        "the mesh made in play is not resident after its frame"
+        resident,
+        "the mesh made in play is not resident within {MAX_FRAMES} frames"
     );
     let world = engine
         .game_world_mut()

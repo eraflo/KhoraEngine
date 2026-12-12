@@ -101,7 +101,8 @@ competes for the frame instead of stealing it.
 
 The `loading` family loads more than assets: project indexes, scene loads and
 script compiles go through it too. Each is a **kind of work** registered for the
-family (`IndexWork`, `SceneWork`, `CompileWork`, `DecodeWork`), with its own
+family (`IndexWork`, `SceneWork`, `CompileWork`, `DecodeWork`, and `CopyWork`,
+which writes a mesh to the GPU, see [Residency](./residency.md#copies-made-off-the-frame)), with its own
 requests, its own loader and its own price per unit; its lanes do whatever kinds
 are registered, so a new kind changes neither. Its two lanes differ in how much one run
 takes (the levels are listed in

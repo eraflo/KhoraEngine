@@ -134,6 +134,13 @@ pub struct MixInputs<'f> {
     pub settings: &'f MixSettings,
 }
 
+/// What a mix lane reads that can mix without settings.
+#[derive(LaneInputs)]
+pub struct MaybeMixInputs<'f> {
+    #[resource]
+    pub settings: Option<&'f MixSettings>,
+}
+
 /// What the echo lane reads: the mix family's output, from an earlier phase.
 #[derive(LaneInputs)]
 pub struct EchoInputs<'f> {
@@ -331,6 +338,37 @@ impl Lane for OtherBalancedMixLane {
         out: &mut MixOutputs,
     ) -> Result<LaneReport, LaneError> {
         out.mixed = MixedFrames(2);
+        Ok(LaneReport::default())
+    }
+}
+
+/// Mixes at the `Balanced` level, with the runtime's `MixSettings` when it holds them.
+#[derive(Default)]
+pub struct MaybeMixLane;
+
+impl Lane for MaybeMixLane {
+    type Family = MixFamily;
+    type Inputs<'f> = MaybeMixInputs<'f>;
+
+    fn levels(&self) -> &[Level] {
+        MIX_LEVELS
+    }
+
+    fn cost(&self, _level: usize, _inputs: &MaybeMixInputs<'_>) -> Cost {
+        Cost::default()
+    }
+
+    fn record(
+        &mut self,
+        _level: usize,
+        inputs: &mut MaybeMixInputs<'_>,
+        out: &mut MixOutputs,
+    ) -> Result<LaneReport, LaneError> {
+        out.mixed = MixedFrames(
+            inputs
+                .settings
+                .map_or(0, |settings| settings.gain.round() as u32),
+        );
         Ok(LaneReport::default())
     }
 }

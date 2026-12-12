@@ -193,6 +193,30 @@ residency, the stored sources without a copy named again. For each:
 - **current** (same generations, copy held) → nothing;
 - otherwise `make`. The new copy replaces the old one, which is retired.
 
+### Copies made off the frame
+
+Writing a copy to a device takes time, and the frame does not have to wait for
+it. A residency whose copy can be made on what the `loading` family reads
+(`Residency::copy_target`, given a `CopyTarget`: the device) has its copies
+made off the frame, when the runtime holds the copy channel (the SDK installs
+it):
+
+1. the runner, instead of `make`, files a `CopyRequest` (the uuid, the source's
+   generation, the dependencies' copies) — once per generation: the copy in
+   flight is remembered beside the others in the ledger;
+2. the `loading` family's `copies` kind of work (`CopyWork`, after the decodes)
+   makes it, under the budget the DCC lends, and stages a `MadeCopy` under a
+   lease that holds while the source keeps its generation;
+3. at a frame's boundary, `residency_intake` lands it if it is still the copy in
+   flight and its source and dependencies are still those it was made from. The
+   copy it replaces is retired.
+
+Until then the frame keeps drawing the copy it has. A copy whose lease broke, or
+that is stale when it lands, is retired, released at the next maintenance, and
+made again from what is there now; a refused one is tried again on the next run.
+A residency with no `copy_target` (the UI image atlas, which the frame locks), or a
+runtime without the channel, makes its copies on the frame as above.
+
 A copy retired takes every copy made on it with it, at once, in every
 residency depending on it: none stays bound to a copy the maintenance releases,
 even while its own residency does not run. They are made again from the new

@@ -21,7 +21,10 @@
 //! A copy replaced or taken off is retired, and released at the next
 //! maintenance, after the frame's render.
 
+mod copy_request;
+mod intake;
 mod ledger;
+mod made_copy;
 mod made_from;
 mod registration;
 mod wanted;
@@ -30,12 +33,17 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset};
+use khora_core::event::Channel;
 use khora_core::lane::OutputDeck;
-use khora_core::residency::Residency;
+use khora_core::renderer::GraphicsDevice;
+use khora_core::residency::{CopyTarget, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
+pub use copy_request::{CopyRequest, COPY_BACKLOG};
+pub use intake::take_in_copies;
 pub use ledger::ResidencyLedger;
+pub use made_copy::MadeCopy;
 pub use made_from::{MadeFrom, MadeWith};
 pub use registration::ResidencyRegistration;
 pub use wanted::Wanted;
@@ -91,6 +99,7 @@ struct Runner<'a, R: Residency> {
 
 impl<R: Residency> Runner<'_, R> {
     fn run(&self, target: &mut R::Target<'_>) {
+        let filing = self.filing();
         let mut queue = self.candidates();
         let mut reclaimed = false;
         while let Some(uuid) = queue.pop_front() {
@@ -101,6 +110,7 @@ impl<R: Residency> Runner<'_, R> {
             let Some((source, generation)) = source else {
                 self.retire(&uuid);
                 self.ledger.made.lock_recovered().forget(&uuid);
+                self.ledger.in_flight.lock_recovered().remove(&uuid);
                 continue;
             };
             if self.registration.wanted == Wanted::Dependency
@@ -109,6 +119,7 @@ impl<R: Residency> Runner<'_, R> {
                 // No copy depends on it: one held would go stale unseen.
                 self.retire(&uuid);
                 self.ledger.made.lock_recovered().forget(&uuid);
+                self.ledger.in_flight.lock_recovered().remove(&uuid);
                 continue;
             }
 
@@ -142,6 +153,7 @@ impl<R: Residency> Runner<'_, R> {
             if missing {
                 self.retire(&uuid);
                 self.ledger.made.lock_recovered().wait(uuid, linked);
+                self.ledger.in_flight.lock_recovered().remove(&uuid);
                 continue;
             }
             if self
@@ -151,6 +163,12 @@ impl<R: Residency> Runner<'_, R> {
                 .is_current(&uuid, generation, &with)
                 && self.copies.read_recovered().contains(&uuid)
             {
+                continue;
+            }
+
+            if let Some(channel) = filing {
+                // The current copy stays until the one filed lands.
+                self.file(channel, uuid, generation, with);
                 continue;
             }
 
@@ -191,6 +209,56 @@ impl<R: Residency> Runner<'_, R> {
                 }
             }
         }
+    }
+
+    /// Returns the channel the copies are filed on, when they are made off the frame.
+    ///
+    /// They are when the residency can make a copy on what the copy work
+    /// reads and the runtime holds the channel the `loading` family takes;
+    /// otherwise the frame makes them.
+    fn filing(&self) -> Option<&Channel<CopyRequest>> {
+        let channel = self.runtime.look_up::<Channel<CopyRequest>>()?;
+        let device = self.runtime.look_up::<Arc<dyn GraphicsDevice>>()?;
+        R::copy_target(&CopyTarget { device: &**device })
+            .is_some()
+            .then_some(channel)
+    }
+
+    /// Files the copy of `uuid`, from the source generation `generation` and
+    /// `with`, unless that very copy is in flight.
+    ///
+    /// A channel full refuses it: it is filed again on the next run.
+    fn file(
+        &self,
+        channel: &Channel<CopyRequest>,
+        uuid: AssetUUID,
+        generation: u64,
+        with: MadeWith,
+    ) {
+        let filed = self
+            .ledger
+            .in_flight
+            .lock_recovered()
+            .get(&uuid)
+            .is_some_and(|(filed, filed_with)| *filed == generation && *filed_with == with);
+        if filed {
+            return;
+        }
+        let dropped = channel.dropped();
+        channel.send(CopyRequest {
+            uuid,
+            residency: R::NAME,
+            generation,
+            with: with.clone(),
+        });
+        if channel.dropped() > dropped {
+            self.ledger.made.lock_recovered().refuse(uuid);
+            return;
+        }
+        self.ledger
+            .in_flight
+            .lock_recovered()
+            .insert(uuid, (generation, with));
     }
 
     /// Returns every uuid whose copy may differ from its source, once each.

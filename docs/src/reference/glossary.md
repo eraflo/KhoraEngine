@@ -908,7 +908,7 @@ waiting, and how units are done. A family's lanes read every kind through one
 (`WorkOutputs<F>`); the kinds go in the order their `AFTER` gives. Each kind's
 fields are declared as the lane's own, so the family's
 [contention](#contention) stays derived. The `loading` family's kinds: project
-indexes, scene loads, script compiles, asset decodes. See
+indexes, scene loads, script compiles, asset decodes, device copies. See
 [Add a family](../how-to/add-a-family.md#kinds-of-work-added-by-registration).
 
 ### Watchdog (Ergon)

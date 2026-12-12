@@ -210,6 +210,16 @@ impl<'f> InputSource<'f> {
         })
     }
 
+    /// Returns the runtime entry `T`, read without locking, or `None` when the runtime holds none.
+    pub fn optional_entry<T: Send + Sync + 'static>(
+        &mut self,
+        field: &'static str,
+        kind: SourceKind,
+    ) -> Option<&'f T> {
+        self.touched.read_optional::<T>(field, kind);
+        self.runtime.look_up::<T>()
+    }
+
     /// Returns the runtime entry registered as `Arc<Mutex<T>>`, locked.
     ///
     /// Every lock of one fetch shares one deadline from its first wait: the

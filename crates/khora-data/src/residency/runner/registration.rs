@@ -15,11 +15,13 @@
 //! [`ResidencyRegistration`]: a residency, as the runner and the eviction reach it without its type.
 
 use khora_core::asset::{Asset, AssetHandle, AssetKind, AssetUUID};
-use khora_core::residency::Residency;
+use khora_core::lane::Lease;
+use khora_core::residency::{CopyTarget, Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
-use super::{ResidencyLedger, Wanted};
+use super::made_copy::Outcome;
+use super::{CopyRequest, MadeCopy, ResidencyLedger, Wanted};
 use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
 
 /// A residency, registered by [`register_residency!`](crate::register_residency).
@@ -48,6 +50,11 @@ pub struct ResidencyRegistration {
     pub copy_arrivals: fn(&AssetStore, &'static str) -> ArrivalsRead,
     /// Retires each of its copies made on the device copy of a dependency's uuid.
     pub unbind: fn(&AssetStore, AssetUUID),
+    /// Makes the copy a request names, off the frame, on a copy target.
+    ///
+    /// The copy is staged under the lease returned, which holds while the
+    /// source is at the request's generation; a panic of the make is a refusal.
+    pub make_off_frame: fn(&AssetStore, &CopyTarget<'_>, CopyRequest) -> (MadeCopy, Option<Lease>),
 }
 
 inventory::collect!(ResidencyRegistration);
@@ -67,6 +74,7 @@ impl ResidencyRegistration {
             depends_on: depends_on::<R>,
             copy_arrivals: copy_arrivals::<R>,
             unbind: unbind::<R>,
+            make_off_frame: make_off_frame::<R>,
         }
     }
 
@@ -271,4 +279,57 @@ fn copy_arrivals<R: Residency>(store: &AssetStore, reader: &'static str) -> Arri
         .store::<R::Resident>()
         .read_recovered()
         .arrivals(reader)
+}
+
+fn make_off_frame<R: Residency>(
+    store: &AssetStore,
+    target: &CopyTarget<'_>,
+    request: CopyRequest,
+) -> (MadeCopy, Option<Lease>) {
+    let CopyRequest {
+        uuid,
+        generation,
+        with,
+        ..
+    } = request;
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    let sources = store.store::<R::Source>();
+    let source = {
+        let held = sources.read_recovered();
+        (held.generation(&uuid) == Some(generation))
+            .then(|| held.get(&uuid).cloned())
+            .flatten()
+    };
+    let outcome = match (source, R::copy_target(target)) {
+        (Some(source), Some(mut target)) => {
+            // A make that panics fails this copy alone.
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                R::make(&source, &mut target)
+            }));
+            match made {
+                Ok(Ok(copy)) => Outcome::Made(copy),
+                Ok(Err(refusal)) => Outcome::Refused(refusal),
+                Err(panic) => {
+                    let why = panic
+                        .downcast_ref::<&str>()
+                        .map(|why| (*why).to_owned())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "no message".to_owned());
+                    Outcome::Refused(ResidencyError::refused(
+                        R::NAME,
+                        format!("making the copy panicked: {why}"),
+                    ))
+                }
+            }
+        }
+        _ => Outcome::NotMade,
+    };
+    // Only a copy made can go stale: it holds while its source is the one it was made from.
+    let lease = matches!(outcome, Outcome::Made(_)).then(|| {
+        Lease::new(move || sources.read_recovered().generation(&uuid) == Some(generation))
+    });
+    (
+        MadeCopy::of::<R>(ledger, uuid, generation, with, outcome),
+        lease,
+    )
 }

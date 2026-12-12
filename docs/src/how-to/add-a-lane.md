@@ -103,7 +103,7 @@ pub struct SpatialMixingInputs<'f> {
 | `#[frame]` | `Target`, `SceneTarget`, `ClearColor` or `FixedStep` | The frame's target (`SceneTarget` refuses one without depth), its clear colour, or the family's fixed step. |
 | `#[deck]` | `Option<&'f T>` | A deck slot an earlier phase may have written. |
 | `#[resident]` | `&'f Resident<R>` | What a residency made usable. |
-| `#[resource]` | `&'f T` | A runtime entry, read without locking. |
+| `#[resource]` | `&'f T` or `Option<&'f T>` | A runtime entry, read without locking. `Option` for an entry the lane can run without (a GPU device, on a headless runtime): boot does not require it. |
 | `#[locked]` | `Locked<'f, T>` | A runtime entry registered as `Arc<Mutex<T>>`, locked for the record. |
 | `#[budget]` | `Budget` or `Option<Budget>` | The time lent to the lane; `Option` for a lane that may run before anything is lent. |
 | `#[take]` | `Vec<T>` | The requests of the family's `Take` mailbox on the runtime's `Channel<T>`, drained. |
@@ -122,7 +122,7 @@ Nothing fails when you declare too much: the frame is just slower.
 
 > A lane never queries the World: it reads the View a `Flow` published — see
 > [Add a flow](./add-a-flow.md). Boot refuses a lane that reads a resource the
-> runtime does not hold, a deck slot no earlier phase writes, or a `FixedStep` its
+> runtime does not hold (unless it is an `Option`), a deck slot no earlier phase writes, or a `FixedStep` its
 > family does not have.
 
 ## Step 3 — Implement `Lane`

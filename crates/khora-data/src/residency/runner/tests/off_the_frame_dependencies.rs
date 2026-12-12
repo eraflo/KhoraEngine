@@ -1,0 +1,507 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Copies made off the frame on their dependencies' copies, both made off the frame.
+//!
+//! `Firing` copies the slips a glaze depends on, only those; `Glazing`
+//! copies the glazes a `Rack` names, after the slips. Both upload their
+//! source's label to a recording device, and run only in a runtime holding a
+//! rack.
+
+use std::sync::Arc;
+
+use khora_core::asset::{
+    Asset, AssetHandle, AssetKind, AssetUUID, NamedAsset, NoLocalSource, Stored,
+};
+use khora_core::event::Channel;
+use khora_core::lane::{OutputDeck, Reserve, Staging};
+use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsage};
+use khora_core::renderer::GraphicsDevice;
+use khora_core::residency::{CopyTarget, DeviceClass, Residency, ResidencyError};
+use khora_core::Runtime;
+
+use super::system;
+use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
+use crate::ecs::{AssetRef, Observer, SystemContext, World};
+use crate::gpu::tests::device::RecordingDevice;
+use crate::gpu::AssetEviction;
+use crate::residency::{take_in_copies, CopyRequest, ResidencyLedger, ResidencyRegistration};
+
+khora_core::register_asset_kind!(
+    /// A test-only kind: a value only the glazes depending on it want a copy of.
+    const SLIP = "residency_runner_slip"
+);
+
+khora_core::register_asset_kind!(
+    /// A test-only kind: a value a `Rack` names, which names slips.
+    const GLAZE = "residency_runner_glaze"
+);
+
+/// A slip: its label, uploaded as its copy's bytes.
+#[derive(Debug)]
+struct Slip {
+    label: &'static str,
+}
+
+impl Stored for Slip {}
+
+impl Asset for Slip {
+    const KIND: AssetKind = SLIP;
+    type LocalSource = NoLocalSource;
+
+    fn dependencies(&self, _out: &mut Vec<NamedAsset>) {}
+}
+
+/// A glaze: its label, and the slips it cannot be made without.
+#[derive(Debug)]
+struct Glaze {
+    label: &'static str,
+    slips: Vec<AssetUUID>,
+}
+
+impl Stored for Glaze {}
+
+impl Asset for Glaze {
+    const KIND: AssetKind = GLAZE;
+    type LocalSource = NoLocalSource;
+
+    fn dependencies(&self, out: &mut Vec<NamedAsset>) {
+        out.extend(self.slips.iter().map(|slip| NamedAsset::asset(*slip, SLIP)));
+    }
+}
+
+inventory::submit!(AssetValueRegistration::of::<Slip>());
+inventory::submit!(AssetValueRegistration::of::<Glaze>());
+
+/// A copy on the device: the buffer holding the label it was made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Coat {
+    buffer: BufferId,
+    label: &'static str,
+}
+
+/// The device copy of a slip.
+#[derive(Debug)]
+struct SlipCoat(Coat);
+
+impl Stored for SlipCoat {}
+
+/// The device copy of a glaze.
+#[derive(Debug)]
+struct GlazeCoat(Coat);
+
+impl Stored for GlazeCoat {}
+
+/// A resource naming glazes: what keeps them wanted.
+#[derive(serde::Serialize)]
+struct Rack(Vec<AssetRef<Glaze>>);
+
+inventory::submit! {
+    AssetReferenceRegistration::resource::<Rack>("ResidencyRunnerRack")
+}
+
+/// Returns the device of a runtime holding a rack: the studio's.
+fn studio_device(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
+    runtime.resources.get::<Rack>()?;
+    runtime
+        .backends
+        .get::<Arc<dyn GraphicsDevice>>()
+        .map(|device| &**device)
+}
+
+/// Uploads `label` to `device` for `residency`.
+fn coat(
+    residency: &'static str,
+    label: &'static str,
+    device: &dyn GraphicsDevice,
+) -> Result<Coat, ResidencyError> {
+    let buffer = device
+        .create_buffer_with_data(
+            &BufferDescriptor {
+                label: Some(label.into()),
+                size: label.len() as u64,
+                usage: BufferUsage::VERTEX,
+                mapped_at_creation: false,
+            },
+            label.as_bytes(),
+        )
+        .map_err(|error| ResidencyError::refused(residency, format!("{error:?}")))?;
+    Ok(Coat { buffer, label })
+}
+
+/// Gives `coat`'s buffer back to `device`.
+fn strip(residency: &'static str, coat: &Coat, device: &dyn GraphicsDevice) {
+    if let Err(error) = device.destroy_buffer(coat.buffer) {
+        log::warn!("{residency}: releasing a buffer failed: {error:?}");
+    }
+}
+
+/// Slips copied off the frame, for the glazes that depend on them only.
+struct Firing;
+
+impl Residency for Firing {
+    const NAME: &'static str = "residency_runner_firing";
+    const DEVICE: DeviceClass = DeviceClass::Gpu;
+    type Source = Slip;
+    type Resident = SlipCoat;
+    type Target<'a> = &'a dyn GraphicsDevice;
+
+    fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
+        studio_device(runtime)
+    }
+
+    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
+        Some(from.device)
+    }
+
+    fn make(slip: &Slip, device: &mut &dyn GraphicsDevice) -> Result<SlipCoat, ResidencyError> {
+        coat(Self::NAME, slip.label, *device).map(SlipCoat)
+    }
+
+    fn release(copy: &SlipCoat, device: &mut &dyn GraphicsDevice) {
+        strip(Self::NAME, &copy.0, *device);
+    }
+}
+
+crate::register_residency!(Firing, wanted = Dependency);
+
+/// Glazes copied off the frame, on their slips' copies.
+struct Glazing;
+
+impl Residency for Glazing {
+    const NAME: &'static str = "residency_runner_glazing";
+    const DEVICE: DeviceClass = DeviceClass::Gpu;
+    type Source = Glaze;
+    type Resident = GlazeCoat;
+    type Target<'a> = &'a dyn GraphicsDevice;
+
+    fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
+        studio_device(runtime)
+    }
+
+    fn copy_target<'a>(from: &CopyTarget<'a>) -> Option<&'a dyn GraphicsDevice> {
+        Some(from.device)
+    }
+
+    fn make(glaze: &Glaze, device: &mut &dyn GraphicsDevice) -> Result<GlazeCoat, ResidencyError> {
+        coat(Self::NAME, glaze.label, *device).map(GlazeCoat)
+    }
+
+    fn release(copy: &GlazeCoat, device: &mut &dyn GraphicsDevice) {
+        strip(Self::NAME, &copy.0, *device);
+    }
+}
+
+crate::register_residency!(Glazing, wanted = Named, after = [Firing::NAME]);
+
+/// A world and a runtime holding the asset store, a recording device, the
+/// reserve, the copy channel and a rack; the `loading` family's copy work
+/// played by hand.
+struct Studio {
+    store: AssetStore,
+    device: Arc<RecordingDevice>,
+    reserve: Reserve,
+    runtime: Runtime,
+    world: World,
+}
+
+impl Studio {
+    /// A studio whose rack names `named`.
+    fn new(named: &[AssetUUID]) -> Self {
+        let store = AssetStore::new();
+        let device = Arc::new(RecordingDevice::default());
+        let reserve = Reserve::new();
+        let mut runtime = Runtime::default();
+        runtime.resources.insert(store.clone());
+        runtime.resources.insert(reserve.clone());
+        runtime.resources.insert(CopyRequest::channel());
+        runtime
+            .backends
+            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+        let mut studio = Self {
+            store,
+            device,
+            reserve,
+            runtime,
+            world: World::new(),
+        };
+        studio.rack(named);
+        studio
+    }
+
+    /// Makes the rack name `named`, and nothing else.
+    fn rack(&mut self, named: &[AssetUUID]) {
+        self.runtime.resources.insert(Rack(
+            named.iter().map(|uuid| AssetRef::Asset(*uuid)).collect(),
+        ));
+    }
+
+    /// Runs the data system `name` once: handed the tick of its last run, its writes stamped with this one.
+    fn run(&mut self, name: &'static str) {
+        let observer = Observer::DataSystem(name);
+        let ctx = SystemContext {
+            since: self.world.observer_last_seen(observer),
+            resumed: self.world.observer_resumes(observer),
+            scope: None,
+        };
+        let tick = self.world.begin_run();
+        let mut deck = OutputDeck::new();
+        (system(name).run)(&mut self.world, &self.runtime, &mut deck, ctx);
+        self.world.note_observer_run(observer, tick);
+        self.world.end_run();
+    }
+
+    /// One frame of the residencies, in their order: slips, then glazes.
+    fn frame(&mut self) {
+        self.run(Firing::NAME);
+        self.run(Glazing::NAME);
+    }
+
+    /// Lands a slip labelled `label` under `uuid`.
+    fn land_slip(&self, uuid: AssetUUID, label: &'static str) {
+        self.store
+            .store::<Slip>()
+            .write()
+            .expect("the slip store")
+            .insert(uuid, AssetHandle::new(Slip { label }));
+    }
+
+    /// Lands a glaze labelled `label`, naming `slips`, under `uuid`.
+    fn land_glaze(&self, uuid: AssetUUID, label: &'static str, slips: &[AssetUUID]) {
+        self.store
+            .store::<Glaze>()
+            .write()
+            .expect("the glaze store")
+            .insert(
+                uuid,
+                AssetHandle::new(Glaze {
+                    label,
+                    slips: slips.to_vec(),
+                }),
+            );
+    }
+
+    /// Takes every copy request the runners filed, as the copy work does.
+    fn filed(&self) -> Vec<CopyRequest> {
+        self.runtime
+            .resources
+            .get::<Channel<CopyRequest>>()
+            .expect("the studio holds the copy channel")
+            .drain()
+    }
+
+    /// Makes each request off the frame, as the copy work does, staged under its lease.
+    fn make(&self, requests: Vec<CopyRequest>) -> Staging {
+        let device: &dyn GraphicsDevice = &*self.device;
+        let mut staging = Staging::new();
+        for request in requests {
+            let registration = ResidencyRegistration::named(request.residency)
+                .expect("a request names a registered residency");
+            let (made, lease) =
+                (registration.make_off_frame)(&self.store, &CopyTarget { device }, request);
+            match lease {
+                Some(lease) => staging.stage_while(vec![made], lease),
+                None => staging.stage(vec![made]),
+            }
+        }
+        staging
+    }
+
+    /// Receives a run's staging, then lands what the reserve holds, as the next frame's start and boundary do.
+    fn land(&self, staging: Staging) {
+        self.reserve.receive(staging);
+        take_in_copies(&self.runtime);
+    }
+
+    /// Plays one whole trip of the filed requests: made off the frame, received, landed.
+    fn fire_filed(&self) {
+        self.land(self.make(self.filed()));
+    }
+
+    /// The end-of-frame maintenance.
+    fn maintenance(&self) {
+        AssetEviction::new().tick(&self.world, &self.runtime);
+    }
+
+    /// The copy the store holds for the slip `uuid`.
+    fn slip_copy(&self, uuid: AssetUUID) -> Option<Coat> {
+        self.store
+            .store::<SlipCoat>()
+            .read()
+            .expect("the slip copies")
+            .get(&uuid)
+            .map(|copy| copy.0)
+    }
+
+    /// The copy the store holds for the glaze `uuid`.
+    fn glaze_copy(&self, uuid: AssetUUID) -> Option<Coat> {
+        self.store
+            .store::<GlazeCoat>()
+            .read()
+            .expect("the glaze copies")
+            .get(&uuid)
+            .map(|copy| copy.0)
+    }
+
+    /// How many buffers were uploaded holding `label`.
+    fn uploads_of(&self, label: &str) -> usize {
+        self.device.uploads_of(label.as_bytes())
+    }
+
+    /// Runs frames, each with its copies made and landed, until the glaze `uuid` has a copy; at most eight.
+    fn settle(&mut self, uuid: AssetUUID) {
+        for _ in 0..8 {
+            if self.glaze_copy(uuid).is_some() {
+                return;
+            }
+            self.frame();
+            self.fire_filed();
+        }
+    }
+}
+
+/// Returns the uuid of each request of `filed`, in order.
+fn uuids(filed: &[CopyRequest]) -> Vec<AssetUUID> {
+    filed.iter().map(|request| request.uuid).collect()
+}
+
+/// **A copy made off the frame on a dependency's copy replaced since is retired, and made again.**
+///
+/// The glaze is filed on the slip's first copy; the slip is fired again
+/// before the glaze lands. The glaze made on the first copy is never stored:
+/// it is retired, and the glaze is filed and made again on the new copy.
+#[test]
+fn a_copy_made_on_a_dependency_copy_replaced_since_is_retired_and_made_again() {
+    let (slip, pot) = (
+        AssetUUID::new_v5("glaze/slip"),
+        AssetUUID::new_v5("glaze/pot"),
+    );
+    let mut studio = Studio::new(&[pot]);
+    studio.land_slip(slip, "slip v1");
+    studio.land_glaze(pot, "pot", &[slip]);
+
+    // The glaze waits for the slip, which is asked for, filed and landed.
+    studio.frame();
+    studio.frame();
+    studio.fire_filed();
+    assert_eq!(
+        studio.slip_copy(slip).map(|copy| copy.label),
+        Some("slip v1"),
+        "the premise: the slip is copied off the frame for the glaze waiting on it"
+    );
+    studio.frame();
+    let filed = studio.filed();
+    assert_eq!(
+        uuids(&filed),
+        vec![pot],
+        "the premise: the glaze is woken by its slip's copy landing, and filed"
+    );
+    let staging = studio.make(filed);
+
+    // The slip is fired again before the glaze lands.
+    studio.land_slip(slip, "slip v2");
+    studio.run(Firing::NAME);
+    studio.fire_filed();
+    assert_eq!(
+        studio.slip_copy(slip).map(|copy| copy.label),
+        Some("slip v2"),
+        "the premise: the slip's new copy landed"
+    );
+
+    studio.land(staging);
+    assert_eq!(
+        studio.glaze_copy(pot),
+        None,
+        "a copy made on a dependency's copy replaced since is never stored"
+    );
+    assert_eq!(
+        studio
+            .store
+            .ledger::<ResidencyLedger<Glazing>>()
+            .retired_count(),
+        1,
+        "it is retired, for the maintenance"
+    );
+
+    studio.frame();
+    studio.fire_filed();
+    assert_eq!(
+        studio.glaze_copy(pot).map(|copy| copy.label),
+        Some("pot"),
+        "made again on the new copy"
+    );
+    assert_eq!(studio.uploads_of("pot"), 2, "made twice: once retired");
+}
+
+/// **A dependency an in-flight copy is made on stays on the device until that copy lands.**
+///
+/// The pot's glaze is replaced by one naming the slip the jar uses, and is
+/// filed on it; the jar goes off the rack before the new pot lands. The
+/// maintenance between must not free the slip the pot is being made on: the
+/// new pot lands at the next boundary, the old one standing until then, and
+/// the slip is uploaded once.
+#[test]
+fn a_dependency_an_in_flight_copy_is_made_on_stays_until_it_lands() {
+    let (red, blue) = (
+        AssetUUID::new_v5("glaze/red"),
+        AssetUUID::new_v5("glaze/blue"),
+    );
+    let (pot, jar) = (
+        AssetUUID::new_v5("glaze/pot"),
+        AssetUUID::new_v5("glaze/jar"),
+    );
+    let mut studio = Studio::new(&[pot, jar]);
+    studio.land_slip(red, "red");
+    studio.land_slip(blue, "blue");
+    studio.land_glaze(pot, "pot on red", &[red]);
+    studio.land_glaze(jar, "jar on blue", &[blue]);
+    studio.settle(pot);
+    studio.settle(jar);
+    assert!(
+        studio.glaze_copy(pot).is_some() && studio.glaze_copy(jar).is_some(),
+        "the premise: both glazes are on the device"
+    );
+
+    // The pot is reglazed on blue and filed; the jar leaves the rack.
+    studio.land_glaze(pot, "pot on blue", &[blue]);
+    studio.frame();
+    let filed = studio.filed();
+    assert_eq!(
+        uuids(&filed),
+        vec![pot],
+        "the premise: the new pot is filed"
+    );
+    let staging = studio.make(filed);
+    studio.rack(&[pot]);
+    studio.maintenance();
+    assert_eq!(
+        studio.glaze_copy(jar),
+        None,
+        "the premise: the jar is evicted"
+    );
+
+    studio.land(staging);
+    assert_eq!(
+        studio.glaze_copy(pot).map(|copy| copy.label),
+        Some("pot on blue"),
+        "the new pot lands: the slip it was made on was kept for it"
+    );
+    studio.frame();
+    studio.fire_filed();
+    assert_eq!(
+        studio.glaze_copy(pot).map(|copy| copy.label),
+        Some("pot on blue")
+    );
+    assert_eq!(studio.uploads_of("blue"), 1, "the slip is uploaded once");
+}

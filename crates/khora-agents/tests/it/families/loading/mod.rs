@@ -47,10 +47,13 @@ use khora_core::lane::family::LaneFamily;
 use khora_core::lane::guard::{SinkKind, SourceKind};
 use khora_core::lane::io::{Budget, FrameId, InputSource};
 use khora_core::lane::{LaneBus, Lease, Reserve, Staged};
+use khora_core::renderer::GraphicsDevice;
 use khora_core::scene::SerializationGoal;
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
+use khora_data::assets::AssetStore;
 use khora_data::ecs::{Name, Transform, World};
+use khora_data::residency::{CopyRequest, MadeCopy};
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
@@ -211,9 +214,17 @@ fn install_idle_indexing(runtime: &mut Runtime) {
         .insert(Arc::new(WatchedIndexing::default()) as Arc<dyn AssetIndexing>);
 }
 
+/// Installs in `runtime` an idle copy request channel: the family's lanes
+/// take it whatever kind of load a test files.
+fn install_idle_copies(runtime: &mut Runtime) {
+    runtime
+        .resources
+        .insert(Channel::<CopyRequest>::bounded(8, WhenFull::Reject));
+}
+
 /// A runtime as the engine wires the `loading` family over watched loaders:
-/// the four request channels, the four loaders, the reserve — and
-/// `activation`, when given.
+/// the five request channels, the four loaders, the reserve — and
+/// `activation`, when given. It holds no asset store and no device.
 struct Wired {
     runtime: Arc<Runtime>,
     scenes: Channel<SceneLoadRequest>,
@@ -241,6 +252,7 @@ fn wired(activation: Option<Arc<Activation>>) -> Wired {
     let decoding = Arc::new(EchoDecoding::default());
     let mut runtime = Runtime::new();
     install_idle_indexing(&mut runtime);
+    install_idle_copies(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -337,7 +349,7 @@ fn frames_until_landed<T: Staged>(
 /// agent (`loading`, not the scripting family's), optional, every run on
 /// request, its lanes the rush lane then the paced lane, rush by default —
 /// until a quote exists, it loads everything filed, as the three families it
-/// replaces did. Its four kinds of request are each taken from a mailbox
+/// replaces did. Its five kinds of request are each taken from a mailbox
 /// it holds between sessions: a request filed while it is off is loaded once
 /// it is back on, never lost.
 #[test]
@@ -380,6 +392,7 @@ fn the_loading_family_registers_two_lanes_in_the_background() {
         "::DecodeRequest",
         "::SceneLoadRequest",
         "::CompileRequest",
+        "::CopyRequest",
     ] {
         let found: Vec<&Mailbox> = khora_script::inventory::iter::<Mailbox>
             .into_iter()
@@ -423,6 +436,7 @@ fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stag
             TypeId::of::<Channel<SceneLoadRequest>>(),
             TypeId::of::<Channel<CompileRequest>>(),
             TypeId::of::<Channel<DecodeRequest>>(),
+            TypeId::of::<Channel<CopyRequest>>(),
         ] {
             assert!(
                 inputs.contains(&(SourceKind::Take, taken)),
@@ -446,13 +460,14 @@ fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stag
             .iter()
             .map(|output| (output.kind, output.ty))
             .collect();
-        assert_eq!(outputs.len(), 6, "{name}: {:?}", declaration.outputs());
+        assert_eq!(outputs.len(), 7, "{name}: {:?}", declaration.outputs());
         for staged in [
             TypeId::of::<Decoded>(),
             TypeId::of::<PreparedLoad>(),
             TypeId::of::<ScriptReload>(),
             TypeId::of::<ScriptDeclarations>(),
             TypeId::of::<CompileDone>(),
+            TypeId::of::<MadeCopy>(),
         ] {
             assert!(
                 outputs.contains(&(SinkKind::Staged, staged)),
@@ -511,23 +526,26 @@ fn the_loading_lanes_read_the_indexer() {
     );
 }
 
-/// **The loading lanes contend for their four request channels and their
-/// four loaders, and nothing else**: each channel locked, each loader read,
-/// no deck slot. A read more would keep a wave it does not touch from running
-/// beside it.
+/// **The loading lanes contend for their five request channels, their four
+/// loaders, the asset store and the device, and nothing else**: each channel
+/// locked, each loader, the store and the device read, no deck slot. A read
+/// more would keep a wave it does not touch from running beside it.
 #[test]
-fn the_loading_lanes_contend_for_their_four_channels_and_four_loaders_only() {
+fn the_loading_lanes_contend_for_their_five_channels_their_loaders_the_store_and_the_device_only() {
     let channels: HashSet<TypeId> = HashSet::from([
         TypeId::of::<Channel<IndexRequest>>(),
         TypeId::of::<Channel<SceneLoadRequest>>(),
         TypeId::of::<Channel<CompileRequest>>(),
         TypeId::of::<Channel<DecodeRequest>>(),
+        TypeId::of::<Channel<CopyRequest>>(),
     ]);
-    let loaders: HashSet<TypeId> = HashSet::from([
+    let reads: HashSet<TypeId> = HashSet::from([
         TypeId::of::<Arc<dyn AssetIndexing>>(),
         TypeId::of::<Arc<dyn SceneLoading>>(),
         TypeId::of::<Arc<dyn ScriptCompiler>>(),
         TypeId::of::<Arc<dyn AssetDecoding>>(),
+        TypeId::of::<AssetStore>(),
+        TypeId::of::<Arc<dyn GraphicsDevice>>(),
     ]);
     for make in loading_registration().lanes {
         let lane = make();
@@ -541,8 +559,8 @@ fn the_loading_lanes_contend_for_their_four_channels_and_four_loaders_only() {
         );
         assert_eq!(
             contention.reads.iter().copied().collect::<HashSet<_>>(),
-            loaders,
-            "{name}: each loader, read"
+            reads,
+            "{name}: each loader, the store and the device, read"
         );
         assert!(
             contention.deck.is_empty() && contention.deck_reads.is_empty(),
@@ -564,6 +582,7 @@ fn a_filed_index_is_built_off_the_frame_into_the_reserve() {
     let indexing = Arc::new(WatchedIndexing::default());
     let reserve = Reserve::new();
     let mut runtime = Runtime::new();
+    install_idle_copies(&mut runtime);
     runtime.resources.insert(indexes.clone());
     runtime
         .resources
@@ -626,6 +645,48 @@ fn boot_accepts_the_loading_family() {
         .expect("the loading family boots");
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].id(), LOADING);
+}
+
+/// **The `loading` family boots without a device**, as a headless runtime
+/// (a server, a test) holds none, nor an asset store: its lanes read both,
+/// as optional resources, and boot requires neither.
+#[test]
+fn the_loading_family_boots_without_a_device() {
+    let wired = wired(None);
+    let registration = loading_registration();
+    for make in registration.lanes {
+        let lane = make();
+        let declaration = lane.declaration();
+        for optional in [
+            TypeId::of::<AssetStore>(),
+            TypeId::of::<Arc<dyn GraphicsDevice>>(),
+        ] {
+            assert!(
+                declaration
+                    .inputs()
+                    .iter()
+                    .any(|input| input.kind == SourceKind::Resource
+                        && input.ty == optional
+                        && input.optional),
+                "{}: the store and the device, read as optional resources: {:?}",
+                lane.name(),
+                declaration.inputs()
+            );
+        }
+    }
+    assert!(
+        wired.runtime.look_up::<Arc<dyn GraphicsDevice>>().is_none()
+            && wired.runtime.look_up::<AssetStore>().is_none(),
+        "the premise: the runtime holds no device and no store"
+    );
+
+    assert_eq!(
+        check_registrations(&[registration], &wired.runtime, &DeviceCaps::default()),
+        Ok(())
+    );
+    let agents = lane_agents(&[registration], &wired.runtime, &DeviceCaps::default())
+        .expect("the loading family boots without a device");
+    assert_eq!(agents.len(), 1);
 }
 
 // ─── Under the scheduler ────────────────────────────────────────────────────
@@ -820,6 +881,7 @@ fn a_load_in_flight_at_shutdown_gives_its_ids_back() {
     install_scene_loading(&mut runtime);
     // The family's other kinds, idle: its lanes read every loader.
     install_idle_indexing(&mut runtime);
+    install_idle_copies(&mut runtime);
     runtime
         .resources
         .insert(Channel::<CompileRequest>::bounded(8, WhenFull::DropOldest));

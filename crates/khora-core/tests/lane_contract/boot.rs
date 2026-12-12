@@ -22,10 +22,12 @@ use khora_core::agent::{AgentImportance, ExecutionPhase};
 use khora_core::gpu::DeviceCaps;
 use khora_core::lane::erased::{AnyLane, Erased};
 use khora_core::lane::family::LaneFamily;
+use khora_core::lane::guard::SourceKind;
 use khora_core::Runtime;
 
 use crate::fixtures::{
-    CheapMixLane, EchoFamily, EchoLane, MixFamily, MixLane, MixSettings, OtherBalancedMixLane,
+    CheapMixLane, EchoFamily, EchoLane, MaybeMixLane, MixFamily, MixLane, MixSettings,
+    OtherBalancedMixLane,
 };
 
 type LaneConstructor = fn() -> Box<dyn AnyLane>;
@@ -44,6 +46,10 @@ fn other_balanced_mix_lane() -> Box<dyn AnyLane> {
 
 fn echo_lane() -> Box<dyn AnyLane> {
     Box::new(Erased::new(EchoLane))
+}
+
+fn maybe_mix_lane() -> Box<dyn AnyLane> {
+    Box::new(Erased::new(MaybeMixLane))
 }
 
 /// The registration `register_agent!` would build for family `F`.
@@ -133,6 +139,49 @@ fn boot_refuses_a_lane_reading_an_unknown_resource() {
         }
         other => panic!("expected UnknownResource, got {other:?}"),
     }
+}
+
+/// **An optional resource is declared, and boots without it.** A lane whose
+/// `#[resource]` is an `Option<&'f T>` declares the read, marked optional, and
+/// contends for it as for any read; a runtime that does not hold it boots the
+/// family, where a plain `&'f T` is refused.
+#[test]
+fn an_optional_resource_is_declared_and_boots_without_it() {
+    let lane = maybe_mix_lane();
+    let declaration = lane.declaration();
+    let inputs: Vec<_> = declaration
+        .inputs()
+        .iter()
+        .map(|input| (input.field, input.kind, input.ty, input.optional))
+        .collect();
+    assert_eq!(
+        inputs,
+        vec![(
+            "settings",
+            SourceKind::Resource,
+            TypeId::of::<MixSettings>(),
+            true
+        )],
+        "the read is declared, marked optional"
+    );
+    assert_eq!(
+        declaration.contention().reads,
+        vec![TypeId::of::<MixSettings>()],
+        "an optional read contends as any read"
+    );
+    assert!(
+        mix_lane()
+            .declaration()
+            .inputs()
+            .iter()
+            .all(|input| !input.optional),
+        "a plain `&'f T` is not optional"
+    );
+
+    let mix = registration::<MixFamily>(ExecutionPhase::OUTPUT, &[maybe_mix_lane]);
+    let checked = check_registrations(&[&mix], &Runtime::new(), &DeviceCaps::default());
+
+    assert_eq!(checked, Ok(()), "boot does not require an optional read");
 }
 
 /// A `#[deck]` input reads what an earlier phase wrote. Its writer running in
