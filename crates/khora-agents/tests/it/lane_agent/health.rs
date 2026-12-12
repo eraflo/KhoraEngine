@@ -77,7 +77,7 @@ impl<'f> LaneInputs<'f> for EffortInput<'f> {
         d.read::<Effort>("effort", SourceKind::Resource);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             effort: src.entry::<Effort>("effort", SourceKind::Resource)?,
         })

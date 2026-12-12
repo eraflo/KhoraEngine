@@ -511,6 +511,46 @@ fn the_loading_lanes_read_the_indexer() {
     );
 }
 
+/// **The loading lanes contend for their four request channels and their
+/// four loaders, and nothing else**: each channel locked, each loader read,
+/// no deck slot. A read more would keep a wave it does not touch from running
+/// beside it.
+#[test]
+fn the_loading_lanes_contend_for_their_four_channels_and_four_loaders_only() {
+    let channels: HashSet<TypeId> = HashSet::from([
+        TypeId::of::<Channel<IndexRequest>>(),
+        TypeId::of::<Channel<SceneLoadRequest>>(),
+        TypeId::of::<Channel<CompileRequest>>(),
+        TypeId::of::<Channel<DecodeRequest>>(),
+    ]);
+    let loaders: HashSet<TypeId> = HashSet::from([
+        TypeId::of::<Arc<dyn AssetIndexing>>(),
+        TypeId::of::<Arc<dyn SceneLoading>>(),
+        TypeId::of::<Arc<dyn ScriptCompiler>>(),
+        TypeId::of::<Arc<dyn AssetDecoding>>(),
+    ]);
+    for make in loading_registration().lanes {
+        let lane = make();
+        let name = lane.name();
+        let contention = lane.declaration().contention();
+
+        assert_eq!(
+            contention.writes.iter().copied().collect::<HashSet<_>>(),
+            channels,
+            "{name}: each request channel, locked"
+        );
+        assert_eq!(
+            contention.reads.iter().copied().collect::<HashSet<_>>(),
+            loaders,
+            "{name}: each loader, read"
+        );
+        assert!(
+            contention.deck.is_empty() && contention.deck_reads.is_empty(),
+            "{name}: no deck slot: {contention:?}"
+        );
+    }
+}
+
 /// **A filed index is built off the frame, and lands in the reserve at a
 /// frame start.** The family's agent under the real scheduler: an index
 /// filed before the first frame is taken, built by the runtime's indexer on

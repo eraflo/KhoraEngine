@@ -124,7 +124,7 @@ pub struct NoInputs;
 impl<'f> LaneInputs<'f> for NoInputs {
     fn declare(_d: &mut Declaration) {}
 
-    fn fetch(_src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(_src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(NoInputs)
     }
 }
@@ -141,7 +141,7 @@ impl<'f> LaneInputs<'f> for LoadAndPlan<'f> {
         d.read::<Plan>("plan", SourceKind::Resource);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             load: src.entry::<Load>("load", SourceKind::Resource)?,
             plan: src.entry::<Plan>("plan", SourceKind::Resource)?,
@@ -159,7 +159,7 @@ impl<'f> LaneInputs<'f> for LoadOnly<'f> {
         d.read::<Load>("load", SourceKind::Resource);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             load: src.entry::<Load>("load", SourceKind::Resource)?,
         })
@@ -176,7 +176,7 @@ impl<'f> LaneInputs<'f> for TallyLock<'f> {
         d.read::<Arc<Mutex<Tally>>>("tally", SourceKind::Locked);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             tally: src.lock::<Tally>("tally")?,
         })

@@ -133,7 +133,7 @@ impl<'f> LaneInputs<'f> for LitRead<'f> {
     fn declare(d: &mut Declaration) {
         d.read::<Lit>("lit", SourceKind::Deck);
     }
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             lit: src.deck_slot::<Lit>("lit"),
         })

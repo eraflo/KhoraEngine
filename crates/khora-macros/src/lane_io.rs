@@ -34,11 +34,11 @@ use syn::{
 
 /// The input attributes, in the order the "names no source" message lists them.
 const INPUT_SOURCES: &[&str] = &[
-    "bus", "frame", "deck", "resident", "resource", "locked", "take", "budget", "scope",
+    "bus", "frame", "deck", "resident", "resource", "locked", "take", "budget", "works", "scope",
 ];
 
 /// The output attributes.
-const OUTPUT_SINKS: &[&str] = &["pass", "deck", "staged"];
+const OUTPUT_SINKS: &[&str] = &["pass", "deck", "staged", "works"];
 
 /// Returns the impl header's pieces: the struct's generics with the frame lifetime
 /// `'f` in them, the lifetime itself, and the struct's own type generics.
@@ -247,6 +247,9 @@ fn lane_inputs(input: &DeriveInput) -> syn::Result<impl ToTokens> {
         if field.attribute == "take" {
             give_backs.push(quote!(#src.give_back(self.#ident);));
         }
+        if field.attribute == "works" {
+            give_backs.push(quote!(self.#ident.give_back(#src);));
+        }
     }
     let idents = fields.iter().map(|field| field.ident);
 
@@ -255,25 +258,11 @@ fn lane_inputs(input: &DeriveInput) -> syn::Result<impl ToTokens> {
             fn declare(#d: &mut ::khora_core::lane::io::Declaration) {
                 #(#declares)*
             }
-            fn fetch(
+            fn fetch_fields(
                 #src: &mut ::khora_core::lane::io::InputSource<#frame>,
             ) -> ::core::result::Result<Self, ::khora_core::lane::guard::InputRefusal> {
-                // What a `#[take]` drained goes back to its channel when a
-                // later field is refused: the lane never saw it.
-                let fetched = (|| -> ::core::result::Result<Self, ::khora_core::lane::guard::InputRefusal> {
-                    #(#fetches)*
-                    ::core::result::Result::Ok(Self { #(#idents),* })
-                })();
-                match fetched {
-                    ::core::result::Result::Ok(fetched) => {
-                        #src.keep_takes();
-                        ::core::result::Result::Ok(fetched)
-                    }
-                    ::core::result::Result::Err(refusal) => {
-                        #src.restore_takes();
-                        ::core::result::Result::Err(refusal)
-                    }
-                }
+                #(#fetches)*
+                ::core::result::Result::Ok(Self { #(#idents),* })
             }
             fn target_key(&self) -> ::core::option::Option<::khora_core::lane::io::TargetKey> {
                 ::core::option::Option::None #(#targets)*
@@ -315,6 +304,7 @@ fn lane_outputs(input: &DeriveInput) -> syn::Result<impl ToTokens> {
         let label = ident.unraw().to_string();
         let attribute = match field.attribute.as_str() {
             "deck" => "deck_output",
+            "works" => "works_output",
             other => other,
         };
         let ops = check(attribute, field.ty);

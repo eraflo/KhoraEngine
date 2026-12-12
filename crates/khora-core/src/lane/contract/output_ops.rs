@@ -18,9 +18,11 @@
 
 use std::any::Any;
 
+use crate::lane::family::LaneFamily;
 use crate::lane::guard::{OutputRefusal, Reason, SinkKind};
 use crate::lane::io::{Declaration, OutputSink, Pass, PassSlot};
 use crate::lane::reserve::Staged;
+use crate::lane::work::WorkOutputs;
 use crate::lane::LaneError;
 
 /// What the derive does with one output field.
@@ -162,6 +164,40 @@ impl<'f, T: Staged> StagedField<'f> for crate::lane::Leases<T> {
     }
 }
 
+/// A field type output `#[works]` accepts: `WorkOutputs<F>`, the outputs of
+/// every kind of work registered for the family `F`.
+#[diagnostic::on_unimplemented(
+    message = "`#[works]` writes every kind of work's outputs: the field must be `WorkOutputs<F>`, not `{Self}`",
+    label = "not the work outputs of a family"
+)]
+pub trait WorksOutputField<'f>: Sized {
+    /// Declares every registered kind's outputs.
+    fn declare(d: &mut Declaration, field: &'static str);
+    /// Opens every registered kind's outputs for one record.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a kind's outputs cannot be opened.
+    fn open(sink: &mut OutputSink<'f>, field: &'static str) -> Result<Self, LaneError>;
+    /// Commits every registered kind's outputs, in order.
+    ///
+    /// # Errors
+    ///
+    /// Refused, naming the kind's field, when a guard refuses one of them.
+    fn commit(self, sink: &mut OutputSink<'f>, field: &'static str) -> Result<(), OutputRefusal>;
+}
+impl<'f, F: LaneFamily> WorksOutputField<'f> for WorkOutputs<F> {
+    fn declare(d: &mut Declaration, _field: &'static str) {
+        WorkOutputs::<F>::declare(d);
+    }
+    fn open(sink: &mut OutputSink<'f>, _field: &'static str) -> Result<Self, LaneError> {
+        WorkOutputs::<F>::open(sink)
+    }
+    fn commit(self, sink: &mut OutputSink<'f>, _field: &'static str) -> Result<(), OutputRefusal> {
+        WorkOutputs::<F>::commit(self, sink)
+    }
+}
+
 /// Checks a `#[pass]` field's type.
 pub const fn pass_field<'f, T: PassField<'f>>() -> OutputOps<'f, T> {
     OutputOps {
@@ -185,5 +221,14 @@ pub const fn staged_field<'f, T: StagedField<'f>>() -> OutputOps<'f, T> {
         declare: <T as StagedField<'f>>::declare,
         open: <T as StagedField<'f>>::open,
         commit: <T as StagedField<'f>>::commit,
+    }
+}
+
+/// Checks an output `#[works]` field's type.
+pub const fn works_output_field<'f, T: WorksOutputField<'f>>() -> OutputOps<'f, T> {
+    OutputOps {
+        declare: <T as WorksOutputField<'f>>::declare,
+        open: <T as WorksOutputField<'f>>::open,
+        commit: <T as WorksOutputField<'f>>::commit,
     }
 }

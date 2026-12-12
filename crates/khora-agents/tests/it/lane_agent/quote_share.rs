@@ -206,7 +206,7 @@ impl<'f> LaneInputs<'f> for LoadAndServes<'f> {
         d.read::<Serves>("serves", SourceKind::Resource);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             load: src.entry::<Load>("load", SourceKind::Resource)?,
             serves: src.entry::<Serves>("serves", SourceKind::Resource)?,

@@ -78,7 +78,7 @@ pub struct NoInputs;
 impl<'f> LaneInputs<'f> for NoInputs {
     fn declare(_d: &mut Declaration) {}
 
-    fn fetch(_src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(_src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(NoInputs)
     }
 }

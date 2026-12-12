@@ -49,7 +49,7 @@ impl Lane for RushLane {
 
     fn cost(&self, _level: usize, inputs: &LoadingInputs<'_>) -> Cost {
         let waiting = Waiting::of(inputs);
-        waiting.cost(waiting.all())
+        waiting.cost(&waiting.all())
     }
 
     fn record(
@@ -59,6 +59,6 @@ impl Lane for RushLane {
         out: &mut LoadingOutputs,
     ) -> Result<LaneReport, LaneError> {
         let taking = Waiting::of(inputs).all();
-        Ok(load(taking, inputs, out))
+        Ok(load(&taking, inputs, out))
     }
 }

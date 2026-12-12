@@ -144,7 +144,7 @@ impl<'f> LaneInputs<'f> for CountedLoad<'f> {
         d.read::<QuotedCount>("count", SourceKind::Resource);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             load: src.entry::<Load>("load", SourceKind::Resource)?,
             count: src.entry::<QuotedCount>("count", SourceKind::Resource)?,
@@ -164,7 +164,7 @@ impl<'f> LaneInputs<'f> for CountedLock<'f> {
         TallyLock::declare(d);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             count: src.entry::<LockedCount>("count", SourceKind::Resource)?,
             tally: src.lock::<Tally>("tally")?,
@@ -838,7 +838,7 @@ impl<'f> LaneInputs<'f> for LoadAndBudget<'f> {
         d.read::<Budget>("budget", SourceKind::Budget);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             load: src.entry::<Load>("load", SourceKind::Resource)?,
             budget: src.budget("budget")?,

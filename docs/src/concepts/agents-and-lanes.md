@@ -180,6 +180,7 @@ A family's outputs go to one of three places, by the attribute on the field:
 | `#[pass]` | a pass slot, a `Pass<'f, S>` recorded on the GPU | the engine, which submits the slots in the order `register_pass!` gives them |
 | `#[deck]` | a deck slot, an owned value | a later phase's `#[deck]` input, or a Maintenance `DataSystem` |
 | `#[staged]` | the reserve, for a run off the frame | the `Boundary` systems of the first frame after the run ends |
+| `#[works]` | where each registered kind of work's own outputs go | whoever reads those |
 
 ## Events and requests: the channels
 
@@ -235,6 +236,7 @@ declaration, and the contention follows from it:
 | `#[frame]` target or clear colour | reads the frame context |
 | `#[pass]`, `#[deck]` output | writes the slot |
 | `#[staged]` output, `#[budget]` | nothing on the frame's deck or runtime |
+| `#[works]` input or output | what the fields of every kind of work registered for the family declare |
 
 A run contends as the layer installed. When the agent is woken, it contends as
 its chosen lane, plus what its other lanes read and lock (it prices them on their

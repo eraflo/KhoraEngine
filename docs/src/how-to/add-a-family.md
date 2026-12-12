@@ -92,9 +92,45 @@ Each output field says where it goes:
 | `#[pass]` | `Pass<'f, S>` | GPU commands for the pass slot `S`, submitted in the order `register_pass!` gives (as the skybox family's `Pass<'f, SkyboxPassSlot>`) |
 | `#[deck]` | an owned value | a deck slot a later phase or a `Maintenance` `DataSystem` reads |
 | `#[staged]` | `Vec<T>` or `Leases<T>` of a `Staged` type | the reserve, for a `BACKGROUND` family: applied at the boundary of the first frame after its run ends |
+| `#[works]` | `WorkOutputs<F>` | the outputs of every kind of work registered for the family `F`, each going where its own fields say |
 
 Boot refuses a `#[staged]` output in a frame phase, and a frame output in a
 `BACKGROUND` family.
+
+### Kinds of work added by registration
+
+A family that does several kinds of the same work — the `loading` family indexes
+projects, prepares scenes, compiles scripts and decodes assets — need not list
+them in its lanes. Each kind is a `Work` (`khora_core::lane::work`), registered
+in a file of its own in the family's folder with `register_work!`:
+
+```rust
+pub struct DecodeWork;
+
+impl Work for DecodeWork {
+    type Family = LoadingFamily;
+    const NAME: &'static str = "decodes";
+    const AFTER: &'static [&'static str] = &["compiles"];
+    type Inputs<'f> = DecodeInputs<'f>;   // #[take] the requests, #[resource] the decoder
+    type Outputs = DecodeOutputs;         // #[staged] what was decoded
+
+    fn units(inputs: &DecodeInputs<'_>) -> Vec<Duration> { /* one price per unit waiting */ }
+    fn run(count: usize, inputs: &mut DecodeInputs<'_>, outputs: &mut DecodeOutputs) {
+        /* does the first `count` units */
+    }
+}
+
+khora_core::register_work!(DecodeWork);
+```
+
+The family's lanes read one `#[works] works: Works<'f, YourFamily>` input and
+write one `#[works] works: WorkOutputs<YourFamily>` output. They price what is
+waiting with `works.units()` (one list per kind) and do the units they choose
+with `works.run(&counts, &mut out.works)`. What a run leaves in a kind goes back
+to its mailbox. The kinds go in the order their `AFTER` gives, by name where it
+leaves them free. Each kind's typed fields are declared as the lane's own, so
+the family's contention is still derived. A new kind is one file and its
+mailbox: the family and its lanes do not change.
 
 ## Step 3 — Write its lanes
 

@@ -30,7 +30,7 @@
 pub mod contract;
 pub mod plumbing;
 
-pub use contract::{compile_check, cost, erased, family, guard, io, level};
+pub use contract::{compile_check, cost, erased, family, guard, io, level, work};
 pub use plumbing::{bus, context_keys, deck, host_views, lease, reserve, staging};
 
 pub use bus::LaneBus;

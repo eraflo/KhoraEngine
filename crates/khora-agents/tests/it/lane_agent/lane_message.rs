@@ -55,7 +55,7 @@ impl<'f> LaneInputs<'f> for SayInput<'f> {
         d.read::<Say>("say", SourceKind::Resource);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             say: src.entry::<Say>("say", SourceKind::Resource)?,
         })

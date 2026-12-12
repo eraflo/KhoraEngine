@@ -30,6 +30,7 @@ pub mod family;
 pub mod guard;
 pub mod io;
 pub mod level;
+pub mod work;
 
 pub use error::LaneError;
 pub use lane::{Lane, LaneReport};

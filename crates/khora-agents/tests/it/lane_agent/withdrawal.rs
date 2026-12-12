@@ -67,7 +67,7 @@ impl<'f> LaneInputs<'f> for MaybeBudget {
         <Option<Budget> as BudgetField>::declare(d, "budget");
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             budget: <Option<Budget> as BudgetField>::fetch(src, "budget")?,
         })

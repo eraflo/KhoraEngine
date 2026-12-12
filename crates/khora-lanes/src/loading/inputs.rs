@@ -12,46 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a load reads: the requests waiting, who loads each kind, its budget.
+//! What a load reads: every kind of work waiting, and its budget.
 
-use std::sync::Arc;
-
-use khora_core::asset::{AssetDecoding, AssetIndexing, DecodeRequest, IndexRequest};
 use khora_core::lane::io::Budget;
-use khora_data::scene::loading::{SceneLoadRequest, SceneLoading};
+use khora_core::lane::work::Works;
 use khora_macros::LaneInputs;
-use khora_script::toolchain::{CompileRequest, ScriptCompiler};
 
-/// What a load reads: the requests waiting, who handles each kind, its budget.
+use super::LoadingFamily;
+
+/// What a load reads: the inputs of every kind of work registered for the
+/// family (its requests, who does them), and its budget.
 ///
-/// Nothing of a frame: a run may span several. What a run leaves in a
+/// Nothing of a frame: a run may span several. What a run leaves in a kind's
 /// `#[take]` field goes back to its channel.
 #[derive(LaneInputs)]
 pub struct LoadingInputs<'f> {
-    /// The project indexes filed since the last run.
-    #[take]
-    pub indexes: Vec<IndexRequest>,
-    /// The scene loads filed since the last run.
-    #[take]
-    pub scenes: Vec<SceneLoadRequest>,
-    /// The script compiles filed since the last run.
-    #[take]
-    pub scripts: Vec<CompileRequest>,
-    /// The asset decodes filed since the last run.
-    #[take]
-    pub assets: Vec<DecodeRequest>,
-    /// Who indexes the projects.
-    #[resource]
-    pub indexing: &'f Arc<dyn AssetIndexing>,
-    /// Who prepares the scene loads.
-    #[resource]
-    pub loading: &'f Arc<dyn SceneLoading>,
-    /// Who compiles the scripts.
-    #[resource]
-    pub compiler: &'f Arc<dyn ScriptCompiler>,
-    /// Who decodes the assets.
-    #[resource]
-    pub decoding: &'f Arc<dyn AssetDecoding>,
+    /// Every kind of work's inputs, kinds in order.
+    #[works]
+    pub works: Works<'f, LoadingFamily>,
     /// The time the run is lent.
     #[budget]
     pub budget: Option<Budget>,

@@ -217,7 +217,7 @@ impl<'f> LaneInputs<'f> for LoadAndBudget<'f> {
         d.read::<Budget>("budget", SourceKind::Budget);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             load: src.entry::<Load>("load", SourceKind::Resource)?,
             budget: src.budget("budget")?,
@@ -235,7 +235,7 @@ impl<'f> LaneInputs<'f> for BudgetOnly {
         d.read::<Budget>("budget", SourceKind::Budget);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             budget: src.budget("budget")?,
         })

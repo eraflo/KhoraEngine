@@ -59,11 +59,12 @@ every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_c
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::locked_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::budget_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::take_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::works_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::frame_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::lane_of_family  # Deliberate: called only by the code `register_agent!` expands to
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::pass_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::deck_output_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::staged_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::works_output_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/io/input_source.rs::keep_takes  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/io/input_source.rs::restore_takes  # Deliberate: called only by the code the lane derives of khora-macros generate
 

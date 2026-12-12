@@ -53,7 +53,7 @@ impl Lane for PacedLane {
 
     fn cost(&self, _level: usize, inputs: &LoadingInputs<'_>) -> Cost {
         let waiting = Waiting::of(inputs);
-        waiting.cost(waiting.within(time_lent(inputs)))
+        waiting.cost(&waiting.within(time_lent(inputs)))
     }
 
     fn record(
@@ -63,7 +63,7 @@ impl Lane for PacedLane {
         out: &mut LoadingOutputs,
     ) -> Result<LaneReport, LaneError> {
         let taking = Waiting::of(inputs).within(time_lent(inputs));
-        Ok(load(taking, inputs, out))
+        Ok(load(&taking, inputs, out))
     }
 }
 

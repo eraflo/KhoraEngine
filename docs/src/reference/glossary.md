@@ -304,8 +304,9 @@ Two distinct ordered-slot enums, easy to confuse:
   phase is outside the frame: **`ExecutionPhase::BACKGROUND`**.
   A family there has its layer run off the frame, on a pool of its own, when its
   `Take` [mailbox](#mailbox) holds mail — one run at a time, however many frames
-  it takes. Its lanes read only `#[take]` (the requests, drained), `#[resource]`
-  and `#[budget]`, and hand on only `#[staged]` outputs, kept in the
+  it takes. Its lanes read only `#[take]` (the requests, drained), `#[resource]`,
+  `#[budget]` and [`#[works]`](#work--kind-of-work) of such kinds, and hand on only
+  `#[staged]` outputs, kept in the
   [Reserve](#reserve) until a frame's boundary; boot refuses anything else. See
   [Agents and Lanes](../concepts/agents-and-lanes.md) and
   [The frame](../concepts/the-frame.md).
@@ -896,6 +897,19 @@ row's quote no longer fitting the envelope, drifting or aged
 ([quote](#cost--quote)), the frame's target changed, the lane failed, an input
 refused, a layer that could not be prepared. See
 [Agents and Lanes](../concepts/agents-and-lanes.md#lanes-are-layers).
+
+### Work / kind of work
+
+One kind of the work a family does, added by registration rather than written
+into its lanes (`khora_core::lane::work::Work`, `register_work!`): its inputs (the
+requests it takes, the resources it reads), its outputs, a price per unit
+waiting, and how units are done. A family's lanes read every kind through one
+`#[works]` input (`Works<'f, F>`) and write through one `#[works]` output
+(`WorkOutputs<F>`); the kinds go in the order their `AFTER` gives. Each kind's
+fields are declared as the lane's own, so the family's
+[contention](#contention) stays derived. The `loading` family's kinds: project
+indexes, scene loads, script compiles, asset decodes. See
+[Add a family](../how-to/add-a-family.md#kinds-of-work-added-by-registration).
 
 ### Watchdog (Ergon)
 

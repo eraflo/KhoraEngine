@@ -100,7 +100,10 @@ family (see [Agents and Lanes](./agents-and-lanes.md)), so a burst of decodes
 competes for the frame instead of stealing it.
 
 The `loading` family loads more than assets: project indexes, scene loads and
-script compiles go through it too. Its two lanes differ in how much one run
+script compiles go through it too. Each is a **kind of work** registered for the
+family (`IndexWork`, `SceneWork`, `CompileWork`, `DecodeWork`), with its own
+requests, its own loader and its own price per unit; its lanes do whatever kinds
+are registered, so a new kind changes neither. Its two lanes differ in how much one run
 takes (the levels are listed in
 [Families and levels](./families-and-levels.md#the-families-the-engine-ships)):
 

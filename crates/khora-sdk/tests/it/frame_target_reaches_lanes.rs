@@ -97,7 +97,7 @@ impl<'f> LaneInputs<'f> for TargetInput {
         d.read::<Target>("target", SourceKind::Frame);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             target: src.target("target")?,
         })
@@ -118,7 +118,7 @@ impl<'f> LaneInputs<'f> for ClearInput {
         d.read::<ClearColor>("clear", SourceKind::Frame);
     }
 
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
         Ok(Self {
             clear: src.clear_color("clear")?,
         })

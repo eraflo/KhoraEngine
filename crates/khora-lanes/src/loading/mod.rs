@@ -17,14 +17,22 @@
 //!
 //! [`RushLane`] loads everything filed; [`PacedLane`] only what its budget covers.
 
+mod compile_work;
+mod decode_work;
 mod family;
+mod index_work;
 mod inputs;
 mod paced;
 mod registration;
 mod rush;
+mod scene_work;
 mod work;
 
+pub use compile_work::*;
+pub use decode_work::*;
 pub use family::*;
+pub use index_work::*;
 pub use inputs::*;
 pub use paced::*;
 pub use rush::*;
+pub use scene_work::*;

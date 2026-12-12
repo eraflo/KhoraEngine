@@ -15,13 +15,9 @@
 //! The `loading` family: what its lanes stage, and who negotiates for it.
 
 use khora_core::agent::gorna::AgentId;
-use khora_core::asset::{Decoded, IndexedAssets};
 use khora_core::lane::family::{LaneFamily, Semantics};
-use khora_core::lane::Leases;
-use khora_data::scene::loading::PreparedLoad;
+use khora_core::lane::work::WorkOutputs;
 use khora_macros::LaneOutputs;
-use khora_script::reload::ScriptReload;
-use khora_script::toolchain::{CompileDone, ScriptDeclarations};
 
 /// The `loading` family's agent, by name.
 pub const LOADING: AgentId = <LoadingFamily as LaneFamily>::AGENT;
@@ -36,62 +32,11 @@ impl LaneFamily for LoadingFamily {
     type Outputs<'f> = LoadingOutputs;
 }
 
-/// What a load hands on, staged for a frame's boundary: each landing reads
-/// its own output by type.
+/// What a load hands on, staged for a frame's boundary: every kind of work's
+/// outputs, each landing reading its own by type.
 #[derive(LaneOutputs)]
 pub struct LoadingOutputs {
-    /// One per project indexed, each under the lease of its project staying
-    /// the one open.
-    #[staged]
-    pub indexed: Leases<IndexedAssets>,
-    /// One per asset decoded, each under the lease of its asset's generation.
-    #[staged]
-    pub decoded: Leases<Decoded>,
-    /// One per scene load prepared, each under the lease of the world's
-    /// components staying as they were when it was prepared.
-    #[staged]
-    pub prepared: Leases<PreparedLoad>,
-    /// The modules recompiled or withdrawn, each root's under the lease its
-    /// compile holds to.
-    #[staged]
-    pub reloads: Leases<ScriptReload>,
-    /// What the recompiled modules declare now, under the same leases.
-    #[staged]
-    pub declarations: Leases<ScriptDeclarations>,
-    /// One per root compiled, carrying the tickets of every request merged
-    /// into its compile, under the same lease as what it compiled.
-    #[staged]
-    pub compiled: Leases<CompileDone>,
-}
-
-// The family's mailboxes: what hosts, the hot-reload pump and the asset
-// service file, taken by its lanes. Held while the family is off — a request
-// filed is never forgotten because its load waited.
-khora_script::inventory::submit! {
-    khora_core::event::Mailbox::of::<khora_data::scene::loading::SceneLoadRequest>(
-        <LoadingFamily as LaneFamily>::AGENT,
-        khora_core::event::Reader::Take,
-        khora_core::event::BetweenSessions::Hold,
-    )
-}
-khora_script::inventory::submit! {
-    khora_core::event::Mailbox::of::<khora_script::toolchain::CompileRequest>(
-        <LoadingFamily as LaneFamily>::AGENT,
-        khora_core::event::Reader::Take,
-        khora_core::event::BetweenSessions::Hold,
-    )
-}
-khora_script::inventory::submit! {
-    khora_core::event::Mailbox::of::<khora_core::asset::IndexRequest>(
-        <LoadingFamily as LaneFamily>::AGENT,
-        khora_core::event::Reader::Take,
-        khora_core::event::BetweenSessions::Hold,
-    )
-}
-khora_script::inventory::submit! {
-    khora_core::event::Mailbox::of::<khora_core::asset::DecodeRequest>(
-        <LoadingFamily as LaneFamily>::AGENT,
-        khora_core::event::Reader::Take,
-        khora_core::event::BetweenSessions::Hold,
-    )
+    /// Every kind of work's outputs, kinds in order.
+    #[works]
+    pub works: WorkOutputs<LoadingFamily>,
 }

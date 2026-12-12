@@ -194,10 +194,35 @@ pub trait LaneInputs<'f>: Sized {
 
     /// Fetches every field from `src`, running the guards.
     ///
+    /// What a `#[take]` drained is kept when every field is fetched, and goes
+    /// back to its channel when one is refused: the lane never saw it.
+    ///
     /// # Errors
     ///
     /// Refused, naming the first field a guard refuses.
-    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal>;
+    fn fetch(src: &mut InputSource<'f>) -> Result<Self, InputRefusal> {
+        match Self::fetch_fields(src) {
+            Ok(fetched) => {
+                src.keep_takes();
+                Ok(fetched)
+            }
+            Err(refusal) => {
+                src.restore_takes();
+                Err(refusal)
+            }
+        }
+    }
+
+    /// Fetches every field from `src`, running the guards, and leaves what its
+    /// `#[take]`s drained for the caller to keep or restore.
+    ///
+    /// The fetch of inputs nested in another's field: the outermost fetch
+    /// keeps every take, or restores every take on a refusal.
+    ///
+    /// # Errors
+    ///
+    /// Refused, naming the first field a guard refuses.
+    fn fetch_fields(src: &mut InputSource<'f>) -> Result<Self, InputRefusal>;
 
     /// Returns the target the inputs draw into, when they have one.
     fn target_key(&self) -> Option<TargetKey> {

@@ -110,6 +110,7 @@ mod every_pub_mod {
     use khora_core::lane::compile_check as _;
     use khora_core::lane::context_keys as _;
     use khora_core::lane::contract as _;
+    use khora_core::lane::contract::work as _;
     use khora_core::lane::cost as _;
     use khora_core::lane::deck as _;
     use khora_core::lane::erased as _;
@@ -121,6 +122,7 @@ mod every_pub_mod {
     use khora_core::lane::level as _;
     use khora_core::lane::reserve as _;
     use khora_core::lane::staging as _;
+    use khora_core::lane::work as _;
     use khora_core::memory as _;
     use khora_core::physics as _;
     use khora_core::platform as _;
@@ -166,6 +168,10 @@ fn completion_outcome_variants(x: &khora_core::agent::completion::CompletionOutc
 
 fn contention_fields(x: &khora_core::agent::contention::Contention) {
     let _ = (&x.deck, &x.reads, &x.writes);
+}
+
+fn work_registration_fields(x: &khora_core::lane::work::WorkRegistration) {
+    let _ = (&x.family, &x.name, &x.after);
 }
 
 /// Destructured whole, with no `..`: a dependency is its target and its kind,
@@ -1246,6 +1252,27 @@ fn time_fields(x: &khora_core::time::Time) {
 
 #[allow(dead_code)]
 mod trait_items {
+    fn work_trait_items<T: khora_core::lane::work::Work>() {
+        let _ = <T as khora_core::lane::work::Work>::NAME;
+        let _ = <T as khora_core::lane::work::Work>::AFTER;
+        let _ = <T as khora_core::lane::work::Work>::units;
+        let _ = <T as khora_core::lane::work::Work>::run;
+    }
+
+    fn works_field_trait_items<'f, T: khora_core::lane::compile_check::WorksField<'f>>() {
+        let _ = <T as khora_core::lane::compile_check::WorksField<'f>>::declare;
+        let _ = <T as khora_core::lane::compile_check::WorksField<'f>>::fetch;
+    }
+
+    fn works_output_field_trait_items<
+        'f,
+        T: khora_core::lane::compile_check::WorksOutputField<'f>,
+    >() {
+        let _ = <T as khora_core::lane::compile_check::WorksOutputField<'f>>::declare;
+        let _ = <T as khora_core::lane::compile_check::WorksOutputField<'f>>::open;
+        let _ = <T as khora_core::lane::compile_check::WorksOutputField<'f>>::commit;
+    }
+
     fn agent_trait_items<T: khora_core::agent::Agent>() {
         let _ = <T as khora_core::agent::Agent>::id;
         let _ = <T as khora_core::agent::Agent>::offer;
@@ -2250,6 +2277,11 @@ fn every_lane_module_path_names_its_items() {
     let _ = type_name::<khora_core::lane::guard::InputWarning>();
     let _ = type_name::<khora_core::lane::compile_check::InputOps<'static, u32>>();
     let _ = type_name::<khora_core::lane::compile_check::OutputOps<'static, u32>>();
+    let _ = type_name::<khora_core::lane::work::WorkRegistration>();
+    let _ = type_name::<khora_core::lane::work::Works<'static, ()>>();
+    let _ = type_name::<khora_core::lane::work::WorkOutputs<()>>();
+    let _ = khora_core::lane::work::WorkRegistration::in_order;
+    let _ = work_registration_fields as fn(&khora_core::lane::work::WorkRegistration);
     let _ = type_name::<khora_core::lane::io::FrameId>();
     let _ = type_name::<khora_core::lane::io::TargetKey>();
     let _ = type_name::<khora_core::lane::io::Target>();

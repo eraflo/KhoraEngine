@@ -34,10 +34,12 @@ use crate::lane::guard::{InputRefusal, SourceKind};
 use crate::lane::io::{
     Budget, Declaration, FixedStep, InputSource, Locked, SceneTarget, Target, TargetKey,
 };
+use crate::lane::work::Works;
 use crate::residency::{Residency, Resident};
 
 pub use super::output_ops::{
-    deck_output_field, pass_field, staged_field, DeckOutputField, OutputOps, PassField, StagedField,
+    deck_output_field, pass_field, staged_field, works_output_field, DeckOutputField, OutputOps,
+    PassField, StagedField, WorksOutputField,
 };
 
 /// What the derive does with one input field.
@@ -305,6 +307,31 @@ impl FrameField for ClearColor {
     }
 }
 
+/// A field type `#[works]` accepts: `Works<'f, F>`, the inputs of every kind
+/// of work registered for the family `F`.
+#[diagnostic::on_unimplemented(
+    message = "`#[works]` reads every kind of work of a family: the field must be `Works<'f, F>`, not `{Self}`",
+    label = "not the works of a family"
+)]
+pub trait WorksField<'f>: Sized {
+    /// Declares every registered kind's inputs.
+    fn declare(d: &mut Declaration, field: &'static str);
+    /// Fetches every registered kind's inputs, in order.
+    ///
+    /// # Errors
+    ///
+    /// Refused, naming the kind's field, when a guard refuses one of them.
+    fn fetch(src: &mut InputSource<'f>, field: &'static str) -> Result<Self, InputRefusal>;
+}
+impl<'f, F: LaneFamily> WorksField<'f> for Works<'f, F> {
+    fn declare(d: &mut Declaration, _field: &'static str) {
+        Works::<'f, F>::declare(d);
+    }
+    fn fetch(src: &mut InputSource<'f>, _field: &'static str) -> Result<Self, InputRefusal> {
+        Works::<'f, F>::fetch(src)
+    }
+}
+
 /// Checks a `#[bus]` field's type.
 pub const fn bus_field<'f, T: BusField<'f>>() -> InputOps<'f, T> {
     InputOps {
@@ -367,6 +394,14 @@ pub const fn frame_field<'f, T: FrameField>() -> InputOps<'f, T> {
         declare: <T as FrameField>::declare,
         fetch: <T as FrameField>::fetch,
         target: <T as FrameField>::target_key,
+    }
+}
+/// Checks a `#[works]` input field's type.
+pub const fn works_field<'f, T: WorksField<'f>>() -> InputOps<'f, T> {
+    InputOps {
+        declare: <T as WorksField<'f>>::declare,
+        fetch: <T as WorksField<'f>>::fetch,
+        target: no_target::<T>,
     }
 }
 /// Checks that lane `L` writes family `F`'s outputs: every lane of one agent

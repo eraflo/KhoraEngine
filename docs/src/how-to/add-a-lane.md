@@ -107,12 +107,14 @@ pub struct SpatialMixingInputs<'f> {
 | `#[locked]` | `Locked<'f, T>` | A runtime entry registered as `Arc<Mutex<T>>`, locked for the record. |
 | `#[budget]` | `Budget` or `Option<Budget>` | The time lent to the lane; `Option` for a lane that may run before anything is lent. |
 | `#[take]` | `Vec<T>` | The requests of the family's `Take` mailbox on the runtime's `Channel<T>`, drained. |
+| `#[works]` | `Works<'f, F>` | The inputs of every kind of work registered for the family `F` (see [Add a family](./add-a-family.md#kinds-of-work-added-by-registration)), in their order. |
 | `#[scope]` | — | Reserved for a parallel scope; the derive refuses it today. |
 
 `#[bus(validate)]` and `#[deck(validate)]` also run the value's `Validate` check.
 A field of the wrong type fails to compile, on that field, with the attribute's
 own message. A lane of a `BACKGROUND` family may read only `#[take]`,
-`#[resource]` and `#[budget]`: it runs over several frames.
+`#[resource]`, `#[budget]` and `#[works]` whose kinds read only those: it runs
+over several frames.
 
 **Read only what you use.** Every `#[resource]` keeps a family that locks that
 entry out of your wave; every `#[locked]` keeps out every family that reads it.
