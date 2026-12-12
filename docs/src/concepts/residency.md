@@ -258,7 +258,7 @@ Writing a copy to a device takes time, and the frame does not have to wait for
 it. A residency made off the frame implements `MadeOffFrame`: it names the
 device it is made on (`type Device`, a `CopyDevice` such as `Gpu`) and builds
 its target from what that device's kind of work reaches (`copy_target(reach,
-store)`; for the GPU, `GpuReach`: the device, the pipeline system and the
+copies)`; for the GPU, `GpuReach`: the device, the pipeline system and the
 shared samplers). It is registered with `off_frame = Gpu`. When the runtime
 holds that device's copy channel (`Channel<CopyRequest<Gpu>>`, the SDK installs
 it):
@@ -280,6 +280,24 @@ The kind of work belongs to the device's domain, not to `loading`: the GPU's is
 `loading` names no device; a request carries the make of its residency, so the
 kind looks nothing up. The kind makes nothing until the runtime holds all it
 reaches: the requests wait in its mailbox.
+
+A copy made off the frame **chains** what waits on it. One unit of the kind is a
+pass: the filed copy, then every copy linked to it (made with it, or waiting on
+it), in any residency made on the same device, whose other dependencies are
+current in the store. Each copy made in the pass gets a `Ticket` and is parked
+until it lands (`PendingCopies`); a copy chained on it records the ticket in
+place of a generation, and its make reads it through `Copies`, which resolves a
+ticket to the parked copy and any other uuid to the store. The pass is staged
+as one batch under the filed copy's lease and lands in order at one boundary:
+each ticket resolves to the generation its copy landed with, and a copy chained
+on one that did not land is retired and asked again. A texture repainted and
+every material binding it therefore swap at one boundary, one frame from the
+image's arrival. Only copies on the pass's own device are chained (two devices
+may share a class). The runner, for its part, does not file a copy while one of
+its dependencies is being made again: the copy it holds stays bound until the
+pass or the arrival remakes it. A dependency whose last make the device refused
+is not being made again: its refusal wakes the copies linked to it, which are
+made on the copy it holds, the one drawn.
 
 Until a copy lands the frame keeps drawing the copy it has. A copy whose lease
 broke, or that is stale when it lands, is retired, released at the next

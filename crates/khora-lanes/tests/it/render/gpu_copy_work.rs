@@ -43,8 +43,8 @@ use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext,
 use khora_data::gpu::SharedSamplers;
 use khora_data::gpu::{Gpu, GpuReach};
 use khora_data::residency::{
-    run_residency_off_frame, take_in_copies, CopyRequest, MadeCopy, MadeOffFrame, MeshOnGpu,
-    ResidencyRegistration, Wanted,
+    run_residency_off_frame, take_in_copies, Copies, CopyRequest, MadeCopy, MadeOffFrame,
+    MeshOnGpu, ResidencyRegistration, Wanted,
 };
 use khora_lanes::loading::LOADING;
 use khora_lanes::render::GpuCopyWork;
@@ -133,7 +133,7 @@ impl Residency for Forge {
 impl MadeOffFrame for Forge {
     type Device = Gpu;
 
-    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+    fn copy_target<'a>(reach: &GpuReach<'a>, _copies: Copies<'a>) -> &'a dyn GraphicsDevice {
         reach.device
     }
 }
@@ -195,7 +195,7 @@ impl Residency for Smelter {
 impl MadeOffFrame for Smelter {
     type Device = Gpu;
 
-    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> GpuReach<'a> {
+    fn copy_target<'a>(reach: &GpuReach<'a>, _copies: Copies<'a>) -> GpuReach<'a> {
         *reach
     }
 }

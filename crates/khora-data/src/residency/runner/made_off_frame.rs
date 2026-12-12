@@ -16,17 +16,19 @@
 
 use khora_core::residency::Residency;
 
-use super::CopyDevice;
-use crate::assets::AssetStore;
+use super::{Copies, CopyDevice};
 
 /// A residency whose copies are made off the frame, on what its device's kind of work reaches.
 pub trait MadeOffFrame: Residency {
     /// The device its copies are made on.
     type Device: CopyDevice;
 
-    /// Returns the target a copy is made on off the frame, from what the device's kind reaches and the store.
+    /// Returns the target a copy is made on off the frame, from what the device's kind reaches and the copies it reads.
+    ///
+    /// `copies` resolves a copy made earlier in the same pass, not landed yet,
+    /// as well as those the store holds.
     fn copy_target<'a>(
         reach: &<Self::Device as CopyDevice>::Reach<'a>,
-        store: &'a AssetStore,
+        copies: Copies<'a>,
     ) -> Self::Target<'a>;
 }

@@ -27,9 +27,9 @@ pub use image_on_gpu::{AtlasTarget, ImageOnGpu};
 pub use material_on_gpu::{MaterialOnGpu, MaterialProjector};
 pub use mesh_on_gpu::MeshOnGpu;
 pub use runner::{
-    named_since, run_residency, run_residency_off_frame, take_in_copies, CopyDevice, CopyRequest,
-    MadeCopy, MadeFrom, MadeOffFrame, MadeWith, ResidencyLedger, ResidencyRegistration, Wanted,
-    COPY_BACKLOG,
+    named_since, run_residency, run_residency_off_frame, take_in_copies, ChainedRequests, Copies,
+    CopyDevice, CopyPass, CopyRequest, LandedTickets, MadeCopy, MadeFrom, MadeOffFrame, MadeWith,
+    PendingCopies, ResidencyLedger, ResidencyRegistration, Ticket, Wanted, COPY_BACKLOG,
 };
 pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu};
 
@@ -50,9 +50,8 @@ pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu};
 /// # use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 /// # use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 /// # use khora_core::Runtime;
-/// # use khora_data::assets::AssetStore;
 /// # use khora_data::gpu::{Gpu, GpuReach};
-/// # use khora_data::residency::MadeOffFrame;
+/// # use khora_data::residency::{Copies, MadeOffFrame};
 /// struct MeshInHostMemory;
 ///
 /// impl Residency for MeshInHostMemory {
@@ -73,7 +72,7 @@ pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu};
 ///
 /// impl MadeOffFrame for MeshInHostMemory {
 ///     type Device = Gpu;
-///     fn copy_target<'a>(_reach: &GpuReach<'a>, _store: &'a AssetStore) {}
+///     fn copy_target<'a>(_reach: &GpuReach<'a>, _copies: Copies<'a>) {}
 /// }
 ///
 /// // A residency of the host's memory, made on the GPU's channel: refused.
@@ -123,7 +122,7 @@ macro_rules! register_residency {
             }
         }
         inventory::submit! {
-            $crate::residency::ResidencyRegistration::of::<$residency>(
+            $crate::residency::ResidencyRegistration::of_off_frame::<$residency>(
                 $crate::residency::Wanted::$wanted,
                 &[$($($after),*)?],
             )

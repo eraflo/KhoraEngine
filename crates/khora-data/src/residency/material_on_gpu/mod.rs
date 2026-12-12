@@ -35,7 +35,7 @@ use khora_core::Runtime;
 
 use crate::assets::AssetStore;
 use crate::gpu::{Gpu, GpuReach, SharedSamplers};
-use crate::residency::{MadeOffFrame, TextureOnGpu};
+use crate::residency::{Copies, MadeOffFrame, TextureOnGpu};
 use projector::texture_slots;
 pub use projector::MaterialProjector;
 
@@ -58,7 +58,7 @@ impl Residency for MaterialOnGpu {
             device: &**runtime.look_up::<Arc<dyn GraphicsDevice>>()?,
             pipelines: &**runtime.look_up::<Arc<dyn PipelineSystem>>()?,
             sampler: runtime.look_up::<SharedSamplers>()?.linear_repeat,
-            store: runtime.look_up::<AssetStore>()?,
+            copies: Copies::of(runtime.look_up::<AssetStore>()?),
         })
     }
 
@@ -97,12 +97,12 @@ impl Residency for MaterialOnGpu {
 impl MadeOffFrame for MaterialOnGpu {
     type Device = Gpu;
 
-    fn copy_target<'a>(reach: &GpuReach<'a>, store: &'a AssetStore) -> MaterialProjector<'a> {
+    fn copy_target<'a>(reach: &GpuReach<'a>, copies: Copies<'a>) -> MaterialProjector<'a> {
         MaterialProjector {
             device: reach.device,
             pipelines: reach.pipelines,
             sampler: reach.samplers.linear_repeat,
-            store,
+            copies,
         }
     }
 }

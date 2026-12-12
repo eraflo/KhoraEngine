@@ -14,24 +14,28 @@
 
 //! [`CopyRequest`]: a device copy the runner files, made off the frame by its device's kind of work.
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::event::{Channel, Supersedes, WhenFull};
 use khora_core::lane::Lease;
 use khora_core::residency::ResidencyError;
 use khora_core::sync::{LockExt, RwLockExt};
 
 use super::made_copy::Outcome;
-use super::{CopyDevice, MadeCopy, MadeOffFrame, MadeWith, RequestHold, ResidencyLedger};
+use super::{
+    ChainedRequests, Copies, CopyDevice, CopyPass, MadeCopy, MadeOffFrame, MadeWith, PendingCopies,
+    RequestHold, ResidencyLedger, ResidencyRegistration, Ticket,
+};
 use crate::assets::AssetStore;
 
 /// How many copy requests wait for a device's kind of work before a new one is refused.
 pub const COPY_BACKLOG: usize = 4096;
 
-/// Makes the copy a request names, on what the device's kind of work reaches.
+/// Makes the copy a request names, in a pass, on what the device's kind of work reaches.
 type MakeCopy<D> = for<'a> fn(
     &'a AssetStore,
     &<D as CopyDevice>::Reach<'a>,
     CopyRequest<D>,
+    &mut CopyPass,
 ) -> (MadeCopy, Option<Lease>);
 
 /// A device copy to make off the frame on the device `D`, carrying the make of its residency.
@@ -85,16 +89,39 @@ impl<D: CopyDevice> CopyRequest<D> {
         self
     }
 
-    /// Makes the copy on `reach`, reading its source in `store`; returns it staged under its lease.
+    /// Makes the copy on `reach`, then the dependents it chains; returns them, in order, under the request's lease.
     ///
-    /// The lease holds while the source is at the request's generation; a
-    /// panic of the make is a refusal.
+    /// The copy's source is read in `store`. A dependent is chained when each
+    /// copy it is made on is made in this pass or current in the store; a
+    /// request not made chains nothing. The lease holds while the source is at
+    /// the request's generation; a panic of a make is a refusal.
     pub fn make<'a>(
         self,
         store: &'a AssetStore,
         reach: &D::Reach<'a>,
-    ) -> (MadeCopy, Option<Lease>) {
-        (self.make)(store, reach, self)
+    ) -> (Vec<MadeCopy>, Option<Lease>) {
+        let mut pass = CopyPass::on::<D>();
+        pass.take(self.uuid);
+        let (first, lease) = (self.make)(store, reach, self, &mut pass);
+        let mut made = vec![first];
+        if lease.is_none() {
+            return (made, None);
+        }
+        let chained = store.ledger::<ChainedRequests<D>>();
+        let mut seen = 0;
+        while let Some(copy) = pass.made_at(seen) {
+            seen += 1;
+            for dependent in ResidencyRegistration::dependents() {
+                if let Some(chain) = dependent.chain {
+                    chain(store, copy, &mut pass);
+                }
+            }
+            for request in chained.take() {
+                let (copy, _) = (request.make)(store, reach, request, &mut pass);
+                made.push(copy);
+            }
+        }
+        (made, lease)
     }
 
     /// Files the request on `channel`; returns `false` when the channel, full, refused it.
@@ -142,10 +169,14 @@ impl<D: CopyDevice> Supersedes for CopyRequest<D> {}
 
 /// Makes the copy `request` names on `reach`, if its source is still at the
 /// request's generation; the lease holds while it stays there.
+///
+/// A copy made is parked under a ticket of `pass`, so the copies chained on it
+/// read it before it lands.
 fn make_off_frame<'a, R: MadeOffFrame>(
     store: &'a AssetStore,
     reach: &<R::Device as CopyDevice>::Reach<'a>,
     request: CopyRequest<R::Device>,
+    pass: &mut CopyPass,
 ) -> (MadeCopy, Option<Lease>) {
     let CopyRequest {
         uuid,
@@ -164,34 +195,43 @@ fn make_off_frame<'a, R: MadeOffFrame>(
             .then(|| held.get(&source_uuid).cloned())
             .flatten()
     };
-    // A derived form is made from its base copy at the generation it was filed
-    // on; another one in the store makes nothing, and it is asked again.
+    // What the copy is made on is read through `with`: a copy made earlier in
+    // the pass by its ticket, any other in the store at the generation it was
+    // filed on. A derived form's base found at another makes nothing, and the
+    // copy is asked again.
+    let copies = Copies::made_with(store, &with);
     let base = match base_uuid {
         None => Some(None),
-        Some(base_uuid) => {
-            let filed_on = with
-                .iter()
-                .find(|(dependency, _)| *dependency == base_uuid)
-                .map(|(_, generation)| *generation);
-            let copies = store.store::<R::Resident>();
-            let held = copies.read_recovered();
-            (filed_on.is_some() && held.generation(&base_uuid) == filed_on)
-                .then(|| held.get(&base_uuid).cloned())
-                .flatten()
-                .map(Some)
-        }
+        Some(base_uuid) => match copies.ticket_of(base_uuid) {
+            Some(ticket) => store
+                .ledger::<PendingCopies<R::Resident>>()
+                .get(ticket)
+                .map(Some),
+            None => {
+                let filed_on = with
+                    .iter()
+                    .find(|(dependency, _)| *dependency == base_uuid)
+                    .map(|(_, generation)| *generation);
+                let held = store.store::<R::Resident>();
+                let held = held.read_recovered();
+                (filed_on.is_some() && held.generation(&base_uuid) == filed_on)
+                    .then(|| held.get(&base_uuid).cloned())
+                    .flatten()
+                    .map(Some)
+            }
+        },
     };
     let outcome = match source.zip(base) {
         Some((source, base)) => {
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut target = R::copy_target(reach, store);
+                let mut target = R::copy_target(reach, copies);
                 match &base {
                     Some(base) => R::derive(base, form, &mut target),
                     None => R::make(&source, form, &mut target),
                 }
             }));
             match made {
-                Ok(Ok(copy)) => Outcome::Made(copy),
+                Ok(Ok(copy)) => Outcome::Made(AssetHandle::new(copy)),
                 Ok(Err(refusal)) => Outcome::Refused(refusal),
                 Err(panic) => {
                     let why = panic
@@ -208,11 +248,21 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         }
         None => Outcome::NotMade,
     };
+    let parked = match &outcome {
+        Outcome::<R>::Made(copy) => {
+            let ticket = Ticket::next();
+            let pending = store.ledger::<PendingCopies<R::Resident>>();
+            pending.park(ticket, AssetHandle::clone(copy));
+            pass.made(uuid, ticket);
+            Some((pending, ticket))
+        }
+        Outcome::Refused(_) | Outcome::NotMade => None,
+    };
     let lease = matches!(outcome, Outcome::Made(_)).then(|| {
         Lease::new(move || sources.read_recovered().generation(&source_uuid) == Some(generation))
     });
     (
-        MadeCopy::of::<R>(ledger, uuid, generation, with, outcome, hold),
+        MadeCopy::of::<R>(ledger, uuid, generation, with, outcome, hold, parked),
         lease,
     )
 }

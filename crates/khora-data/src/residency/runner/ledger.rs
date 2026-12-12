@@ -25,7 +25,7 @@ use super::{FormIndex, MadeFrom, MadeWith, RequestsOut, Superseded};
 
 /// What the runner keeps about the copies of the residency `R`, beside them in the asset store.
 ///
-/// Its locks are taken in this order: `made`, then `asked`, `retired` or `in_flight`, each a leaf.
+/// Its locks are taken in this order: `made`, then `asked`, `retired`, `in_flight`, `bases` or `failing`, each a leaf.
 /// No lock of one ledger is held while another residency's is taken.
 pub struct ResidencyLedger<R: Residency> {
     /// What each copy was made from, and which wait.
@@ -43,6 +43,10 @@ pub struct ResidencyLedger<R: Residency> {
     /// The copies filed to be made off the frame, each with the source
     /// generation and the dependencies' copies it is made from.
     pub(crate) in_flight: Mutex<HashMap<AssetUUID, (u64, MadeWith)>>,
+    /// The base copy each derived form is made on, as its runner last found it.
+    pub(crate) bases: Mutex<HashMap<AssetUUID, AssetUUID>>,
+    /// The copies whose last make the device refused, until one lands.
+    pub(crate) failing: Mutex<HashSet<AssetUUID>>,
 }
 
 impl<R: Residency> Default for ResidencyLedger<R> {
@@ -55,6 +59,8 @@ impl<R: Residency> Default for ResidencyLedger<R> {
             asked: Mutex::new(HashSet::new()),
             forms: Mutex::new(FormIndex::default()),
             in_flight: Mutex::new(HashMap::new()),
+            bases: Mutex::new(HashMap::new()),
+            failing: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -82,6 +88,21 @@ impl<R: Residency> ResidencyLedger<R> {
                 .lock_recovered()
                 .iter()
                 .any(|kept| kept.made_with(dependency, generation))
+    }
+
+    /// Records that the device refused the copy of `uuid`: tried again on the next run.
+    pub(crate) fn refused(&self, uuid: AssetUUID) {
+        self.made.lock_recovered().refuse(uuid);
+        self.failing.lock_recovered().insert(uuid);
+    }
+
+    /// Returns whether the copy of `uuid` is being made again: in flight, its last make not refused.
+    ///
+    /// A copy made on it waits for it; one whose make keeps being refused is
+    /// not waited for, the copy held being what is drawn.
+    pub(crate) fn remaking(&self, uuid: &AssetUUID) -> bool {
+        self.in_flight.lock_recovered().contains_key(uuid)
+            && !self.failing.lock_recovered().contains(uuid)
     }
 
     /// Returns whether the copy of `uuid` waits for a dependency's device copy.

@@ -24,8 +24,7 @@ use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
 
-use super::MadeOffFrame;
-use crate::assets::AssetStore;
+use super::{Copies, MadeOffFrame};
 use crate::gpu::{Gpu, GpuReach};
 
 /// A mesh, as GPU buffers.
@@ -129,7 +128,7 @@ impl Residency for MeshOnGpu {
 impl MadeOffFrame for MeshOnGpu {
     type Device = Gpu;
 
-    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+    fn copy_target<'a>(reach: &GpuReach<'a>, _copies: Copies<'a>) -> &'a dyn GraphicsDevice {
         reach.device
     }
 }

@@ -134,6 +134,11 @@ impl<R: Residency> MadeFrom<R> {
             .any(|made| made.with.contains(&(*dependency, generation)))
     }
 
+    /// Returns the source generation the copy of `uuid` was made from, if it was made.
+    pub(crate) fn source_of(&self, uuid: &AssetUUID) -> Option<u64> {
+        self.made.get(uuid).map(|made| made.source)
+    }
+
     /// Returns the dependencies' copies the copy of `uuid` was made with, if it was made.
     pub(crate) fn with_of(&self, uuid: &AssetUUID) -> Option<MadeWith> {
         self.made.get(uuid).map(|made| made.with.clone())

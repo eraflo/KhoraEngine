@@ -34,8 +34,7 @@ use khora_core::Runtime;
 pub use gpu_texture::GpuTexture;
 pub use texture_form::TextureForm;
 
-use super::MadeOffFrame;
-use crate::assets::AssetStore;
+use super::{Copies, MadeOffFrame};
 use crate::gpu::{Gpu, GpuReach};
 
 /// A texture, as one GPU upload and a view per form a material reads it in.
@@ -128,7 +127,7 @@ impl Residency for TextureOnGpu {
 impl MadeOffFrame for TextureOnGpu {
     type Device = Gpu;
 
-    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+    fn copy_target<'a>(reach: &GpuReach<'a>, _copies: Copies<'a>) -> &'a dyn GraphicsDevice {
         reach.device
     }
 }

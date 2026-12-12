@@ -14,8 +14,8 @@
 
 //! The material residency, with the texture residency it binds: each texture
 //! uploaded once and shared, materials made off the frame on their textures'
-//! views, what a refused build gives back, replaced and gone copies, a resync
-//! and the eviction.
+//! views, chained in the pass that makes their textures, what a refused build
+//! gives back, replaced and gone copies, a resync and the eviction.
 
 use std::sync::Arc;
 
@@ -32,6 +32,7 @@ use khora_core::renderer::api::pipeline::{
 };
 use khora_core::renderer::api::resource::{
     CpuTexture, SampleCount, SamplerId, TextureDimension, TextureFormat, TextureId, TextureUsage,
+    TextureViewId,
 };
 use khora_core::renderer::api::shader::ShaderVariantKey;
 use khora_core::renderer::error::RenderError;
@@ -46,7 +47,8 @@ use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, Worl
 use crate::gpu::tests::device::{Destroyed, LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::{AssetEviction, Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
-    take_in_copies, CopyRequest, GpuTexture, MaterialOnGpu, TextureForm, TextureOnGpu,
+    take_in_copies, CopyRequest, GpuTexture, MaterialOnGpu, ResidencyLedger, TextureForm,
+    TextureOnGpu,
 };
 
 /// How many engine frames a test waits, at most, for the copies to settle.
@@ -268,26 +270,34 @@ impl Studio {
     /// Makes every request filed, as the GPU's kind of work does, and hands
     /// them to the reserve; returns the residency of each.
     fn make_filed(&self) -> Vec<&'static str> {
+        let (staging, residencies) = self.stage_filed();
+        self.reserve.receive(staging);
+        residencies
+    }
+
+    /// Makes every request filed, as the GPU's kind of work does, each pass
+    /// staged under its request's lease, not handed to the reserve yet;
+    /// returns the staging and the residency of each request.
+    fn stage_filed(&self) -> (Staging, Vec<&'static str>) {
+        let mut staging = Staging::new();
+        let mut residencies = Vec::new();
         let Some(channel) = self.runtime.resources.get::<Channel<CopyRequest<Gpu>>>() else {
-            return Vec::new();
+            return (staging, residencies);
         };
         let reach = GpuReach {
             device: &*self.device,
             pipelines: &*self.pipelines,
             samplers: &self.samplers,
         };
-        let mut staging = Staging::new();
-        let mut residencies = Vec::new();
         for request in channel.drain() {
             residencies.push(request.residency);
             let (made, lease) = request.make(&self.store, &reach);
             match lease {
-                Some(lease) => staging.stage_while(vec![made], lease),
-                None => staging.stage(vec![made]),
+                Some(lease) => staging.stage_while(made, lease),
+                None => staging.stage(made),
             }
         }
-        self.reserve.receive(staging);
-        residencies
+        (staging, residencies)
     }
 
     /// The end-of-frame maintenance.
@@ -371,6 +381,26 @@ impl Studio {
             .read_recovered()
             .get(&AssetUUID::form_of(uuid, form.label()))
             .map(|copy| **copy)
+    }
+
+    /// How many copies of `R` wait for the next maintenance to be released.
+    fn retired<R: Residency>(&self) -> usize {
+        self.store.ledger::<ResidencyLedger<R>>().retired_count()
+    }
+
+    /// The texture the device uploaded `width` texels wide; the test uploads one of that width.
+    fn uploaded_of_width(&self, width: u32) -> TextureId {
+        let uploads: Vec<TextureId> = self
+            .device
+            .textures()
+            .iter()
+            .filter(|texture| texture.size.width == width)
+            .map(|texture| texture.id)
+            .collect();
+        match uploads.as_slice() {
+            [upload] => *upload,
+            _ => panic!("one texture {width} wide is uploaded, not {uploads:?}"),
+        }
     }
 
     /// Returns whether the device was asked to destroy `what`.
@@ -781,20 +811,10 @@ fn on_a_device_without_view_formats_a_texture_repainted_in_another_format_is_upl
 
 // --- Made off the frame ---------------------------------------------------
 
-/// **A material is made off the frame.**
-///
-/// The frames only file: no frame makes anything on the device. The texture
-/// and the material are each filed, made by the GPU's kind of work, and land
-/// at a boundary.
-#[test]
-fn a_material_is_made_off_the_frame() {
-    let mut studio = Studio::new();
-    let paint = AssetUUID::new_v5("textures/paint.png");
-    let material = AssetUUID::new_v5("materials/painted.kmat");
-    studio.land_texture(paint, 2);
-    studio.land_material(material, coloured_with(paint));
-    studio.name(material);
-
+/// Plays engine frames until the material `uuid` lands, checking that no
+/// frame makes anything on the device; returns the residency of each copy
+/// filed meanwhile.
+fn made_off_the_frame(studio: &mut Studio, uuid: AssetUUID) -> Vec<&'static str> {
     let mut filed = Vec::new();
     for _ in 0..MOST_TICKS {
         studio.intake();
@@ -807,22 +827,48 @@ fn a_material_is_made_off_the_frame() {
         );
         filed.extend(studio.make_filed());
         studio.maintenance();
-        if studio.gpu_material(material).is_some() {
-            break;
+        if studio.gpu_material(uuid).is_some() {
+            return filed;
         }
     }
+    panic!("the material {uuid:?} lands, made off the frame");
+}
 
-    assert!(
-        studio.gpu_material(material).is_some(),
-        "the material lands, made off the frame"
+/// **A material is made off the frame.**
+///
+/// The frames only file: no frame makes anything on the device. A material
+/// waiting on its texture is made in the texture's pass, by the GPU's kind of
+/// work; a material named once its texture is on the GPU is filed by its own
+/// runner and made by that kind of work too. Each lands at a boundary.
+#[test]
+fn a_material_is_made_off_the_frame() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let (first, second) = (
+        AssetUUID::new_v5("materials/painted.kmat"),
+        AssetUUID::new_v5("materials/repainted.kmat"),
     );
+    studio.land_texture(paint, 2);
+    studio.land_material(first, coloured_with(paint));
+    studio.name(first);
+
+    let filed = made_off_the_frame(&mut studio, first);
     assert!(
         filed.contains(&TextureOnGpu::NAME),
         "the texture was filed: {filed:?}"
     );
     assert!(
-        filed.contains(&MaterialOnGpu::NAME),
-        "the material was filed: {filed:?}"
+        !filed.contains(&MaterialOnGpu::NAME),
+        "the material waiting on it is made in its pass, not filed: {filed:?}"
+    );
+
+    studio.land_material(second, coloured_with(paint));
+    studio.name(second);
+    let filed = made_off_the_frame(&mut studio, second);
+    assert_eq!(
+        filed,
+        vec![MaterialOnGpu::NAME],
+        "a material named once its texture is on the GPU is filed by its runner"
     );
 }
 
@@ -1382,4 +1428,579 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
         "no GPU copy of its texture is kept for it"
     );
     assert!(studio.destroyed(Destroyed::Texture(linear.texture)));
+}
+
+// --- Chained in their texture's pass ----------------------------------------
+
+/// Lands `value` under `material`, names it, and plays frames until it waits
+/// for its textures, none of which has landed.
+fn waiting_for_its_textures(studio: &mut Studio, material: AssetUUID, value: StandardMaterial) {
+    studio.land_material(material, value);
+    studio.name(material);
+    studio.settle();
+    assert!(
+        studio.gpu_material(material).is_none(),
+        "the premise: the material waits for its textures"
+    );
+}
+
+/// **A material waiting on its texture is made in the pass its texture is made.**
+///
+/// The texture lands, and the next frame files it alone. Its pass makes the
+/// material waiting on it too, so the boundary after it lands both: one
+/// frame from the texture's arrival to its material drawn.
+#[test]
+fn a_material_waiting_on_its_texture_is_made_in_the_pass_its_texture_is_made() {
+    let mut studio = Studio::new();
+    let bumps = AssetUUID::new_v5("textures/bumps.png");
+    let material = AssetUUID::new_v5("materials/bumped.kmat");
+    waiting_for_its_textures(&mut studio, material, bumped_with(bumps));
+
+    studio.land_texture(bumps, 2);
+    let filed = studio.tick();
+    assert_eq!(
+        filed,
+        vec![TextureOnGpu::NAME],
+        "the premise: the frame files the texture alone"
+    );
+    studio.intake();
+
+    let linear = studio
+        .gpu_texture(bumps, TextureForm::Linear)
+        .expect("the texture lands at the boundary after its pass");
+    let made = studio
+        .gpu_material(material)
+        .expect("the material lands at the same boundary, made in its texture's pass");
+    assert_eq!(
+        made.normal_view,
+        Some(linear.view),
+        "the material binds the texture made in its pass"
+    );
+    studio.assert_drawable(material, "at the boundary");
+}
+
+/// **A chained dependent lands after its dependency, at the same boundary.**
+///
+/// The material is chained on the texture's sRGB view, itself chained on the
+/// upload. At the boundary each lands after what it is made on, so each lands
+/// current: none is retired, and the next frame makes nothing again.
+#[test]
+fn a_chained_dependent_lands_after_its_dependency_at_the_same_boundary() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let material = AssetUUID::new_v5("materials/painted.kmat");
+    waiting_for_its_textures(&mut studio, material, coloured_with(paint));
+
+    studio.land_texture(paint, 2);
+    studio.tick();
+    studio.intake();
+
+    let srgb = studio
+        .gpu_texture(paint, TextureForm::Srgb)
+        .expect("the sRGB view lands at the boundary after the upload's pass");
+    let made = studio
+        .gpu_material(material)
+        .expect("the material lands at the same boundary");
+    assert_eq!(made.base_color_view, Some(srgb.view));
+    assert_eq!(
+        (
+            studio.retired::<TextureOnGpu>(),
+            studio.retired::<MaterialOnGpu>()
+        ),
+        (0, 0),
+        "each copy landed after what it is made on: none is retired"
+    );
+    studio.frame();
+    assert_eq!(
+        studio.make_filed(),
+        Vec::<&str>::new(),
+        "each copy landed current: the next frame makes nothing again"
+    );
+}
+
+/// **A derived form is chained on its base made in the pass.**
+///
+/// The material reads the texture as colour. The frame files only the
+/// upload; its pass makes the sRGB view of the texture it uploaded, then the
+/// material on that view.
+#[test]
+fn a_derived_form_is_chained_on_its_base_made_in_the_pass() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let material = AssetUUID::new_v5("materials/painted.kmat");
+    waiting_for_its_textures(&mut studio, material, coloured_with(paint));
+
+    studio.land_texture(paint, 2);
+    let filed = studio.tick();
+    assert_eq!(
+        filed,
+        vec![TextureOnGpu::NAME],
+        "the premise: the frame files the upload alone"
+    );
+
+    let uploaded = studio.uploaded_of_width(2);
+    let views = studio.device.views();
+    let Some(srgb_view) = views
+        .iter()
+        .find(|view| view.format == Some(TextureFormat::Rgba8UnormSrgb))
+    else {
+        panic!("the upload's pass makes its sRGB view: {views:?}");
+    };
+    assert_eq!(
+        srgb_view.texture, uploaded,
+        "the sRGB view is of the texture uploaded in the pass"
+    );
+    let bind_groups = studio.device.bind_groups();
+    assert_eq!(
+        bind_groups.len(),
+        1,
+        "the upload's pass makes the material: {bind_groups:?}"
+    );
+    assert!(
+        bind_groups[0]
+            .iter()
+            .any(|entry| entry.view == Some(srgb_view.view)),
+        "the material made in the pass binds the sRGB view made in it"
+    );
+
+    studio.intake();
+    let srgb = studio
+        .gpu_texture(paint, TextureForm::Srgb)
+        .expect("the sRGB view lands at the boundary");
+    assert_eq!(srgb.view, srgb_view.view);
+    assert!(
+        !srgb.owns_texture,
+        "the sRGB form is a view of the upload's texture"
+    );
+}
+
+/// **A material reading both forms is chained once both are made.**
+///
+/// It reads one texture as colour and as data. In the upload's pass it is
+/// chained once, after the second form is made, not after the first too.
+#[test]
+fn a_material_reading_both_forms_is_chained_once_both_are_made() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let material = AssetUUID::new_v5("materials/both.kmat");
+    waiting_for_its_textures(
+        &mut studio,
+        material,
+        StandardMaterial {
+            base_color_texture: Some(paint),
+            normal_map: Some(paint),
+            ..Default::default()
+        },
+    );
+
+    studio.land_texture(paint, 2);
+    studio.tick();
+    let bind_groups = studio.device.bind_groups();
+    assert_eq!(
+        bind_groups.len(),
+        1,
+        "the material is made once in the upload's pass: {bind_groups:?}"
+    );
+
+    studio.intake();
+    let made = studio
+        .gpu_material(material)
+        .expect("the material lands at the boundary after the upload's pass");
+    let (srgb, linear) = (
+        studio
+            .gpu_texture(paint, TextureForm::Srgb)
+            .expect("the sRGB view lands"),
+        studio
+            .gpu_texture(paint, TextureForm::Linear)
+            .expect("the upload lands"),
+    );
+    assert_eq!(made.base_color_view, Some(srgb.view));
+    assert_eq!(made.normal_view, Some(linear.view));
+    assert_eq!(
+        studio.retired::<MaterialOnGpu>(),
+        0,
+        "no make of the material was retired"
+    );
+    studio.frame();
+    assert_eq!(
+        studio.make_filed(),
+        Vec::<&str>::new(),
+        "the material landed current: the next frame makes nothing again"
+    );
+}
+
+/// **A dependent with another dependency not current is not chained.**
+///
+/// Two textures land together and are filed in a pass each. The material
+/// reading only the first is chained in its pass. The one reading both is
+/// chained in neither: each pass makes one texture while the other is not in
+/// the store. Its runner makes it once both have landed.
+#[test]
+fn a_dependent_with_another_dependency_not_current_is_not_chained() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let bumps = AssetUUID::new_v5("textures/bumps.png");
+    let (plain, both) = (
+        AssetUUID::new_v5("materials/plain.kmat"),
+        AssetUUID::new_v5("materials/both.kmat"),
+    );
+    studio.land_material(plain, coloured_with(paint));
+    studio.land_material(
+        both,
+        StandardMaterial {
+            base_color_texture: Some(paint),
+            normal_map: Some(bumps),
+            ..Default::default()
+        },
+    );
+    studio.name(plain);
+    studio.name(both);
+    studio.settle();
+
+    studio.land_texture(paint, 2);
+    studio.land_texture(bumps, 4);
+    let filed = studio.tick();
+    assert_eq!(
+        filed,
+        vec![TextureOnGpu::NAME; 2],
+        "the premise: each texture is filed in a pass of its own"
+    );
+    studio.intake();
+
+    assert!(
+        studio.gpu_material(plain).is_some(),
+        "the material reading only the first texture is chained in its pass"
+    );
+    assert!(
+        studio.gpu_material(both).is_none(),
+        "the material reading both is chained in neither pass"
+    );
+    studio.settle();
+    assert!(
+        studio.gpu_material(both).is_some(),
+        "its runner makes it once both textures have landed"
+    );
+}
+
+/// **A chained dependent made on a ticket reads the pending copy.**
+///
+/// The texture is repainted. While its pass runs, the store still holds the
+/// old upload; the material chained in that pass binds the new upload, made
+/// in the pass and not landed yet, never the old one the store holds.
+#[test]
+fn a_chained_dependent_made_on_a_ticket_reads_the_pending_copy() {
+    let mut studio = Studio::new();
+    let bumps = AssetUUID::new_v5("textures/bumps.png");
+    let material = AssetUUID::new_v5("materials/bumped.kmat");
+    studio.land_texture(bumps, 2);
+    studio.land_material(material, bumped_with(bumps));
+    studio.name(material);
+    studio.settle();
+    let old = studio
+        .gpu_texture(bumps, TextureForm::Linear)
+        .expect("the premise: the upload is stored");
+
+    studio.land_texture(bumps, 4);
+    let before = studio.device.bind_groups().len();
+    studio.tick();
+    assert_eq!(
+        studio.gpu_texture(bumps, TextureForm::Linear),
+        Some(old),
+        "the premise: before the boundary, the store holds the old upload"
+    );
+    let repainted = studio.uploaded_of_width(4);
+    let new_views: Vec<TextureViewId> = studio
+        .device
+        .views()
+        .iter()
+        .filter(|view| view.texture == repainted)
+        .map(|view| view.view)
+        .collect();
+    let made_in_pass = studio.device.bind_groups().split_off(before);
+    assert_eq!(
+        made_in_pass.len(),
+        1,
+        "the material is made in the repaint's pass"
+    );
+    assert!(
+        made_in_pass[0]
+            .iter()
+            .any(|entry| entry.view.is_some_and(|view| new_views.contains(&view))),
+        "the material made in the pass binds the upload made in it: {made_in_pass:?}"
+    );
+    assert!(
+        made_in_pass[0]
+            .iter()
+            .all(|entry| entry.view != Some(old.view)),
+        "the material made in the pass binds none of the old upload"
+    );
+
+    studio.intake();
+    let linear = studio
+        .gpu_texture(bumps, TextureForm::Linear)
+        .expect("the new upload lands");
+    assert_eq!(
+        studio
+            .gpu_material(material)
+            .and_then(|made| made.normal_view),
+        Some(linear.view),
+        "the material landed binds the upload landed with it"
+    );
+}
+
+/// **A repainted texture and its materials swap at one boundary.**
+///
+/// The repaint is filed in the frame after it lands; at the next boundary
+/// the new upload, its sRGB view and both materials made on them land
+/// together. Until then every frame draws the old ones whole.
+#[test]
+fn a_repainted_texture_and_its_materials_swap_at_one_boundary() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let (coloured, bumped) = (
+        AssetUUID::new_v5("materials/coloured.kmat"),
+        AssetUUID::new_v5("materials/bumped.kmat"),
+    );
+    studio.land_texture(paint, 2);
+    studio.land_material(coloured, coloured_with(paint));
+    studio.land_material(bumped, bumped_with(paint));
+    studio.name(coloured);
+    studio.name(bumped);
+    studio.settle();
+    let old = [coloured, bumped].map(|uuid| {
+        studio
+            .gpu_material(uuid)
+            .unwrap_or_else(|| panic!("the premise: {uuid:?} is made"))
+    });
+
+    studio.land_texture(paint, 4);
+    studio.intake();
+    studio.frame();
+    let filed = studio.make_filed();
+    assert!(
+        !filed.is_empty() && filed.iter().all(|name| *name == TextureOnGpu::NAME),
+        "the premise: the frame after the repaint files the texture alone: {filed:?}"
+    );
+    studio.maintenance();
+    for (uuid, old) in [coloured, bumped].into_iter().zip(&old) {
+        studio.assert_drawable(uuid, "before the boundary");
+        assert_eq!(
+            studio.gpu_material(uuid).map(|made| made.bind_group),
+            Some(old.bind_group),
+            "before the boundary, the old material is drawn"
+        );
+    }
+
+    studio.intake();
+    let repainted = studio.uploaded_of_width(4);
+    let (srgb, linear) = (
+        studio
+            .gpu_texture(paint, TextureForm::Srgb)
+            .expect("the sRGB view is stored"),
+        studio
+            .gpu_texture(paint, TextureForm::Linear)
+            .expect("the upload is stored"),
+    );
+    assert_eq!(
+        (linear.texture, srgb.texture),
+        (repainted, repainted),
+        "at the boundary, both forms are of the repainted texture"
+    );
+    assert_eq!(
+        studio
+            .gpu_material(coloured)
+            .and_then(|made| made.base_color_view),
+        Some(srgb.view),
+        "at the same boundary, the colour material binds the new sRGB view"
+    );
+    assert_eq!(
+        studio
+            .gpu_material(bumped)
+            .and_then(|made| made.normal_view),
+        Some(linear.view),
+        "at the same boundary, the data material binds the new upload"
+    );
+    for uuid in [coloured, bumped] {
+        studio.assert_drawable(uuid, "at the boundary");
+    }
+}
+
+/// **A pass whose lease breaks retires its chain.**
+///
+/// The texture is repainted again after its pass was made: the pass's lease
+/// breaks, so neither the upload, its sRGB view, nor the material chained on
+/// them lands. Each is retired, and the material is asked again and made on
+/// the newest texture.
+#[test]
+fn a_pass_whose_lease_breaks_retires_its_chain() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let material = AssetUUID::new_v5("materials/painted.kmat");
+    waiting_for_its_textures(&mut studio, material, coloured_with(paint));
+
+    studio.land_texture(paint, 2);
+    studio.intake();
+    studio.frame();
+    let (staging, filed) = studio.stage_filed();
+    assert_eq!(
+        filed,
+        vec![TextureOnGpu::NAME],
+        "the premise: the frame files the upload alone"
+    );
+    studio.land_texture(paint, 4);
+    studio.reserve.receive(staging);
+    studio.intake();
+
+    assert!(
+        studio.gpu_texture(paint, TextureForm::Linear).is_none()
+            && studio.gpu_texture(paint, TextureForm::Srgb).is_none(),
+        "no copy of the texture made from the replaced pixels lands"
+    );
+    assert!(
+        studio.gpu_material(material).is_none(),
+        "the material chained on them does not land"
+    );
+    assert_eq!(
+        studio.retired::<MaterialOnGpu>(),
+        1,
+        "the material made in the pass is retired"
+    );
+    assert_eq!(
+        studio.retired::<TextureOnGpu>(),
+        2,
+        "the upload and its sRGB view made in the pass are retired"
+    );
+
+    studio.maintenance();
+    studio.settle();
+    let made = studio
+        .gpu_material(material)
+        .expect("the material is asked again, and made");
+    assert_eq!(
+        made.base_color_view
+            .and_then(|view| studio.device.texture_of_view(view)),
+        Some(studio.uploaded_of_width(4)),
+        "the material is made on the newest texture"
+    );
+}
+
+/// **The runner keeps a chained copy in flight while its dependency has not landed.**
+///
+/// Between the pass and its boundary, a second entity names the material, so
+/// its runner reads it again and finds no texture copy in the store yet. The
+/// material chained in the pass still lands at the boundary.
+#[test]
+fn the_runner_keeps_a_chained_copy_in_flight_while_its_dependency_has_not_landed() {
+    let mut studio = Studio::new();
+    let paint = AssetUUID::new_v5("textures/paint.png");
+    let material = AssetUUID::new_v5("materials/painted.kmat");
+    waiting_for_its_textures(&mut studio, material, coloured_with(paint));
+
+    studio.land_texture(paint, 2);
+    studio.tick();
+    studio.name(material);
+    studio.frame();
+    studio.intake();
+
+    let srgb = studio
+        .gpu_texture(paint, TextureForm::Srgb)
+        .expect("the sRGB view lands at the boundary");
+    let made = studio.gpu_material(material).expect(
+        "the material chained in the pass lands, though its runner ran before the boundary",
+    );
+    assert_eq!(made.base_color_view, Some(srgb.view));
+}
+
+/// **A material changed while its texture is repainted lands once, on the new texture.**
+///
+/// The material's value changes in the frame its texture is repainted: its
+/// runner files it on the upload held, and the repaint's pass chains it on the
+/// new one. At the boundary the copy on the new upload is the one stored, and
+/// once the frames settle only that copy's bind group is still live.
+#[test]
+fn a_material_changed_while_its_texture_is_repainted_lands_once_on_the_new_texture() {
+    let mut studio = Studio::new();
+    let bumps = AssetUUID::new_v5("textures/bumps.png");
+    let material = AssetUUID::new_v5("materials/bumped.kmat");
+    studio.land_texture(bumps, 2);
+    studio.land_material(material, bumped_with(bumps));
+    studio.name(material);
+    studio.settle();
+
+    studio.land_texture(bumps, 4);
+    studio.land_material(
+        material,
+        StandardMaterial {
+            normal_map: Some(bumps),
+            metallic: 0.5,
+            ..Default::default()
+        },
+    );
+    studio.tick();
+    studio.intake();
+
+    let linear = studio
+        .gpu_texture(bumps, TextureForm::Linear)
+        .expect("the new upload lands");
+    assert_eq!(
+        studio
+            .gpu_material(material)
+            .and_then(|made| made.normal_view),
+        Some(linear.view),
+        "at the boundary after the repaint's pass, the changed material binds the new upload"
+    );
+    studio.assert_drawable(material, "at the boundary");
+    studio.maintenance();
+    studio.settle();
+    studio.maintenance();
+    let made = studio.gpu_material(material).expect("the material stays");
+    let destroyed = studio.device.destroyed_bind_groups();
+    assert_eq!(
+        studio.device.bind_groups().len() - destroyed.len(),
+        1,
+        "only the stored material's bind group is live: {destroyed:?}, stored {:?}",
+        made.bind_group
+    );
+    studio.assert_drawable(material, "once settled");
+}
+
+/// **A material first named while its texture is repainted lands with the repaint.**
+///
+/// The texture is held and its repaint in flight when a material reading it
+/// is landed and named. The material lands at the boundary the new upload
+/// lands at, bound to it, and no make of it is thrown away.
+#[test]
+fn a_material_first_named_while_its_texture_is_repainted_lands_with_the_repaint() {
+    let mut studio = Studio::new();
+    let bumps = AssetUUID::new_v5("textures/bumps.png");
+    let (first, second) = (
+        AssetUUID::new_v5("materials/first.kmat"),
+        AssetUUID::new_v5("materials/second.kmat"),
+    );
+    studio.land_texture(bumps, 2);
+    studio.land_material(first, bumped_with(bumps));
+    studio.name(first);
+    studio.settle();
+
+    studio.land_texture(bumps, 4);
+    studio.land_material(second, bumped_with(bumps));
+    studio.name(second);
+    studio.tick();
+    studio.intake();
+
+    let linear = studio
+        .gpu_texture(bumps, TextureForm::Linear)
+        .expect("the new upload lands");
+    assert_eq!(
+        studio
+            .gpu_material(second)
+            .and_then(|made| made.normal_view),
+        Some(linear.view),
+        "the new material lands at the repaint's boundary, on the new upload"
+    );
+    assert_eq!(
+        studio.retired::<MaterialOnGpu>(),
+        0,
+        "no make of the new material is thrown away"
+    );
 }

@@ -19,7 +19,7 @@ use khora_core::residency::{Form, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
-use super::{MadeWith, ResidencyLedger, Superseded, Wanted};
+use super::{CopyPass, MadeOffFrame, MadeWith, ResidencyLedger, Superseded, Wanted};
 use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
 
 /// A residency, registered by [`register_residency!`](crate::register_residency).
@@ -51,6 +51,17 @@ pub struct ResidencyRegistration {
     /// Returns whether one of its copies, held, in flight or superseded, was
     /// made with the copy of a uuid at a generation.
     pub made_with: fn(&AssetStore, AssetUUID, u64) -> bool,
+    /// Returns the generation of the copy of a uuid the store holds, if it was
+    /// made from its source's present generation and is not being made again.
+    pub current_copy: fn(&AssetStore, AssetUUID) -> Option<u64>,
+    /// Returns whether the copy of a uuid is being made again off the frame,
+    /// its last make not refused: a copy made on it waits for it.
+    pub remaking: fn(&AssetStore, AssetUUID) -> bool,
+    /// Asks again, on its next run, each of its copies linked to a uuid.
+    pub wake: fn(&AssetStore, AssetUUID),
+    /// Chains, in a pass, its copies linked to a copy the pass made; `None`
+    /// for a residency made on the frame.
+    pub chain: Option<fn(&AssetStore, AssetUUID, &mut CopyPass)>,
 }
 
 inventory::collect!(ResidencyRegistration);
@@ -71,6 +82,21 @@ impl ResidencyRegistration {
             copy_arrivals: copy_arrivals::<R>,
             unbind: unbind::<R>,
             made_with: made_with::<R>,
+            current_copy: current_copy::<R>,
+            remaking: remaking::<R>,
+            wake: wake::<R>,
+            chain: None,
+        }
+    }
+
+    /// Returns the registration of `R`, made off the frame, chaining its copies in its device's passes.
+    pub const fn of_off_frame<R: MadeOffFrame>(
+        wanted: Wanted,
+        after: &'static [&'static str],
+    ) -> Self {
+        Self {
+            chain: Some(super::chain::chain::<R>),
+            ..Self::of::<R>(wanted, after)
         }
     }
 
@@ -145,7 +171,7 @@ pub(super) fn retire_copy<R: Residency>(store: &AssetStore, uuid: AssetUUID) {
     }
 }
 
-/// Stores `copy` as the copy of `uuid`, made from its source at `generation` with `with`.
+/// Stores `copy` as the copy of `uuid`, made from its source at `generation` with `with`; returns the generation it landed with.
 ///
 /// The copy it replaces is superseded, not retired: the copies made with it
 /// stay in the store, bound to it, until they are made again, which its
@@ -156,16 +182,20 @@ pub(super) fn replace_copy<R: Residency>(
     copy: AssetHandle<R::Resident>,
     generation: u64,
     with: MadeWith,
-) {
+) -> u64 {
     let ledger = store.ledger::<ResidencyLedger<R>>();
-    let stale = {
+    let (stale, landed) = {
         let copies = store.store::<R::Resident>();
         let mut copies = copies.write_recovered();
         let stale_generation = copies.generation(&uuid);
         let stale = copies.remove(&uuid);
         copies.insert(uuid, copy);
-        stale.zip(stale_generation)
+        (
+            stale.zip(stale_generation),
+            copies.generation(&uuid).unwrap_or_default(),
+        )
     };
+    ledger.failing.lock_recovered().remove(&uuid);
     let mut made = ledger.made.lock_recovered();
     if let Some((stale, stale_generation)) = stale {
         let stale_with = made.with_of(&uuid).unwrap_or_default();
@@ -177,6 +207,7 @@ pub(super) fn replace_copy<R: Residency>(
         });
     }
     made.made(uuid, generation, with);
+    landed
 }
 
 /// Queues `stale`, the copy of `uuid` just taken out of the store, and retires the copies made on it.
@@ -280,9 +311,13 @@ fn evict<R: Residency>(runtime: &Runtime, named: &NamedSet, budget: usize) -> us
     if !dropped.is_empty() {
         let mut made = ledger.made.lock_recovered();
         let mut forms = ledger.forms.lock_recovered();
+        let mut bases = ledger.bases.lock_recovered();
+        let mut failing = ledger.failing.lock_recovered();
         for uuid in &dropped {
             made.forget(uuid);
             forms.forget(*uuid);
+            bases.remove(uuid);
+            failing.remove(uuid);
         }
     }
 
@@ -306,12 +341,53 @@ fn evict<R: Residency>(runtime: &Runtime, named: &NamedSet, budget: usize) -> us
         let copy = copies.write_recovered().remove(&uuid);
         ledger.made.lock_recovered().forget(&uuid);
         ledger.forms.lock_recovered().forget(uuid);
+        ledger.bases.lock_recovered().remove(&uuid);
+        ledger.failing.lock_recovered().remove(&uuid);
         if let Some(copy) = copy {
             R::release(&copy, &mut target);
             evicted += 1;
         }
     }
     evicted
+}
+
+fn current_copy<R: Residency>(store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    if ledger.in_flight.lock_recovered().contains_key(&uuid) {
+        return None;
+    }
+    let copy = copy_generation::<R>(store, uuid)?;
+    let (source, _) = ledger.forms.lock_recovered().resolve(uuid);
+    let source = store
+        .store::<R::Source>()
+        .read_recovered()
+        .generation(&source)?;
+    let made_from = ledger.made.lock_recovered().source_of(&uuid);
+    (made_from == Some(source)).then_some(copy)
+}
+
+fn wake<R: Residency>(store: &AssetStore, dependency: AssetUUID) {
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    let woken: Vec<AssetUUID> = ledger
+        .made
+        .lock_recovered()
+        .dependents_of(&dependency)
+        .collect();
+    ledger.asked.lock_recovered().extend(woken);
+}
+
+/// Wakes every copy linked to the copy of `uuid`, whose make the device refused.
+///
+/// A copy waiting for that copy to be made again is made on the one held: a
+/// refusal brings no arrival to wake it.
+pub(super) fn wake_dependents(store: &AssetStore, uuid: AssetUUID) {
+    for dependent in ResidencyRegistration::dependents() {
+        (dependent.wake)(store, uuid);
+    }
+}
+
+fn remaking<R: Residency>(store: &AssetStore, uuid: AssetUUID) -> bool {
+    store.ledger::<ResidencyLedger<R>>().remaking(&uuid)
 }
 
 fn copy_generation<R: Residency>(store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
@@ -344,4 +420,25 @@ fn copy_arrivals<R: Residency>(store: &AssetStore, reader: &'static str) -> Arri
         .store::<R::Resident>()
         .read_recovered()
         .arrivals(reader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ResidencyRegistration;
+    use crate::residency::{MeshOnGpu, Wanted};
+
+    #[test]
+    fn of_off_frame_chains_and_of_does_not() {
+        let off_frame = ResidencyRegistration::of_off_frame::<MeshOnGpu>(Wanted::Named, &[]);
+        let on_frame = ResidencyRegistration::of::<MeshOnGpu>(Wanted::Named, &[]);
+        assert!(
+            off_frame.chain.is_some(),
+            "a residency made off the frame chains nothing"
+        );
+        assert!(
+            on_frame.chain.is_none(),
+            "a residency made on the frame chains"
+        );
+        assert_eq!(off_frame.name, on_frame.name);
+    }
 }

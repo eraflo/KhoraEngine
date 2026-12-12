@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! The GPU copies: a kind of the `loading` family's work the render domain
-//! registers, one unit per copy a residency made on the GPU filed.
+//! registers, one unit per copy a residency made on the GPU filed, with the
+//! dependents chained on it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +31,7 @@ use khora_macros::{LaneInputs, LaneOutputs};
 
 use crate::loading::LoadingFamily;
 
-/// What one GPU copy is estimated to cost, before the cost book learns it.
+/// What one GPU copy and its chain are estimated to cost, before the cost book learns it.
 const GPU_COPY_COST: Duration = Duration::from_millis(1);
 
 /// The GPU copies filed, the store their sources are read from, and the GPU reach they are made with.
@@ -53,15 +54,15 @@ pub struct GpuCopyInputs<'f> {
     pub samplers: Option<&'f SharedSamplers>,
 }
 
-/// One copy per request made, each under the lease of its source's generation.
+/// The copies of each pass, staged together under the lease of the filed copy's source.
 #[derive(LaneOutputs, Default)]
 pub struct GpuCopyOutputs {
-    /// The copies made, or the refusals of their makes.
+    /// The copies made, or the refusals of their makes, one batch per pass.
     #[staged]
     pub made: Leases<MadeCopy>,
 }
 
-/// Making the GPU copies filed, in filing order, after the decodes, each by the make its request carries.
+/// Making the GPU copies filed, in filing order, after the decodes, each by the make its request carries, then its chain.
 pub struct GpuCopyWork;
 
 impl Work for GpuCopyWork {
@@ -87,7 +88,7 @@ impl Work for GpuCopyWork {
         let copies: Vec<CopyRequest<Gpu>> = inputs.copies.drain(..count).collect();
         for request in copies {
             let (made, lease) = request.make(store, &reach);
-            outputs.made.push(vec![made], lease);
+            outputs.made.push(made, lease);
         }
     }
 }

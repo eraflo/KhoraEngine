@@ -30,14 +30,12 @@ use khora_core::renderer::api::shader::ShaderVariantKey;
 use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{Form, ResidencyError};
-use khora_core::sync::RwLockExt;
 
 use super::uploads::MaterialUploads;
 use super::GPU_MATERIAL_SYNC;
-use crate::assets::AssetStore;
-use crate::residency::{GpuTexture, TextureForm};
+use crate::residency::{Copies, GpuTexture, TextureForm};
 
-/// What a material is made on: the device, its layouts, the shared sampler and the store of its textures' copies.
+/// What a material is made on: the device, its layouts, the shared sampler and its textures' copies.
 pub struct MaterialProjector<'a> {
     /// The graphics device.
     pub device: &'a dyn GraphicsDevice,
@@ -45,8 +43,8 @@ pub struct MaterialProjector<'a> {
     pub pipelines: &'a dyn PipelineSystem,
     /// The sampler every material binds.
     pub sampler: SamplerId,
-    /// The asset store, holding the `GpuTexture` copies a material binds.
-    pub store: &'a AssetStore,
+    /// The `GpuTexture` copies a material binds: those made in its pass, else the store's.
+    pub copies: Copies<'a>,
 }
 
 impl MaterialProjector<'_> {
@@ -163,10 +161,8 @@ impl MaterialProjector<'_> {
         let Some(uuid) = texture else {
             return Ok(None);
         };
-        self.store
-            .store::<GpuTexture>()
-            .read_recovered()
-            .get(&AssetUUID::form_of(uuid, form.label()))
+        self.copies
+            .get::<GpuTexture>(AssetUUID::form_of(uuid, form.label()))
             .map(|copy| Some(copy.view))
             .ok_or_else(|| {
                 ResidencyError::refused(
@@ -260,6 +256,7 @@ mod tests {
     use super::{alpha_mask_cutoff, material_variant, MaterialProjector};
     use crate::assets::AssetStore;
     use crate::gpu::tests::device::{BoundEntry, LayoutOnlyPipelines, RecordingDevice};
+    use crate::residency::Copies;
     use crate::residency::{GpuTexture, MaterialOnGpu, TextureForm};
 
     #[test]
@@ -313,7 +310,7 @@ mod tests {
             device,
             pipelines: &pipelines,
             sampler: SamplerId(1000),
-            store,
+            copies: Copies::of(store),
         };
         let material: Box<dyn Material> = Box::new(material);
         MaterialOnGpu::make(&material, (), &mut projector).expect("the material is made")

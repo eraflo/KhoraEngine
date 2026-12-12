@@ -1990,7 +1990,7 @@ fn module_texture_and_material_residency_paths_resolve() {
             projector.device,
             projector.pipelines,
             projector.sampler,
-            projector.store,
+            projector.copies,
         )
     };
 }

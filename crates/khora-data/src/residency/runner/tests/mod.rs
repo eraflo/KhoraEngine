@@ -19,6 +19,7 @@
 //! resource recording every make, refusal and release: without it in the
 //! runtime they have no target, so they do nothing in any other test.
 
+mod chaining;
 mod dependencies;
 mod eviction;
 mod forms;

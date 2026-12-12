@@ -45,6 +45,8 @@ pub fn take_in_copies(runtime: &Runtime) {
     for copy in made {
         copy.land(store);
     }
+    // A copy chained on another lands after it, in the same boundary.
+    store.ledger::<super::LandedTickets>().clear();
 }
 
 fn residency_intake_system(

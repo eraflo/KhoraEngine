@@ -21,19 +21,26 @@
 //! A copy replaced or taken off is retired, and released at the next
 //! maintenance, after the frame's render.
 
+mod chain;
+mod chained_requests;
+mod copies;
 mod copy_device;
+mod copy_pass;
 mod copy_request;
 mod form_index;
 mod intake;
+mod landed_tickets;
 mod ledger;
 mod made_copy;
 mod made_from;
 mod made_off_frame;
 mod making;
+mod pending_copies;
 mod registration;
 mod request_hold;
 mod requests_out;
 mod superseded;
+mod ticket;
 mod wanted;
 
 use std::collections::{HashSet, VecDeque};
@@ -46,18 +53,24 @@ use khora_core::residency::{Form, Needed, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
+pub use chained_requests::ChainedRequests;
+pub use copies::Copies;
 pub use copy_device::CopyDevice;
+pub use copy_pass::CopyPass;
 pub use copy_request::{CopyRequest, COPY_BACKLOG};
 pub use form_index::FormIndex;
 pub use intake::take_in_copies;
+pub use landed_tickets::LandedTickets;
 pub use ledger::ResidencyLedger;
 pub use made_copy::MadeCopy;
 pub use made_from::{MadeFrom, MadeWith};
 pub use made_off_frame::MadeOffFrame;
+pub use pending_copies::PendingCopies;
 pub use registration::ResidencyRegistration;
 pub(crate) use request_hold::RequestHold;
 pub(crate) use requests_out::RequestsOut;
 use superseded::Superseded;
+pub use ticket::Ticket;
 pub use wanted::Wanted;
 
 use making::Making;
@@ -186,11 +199,14 @@ impl<R: Residency> Runner<'_, R> {
             let mut linked = Vec::new();
             let mut with = MadeWith::new();
             let mut missing = false;
+            // Waits on a dependency being made again (see `stale` below).
+            let mut stale = false;
             let mut base_copy_held = None;
             let mut derived_from = None;
             if let Some(base) = R::derives(form, self.runtime) {
                 let base_copy = AssetUUID::form_of(source_uuid, base.label());
                 derived_from = Some(base_copy);
+                self.ledger.bases.lock_recovered().insert(uuid, base_copy);
                 linked.push(base_copy);
                 let held = {
                     let copies = self.copies.read_recovered();
@@ -202,6 +218,7 @@ impl<R: Residency> Runner<'_, R> {
                     Some((copy, handle)) => {
                         with.push((base_copy, copy));
                         base_copy_held = Some(handle);
+                        stale |= self.ledger.remaking(&base_copy);
                     }
                     None => {
                         (self.registration.ask)(self.store, source_uuid, base.label());
@@ -213,6 +230,7 @@ impl<R: Residency> Runner<'_, R> {
                     }
                 }
             } else {
+                self.ledger.bases.lock_recovered().remove(&uuid);
                 let mut needed = Vec::new();
                 R::needs(&source, &mut needed);
                 for Needed {
@@ -230,7 +248,10 @@ impl<R: Residency> Runner<'_, R> {
                     }
                     linked.push(copy_uuid);
                     match (maker.copy_generation)(self.store, copy_uuid) {
-                        Some(copy) => with.push((copy_uuid, copy)),
+                        Some(copy) => {
+                            with.push((copy_uuid, copy));
+                            stale |= (maker.remaking)(self.store, copy_uuid);
+                        }
                         None => {
                             (maker.ask)(self.store, dependency, label);
                             missing = true;
@@ -241,7 +262,25 @@ impl<R: Residency> Runner<'_, R> {
             if missing {
                 self.retire(&uuid);
                 self.ledger.made.lock_recovered().wait(uuid, linked);
-                self.ledger.in_flight.lock_recovered().remove(&uuid);
+                // A copy chained on a dependency not landed yet stays in flight:
+                // it lands with that dependency.
+                let mut in_flight = self.ledger.in_flight.lock_recovered();
+                let chained = in_flight.get(&uuid).is_some_and(|(_, with)| {
+                    with.iter()
+                        .any(|(_, generation)| Ticket::in_place_of(*generation).is_some())
+                });
+                if !chained {
+                    in_flight.remove(&uuid);
+                }
+                continue;
+            }
+            if stale {
+                // The copy held, if any, stays bound until the dependency's pass
+                // or arrival remakes it. A dependency whose last make was refused
+                // is not being made again: the copies held are what is drawn.
+                if !self.copies.read_recovered().contains(&uuid) {
+                    self.ledger.made.lock_recovered().wait(uuid, linked);
+                }
                 continue;
             }
             if self
@@ -287,12 +326,14 @@ impl<R: Residency> Runner<'_, R> {
                         queue.extend(held.into_iter().filter(|held| *held != uuid));
                     } else {
                         log::error!("{refusal}");
-                        self.ledger.made.lock_recovered().refuse(uuid);
+                        self.ledger.refused(uuid);
+                        registration::wake_dependents(self.store, uuid);
                     }
                 }
                 Err(refusal) => {
                     log::error!("{refusal}");
-                    self.ledger.made.lock_recovered().refuse(uuid);
+                    self.ledger.refused(uuid);
+                    registration::wake_dependents(self.store, uuid);
                 }
             }
         }
@@ -492,6 +533,8 @@ impl<R: Residency> Runner<'_, R> {
         self.retire(&uuid);
         self.ledger.made.lock_recovered().forget(&uuid);
         self.ledger.in_flight.lock_recovered().remove(&uuid);
+        self.ledger.bases.lock_recovered().remove(&uuid);
+        self.ledger.failing.lock_recovered().remove(&uuid);
         if !self.registration.wanted_as_dependency(self.store, uuid) {
             self.ledger.forms.lock_recovered().forget(uuid);
         }

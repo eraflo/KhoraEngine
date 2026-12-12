@@ -17,10 +17,12 @@
 //! `Tint` copies a pigment plain or glossy, each form a copy of its own.
 //! `Steep` copies a dye raw or bright, the bright form derived from the raw
 //! copy; its copies are made off the frame on an `Easel` while the runtime
-//! holds the easel's channel, on the frame otherwise. `Mural` copies a fresco a `Gallery`
-//! names, made on the pigments and dyes of its slots, each in the form its slot
-//! names. All three make on an `Atelier`, a resource recording every make and
-//! release: without it in the runtime they have no target.
+//! holds the easel's channel, on the frame otherwise. `Soak` copies a stain as
+//! `Steep` a dye, off the frame, its raw copy refused when the stain says so.
+//! `Mural` copies a fresco a `Gallery` names, made on the pigments, dyes and
+//! stains of its slots, each in the form its slot names. All of them make on an
+//! `Atelier`, a resource recording every make and release: without it in the
+//! runtime they have no target.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -46,7 +48,7 @@ use crate::ecs::{
 };
 use crate::gpu::AssetEviction;
 use crate::residency::{
-    take_in_copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
+    take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
 };
 
 khora_core::register_asset_kind!(
@@ -399,12 +401,111 @@ impl Residency for Steep {
 impl MadeOffFrame for Steep {
     type Device = Easel;
 
-    fn copy_target<'a>(reach: &&'a Atelier, _store: &'a AssetStore) -> Canvas<'a> {
+    fn copy_target<'a>(reach: &&'a Atelier, _copies: Copies<'a>) -> Canvas<'a> {
         Canvas { atelier: reach }
     }
 }
 
 crate::register_residency!(Steep, wanted = Dependency, off_frame = Easel);
+
+khora_core::register_asset_kind!(
+    /// A test-only kind: a value made in a base form and a form derived from it, whose base make may be refused.
+    const STAIN = "residency_runner_stain"
+);
+
+/// A stain: its label, and whether the atelier refuses to make its raw copy.
+#[derive(Debug)]
+struct Stain {
+    label: &'static str,
+    refused: bool,
+}
+
+impl Stored for Stain {}
+
+impl Asset for Stain {
+    const KIND: AssetKind = STAIN;
+    type LocalSource = NoLocalSource;
+
+    fn dependencies(&self, _out: &mut Vec<NamedAsset>) {}
+}
+
+inventory::submit!(AssetValueRegistration::of::<Stain>());
+
+/// The device copy of a stain.
+#[derive(Debug)]
+struct SoakCopy(Stroke);
+
+impl Stored for SoakCopy {}
+
+/// A stain in the atelier, off the frame on the easel: copied raw from the
+/// stain, refused when the stain says so, or derived bright from its raw copy.
+struct Soak;
+
+impl Residency for Soak {
+    const NAME: &'static str = "residency_runner_soak";
+    const DEVICE: DeviceClass = DeviceClass::Other;
+    type Source = Stain;
+    type Resident = SoakCopy;
+    type Form = Strength;
+    type Target<'a> = Canvas<'a>;
+
+    fn target(runtime: &Runtime) -> Option<Canvas<'_>> {
+        canvas(runtime)
+    }
+
+    fn make(
+        stain: &Stain,
+        strength: Strength,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<SoakCopy, ResidencyError> {
+        if stain.refused {
+            return Err(ResidencyError::refused(
+                Self::NAME,
+                format!("`{}` does not take", stain.label),
+            ));
+        }
+        Ok(SoakCopy(canvas.atelier.make(
+            Self::NAME,
+            stain.label,
+            strength.label(),
+            None,
+        )))
+    }
+
+    fn derives(strength: Strength, _runtime: &Runtime) -> Option<Strength> {
+        match strength {
+            Strength::Raw => None,
+            Strength::Bright => Some(Strength::Raw),
+        }
+    }
+
+    fn derive(
+        raw: &SoakCopy,
+        strength: Strength,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<SoakCopy, ResidencyError> {
+        Ok(SoakCopy(canvas.atelier.make(
+            Self::NAME,
+            raw.0.label,
+            strength.label(),
+            Some(raw.0.id),
+        )))
+    }
+
+    fn release(copy: &SoakCopy, canvas: &mut Canvas<'_>) {
+        canvas.atelier.release(Self::NAME, copy.0);
+    }
+}
+
+impl MadeOffFrame for Soak {
+    type Device = Easel;
+
+    fn copy_target<'a>(reach: &&'a Atelier, _copies: Copies<'a>) -> Canvas<'a> {
+        Canvas { atelier: reach }
+    }
+}
+
+crate::register_residency!(Soak, wanted = Dependency, off_frame = Easel);
 
 /// A fresco in the atelier: copied for what a gallery names, on its slots in their forms.
 struct Mural;
@@ -674,8 +775,8 @@ impl Exhibition {
         for request in requests {
             let (made, lease) = request.make(&self.store, &reach);
             match lease {
-                Some(lease) => staging.stage_while(vec![made], lease),
-                None => staging.stage(vec![made]),
+                Some(lease) => staging.stage_while(made, lease),
+                None => staging.stage(made),
             }
         }
         self.reserve.receive(staging);
@@ -716,6 +817,40 @@ fn name_in_a_script_field(show: &mut Exhibition, fresco: AssetUUID) {
             &ScriptValue::Struct(vec![("fresco".to_owned(), ScriptValue::Asset(fresco))]),
         )
         .expect("`FrescoHolder` attaches");
+}
+
+/// Lands in `show` a stain labelled `label` under `uuid`, whose raw copy the atelier refuses when `refused`.
+fn stain(show: &Exhibition, uuid: AssetUUID, label: &'static str, refused: bool) {
+    show.store
+        .store::<Stain>()
+        .write_recovered()
+        .insert(uuid, AssetHandle::new(Stain { label, refused }));
+}
+
+/// The slot painted with the stain `uuid`, in the form labelled `form`.
+fn stain_in(uuid: AssetUUID, form: &'static str) -> Slot {
+    Slot {
+        kind: STAIN,
+        uuid,
+        form,
+    }
+}
+
+/// The copy `show`'s store holds under `uuid` for a stain.
+fn soaked(show: &Exhibition, uuid: AssetUUID) -> Option<Stroke> {
+    show.store
+        .store::<SoakCopy>()
+        .read_recovered()
+        .get(&uuid)
+        .map(|copy| copy.0)
+}
+
+/// Runs the stains' residency then the frescoes', and makes and lands what they filed on the easel.
+fn soak_cycle(show: &mut Exhibition) {
+    show.run(Soak::NAME);
+    show.run(Mural::NAME);
+    let filed = show.filed();
+    show.fire(filed);
 }
 
 /// **A residency of one form keeps its copy under its source's uuid.**
@@ -924,36 +1059,41 @@ fn a_derived_form_is_made_after_its_base_in_one_run() {
     ));
 }
 
-/// **A derived form made off the frame waits for its base to land.**
+/// **A derived form made off the frame is made on its base, in its base's pass.**
 ///
-/// The raw copy is filed first; the bright one is filed only once the raw
-/// copy is in the store, on its generation, and made on it.
+/// The raw copy is filed; the bright one, waiting on it, is never filed: the
+/// raw copy's pass chains it, derived from the raw copy made there, and both
+/// land at the same boundary, the bright one current on the raw copy landed.
 #[test]
-fn a_derived_form_off_the_frame_waits_for_its_base_to_land() {
+fn a_derived_form_off_the_frame_is_made_on_its_base_in_its_bases_pass() {
     let (dye, fresco) = (AssetUUID::new(), AssetUUID::new());
     let bright_uuid = AssetUUID::form_of(dye, "bright");
     let mut show = Exhibition::with_easel(&[fresco]);
     show.steep(dye, "indigo");
     show.hang(fresco, "night", &[dye_in(dye, "bright")]);
 
-    let mut derived_withs = Vec::new();
+    let mut raw_filed = 0;
     for _ in 0..8 {
         show.frame();
         let requests = show.filed();
         for request in &requests {
-            assert_eq!(request.residency, Steep::NAME);
-            if request.with.is_empty() {
-                continue;
-            }
-            // The bright copy's request: filed only once its raw copy landed.
-            let raw = show
-                .steeped(dye)
-                .expect("the bright copy is filed only once its raw copy landed");
-            assert_eq!(raw.form, "");
-            derived_withs.push((request.with.clone(), show.steeped_generation(dye)));
+            assert_ne!(
+                request.uuid, bright_uuid,
+                "the bright copy is chained in its base's pass, never filed"
+            );
+            raw_filed += usize::from(request.uuid == dye);
         }
         show.fire(requests);
+        assert_eq!(
+            show.steeped(dye).is_some(),
+            show.steeped(bright_uuid).is_some(),
+            "the bright copy lands at the boundary its raw copy lands at"
+        );
+        if show.steeped(bright_uuid).is_some() {
+            break;
+        }
     }
+    assert_eq!(raw_filed, 1, "the raw copy is filed once");
 
     let raw = show.steeped(dye).expect("the raw copy landed");
     let bright = show
@@ -963,26 +1103,37 @@ fn a_derived_form_off_the_frame_waits_for_its_base_to_land() {
     assert_eq!(
         bright.base,
         Some(raw.id),
-        "the bright copy is made on the landed raw one"
+        "the bright copy is derived from the raw copy made in its pass"
     );
     for made in show.atelier().made_by(Steep::NAME) {
         if made.form == "bright" {
             assert!(
                 made.base.is_some(),
-                "no bright copy is made before its base landed"
+                "no bright copy is made from its dye: {made:?}"
             );
         }
     }
-    assert!(!derived_withs.is_empty(), "the bright copy was filed");
-    for (with, raw_generation) in derived_withs {
-        assert_eq!(
-            with,
-            vec![(dye, raw_generation)],
-            "made on the raw copy's generation"
-        );
-    }
+    let dye_generation = show
+        .store
+        .store::<Dye>()
+        .read_recovered()
+        .generation(&dye)
+        .expect("the store holds the dye");
+    assert!(
+        show.store
+            .ledger::<ResidencyLedger<Steep>>()
+            .made
+            .lock_recovered()
+            .is_current(
+                &bright_uuid,
+                dye_generation,
+                &vec![(dye, show.steeped_generation(dye))]
+            ),
+        "the bright copy is current on the raw copy's landed generation"
+    );
+    show.frame();
     show.mural(fresco)
-        .expect("the fresco is made on the bright copy once it landed");
+        .expect("the fresco, made on the frame, is made on the bright copy");
 }
 
 /// **A derived form is derived from its base copy in the store, never made from its source.**
@@ -1018,16 +1169,29 @@ fn a_derived_form_is_derived_from_the_base_copy_in_the_store_on_the_frame() {
 
 /// **A derived request finding another base copy in the store makes nothing.**
 ///
-/// Off the frame, the bright copy is filed on the raw copy at one
-/// generation. Made while the store holds the raw copy at another, nothing
-/// is derived: a request derives only from the copy it was filed on, which
-/// the same request, made on that copy, is derived from.
+/// Off the frame, the bright copy is filed by its runner on the raw copy the
+/// store holds, at one generation: the fresco is hung again on the bright
+/// form once the raw copy is in the store. Made while the store holds the raw
+/// copy at another generation, nothing is derived: a request derives only
+/// from the copy it was filed on, which the same request, made on that copy,
+/// is derived from.
 #[test]
 fn a_derived_request_finding_another_base_copy_in_the_store_makes_nothing() {
     let (dye, fresco) = (AssetUUID::new(), AssetUUID::new());
     let bright_uuid = AssetUUID::form_of(dye, "bright");
     let mut show = Exhibition::with_easel(&[fresco]);
     show.steep(dye, "indigo");
+    show.hang(fresco, "night", &[dye_in(dye, "")]);
+    for _ in 0..8 {
+        show.frame();
+        let requests = show.filed();
+        show.fire(requests);
+    }
+    assert!(
+        show.steeped(dye).is_some() && show.mural(fresco).is_some(),
+        "the premise: the fresco is made on the dye's raw copy"
+    );
+
     show.hang(fresco, "night", &[dye_in(dye, "bright")]);
     let mut bright_request = None;
     for _ in 0..8 {
@@ -1531,4 +1695,55 @@ fn a_derived_form_made_off_the_frame_never_leaves_a_frame_without_its_copy() {
     let released = show.atelier().released_by(Steep::NAME);
     assert!(released.contains(&old_raw) && released.contains(&old_bright));
     assert!(show.atelier().released_by(Mural::NAME).contains(&old_mural));
+}
+
+/// **A derived form never made, whose base's remake is refused, is derived from the base copy held.**
+///
+/// The fresco reads the stain raw. The stain is replaced by one whose raw
+/// copy the atelier refuses each time it is filed, so the old raw copy stays;
+/// the fresco is hung again reading the stain raw and bright, a form never
+/// made. The bright form is derived from the raw copy the store holds, and the
+/// fresco is made on it, not left waiting for a raw copy that never comes.
+#[test]
+fn a_derived_form_never_made_whose_bases_remake_is_refused_is_derived_from_the_base_held() {
+    let (oak, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let bright = AssetUUID::form_of(oak, "bright");
+    let mut show = Exhibition::with_easel(&[fresco]);
+    stain(&show, oak, "oak", false);
+    show.hang(fresco, "dusk", &[stain_in(oak, "")]);
+    for _ in 0..4 {
+        soak_cycle(&mut show);
+    }
+    let raw = soaked(&show, oak).expect("the premise: the raw copy is made");
+    assert!(
+        show.mural(fresco).is_some(),
+        "the premise: the fresco is made on the raw copy"
+    );
+
+    stain(&show, oak, "knotted oak", true);
+    show.hang(
+        fresco,
+        "dawn",
+        &[stain_in(oak, ""), stain_in(oak, "bright")],
+    );
+    for _ in 0..6 {
+        soak_cycle(&mut show);
+    }
+
+    assert_eq!(
+        soaked(&show, oak),
+        Some(raw),
+        "the premise: the refused stain leaves the old raw copy in the store"
+    );
+    let derived = soaked(&show, bright);
+    assert_eq!(
+        derived.and_then(|copy| copy.base),
+        Some(raw.id),
+        "the bright form is derived from the raw copy held: {derived:?}"
+    );
+    assert_eq!(
+        show.mural(fresco).map(|copy| copy.label),
+        Some("dawn"),
+        "the fresco hung again is made on the bright form"
+    );
 }

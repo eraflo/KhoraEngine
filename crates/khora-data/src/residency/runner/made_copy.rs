@@ -23,7 +23,7 @@ use khora_core::residency::{Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 
 use super::registration::{self, ResidencyRegistration};
-use super::{MadeWith, RequestHold, ResidencyLedger, Wanted};
+use super::{LandedTickets, MadeWith, PendingCopies, RequestHold, ResidencyLedger, Ticket, Wanted};
 use crate::assets::AssetStore;
 
 /// How one residency lands, or retires, a copy it made off the frame.
@@ -50,6 +50,7 @@ impl MadeCopy {
         with: MadeWith,
         outcome: Outcome<R>,
         hold: Option<RequestHold>,
+        parked: Option<Parked<R>>,
     ) -> Self {
         Self {
             landing: Box::new(Made {
@@ -59,6 +60,7 @@ impl MadeCopy {
                 with,
                 outcome,
                 _hold: hold,
+                parked,
             }),
         }
     }
@@ -86,10 +88,13 @@ impl Staged for MadeCopy {
     }
 }
 
+/// The copies parked in a pass, and the ticket one of them is parked under.
+pub(crate) type Parked<R> = (Arc<PendingCopies<<R as Residency>::Resident>>, Ticket);
+
 /// What the make of one copy gave.
 pub(crate) enum Outcome<R: Residency> {
     /// The copy, made.
-    Made(R::Resident),
+    Made(AssetHandle<R::Resident>),
     /// The device refused it.
     Refused(ResidencyError),
     /// Nothing was made: the source was gone, or at another generation.
@@ -105,6 +110,8 @@ struct Made<R: Residency> {
     outcome: Outcome<R>,
     /// Keeps what the copy is made with until it has landed or is abandoned.
     _hold: Option<RequestHold>,
+    /// Where the copy is parked in its pass, and under which ticket, if it was made.
+    parked: Option<Parked<R>>,
 }
 
 impl<R: Residency> Made<R> {
@@ -123,12 +130,37 @@ impl<R: Residency> Made<R> {
     /// Queues the copy, if one was made, to be released at the next maintenance.
     fn retire_copy(outcome: Outcome<R>, ledger: &ResidencyLedger<R>) {
         if let Outcome::Made(copy) = outcome {
-            ledger.retired.lock_recovered().push(AssetHandle::new(copy));
+            ledger.retired.lock_recovered().push(copy);
+        }
+    }
+
+    /// Returns `with`, each dependency made in the copy's pass given the generation it landed with.
+    ///
+    /// `None` when one of them did not land: the copy was made on what is not there.
+    fn landed_with(&self, store: &AssetStore) -> Option<MadeWith> {
+        let landed = store.ledger::<LandedTickets>();
+        self.with
+            .iter()
+            .map(
+                |(dependency, generation)| match Ticket::in_place_of(*generation) {
+                    Some(ticket) => landed
+                        .generation(ticket)
+                        .map(|landed| (*dependency, landed)),
+                    None => Some((*dependency, *generation)),
+                },
+            )
+            .collect()
+    }
+
+    /// Forgets the copy's ticket: it landed or was retired.
+    fn unpark(&self) {
+        if let Some((pending, ticket)) = &self.parked {
+            pending.unpark(*ticket);
         }
     }
 
     /// Returns whether the source and each dependency's copy are still those the copy was made from.
-    fn still_current(&self, store: &AssetStore) -> bool {
+    fn still_current(&self, store: &AssetStore, with: &MadeWith) -> bool {
         let (source, _) = store
             .ledger::<ResidencyLedger<R>>()
             .forms
@@ -139,7 +171,7 @@ impl<R: Residency> Made<R> {
             .read_recovered()
             .generation(&source);
         source == Some(self.generation)
-            && self.with.iter().all(|(dependency, generation)| {
+            && with.iter().all(|(dependency, generation)| {
                 inventory::iter::<ResidencyRegistration>
                     .into_iter()
                     .filter(|maker| maker.wanted == Wanted::Dependency || maker.name == R::NAME)
@@ -150,12 +182,19 @@ impl<R: Residency> Made<R> {
 
 impl<R: Residency> Landing for Made<R> {
     fn land(self: Box<Self>, store: &AssetStore) {
+        self.unpark();
         if !self.take_in_flight() {
             // Another copy was filed since, or the source went: this one is not wanted.
             Self::retire_copy(self.outcome, &self.ledger);
             return;
         }
-        if !self.still_current(store) {
+        let Some(with) = self.landed_with(store) else {
+            // Made on a copy of its pass that did not land: made again on what is there.
+            Self::retire_copy(self.outcome, &self.ledger);
+            self.ledger.asked.lock_recovered().insert(self.uuid);
+            return;
+        };
+        if !self.still_current(store, &with) {
             // Made from what changed since: made again from what is there now.
             Self::retire_copy(self.outcome, &self.ledger);
             self.ledger.asked.lock_recovered().insert(self.uuid);
@@ -165,24 +204,23 @@ impl<R: Residency> Landing for Made<R> {
             ledger,
             uuid,
             generation,
-            with,
             outcome,
-            _hold,
+            parked,
+            ..
         } = *self;
         match outcome {
             Outcome::Made(copy) => {
                 drop(ledger);
-                registration::replace_copy::<R>(
-                    store,
-                    uuid,
-                    AssetHandle::new(copy),
-                    generation,
-                    with,
-                );
+                let landed = registration::replace_copy::<R>(store, uuid, copy, generation, with);
+                if let Some((_, ticket)) = parked {
+                    store.ledger::<LandedTickets>().record(ticket, landed);
+                }
             }
             Outcome::Refused(refusal) => {
                 log::error!("{refusal}");
-                ledger.made.lock_recovered().refuse(uuid);
+                ledger.refused(uuid);
+                drop(ledger);
+                registration::wake_dependents(store, uuid);
             }
             Outcome::NotMade => {
                 ledger.asked.lock_recovered().insert(uuid);
@@ -191,6 +229,7 @@ impl<R: Residency> Landing for Made<R> {
     }
 
     fn retire(self: Box<Self>) {
+        self.unpark();
         {
             let mut in_flight = self.ledger.in_flight.lock_recovered();
             if in_flight.get(&self.uuid).is_some_and(|(generation, with)| {

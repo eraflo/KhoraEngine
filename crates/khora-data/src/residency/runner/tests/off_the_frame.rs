@@ -43,7 +43,8 @@ use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::{AssetEviction, SharedSamplers};
 use crate::gpu::{Gpu, GpuReach};
 use crate::residency::{
-    take_in_copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger, COPY_BACKLOG,
+    take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
+    COPY_BACKLOG,
 };
 
 khora_core::register_asset_kind!(
@@ -182,7 +183,7 @@ impl Residency for Kiln {
 impl MadeOffFrame for Kiln {
     type Device = Gpu;
 
-    fn copy_target<'a>(reach: &GpuReach<'a>, _store: &'a AssetStore) -> &'a dyn GraphicsDevice {
+    fn copy_target<'a>(reach: &GpuReach<'a>, _copies: Copies<'a>) -> &'a dyn GraphicsDevice {
         reach.device
     }
 }
@@ -222,7 +223,7 @@ impl MadeOffFrame for Potter {
 
     fn copy_target<'a>(
         reach: &&'a dyn GraphicsDevice,
-        _store: &'a AssetStore,
+        _copies: Copies<'a>,
     ) -> &'a dyn GraphicsDevice {
         *reach
     }
@@ -410,8 +411,8 @@ impl Workshop {
         for request in requests {
             let (made, lease) = request.make(&self.store, &reach);
             match lease {
-                Some(lease) => staging.stage_while(vec![made], lease),
-                None => staging.stage(vec![made]),
+                Some(lease) => staging.stage_while(made, lease),
+                None => staging.stage(made),
             }
         }
         staging
