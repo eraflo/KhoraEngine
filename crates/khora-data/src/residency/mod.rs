@@ -57,11 +57,12 @@ pub use runner::{
 ///     const DEVICE: DeviceClass = DeviceClass::Cpu;
 ///     type Source = Mesh;
 ///     type Resident = GpuMesh;
+///     type Form = ();
 ///     type Target<'a> = ();
 ///     fn target(_runtime: &Runtime) -> Option<()> {
 ///         None
 ///     }
-///     fn make(_mesh: &Mesh, _target: &mut ()) -> Result<GpuMesh, ResidencyError> {
+///     fn make(_mesh: &Mesh, _form: (), _target: &mut ()) -> Result<GpuMesh, ResidencyError> {
 ///         Err(ResidencyError::refused(Self::NAME, "a sketch"))
 ///     }
 ///     fn release(_copy: &GpuMesh, _target: &mut ()) {}

@@ -18,7 +18,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::event::{Channel, Supersedes, WhenFull};
 use khora_core::lane::Lease;
 use khora_core::residency::ResidencyError;
-use khora_core::sync::RwLockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 
 use super::made_copy::Outcome;
 use super::{CopyDevice, MadeCopy, MadeOffFrame, MadeWith, ResidencyLedger};
@@ -134,18 +134,19 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         ..
     } = request;
     let ledger = store.ledger::<ResidencyLedger<R>>();
+    let (source_uuid, form) = ledger.forms.lock_recovered().resolve(uuid);
     let sources = store.store::<R::Source>();
     let source = {
         let held = sources.read_recovered();
-        (held.generation(&uuid) == Some(generation))
-            .then(|| held.get(&uuid).cloned())
+        (held.generation(&source_uuid) == Some(generation))
+            .then(|| held.get(&source_uuid).cloned())
             .flatten()
     };
     let outcome = match source {
         Some(source) => {
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut target = R::copy_target(reach, store);
-                R::make(&source, &mut target)
+                R::make(&source, form, &mut target)
             }));
             match made {
                 Ok(Ok(copy)) => Outcome::Made(copy),
@@ -166,7 +167,7 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         None => Outcome::NotMade,
     };
     let lease = matches!(outcome, Outcome::Made(_)).then(|| {
-        Lease::new(move || sources.read_recovered().generation(&uuid) == Some(generation))
+        Lease::new(move || sources.read_recovered().generation(&source_uuid) == Some(generation))
     });
     (
         MadeCopy::of::<R>(ledger, uuid, generation, with, outcome),

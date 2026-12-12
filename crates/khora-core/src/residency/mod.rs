@@ -30,6 +30,9 @@
 //! Only the contract lives here; the residencies and their `DataSystem`s are in
 //! `khora-data`, the devices in `khora-infra`.
 
+mod form;
+mod needed;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::RwLock;
@@ -37,6 +40,9 @@ use std::sync::RwLock;
 use crate::asset::{Asset, AssetHandle, AssetUUID, Stored};
 use crate::sync::RwLockExt;
 use crate::Runtime;
+
+pub use form::Form;
+pub use needed::Needed;
 
 /// The kind of device a residency makes its residents on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,6 +113,8 @@ pub trait Residency: Send + Sync + 'static {
     type Source: Asset;
     /// What lives on the device: handles to it, kept in the asset store under the source's uuid.
     type Resident: Stored;
+    /// The aspects a source is made in, each a copy of its own: `()` for a residency of one.
+    type Form: Form;
     /// What [`make`](Self::make) and [`release`](Self::release) work on for
     /// one frame — the device, or a pool on it such as an atlas.
     type Target<'a>;
@@ -116,15 +124,37 @@ pub trait Residency: Send + Sync + 'static {
     /// `None` while one of them is missing: nothing is made or released.
     fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
 
-    /// Makes the resident of `source` on `target`.
+    /// Makes the resident of `source` in `form` on `target`.
     ///
     /// # Errors
     ///
     /// A [`ResidencyError`] when the device refuses it.
     fn make(
         source: &Self::Source,
+        form: Self::Form,
         target: &mut Self::Target<'_>,
     ) -> Result<Self::Resident, ResidencyError>;
+
+    /// Returns the form `form` is made from, of the same source, which its copy then depends on.
+    ///
+    /// `None` by default: each form is a copy of its own.
+    fn derives(form: Self::Form) -> Option<Self::Form> {
+        let _ = form;
+        None
+    }
+
+    /// Appends to `out` the dependencies a copy of `source` is made on, each in the form it needs.
+    ///
+    /// By default, the source's [`Asset::dependencies`], each in its base form.
+    fn needs(source: &Self::Source, out: &mut Vec<Needed>) {
+        let mut named = Vec::new();
+        source.dependencies(&mut named);
+        out.extend(
+            named
+                .into_iter()
+                .map(|dependency| Needed::base(dependency.kind, dependency.uuid)),
+        );
+    }
 
     /// Gives `resident` back to `target`, once nothing uses it.
     fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
@@ -202,7 +232,7 @@ where
                 return Ok(entry.resident.clone());
             }
         }
-        let resident = R::make(source, target)?;
+        let resident = R::make(source, <R::Form as Form>::BASE, target)?;
         let stale = self.entries.write_recovered().insert(
             key,
             Entry {

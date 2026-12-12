@@ -159,13 +159,18 @@ impl Residency for Kiln {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Clay;
     type Resident = Fired;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
         workshop_device(runtime)
     }
 
-    fn make(clay: &Clay, device: &mut &dyn GraphicsDevice) -> Result<Fired, ResidencyError> {
+    fn make(
+        clay: &Clay,
+        _form: (),
+        device: &mut &dyn GraphicsDevice,
+    ) -> Result<Fired, ResidencyError> {
         fire(Self::NAME, clay, *device)
     }
 
@@ -192,13 +197,18 @@ impl Residency for Potter {
     const DEVICE: DeviceClass = DeviceClass::Other;
     type Source = Clay;
     type Resident = Thrown;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
         workshop_device(runtime)
     }
 
-    fn make(clay: &Clay, device: &mut &dyn GraphicsDevice) -> Result<Thrown, ResidencyError> {
+    fn make(
+        clay: &Clay,
+        _form: (),
+        device: &mut &dyn GraphicsDevice,
+    ) -> Result<Thrown, ResidencyError> {
         fire(Self::NAME, clay, *device).map(Thrown)
     }
 
@@ -228,13 +238,18 @@ impl Residency for Hearth {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Clay;
     type Resident = Baked;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
         workshop_device(runtime)
     }
 
-    fn make(clay: &Clay, device: &mut &dyn GraphicsDevice) -> Result<Baked, ResidencyError> {
+    fn make(
+        clay: &Clay,
+        _form: (),
+        device: &mut &dyn GraphicsDevice,
+    ) -> Result<Baked, ResidencyError> {
         fire(Self::NAME, clay, *device).map(Baked)
     }
 

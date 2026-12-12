@@ -15,7 +15,7 @@
 //! [`ResidencyRegistration`]: a residency, as the runner and the eviction reach it without its type.
 
 use khora_core::asset::{Asset, AssetHandle, AssetKind, AssetUUID};
-use khora_core::residency::Residency;
+use khora_core::residency::{Form, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
@@ -40,8 +40,8 @@ pub struct ResidencyRegistration {
     pub evict: fn(&Runtime, &NamedSet, usize) -> usize,
     /// Returns the generation of the copy the store holds for a uuid.
     pub copy_generation: fn(&AssetStore, AssetUUID) -> Option<u64>,
-    /// Asks for the copy of a uuid a dependent residency waits for.
-    pub ask: fn(&AssetStore, AssetUUID),
+    /// Asks for the copy of a uuid, in the form of a label, a dependent residency waits for.
+    pub ask: fn(&AssetStore, AssetUUID, &'static str),
     /// Returns whether one of its copies, made or waiting, depends on a uuid.
     pub depends_on: fn(&AssetStore, AssetUUID) -> bool,
     /// Reads the arrivals of its copies for a reader.
@@ -109,20 +109,19 @@ impl ResidencyRegistration {
         })
     }
 
-    /// Returns the residencies whose copies may depend on this one's: every other one.
+    /// Returns the residencies whose copies may depend on another's: every one.
     ///
-    /// What a copy depends on is its source's dependencies, whatever `after`
-    /// says: `after` only orders the runs.
-    pub fn dependents(&self) -> impl Iterator<Item = &'static Self> + '_ {
-        inventory::iter::<Self>
-            .into_iter()
-            .filter(|registration| registration.name != self.name)
+    /// What a copy depends on is what its residency `needs`, whatever `after`
+    /// says: `after` only orders the runs. A residency depends on itself when
+    /// one of its forms is derived from another form of the same source.
+    pub fn dependents() -> impl Iterator<Item = &'static Self> {
+        inventory::iter::<Self>.into_iter()
     }
 
     /// Returns whether a residency depending on this one wants the copy of `uuid`.
     pub fn wanted_as_dependency(&self, store: &AssetStore, uuid: AssetUUID) -> bool {
-        self.dependents()
-            .any(|dependent| (dependent.depends_on)(store, uuid))
+        let _ = self;
+        Self::dependents().any(|dependent| (dependent.depends_on)(store, uuid))
     }
 }
 
@@ -153,10 +152,8 @@ pub(super) fn retire_taken<R: Residency>(
         .retired
         .lock_recovered()
         .push(stale);
-    if let Some(registration) = ResidencyRegistration::named(R::NAME) {
-        for dependent in registration.dependents() {
-            (dependent.unbind)(store, uuid);
-        }
+    for dependent in ResidencyRegistration::dependents() {
+        (dependent.unbind)(store, uuid);
     }
 }
 
@@ -198,9 +195,10 @@ fn evict<R: Residency>(runtime: &Runtime, named: &NamedSet, budget: usize) -> us
     let Some(registration) = ResidencyRegistration::named(R::NAME) else {
         return 0;
     };
-    let wanted = |uuid: AssetUUID| match registration.wanted {
-        Wanted::Named => named.names(uuid, <R::Source as Asset>::KIND),
-        Wanted::Dependency => registration.wanted_as_dependency(store, uuid),
+    // A copy is wanted as its residency says, or as a copy depending on it.
+    let wanted = |uuid: AssetUUID| {
+        (registration.wanted == Wanted::Named && named.names(uuid, <R::Source as Asset>::KIND))
+            || registration.wanted_as_dependency(store, uuid)
     };
     let ledger = store.ledger::<ResidencyLedger<R>>();
     let copies = store.store::<R::Resident>();
@@ -217,7 +215,11 @@ fn evict<R: Residency>(runtime: &Runtime, named: &NamedSet, budget: usize) -> us
     };
     if !dropped.is_empty() {
         let mut made = ledger.made.lock_recovered();
-        dropped.iter().for_each(|uuid| made.forget(uuid));
+        let mut forms = ledger.forms.lock_recovered();
+        for uuid in &dropped {
+            made.forget(uuid);
+            forms.forget(*uuid);
+        }
     }
 
     if budget == 0 {
@@ -239,6 +241,7 @@ fn evict<R: Residency>(runtime: &Runtime, named: &NamedSet, budget: usize) -> us
     for uuid in unwanted {
         let copy = copies.write_recovered().remove(&uuid);
         ledger.made.lock_recovered().forget(&uuid);
+        ledger.forms.lock_recovered().forget(uuid);
         if let Some(copy) = copy {
             R::release(&copy, &mut target);
             evicted += 1;
@@ -254,12 +257,18 @@ fn copy_generation<R: Residency>(store: &AssetStore, uuid: AssetUUID) -> Option<
         .generation(&uuid)
 }
 
-fn ask<R: Residency>(store: &AssetStore, uuid: AssetUUID) {
-    store
-        .ledger::<ResidencyLedger<R>>()
-        .asked
-        .lock_recovered()
-        .insert(uuid);
+fn ask<R: Residency>(store: &AssetStore, uuid: AssetUUID, form: &'static str) {
+    let Some(form) = <R::Form as Form>::ALL
+        .iter()
+        .copied()
+        .find(|known| known.label() == form)
+    else {
+        log::warn!("`{}` has no form `{form}`, asked of {uuid}", R::NAME);
+        return;
+    };
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    let copy = ledger.forms.lock_recovered().insert(uuid, form);
+    ledger.asked.lock_recovered().insert(copy);
 }
 
 fn depends_on<R: Residency>(store: &AssetStore, uuid: AssetUUID) -> bool {

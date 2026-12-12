@@ -22,6 +22,9 @@ const ASSET_NAMESPACE_UUID: Uuid = Uuid::from_u128(0x4a6a81e9_f0d1_4b8f_91a8_7e7
 /// the path namespace so a label can never collide with a path.
 const SUB_ASSET_NAMESPACE_UUID: Uuid = Uuid::from_u128(0x6b68_6f72_615f_7375_625f_6173_7365_7431);
 
+/// The namespace of the uuids a source's device copies are kept under, one per form.
+const FORM_NAMESPACE_UUID: Uuid = Uuid::from_u128(0x6b68_6f72_615f_666f_726d_5f6f_665f_7631);
+
 /// A globally unique, persistent identifier for a logical asset.
 ///
 /// It is the key of the asset's metadata in the VFS, independent of the file's
@@ -83,6 +86,20 @@ impl AssetUUID {
         name.extend_from_slice(container.as_bytes());
         name.extend_from_slice(label.as_bytes());
         Self(Uuid::new_v5(&SUB_ASSET_NAMESPACE_UUID, &name))
+    }
+
+    /// Returns the identity of the copy of `source` made in the form labelled `label`.
+    ///
+    /// The base form's empty label gives `source` itself; any other a stable
+    /// uuid of its own, which never collides with a path-derived or a sub-asset uuid.
+    pub fn form_of(source: AssetUUID, label: &str) -> AssetUUID {
+        if label.is_empty() {
+            return source;
+        }
+        let mut name = Vec::with_capacity(16 + label.len());
+        name.extend_from_slice(source.as_bytes());
+        name.extend_from_slice(label.as_bytes());
+        Self(Uuid::new_v5(&FORM_NAMESPACE_UUID, &name))
     }
 }
 
@@ -219,6 +236,57 @@ mod tests {
         fn sub_is_a_version_5_uuid() {
             let sub = AssetUUID::sub_asset(AssetUUID::new_v5("meshes/hero.glb"), "mesh/Body");
             assert_eq!(sub.as_bytes()[6] >> 4, 5, "the version nibble must be 5");
+        }
+    }
+
+    mod form_uuid_tests {
+        use super::super::*;
+
+        #[test]
+        fn the_base_form_uuid_is_the_source_uuid() {
+            let source = AssetUUID::new_v5("textures/brick.png");
+            assert_eq!(AssetUUID::form_of(source, ""), source);
+        }
+
+        #[test]
+        fn a_form_uuid_is_stable_and_differs_per_form() {
+            let source = AssetUUID::new_v5("textures/brick.png");
+            assert_eq!(
+                AssetUUID::form_of(source, "srgb"),
+                AssetUUID::form_of(source, "srgb")
+            );
+            assert_ne!(
+                AssetUUID::form_of(source, "srgb"),
+                AssetUUID::form_of(source, "mips")
+            );
+            assert_ne!(AssetUUID::form_of(source, "srgb"), source);
+        }
+
+        #[test]
+        fn a_form_uuid_differs_per_source() {
+            let brick = AssetUUID::new_v5("textures/brick.png");
+            let moss = AssetUUID::new_v5("textures/moss.png");
+            assert_ne!(
+                AssetUUID::form_of(brick, "srgb"),
+                AssetUUID::form_of(moss, "srgb")
+            );
+        }
+
+        /// A form uuid lives in a namespace of its own: the copy of a glTF part
+        /// in a form never takes another part's uuid.
+        #[test]
+        fn a_form_uuid_is_never_a_sub_asset_or_path_uuid() {
+            let source = AssetUUID::new_v5("textures/brick.png");
+            let form = AssetUUID::form_of(source, "srgb");
+            assert_ne!(form, AssetUUID::sub_asset(source, "srgb"));
+            assert_ne!(form, AssetUUID::new_v5("srgb"));
+            assert_ne!(form, AssetUUID::new_v5(&format!("{source}srgb")));
+        }
+
+        #[test]
+        fn a_form_uuid_is_a_version_5_uuid() {
+            let form = AssetUUID::form_of(AssetUUID::new_v5("textures/brick.png"), "srgb");
+            assert_eq!(form.as_bytes()[6] >> 4, 5, "the version nibble must be 5");
         }
     }
 }

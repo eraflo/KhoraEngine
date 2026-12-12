@@ -157,13 +157,18 @@ impl Residency for Firing {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Slip;
     type Resident = SlipCoat;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
         studio_device(runtime)
     }
 
-    fn make(slip: &Slip, device: &mut &dyn GraphicsDevice) -> Result<SlipCoat, ResidencyError> {
+    fn make(
+        slip: &Slip,
+        _form: (),
+        device: &mut &dyn GraphicsDevice,
+    ) -> Result<SlipCoat, ResidencyError> {
         coat(Self::NAME, slip.label, *device).map(SlipCoat)
     }
 
@@ -190,13 +195,18 @@ impl Residency for Glazing {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Glaze;
     type Resident = GlazeCoat;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
         studio_device(runtime)
     }
 
-    fn make(glaze: &Glaze, device: &mut &dyn GraphicsDevice) -> Result<GlazeCoat, ResidencyError> {
+    fn make(
+        glaze: &Glaze,
+        _form: (),
+        device: &mut &dyn GraphicsDevice,
+    ) -> Result<GlazeCoat, ResidencyError> {
         coat(Self::NAME, glaze.label, *device).map(GlazeCoat)
     }
 

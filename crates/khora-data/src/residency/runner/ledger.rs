@@ -21,7 +21,7 @@ use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::residency::Residency;
 use khora_core::sync::LockExt;
 
-use super::{MadeFrom, MadeWith};
+use super::{FormIndex, MadeFrom, MadeWith};
 
 /// What the runner keeps about the copies of the residency `R`, beside them in the asset store.
 ///
@@ -32,8 +32,10 @@ pub struct ResidencyLedger<R: Residency> {
     pub(crate) made: Mutex<MadeFrom<R>>,
     /// The copies taken out of the store, released at the next maintenance.
     pub(crate) retired: Mutex<Vec<AssetHandle<R::Resident>>>,
-    /// The sources a dependent residency waits for, made on the next run.
+    /// The copies a dependent residency waits for, made on the next run.
     pub(crate) asked: Mutex<HashSet<AssetUUID>>,
+    /// The source and form of each copy made in a form other than its base.
+    pub(crate) forms: Mutex<FormIndex<R>>,
     /// The copies filed to be made off the frame, each with the source
     /// generation and the dependencies' copies it is made from.
     pub(crate) in_flight: Mutex<HashMap<AssetUUID, (u64, MadeWith)>>,
@@ -45,6 +47,7 @@ impl<R: Residency> Default for ResidencyLedger<R> {
             made: Mutex::new(MadeFrom::default()),
             retired: Mutex::new(Vec::new()),
             asked: Mutex::new(HashSet::new()),
+            forms: Mutex::new(FormIndex::default()),
             in_flight: Mutex::new(HashMap::new()),
         }
     }

@@ -157,13 +157,14 @@ impl Residency for Glazes {
     const DEVICE: DeviceClass = DeviceClass::Cpu;
     type Source = Recipe;
     type Resident = Glaze;
+    type Form = ();
     type Target<'a> = ();
 
     fn target(_runtime: &khora_core::Runtime) -> Option<()> {
         Some(())
     }
 
-    fn make(_source: &Recipe, _target: &mut ()) -> Result<Glaze, ResidencyError> {
+    fn make(_source: &Recipe, _form: (), _target: &mut ()) -> Result<Glaze, ResidencyError> {
         Ok(Glaze)
     }
 

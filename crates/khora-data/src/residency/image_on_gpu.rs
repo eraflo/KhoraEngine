@@ -44,6 +44,7 @@ impl Residency for ImageOnGpu {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = CpuTexture;
     type Resident = AtlasRect;
+    type Form = ();
     type Target<'a> = AtlasTarget<'a>;
 
     /// The atlas is placed under its own lock by the image system, which builds its target.
@@ -53,6 +54,7 @@ impl Residency for ImageOnGpu {
 
     fn make(
         source: &CpuTexture,
+        _form: (),
         target: &mut AtlasTarget<'_>,
     ) -> Result<AtlasRect, ResidencyError> {
         let (width, height) = (source.size.width, source.size.height);

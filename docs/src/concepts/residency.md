@@ -35,18 +35,22 @@ pub trait Residency: Send + Sync + 'static {
     const DEVICE: DeviceClass;       // Cpu, Gpu, Npu or Other
     type Source: Asset;
     type Resident: Stored;
+    type Form: Form;                 // `()` when a source has one copy
     type Target<'a>;
 
     fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
-    fn make(source: &Self::Source, target: &mut Self::Target<'_>)
+    fn make(source: &Self::Source, form: Self::Form, target: &mut Self::Target<'_>)
         -> Result<Self::Resident, ResidencyError>;
+    fn derives(form: Self::Form) -> Option<Self::Form> { None }
+    fn needs(source: &Self::Source, out: &mut Vec<Needed>) { /* its dependencies, base form */ }
     fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
     fn reclaim(target: &mut Self::Target<'_>) -> bool { false }
 }
 ```
 
 A residency knows where it makes its copies (`target`, `None` while the runtime
-has no such device), how to make one and how to give one back. It does not know
+has no such device), how to make one and how to give one back, in which
+**forms** (below) and what each copy needs. It does not know
 which copies it already made, nor when an asset changed: the **runner** does.
 
 ## The residencies the engine has
@@ -192,6 +196,25 @@ residency, the stored sources without a copy named again. For each:
   dependency asked for, and the copy waits: the dependency's arrival wakes it;
 - **current** (same generations, copy held) → nothing;
 - otherwise `make`. The new copy replaces the old one, which is retired.
+
+### Forms: several copies of one source
+
+One source can need more than one copy on a device: a texture read as colour
+(sRGB) and as data (linear), or with and without its mip chain. Each is a
+**form** of the residency (`type Form`, an enum implementing `Form`: its `BASE`,
+`ALL` and a `label` per form, the base's empty). A residency of one copy per
+source says `type Form = ()`.
+
+- The base form's copy is kept under the source's uuid; any other form's under
+  `AssetUUID::form_of(source, label)`, a stable uuid of its own. A reader looks
+  a copy up by that uuid, like any other.
+- A dependent names the form it needs in `needs` (`Needed::in_form(kind, uuid,
+  label)`); by default it needs each of its source's dependencies in its base
+  form. Only a form something needs is made, and it goes when nothing needs it.
+- A form `derives` from another of the same source (mips made from the base
+  copy) is made on that copy: it waits for it, is made after it in the same run
+  on the frame, or once it has landed off the frame, and goes with it.
+- A source replaced remakes every form of it; a source gone takes them all off.
 
 ### Copies made off the frame
 
@@ -393,7 +416,11 @@ larger than an empty atlas never causes a rebuild.
 2. Register it: `register_residency!(MeshOnGpu, wanted = Named);`, with
    `after = [Other::NAME]` when its sources depend on another residency's.
 3. Readers look its copies up in the asset store, `Assets<R::Resident>`, by
-   uuid. The runner makes, remakes, retires and evicts them.
+   uuid (`AssetUUID::form_of` for a form other than the base). The runner
+   makes, remakes, retires and evicts them.
+4. When a source needs several copies, give the residency a `Form` enum, and
+   `derives` for a form made from another; a dependent names the forms it needs
+   in `needs`.
 
 `MeshOnGpu` (`khora-data/src/residency/mesh_on_gpu.rs`) is the example to copy.
 

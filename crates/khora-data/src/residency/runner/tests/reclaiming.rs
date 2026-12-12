@@ -79,13 +79,14 @@ impl Residency for Tile {
     const DEVICE: DeviceClass = DeviceClass::Other;
     type Source = TileSource;
     type Resident = TileCopy;
+    type Form = ();
     type Target<'a> = &'a Room;
 
     fn target(runtime: &Runtime) -> Option<&Room> {
         runtime.resources.get::<Room>()
     }
 
-    fn make(source: &TileSource, room: &mut &Room) -> Result<TileCopy, ResidencyError> {
+    fn make(source: &TileSource, _form: (), room: &mut &Room) -> Result<TileCopy, ResidencyError> {
         let mut current = room.current.lock_recovered();
         if current.1 == room.places {
             return Err(ResidencyError::no_room(

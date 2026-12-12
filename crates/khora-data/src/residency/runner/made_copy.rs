@@ -125,15 +125,20 @@ impl<R: Residency> Made<R> {
 
     /// Returns whether the source and each dependency's copy are still those the copy was made from.
     fn still_current(&self, store: &AssetStore) -> bool {
+        let (source, _) = store
+            .ledger::<ResidencyLedger<R>>()
+            .forms
+            .lock_recovered()
+            .resolve(self.uuid);
         let source = store
             .store::<R::Source>()
             .read_recovered()
-            .generation(&self.uuid);
+            .generation(&source);
         source == Some(self.generation)
             && self.with.iter().all(|(dependency, generation)| {
                 inventory::iter::<ResidencyRegistration>
                     .into_iter()
-                    .filter(|maker| maker.wanted == Wanted::Dependency)
+                    .filter(|maker| maker.wanted == Wanted::Dependency || maker.name == R::NAME)
                     .any(|maker| (maker.copy_generation)(store, *dependency) == Some(*generation))
             })
     }

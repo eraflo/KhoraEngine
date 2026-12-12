@@ -36,6 +36,7 @@ impl Residency for MeshOnGpu {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Mesh;
     type Resident = GpuMesh;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
@@ -44,7 +45,11 @@ impl Residency for MeshOnGpu {
             .map(|device| &**device)
     }
 
-    fn make(mesh: &Mesh, device: &mut &dyn GraphicsDevice) -> Result<GpuMesh, ResidencyError> {
+    fn make(
+        mesh: &Mesh,
+        _form: (),
+        device: &mut &dyn GraphicsDevice,
+    ) -> Result<GpuMesh, ResidencyError> {
         let refused = |what: &str, error: &dyn std::fmt::Debug| {
             ResidencyError::refused(
                 Self::NAME,

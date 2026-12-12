@@ -2733,16 +2733,34 @@ fn module_residency_paths_still_resolve() {
         (error.residency, error.reason, error.no_room)
     };
     let _ = residency_trait_items::<NoResidency>;
+    let _ = form_trait_items::<()>;
+    let _ = |needed: khora_core::residency::Needed| (needed.kind, needed.uuid, needed.form);
+    let _ = khora_core::residency::Needed::base;
+    let _ = khora_core::residency::Needed::in_form;
+    is_copy::<khora_core::residency::Needed>();
+    is_hash::<khora_core::residency::Needed>();
+    let _ = khora_core::asset::AssetUUID::form_of;
 }
 
 /// Names every item of the `Residency` trait.
 fn residency_trait_items<R: khora_core::residency::Residency>() {
     let _: &'static str = R::NAME;
     let _: khora_core::residency::DeviceClass = R::DEVICE;
+    let _: <R as khora_core::residency::Residency>::Form =
+        <R::Form as khora_core::residency::Form>::BASE;
     let _ = R::target;
     let _ = R::make;
+    let _ = R::derives;
+    let _ = R::needs;
     let _ = R::release;
     let _ = R::reclaim;
+}
+
+/// Names every item of the `Form` trait.
+fn form_trait_items<F: khora_core::residency::Form>() {
+    let _: F = F::BASE;
+    let _: &'static [F] = F::ALL;
+    let _ = F::label;
 }
 
 /// A residency that makes nothing, to name the trait's items on.
@@ -2753,6 +2771,7 @@ impl khora_core::residency::Residency for NoResidency {
     const DEVICE: khora_core::residency::DeviceClass = khora_core::residency::DeviceClass::Other;
     type Source = khora_core::asset::font::Font;
     type Resident = khora_core::asset::font::Font;
+    type Form = ();
     type Target<'a> = ();
 
     fn target(_runtime: &khora_core::Runtime) -> Option<()> {
@@ -2761,6 +2780,7 @@ impl khora_core::residency::Residency for NoResidency {
 
     fn make(
         _source: &khora_core::asset::font::Font,
+        _form: (),
         _target: &mut (),
     ) -> Result<khora_core::asset::font::Font, khora_core::residency::ResidencyError> {
         Err(khora_core::residency::ResidencyError::refused(

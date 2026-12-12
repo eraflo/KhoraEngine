@@ -105,6 +105,7 @@ impl Residency for Forge {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Ember;
     type Resident = Glow;
+    type Form = ();
     type Target<'a> = &'a dyn GraphicsDevice;
 
     fn target(runtime: &Runtime) -> Option<&dyn GraphicsDevice> {
@@ -115,7 +116,11 @@ impl Residency for Forge {
             .map(|device| &**device)
     }
 
-    fn make(ember: &Ember, _device: &mut &dyn GraphicsDevice) -> Result<Glow, ResidencyError> {
+    fn make(
+        ember: &Ember,
+        _form: (),
+        _device: &mut &dyn GraphicsDevice,
+    ) -> Result<Glow, ResidencyError> {
         if ember.cracks {
             panic!("the forge cracked on `{}`", ember.label);
         }
@@ -169,13 +174,14 @@ impl Residency for Smelter {
     const DEVICE: DeviceClass = DeviceClass::Gpu;
     type Source = Ore;
     type Resident = Ingot;
+    type Form = ();
     type Target<'a> = GpuReach<'a>;
 
     fn target(_runtime: &Runtime) -> Option<GpuReach<'_>> {
         None
     }
 
-    fn make(ore: &Ore, reach: &mut GpuReach<'_>) -> Result<Ingot, ResidencyError> {
+    fn make(ore: &Ore, _form: (), reach: &mut GpuReach<'_>) -> Result<Ingot, ResidencyError> {
         ore.made
             .lock()
             .expect("the ore's log")

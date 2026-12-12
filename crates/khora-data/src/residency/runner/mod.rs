@@ -23,6 +23,7 @@
 
 mod copy_device;
 mod copy_request;
+mod form_index;
 mod intake;
 mod ledger;
 mod made_copy;
@@ -38,12 +39,13 @@ use std::sync::{Arc, RwLock};
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset};
 use khora_core::event::Channel;
 use khora_core::lane::OutputDeck;
-use khora_core::residency::Residency;
+use khora_core::residency::{Form, Needed, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
 pub use copy_device::CopyDevice;
 pub use copy_request::{CopyRequest, COPY_BACKLOG};
+pub use form_index::FormIndex;
 pub use intake::take_in_copies;
 pub use ledger::ResidencyLedger;
 pub use made_copy::MadeCopy;
@@ -146,51 +148,71 @@ impl<R: Residency> Runner<'_, R> {
     fn run(&self, mut making: Making<'_, '_, R>) {
         let mut queue = self.candidates();
         let mut reclaimed = false;
+        // The copies put back behind their base form this run, each once.
+        let mut behind_base = HashSet::new();
         while let Some(uuid) = queue.pop_front() {
+            let (source_uuid, form) = self.ledger.forms.lock_recovered().resolve(uuid);
             let source = {
                 let sources = self.sources.read_recovered();
-                sources.get(&uuid).cloned().zip(sources.generation(&uuid))
+                sources
+                    .get(&source_uuid)
+                    .cloned()
+                    .zip(sources.generation(&source_uuid))
             };
             let Some((source, generation)) = source else {
-                self.retire(&uuid);
-                self.ledger.made.lock_recovered().forget(&uuid);
-                self.ledger.in_flight.lock_recovered().remove(&uuid);
+                self.take_off(uuid);
                 continue;
             };
-            if self.registration.wanted == Wanted::Dependency
-                && !self.registration.wanted_as_dependency(self.store, uuid)
-            {
+            let wanted_by_name =
+                self.registration.wanted == Wanted::Named && form == <R::Form as Form>::BASE;
+            if !wanted_by_name && !self.registration.wanted_as_dependency(self.store, uuid) {
                 // No copy depends on it: one held would go stale unseen.
-                self.retire(&uuid);
-                self.ledger.made.lock_recovered().forget(&uuid);
-                self.ledger.in_flight.lock_recovered().remove(&uuid);
+                self.take_off(uuid);
                 continue;
             }
 
-            // The dependencies another residency makes, and their device copies.
-            let mut named = Vec::new();
-            source.dependencies(&mut named);
+            // A derived form is made on its base form's copy; a base form on
+            // the copies of what its source needs, in the forms it names.
             let mut linked = Vec::new();
             let mut with = MadeWith::new();
             let mut missing = false;
-            for NamedAsset {
-                uuid: dependency,
-                kind,
-                ..
-            } in named
-            {
-                let Some(maker) = ResidencyRegistration::dependency_of_kind(kind) else {
-                    continue;
-                };
-                if linked.contains(&dependency) {
-                    continue;
-                }
-                linked.push(dependency);
-                match (maker.copy_generation)(self.store, dependency) {
-                    Some(copy) => with.push((dependency, copy)),
+            if let Some(base) = R::derives(form) {
+                let base_copy = AssetUUID::form_of(source_uuid, base.label());
+                linked.push(base_copy);
+                match (self.registration.copy_generation)(self.store, base_copy) {
+                    Some(copy) => with.push((base_copy, copy)),
                     None => {
-                        (maker.ask)(self.store, dependency);
+                        (self.registration.ask)(self.store, source_uuid, base.label());
                         missing = true;
+                        if behind_base.insert(uuid) {
+                            queue.push_front(uuid);
+                            queue.push_front(base_copy);
+                        }
+                    }
+                }
+            } else {
+                let mut needed = Vec::new();
+                R::needs(&source, &mut needed);
+                for Needed {
+                    kind,
+                    uuid: dependency,
+                    form: label,
+                } in needed
+                {
+                    let Some(maker) = ResidencyRegistration::dependency_of_kind(kind) else {
+                        continue;
+                    };
+                    let copy_uuid = AssetUUID::form_of(dependency, label);
+                    if linked.contains(&copy_uuid) {
+                        continue;
+                    }
+                    linked.push(copy_uuid);
+                    match (maker.copy_generation)(self.store, copy_uuid) {
+                        Some(copy) => with.push((copy_uuid, copy)),
+                        None => {
+                            (maker.ask)(self.store, dependency, label);
+                            missing = true;
+                        }
                     }
                 }
             }
@@ -217,7 +239,7 @@ impl<R: Residency> Runner<'_, R> {
                 }
                 Making::OnFrame(target) => &mut **target,
             };
-            match R::make(&source, target) {
+            match R::make(&source, form, target) {
                 Ok(copy) => {
                     let stale = {
                         let mut copies = self.copies.write_recovered();
@@ -306,10 +328,20 @@ impl<R: Residency> Runner<'_, R> {
         let read = self.sources.read_recovered().arrivals(R::NAME);
         match read {
             ArrivalsRead::Since(arrivals) => {
-                arrivals.iter().for_each(|arrival| push(arrival.uuid));
+                let forms = self.ledger.forms.lock_recovered();
+                let woken: Vec<AssetUUID> = arrivals
+                    .iter()
+                    .flat_map(|arrival| {
+                        std::iter::once(arrival.uuid).chain(forms.copies_of(arrival.uuid))
+                    })
+                    .collect();
+                drop(forms);
+                woken.into_iter().for_each(&mut push);
             }
             ArrivalsRead::Resync => {
                 self.wanted_sources().into_iter().for_each(&mut push);
+                let forms: Vec<AssetUUID> = self.ledger.forms.lock_recovered().every_copy();
+                forms.into_iter().for_each(&mut push);
                 let held: Vec<AssetUUID> = self.copies.read_recovered().keys().collect();
                 held.into_iter().for_each(&mut push);
                 let known: Vec<AssetUUID> = self.ledger.made.lock_recovered().known().collect();
@@ -317,9 +349,10 @@ impl<R: Residency> Runner<'_, R> {
             }
         }
 
-        // The dependencies whose device copy was made, made again or taken off.
+        // The dependencies whose device copy was made, made again or taken off,
+        // this residency's own among them: a derived form waits on its base.
         for maker in inventory::iter::<ResidencyRegistration> {
-            if maker.wanted != Wanted::Dependency || maker.name == R::NAME {
+            if maker.wanted != Wanted::Dependency && maker.name != R::NAME {
                 continue;
             }
             match (maker.copy_arrivals)(self.store, R::NAME) {
@@ -427,6 +460,19 @@ impl<R: Residency> Runner<'_, R> {
     /// maintenance, with every copy made on it.
     fn retire(&self, uuid: &AssetUUID) {
         registration::retire_copy::<R>(self.store, *uuid);
+    }
+
+    /// Takes the copy of `uuid` off: its source went, or nothing wants it.
+    ///
+    /// Which source and form the copy is of is kept while a copy waits on it,
+    /// so the source's arrival finds it again.
+    fn take_off(&self, uuid: AssetUUID) {
+        self.retire(&uuid);
+        self.ledger.made.lock_recovered().forget(&uuid);
+        self.ledger.in_flight.lock_recovered().remove(&uuid);
+        if !self.registration.wanted_as_dependency(self.store, uuid) {
+            self.ledger.forms.lock_recovered().forget(uuid);
+        }
     }
 }
 

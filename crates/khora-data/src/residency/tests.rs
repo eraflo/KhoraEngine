@@ -289,7 +289,7 @@ mod mesh_on_gpu {
     fn a_refused_index_buffer_gives_the_vertex_buffer_back() {
         let device = IndexRefusing::refusing();
         let mut target: &dyn GraphicsDevice = &device;
-        let Err(refusal) = MeshOnGpu::make(&create_plane(1.0, 0.0), &mut target) else {
+        let Err(refusal) = MeshOnGpu::make(&create_plane(1.0, 0.0), (), &mut target) else {
             panic!("a refused index buffer makes no mesh");
         };
         assert!(

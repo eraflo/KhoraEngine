@@ -21,6 +21,7 @@
 
 mod dependencies;
 mod eviction;
+mod forms;
 mod holding;
 mod making;
 mod naming;
@@ -238,13 +239,18 @@ impl Residency for Leaf {
     const DEVICE: DeviceClass = DeviceClass::Other;
     type Source = LeafSource;
     type Resident = LeafCopy;
+    type Form = ();
     type Target<'a> = &'a Bench;
 
     fn target(runtime: &Runtime) -> Option<&Bench> {
         runtime.resources.get::<Bench>()
     }
 
-    fn make(source: &LeafSource, bench: &mut &Bench) -> Result<LeafCopy, ResidencyError> {
+    fn make(
+        source: &LeafSource,
+        _form: (),
+        bench: &mut &Bench,
+    ) -> Result<LeafCopy, ResidencyError> {
         bench.make(Self::NAME, source.label).map(LeafCopy)
     }
 
@@ -263,13 +269,18 @@ impl Residency for Branch {
     const DEVICE: DeviceClass = DeviceClass::Other;
     type Source = BranchSource;
     type Resident = BranchCopy;
+    type Form = ();
     type Target<'a> = &'a Bench;
 
     fn target(runtime: &Runtime) -> Option<&Bench> {
         runtime.resources.get::<Bench>()
     }
 
-    fn make(source: &BranchSource, bench: &mut &Bench) -> Result<BranchCopy, ResidencyError> {
+    fn make(
+        source: &BranchSource,
+        _form: (),
+        bench: &mut &Bench,
+    ) -> Result<BranchCopy, ResidencyError> {
         bench.make(Self::NAME, source.label).map(BranchCopy)
     }
 

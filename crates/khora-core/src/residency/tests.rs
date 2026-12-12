@@ -41,13 +41,14 @@ impl Residency for Doubled {
     const DEVICE: DeviceClass = DeviceClass::Cpu;
     type Source = Number;
     type Resident = u32;
+    type Form = ();
     type Target<'a> = &'a mut Counter;
 
     fn target(_runtime: &Runtime) -> Option<&'static mut Counter> {
         None
     }
 
-    fn make(source: &Number, target: &mut &mut Counter) -> Result<u32, ResidencyError> {
+    fn make(source: &Number, _form: (), target: &mut &mut Counter) -> Result<u32, ResidencyError> {
         if target.refuse {
             return Err(ResidencyError::refused(Self::NAME, "refused"));
         }
@@ -58,6 +59,40 @@ impl Residency for Doubled {
     fn release(resident: &u32, target: &mut &mut Counter) {
         target.released.push(*resident);
     }
+}
+
+/// A CPU asset naming two numbers it cannot be made without.
+struct Pair(AssetUUID, AssetUUID);
+impl Stored for Pair {}
+impl Asset for Pair {
+    const KIND: AssetKind = AssetKind::__declare("pair");
+    type LocalSource = NoLocalSource;
+    fn dependencies(&self, out: &mut Vec<NamedAsset>) {
+        out.push(NamedAsset::asset(self.0, Number::KIND));
+        out.push(NamedAsset::asset(self.1, Number::KIND));
+    }
+}
+
+/// Adds a pair's numbers "on the device", naming no form of its own.
+struct Summed;
+
+impl Residency for Summed {
+    const NAME: &'static str = "summed";
+    const DEVICE: DeviceClass = DeviceClass::Cpu;
+    type Source = Pair;
+    type Resident = u32;
+    type Form = ();
+    type Target<'a> = ();
+
+    fn target(_runtime: &Runtime) -> Option<()> {
+        None
+    }
+
+    fn make(_source: &Pair, _form: (), _target: &mut ()) -> Result<u32, ResidencyError> {
+        Err(ResidencyError::refused(Self::NAME, "makes nothing"))
+    }
+
+    fn release(_resident: &u32, _target: &mut ()) {}
 }
 
 fn key() -> ResidentKey {
@@ -189,4 +224,33 @@ fn a_residency_reclaims_nothing_by_default() {
     let mut counter = Counter::default();
     assert!(!Doubled::reclaim(&mut &mut counter));
     assert!(counter.released.is_empty(), "nothing is released");
+}
+
+/// **A residency needs its source's dependencies, each in its base form, by default.**
+#[test]
+fn a_residency_needs_its_dependencies_in_their_base_form_by_default() {
+    let (one, two) = (AssetUUID::new_v5("one"), AssetUUID::new_v5("two"));
+    let mut needed = Vec::new();
+    Summed::needs(&Pair(one, two), &mut needed);
+    assert_eq!(
+        needed,
+        vec![
+            Needed {
+                kind: Number::KIND,
+                uuid: one,
+                form: "",
+            },
+            Needed {
+                kind: Number::KIND,
+                uuid: two,
+                form: "",
+            },
+        ]
+    );
+}
+
+/// **A residency derives no form from another by default.**
+#[test]
+fn a_residency_derives_no_form_by_default() {
+    assert_eq!(Summed::derives(()), None);
 }
