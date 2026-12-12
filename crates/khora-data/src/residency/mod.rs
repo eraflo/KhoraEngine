@@ -29,7 +29,8 @@ pub use mesh_on_gpu::MeshOnGpu;
 pub use runner::{
     named_since, run_residency, run_residency_off_frame, take_in_copies, ChainedRequests, Copies,
     CopyDevice, CopyPass, CopyRequest, LandedTickets, MadeCopy, MadeFrom, MadeOffFrame, MadeWith,
-    PendingCopies, ResidencyLedger, ResidencyRegistration, Ticket, Wanted, COPY_BACKLOG,
+    PendingCopies, ResidencyCopies, ResidencyLedger, ResidencyRegistration, Ticket, Wanted,
+    COPY_BACKLOG,
 };
 pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu};
 

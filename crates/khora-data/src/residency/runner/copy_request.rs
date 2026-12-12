@@ -112,9 +112,7 @@ impl<D: CopyDevice> CopyRequest<D> {
         while let Some(copy) = pass.made_at(seen) {
             seen += 1;
             for dependent in ResidencyRegistration::dependents() {
-                if let Some(chain) = dependent.chain {
-                    chain(store, copy, &mut pass);
-                }
+                dependent.copies.chain(store, copy, &mut pass);
             }
             for request in chained.take() {
                 let (copy, _) = (request.make)(store, reach, request, &mut pass);

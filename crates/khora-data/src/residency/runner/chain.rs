@@ -106,7 +106,7 @@ fn chained<R: MadeOffFrame>(
             with.push((copy, ticket.as_generation()));
             on_the_pass = true;
         } else {
-            with.push((copy, (maker.current_copy)(store, copy)?));
+            with.push((copy, maker.copies.current_copy(store, copy)?));
         }
     }
     if !on_the_pass {

@@ -2023,14 +2023,15 @@ fn module_residency_paths_still_resolve() {
             registration.source_kind,
             registration.wanted,
             registration.after,
-            registration.free_retired,
-            registration.evict,
-            registration.copy_generation,
-            registration.ask,
-            registration.depends_on,
-            registration.copy_arrivals,
+            registration.copies,
         )
     };
+    let _ = <dyn khora_data::residency::ResidencyCopies>::free_retired;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::evict;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::copy_generation;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::ask;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::depends_on;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::copy_arrivals;
     let _ = [
         khora_data::residency::Wanted::Named,
         khora_data::residency::Wanted::Dependency,

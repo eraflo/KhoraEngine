@@ -175,7 +175,9 @@ impl<R: Residency> Made<R> {
                 inventory::iter::<ResidencyRegistration>
                     .into_iter()
                     .filter(|maker| maker.wanted == Wanted::Dependency || maker.name == R::NAME)
-                    .any(|maker| (maker.copy_generation)(store, *dependency) == Some(*generation))
+                    .any(|maker| {
+                        maker.copies.copy_generation(store, *dependency) == Some(*generation)
+                    })
             })
     }
 }

@@ -1,0 +1,296 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! [`ResidencyCopies`]: a residency's copies and ledger, reached without its type.
+
+use std::marker::PhantomData;
+
+use khora_core::asset::{Asset, AssetHandle, AssetUUID};
+use khora_core::residency::{Form, Residency};
+use khora_core::sync::{LockExt, RwLockExt};
+use khora_core::Runtime;
+
+use super::registration::retire_copy;
+use super::{CopyPass, MadeOffFrame, ResidencyLedger, ResidencyRegistration, Wanted};
+use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
+
+/// What the runner, the eviction and the other residencies do with one
+/// residency's copies, without knowing its type.
+///
+/// Implemented once, for every residency, by the registration.
+pub trait ResidencyCopies: Send + Sync {
+    /// Releases the copies retired since the last maintenance; returns how many.
+    fn free_retired(&self, runtime: &Runtime) -> usize;
+
+    /// Releases at most `budget` copies nothing wants any more; returns how many.
+    fn evict(&self, runtime: &Runtime, named: &NamedSet, budget: usize) -> usize;
+
+    /// Returns the generation of the copy the store holds for a uuid.
+    fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64>;
+
+    /// Asks for the copy of a uuid, in the form of a label, a dependent residency waits for.
+    fn ask(&self, store: &AssetStore, uuid: AssetUUID, form: &'static str);
+
+    /// Returns whether one of its copies, made or waiting, depends on a uuid.
+    fn depends_on(&self, store: &AssetStore, uuid: AssetUUID) -> bool;
+
+    /// Reads the arrivals of its copies for a reader.
+    fn copy_arrivals(&self, store: &AssetStore, reader: &'static str) -> ArrivalsRead;
+
+    /// Retires each of its copies made on the device copy of a dependency's uuid.
+    fn unbind(&self, store: &AssetStore, dependency: AssetUUID);
+
+    /// Returns whether one of its copies, held, in flight or superseded, was
+    /// made with the copy of a uuid at a generation.
+    fn made_with(&self, store: &AssetStore, dependency: AssetUUID, generation: u64) -> bool;
+
+    /// Returns the generation of the copy of a uuid the store holds, if it was
+    /// made from its source's present generation and is not being made again.
+    fn current_copy(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64>;
+
+    /// Returns whether the copy of a uuid is being made again off the frame,
+    /// its last make not refused: a copy made on it waits for it.
+    fn remaking(&self, store: &AssetStore, uuid: AssetUUID) -> bool;
+
+    /// Asks again, on its next run, each of its copies linked to a uuid.
+    fn wake(&self, store: &AssetStore, dependency: AssetUUID);
+
+    /// Chains, in a pass, its copies linked to a copy the pass made: nothing
+    /// for a residency made on the frame.
+    fn chain(&self, store: &AssetStore, made: AssetUUID, pass: &mut CopyPass);
+}
+
+/// Whether a residency's copies are chained in its device's passes.
+pub(super) trait Chaining<R> {
+    /// Chains `R`'s copies linked to `made`, a copy the pass made.
+    fn chain(store: &AssetStore, made: AssetUUID, pass: &mut CopyPass);
+}
+
+/// A residency made on the frame: nothing chained.
+pub(super) struct OnTheFrame;
+
+impl<R: Residency> Chaining<R> for OnTheFrame {
+    fn chain(_: &AssetStore, _: AssetUUID, _: &mut CopyPass) {}
+}
+
+/// A residency made off the frame: its copies chained in its device's passes.
+pub(super) struct OffTheFrame;
+
+impl<R: MadeOffFrame> Chaining<R> for OffTheFrame {
+    fn chain(store: &AssetStore, made: AssetUUID, pass: &mut CopyPass) {
+        super::chain::chain::<R>(store, made, pass);
+    }
+}
+
+/// The copies of the residency `R`, chained as `C` says.
+pub(super) struct Of<R, C>(PhantomData<fn() -> (R, C)>);
+
+impl<R: Residency, C: Chaining<R> + 'static> Of<R, C> {
+    /// The one value of `Of<R, C>`, as a registration holds it.
+    pub(super) const COPIES: &'static dyn ResidencyCopies = &Of::<R, C>(PhantomData);
+}
+
+impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
+    fn free_retired(&self, runtime: &Runtime) -> usize {
+        let Some(store) = runtime.resources.get::<AssetStore>() else {
+            return 0;
+        };
+        let Some(mut target) = R::target(runtime) else {
+            return 0;
+        };
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        let retired: Vec<AssetHandle<R::Resident>> =
+            std::mem::take(&mut *ledger.retired.lock_recovered());
+        for copy in &retired {
+            R::release(copy, &mut target);
+        }
+
+        // A superseded copy goes once no copy was made with it: none held or in
+        // flight, of any residency, and none of the superseded copies kept here,
+        // which are looked at again once one is released (a derived form's base).
+        let mut kept = std::mem::take(&mut *ledger.superseded.lock_recovered());
+        let mut released = 0;
+        loop {
+            let free = kept.iter().position(|candidate| {
+                !kept
+                    .iter()
+                    .any(|other| other.made_with(candidate.uuid, candidate.generation))
+                    && !ResidencyRegistration::dependents().any(|dependent| {
+                        dependent
+                            .copies
+                            .made_with(store, candidate.uuid, candidate.generation)
+                    })
+            });
+            let Some(free) = free else {
+                break;
+            };
+            let copy = kept.swap_remove(free);
+            R::release(&copy.copy, &mut target);
+            released += 1;
+        }
+        ledger.superseded.lock_recovered().extend(kept);
+        retired.len() + released
+    }
+
+    fn evict(&self, runtime: &Runtime, named: &NamedSet, budget: usize) -> usize {
+        let Some(store) = runtime.resources.get::<AssetStore>() else {
+            return 0;
+        };
+        let Some(registration) = ResidencyRegistration::named(R::NAME) else {
+            return 0;
+        };
+        // A copy is wanted as its residency says, or as a copy depending on it.
+        let wanted = |uuid: AssetUUID| {
+            (registration.wanted == Wanted::Named && named.names(uuid, <R::Source as Asset>::KIND))
+                || registration.wanted_as_dependency(store, uuid)
+        };
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        let copies = store.store::<R::Resident>();
+
+        // A copy that waits or was refused, holds no room and that nothing wants is
+        // forgotten, outside the budget, and with it its hold on its dependencies.
+        let pending: Vec<AssetUUID> = ledger.made.lock_recovered().pending().collect();
+        let dropped: Vec<AssetUUID> = {
+            let held = copies.read_recovered();
+            pending
+                .into_iter()
+                .filter(|uuid| !held.contains(uuid) && !wanted(*uuid))
+                .collect()
+        };
+        if !dropped.is_empty() {
+            let mut made = ledger.made.lock_recovered();
+            let mut forms = ledger.forms.lock_recovered();
+            let mut bases = ledger.bases.lock_recovered();
+            let mut failing = ledger.failing.lock_recovered();
+            for uuid in &dropped {
+                made.forget(uuid);
+                forms.forget(*uuid);
+                bases.remove(uuid);
+                failing.remove(uuid);
+            }
+        }
+
+        if budget == 0 {
+            return 0;
+        }
+        let unwanted: Vec<AssetUUID> = copies
+            .read_recovered()
+            .keys()
+            .filter(|uuid| !wanted(*uuid))
+            .take(budget)
+            .collect();
+        if unwanted.is_empty() {
+            return 0;
+        }
+        let Some(mut target) = R::target(runtime) else {
+            return 0;
+        };
+        let mut evicted = 0;
+        for uuid in unwanted {
+            let copy = copies.write_recovered().remove(&uuid);
+            ledger.made.lock_recovered().forget(&uuid);
+            ledger.forms.lock_recovered().forget(uuid);
+            ledger.bases.lock_recovered().remove(&uuid);
+            ledger.failing.lock_recovered().remove(&uuid);
+            if let Some(copy) = copy {
+                R::release(&copy, &mut target);
+                evicted += 1;
+            }
+        }
+        evicted
+    }
+
+    fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
+        store
+            .store::<R::Resident>()
+            .read_recovered()
+            .generation(&uuid)
+    }
+
+    fn ask(&self, store: &AssetStore, uuid: AssetUUID, form: &'static str) {
+        let Some(form) = <R::Form as Form>::ALL
+            .iter()
+            .copied()
+            .find(|known| known.label() == form)
+        else {
+            log::warn!("`{}` has no form `{form}`, asked of {uuid}", R::NAME);
+            return;
+        };
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        let copy = ledger.forms.lock_recovered().insert(uuid, form);
+        ledger.asked.lock_recovered().insert(copy);
+    }
+
+    fn depends_on(&self, store: &AssetStore, uuid: AssetUUID) -> bool {
+        store.ledger::<ResidencyLedger<R>>().depends_on(&uuid)
+    }
+
+    fn copy_arrivals(&self, store: &AssetStore, reader: &'static str) -> ArrivalsRead {
+        store
+            .store::<R::Resident>()
+            .read_recovered()
+            .arrivals(reader)
+    }
+
+    fn unbind(&self, store: &AssetStore, dependency: AssetUUID) {
+        let bound: Vec<AssetUUID> = store
+            .ledger::<ResidencyLedger<R>>()
+            .made
+            .lock_recovered()
+            .dependents_of(&dependency)
+            .collect();
+        for uuid in bound {
+            retire_copy::<R>(store, uuid);
+        }
+    }
+
+    fn made_with(&self, store: &AssetStore, dependency: AssetUUID, generation: u64) -> bool {
+        store
+            .ledger::<ResidencyLedger<R>>()
+            .made_with(dependency, generation)
+    }
+
+    fn current_copy(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        if ledger.in_flight.lock_recovered().contains_key(&uuid) {
+            return None;
+        }
+        let copy = self.copy_generation(store, uuid)?;
+        let (source, _) = ledger.forms.lock_recovered().resolve(uuid);
+        let source = store
+            .store::<R::Source>()
+            .read_recovered()
+            .generation(&source)?;
+        let made_from = ledger.made.lock_recovered().source_of(&uuid);
+        (made_from == Some(source)).then_some(copy)
+    }
+
+    fn remaking(&self, store: &AssetStore, uuid: AssetUUID) -> bool {
+        store.ledger::<ResidencyLedger<R>>().remaking(&uuid)
+    }
+
+    fn wake(&self, store: &AssetStore, dependency: AssetUUID) {
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        let woken: Vec<AssetUUID> = ledger
+            .made
+            .lock_recovered()
+            .dependents_of(&dependency)
+            .collect();
+        ledger.asked.lock_recovered().extend(woken);
+    }
+
+    fn chain(&self, store: &AssetStore, made: AssetUUID, pass: &mut CopyPass) {
+        C::chain(store, made, pass);
+    }
+}

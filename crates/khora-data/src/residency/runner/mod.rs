@@ -39,6 +39,7 @@ mod pending_copies;
 mod registration;
 mod request_hold;
 mod requests_out;
+mod residency_copies;
 mod superseded;
 mod ticket;
 mod wanted;
@@ -69,6 +70,7 @@ pub use pending_copies::PendingCopies;
 pub use registration::ResidencyRegistration;
 pub(crate) use request_hold::RequestHold;
 pub(crate) use requests_out::RequestsOut;
+pub use residency_copies::ResidencyCopies;
 use superseded::Superseded;
 pub use ticket::Ticket;
 pub use wanted::Wanted;
@@ -221,7 +223,9 @@ impl<R: Residency> Runner<'_, R> {
                         stale |= self.ledger.remaking(&base_copy);
                     }
                     None => {
-                        (self.registration.ask)(self.store, source_uuid, base.label());
+                        self.registration
+                            .copies
+                            .ask(self.store, source_uuid, base.label());
                         missing = true;
                         if behind_base.insert(uuid) {
                             queue.push_front(uuid);
@@ -247,13 +251,13 @@ impl<R: Residency> Runner<'_, R> {
                         continue;
                     }
                     linked.push(copy_uuid);
-                    match (maker.copy_generation)(self.store, copy_uuid) {
+                    match maker.copies.copy_generation(self.store, copy_uuid) {
                         Some(copy) => {
                             with.push((copy_uuid, copy));
-                            stale |= (maker.remaking)(self.store, copy_uuid);
+                            stale |= maker.copies.remaking(self.store, copy_uuid);
                         }
                         None => {
-                            (maker.ask)(self.store, dependency, label);
+                            maker.copies.ask(self.store, dependency, label);
                             missing = true;
                         }
                     }
@@ -418,7 +422,7 @@ impl<R: Residency> Runner<'_, R> {
             if maker.wanted != Wanted::Dependency && maker.name != R::NAME {
                 continue;
             }
-            match (maker.copy_arrivals)(self.store, R::NAME) {
+            match maker.copies.copy_arrivals(self.store, R::NAME) {
                 ArrivalsRead::Since(arrivals) => {
                     let made = self.ledger.made.lock_recovered();
                     let woken: Vec<AssetUUID> = arrivals

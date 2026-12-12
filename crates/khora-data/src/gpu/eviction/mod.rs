@@ -72,7 +72,7 @@ impl AssetEviction {
         // dependent made with it is released in.
         let residencies = ResidencyRegistration::in_order();
         for residency in residencies.iter().rev() {
-            self.last_evicted_count += (residency.free_retired)(runtime);
+            self.last_evicted_count += residency.copies.free_retired(runtime);
         }
         let mut remaining = self.max_per_frame;
         if remaining == 0 {
@@ -85,7 +85,7 @@ impl AssetEviction {
                 if remaining == 0 {
                     break;
                 }
-                let evicted = (residency.evict)(runtime, &named, remaining);
+                let evicted = residency.copies.evict(runtime, &named, remaining);
                 remaining -= evicted;
                 self.last_evicted_count += evicted;
             }
