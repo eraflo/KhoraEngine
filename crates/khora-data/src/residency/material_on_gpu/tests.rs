@@ -13,9 +13,10 @@
 // limitations under the License.
 
 //! The material residency, with the texture residency it binds: each texture
-//! uploaded once and shared, materials made off the frame on their textures'
-//! views, chained in the pass that makes their textures, what a refused build
-//! gives back, replaced and gone copies, a resync and the eviction.
+//! uploaded once per form it is read in and shared, materials made off the
+//! frame on their textures' views, chained in the pass that makes their
+//! textures, what a refused build gives back, replaced and gone copies, a
+//! resync and the eviction.
 
 use std::sync::Arc;
 
@@ -44,7 +45,9 @@ use khora_core::Runtime;
 
 use crate::assets::{AssetStore, ARRIVALS_KEPT};
 use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-use crate::gpu::tests::device::{Destroyed, LayoutOnlyPipelines, RecordingDevice};
+use crate::gpu::tests::device::{
+    BoundEntry, Destroyed, LayoutOnlyPipelines, RecordingDevice, MATERIAL_LAYOUT,
+};
 use crate::gpu::{AssetEviction, Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
     take_in_copies, CopyRequest, GpuTexture, MaterialOnGpu, ResidencyLedger, TextureForm,
@@ -80,7 +83,8 @@ fn rgba8_texture(width: u32) -> AssetHandle<CpuTexture> {
     })
 }
 
-/// A pipeline system that refuses every material layout.
+/// A pipeline system that refuses every material layout; the textures' mip
+/// chains get theirs.
 struct RefusingLayouts;
 
 impl PipelineSystem for RefusingLayouts {
@@ -94,18 +98,18 @@ impl PipelineSystem for RefusingLayouts {
     }
     fn inline_layout(
         &self,
-        _device: &dyn GraphicsDevice,
-        _label: &'static str,
-        _entries: &[BindGroupLayoutEntry],
+        device: &dyn GraphicsDevice,
+        label: &'static str,
+        entries: &[BindGroupLayoutEntry],
     ) -> Result<BindGroupLayoutId, RenderError> {
-        unreachable!("the material residency builds no inline layout")
+        LayoutOnlyPipelines.inline_layout(device, label, entries)
     }
     fn pipeline(
         &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &PipelineSpec,
+        device: &dyn GraphicsDevice,
+        spec: &PipelineSpec,
     ) -> Result<RenderPipelineId, RenderError> {
-        unreachable!("the material residency builds no pipeline")
+        LayoutOnlyPipelines.pipeline(device, spec)
     }
     fn compute_pipeline(
         &self,
@@ -116,7 +120,8 @@ impl PipelineSystem for RefusingLayouts {
     }
 }
 
-/// A pipeline system that refuses the layout of a material with a normal map.
+/// A pipeline system that refuses the layout of a material with a normal map;
+/// the textures' mip chains get theirs.
 struct RefusingNormalMaps;
 
 impl PipelineSystem for RefusingNormalMaps {
@@ -133,18 +138,18 @@ impl PipelineSystem for RefusingNormalMaps {
     }
     fn inline_layout(
         &self,
-        _device: &dyn GraphicsDevice,
-        _label: &'static str,
-        _entries: &[BindGroupLayoutEntry],
+        device: &dyn GraphicsDevice,
+        label: &'static str,
+        entries: &[BindGroupLayoutEntry],
     ) -> Result<BindGroupLayoutId, RenderError> {
-        unreachable!("the material residency builds no inline layout")
+        LayoutOnlyPipelines.inline_layout(device, label, entries)
     }
     fn pipeline(
         &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &PipelineSpec,
+        device: &dyn GraphicsDevice,
+        spec: &PipelineSpec,
     ) -> Result<RenderPipelineId, RenderError> {
-        unreachable!("the material residency builds no pipeline")
+        LayoutOnlyPipelines.pipeline(device, spec)
     }
     fn compute_pipeline(
         &self,
@@ -403,6 +408,13 @@ impl Studio {
         }
     }
 
+    /// The entries of every material bind group made, in creation order.
+    ///
+    /// The textures' mip chains make bind groups of their own, on another layout.
+    fn material_bind_groups(&self) -> Vec<Vec<BoundEntry>> {
+        self.device.bind_groups_on(MATERIAL_LAYOUT)
+    }
+
     /// Returns whether the device was asked to destroy `what`.
     fn destroyed(&self, what: Destroyed) -> bool {
         self.device.destroyed().contains(&what)
@@ -470,8 +482,8 @@ fn bumped_with(texture: AssetUUID) -> StandardMaterial {
 /// **A material needs each slot's texture in the form its slot reads it.**
 ///
 /// Colour maps (base colour, emissive, specular colour) are read as sRGB;
-/// data maps (metallic-roughness, normal, occlusion, specular strength) as
-/// linear, the texture's base form.
+/// the normal map as a normal map; the other data maps (metallic-roughness,
+/// occlusion, specular strength) as linear, the texture's base form.
 #[test]
 fn a_material_needs_each_slots_texture_in_its_slots_form() {
     let texture = |name: &str| AssetUUID::new_v5(name);
@@ -492,10 +504,11 @@ fn a_material_needs_each_slots_texture_in_its_slots_form() {
     let kind = <CpuTexture as Asset>::KIND;
     let srgb = TextureForm::Srgb.label();
     let linear = TextureForm::Linear.label();
+    let normal = TextureForm::Normal.label();
     let mut expected = vec![
         Needed::in_form(kind, texture("base"), srgb),
         Needed::in_form(kind, texture("metal"), linear),
-        Needed::in_form(kind, texture("normal"), linear),
+        Needed::in_form(kind, texture("normal"), normal),
         Needed::in_form(kind, texture("glow"), srgb),
         Needed::in_form(kind, texture("occlusion"), linear),
         Needed::in_form(kind, texture("specular"), linear),
@@ -507,11 +520,56 @@ fn a_material_needs_each_slots_texture_in_its_slots_form() {
     assert_eq!(needed, expected);
 }
 
+/// **The normal slot reads the normal form.**
+///
+/// A material with a normal map asks for the texture's `"normal"` copy, whose
+/// mips are renormalised, and binds that copy's view.
+#[test]
+fn the_normal_slot_reads_the_normal_form() {
+    let bumps = AssetUUID::new_v5("textures/bumps.png");
+    let value: Box<dyn Material> = Box::new(bumped_with(bumps));
+    let mut needed = Vec::new();
+    MaterialOnGpu::needs(&value, &mut needed);
+    assert_eq!(
+        needed,
+        vec![Needed::in_form(
+            <CpuTexture as Asset>::KIND,
+            bumps,
+            TextureForm::Normal.label()
+        )],
+        "the normal map is needed in the normal form"
+    );
+
+    let mut studio = Studio::new();
+    let material = AssetUUID::new_v5("materials/bumped.kmat");
+    studio.land_texture(bumps, 4);
+    studio.land_material(material, bumped_with(bumps));
+    studio.name(material);
+    studio.settle();
+
+    let normal = studio
+        .gpu_texture(bumps, TextureForm::Normal)
+        .expect("the texture's normal copy is stored");
+    assert_eq!(
+        studio
+            .gpu_material(material)
+            .and_then(|made| made.normal_view),
+        Some(normal.view),
+        "the material binds the normal copy's view"
+    );
+    assert_eq!(
+        studio.gpu_texture(bumps, TextureForm::Linear),
+        None,
+        "no linear copy is made for a normal map"
+    );
+    studio.assert_drawable(material, "settled");
+}
+
 // --- Shared textures ------------------------------------------------------
 
 /// **A texture two materials name is uploaded once.**
 ///
-/// Both read it as their base colour: they bind one sRGB view of one upload.
+/// Both read it as their base colour: they bind the view of its one sRGB copy.
 #[test]
 fn a_texture_two_materials_name_is_uploaded_once() {
     let mut studio = Studio::new();
@@ -539,7 +597,7 @@ fn a_texture_two_materials_name_is_uploaded_once() {
         assert_eq!(
             made.base_color_view,
             Some(srgb.view),
-            "the material {material:?} binds the shared sRGB view"
+            "the material {material:?} binds the shared sRGB copy's view"
         );
     }
 }
@@ -572,16 +630,18 @@ fn a_texture_one_material_names_in_two_slots_is_uploaded_once() {
     assert!(made.base_color_view.is_some());
     assert_eq!(
         made.base_color_view, made.emissive_view,
-        "both colour slots bind the one sRGB view"
+        "both colour slots bind the one sRGB copy's view"
     );
 }
 
-/// **A texture read as colour and as data is uploaded once, and viewed twice.**
+/// **A texture read as colour and as data is a copy per form.**
 ///
-/// One material reads it as its base colour (sRGB) and as its normal map
-/// (linear): one texture, a view per form.
+/// One material reads it as its base colour and as its normal map. A view
+/// shares its texture's mips, and one chain cannot be filtered right for both,
+/// so each form is an upload of its own: the colour one in the sRGB format,
+/// the normal one in the linear format, each slot binding its form's view.
 #[test]
-fn a_texture_read_as_colour_and_as_data_is_uploaded_once() {
+fn a_texture_read_as_colour_and_as_data_is_a_copy_per_form() {
     let mut studio = Studio::new();
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/both.kmat");
@@ -599,27 +659,45 @@ fn a_texture_read_as_colour_and_as_data_is_uploaded_once() {
     studio.settle();
 
     let textures = studio.device.textures();
-    assert_eq!(textures.len(), 1, "one upload: {textures:?}");
+    assert_eq!(textures.len(), 2, "an upload per form: {textures:?}");
     let made = studio.gpu_material(material).expect("the material is made");
-    let (Some(colour), Some(data)) = (made.base_color_view, made.normal_view) else {
-        panic!("the material binds both slots");
-    };
-    assert_ne!(colour, data, "a view per form");
-    let views = studio.device.views();
-    assert_eq!(views.len(), 2, "two views of the one texture: {views:?}");
-    for view in [colour, data] {
-        assert_eq!(studio.device.texture_of_view(view), Some(textures[0].id));
-    }
-    assert_eq!(
-        studio.device.view(colour).map(|view| view.format),
-        Some(Some(TextureFormat::Rgba8UnormSrgb)),
-        "the base colour reads the texture as sRGB"
-    );
+    let srgb = studio
+        .gpu_texture(paint, TextureForm::Srgb)
+        .expect("the sRGB copy is stored");
+    let normal = studio
+        .gpu_texture(paint, TextureForm::Normal)
+        .expect("the normal copy is stored");
     assert_ne!(
-        studio.device.view(data).map(|view| view.format),
-        Some(Some(TextureFormat::Rgba8UnormSrgb)),
-        "the normal map reads the texture linear"
+        srgb.texture, normal.texture,
+        "each form is an upload of its own"
     );
+    assert_eq!(
+        made.base_color_view,
+        Some(srgb.view),
+        "the colour slot binds the sRGB copy"
+    );
+    assert_eq!(
+        made.normal_view,
+        Some(normal.view),
+        "the normal slot binds the normal copy"
+    );
+    let format_of = |copy: GpuTexture| {
+        textures
+            .iter()
+            .find(|texture| texture.id == copy.texture)
+            .map(|texture| texture.format)
+    };
+    assert_eq!(
+        format_of(srgb),
+        Some(TextureFormat::Rgba8UnormSrgb),
+        "the colour form is uploaded as sRGB"
+    );
+    assert_eq!(
+        format_of(normal),
+        Some(TextureFormat::Rgba8Unorm),
+        "the normal form is uploaded linear"
+    );
+    studio.assert_drawable(material, "settled");
 }
 
 /// **On a device without view formats, a colour slot binds the sRGB copy's own upload.**
@@ -648,9 +726,9 @@ fn on_a_device_without_view_formats_a_colour_slot_binds_the_srgb_copys_own_uploa
     let srgb = studio
         .gpu_texture(paint, TextureForm::Srgb)
         .expect("the sRGB copy is made");
-    let linear = studio
-        .gpu_texture(paint, TextureForm::Linear)
-        .expect("the linear copy is made");
+    let normal = studio
+        .gpu_texture(paint, TextureForm::Normal)
+        .expect("the normal copy is made");
     assert_eq!(
         made.base_color_view,
         Some(srgb.view),
@@ -658,11 +736,11 @@ fn on_a_device_without_view_formats_a_colour_slot_binds_the_srgb_copys_own_uploa
     );
     assert_eq!(
         made.normal_view,
-        Some(linear.view),
-        "the normal map binds the linear copy"
+        Some(normal.view),
+        "the normal map binds the normal copy"
     );
     assert_ne!(
-        srgb.texture, linear.texture,
+        srgb.texture, normal.texture,
         "the sRGB copy is an upload of its own"
     );
     let textures = studio.device.textures();
@@ -728,9 +806,9 @@ fn on_a_device_without_view_formats_a_texture_read_only_as_colour_keeps_one_uplo
 
 /// **On a device without view formats, a repainted texture is uploaded once per form.**
 ///
-/// The material reads it as colour and as data, so both forms are wanted.
-/// The sRGB copy is an upload of the source, not of the linear copy: the new
-/// linear copy landing gives it nothing to upload again.
+/// The material reads it as colour and as a normal map, so both forms are
+/// wanted. Each is an upload of the source, not of the other form: one
+/// landing gives the other nothing to upload again.
 #[test]
 fn on_a_device_without_view_formats_a_repainted_texture_is_uploaded_once_per_form() {
     let mut studio = Studio::on_device(RecordingDevice::without_view_formats());
@@ -759,9 +837,14 @@ fn on_a_device_without_view_formats_a_repainted_texture_is_uploaded_once_per_for
         .map(|texture| texture.format)
         .collect();
     assert_eq!(
-        repainted,
-        vec![TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb],
-        "the repainted texture is uploaded once in each form"
+        repainted.len(),
+        2,
+        "the repainted texture is uploaded once per form: {repainted:?}"
+    );
+    assert!(
+        repainted.contains(&TextureFormat::Rgba8Unorm)
+            && repainted.contains(&TextureFormat::Rgba8UnormSrgb),
+        "once in each form's format: {repainted:?}"
     );
     studio.assert_drawable(material, "settled");
 }
@@ -874,12 +957,13 @@ fn a_material_is_made_off_the_frame() {
 
 // --- Repainted textures ---------------------------------------------------
 
-/// **A repainted texture is uploaded once, and remakes every material binding it.**
+/// **A repainted texture is uploaded once per form, and remakes every material binding it.**
 ///
-/// One material reads it as colour, the other as data: both are made again,
-/// on views of the one new upload.
+/// One material reads it as colour, the other as a normal map: each form is
+/// uploaded once again, and both materials are made again, each on its form's
+/// new upload.
 #[test]
-fn a_repainted_texture_is_uploaded_once_and_remakes_every_material_binding_it() {
+fn a_repainted_texture_is_uploaded_once_per_form_and_remakes_every_material_binding_it() {
     let mut studio = Studio::new();
     let paint = AssetUUID::new_v5("textures/paint.png");
     let (coloured, bumped) = (
@@ -908,7 +992,11 @@ fn a_repainted_texture_is_uploaded_once_and_remakes_every_material_binding_it() 
         .filter(|texture| texture.size.width == 4)
         .map(|texture| texture.id)
         .collect();
-    assert_eq!(repainted.len(), 1, "the repainted texture is uploaded once");
+    assert_eq!(
+        repainted.len(),
+        2,
+        "the repainted texture is uploaded once per form read"
+    );
     let after = [coloured, bumped].map(|uuid| {
         studio
             .gpu_material(uuid)
@@ -916,12 +1004,18 @@ fn a_repainted_texture_is_uploaded_once_and_remakes_every_material_binding_it() 
     });
     assert_ne!(after[0].bind_group, before[0].bind_group, "made again");
     assert_ne!(after[1].bind_group, before[1].bind_group, "made again");
-    for view in [after[0].base_color_view, after[1].normal_view] {
+    for (view, form) in [
+        (after[0].base_color_view, TextureForm::Srgb),
+        (after[1].normal_view, TextureForm::Normal),
+    ] {
         let view = view.expect("the material binds the texture");
-        assert_eq!(
-            studio.device.texture_of_view(view),
-            Some(repainted[0]),
-            "the material binds the repainted texture"
+        let copy = studio
+            .gpu_texture(paint, form)
+            .unwrap_or_else(|| panic!("the {form:?} copy is stored"));
+        assert_eq!(view, copy.view, "the material binds its form's copy");
+        assert!(
+            repainted.contains(&copy.texture),
+            "the {form:?} copy is of a repainted upload"
         );
     }
 }
@@ -959,21 +1053,36 @@ fn a_repainted_texture_never_leaves_a_frame_without_its_materials() {
         for uuid in [coloured, bumped] {
             studio.assert_drawable(uuid, &format!("after the maintenance of frame {frame}"));
         }
-        let new_texture = studio
-            .gpu_texture(paint, TextureForm::Linear)
-            .map(|copy| copy.texture);
+        let repainted = |form: TextureForm| {
+            studio
+                .gpu_texture(paint, form)
+                .map(|copy| copy.texture)
+                .filter(|texture| {
+                    studio
+                        .device
+                        .textures()
+                        .iter()
+                        .any(|made| made.id == *texture && made.size.width == 4)
+                })
+        };
         let bound = [
-            studio
-                .gpu_material(coloured)
-                .and_then(|made| made.base_color_view),
-            studio
-                .gpu_material(bumped)
-                .and_then(|made| made.normal_view),
+            (
+                studio
+                    .gpu_material(coloured)
+                    .and_then(|made| made.base_color_view),
+                repainted(TextureForm::Srgb),
+            ),
+            (
+                studio
+                    .gpu_material(bumped)
+                    .and_then(|made| made.normal_view),
+                repainted(TextureForm::Normal),
+            ),
         ];
-        remade = new_texture.is_some()
-            && bound.into_iter().all(|view| {
-                view.and_then(|view| studio.device.texture_of_view(view)) == new_texture
-            });
+        remade = bound.into_iter().all(|(view, texture)| {
+            texture.is_some()
+                && view.and_then(|view| studio.device.texture_of_view(view)) == texture
+        });
         if remade && filed.is_empty() {
             break;
         }
@@ -989,13 +1098,13 @@ fn a_repainted_texture_never_leaves_a_frame_without_its_materials() {
     );
 }
 
-/// **The sRGB view of a repainted texture stays until its material is made on the new one.**
+/// **The sRGB copy of a repainted texture stays until its material is made on the new one.**
 ///
-/// The old view, and the old texture it is a view of, are kept while the
-/// material in the store binds them, and given back at the first maintenance
-/// after the material is made on the new view.
+/// The old copy's view and texture are kept while the material in the store
+/// binds them, and given back at the first maintenance after the material is
+/// made on the new copy.
 #[test]
-fn the_srgb_view_of_a_repainted_texture_stays_until_its_material_is_remade_on_the_new_one() {
+fn the_srgb_copy_of_a_repainted_texture_stays_until_its_material_is_remade_on_the_new_one() {
     let mut studio = Studio::new();
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/painted.kmat");
@@ -1011,7 +1120,7 @@ fn the_srgb_view_of_a_repainted_texture_stays_until_its_material_is_remade_on_th
             .gpu_material(material)
             .and_then(|made| made.base_color_view),
         Some(old.view),
-        "the premise: the material binds the sRGB view"
+        "the premise: the material binds the sRGB copy's view"
     );
 
     studio.land_texture(paint, 4);
@@ -1031,10 +1140,10 @@ fn the_srgb_view_of_a_repainted_texture_stays_until_its_material_is_remade_on_th
         );
         assert!(
             !studio.destroyed(Destroyed::Texture(old.texture)),
-            "frame {frame}: the old texture is given back while a view of it is bound"
+            "frame {frame}: the old texture is given back while its view is bound"
         );
     }
-    assert!(moved, "the material is made on the new sRGB view");
+    assert!(moved, "the material is made on the new sRGB copy");
 
     studio.maintenance();
     assert!(
@@ -1043,7 +1152,7 @@ fn the_srgb_view_of_a_repainted_texture_stays_until_its_material_is_remade_on_th
     );
     assert!(
         studio.destroyed(Destroyed::Texture(old.texture)),
-        "the old texture goes with the last view of it"
+        "the old texture goes with its view"
     );
 }
 
@@ -1071,16 +1180,18 @@ fn a_material_release_frees_its_bind_group_and_buffer_not_its_textures() {
     let made = studio.gpu_material(material).expect("the premise: made");
     let mut projector =
         MaterialOnGpu::target(&studio.runtime).expect("the runtime holds the whole target");
+    let before = studio.device.destroyed().len();
 
     MaterialOnGpu::release(&made, &mut projector);
 
-    assert_eq!(studio.device.destroyed_bind_groups(), vec![made.bind_group]);
-    assert_eq!(studio.device.destroyed_buffers(), vec![made.uniform_buffer]);
-    assert!(
-        studio.device.destroyed_views().is_empty(),
-        "the views are the textures' copies"
+    assert_eq!(
+        studio.device.destroyed().split_off(before),
+        vec![
+            Destroyed::BindGroup(made.bind_group),
+            Destroyed::Buffer(made.uniform_buffer)
+        ],
+        "the release gives back the bind group and the buffer alone: the views are the textures' copies"
     );
-    assert!(studio.device.destroyed_textures().is_empty());
 }
 
 /// **A texture no material names any more is evicted after its materials.**
@@ -1146,7 +1257,7 @@ fn a_texture_gone_takes_its_materials_off_until_it_lands_again() {
     studio.name(material);
     studio.settle();
     let first = studio
-        .gpu_texture(paint, TextureForm::Linear)
+        .gpu_texture(paint, TextureForm::Srgb)
         .expect("the premise: the texture's copy is stored");
 
     studio.remove_texture(paint);
@@ -1178,7 +1289,7 @@ fn a_texture_gone_takes_its_materials_off_until_it_lands_again() {
 /// **A refused material build gives back its buffer and keeps the textures.**
 ///
 /// Every layout is refused: each try gives back the uniform buffer it made,
-/// while the texture, uploaded once, and its views stay for the next try.
+/// while the texture's copy, uploaded once, stays for the next try.
 #[test]
 fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
     let mut studio = Studio::with_pipelines(Arc::new(RefusingLayouts));
@@ -1194,10 +1305,9 @@ fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
         studio.gpu_material(material).is_none(),
         "the premise: a refused build stores no copy"
     );
-    assert!(
-        studio.gpu_texture(paint, TextureForm::Srgb).is_some(),
-        "the texture's copy stays for the next try"
-    );
+    let srgb = studio
+        .gpu_texture(paint, TextureForm::Srgb)
+        .expect("the texture's copy stays for the next try");
     assert_eq!(
         studio.device.textures().len(),
         1,
@@ -1209,7 +1319,8 @@ fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
         "every uniform buffer a refused build made is given back"
     );
     assert!(
-        studio.device.destroyed_views().is_empty() && studio.device.destroyed_textures().is_empty(),
+        !studio.destroyed(Destroyed::View(srgb.view))
+            && studio.device.destroyed_textures().is_empty(),
         "a refused build gives back none of its textures' copies"
     );
 }
@@ -1217,7 +1328,7 @@ fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
 /// **A refused build leaves alone the textures another material binds.**
 ///
 /// Two materials read one texture; the one with a normal map is refused. The
-/// other is made, binding the shared view, and nothing of the texture is
+/// other is made, binding the shared copy's view, and no texture copy is
 /// given back.
 #[test]
 fn a_refused_build_leaves_alone_the_textures_another_material_binds() {
@@ -1254,10 +1365,11 @@ fn a_refused_build_leaves_alone_the_textures_another_material_binds() {
     assert_eq!(
         made.base_color_view,
         Some(srgb.view),
-        "it binds the shared view"
+        "it binds the shared copy's view"
     );
     assert!(
-        studio.device.destroyed_views().is_empty() && studio.device.destroyed_textures().is_empty(),
+        !studio.destroyed(Destroyed::View(srgb.view))
+            && studio.device.destroyed_textures().is_empty(),
         "the refused build gives back none of the textures' copies"
     );
 }
@@ -1403,8 +1515,8 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
     studio.land_material(material, coloured_with(paint));
     let entity = studio.name(material);
     studio.settle();
-    let linear = studio
-        .gpu_texture(paint, TextureForm::Linear)
+    let srgb = studio
+        .gpu_texture(paint, TextureForm::Srgb)
         .expect("the premise: the texture's copy is stored");
 
     studio.world.despawn(entity);
@@ -1427,7 +1539,7 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
             && studio.gpu_texture(paint, TextureForm::Linear).is_none(),
         "no GPU copy of its texture is kept for it"
     );
-    assert!(studio.destroyed(Destroyed::Texture(linear.texture)));
+    assert!(studio.destroyed(Destroyed::Texture(srgb.texture)));
 }
 
 // --- Chained in their texture's pass ----------------------------------------
@@ -1465,15 +1577,15 @@ fn a_material_waiting_on_its_texture_is_made_in_the_pass_its_texture_is_made() {
     );
     studio.intake();
 
-    let linear = studio
-        .gpu_texture(bumps, TextureForm::Linear)
+    let normal = studio
+        .gpu_texture(bumps, TextureForm::Normal)
         .expect("the texture lands at the boundary after its pass");
     let made = studio
         .gpu_material(material)
         .expect("the material lands at the same boundary, made in its texture's pass");
     assert_eq!(
         made.normal_view,
-        Some(linear.view),
+        Some(normal.view),
         "the material binds the texture made in its pass"
     );
     studio.assert_drawable(material, "at the boundary");
@@ -1481,9 +1593,9 @@ fn a_material_waiting_on_its_texture_is_made_in_the_pass_its_texture_is_made() {
 
 /// **A chained dependent lands after its dependency, at the same boundary.**
 ///
-/// The material is chained on the texture's sRGB view, itself chained on the
-/// upload. At the boundary each lands after what it is made on, so each lands
-/// current: none is retired, and the next frame makes nothing again.
+/// The material is chained on the texture's sRGB copy, made in its pass. At
+/// the boundary each lands after what it is made on, so each lands current:
+/// none is retired, and the next frame makes nothing again.
 #[test]
 fn a_chained_dependent_lands_after_its_dependency_at_the_same_boundary() {
     let mut studio = Studio::new();
@@ -1497,7 +1609,7 @@ fn a_chained_dependent_lands_after_its_dependency_at_the_same_boundary() {
 
     let srgb = studio
         .gpu_texture(paint, TextureForm::Srgb)
-        .expect("the sRGB view lands at the boundary after the upload's pass");
+        .expect("the sRGB copy lands at the boundary after its pass");
     let made = studio
         .gpu_material(material)
         .expect("the material lands at the same boundary");
@@ -1518,68 +1630,13 @@ fn a_chained_dependent_lands_after_its_dependency_at_the_same_boundary() {
     );
 }
 
-/// **A derived form is chained on its base made in the pass.**
+/// **A material reading two forms of a texture is made once, on both.**
 ///
-/// The material reads the texture as colour. The frame files only the
-/// upload; its pass makes the sRGB view of the texture it uploaded, then the
-/// material on that view.
+/// It reads one texture as colour and as a normal map: two copies, each an
+/// upload of its own. Once both have landed the material is made once,
+/// binding each form's view, and no make of it is thrown away.
 #[test]
-fn a_derived_form_is_chained_on_its_base_made_in_the_pass() {
-    let mut studio = Studio::new();
-    let paint = AssetUUID::new_v5("textures/paint.png");
-    let material = AssetUUID::new_v5("materials/painted.kmat");
-    waiting_for_its_textures(&mut studio, material, coloured_with(paint));
-
-    studio.land_texture(paint, 2);
-    let filed = studio.tick();
-    assert_eq!(
-        filed,
-        vec![TextureOnGpu::NAME],
-        "the premise: the frame files the upload alone"
-    );
-
-    let uploaded = studio.uploaded_of_width(2);
-    let views = studio.device.views();
-    let Some(srgb_view) = views
-        .iter()
-        .find(|view| view.format == Some(TextureFormat::Rgba8UnormSrgb))
-    else {
-        panic!("the upload's pass makes its sRGB view: {views:?}");
-    };
-    assert_eq!(
-        srgb_view.texture, uploaded,
-        "the sRGB view is of the texture uploaded in the pass"
-    );
-    let bind_groups = studio.device.bind_groups();
-    assert_eq!(
-        bind_groups.len(),
-        1,
-        "the upload's pass makes the material: {bind_groups:?}"
-    );
-    assert!(
-        bind_groups[0]
-            .iter()
-            .any(|entry| entry.view == Some(srgb_view.view)),
-        "the material made in the pass binds the sRGB view made in it"
-    );
-
-    studio.intake();
-    let srgb = studio
-        .gpu_texture(paint, TextureForm::Srgb)
-        .expect("the sRGB view lands at the boundary");
-    assert_eq!(srgb.view, srgb_view.view);
-    assert!(
-        !srgb.owns_texture,
-        "the sRGB form is a view of the upload's texture"
-    );
-}
-
-/// **A material reading both forms is chained once both are made.**
-///
-/// It reads one texture as colour and as data. In the upload's pass it is
-/// chained once, after the second form is made, not after the first too.
-#[test]
-fn a_material_reading_both_forms_is_chained_once_both_are_made() {
+fn a_material_reading_two_forms_of_a_texture_is_made_once_on_both() {
     let mut studio = Studio::new();
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/both.kmat");
@@ -1594,38 +1651,31 @@ fn a_material_reading_both_forms_is_chained_once_both_are_made() {
     );
 
     studio.land_texture(paint, 2);
-    studio.tick();
-    let bind_groups = studio.device.bind_groups();
-    assert_eq!(
-        bind_groups.len(),
-        1,
-        "the material is made once in the upload's pass: {bind_groups:?}"
-    );
+    studio.settle();
 
-    studio.intake();
     let made = studio
         .gpu_material(material)
-        .expect("the material lands at the boundary after the upload's pass");
-    let (srgb, linear) = (
+        .expect("the material is made once both forms have landed");
+    let (srgb, normal) = (
         studio
             .gpu_texture(paint, TextureForm::Srgb)
-            .expect("the sRGB view lands"),
+            .expect("the sRGB copy lands"),
         studio
-            .gpu_texture(paint, TextureForm::Linear)
-            .expect("the upload lands"),
+            .gpu_texture(paint, TextureForm::Normal)
+            .expect("the normal copy lands"),
     );
     assert_eq!(made.base_color_view, Some(srgb.view));
-    assert_eq!(made.normal_view, Some(linear.view));
+    assert_eq!(made.normal_view, Some(normal.view));
+    let made_groups = studio.material_bind_groups();
+    assert_eq!(
+        made_groups.len(),
+        1,
+        "the material is made once: {made_groups:?}"
+    );
     assert_eq!(
         studio.retired::<MaterialOnGpu>(),
         0,
         "no make of the material was retired"
-    );
-    studio.frame();
-    assert_eq!(
-        studio.make_filed(),
-        Vec::<&str>::new(),
-        "the material landed current: the next frame makes nothing again"
     );
 }
 
@@ -1697,14 +1747,14 @@ fn a_chained_dependent_made_on_a_ticket_reads_the_pending_copy() {
     studio.name(material);
     studio.settle();
     let old = studio
-        .gpu_texture(bumps, TextureForm::Linear)
+        .gpu_texture(bumps, TextureForm::Normal)
         .expect("the premise: the upload is stored");
 
     studio.land_texture(bumps, 4);
-    let before = studio.device.bind_groups().len();
+    let before = studio.material_bind_groups().len();
     studio.tick();
     assert_eq!(
-        studio.gpu_texture(bumps, TextureForm::Linear),
+        studio.gpu_texture(bumps, TextureForm::Normal),
         Some(old),
         "the premise: before the boundary, the store holds the old upload"
     );
@@ -1716,7 +1766,7 @@ fn a_chained_dependent_made_on_a_ticket_reads_the_pending_copy() {
         .filter(|view| view.texture == repainted)
         .map(|view| view.view)
         .collect();
-    let made_in_pass = studio.device.bind_groups().split_off(before);
+    let made_in_pass = studio.material_bind_groups().split_off(before);
     assert_eq!(
         made_in_pass.len(),
         1,
@@ -1736,23 +1786,23 @@ fn a_chained_dependent_made_on_a_ticket_reads_the_pending_copy() {
     );
 
     studio.intake();
-    let linear = studio
-        .gpu_texture(bumps, TextureForm::Linear)
+    let normal = studio
+        .gpu_texture(bumps, TextureForm::Normal)
         .expect("the new upload lands");
     assert_eq!(
         studio
             .gpu_material(material)
             .and_then(|made| made.normal_view),
-        Some(linear.view),
+        Some(normal.view),
         "the material landed binds the upload landed with it"
     );
 }
 
 /// **A repainted texture and its materials swap at one boundary.**
 ///
-/// The repaint is filed in the frame after it lands; at the next boundary
-/// the new upload, its sRGB view and both materials made on them land
-/// together. Until then every frame draws the old ones whole.
+/// The repaint is filed in the frame after it lands, once per form read; at
+/// the next boundary the new sRGB and normal copies and both materials made
+/// on them land together. Until then every frame draws the old ones whole.
 #[test]
 fn a_repainted_texture_and_its_materials_swap_at_one_boundary() {
     let mut studio = Studio::new();
@@ -1792,33 +1842,38 @@ fn a_repainted_texture_and_its_materials_swap_at_one_boundary() {
     }
 
     studio.intake();
-    let repainted = studio.uploaded_of_width(4);
-    let (srgb, linear) = (
+    let repainted: Vec<TextureId> = studio
+        .device
+        .textures()
+        .iter()
+        .filter(|texture| texture.size.width == 4)
+        .map(|texture| texture.id)
+        .collect();
+    let (srgb, normal) = (
         studio
             .gpu_texture(paint, TextureForm::Srgb)
-            .expect("the sRGB view is stored"),
+            .expect("the sRGB copy is stored"),
         studio
-            .gpu_texture(paint, TextureForm::Linear)
-            .expect("the upload is stored"),
+            .gpu_texture(paint, TextureForm::Normal)
+            .expect("the normal copy is stored"),
     );
-    assert_eq!(
-        (linear.texture, srgb.texture),
-        (repainted, repainted),
-        "at the boundary, both forms are of the repainted texture"
+    assert!(
+        repainted.contains(&srgb.texture) && repainted.contains(&normal.texture),
+        "at the boundary, both forms are of the repainted texture: {repainted:?}"
     );
     assert_eq!(
         studio
             .gpu_material(coloured)
             .and_then(|made| made.base_color_view),
         Some(srgb.view),
-        "at the same boundary, the colour material binds the new sRGB view"
+        "at the same boundary, the colour material binds the new sRGB copy"
     );
     assert_eq!(
         studio
             .gpu_material(bumped)
             .and_then(|made| made.normal_view),
-        Some(linear.view),
-        "at the same boundary, the data material binds the new upload"
+        Some(normal.view),
+        "at the same boundary, the normal-mapped material binds the new normal copy"
     );
     for uuid in [coloured, bumped] {
         studio.assert_drawable(uuid, "at the boundary");
@@ -1828,9 +1883,9 @@ fn a_repainted_texture_and_its_materials_swap_at_one_boundary() {
 /// **A pass whose lease breaks retires its chain.**
 ///
 /// The texture is repainted again after its pass was made: the pass's lease
-/// breaks, so neither the upload, its sRGB view, nor the material chained on
-/// them lands. Each is retired, and the material is asked again and made on
-/// the newest texture.
+/// breaks, so neither the sRGB copy nor the material chained on it lands.
+/// Each is retired, and the material is asked again and made on the newest
+/// texture.
 #[test]
 fn a_pass_whose_lease_breaks_retires_its_chain() {
     let mut studio = Studio::new();
@@ -1867,8 +1922,8 @@ fn a_pass_whose_lease_breaks_retires_its_chain() {
     );
     assert_eq!(
         studio.retired::<TextureOnGpu>(),
-        2,
-        "the upload and its sRGB view made in the pass are retired"
+        1,
+        "the sRGB copy made in the pass is retired"
     );
 
     studio.maintenance();
@@ -1904,7 +1959,7 @@ fn the_runner_keeps_a_chained_copy_in_flight_while_its_dependency_has_not_landed
 
     let srgb = studio
         .gpu_texture(paint, TextureForm::Srgb)
-        .expect("the sRGB view lands at the boundary");
+        .expect("the sRGB copy lands at the boundary");
     let made = studio.gpu_material(material).expect(
         "the material chained in the pass lands, though its runner ran before the boundary",
     );
@@ -1939,14 +1994,14 @@ fn a_material_changed_while_its_texture_is_repainted_lands_once_on_the_new_textu
     studio.tick();
     studio.intake();
 
-    let linear = studio
-        .gpu_texture(bumps, TextureForm::Linear)
+    let normal = studio
+        .gpu_texture(bumps, TextureForm::Normal)
         .expect("the new upload lands");
     assert_eq!(
         studio
             .gpu_material(material)
             .and_then(|made| made.normal_view),
-        Some(linear.view),
+        Some(normal.view),
         "at the boundary after the repaint's pass, the changed material binds the new upload"
     );
     studio.assert_drawable(material, "at the boundary");
@@ -1955,11 +2010,17 @@ fn a_material_changed_while_its_texture_is_repainted_lands_once_on_the_new_textu
     studio.maintenance();
     let made = studio.gpu_material(material).expect("the material stays");
     let destroyed = studio.device.destroyed_bind_groups();
+    let live: Vec<_> = studio
+        .device
+        .created_bind_groups()
+        .into_iter()
+        .filter(|group| group.layout == MATERIAL_LAYOUT && !destroyed.contains(&group.id))
+        .map(|group| group.id)
+        .collect();
     assert_eq!(
-        studio.device.bind_groups().len() - destroyed.len(),
-        1,
-        "only the stored material's bind group is live: {destroyed:?}, stored {:?}",
-        made.bind_group
+        live,
+        vec![made.bind_group],
+        "only the stored material's bind group is live"
     );
     studio.assert_drawable(material, "once settled");
 }
@@ -1988,14 +2049,14 @@ fn a_material_first_named_while_its_texture_is_repainted_lands_with_the_repaint(
     studio.tick();
     studio.intake();
 
-    let linear = studio
-        .gpu_texture(bumps, TextureForm::Linear)
+    let normal = studio
+        .gpu_texture(bumps, TextureForm::Normal)
         .expect("the new upload lands");
     assert_eq!(
         studio
             .gpu_material(second)
             .and_then(|made| made.normal_view),
-        Some(linear.view),
+        Some(normal.view),
         "the new material lands at the repaint's boundary, on the new upload"
     );
     assert_eq!(

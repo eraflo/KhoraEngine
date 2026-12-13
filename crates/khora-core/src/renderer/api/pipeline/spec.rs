@@ -167,15 +167,18 @@ pub struct PipelineSpec {
 }
 
 impl PipelineSpec {
-    /// Returns the cache key: shader, variant, target formats, sample count,
-    /// cull mode and blending.
+    /// Returns the cache key: shader, entry points, variant, target formats,
+    /// sample count, cull mode and blending.
     ///
     /// These are what two pipelines of one shader can differ by: a target
-    /// differing only in depth, or a double-sided material, needs its own.
+    /// differing only in depth, a double-sided material, or another entry of
+    /// the same shader, needs its own.
     /// Everything else in the spec is fixed for a given key.
     pub fn key(&self) -> PipelineKey {
         PipelineKey {
             shader: self.shader,
+            vs_entry: self.vs_entry,
+            fs_entry: self.fs_entry,
             variant: self.variant.clone(),
             color_format: self.color_targets.first().map(|c| c.format),
             depth_format: self.depth_stencil.as_ref().map(|d| d.format),
@@ -194,6 +197,10 @@ impl PipelineSpec {
 pub struct PipelineKey {
     /// Logical shader name.
     pub shader: &'static str,
+    /// Vertex entry point.
+    pub vs_entry: &'static str,
+    /// Fragment entry point (None = no fragment stage).
+    pub fs_entry: Option<&'static str>,
     /// Shader variant.
     pub variant: ShaderVariantKey,
     /// First color-target format (None = no color target).
@@ -224,6 +231,8 @@ mod tests {
         // format but must resolve to distinct cached pipelines.
         let single_sided = PipelineKey {
             shader: "khora::pipelines::lit_forward",
+            vs_entry: "vs_main",
+            fs_entry: Some("fs_main"),
             variant: ShaderVariantKey::empty(),
             color_format: None,
             depth_format: None,
@@ -245,6 +254,8 @@ mod tests {
         // depth-write, so they must not collide in the cache.
         let opaque = PipelineKey {
             shader: "khora::pipelines::lit_forward",
+            vs_entry: "vs_main",
+            fs_entry: Some("fs_main"),
             variant: ShaderVariantKey::empty(),
             color_format: None,
             depth_format: None,

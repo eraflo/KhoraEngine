@@ -31,7 +31,7 @@ use khora_core::lane::{OutputDeck, Reserve, Staging};
 use khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_core::renderer::api::command::{
     BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-    BindGroupLayoutId, CommandBufferId,
+    BindGroupLayoutId, CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
 };
 use khora_core::renderer::api::device::GraphicsAdapterInfo;
 use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
@@ -42,12 +42,15 @@ use khora_core::renderer::api::pipeline::{
     RenderPipelineId,
 };
 use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, SamplerDescriptor, SamplerId, TextureDescriptor, TextureFormat,
-    TextureId, TextureViewDescriptor, TextureViewId,
+    BufferDescriptor, BufferId, IndexFormat, SamplerDescriptor, SamplerId, TextureDescriptor,
+    TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
 };
 use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey};
 use khora_core::renderer::error::{RenderError, ResourceError};
-use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice, PipelineSystem};
+use khora_core::renderer::traits::{
+    CommandEncoder, ComputePass, GpuProfiler, GraphicsDevice, PipelineSystem, RenderPass,
+    RenderPassError,
+};
 use khora_core::residency::Residency;
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
@@ -69,6 +72,71 @@ struct Ledger {
     destroyed_buffers: Vec<BufferId>,
     textures: Vec<(TextureId, Extent3D)>,
     views: Vec<(TextureViewId, TextureId)>,
+}
+
+/// A render pass that records nothing: a texture's mip chain is drawn with no GPU here.
+struct UnrecordedPass;
+
+impl RenderPass<'_> for UnrecordedPass {
+    fn set_pipeline(&mut self, _pipeline: &RenderPipelineId) {}
+    fn set_bind_group(&mut self, _index: u32, _bind_group: &BindGroupId, _offsets: &[u32]) {}
+    fn set_vertex_buffer(&mut self, _slot: u32, _buffer: &BufferId, _offset: u64) {}
+    fn set_index_buffer(&mut self, _buffer: &BufferId, _offset: u64, _format: IndexFormat) {}
+    fn draw(&mut self, _vertices: std::ops::Range<u32>, _instances: std::ops::Range<u32>) {}
+    fn draw_indexed(
+        &mut self,
+        _indices: std::ops::Range<u32>,
+        _base_vertex: i32,
+        _instances: std::ops::Range<u32>,
+    ) {
+    }
+    fn set_viewport(&mut self, _x: f32, _y: f32, _w: f32, _h: f32, _near: f32, _far: f32) {}
+    fn set_scissor_rect(&mut self, _x: u32, _y: u32, _width: u32, _height: u32) {}
+}
+
+/// An encoder whose render passes record nothing, finished into a fresh command buffer.
+struct UnrecordedEncoder {
+    /// The command buffer `finish` gives.
+    buffer: CommandBufferId,
+}
+
+impl CommandEncoder for UnrecordedEncoder {
+    fn begin_render_pass<'e>(
+        &'e mut self,
+        _descriptor: &RenderPassDescriptor<'e>,
+    ) -> Result<Box<dyn RenderPass<'e> + 'e>, RenderPassError> {
+        Ok(Box::new(UnrecordedPass))
+    }
+    fn begin_compute_pass<'e>(
+        &'e mut self,
+        _descriptor: &ComputePassDescriptor<'e>,
+    ) -> Box<dyn ComputePass<'e> + 'e> {
+        unreachable!("a residency runs no compute pass")
+    }
+    fn begin_profiler_compute_pass<'e>(
+        &'e mut self,
+        _label: Option<&str>,
+        _profiler: &'e dyn GpuProfiler,
+        _pass_index: u32,
+    ) -> Box<dyn ComputePass<'e> + 'e> {
+        unreachable!("a residency runs no profiler pass")
+    }
+    fn copy_buffer_to_buffer(
+        &mut self,
+        _source: &BufferId,
+        _source_offset: u64,
+        _destination: &BufferId,
+        _destination_offset: u64,
+        _size: u64,
+    ) {
+        unreachable!("a residency copies no buffer")
+    }
+    fn finish(self: Box<Self>) -> Option<CommandBufferId> {
+        Some(self.buffer)
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 /// A device that makes whatever it is asked to and records the buffers made
@@ -250,7 +318,9 @@ impl GraphicsDevice for GpuLedger {
         Ok(())
     }
     fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        unimplemented!("a residency records no command")
+        Box::new(UnrecordedEncoder {
+            buffer: CommandBufferId(self.id() as u64),
+        })
     }
     fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {}
     fn get_surface_format(&self) -> Option<TextureFormat> {
@@ -265,7 +335,7 @@ impl GraphicsDevice for GpuLedger {
     fn supports_feature(&self, _feature_name: &str) -> bool {
         false
     }
-    // A modern GPU: a texture's sRGB form is a view of its one upload.
+    // A modern GPU, which can view a texture in another format than its own.
     fn caps(&self) -> DeviceCaps {
         DeviceCaps {
             view_formats: true,
@@ -274,7 +344,9 @@ impl GraphicsDevice for GpuLedger {
     }
 }
 
-/// A pipeline system whose every material layout is one fixed id.
+/// A pipeline system whose every material layout is one fixed id, every
+/// inline layout another, and every render pipeline (a texture's mip chain's)
+/// one fixed id.
 #[derive(Debug, Default)]
 struct MaterialLayouts;
 
@@ -293,14 +365,14 @@ impl PipelineSystem for MaterialLayouts {
         _label: &'static str,
         _entries: &[BindGroupLayoutEntry],
     ) -> Result<BindGroupLayoutId, RenderError> {
-        unreachable!("a residency builds no inline layout")
+        Ok(BindGroupLayoutId(1))
     }
     fn pipeline(
         &self,
         _device: &dyn GraphicsDevice,
         _spec: &PipelineSpec,
     ) -> Result<RenderPipelineId, RenderError> {
-        unreachable!("a residency builds no pipeline")
+        Ok(RenderPipelineId(1))
     }
     fn compute_pipeline(
         &self,

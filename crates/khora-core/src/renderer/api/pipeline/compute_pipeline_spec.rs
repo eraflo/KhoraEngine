@@ -36,11 +36,12 @@ pub struct ComputePipelineSpec {
 }
 
 impl ComputePipelineSpec {
-    /// Returns the cache key: shader and variant, which fix the rest of the
-    /// compute configuration.
+    /// Returns the cache key: shader, entry point and variant, which fix the
+    /// rest of the compute configuration.
     pub fn key(&self) -> ComputePipelineKey {
         ComputePipelineKey {
             shader: self.shader,
+            entry_point: self.entry_point,
             variant: self.variant.clone(),
         }
     }
@@ -51,6 +52,27 @@ impl ComputePipelineSpec {
 pub struct ComputePipelineKey {
     /// Logical shader name.
     pub shader: &'static str,
+    /// Compute entry point: two entries of one shader are two pipelines.
+    pub entry_point: &'static str,
     /// Shader variant.
     pub variant: ShaderVariantKey,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ComputePipelineSpec;
+    use crate::renderer::api::shader::ShaderVariantKey;
+
+    #[test]
+    fn two_entries_of_one_compute_shader_are_two_keys() {
+        let spec = |entry_point| ComputePipelineSpec {
+            label: "two entries",
+            shader: "khora::pipelines::light_culling",
+            variant: ShaderVariantKey::empty(),
+            bind_group_layouts: Vec::new(),
+            entry_point,
+        };
+        assert_ne!(spec("cs_main").key(), spec("cs_other").key());
+        assert_eq!(spec("cs_main").key(), spec("cs_main").key());
+    }
 }

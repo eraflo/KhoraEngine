@@ -316,13 +316,17 @@ impl WgpuDevice {
         operation(&self.internal.device)
     }
 
-    /// Returns a texture's size in bytes, ignoring mips, block compression and padding.
+    /// Returns a texture's size in bytes, every mip level counted, ignoring block compression and padding.
+    ///
+    /// Level `l` is `max(1, w >> l)` by `max(1, h >> l)`; its layers do not shrink.
     fn calculate_texture_size_in_bytes(descriptor: &api_tex::TextureDescriptor) -> u64 {
-        let bytes_per_pixel = descriptor.format.bytes_per_pixel();
-        let num_pixels = descriptor.size.width as u64
-            * descriptor.size.height as u64
-            * descriptor.size.depth_or_array_layers as u64;
-        num_pixels * bytes_per_pixel as u64
+        let bytes_per_pixel = descriptor.format.bytes_per_pixel() as u64;
+        let (width, height) = (descriptor.size.width as u64, descriptor.size.height as u64);
+        let layers = descriptor.size.depth_or_array_layers as u64;
+        (0..descriptor.mip_level_count.max(1))
+            .map(|level| (width >> level).max(1) * (height >> level).max(1) * layers)
+            .sum::<u64>()
+            * bytes_per_pixel
     }
 
     /// Retrieves a reference-counted pointer to the internal WGPU render pipeline.

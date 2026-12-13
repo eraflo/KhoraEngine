@@ -835,9 +835,13 @@ mod by_arrival {
         );
         assert_eq!(
             gpu.device.texture_of_view(view),
-            gpu.gpu_texture(texture, TextureForm::Linear)
-                .map(|linear| linear.texture),
-            "the view is of the texture's one upload"
+            Some(srgb.texture),
+            "the view is of the sRGB copy's own upload"
+        );
+        assert_eq!(
+            gpu.device.textures().len(),
+            1,
+            "a texture read only as colour is uploaded once"
         );
     }
 
@@ -1210,7 +1214,7 @@ mod by_arrival {
             gpu.gpu_material(material).is_some(),
             "the premise: the material is resident"
         );
-        let Some(first) = gpu.gpu_texture(paint, TextureForm::Linear) else {
+        let Some(first) = gpu.gpu_texture(paint, TextureForm::Srgb) else {
             panic!("the premise: the texture's copy is resident");
         };
 

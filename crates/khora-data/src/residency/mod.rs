@@ -32,7 +32,7 @@ pub use runner::{
     PendingCopies, ResidencyCopies, ResidencyLedger, ResidencyRegistration, Ticket, Wanted,
     COPY_BACKLOG,
 };
-pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu};
+pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu, TextureReach};
 
 /// Registers a residency's `DataSystem`: at `PreExtract`, after the asset
 /// reload and the resolver, so it sees this frame's copies of the assets.

@@ -175,14 +175,15 @@ impl MaterialProjector<'_> {
 
 /// Returns each texture slot of `material`, in the bind order, with the form it reads its texture in.
 ///
-/// Colour maps read as sRGB; data maps (normal, metallic-roughness, occlusion,
-/// specular strength) stay linear, or the lighting is wrong.
+/// Colour maps read as sRGB; the normal map as normals, renormalised at each
+/// mip level; the other data maps (metallic-roughness, occlusion, specular
+/// strength) stay linear, or the lighting is wrong.
 pub(super) fn texture_slots(material: &dyn Material) -> [(Option<AssetUUID>, TextureForm); 7] {
-    use TextureForm::{Linear, Srgb};
+    use TextureForm::{Linear, Normal, Srgb};
     [
         (material.base_color_texture(), Srgb),
         (material.metallic_roughness_texture(), Linear),
-        (material.normal_map(), Linear),
+        (material.normal_map(), Normal),
         (material.emissive_texture(), Srgb),
         (material.occlusion_map(), Linear),
         (material.specular_texture(), Linear),
@@ -293,7 +294,6 @@ mod tests {
             AssetHandle::new(GpuTexture {
                 texture,
                 view,
-                owns_texture: form == TextureForm::Linear,
                 format: TextureFormat::Rgba8Unorm,
             }),
         );

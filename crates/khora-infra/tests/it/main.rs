@@ -28,6 +28,7 @@ mod light_culling_edge_cases;
 mod light_culling_gpu;
 mod light_culling_layout;
 mod menu_on_click;
+mod mip_downsample_gpu;
 mod public_paths;
 mod rapier_attached_colliders;
 mod rapier_body_rotation;

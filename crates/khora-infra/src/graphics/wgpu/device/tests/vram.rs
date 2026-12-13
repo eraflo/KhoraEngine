@@ -13,12 +13,17 @@
 // limitations under the License.
 
 //! The video memory the platform gives the device: the heaps' sum, the probe,
-//! the device's report. Without an adapter the adapter tests log why and return.
+//! the device's report, and what a texture counts for in it. Without an
+//! adapter the adapter tests log why and return.
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use khora_core::renderer::api::resource::{BufferDescriptor, BufferUsage};
+use khora_core::math::Extent3D;
+use khora_core::renderer::api::resource::{
+    BufferDescriptor, BufferUsage, SampleCount, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureUsage,
+};
 use khora_core::renderer::GraphicsDevice;
 use khora_core::telemetry::ResourceMonitor;
 
@@ -89,6 +94,63 @@ fn a_local_heap_without_a_budget_gives_the_sizes_and_no_usage() {
     ];
 
     assert_eq!(device_local_sum(&heaps), Some((4 * GIB + 256 * MIB, None)));
+}
+
+// ─── What a texture counts for ──────────────────────────────────────────────
+
+/// An `Rgba8Unorm` texture of `width` × `height` holding `mip_level_count` levels.
+fn rgba8_texture(width: u32, height: u32, mip_level_count: u32) -> TextureDescriptor<'static> {
+    TextureDescriptor {
+        label: None,
+        size: Extent3D {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count,
+        sample_count: SampleCount::X1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage::TEXTURE_BINDING
+            | TextureUsage::COPY_DST
+            | TextureUsage::RENDER_ATTACHMENT,
+        view_formats: Cow::Borrowed(&[]),
+    }
+}
+
+/// The texels of every level of a `width` × `height` chain of `levels` levels.
+fn chain_texels(width: u64, height: u64, levels: u32) -> u64 {
+    (0..levels)
+        .map(|level| (width >> level).max(1) * (height >> level).max(1))
+        .sum()
+}
+
+/// **The VRAM count holds every mip level.**
+///
+/// A texture counts the bytes of each of its levels, each axis halved per
+/// level down to one texel: a 256 × 256 `Rgba8Unorm` chain of 9 levels counts
+/// about 4/3 of its first level, a texture of one level exactly that level.
+#[test]
+fn the_vram_count_holds_every_mip_level() {
+    let count = |descriptor: &TextureDescriptor<'_>| {
+        WgpuDevice::calculate_texture_size_in_bytes(descriptor)
+    };
+
+    assert_eq!(
+        count(&rgba8_texture(256, 256, 9)),
+        4 * chain_texels(256, 256, 9),
+        "every level of the chain is counted"
+    );
+    assert_eq!(
+        count(&rgba8_texture(256, 256, 1)),
+        4 * 256 * 256,
+        "a texture of one level counts that level"
+    );
+    assert_eq!(
+        count(&rgba8_texture(300, 20, 9)),
+        4 * chain_texels(300, 20, 9),
+        "a short axis stays at one texel while the long one halves"
+    );
 }
 
 // ─── On this machine's adapter ──────────────────────────────────────────────

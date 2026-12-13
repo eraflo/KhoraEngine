@@ -72,19 +72,28 @@ Four live in `khora-data/src/residency/`, all on the GPU:
   the asset store, under each mesh's uuid, where the render lanes look them up
   by the uuid an entity's `AssetRef<Mesh>` names. A mesh shared by many entities is
   uploaded once.
-- `gpu_texture_sync` makes what a material needs: a texture is uploaded once,
-  in its linear format with its sRGB format among its view formats (the
-  `Linear` form, under the texture's uuid), and read as colour through a view
-  of that upload (the `Srgb` form, derived from it, owning no texture). A
-  device without texture view formats (OpenGL, WebGL: `DeviceCaps::view_formats`)
-  uploads the `Srgb` form as a copy of its own instead. Two
-  materials naming one texture, or one naming it in two slots, share its
-  upload. It is `wanted = Dependency`: only a texture a material needs has a
+- `gpu_texture_sync` makes what a material needs: a texture is uploaded once
+  per form a material reads it in, each with its full **mip chain**, down to one
+  pixel (`floor(log2(max(w, h))) + 1` levels), drawn on the GPU in its make: one
+  render pass per level (`khora::pipelines::mip_downsample`), reading the level
+  above with `textureLoad` and summing it with the weights of an exact box (two
+  taps per even axis, three weighted ones per odd axis). The forms:
+  - `Linear` (under the texture's uuid), data such as metallic-roughness: its
+    levels average the raw values;
+  - `Srgb`, colour: uploaded in the sRGB twin of its format, read and written
+    through sRGB, so its levels are filtered in linear light, not on the
+    encoded values (which would darken them);
+  - `Normal`, normal maps: its levels are decoded, averaged and renormalised.
+
+  A view would share its texture's mips, and one chain cannot be right for
+  colour and for data, so no form is a view of another. Two materials naming
+  one texture in one form share its upload; a texture read in two forms (rare)
+  has two. It is `wanted = Dependency`: only a texture a material needs has a
   copy.
 - `gpu_material_sync` uploads a material's uniforms and builds its bind group
   against the layout the lit pipeline binds for its variant, binding the views
   of its textures' copies in the form each slot reads (`needs`: colour maps
-  sRGB, data maps linear). It runs after the textures; releasing it gives back
+  sRGB, the normal map as normals, other data maps linear). It runs after the textures; releasing it gives back
   its bind group and buffer, never a texture.
 
 The three run by the runner are made off the frame on the GPU. None attaches anything to an entity: a GPU copy belongs to its asset, not to
@@ -233,7 +242,7 @@ taken off with it.
 ### Forms: several copies of one source
 
 One source can need more than one copy on a device: a texture read as colour
-(sRGB) and as data (linear), or with and without its mip chain. Each is a
+(sRGB), as data (linear) and as normals. Each is a
 **form** of the residency (`type Form`, an enum implementing `Form`: its `BASE`,
 `ALL` and a `label` per form, the base's empty). A residency of one copy per
 source says `type Form = ()`.
@@ -244,8 +253,8 @@ source says `type Form = ()`.
 - A dependent names the form it needs in `needs` (`Needed::in_form(kind, uuid,
   label)`); by default it needs each of its source's dependencies in its base
   form. Only a form something needs is made, and it goes when nothing needs it.
-- A form `derives` from another of the same source (mips made from the base
-  copy) is made on that copy, by `derive(base, form, target)`: it waits for it,
+- A form `derives` from another of the same source (a view of the base copy,
+  for instance) is made on that copy, by `derive(base, form, target)`: it waits for it,
   is made after it in the same run on the frame, or once it has landed off the
   frame, and goes with it. Whether a form derives can depend on the device
   (`derives(form, runtime)`); one that does not is made by `make`, from its

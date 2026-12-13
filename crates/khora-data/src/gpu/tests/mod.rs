@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Test doubles shared by the GPU projection and eviction tests.
+//! Test doubles shared by the GPU projection, upload and eviction tests.
 
 pub(crate) mod device;
+mod encoder;
+pub(crate) mod pipelines;

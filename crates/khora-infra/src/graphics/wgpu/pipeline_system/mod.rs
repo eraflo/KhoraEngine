@@ -163,6 +163,10 @@ const PIPELINE_MODULES: &[(&str, &str)] = &[
         "khora::pipelines::ibl_equirect",
         include_str!("../../shader/shaders/pipelines/ibl_equirect.wgsl"),
     ),
+    (
+        "khora::pipelines::mip_downsample",
+        include_str!("../../shader/shaders/pipelines/mip_downsample.wgsl"),
+    ),
 ];
 
 /// Mutable interior state behind the system's `Mutex`.

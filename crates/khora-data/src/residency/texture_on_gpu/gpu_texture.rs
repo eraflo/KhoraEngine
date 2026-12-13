@@ -17,19 +17,14 @@
 use khora_core::asset::Stored;
 use khora_core::renderer::api::resource::{TextureFormat, TextureId, TextureViewId};
 
-/// One form of a texture on the GPU: the texture and the view of it a material binds.
-///
-/// The base form owns its texture; a form derived from it is a view of the
-/// base form's texture and owns only its view.
+/// One form of a texture on the GPU: its own texture, with its mip chain, and the view a material binds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpuTexture {
     /// The texture the view is of.
     pub texture: TextureId,
     /// The view a material binds.
     pub view: TextureViewId,
-    /// Whether this copy made the texture, and gives it back with its view.
-    pub owns_texture: bool,
-    /// The texture's format, which a view of another form reads it in the colour space of.
+    /// The texture's format: its form's.
     pub format: TextureFormat,
 }
 

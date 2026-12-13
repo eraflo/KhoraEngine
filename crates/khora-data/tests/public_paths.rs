@@ -1967,20 +1967,24 @@ fn module_texture_and_material_residency_paths_resolve() {
     let _ = type_name::<Material>();
     let _ = khora_data::residency::run_residency_off_frame::<Texture>;
     let _ = khora_data::residency::run_residency_off_frame::<Material>;
-    let _ = |copy: khora_data::residency::GpuTexture| {
-        (copy.texture, copy.view, copy.owns_texture, copy.format)
-    };
+    let _ = |copy: khora_data::residency::GpuTexture| (copy.texture, copy.view, copy.format);
     is_copy::<khora_data::residency::GpuTexture>();
     is_debug::<khora_data::residency::GpuTexture>();
     is_eq::<khora_data::residency::GpuTexture>();
     let _ = [
         khora_data::residency::TextureForm::Linear,
         khora_data::residency::TextureForm::Srgb,
+        khora_data::residency::TextureForm::Normal,
     ];
     same_type(
         PhantomData::<<Texture as khora_core::residency::Residency>::Form>,
         PhantomData::<khora_data::residency::TextureForm>,
     );
+    same_type(
+        PhantomData::<<Texture as khora_core::residency::Residency>::Target<'static>>,
+        PhantomData::<khora_data::residency::TextureReach<'static>>,
+    );
+    let _ = |reach: khora_data::residency::TextureReach<'static>| (reach.device, reach.pipelines);
     same_type(
         PhantomData::<<Material as khora_core::residency::Residency>::Target<'static>>,
         PhantomData::<khora_data::residency::MaterialProjector<'static>>,
