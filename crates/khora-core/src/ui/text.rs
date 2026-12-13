@@ -122,12 +122,19 @@ pub trait TextShaper: Send + Sync {
     /// Registers the font file `data` under `id` and returns the family it declares.
     ///
     /// Registering an `id` again replaces its font (a hot reload). A refused
-    /// registration leaves `id` with no font, never the file it held before.
+    /// registration keeps the font `id` already held, if any.
     ///
     /// # Errors
     ///
     /// [`FontError::Unreadable`] when `data` is not a font file the backend reads.
     fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<FontFamily, FontError>;
+
+    /// Takes the font of `id` off while it is still the file `data`, the same `Arc`.
+    ///
+    /// A newer file registered under `id` stays: releasing an older copy never
+    /// takes its replacement off. Once taken off, shaping in `id` is
+    /// [`ShapeError::UnknownFont`].
+    fn unregister_font(&self, id: AssetUUID, data: &Arc<[u8]>);
 
     /// Shapes `request.text` with the font registered under `request.font`.
     ///

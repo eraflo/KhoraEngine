@@ -126,6 +126,8 @@ impl TextShaper for AppShaper {
         Err(FontError::Unreadable)
     }
 
+    fn unregister_font(&self, _id: AssetUUID, _data: &Arc<[u8]>) {}
+
     fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedText, ShapeError> {
         Err(ShapeError::UnknownFont(request.font))
     }
@@ -138,6 +140,8 @@ impl GlyphRasterizer for AppRasterizer {
     fn register_font(&self, _id: AssetUUID, _data: Arc<[u8]>) -> Result<(), FontError> {
         Err(FontError::Unreadable)
     }
+
+    fn unregister_font(&self, _id: AssetUUID, _data: &Arc<[u8]>) {}
 
     fn rasterize(&self, _key: &GlyphKey) -> Option<GlyphImage> {
         None

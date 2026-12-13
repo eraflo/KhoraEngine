@@ -26,6 +26,7 @@ mod ui_image_rect;
 
 use std::sync::Arc;
 
+use khora_core::asset::AssetUUID;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
@@ -59,6 +60,7 @@ impl Residency for ImageOnGpu {
     /// Places the image on the live page: refused when no page could ever
     /// hold it, short of room when the live page is full.
     fn make(
+        _uuid: AssetUUID,
         source: &CpuTexture,
         _form: (),
         target: &mut AtlasTarget<'_>,

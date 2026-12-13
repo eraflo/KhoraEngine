@@ -25,7 +25,7 @@ mod uploads;
 
 use std::sync::Arc;
 
-use khora_core::asset::{Asset, Material};
+use khora_core::asset::{Asset, AssetUUID, Material};
 use khora_core::renderer::api::material::GpuMaterial;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::renderer::traits::PipelineSystem;
@@ -63,6 +63,7 @@ impl Residency for MaterialOnGpu {
     }
 
     fn make(
+        _uuid: AssetUUID,
         material: &Self::Source,
         _form: (),
         projector: &mut MaterialProjector<'_>,

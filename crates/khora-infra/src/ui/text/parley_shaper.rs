@@ -62,24 +62,30 @@ impl Default for ParleyShaper {
 
 impl TextShaper for ParleyShaper {
     fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<FontFamily, FontError> {
-        // Parsed outside the lock: only the insertion is under it.
+        // Parsed outside the lock: only the insertion is under it. A refused
+        // file leaves the font `id` held as it was.
         let mut context = FontContext::new();
-        let family = match super::register_first_face(&mut context.collection, data) {
-            Ok(family) => family,
-            Err(error) => {
-                // Refused: the id holds no font, not the file it held before.
-                self.state.lock_recovered().fonts.remove(&id);
-                return Err(error);
-            }
-        };
+        let family = super::register_first_face(&mut context.collection, Arc::clone(&data))?;
         self.state.lock_recovered().fonts.insert(
             id,
             Registered {
                 context,
                 family: family.clone(),
+                data,
             },
         );
         Ok(FontFamily { name: family })
+    }
+
+    fn unregister_font(&self, id: AssetUUID, data: &Arc<[u8]>) {
+        let mut state = self.state.lock_recovered();
+        if state
+            .fonts
+            .get(&id)
+            .is_some_and(|registered| Arc::ptr_eq(&registered.data, data))
+        {
+            state.fonts.remove(&id);
+        }
     }
 
     fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedText, ShapeError> {
@@ -154,10 +160,12 @@ struct State {
     layout: LayoutContext<()>,
 }
 
-/// One registered font: its own font context and the family it declares.
+/// One registered font: its own font context, the family it declares, and the
+/// file it was registered with, by which it is unregistered.
 struct Registered {
     context: FontContext,
     family: String,
+    data: Arc<[u8]>,
 }
 
 /// Returns the text as it is drawn: a tab as four spaces, and no other control

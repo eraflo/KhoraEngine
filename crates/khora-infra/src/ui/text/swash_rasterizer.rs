@@ -70,18 +70,20 @@ impl Default for SwashRasterizer {
 
 impl GlyphRasterizer for SwashRasterizer {
     fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<(), FontError> {
-        let registered = self.read_font(data);
+        // A refused file leaves the font `id` held as it was.
+        let registered = self.read_font(data)?;
+        self.state.lock_recovered().fonts.insert(id, registered);
+        Ok(())
+    }
+
+    fn unregister_font(&self, id: AssetUUID, data: &Arc<[u8]>) {
         let mut state = self.state.lock_recovered();
-        match registered {
-            // Refused: the id holds no font, not the file it held before.
-            Err(error) => {
-                state.fonts.remove(&id);
-                Err(error)
-            }
-            Ok(registered) => {
-                state.fonts.insert(id, registered);
-                Ok(())
-            }
+        if state
+            .fonts
+            .get(&id)
+            .is_some_and(|registered| Arc::ptr_eq(&registered.data, data))
+        {
+            state.fonts.remove(&id);
         }
     }
 

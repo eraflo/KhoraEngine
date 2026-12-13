@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The `glyphs_on_gpu` `DataSystem`, run against a device that records the
-//! textures it makes, what is uploaded into them and what is destroyed, a
-//! rasteriser that records what it is asked, and the asset store its fonts
-//! land in.
+//! The `glyphs_on_gpu` `DataSystem`, run after the font residency against a
+//! device that records the textures it makes, what is uploaded into them and
+//! what is destroyed, a rasteriser that records what it is asked, and the
+//! asset store its fonts land in.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -40,6 +40,7 @@ use khora_core::renderer::api::resource::{
 use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId};
 use khora_core::renderer::error::ResourceError;
 use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice};
+use khora_core::residency::Residency;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::{
     FontError, GlyphImage, GlyphKey, GlyphKind, GlyphRasterizer, ShapedGlyph,
@@ -47,8 +48,12 @@ use khora_core::ui::text::{
 use khora_core::Runtime;
 
 use super::glyphs_on_gpu;
-use crate::ecs::{ComponentKey, DataSystemRegistration, SystemContext, Tick, TickPhase, World};
-use crate::ui::{GlyphAtlas, UiTextLayout, UiTransform};
+use crate::ecs::AssetRef;
+use crate::ecs::{
+    ComponentKey, DataSystemRegistration, Observer, SystemContext, Tick, TickPhase, World,
+};
+use crate::residency::{FontOnText, FontsOnText};
+use crate::ui::{GlyphAtlas, UiText, UiTextLayout, UiTransform};
 use crate::AssetStore;
 
 /// A font asset the tests load.
@@ -120,6 +125,9 @@ impl GlyphRasterizer for FakeRasterizer {
         self.registered.lock_recovered().push((id, data.to_vec()));
         Ok(())
     }
+
+    // Draws every font whatever it was given: a release changes nothing it draws.
+    fn unregister_font(&self, _id: AssetUUID, _data: &Arc<[u8]>) {}
 
     fn rasterize(&self, key: &GlyphKey) -> Option<GlyphImage> {
         self.asked.lock_recovered().push(*key);
@@ -422,8 +430,8 @@ const ALL: Parts = Parts {
 };
 
 /// A world, a runtime holding an asset store and the system's last-seen tick:
-/// each `run` is one run of the system as the runner makes it, handed the tick
-/// of its previous run.
+/// each `run` is one run of the font residency then of the system, as the
+/// runner makes them, each handed the tick of its previous run.
 struct Scene {
     world: World,
     runtime: Runtime,
@@ -476,10 +484,18 @@ impl Scene {
         }
     }
 
-    /// Spawns a laid-out text in `font`.
+    /// Spawns a laid-out text in `font`, its `UiText` naming the font as the engine's does.
     fn text(&mut self, font: AssetUUID, glyphs: &[(u16, f32)]) -> EntityId {
-        self.world
-            .spawn((UiTransform::default(), layout(font, SIZE, glyphs)))
+        let named = (font != Font::BUILT_IN).then_some(AssetRef::Asset(font));
+        self.world.spawn((
+            UiTransform::default(),
+            UiText {
+                font: named,
+                size: SIZE,
+                ..Default::default()
+            },
+            layout(font, SIZE, glyphs),
+        ))
     }
 
     /// Puts a font of `data` in the store under `uuid`: it lands, or replaces
@@ -500,8 +516,32 @@ impl Scene {
         );
     }
 
-    /// One run of the system.
+    /// One run of the font residency, then one of the system, in the tick's order.
     fn run(&mut self) {
+        self.run_fonts();
+        self.run_glyphs();
+    }
+
+    /// One run of the font residency, which registers the fonts and makes their copies.
+    fn run_fonts(&mut self) {
+        let observer = Observer::DataSystem(FontsOnText::NAME);
+        let ctx = SystemContext {
+            since: self.world.observer_last_seen(observer),
+            resumed: self.world.observer_resumes(observer),
+            scope: None,
+        };
+        let residency = inventory::iter::<DataSystemRegistration>
+            .into_iter()
+            .find(|registration| registration.name == FontsOnText::NAME)
+            .unwrap_or_else(|| panic!("`{}` is registered", FontsOnText::NAME));
+        let tick = self.world.begin_run();
+        (residency.run)(&mut self.world, &self.runtime, &mut OutputDeck::new(), ctx);
+        self.world.note_observer_run(observer, tick);
+        self.world.end_run();
+    }
+
+    /// One run of the system alone.
+    fn run_glyphs(&mut self) {
         let tick = self.world.begin_run();
         glyphs_on_gpu(
             &mut self.world,
@@ -1171,8 +1211,8 @@ fn spawn_texts(scene: &mut Scene) {
     scene.text(BODY, &chars("Body"));
 }
 
-/// **Without a device nothing happens**: no font registered, no glyph
-/// rasterised, the atlas empty.
+/// **Without a device nothing happens**: no glyph rasterised, the atlas
+/// empty. The fonts are the residency's to register, device or not.
 #[test]
 fn without_a_device_nothing_happens() {
     let mut scene = Scene::build(
@@ -1187,7 +1227,6 @@ fn without_a_device_nothing_happens() {
     scene.run();
     scene.run();
 
-    assert!(scene.rasterizer.registrations().is_empty());
     assert!(scene.rasterizer.asked().is_empty());
     assert!(scene.atlas.is_empty());
     assert_eq!(scene.atlas.views(), (None, None));
@@ -1214,8 +1253,8 @@ fn without_a_rasteriser_nothing_happens() {
     assert_eq!(scene.atlas.views(), (None, None));
 }
 
-/// **Without an atlas nothing happens**: no font registered, no glyph
-/// rasterised, no texture made.
+/// **Without an atlas nothing happens**: no glyph rasterised, no texture
+/// made. The fonts are the residency's to register, atlas or not.
 #[test]
 fn without_an_atlas_nothing_happens() {
     let mut scene = Scene::build(
@@ -1230,7 +1269,6 @@ fn without_an_atlas_nothing_happens() {
     scene.run();
     scene.run();
 
-    assert!(scene.rasterizer.registrations().is_empty());
     assert!(scene.rasterizer.asked().is_empty());
     assert!(scene.device.textures().is_empty());
 }
@@ -1241,7 +1279,8 @@ fn without_an_atlas_nothing_happens() {
 /// alone.**
 ///
 /// The layouts it reads are written by `ui_text_layout` the same tick; the
-/// fonts it registers are read from the store's arrivals, not a component.
+/// fonts whose glyphs it makes again are read from the arrivals of the font
+/// residency's copies, not a component.
 #[test]
 fn the_registration_runs_in_pre_extract_after_ui_text_layout_observing_the_layout() {
     let registration = inventory::iter::<DataSystemRegistration>
@@ -1293,25 +1332,58 @@ fn a_font_that_lands_is_registered_and_its_glyphs_made_again() {
     );
 }
 
-/// **The glyphs read the store's fonts with a reader of their own**: the
-/// text layout reading the arrivals first takes nothing from them.
+/// **The glyphs read the font copies with a reader of their own**: the text
+/// layout reading the copies' arrivals first takes nothing from them, and the
+/// glyphs of a font whose copy landed are made again.
 #[test]
-fn a_font_read_by_the_text_layout_is_still_registered_for_the_glyphs() {
+fn a_font_copy_read_by_the_text_layout_still_remakes_its_glyphs() {
     let mut scene = Scene::new();
-    scene.run();
-    scene.font(BODY, b"body v1");
     scene.text(BODY, &chars("a"));
+    scene.run();
+    let a = key(BODY, b'a' as u16);
+    assert_eq!(scene.rasterizer.times_asked(&a), 1, "the premise");
+
+    scene.font(BODY, b"body v1");
+    scene.run_fonts();
     let _ = scene
         .store
-        .store::<Font>()
+        .store::<FontOnText>()
         .read_recovered()
         .arrivals("ui_text_layout");
+    scene.run_glyphs();
 
-    scene.run();
+    assert_eq!(
+        scene.rasterizer.times_asked(&a),
+        2,
+        "'a' made again for the copy that landed"
+    );
+}
+
+/// **A stored font is not registered by the glyphs.**
+///
+/// Fonts are the font residency's to register: run alone, the system hands
+/// the rasteriser no font, and makes no glyph again for a font whose copy has
+/// not landed.
+#[test]
+fn a_stored_font_is_not_registered_by_the_glyphs() {
+    let mut scene = Scene::new();
+    scene.text(BODY, &chars("a"));
+    scene.run_glyphs();
+    let a = key(BODY, b'a' as u16);
+    assert_eq!(scene.rasterizer.times_asked(&a), 1, "the premise");
+
+    scene.font(BODY, b"body v1");
+    scene.run_glyphs();
 
     assert_eq!(
         scene.rasterizer.registrations(),
-        vec![(BODY, b"body v1".to_vec())]
+        vec![],
+        "the system registers no font"
+    );
+    assert_eq!(
+        scene.rasterizer.times_asked(&a),
+        1,
+        "no copy landed: nothing made again"
     );
 }
 
@@ -1331,6 +1403,10 @@ struct TallRasterizer {
 impl GlyphRasterizer for TallRasterizer {
     fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<(), FontError> {
         self.inner.register_font(id, data)
+    }
+
+    fn unregister_font(&self, id: AssetUUID, data: &Arc<[u8]>) {
+        self.inner.unregister_font(id, data);
     }
 
     fn rasterize(&self, key: &GlyphKey) -> Option<GlyphImage> {

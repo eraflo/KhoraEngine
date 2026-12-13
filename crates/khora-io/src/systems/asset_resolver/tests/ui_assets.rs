@@ -20,10 +20,12 @@ use std::sync::Mutex;
 
 use khora_core::asset::font::Font;
 use khora_core::math::Vec2;
+use khora_core::residency::Residency;
 use khora_core::sync::LockExt;
 use khora_core::ui::text::{
     FontError, FontFamily, ShapeError, ShapeRequest, ShapedText, TextShaper,
 };
+use khora_data::residency::FontsOnText;
 use khora_data::ui::{UiImage, UiText, UiTextLayout, UiTransform};
 
 use super::watched_references::{png, Project};
@@ -55,6 +57,9 @@ impl TextShaper for RecordingShaper {
             name: "Recorded".to_owned(),
         })
     }
+
+    // Shapes in every font it was ever given: a release changes nothing these tests read.
+    fn unregister_font(&self, _id: AssetUUID, _data: &Arc<[u8]>) {}
 
     fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedText, ShapeError> {
         let known = request.font == Font::BUILT_IN
@@ -138,6 +143,7 @@ fn a_text_font_is_loaded_and_shaped() {
     let entity = world.spawn((transform(), text(Some(font))));
 
     settle(&project, &mut world);
+    project.run_system(&mut world, FontsOnText::NAME);
     project.run_system(&mut world, "ui_text_layout");
 
     let stored = project

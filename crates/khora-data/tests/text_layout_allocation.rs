@@ -25,12 +25,14 @@ use khora_core::asset::font::Font;
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::lane::OutputDeck;
 use khora_core::math::Vec2;
+use khora_core::residency::Residency;
 use khora_core::sync::RwLockExt;
 use khora_core::ui::text::{
     FontError, FontFamily, ShapeError, ShapeRequest, ShapedText, TextShaper,
 };
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, DataSystemRegistration, SystemContext, Tick, World};
+use khora_data::residency::FontsOnText;
 use khora_data::ui::{UiText, UiTextLayout, UiTransform};
 use khora_data::AssetStore;
 
@@ -72,6 +74,8 @@ impl TextShaper for Accepting {
             name: "Any".to_owned(),
         })
     }
+
+    fn unregister_font(&self, _: AssetUUID, _: &Arc<[u8]>) {}
 
     fn shape(&self, _: &ShapeRequest<'_>) -> Result<ShapedText, ShapeError> {
         Ok(ShapedText {
@@ -119,24 +123,30 @@ fn many_texts_sharing_a_font_do_not_copy_it_once_each() {
     runtime.resources.insert(store);
     let shaper: Arc<dyn TextShaper> = Arc::new(Accepting);
     runtime.backends.insert(shaper);
-    let system = inventory::iter::<DataSystemRegistration>
-        .into_iter()
-        .find(|registration| registration.name == "ui_text_layout")
-        .expect("`ui_text_layout` is registered");
+    let system = |name: &str| {
+        inventory::iter::<DataSystemRegistration>
+            .into_iter()
+            .find(|registration| registration.name == name)
+            .unwrap_or_else(|| panic!("`{name}` is registered"))
+    };
+    let (fonts, layout) = (system(FontsOnText::NAME), system("ui_text_layout"));
     let mut deck = OutputDeck::new();
 
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
-    (system.run)(
-        &mut world,
-        &runtime,
-        &mut deck,
-        SystemContext {
-            since: Tick(0),
-            resumed: false,
-            scope: None,
-        },
-    );
+    // The font's copy is made first, as the tick orders it, and counted with the layout.
+    for system in [fonts, layout] {
+        (system.run)(
+            &mut world,
+            &runtime,
+            &mut deck,
+            SystemContext {
+                since: Tick(0),
+                resumed: false,
+                scope: None,
+            },
+        );
+    }
     let grew = PEAK.load(Ordering::Relaxed).saturating_sub(before);
 
     assert!(

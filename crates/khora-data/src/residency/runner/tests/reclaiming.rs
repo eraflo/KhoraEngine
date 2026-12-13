@@ -87,7 +87,12 @@ impl Residency for Tile {
         runtime.resources.get::<Room>()
     }
 
-    fn make(source: &TileSource, _form: (), room: &mut &Room) -> Result<TileCopy, ResidencyError> {
+    fn make(
+        _uuid: khora_core::asset::AssetUUID,
+        source: &TileSource,
+        _form: (),
+        room: &mut &Room,
+    ) -> Result<TileCopy, ResidencyError> {
         let mut current = room.current.lock_recovered();
         if current.1 == room.places {
             return Err(ResidencyError::no_room(
@@ -270,6 +275,7 @@ impl Residency for Card {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         source: &CardSource,
         _form: (),
         binder: &mut &Binder,

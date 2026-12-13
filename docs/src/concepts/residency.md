@@ -39,11 +39,11 @@ pub trait Residency: Send + Sync + 'static {
     type Target<'a>;
 
     fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
-    fn make(source: &Self::Source, form: Self::Form, target: &mut Self::Target<'_>)
-        -> Result<Self::Resident, ResidencyError>;
+    fn make(uuid: AssetUUID, source: &Self::Source, form: Self::Form,
+        target: &mut Self::Target<'_>) -> Result<Self::Resident, ResidencyError>;
     fn derives(form: Self::Form, runtime: &Runtime) -> Option<Self::Form> { None }
-    fn derive(base: &Self::Resident, form: Self::Form, target: &mut Self::Target<'_>)
-        -> Result<Self::Resident, ResidencyError> { /* refused */ }
+    fn derive(uuid: AssetUUID, base: &Self::Resident, form: Self::Form,
+        target: &mut Self::Target<'_>) -> Result<Self::Resident, ResidencyError> { /* refused */ }
     fn needs(source: &Self::Source, out: &mut Vec<Needed>) { /* its dependencies, base form */ }
     fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
     fn reclaim(target: &mut Self::Target<'_>) -> bool { false }
@@ -56,10 +56,14 @@ A residency knows where it makes its copies (`target`, `None` while the runtime
 has no such device), how to make one and how to give one back, in which
 **forms** (below) and what each copy needs. It does not know
 which copies it already made, nor when an asset changed: the **runner** does.
+`make` is told the uuid of the asset it makes a copy of: most devices name a
+copy by what they return, but one names it by its asset (the text backends hold
+fonts by uuid).
 
 ## The residencies the engine has
 
-Four live in `khora-data/src/residency/`, all on the GPU:
+Five live in `khora-data/src/residency/`, four on the GPU and one on the CPU's
+text backends:
 
 | Residency | Source → resident | Target | Store |
 |---|---|---|---|
@@ -67,7 +71,18 @@ Four live in `khora-data/src/residency/`, all on the GPU:
 | `gpu_mesh_sync` (`MeshOnGpu`) | `Mesh` → `GpuMesh` | the `GraphicsDevice` | `Assets<GpuMesh>` in the `AssetStore`, kept by the runner |
 | `gpu_texture_sync` (`TextureOnGpu`) | `CpuTexture` → `GpuTexture`, in two forms | the `GraphicsDevice` | `Assets<GpuTexture>` in the `AssetStore`, kept by the runner |
 | `gpu_material_sync` (`MaterialOnGpu`) | a material → `GpuMaterial` | `MaterialProjector`: the device, the pipeline system, the shared sampler, the store | `Assets<GpuMaterial>` in the `AssetStore`, kept by the runner |
+| `font_on_text` (`FontsOnText`) | `Font` → `FontOnText` | `FontBackends`: the text shaper and the glyph rasteriser, each when the runtime has one | `Assets<FontOnText>` in the `AssetStore`, kept by the runner |
 
+- `font_on_text` registers every font a `UiText` names on the glyph
+  rasteriser, then on the text shaper: one file, shared by both, under the
+  font's uuid. Its copy (`FontOnText`) holds that file, and its release takes the
+  font off both backends only while they still hold that very file, so the
+  release of a reloaded font's old copy, at the maintenance, never takes the new
+  one off. A file the backends refuse keeps the last good one. `ui_text_layout`
+  shapes a text only once its font has a copy, and shapes it again when the copy
+  is made again or goes; `glyphs_on_gpu` rasterises a font's glyphs again when
+  its copy is made again. The built-in font (`Font::BUILT_IN`) is the backends'
+  own, held from their creation: a `Font` stored under its uuid is refused.
 - `image_on_gpu` places every image a `UiImage` names, and nothing else, on a
   page of the UI atlas (`wanted = NamedBy(&["UiImage"])`); the UI lane reads
   each image's rect from the asset store (see [The UI atlas](#the-ui-atlas-pages-carried-never-freed-rect-by-rect)).

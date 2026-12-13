@@ -27,6 +27,7 @@ use khora_core::ui::text::{GlyphImage, GlyphKey, GlyphKind, GlyphRasterizer};
 use khora_core::Runtime;
 
 use crate::ecs::{Changed, ComponentKey, DataSystemRegistration, SystemContext, TickPhase, World};
+use crate::residency::FontOnText;
 use crate::ui::glyph_atlas::{LeftOut, Placement};
 use crate::ui::{GlyphAtlas, UiTextLayout};
 use crate::AssetStore;
@@ -37,9 +38,9 @@ const GLYPHS_ON_GPU: &str = "glyphs_on_gpu";
 /// Makes every glyph of the layouts changed since `ctx.since` resident in the
 /// glyph atlas.
 ///
-/// It first registers with the rasteriser the fonts that landed in the store
-/// or were replaced since its last run. An atlas
-/// built again holds the glyphs of every layout.
+/// It first forgets the glyphs of the fonts whose copy on the text backends
+/// was made again since its last run. An atlas built again holds the glyphs
+/// of every layout.
 pub(crate) fn glyphs_on_gpu(
     world: &mut World,
     runtime: &Runtime,
@@ -54,26 +55,21 @@ pub(crate) fn glyphs_on_gpu(
         return;
     };
 
-    // A font whose file is new: registered, and its glyphs made again.
+    // A font whose copy is new — made, or made again from a new file: its
+    // glyphs made again. The font residency registered the file.
     let mut new = HashSet::new();
     let arrived = runtime
         .resources
         .get::<AssetStore>()
         .map(|store| {
             store
-                .store::<khora_core::asset::font::Font>()
+                .store::<FontOnText>()
                 .read_recovered()
                 .changes(GLYPHS_ON_GPU)
                 .arrived
         })
         .unwrap_or_default();
-    for (font, handle) in arrived {
-        if font == khora_core::asset::font::Font::BUILT_IN {
-            continue;
-        }
-        if let Err(error) = rasterizer.register_font(font, Arc::from(&handle.data[..])) {
-            log::warn!("glyphs_on_gpu: font {font} cannot be read: {error}");
-        }
+    for (font, _) in arrived {
         atlas.forget_font(font);
         new.insert(font);
     }

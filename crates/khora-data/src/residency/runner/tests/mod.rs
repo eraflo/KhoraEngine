@@ -249,6 +249,7 @@ impl Residency for Leaf {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         source: &LeafSource,
         _form: (),
         bench: &mut &Bench,
@@ -279,6 +280,7 @@ impl Residency for Branch {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         source: &BranchSource,
         _form: (),
         bench: &mut &Bench,

@@ -24,6 +24,7 @@ mod texture_reach;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use khora_core::asset::AssetUUID;
 use khora_core::math::Origin3D;
 use khora_core::renderer::api::resource::{
     CpuTexture, ImageAspect, SampleCount, TextureColorSpace, TextureDescriptor, TextureDimension,
@@ -69,6 +70,7 @@ impl Residency for TextureOnGpu {
     /// twin: read and written through sRGB, its levels are filtered in linear
     /// light. Normal renormalises each level.
     fn make(
+        _uuid: AssetUUID,
         texture: &CpuTexture,
         form: TextureForm,
         reach: &mut TextureReach<'_>,

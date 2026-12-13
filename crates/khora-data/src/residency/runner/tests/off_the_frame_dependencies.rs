@@ -165,6 +165,7 @@ impl Residency for Firing {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         slip: &Slip,
         _form: (),
         device: &mut &dyn GraphicsDevice,
@@ -203,6 +204,7 @@ impl Residency for Glazing {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         glaze: &Glaze,
         _form: (),
         device: &mut &dyn GraphicsDevice,

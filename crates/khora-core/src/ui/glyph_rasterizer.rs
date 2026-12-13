@@ -32,12 +32,19 @@ pub trait GlyphRasterizer: Send + Sync {
     /// Registers the font file `data` under `id`.
     ///
     /// Registering an `id` again replaces its font (a hot reload); a refused
-    /// registration leaves `id` with no font.
+    /// registration keeps the font `id` already held, if any.
     ///
     /// # Errors
     ///
     /// [`FontError::Unreadable`] when `data` is not a font file the backend reads.
     fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<(), FontError>;
+
+    /// Takes the font of `id` off while it is still the file `data`, the same `Arc`.
+    ///
+    /// A newer file registered under `id` stays: releasing an older copy never
+    /// takes its replacement off. Once taken off, a glyph of `id` rasterises
+    /// to `None`.
+    fn unregister_font(&self, id: AssetUUID, data: &Arc<[u8]>);
 
     /// Rasterises the glyph `key` names, offset right by its subpixel bin.
     ///

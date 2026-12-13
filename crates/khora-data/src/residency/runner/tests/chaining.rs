@@ -306,6 +306,7 @@ impl Residency for Milling {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         grain: &Grain,
         _form: (),
         device: &mut &dyn GraphicsDevice,
@@ -344,6 +345,7 @@ impl Residency for Sawing {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         plank: &Plank,
         _form: (),
         device: &mut &dyn GraphicsDevice,
@@ -392,7 +394,12 @@ impl Residency for Joinery {
         joint(runtime)
     }
 
-    fn make(chair: &Chair, _form: (), joint: &mut Joint<'_>) -> Result<Joined, ResidencyError> {
+    fn make(
+        _uuid: khora_core::asset::AssetUUID,
+        chair: &Chair,
+        _form: (),
+        joint: &mut Joint<'_>,
+    ) -> Result<Joined, ResidencyError> {
         assemble(Self::NAME, chair.label, chair.plank, joint).map(Joined)
     }
 
@@ -434,7 +441,12 @@ impl Residency for Turning {
         joint(runtime)
     }
 
-    fn make(stool: &Stool, _form: (), joint: &mut Joint<'_>) -> Result<Turned, ResidencyError> {
+    fn make(
+        _uuid: khora_core::asset::AssetUUID,
+        stool: &Stool,
+        _form: (),
+        joint: &mut Joint<'_>,
+    ) -> Result<Turned, ResidencyError> {
         assemble(Self::NAME, stool.label, stool.plank, joint).map(Turned)
     }
 
@@ -559,6 +571,7 @@ impl Residency for Spinning {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         spindle: &Spindle,
         _form: (),
         device: &mut &dyn GraphicsDevice,
@@ -599,7 +612,12 @@ impl Residency for Fitting {
         joint(runtime)
     }
 
-    fn make(rail: &Rail, _form: (), joint: &mut Joint<'_>) -> Result<Fitted, ResidencyError> {
+    fn make(
+        _uuid: khora_core::asset::AssetUUID,
+        rail: &Rail,
+        _form: (),
+        joint: &mut Joint<'_>,
+    ) -> Result<Fitted, ResidencyError> {
         let on = joint
             .copies
             .get::<Spun>(rail.spindle)

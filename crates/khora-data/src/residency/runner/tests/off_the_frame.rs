@@ -168,6 +168,7 @@ impl Residency for Kiln {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         clay: &Clay,
         _form: (),
         device: &mut &dyn GraphicsDevice,
@@ -206,6 +207,7 @@ impl Residency for Potter {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         clay: &Clay,
         _form: (),
         device: &mut &dyn GraphicsDevice,
@@ -247,6 +249,7 @@ impl Residency for Hearth {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         clay: &Clay,
         _form: (),
         device: &mut &dyn GraphicsDevice,

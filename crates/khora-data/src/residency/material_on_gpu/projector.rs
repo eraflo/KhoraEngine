@@ -313,7 +313,8 @@ mod tests {
             copies: Copies::of(store),
         };
         let material: Box<dyn Material> = Box::new(material);
-        MaterialOnGpu::make(&material, (), &mut projector).expect("the material is made")
+        MaterialOnGpu::make(AssetUUID::new(), &material, (), &mut projector)
+            .expect("the material is made")
     }
 
     /// The `MaterialUniforms` the projection uploaded (its one data buffer).

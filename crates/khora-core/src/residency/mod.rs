@@ -35,7 +35,7 @@ mod needed;
 
 use std::fmt;
 
-use crate::asset::{Asset, Stored};
+use crate::asset::{Asset, AssetUUID, Stored};
 use crate::Runtime;
 
 pub use form::Form;
@@ -118,12 +118,16 @@ pub trait Residency: Send + Sync + 'static {
     /// `None` while one of them is missing: nothing is made or released.
     fn target(runtime: &Runtime) -> Option<Self::Target<'_>>;
 
-    /// Makes the resident of `source` in `form` on `target`.
+    /// Makes the resident of `source`, the asset `uuid`, in `form` on `target`.
+    ///
+    /// Most devices name a copy by what they return; one that names it by its
+    /// asset (a text backend's fonts) registers it under `uuid`.
     ///
     /// # Errors
     ///
     /// A [`ResidencyError`] when the device refuses it.
     fn make(
+        uuid: AssetUUID,
         source: &Self::Source,
         form: Self::Form,
         target: &mut Self::Target<'_>,
@@ -139,7 +143,7 @@ pub trait Residency: Send + Sync + 'static {
         None
     }
 
-    /// Makes the resident of a form [`derives`](Self::derives) names, on `base`, its base form's copy.
+    /// Makes the resident of a form [`derives`](Self::derives) names, on `base`, its base form's copy, of the asset `uuid`.
     ///
     /// [`make`](Self::make) makes every form not derived, from the source.
     ///
@@ -148,11 +152,12 @@ pub trait Residency: Send + Sync + 'static {
     /// A [`ResidencyError`] when the device refuses it; by default, a refusal:
     /// a residency that derives no form makes none this way.
     fn derive(
+        uuid: AssetUUID,
         base: &Self::Resident,
         form: Self::Form,
         target: &mut Self::Target<'_>,
     ) -> Result<Self::Resident, ResidencyError> {
-        let _ = (base, target);
+        let _ = (uuid, base, target);
         Err(ResidencyError::refused(
             Self::NAME,
             format!("it derives no form, asked for {form:?}"),

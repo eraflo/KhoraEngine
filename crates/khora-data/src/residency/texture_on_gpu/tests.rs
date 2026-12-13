@@ -70,7 +70,12 @@ fn make_on(
     form: TextureForm,
 ) -> Result<GpuTexture, ResidencyError> {
     let mut reach = TextureReach { device, pipelines };
-    TextureOnGpu::make(source, form, &mut reach)
+    TextureOnGpu::make(
+        khora_core::asset::AssetUUID::new(),
+        source,
+        form,
+        &mut reach,
+    )
 }
 
 /// Makes `source`'s copy in `form`, which the device and the pipeline system accept.

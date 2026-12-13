@@ -224,8 +224,8 @@ fn make_off_frame<'a, R: MadeOffFrame>(
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut target = R::copy_target(reach, copies);
                 match &base {
-                    Some(base) => R::derive(base, form, &mut target),
-                    None => R::make(&source, form, &mut target),
+                    Some(base) => R::derive(source_uuid, base, form, &mut target),
+                    None => R::make(source_uuid, &source, form, &mut target),
                 }
             }));
             match made {

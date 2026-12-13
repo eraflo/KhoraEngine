@@ -48,7 +48,12 @@ impl Residency for Doubled {
         None
     }
 
-    fn make(source: &Number, _form: (), target: &mut &mut Counter) -> Result<u32, ResidencyError> {
+    fn make(
+        _uuid: crate::asset::AssetUUID,
+        source: &Number,
+        _form: (),
+        target: &mut &mut Counter,
+    ) -> Result<u32, ResidencyError> {
         if target.refuse {
             return Err(ResidencyError::refused(Self::NAME, "refused"));
         }
@@ -88,7 +93,12 @@ impl Residency for Summed {
         None
     }
 
-    fn make(_source: &Pair, _form: (), _target: &mut ()) -> Result<u32, ResidencyError> {
+    fn make(
+        _uuid: crate::asset::AssetUUID,
+        _source: &Pair,
+        _form: (),
+        _target: &mut (),
+    ) -> Result<u32, ResidencyError> {
         Err(ResidencyError::refused(Self::NAME, "makes nothing"))
     }
 
@@ -163,7 +173,7 @@ fn a_residency_derives_no_form_by_default() {
 #[test]
 fn a_residency_that_derives_no_form_refuses_to_derive_one() {
     let mut counter = Counter::default();
-    let derived = Doubled::derive(&6, (), &mut &mut counter);
+    let derived = Doubled::derive(crate::asset::AssetUUID::new(), &6, (), &mut &mut counter);
     let Err(refusal) = derived else {
         panic!("a residency that derives no form derived {derived:?}");
     };

@@ -23,7 +23,9 @@ snapshot, atomic loads, game saves and prefab links.
   a file or a folder with its `mod.rs` (`MeshOnGpu` as `gpu_mesh_sync`, `ImageOnGpu` in `image_on_gpu/`
   onto the UI atlas's pages, carried to a fresh page by the device, `TextureOnGpu` in `texture_on_gpu/` (one
   copy per form, each with its mip chain drawn on the GPU, `mip_chain.rs`),
-  `MaterialOnGpu` in `material_on_gpu/`: the residency, `projector.rs`, `uploads.rs`).
+  `MaterialOnGpu` in `material_on_gpu/`: the residency, `projector.rs`, `uploads.rs`; `FontsOnText` in
+  `font_on_text/`, a font on the text shaper and the glyph rasteriser, released only while they hold its very file).
+  `make` and `derive` are given the asset's uuid; the runner in `runner/` (`ledger/`, `off_frame/`, `registration/`).
 - Derive macro: `crates/khora-macros/src/component/` (`mod.rs` the derive, one file per part it builds;
   `saved_view.rs` the component's `Serialize` through a borrowed view of its saved fields and
   `Deserialize` through its mirror; `references.rs` its `AssetReferenceRegistration`).

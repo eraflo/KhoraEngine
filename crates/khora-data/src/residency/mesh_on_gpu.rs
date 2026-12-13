@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use khora_core::asset::AssetUUID;
 use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::resource::{BufferDescriptor, BufferUsage, IndexFormat};
 use khora_core::renderer::GraphicsDevice;
@@ -45,6 +46,7 @@ impl Residency for MeshOnGpu {
     }
 
     fn make(
+        _uuid: AssetUUID,
         mesh: &Mesh,
         _form: (),
         device: &mut &dyn GraphicsDevice,

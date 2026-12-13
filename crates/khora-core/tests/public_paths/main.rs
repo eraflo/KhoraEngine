@@ -2780,6 +2780,7 @@ impl khora_core::residency::Residency for NoResidency {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         _source: &khora_core::asset::font::Font,
         _form: (),
         _target: &mut (),

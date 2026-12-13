@@ -17,12 +17,14 @@
 //! Each is a [`Residency`](khora_core::residency::Residency) registered with
 //! [`register_residency!`](crate::register_residency).
 
+mod font_on_text;
 mod image_on_gpu;
 mod material_on_gpu;
 mod mesh_on_gpu;
 mod runner;
 mod texture_on_gpu;
 
+pub use font_on_text::{FontBackends, FontOnText, FontsOnText};
 pub use image_on_gpu::{AtlasTarget, ImageOnGpu, UiImageRect};
 pub use material_on_gpu::{MaterialOnGpu, MaterialProjector};
 pub use mesh_on_gpu::MeshOnGpu;
@@ -65,7 +67,7 @@ pub use texture_on_gpu::{GpuTexture, TextureForm, TextureOnGpu, TextureReach};
 ///     fn target(_runtime: &Runtime) -> Option<()> {
 ///         None
 ///     }
-///     fn make(_mesh: &Mesh, _form: (), _target: &mut ()) -> Result<GpuMesh, ResidencyError> {
+///     fn make(_uuid: khora_core::asset::AssetUUID, _mesh: &Mesh, _form: (), _target: &mut ()) -> Result<GpuMesh, ResidencyError> {
 ///         Err(ResidencyError::refused(Self::NAME, "a sketch"))
 ///     }
 ///     fn release(_copy: &GpuMesh, _target: &mut ()) {}

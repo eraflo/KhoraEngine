@@ -1044,6 +1044,8 @@ impl GlyphRasterizer for FakeRasterizer {
         Ok(())
     }
 
+    fn unregister_font(&self, _id: AssetUUID, _data: &Arc<[u8]>) {}
+
     fn rasterize(&self, key: &GlyphKey) -> Option<GlyphImage> {
         if key.glyph == SPACE {
             None

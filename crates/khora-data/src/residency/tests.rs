@@ -17,7 +17,7 @@
 use khora_core::residency::Residency;
 
 use crate::ecs::{DataSystemRegistration, TickPhase};
-use crate::residency::{MaterialOnGpu, TextureOnGpu};
+use crate::residency::{FontsOnText, MaterialOnGpu, TextureOnGpu};
 
 /// The registered data system called `name`, if any.
 fn data_system(name: &str) -> Option<&'static DataSystemRegistration> {
@@ -28,8 +28,8 @@ fn data_system(name: &str) -> Option<&'static DataSystemRegistration> {
 
 /// **Residencies run before the agents, after the reload.**
 ///
-/// The UI images, the meshes, the textures and the materials are made
-/// resident in `PreExtract`, before the Flows project and the agents draw,
+/// The UI images, the meshes, the textures, the materials and the fonts are
+/// made resident in `PreExtract`, before the Flows project and the agents draw,
 /// and after `asset_reload` replaced the copies of whatever changed, so a
 /// changed asset reaches the device the frame it changed. The mesh and
 /// material residencies keep their registered names, which saves and
@@ -41,6 +41,7 @@ fn residency_runs_before_agents() {
         "gpu_mesh_sync",
         TextureOnGpu::NAME,
         "gpu_material_sync",
+        FontsOnText::NAME,
     ] {
         let Some(residency) = data_system(name) else {
             panic!("the `{name}` residency is not registered");
@@ -301,7 +302,9 @@ mod mesh_on_gpu {
     fn a_refused_index_buffer_gives_the_vertex_buffer_back() {
         let device = IndexRefusing::refusing();
         let mut target: &dyn GraphicsDevice = &device;
-        let Err(refusal) = MeshOnGpu::make(&create_plane(1.0, 0.0), (), &mut target) else {
+        let Err(refusal) =
+            MeshOnGpu::make(AssetUUID::new(), &create_plane(1.0, 0.0), (), &mut target)
+        else {
             panic!("a refused index buffer makes no mesh");
         };
         assert!(

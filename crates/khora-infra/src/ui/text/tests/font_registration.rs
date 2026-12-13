@@ -348,3 +348,133 @@ fn replacing_a_font_lets_go_of_the_old_file() {
         "a backend still holds the replaced font"
     );
 }
+
+/// A refused registration under an id that holds a font keeps that font in the shaper.
+#[test]
+fn a_refused_registration_keeps_the_font_already_there_in_the_shaper() {
+    let shaper = ParleyShaper::new();
+    let id = fresh_id();
+    shaper
+        .register_font(id, plex_mono())
+        .expect("IBM Plex Mono registers");
+    let before = shape_in(&shaper, id, "Hello world");
+
+    assert_eq!(
+        shaper.register_font(id, Arc::from(&b"this is not a font file at all"[..])),
+        Err(FontError::Unreadable)
+    );
+
+    assert_eq!(
+        shaper.shape(&request("Hello world", id, 16.0)),
+        Ok(before),
+        "the id still shapes with the file it held before the refusal"
+    );
+}
+
+/// A refused registration under an id that holds a font keeps that font in the rasteriser.
+#[test]
+fn a_refused_registration_keeps_the_font_already_there_in_the_rasterizer() {
+    let rasterizer = SwashRasterizer::new();
+    let id = fresh_id();
+    rasterizer
+        .register_font(id, default_font())
+        .expect("Inter registers");
+    let before = rasterizer.rasterize(&key(id, H, 24.0, 0));
+    assert!(before.is_some(), "the premise: Inter draws its `H`");
+
+    assert_eq!(
+        rasterizer.register_font(id, Arc::from(&b"this is not a font file at all"[..])),
+        Err(FontError::Unreadable)
+    );
+
+    assert_eq!(
+        rasterizer.rasterize(&key(id, H, 24.0, 0)),
+        before,
+        "the id still draws with the file it held before the refusal"
+    );
+}
+
+/// Unregistering a file other than the one the shaper holds under its id keeps that one.
+///
+/// Files are told apart by their `Arc`, not their bytes: the same bytes in
+/// another `Arc` are another file.
+#[test]
+fn unregistering_an_older_file_keeps_the_newer_one_in_the_shaper() {
+    let shaper = ParleyShaper::new();
+    let id = fresh_id();
+    let (old, new) = (default_font(), plex_mono());
+    shaper
+        .register_font(id, Arc::clone(&old))
+        .expect("Inter registers");
+    shaper
+        .register_font(id, Arc::clone(&new))
+        .expect("IBM Plex Mono registers over Inter");
+    let monospaced = shape_in(&shaper, id, "Hello world");
+
+    shaper.unregister_font(id, &old);
+    assert_eq!(
+        shaper.shape(&request("Hello world", id, 16.0)),
+        Ok(monospaced.clone()),
+        "the older file's release keeps the newer one"
+    );
+    shaper.unregister_font(id, &plex_mono());
+    assert_eq!(
+        shaper.shape(&request("Hello world", id, 16.0)),
+        Ok(monospaced),
+        "the same bytes in another `Arc` are another file"
+    );
+
+    shaper.unregister_font(id, &new);
+    assert_eq!(
+        shaper.shape(&request("Hello world", id, 16.0)),
+        Err(ShapeError::UnknownFont(id)),
+        "the file the id holds is taken off"
+    );
+    assert!(
+        shaper.shape(&request("Hello", built_in(), 16.0)).is_ok(),
+        "the built-in font stays"
+    );
+}
+
+/// Unregistering a file other than the one the rasteriser holds under its id keeps that one.
+///
+/// Files are told apart by their `Arc`, not their bytes: the same bytes in
+/// another `Arc` are another file.
+#[test]
+fn unregistering_an_older_file_keeps_the_newer_one_in_the_rasterizer() {
+    let rasterizer = SwashRasterizer::new();
+    let id = fresh_id();
+    let (old, new) = (plex_mono(), default_font());
+    rasterizer
+        .register_font(id, Arc::clone(&old))
+        .expect("IBM Plex Mono registers");
+    rasterizer
+        .register_font(id, Arc::clone(&new))
+        .expect("Inter registers over IBM Plex Mono");
+    let inter = rasterizer.rasterize(&key(id, H, 24.0, 0));
+    assert!(inter.is_some(), "the premise: Inter draws its `H`");
+
+    rasterizer.unregister_font(id, &old);
+    assert_eq!(
+        rasterizer.rasterize(&key(id, H, 24.0, 0)),
+        inter,
+        "the older file's release keeps the newer one"
+    );
+    rasterizer.unregister_font(id, &default_font());
+    assert_eq!(
+        rasterizer.rasterize(&key(id, H, 24.0, 0)),
+        inter,
+        "the same bytes in another `Arc` are another file"
+    );
+
+    rasterizer.unregister_font(id, &new);
+    assert_eq!(
+        rasterizer.rasterize(&key(id, H, 24.0, 0)),
+        None,
+        "the file the id holds is taken off"
+    );
+    assert!(
+        rasterizer.rasterize(&key(built_in(), H, 24.0, 0)).is_some(),
+        "the built-in font stays"
+    );
+}

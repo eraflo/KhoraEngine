@@ -297,8 +297,8 @@ impl<R: Residency> Runner<'_, R> {
                 Making::OnFrame(target) => &mut **target,
             };
             let made = match &base_copy_held {
-                Some(base) => R::derive(base, form, target),
-                None => R::make(&source, form, target),
+                Some(base) => R::derive(source_uuid, base, form, target),
+                None => R::make(source_uuid, &source, form, target),
             };
             match made {
                 Ok(copy) => {

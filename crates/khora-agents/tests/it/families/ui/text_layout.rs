@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use khora_control::substrate::run_data_systems;
 use khora_core::asset::font::Font;
 use khora_core::asset::AssetDecoding;
+use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::TextShaper;
@@ -99,6 +100,10 @@ impl TextShaper for RecordingShaper {
         self.inner.register_font(id, data)
     }
 
+    fn unregister_font(&self, id: khora_core::asset::AssetUUID, data: &Arc<[u8]>) {
+        self.inner.unregister_font(id, data);
+    }
+
     fn shape(
         &self,
         request: &khora_core::ui::text::ShapeRequest<'_>,
@@ -170,21 +175,16 @@ fn settle(world: &mut World, runtime: &Runtime) {
     panic!("the asset systems still file decodes after {SETTLE_FRAMES} frames");
 }
 
-/// **A text whose font was refused stays without a layout when edited.** A
-/// reload that hands the shaper data it cannot read takes the text's layout
-/// away; editing the text afterwards must not bring back a layout shaped in
-/// the font's previous data, which the store has replaced. Parley keeps a
-/// font's last good registration when a new one is refused, so a reshape
-/// that does not know of the refusal finds the old font still there.
-#[test]
-fn a_text_whose_font_was_refused_stays_without_a_layout_when_edited() {
+/// A world holding one text of `content` in [`BODY`], and a runtime whose
+/// store holds a [`BODY`] font of `data` and whose shaper is Parley.
+fn text_in_body(content: &str, data: &[u8]) -> (World, Runtime, AssetStore, EntityId) {
     let store = AssetStore::new();
-    store_body(&store, INTER);
+    store_body(&store, data);
     let mut world = World::new();
     let entity = world.spawn((
         UiTransform::default(),
         UiText {
-            content: "Readable".to_owned(),
+            content: content.to_owned(),
             font: Some(AssetRef::Asset(BODY)),
             size: 16.0,
             ..Default::default()
@@ -194,14 +194,51 @@ fn a_text_whose_font_was_refused_stays_without_a_layout_when_edited() {
     runtime.resources.insert(store.clone());
     let shaper: Arc<dyn TextShaper> = Arc::new(ParleyShaper::new());
     runtime.backends.insert(shaper);
+    (world, runtime, store, entity)
+}
+
+/// **A text whose font file was refused keeps the last good font, edited or not.**
+///
+/// A reload hands the shaper data it cannot read: the font's copy stays the
+/// last good file, so the text keeps its layout, and an edit afterwards is
+/// shaped in that file.
+#[test]
+fn a_text_whose_font_file_was_refused_keeps_the_last_good_font_when_edited() {
+    let (mut world, runtime, store, entity) = text_in_body("Readable", INTER);
     pre_extract(&mut world, &runtime);
-    assert!(world.get::<UiTextLayout>(entity).is_some(), "laid out");
+    let good = world
+        .get::<UiTextLayout>(entity)
+        .cloned()
+        .expect("laid out");
 
     store_body(&store, b"not a font");
     pre_extract(&mut world, &runtime);
+    assert_eq!(
+        world.get::<UiTextLayout>(entity),
+        Some(&good),
+        "the refused file leaves the layout made in the last good one"
+    );
+
+    world.get_mut::<UiText>(entity).expect("a text").content = "Edited".to_owned();
+    pre_extract(&mut world, &runtime);
+
+    let edited = world
+        .get::<UiTextLayout>(entity)
+        .expect("the edit is shaped in the last good font");
+    assert_eq!(edited.font, BODY);
+    assert_eq!(edited.glyphs.len(), 6, "{:?}", edited.glyphs);
+}
+
+/// **A text whose font's first file was refused stays without a layout when edited.**
+///
+/// The font has no copy, so its text is never shaped, before or after an edit.
+#[test]
+fn a_text_whose_first_font_file_was_refused_stays_without_a_layout_when_edited() {
+    let (mut world, runtime, _store, entity) = text_in_body("Unreadable", b"not a font");
+    pre_extract(&mut world, &runtime);
     assert!(
         world.get::<UiTextLayout>(entity).is_none(),
-        "the refused font takes the layout away"
+        "no copy of the font, no layout"
     );
 
     world.get_mut::<UiText>(entity).expect("a text").content = "Edited".to_owned();
@@ -209,7 +246,7 @@ fn a_text_whose_font_was_refused_stays_without_a_layout_when_edited() {
 
     assert!(
         world.get::<UiTextLayout>(entity).is_none(),
-        "the store still holds the refused font: {:?}",
+        "still no copy of the font: {:?}",
         world.get::<UiTextLayout>(entity)
     );
 }

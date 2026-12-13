@@ -14,15 +14,16 @@
 
 //! The `ui_text_layout` `DataSystem`: each `UiText` shaped into a
 //! [`UiTextLayout`] through the runtime's `TextShaper`,
-//! and shaped again only when the text or its font changes.
+//! and shaped again only when the text or its font's copy changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use khora_core::asset::font::Font;
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
+use khora_core::residency::Residency;
 use khora_core::sync::RwLockExt;
 use khora_core::ui::text::{ShapeRequest, TextShaper};
 use khora_core::Runtime;
@@ -31,6 +32,7 @@ use crate::assets::Assets;
 use crate::ecs::{
     AssetRef, Changed, ComponentKey, DataSystemRegistration, SystemContext, TickPhase, World,
 };
+use crate::residency::{FontOnText, FontsOnText};
 use crate::ui::{UiText, UiTextLayout};
 use crate::AssetStore;
 
@@ -39,8 +41,9 @@ const TEXT_LAYOUT: &str = "ui_text_layout";
 
 /// Shapes the texts whose `UiText` or font changed since its last run.
 ///
-/// A font changes when it lands in the store, is replaced or goes; the
-/// fonts that arrived are registered with the shaper first.
+/// A font changes when its copy on the text backends (`FontOnText`) is made,
+/// made again or taken off: the font residency registers the files, and a
+/// text whose font has no copy is not shaped.
 pub(crate) fn ui_text_layout(
     world: &mut World,
     runtime: &Runtime,
@@ -52,32 +55,18 @@ pub(crate) fn ui_text_layout(
     };
     let store = runtime.resources.get::<AssetStore>();
 
-    // The fonts whose file is new — landed, or replaced by a hot reload —
-    // registered once each, whatever number of texts use them.
+    // The fonts whose copy was made, made again or taken off since the last run.
     let (arrived, gone) = store
         .map(|store| {
-            let changes = store.store::<Font>().read_recovered().changes(TEXT_LAYOUT);
-            (changes.arrived, changes.gone)
+            let changes = store
+                .store::<FontOnText>()
+                .read_recovered()
+                .changes(TEXT_LAYOUT);
+            let arrived: HashSet<AssetUUID> =
+                changes.arrived.into_iter().map(|(font, _)| font).collect();
+            (arrived, changes.gone.into_iter().collect::<HashSet<_>>())
         })
         .unwrap_or_default();
-    let mut readable: HashMap<AssetUUID, bool> = HashMap::new();
-    for (font, handle) in arrived {
-        if font == Font::BUILT_IN {
-            continue;
-        }
-        let registered = match shaper.register_font(font, Arc::from(&handle.data[..])) {
-            Ok(_) => true,
-            Err(error) => {
-                log::warn!("ui_text_layout: font {font} cannot be read: {error}");
-                false
-            }
-        };
-        readable.insert(font, registered);
-    }
-    let gone: HashSet<AssetUUID> = gone
-        .into_iter()
-        .filter(|font| *font != Font::BUILT_IN)
-        .collect();
 
     // The texts to shape: their text changed, or their font arrived or
     // went — the shaper holds one file per font, so every text in that
@@ -87,13 +76,13 @@ pub(crate) fn ui_text_layout(
         .since(ctx.since)
         .map(|(entity, _)| entity)
         .collect();
-    if !readable.is_empty() || !gone.is_empty() {
+    if !arrived.is_empty() || !gone.is_empty() {
         dirty.extend(
             world
                 .query::<(EntityId, &UiText)>()
                 .filter(|(_, text)| {
                     let font = font_uuid(text);
-                    readable.contains_key(&font) || gone.contains(&font)
+                    arrived.contains(&font) || gone.contains(&font)
                 })
                 .map(|(entity, _)| entity),
         );
@@ -103,7 +92,7 @@ pub(crate) fn ui_text_layout(
     let mut dirty: Vec<EntityId> = dirty.into_iter().collect();
     dirty.sort_by_key(|entity| (entity.index, entity.generation));
 
-    let fonts = store.map(AssetStore::store::<Font>);
+    let fonts = store.map(AssetStore::store::<FontOnText>);
     let fonts = fonts.as_ref().map(|fonts| fonts.read_recovered());
     let fonts = fonts.as_deref();
 
@@ -135,10 +124,6 @@ pub(crate) fn ui_text_layout(
             unshaped.push(entity);
             continue;
         };
-        if readable.get(&font) == Some(&false) {
-            unshaped.push(entity);
-            continue;
-        }
         let request = ShapeRequest {
             text: &text.content,
             font,
@@ -179,10 +164,14 @@ pub(crate) fn ui_text_layout(
     }
 }
 
-/// Returns the font `entity`'s text is shaped with, `None` while `fonts` lacks it.
+/// Returns the font `entity`'s text is shaped with, `None` while it has no copy on the backends.
 ///
-/// The built-in font needs no copy in the store.
-fn font_of(world: &World, fonts: Option<&Assets<Font>>, entity: EntityId) -> Option<AssetUUID> {
+/// The built-in font needs no copy: the backends hold it from their creation.
+fn font_of(
+    world: &World,
+    fonts: Option<&Assets<FontOnText>>,
+    entity: EntityId,
+) -> Option<AssetUUID> {
     let font = font_uuid(world.get::<UiText>(entity)?);
     if font == Font::BUILT_IN {
         return Some(Font::BUILT_IN);
@@ -203,7 +192,7 @@ inventory::submit! {
         phase: TickPhase::PreExtract,
         run: ui_text_layout,
         order_hint: 0,
-        runs_after: &["asset_resolver"],
+        runs_after: &["asset_resolver", FontsOnText::NAME],
         observes: &[ComponentKey::of::<UiText>],
         role: crate::ecs::Role::Upkeep,
     }

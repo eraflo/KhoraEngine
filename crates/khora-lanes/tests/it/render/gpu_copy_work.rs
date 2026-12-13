@@ -117,6 +117,7 @@ impl Residency for Forge {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         ember: &Ember,
         _form: (),
         _device: &mut &dyn GraphicsDevice,
@@ -181,7 +182,12 @@ impl Residency for Smelter {
         None
     }
 
-    fn make(ore: &Ore, _form: (), reach: &mut GpuReach<'_>) -> Result<Ingot, ResidencyError> {
+    fn make(
+        _uuid: khora_core::asset::AssetUUID,
+        ore: &Ore,
+        _form: (),
+        reach: &mut GpuReach<'_>,
+    ) -> Result<Ingot, ResidencyError> {
         ore.made
             .lock()
             .expect("the ore's log")

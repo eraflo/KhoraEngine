@@ -323,6 +323,7 @@ impl Residency for Tint {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         pigment: &Pigment,
         finish: Finish,
         canvas: &mut Canvas<'_>,
@@ -360,6 +361,7 @@ impl Residency for Steep {
     /// Makes a copy from the dye, recording no base: a bright copy made this
     /// way is one never derived from its raw copy.
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         dye: &Dye,
         strength: Strength,
         canvas: &mut Canvas<'_>,
@@ -381,6 +383,7 @@ impl Residency for Steep {
 
     /// Derives the copy in `strength` from `raw`, recording the raw copy it was given.
     fn derive(
+        _uuid: khora_core::asset::AssetUUID,
         raw: &SteepCopy,
         strength: Strength,
         canvas: &mut Canvas<'_>,
@@ -454,6 +457,7 @@ impl Residency for Soak {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         stain: &Stain,
         strength: Strength,
         canvas: &mut Canvas<'_>,
@@ -480,6 +484,7 @@ impl Residency for Soak {
     }
 
     fn derive(
+        _uuid: khora_core::asset::AssetUUID,
         raw: &SoakCopy,
         strength: Strength,
         canvas: &mut Canvas<'_>,
@@ -523,6 +528,7 @@ impl Residency for Mural {
     }
 
     fn make(
+        _uuid: khora_core::asset::AssetUUID,
         fresco: &Fresco,
         _form: (),
         canvas: &mut Canvas<'_>,

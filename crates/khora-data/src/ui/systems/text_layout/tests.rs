@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The `ui_text_layout` `DataSystem`, run against a shaper that records what it
-//! is asked (what is shaped, when, and with what it is registered) and the
-//! asset store its fonts land in.
+//! The `ui_text_layout` `DataSystem`, run after the font residency against a
+//! shaper that records what it is asked (what is shaped, when, and with what
+//! it is registered) and the asset store its fonts land in.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::font::Font;
@@ -24,6 +24,7 @@ use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::math::Vec2;
+use khora_core::residency::Residency;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::{
     FontError, FontFamily, ShapeError, ShapeRequest, ShapedGlyph, ShapedText, TextShaper,
@@ -33,8 +34,9 @@ use khora_core::Runtime;
 use super::ui_text_layout;
 use crate::assets::ARRIVALS_KEPT;
 use crate::ecs::{
-    AssetRef, ComponentKey, DataSystemRegistration, SystemContext, Tick, TickPhase, World,
+    AssetRef, ComponentKey, DataSystemRegistration, Observer, SystemContext, Tick, TickPhase, World,
 };
+use crate::residency::FontsOnText;
 use crate::ui::{UiText, UiTextLayout, UiTransform};
 use crate::AssetStore;
 
@@ -62,11 +64,12 @@ struct Request {
 ///
 /// It knows `Font::BUILT_IN` from the start, as the real backends do, and every
 /// font registered with readable data after; it refuses to shape in any other
-/// font.
+/// font. A refused registration keeps the file already there, and a release
+/// takes a font off only when it is the file held, the same `Arc`.
 struct FakeShaper {
     registered: Mutex<Vec<(AssetUUID, Vec<u8>)>>,
     shaped: Mutex<Vec<Request>>,
-    known: Mutex<HashSet<AssetUUID>>,
+    known: Mutex<HashMap<AssetUUID, Arc<[u8]>>>,
 }
 
 impl FakeShaper {
@@ -74,7 +77,10 @@ impl FakeShaper {
         Self {
             registered: Mutex::new(Vec::new()),
             shaped: Mutex::new(Vec::new()),
-            known: Mutex::new(HashSet::from([Font::BUILT_IN])),
+            known: Mutex::new(HashMap::from([(
+                Font::BUILT_IN,
+                Arc::from(&b"built in"[..]),
+            )])),
         }
     }
 
@@ -87,25 +93,25 @@ impl FakeShaper {
     fn requests(&self) -> Vec<Request> {
         self.shaped.lock_recovered().clone()
     }
-
-    /// Every call of either kind.
-    fn calls(&self) -> usize {
-        self.registrations().len() + self.requests().len()
-    }
 }
 
 impl TextShaper for FakeShaper {
     fn register_font(&self, id: AssetUUID, data: Arc<[u8]>) -> Result<FontFamily, FontError> {
         self.registered.lock_recovered().push((id, data.to_vec()));
-        let mut known = self.known.lock_recovered();
         if &*data == UNREADABLE {
-            known.remove(&id);
             return Err(FontError::Unreadable);
         }
-        known.insert(id);
+        self.known.lock_recovered().insert(id, data);
         Ok(FontFamily {
             name: "Fake".to_owned(),
         })
+    }
+
+    fn unregister_font(&self, id: AssetUUID, data: &Arc<[u8]>) {
+        let mut known = self.known.lock_recovered();
+        if known.get(&id).is_some_and(|file| Arc::ptr_eq(file, data)) {
+            known.remove(&id);
+        }
     }
 
     fn shape(&self, request: &ShapeRequest<'_>) -> Result<ShapedText, ShapeError> {
@@ -115,7 +121,7 @@ impl TextShaper for FakeShaper {
             size_px: request.size_px,
             max_width: request.max_width,
         });
-        if !self.known.lock_recovered().contains(&request.font) {
+        if !self.known.lock_recovered().contains_key(&request.font) {
             return Err(ShapeError::UnknownFont(request.font));
         }
         Ok(fake_shape(request.text, request.size_px))
@@ -148,8 +154,9 @@ fn fake_shape(text: &str, size_px: f32) -> ShapedText {
 }
 
 /// A world, a runtime holding the fake shaper and an asset store, and the
-/// system's last-seen tick: each `run` is one run of the system as the runner
-/// makes it, handed the tick of its previous run.
+/// system's last-seen tick: each `run` is one run of the font residency then
+/// of the system, as the runner makes them, each handed the tick of its
+/// previous run.
 struct Scene {
     world: World,
     runtime: Runtime,
@@ -213,8 +220,32 @@ impl Scene {
         self.world.get_mut::<UiText>(entity).expect("a text").font = font.map(AssetRef::Asset);
     }
 
-    /// One run of the system.
+    /// One run of the font residency, then one of the system, in the tick's order.
     fn run(&mut self) {
+        self.run_fonts();
+        self.run_layout();
+    }
+
+    /// One run of the font residency, which makes the copies the system shapes with.
+    fn run_fonts(&mut self) {
+        let observer = Observer::DataSystem(FontsOnText::NAME);
+        let ctx = SystemContext {
+            since: self.world.observer_last_seen(observer),
+            resumed: self.world.observer_resumes(observer),
+            scope: None,
+        };
+        let residency = inventory::iter::<DataSystemRegistration>
+            .into_iter()
+            .find(|registration| registration.name == FontsOnText::NAME)
+            .unwrap_or_else(|| panic!("`{}` is registered", FontsOnText::NAME));
+        let tick = self.world.begin_run();
+        (residency.run)(&mut self.world, &self.runtime, &mut OutputDeck::new(), ctx);
+        self.world.note_observer_run(observer, tick);
+        self.world.end_run();
+    }
+
+    /// One run of the system alone.
+    fn run_layout(&mut self) {
         let tick = self.world.begin_run();
         ui_text_layout(
             &mut self.world,
@@ -727,30 +758,66 @@ fn without_a_shaper_the_system_does_nothing() {
     assert_eq!(scene.layout(loaded), None);
 }
 
-/// **A refusal is not retried every frame.**
+/// **A text in a refused font is never shaped.**
 ///
-/// A font the shaper cannot read leaves its text without a layout; the runs
-/// after, where nothing changed, ask the shaper nothing.
+/// A font the shaper cannot read has no copy, so its text has no layout; no
+/// run, the first or the ones after, asks the shaper to shape it.
 #[test]
-fn a_shaper_refusal_is_not_retried_every_frame() {
+fn a_text_in_a_refused_font_is_never_shaped() {
     let mut scene = Scene::new();
     scene.font(BROKEN, UNREADABLE);
     let entity = scene.text("Broken", Some(BROKEN), 16.0);
 
     scene.run();
     assert_eq!(scene.layout(entity), None, "refused, so no layout");
-    assert_eq!(
-        scene.shaper.registrations(),
-        vec![(BROKEN, UNREADABLE.to_vec())],
+    assert!(
+        scene
+            .shaper
+            .registrations()
+            .contains(&(BROKEN, UNREADABLE.to_vec())),
         "the font was offered to the shaper"
     );
-    let calls = scene.shaper.calls();
 
     for _ in 0..5 {
         scene.run();
     }
-    assert_eq!(scene.shaper.calls(), calls, "nothing retried");
+    assert_eq!(
+        scene.shaper.requests(),
+        vec![],
+        "a text in a font with no copy is not shaped"
+    );
     assert_eq!(scene.layout(entity), None);
+}
+
+/// **A stored font shapes nothing until its copy is made.**
+///
+/// The system shapes with the font residency's copies, not the store's
+/// fonts: run alone, before the residency made the copy, it registers nothing
+/// and leaves the text without a layout.
+#[test]
+fn a_stored_font_shapes_nothing_until_its_copy_is_made() {
+    let mut scene = Scene::new();
+    scene.font(BODY, b"body v1");
+    let entity = scene.text("Waiting", Some(BODY), 16.0);
+
+    scene.run_layout();
+
+    assert_eq!(scene.layout(entity), None, "no copy, no layout");
+    assert_eq!(
+        scene.shaper.registrations(),
+        vec![],
+        "the system registers no font"
+    );
+    assert_eq!(scene.shaper.requests(), vec![], "nothing shaped");
+
+    scene.run();
+    assert_eq!(
+        scene
+            .layout(entity)
+            .expect("laid out once its copy is made")
+            .font,
+        BODY
+    );
 }
 
 /// **A refused reshape leaves no layout**: the text's old layout, from a font
@@ -771,11 +838,12 @@ fn a_refused_reshape_removes_the_old_layout() {
 
 // --- the registration ---
 
-/// **Registered in `PreExtract`, after the asset resolver, observing the text
-/// alone.**
+/// **Registered in `PreExtract`, after the asset resolver and the font
+/// residency, observing the text alone.**
 ///
-/// The fonts it shapes with are read from the store's arrivals, not from a
-/// component: `UiText` is the one component it reads `Changed` of.
+/// The fonts it shapes with are read from the arrivals of the residency's
+/// copies, not from a component: `UiText` is the one component it reads
+/// `Changed` of.
 #[test]
 fn the_registration_runs_in_pre_extract_after_the_asset_resolver_observing_the_text() {
     let registration = inventory::iter::<DataSystemRegistration>
@@ -787,6 +855,11 @@ fn the_registration_runs_in_pre_extract_after_the_asset_resolver_observing_the_t
     assert!(
         registration.runs_after.contains(&"asset_resolver"),
         "after the asset resolver: {:?}",
+        registration.runs_after
+    );
+    assert!(
+        registration.runs_after.contains(&FontsOnText::NAME),
+        "after the font residency, whose copies it shapes with: {:?}",
         registration.runs_after
     );
     let observed: Vec<ComponentKey> = registration.observes.iter().map(|key| key()).collect();
