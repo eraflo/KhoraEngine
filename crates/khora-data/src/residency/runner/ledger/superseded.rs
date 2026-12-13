@@ -17,7 +17,7 @@
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::residency::Residency;
 
-use super::MadeWith;
+use crate::residency::runner::MadeWith;
 
 /// A copy replaced by a newer one of the same uuid.
 ///

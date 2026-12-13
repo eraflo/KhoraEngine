@@ -751,7 +751,7 @@ impl Exhibition {
             .generation(&uuid)
             .expect("the store holds the fresco");
         let ledger = self.store.ledger::<ResidencyLedger<Mural>>();
-        let made = ledger.made.lock_recovered();
+        let made = ledger.lineage.made.lock_recovered();
         let forward: MadeWith = with.to_vec();
         let mut backward = forward.clone();
         backward.reverse();
@@ -1122,6 +1122,7 @@ fn a_derived_form_off_the_frame_is_made_on_its_base_in_its_bases_pass() {
     assert!(
         show.store
             .ledger::<ResidencyLedger<Steep>>()
+            .lineage
             .made
             .lock_recovered()
             .is_current(
@@ -1553,6 +1554,7 @@ fn a_form_copy_evicted_leaves_no_record_of_its_form() {
     assert!(
         show.store
             .ledger::<ResidencyLedger<Steep>>()
+            .lineage
             .forms
             .lock_recovered()
             .every_copy()
@@ -1562,6 +1564,7 @@ fn a_form_copy_evicted_leaves_no_record_of_its_form() {
     assert!(
         show.store
             .ledger::<ResidencyLedger<Tint>>()
+            .lineage
             .forms
             .lock_recovered()
             .every_copy()

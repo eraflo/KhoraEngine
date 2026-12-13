@@ -19,7 +19,7 @@ use std::collections::HashSet;
 
 use khora_core::asset::AssetUUID;
 
-use super::{CopyDevice, Ticket};
+use crate::residency::runner::{CopyDevice, Ticket};
 
 /// One unit of a copies kind: the filed copy, then each dependent chained on a copy made in it.
 ///

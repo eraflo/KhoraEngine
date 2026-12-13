@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use super::RequestsOut;
+use crate::residency::runner::RequestsOut;
 
 /// Keeps one request counted in its residency's [`RequestsOut`] while it lives.
 ///
@@ -30,7 +30,7 @@ pub(crate) struct RequestHold {
 
 impl RequestHold {
     /// Returns the hold of the request `id` in `out`.
-    pub(super) fn new(out: Arc<RequestsOut>, id: u64) -> Self {
+    pub(in crate::residency::runner) fn new(out: Arc<RequestsOut>, id: u64) -> Self {
         Self { out, id }
     }
 }

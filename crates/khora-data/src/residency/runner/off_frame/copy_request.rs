@@ -21,11 +21,11 @@ use khora_core::residency::ResidencyError;
 use khora_core::sync::{LockExt, RwLockExt};
 
 use super::made_copy::Outcome;
-use super::{
+use crate::assets::AssetStore;
+use crate::residency::runner::{
     ChainedRequests, Copies, CopyDevice, CopyPass, MadeCopy, MadeOffFrame, MadeWith, PendingCopies,
     RequestHold, ResidencyLedger, ResidencyRegistration, Ticket,
 };
-use crate::assets::AssetStore;
 
 /// How many copy requests wait for a device's kind of work before a new one is refused.
 pub const COPY_BACKLOG: usize = 4096;
@@ -185,7 +185,7 @@ fn make_off_frame<'a, R: MadeOffFrame>(
         ..
     } = request;
     let ledger = store.ledger::<ResidencyLedger<R>>();
-    let (source_uuid, form) = ledger.forms.lock_recovered().resolve(uuid);
+    let (source_uuid, form) = ledger.lineage.forms.lock_recovered().resolve(uuid);
     let sources = store.store::<R::Source>();
     let source = {
         let held = sources.read_recovered();

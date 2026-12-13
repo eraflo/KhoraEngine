@@ -19,7 +19,7 @@ use std::sync::Mutex;
 
 use khora_core::sync::LockExt;
 
-use super::Ticket;
+use crate::residency::runner::Ticket;
 
 /// The generation each ticket landed with at the boundary being landed.
 ///

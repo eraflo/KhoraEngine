@@ -22,9 +22,11 @@ use khora_core::lane::Staged;
 use khora_core::residency::{Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 
-use super::registration::{self, ResidencyRegistration};
-use super::{LandedTickets, MadeWith, PendingCopies, RequestHold, ResidencyLedger, Ticket, Wanted};
 use crate::assets::AssetStore;
+use crate::residency::runner::registration::{self, ResidencyRegistration};
+use crate::residency::runner::{
+    LandedTickets, MadeWith, PendingCopies, RequestHold, ResidencyLedger, Ticket, Wanted,
+};
 
 /// How one residency lands, or retires, a copy it made off the frame.
 pub(crate) trait Landing: Send {
@@ -117,7 +119,7 @@ struct Made<R: Residency> {
 impl<R: Residency> Made<R> {
     /// Takes the in-flight entry of the copy when it is still this one; returns whether it was.
     fn take_in_flight(&self) -> bool {
-        let mut in_flight = self.ledger.in_flight.lock_recovered();
+        let mut in_flight = self.ledger.off_frame.in_flight.lock_recovered();
         let current = in_flight
             .get(&self.uuid)
             .is_some_and(|(generation, with)| *generation == self.generation && *with == self.with);
@@ -130,7 +132,7 @@ impl<R: Residency> Made<R> {
     /// Queues the copy, if one was made, to be released at the next maintenance.
     fn retire_copy(outcome: Outcome<R>, ledger: &ResidencyLedger<R>) {
         if let Outcome::Made(copy) = outcome {
-            ledger.retired.lock_recovered().push(copy);
+            ledger.releases.retired.lock_recovered().push(copy);
         }
     }
 
@@ -163,6 +165,7 @@ impl<R: Residency> Made<R> {
     fn still_current(&self, store: &AssetStore, with: &MadeWith) -> bool {
         let (source, _) = store
             .ledger::<ResidencyLedger<R>>()
+            .lineage
             .forms
             .lock_recovered()
             .resolve(self.uuid);
@@ -193,13 +196,21 @@ impl<R: Residency> Landing for Made<R> {
         let Some(with) = self.landed_with(store) else {
             // Made on a copy of its pass that did not land: made again on what is there.
             Self::retire_copy(self.outcome, &self.ledger);
-            self.ledger.asked.lock_recovered().insert(self.uuid);
+            self.ledger
+                .next_run
+                .asked
+                .lock_recovered()
+                .insert(self.uuid);
             return;
         };
         if !self.still_current(store, &with) {
             // Made from what changed since: made again from what is there now.
             Self::retire_copy(self.outcome, &self.ledger);
-            self.ledger.asked.lock_recovered().insert(self.uuid);
+            self.ledger
+                .next_run
+                .asked
+                .lock_recovered()
+                .insert(self.uuid);
             return;
         }
         let Made {
@@ -225,7 +236,7 @@ impl<R: Residency> Landing for Made<R> {
                 registration::wake_dependents::<R>(store, uuid);
             }
             Outcome::NotMade => {
-                ledger.asked.lock_recovered().insert(uuid);
+                ledger.next_run.asked.lock_recovered().insert(uuid);
             }
         }
     }
@@ -233,7 +244,7 @@ impl<R: Residency> Landing for Made<R> {
     fn retire(self: Box<Self>) {
         self.unpark();
         {
-            let mut in_flight = self.ledger.in_flight.lock_recovered();
+            let mut in_flight = self.ledger.off_frame.in_flight.lock_recovered();
             if in_flight.get(&self.uuid).is_some_and(|(generation, with)| {
                 *generation == self.generation && *with == self.with
             }) {

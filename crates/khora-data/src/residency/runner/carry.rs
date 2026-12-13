@@ -52,7 +52,7 @@ impl<R: Residency> Runner<'_, R> {
             held.sort_by_key(|(_, generation, _)| *generation);
             held
         };
-        self.ledger.stranded.lock_recovered().clear();
+        self.ledger.next_run.stranded.lock_recovered().clear();
         let named = self.named_set();
         let mut remade = Vec::new();
         for (uuid, copy_generation, copy) in held {
@@ -62,6 +62,7 @@ impl<R: Residency> Runner<'_, R> {
             }
             if Some(uuid) == remaking || self.is_stale(uuid) {
                 self.ledger
+                    .next_run
                     .stranded
                     .lock_recovered()
                     .insert(uuid, copy_generation);
@@ -92,6 +93,7 @@ impl<R: Residency> Runner<'_, R> {
     ) {
         let mut stranded: Vec<(AssetUUID, u64)> = self
             .ledger
+            .next_run
             .stranded
             .lock_recovered()
             .iter()
@@ -120,7 +122,14 @@ impl<R: Residency> Runner<'_, R> {
         reclaimed: &mut bool,
         queue: &mut VecDeque<AssetUUID>,
     ) -> bool {
-        let Some(left) = self.ledger.stranded.lock_recovered().get(&uuid).copied() else {
+        let Some(left) = self
+            .ledger
+            .next_run
+            .stranded
+            .lock_recovered()
+            .get(&uuid)
+            .copied()
+        else {
             return true;
         };
         let copy = {
@@ -131,7 +140,7 @@ impl<R: Residency> Runner<'_, R> {
                 .filter(|_| copies.generation(&uuid) == Some(left))
         };
         let Some(copy) = copy else {
-            self.ledger.stranded.lock_recovered().remove(&uuid);
+            self.ledger.next_run.stranded.lock_recovered().remove(&uuid);
             return true;
         };
         if !self.still_wanted(uuid, &self.named_set()) {
@@ -149,7 +158,7 @@ impl<R: Residency> Runner<'_, R> {
                 }
             }
             carried => {
-                self.ledger.stranded.lock_recovered().remove(&uuid);
+                self.ledger.next_run.stranded.lock_recovered().remove(&uuid);
                 self.carried(uuid, carried, queue);
             }
         }
@@ -158,9 +167,9 @@ impl<R: Residency> Runner<'_, R> {
 
     /// Returns whether the source of the copy of `uuid` changed since the copy was made.
     fn is_stale(&self, uuid: AssetUUID) -> bool {
-        let (source, _) = self.ledger.forms.lock_recovered().resolve(uuid);
+        let (source, _) = self.ledger.lineage.forms.lock_recovered().resolve(uuid);
         let current = self.sources.read_recovered().generation(&source);
-        self.ledger.made.lock_recovered().source_of(&uuid) != current
+        self.ledger.lineage.made.lock_recovered().source_of(&uuid) != current
     }
 
     /// Carries the copy of `uuid` onto the room a reclaim gave back.
@@ -175,6 +184,7 @@ impl<R: Residency> Runner<'_, R> {
         match R::carry(copy, target) {
             Some(Err(refusal)) if refusal.no_room => {
                 self.ledger
+                    .next_run
                     .stranded
                     .lock_recovered()
                     .insert(uuid, copy_generation);
@@ -192,7 +202,7 @@ impl<R: Residency> Runner<'_, R> {
         queue: &mut VecDeque<AssetUUID>,
     ) {
         let made = {
-            let made = self.ledger.made.lock_recovered();
+            let made = self.ledger.lineage.made.lock_recovered();
             made.source_of(&uuid).zip(made.with_of(&uuid))
         };
         match (carried, made) {
@@ -210,7 +220,7 @@ impl<R: Residency> Runner<'_, R> {
                     log::error!("{refusal}");
                 }
                 self.retire(&uuid);
-                self.ledger.made.lock_recovered().forget_copy(&uuid);
+                self.ledger.lineage.made.lock_recovered().forget_copy(&uuid);
                 queue.push_back(uuid);
             }
         }
@@ -228,7 +238,7 @@ impl<R: Residency> Runner<'_, R> {
     /// Returns whether the copy of `uuid` is still wanted: its source named
     /// as the residency reads it, or the copy depended on.
     fn still_wanted(&self, uuid: AssetUUID, named: &NamedSet) -> bool {
-        let (source, form) = self.ledger.forms.lock_recovered().resolve(uuid);
+        let (source, form) = self.ledger.lineage.forms.lock_recovered().resolve(uuid);
         let kind = <R::Source as Asset>::KIND;
         let by_name = form == <R::Form as Form>::BASE
             && match self.registration.wanted {

@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 use khora_core::sync::LockExt;
 
-use super::{CopyDevice, CopyRequest};
+use crate::residency::runner::{CopyDevice, CopyRequest};
 
 /// The copies of the device `D` chained in the pass being made, kept in the asset store.
 ///

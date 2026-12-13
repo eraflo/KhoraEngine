@@ -194,17 +194,28 @@ resolver, the intake of what was decoded, the reload.
 A residency registered with `register_residency!(R, wanted = …, after = [...])`
 is run by one generic `DataSystem` body, `run_residency::<R>`
 (`khora-data/src/residency/runner/`). It keeps what it knows beside the copies,
-in the asset store (`AssetStore::ledger::<ResidencyLedger<R>>()`):
+in the asset store (`AssetStore::ledger::<ResidencyLedger<R>>()`), in five parts:
 
-- **`MadeFrom`**: for each copy, the **generation** of the source it was made
-  from and of each dependency's device copy. The store gives every value it
-  inserts a generation it never gives again (`Assets::generation`); the same
-  value stored again keeps its own. A record holds no handle, so it keeps no copy
-  alive.
-- the copies **retired** this frame, released at the next `Maintenance`;
-- the copies **superseded**: replaced by a newer one, each kept with what it
-  was made with until no copy is made with it any more;
-- the uuids a dependent residency **asked** for.
+- **the lineage**: for each copy (`MadeFrom`), the **generation** of the source
+  it was made from and of each dependency's device copy; the form of a copy made
+  in another form than its base, and the base a derived form is made on. The
+  store gives every value it inserts a generation it never gives again
+  (`Assets::generation`); the same value stored again keeps its own. A record
+  holds no handle, so it keeps no copy alive;
+- **the releases**: the copies **retired** this frame, released at the next
+  `Maintenance`, and the copies **superseded**, replaced by a newer one, each
+  kept with what it was made with until no copy is made with it any more;
+- **off the frame**: the copies filed to be made off the frame, until they land
+  (see [Copies made off the frame](#copies-made-off-the-frame));
+- **the refusals**: the copies whose last make the device refused, tried again
+  on the next run, each refusal logged once;
+- **the next run**: the uuids a dependent residency **asked** for, and the
+  copies a reclaim left where they stood, carried on a later run.
+
+The runner's files follow the same lines: `ledger/` holds these parts,
+`off_frame/` the requests, passes and landing of copies made off the frame,
+`registration/` what the eviction and the other residencies reach of a
+residency without its type.
 
 `wanted` says which sources get a copy: `Named`, what a component, a resource or
 a script field names (a mesh); `Dependency`, what another residency's sources

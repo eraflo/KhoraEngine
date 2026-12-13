@@ -17,8 +17,8 @@
 use khora_core::asset::{AssetHandle, AssetUUID, Stored};
 use khora_core::sync::RwLockExt;
 
-use super::{MadeWith, PendingCopies, Ticket};
 use crate::assets::AssetStore;
+use crate::residency::runner::{MadeWith, PendingCopies, Ticket};
 
 /// The device copies a make reads: each copy made earlier in its pass by its ticket, any other in the store.
 pub struct Copies<'a> {

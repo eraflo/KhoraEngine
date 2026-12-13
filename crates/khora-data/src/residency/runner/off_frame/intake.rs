@@ -17,9 +17,9 @@
 use khora_core::lane::{OutputDeck, Reserve};
 use khora_core::Runtime;
 
-use super::MadeCopy;
 use crate::assets::AssetStore;
 use crate::ecs::{DataSystemRegistration, Role, SystemContext, TickPhase, World};
+use crate::residency::runner::MadeCopy;
 
 /// Lands every copy made off the frame that the runtime's reserve holds.
 ///

@@ -21,9 +21,10 @@ use khora_core::residency::{Form, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
-use super::registration::retire_copy;
-use super::{CopyPass, MadeOffFrame, ResidencyLedger, ResidencyRegistration, Wanted};
+use super::retire_copy;
+use super::ResidencyRegistration;
 use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
+use crate::residency::runner::{CopyPass, MadeOffFrame, ResidencyLedger, Wanted};
 
 /// What the runner, the eviction and the other residencies do with one
 /// residency's copies, without knowing its type.
@@ -72,33 +73,34 @@ pub trait ResidencyCopies: Send + Sync {
 }
 
 /// Whether a residency's copies are chained in its device's passes.
-pub(super) trait Chaining<R> {
+pub(in crate::residency::runner) trait Chaining<R> {
     /// Chains `R`'s copies linked to `made`, a copy the pass made.
     fn chain(store: &AssetStore, made: AssetUUID, pass: &mut CopyPass);
 }
 
 /// A residency made on the frame: nothing chained.
-pub(super) struct OnTheFrame;
+pub(in crate::residency::runner) struct OnTheFrame;
 
 impl<R: Residency> Chaining<R> for OnTheFrame {
     fn chain(_: &AssetStore, _: AssetUUID, _: &mut CopyPass) {}
 }
 
 /// A residency made off the frame: its copies chained in its device's passes.
-pub(super) struct OffTheFrame;
+pub(in crate::residency::runner) struct OffTheFrame;
 
 impl<R: MadeOffFrame> Chaining<R> for OffTheFrame {
     fn chain(store: &AssetStore, made: AssetUUID, pass: &mut CopyPass) {
-        super::chain::chain::<R>(store, made, pass);
+        crate::residency::runner::off_frame::chain::<R>(store, made, pass);
     }
 }
 
 /// The copies of the residency `R`, chained as `C` says.
-pub(super) struct Of<R, C>(PhantomData<fn() -> (R, C)>);
+pub(in crate::residency::runner) struct Of<R, C>(PhantomData<fn() -> (R, C)>);
 
 impl<R: Residency, C: Chaining<R> + 'static> Of<R, C> {
     /// The one value of `Of<R, C>`, as a registration holds it.
-    pub(super) const COPIES: &'static dyn ResidencyCopies = &Of::<R, C>(PhantomData);
+    pub(in crate::residency::runner) const COPIES: &'static dyn ResidencyCopies =
+        &Of::<R, C>(PhantomData);
 }
 
 impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
@@ -111,7 +113,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         };
         let ledger = store.ledger::<ResidencyLedger<R>>();
         let retired: Vec<AssetHandle<R::Resident>> =
-            std::mem::take(&mut *ledger.retired.lock_recovered());
+            std::mem::take(&mut *ledger.releases.retired.lock_recovered());
         for copy in &retired {
             R::release(copy, &mut target);
         }
@@ -119,7 +121,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         // A superseded copy goes once no copy was made with it: none held or in
         // flight, of any residency, and none of the superseded copies kept here,
         // which are looked at again once one is released (a derived form's base).
-        let mut kept = std::mem::take(&mut *ledger.superseded.lock_recovered());
+        let mut kept = std::mem::take(&mut *ledger.releases.superseded.lock_recovered());
         let registration = ResidencyRegistration::named(R::NAME);
         let mut released = 0;
         loop {
@@ -143,7 +145,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             R::release(&copy.copy, &mut target);
             released += 1;
         }
-        ledger.superseded.lock_recovered().extend(kept);
+        ledger.releases.superseded.lock_recovered().extend(kept);
         retired.len() + released
     }
 
@@ -169,7 +171,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
 
         // A copy that waits or was refused, holds no room and that nothing wants is
         // forgotten, outside the budget, and with it its hold on its dependencies.
-        let pending: Vec<AssetUUID> = ledger.made.lock_recovered().pending().collect();
+        let pending: Vec<AssetUUID> = ledger.lineage.made.lock_recovered().pending().collect();
         let dropped: Vec<AssetUUID> = {
             let held = copies.read_recovered();
             pending
@@ -178,10 +180,10 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
                 .collect()
         };
         if !dropped.is_empty() {
-            let mut made = ledger.made.lock_recovered();
-            let mut forms = ledger.forms.lock_recovered();
-            let mut bases = ledger.bases.lock_recovered();
-            let mut failing = ledger.failing.lock_recovered();
+            let mut made = ledger.lineage.made.lock_recovered();
+            let mut forms = ledger.lineage.forms.lock_recovered();
+            let mut bases = ledger.lineage.bases.lock_recovered();
+            let mut failing = ledger.refusals.failing.lock_recovered();
             for uuid in &dropped {
                 made.forget(uuid);
                 forms.forget(*uuid);
@@ -208,10 +210,10 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         let mut evicted = 0;
         for uuid in unwanted {
             let copy = copies.write_recovered().remove(&uuid);
-            ledger.made.lock_recovered().forget(&uuid);
-            ledger.forms.lock_recovered().forget(uuid);
-            ledger.bases.lock_recovered().remove(&uuid);
-            ledger.failing.lock_recovered().remove(&uuid);
+            ledger.lineage.made.lock_recovered().forget(&uuid);
+            ledger.lineage.forms.lock_recovered().forget(uuid);
+            ledger.lineage.bases.lock_recovered().remove(&uuid);
+            ledger.refusals.failing.lock_recovered().remove(&uuid);
             if let Some(copy) = copy {
                 R::release(&copy, &mut target);
                 evicted += 1;
@@ -237,8 +239,8 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             return;
         };
         let ledger = store.ledger::<ResidencyLedger<R>>();
-        let copy = ledger.forms.lock_recovered().insert(uuid, form);
-        ledger.asked.lock_recovered().insert(copy);
+        let copy = ledger.lineage.forms.lock_recovered().insert(uuid, form);
+        ledger.next_run.asked.lock_recovered().insert(copy);
     }
 
     fn depends_on(&self, store: &AssetStore, uuid: AssetUUID) -> bool {
@@ -255,6 +257,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
     fn unbind(&self, store: &AssetStore, dependency: AssetUUID) {
         let bound: Vec<AssetUUID> = store
             .ledger::<ResidencyLedger<R>>()
+            .lineage
             .made
             .lock_recovered()
             .dependents_of(&dependency)
@@ -272,16 +275,21 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
 
     fn current_copy(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
         let ledger = store.ledger::<ResidencyLedger<R>>();
-        if ledger.in_flight.lock_recovered().contains_key(&uuid) {
+        if ledger
+            .off_frame
+            .in_flight
+            .lock_recovered()
+            .contains_key(&uuid)
+        {
             return None;
         }
         let copy = self.copy_generation(store, uuid)?;
-        let (source, _) = ledger.forms.lock_recovered().resolve(uuid);
+        let (source, _) = ledger.lineage.forms.lock_recovered().resolve(uuid);
         let source = store
             .store::<R::Source>()
             .read_recovered()
             .generation(&source)?;
-        let made_from = ledger.made.lock_recovered().source_of(&uuid);
+        let made_from = ledger.lineage.made.lock_recovered().source_of(&uuid);
         (made_from == Some(source)).then_some(copy)
     }
 
@@ -292,11 +300,12 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
     fn wake(&self, store: &AssetStore, dependency: AssetUUID) {
         let ledger = store.ledger::<ResidencyLedger<R>>();
         let woken: Vec<AssetUUID> = ledger
+            .lineage
             .made
             .lock_recovered()
             .dependents_of(&dependency)
             .collect();
-        ledger.asked.lock_recovered().extend(woken);
+        ledger.next_run.asked.lock_recovered().extend(woken);
     }
 
     fn chain(&self, store: &AssetStore, made: AssetUUID, pass: &mut CopyPass) {

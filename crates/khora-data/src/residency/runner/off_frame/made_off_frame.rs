@@ -16,7 +16,7 @@
 
 use khora_core::residency::Residency;
 
-use super::{Copies, CopyDevice};
+use crate::residency::runner::{Copies, CopyDevice};
 
 /// A residency whose copies are made off the frame, on what its device's kind of work reaches.
 pub trait MadeOffFrame: Residency {

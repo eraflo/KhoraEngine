@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use khora_core::asset::AssetUUID;
 use khora_core::sync::LockExt;
 
-use super::{MadeWith, RequestHold};
+use crate::residency::runner::{MadeWith, RequestHold};
 
 /// The dependencies' copies each request of a residency out of the runner is
 /// made with, from its filing until it lands or is abandoned.
@@ -52,12 +52,12 @@ impl RequestsOut {
     }
 
     /// Ends the request `id`.
-    pub(super) fn release(&self, id: u64) {
+    pub(in crate::residency::runner) fn release(&self, id: u64) {
         self.held.lock_recovered().remove(&id);
     }
 
     /// Returns what the request `id` is made with.
-    pub(super) fn with_of(&self, id: u64) -> MadeWith {
+    pub(in crate::residency::runner) fn with_of(&self, id: u64) -> MadeWith {
         self.held
             .lock_recovered()
             .get(&id)

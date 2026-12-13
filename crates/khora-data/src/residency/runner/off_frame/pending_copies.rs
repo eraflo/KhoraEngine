@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use khora_core::asset::{AssetHandle, Stored};
 use khora_core::sync::LockExt;
 
-use super::Ticket;
+use crate::residency::runner::Ticket;
 
 /// The copies of `T` made in a pass and not landed yet, each under its ticket.
 ///

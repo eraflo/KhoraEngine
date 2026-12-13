@@ -18,18 +18,22 @@ use khora_core::asset::AssetUUID;
 use khora_core::residency::{Form, Needed};
 use khora_core::sync::{LockExt, RwLockExt};
 
-use super::{
+use crate::assets::AssetStore;
+use crate::residency::runner::{
     ChainedRequests, CopyPass, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
     ResidencyRegistration, Wanted,
 };
-use crate::assets::AssetStore;
 
 /// Chains, in `pass`, the copies of `R` linked to the copy of `made` the pass just made.
 ///
 /// A copy is chained when every copy it is made on was made in the pass, or
 /// is current in the store; it is then made in the pass, on what the pass
 /// made, and lands at the same boundary. Any other waits for its runner.
-pub(super) fn chain<R: MadeOffFrame>(store: &AssetStore, made: AssetUUID, pass: &mut CopyPass) {
+pub(in crate::residency::runner) fn chain<R: MadeOffFrame>(
+    store: &AssetStore,
+    made: AssetUUID,
+    pass: &mut CopyPass,
+) {
     if !pass.is_on::<R::Device>() {
         return;
     }
@@ -37,7 +41,12 @@ pub(super) fn chain<R: MadeOffFrame>(store: &AssetStore, made: AssetUUID, pass: 
         return;
     };
     let ledger = store.ledger::<ResidencyLedger<R>>();
-    let linked: Vec<AssetUUID> = ledger.made.lock_recovered().dependents_of(&made).collect();
+    let linked: Vec<AssetUUID> = ledger
+        .lineage
+        .made
+        .lock_recovered()
+        .dependents_of(&made)
+        .collect();
     for uuid in linked {
         if !pass.take(uuid) {
             continue;
@@ -59,7 +68,7 @@ fn chained<R: MadeOffFrame>(
     uuid: AssetUUID,
     pass: &CopyPass,
 ) -> Option<CopyRequest<R::Device>> {
-    let (source_uuid, form) = ledger.forms.lock_recovered().resolve(uuid);
+    let (source_uuid, form) = ledger.lineage.forms.lock_recovered().resolve(uuid);
     let (source, generation) = {
         let sources = store.store::<R::Source>();
         let sources = sources.read_recovered();
@@ -74,7 +83,7 @@ fn chained<R: MadeOffFrame>(
     }
 
     // What the copy is made on, in the order its runner records it.
-    let base = ledger.bases.lock_recovered().get(&uuid).copied();
+    let base = ledger.lineage.bases.lock_recovered().get(&uuid).copied();
     let on: Vec<(AssetUUID, &ResidencyRegistration)> = match base {
         Some(base) => vec![(base, registration)],
         None => {
@@ -112,8 +121,9 @@ fn chained<R: MadeOffFrame>(
     if !on_the_pass {
         return None;
     }
-    let hold = ledger.out.hold(with.clone());
+    let hold = ledger.off_frame.out.hold(with.clone());
     ledger
+        .off_frame
         .in_flight
         .lock_recovered()
         .insert(uuid, (generation, with.clone()));
