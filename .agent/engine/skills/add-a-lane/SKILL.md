@@ -16,8 +16,8 @@ installed **layer**, every frame, without the agent. Trait: `crates/khora-core/s
    [`add-a-family`](../add-a-family/SKILL.md). Model: `crates/khora-lanes/src/audio/spatial_mixing.rs`.
 2. **Its inputs** as a struct deriving `LaneInputs` (`khora_macros::LaneInputs`); each field names its
    source: `#[bus]` a View (`&'f V`; `#[bus(validate)]` runs its `Validate` check), `#[frame]` the frame's
-   target (`Target`, `SceneTarget`) or `ClearColor`, `#[deck]` a slot an earlier phase wrote (`Option<&'f T>`), `#[resident]` an
-   asset's device copy (`&'f Resident<R>`), `#[resource]` a runtime entry read without locking,
+   target (`Target`, `SceneTarget`) or `ClearColor`, `#[deck]` a slot an earlier phase wrote (`Option<&'f T>`), `#[resource]` a runtime
+   entry read without locking (an asset's device copy is read from the `AssetStore` this way),
    `#[locked]` one locked for the record (`Locked<'f, T>`), `#[take]` the family's `Take` mailbox,
    `#[budget]` the time lent (`Option<Budget>`). These are the family's contention: declare only what the
    lane reads. Never reach the `World`.

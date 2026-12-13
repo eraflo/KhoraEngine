@@ -33,12 +33,9 @@
 mod form;
 mod needed;
 
-use std::collections::HashMap;
 use std::fmt;
-use std::sync::RwLock;
 
-use crate::asset::{Asset, AssetHandle, AssetUUID, Stored};
-use crate::sync::RwLockExt;
+use crate::asset::{Asset, Stored};
 use crate::Runtime;
 
 pub use form::Form;
@@ -56,9 +53,6 @@ pub enum DeviceClass {
     /// Any other device a backend brings.
     Other,
 }
-
-/// What a resident is kept under: the asset it was made from.
-pub type ResidentKey = AssetUUID;
 
 /// Why a residency could not make a resident.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,133 +183,18 @@ pub trait Residency: Send + Sync + 'static {
     fn reclaim(_target: &mut Self::Target<'_>) -> bool {
         false
     }
-}
 
-/// One resident and the copy of the source it was made from.
-struct Entry<R: Residency> {
-    /// `None` for a resident placed by hand: no source copy vouches for it,
-    /// so [`Resident::ensure`] makes it again from the first source it sees.
-    source: Option<AssetHandle<R::Source>>,
-    resident: R::Resident,
-}
-
-/// The residents of one residency, each keyed by its asset.
-///
-/// Each entry holds the source copy it was made from — a clone of its
-/// handle, so that copy stays alive and no later copy can be mistaken for it.
-/// [`ensure`](Self::ensure) compares that copy with the one the asset store
-/// holds now: the same copy reuses the resident, another makes it again.
-pub struct Resident<R: Residency> {
-    entries: RwLock<HashMap<ResidentKey, Entry<R>>>,
-}
-
-impl<R: Residency> Default for Resident<R> {
-    fn default() -> Self {
-        Self {
-            entries: RwLock::new(HashMap::new()),
-        }
-    }
-}
-
-impl<R: Residency> Resident<R>
-where
-    R::Resident: Clone,
-{
-    /// Returns an empty store.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns the resident kept under `key`, whatever copy it was made from.
-    pub fn get(&self, key: &ResidentKey) -> Option<R::Resident> {
-        self.entries
-            .read_recovered()
-            .get(key)
-            .map(|entry| entry.resident.clone())
-    }
-
-    /// Returns the resident of `source` under `key`, made on `target` unless kept from this copy.
+    /// Returns `copy` carried onto the room [`reclaim`](Self::reclaim) gave back, or `None` to make it again from its source.
     ///
-    /// A new resident replaces and releases the stale one; a failed make keeps
-    /// the stale one, the last good copy on the device.
-    ///
-    /// # Errors
-    ///
-    /// The [`ResidencyError`] of a failed [`Residency::make`].
-    pub fn ensure(
-        &self,
-        key: ResidentKey,
-        source: &AssetHandle<R::Source>,
-        target: &mut R::Target<'_>,
-    ) -> Result<R::Resident, ResidencyError> {
-        if let Some(entry) = self.entries.read_recovered().get(&key) {
-            if entry.source.as_ref() == Some(source) {
-                return Ok(entry.resident.clone());
-            }
-        }
-        let resident = R::make(source, <R::Form as Form>::BASE, target)?;
-        let stale = self.entries.write_recovered().insert(
-            key,
-            Entry {
-                source: Some(source.clone()),
-                resident: resident.clone(),
-            },
-        );
-        if let Some(stale) = stale {
-            R::release(&stale.resident, target);
-        }
-        Ok(resident)
-    }
-
-    /// Keeps `resident` under `key` with no source copy behind it. The next
-    /// [`ensure`](Self::ensure) of `key` makes it again from its source.
-    pub fn insert(&self, key: ResidentKey, resident: R::Resident) {
-        self.entries.write_recovered().insert(
-            key,
-            Entry {
-                source: None,
-                resident,
-            },
-        );
-    }
-
-    /// Removes the resident under `key` and releases it on `target`.
-    pub fn evict(&self, key: &ResidentKey, target: &mut R::Target<'_>) {
-        let removed = self.entries.write_recovered().remove(key);
-        if let Some(entry) = removed {
-            R::release(&entry.resident, target);
-        }
-    }
-
-    /// Removes every resident and releases each on `target`, for a target
-    /// made again whole, such as an atlas rebuilt.
-    pub fn evict_all(&self, target: &mut R::Target<'_>) {
-        let removed = std::mem::take(&mut *self.entries.write_recovered());
-        for entry in removed.into_values() {
-            R::release(&entry.resident, target);
-        }
-    }
-
-    /// Returns the source copy the resident under `key` was made from.
-    ///
-    /// `None` when nothing is kept under `key`, or the resident was placed by
-    /// hand.
-    pub fn source(&self, key: &ResidentKey) -> Option<AssetHandle<R::Source>> {
-        self.entries
-            .read_recovered()
-            .get(key)
-            .and_then(|entry| entry.source.clone())
-    }
-
-    /// Returns the number of residents kept.
-    pub fn len(&self) -> usize {
-        self.entries.read_recovered().len()
-    }
-
-    /// Returns whether no resident is kept.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
+    /// A carried copy keeps the source generation and the dependencies it was
+    /// made with: it is not made again. `Some(Err(_))` when the target refuses
+    /// it, or has no room for it. `None` by default.
+    fn carry(
+        copy: &Self::Resident,
+        target: &mut Self::Target<'_>,
+    ) -> Option<Result<Self::Resident, ResidencyError>> {
+        let _ = (copy, target);
+        None
     }
 }
 

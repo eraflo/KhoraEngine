@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::{AssetHandle, AssetUUID};
-use khora_core::residency::Residency;
+use khora_core::residency::{Residency, ResidencyError};
 use khora_core::sync::LockExt;
 
 use super::{FormIndex, MadeFrom, MadeWith, RequestsOut, Superseded};
@@ -47,6 +47,11 @@ pub struct ResidencyLedger<R: Residency> {
     pub(crate) bases: Mutex<HashMap<AssetUUID, AssetUUID>>,
     /// The copies whose last make the device refused, until one lands.
     pub(crate) failing: Mutex<HashSet<AssetUUID>>,
+    /// The copies a reclaim found no room to carry, each with the generation
+    /// of the copy left on the room given back: carried on a later run.
+    pub(crate) stranded: Mutex<HashMap<AssetUUID, u64>>,
+    /// The source generation each refused copy was last logged for: a refusal is logged once.
+    pub(crate) logged: Mutex<HashMap<AssetUUID, u64>>,
 }
 
 impl<R: Residency> Default for ResidencyLedger<R> {
@@ -61,6 +66,8 @@ impl<R: Residency> Default for ResidencyLedger<R> {
             in_flight: Mutex::new(HashMap::new()),
             bases: Mutex::new(HashMap::new()),
             failing: Mutex::new(HashSet::new()),
+            stranded: Mutex::new(HashMap::new()),
+            logged: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -88,6 +95,14 @@ impl<R: Residency> ResidencyLedger<R> {
                 .lock_recovered()
                 .iter()
                 .any(|kept| kept.made_with(dependency, generation))
+    }
+
+    /// Logs `refusal` of the copy of `uuid` made from the source generation
+    /// `source`, unless it was logged for that generation already.
+    pub(crate) fn log_refusal(&self, uuid: AssetUUID, source: u64, refusal: &ResidencyError) {
+        if self.logged.lock_recovered().insert(uuid, source) != Some(source) {
+            log::error!("{refusal}");
+        }
     }
 
     /// Records that the device refused the copy of `uuid`: tried again on the next run.

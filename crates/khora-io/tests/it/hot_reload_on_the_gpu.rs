@@ -131,6 +131,16 @@ impl CommandEncoder for UnrecordedEncoder {
     ) {
         unreachable!("a residency copies no buffer")
     }
+    fn copy_texture_to_texture(
+        &mut self,
+        _source: khora_core::renderer::api::resource::TextureId,
+        _source_origin: khora_core::math::Origin3D,
+        _destination: khora_core::renderer::api::resource::TextureId,
+        _destination_origin: khora_core::math::Origin3D,
+        _size: khora_core::math::Extent3D,
+    ) {
+        unreachable!("a residency copies no texture")
+    }
     fn finish(self: Box<Self>) -> Option<CommandBufferId> {
         Some(self.buffer)
     }

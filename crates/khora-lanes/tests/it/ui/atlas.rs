@@ -55,7 +55,7 @@ fn the_atlas_bind_group_is_kept_while_the_atlas_view_is_unchanged() {
     ui.record(&scene).recorded();
     let first = ui.quad_pass(0).bind_group(2).expect("the atlas");
     let bind_groups = ui.device.made_of(GpuKind::BindGroup).len();
-    scene.atlas.insert_rect(
+    scene.place(
         khora_core::asset::AssetUUID::new_v5("placed since"),
         super::fixtures::rect(0.0, 0.0, 0.5, 0.5),
     );

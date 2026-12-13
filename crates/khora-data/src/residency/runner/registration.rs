@@ -109,10 +109,23 @@ impl ResidencyRegistration {
         inventory::iter::<Self>.into_iter()
     }
 
+    /// Returns the residencies whose copies may be made on this one's.
+    ///
+    /// Another residency's copies are made only on a `Dependency` residency's,
+    /// the one making their kind ([`dependency_of_kind`](Self::dependency_of_kind)):
+    /// a copy of another residency under the same uuid (a UI image of a
+    /// texture a material binds) is not what they are made on. A residency's
+    /// own copies may be made on it, as a derived form on its base.
+    pub fn depending_on(&self) -> impl Iterator<Item = &'static Self> + '_ {
+        Self::dependents().filter(move |dependent| {
+            self.wanted == Wanted::Dependency || dependent.name == self.name
+        })
+    }
+
     /// Returns whether a residency depending on this one wants the copy of `uuid`.
     pub fn wanted_as_dependency(&self, store: &AssetStore, uuid: AssetUUID) -> bool {
-        let _ = self;
-        Self::dependents().any(|dependent| dependent.copies.depends_on(store, uuid))
+        self.depending_on()
+            .any(|dependent| dependent.copies.depends_on(store, uuid))
     }
 }
 
@@ -182,7 +195,10 @@ pub(super) fn retire_taken<R: Residency>(
         .retired
         .lock_recovered()
         .push(stale);
-    for dependent in ResidencyRegistration::dependents() {
+    let Some(registration) = ResidencyRegistration::named(R::NAME) else {
+        return;
+    };
+    for dependent in registration.depending_on() {
         dependent.copies.unbind(store, uuid);
     }
 }
@@ -191,8 +207,11 @@ pub(super) fn retire_taken<R: Residency>(
 ///
 /// A copy waiting for that copy to be made again is made on the one held: a
 /// refusal brings no arrival to wake it.
-pub(super) fn wake_dependents(store: &AssetStore, uuid: AssetUUID) {
-    for dependent in ResidencyRegistration::dependents() {
+pub(super) fn wake_dependents<R: Residency>(store: &AssetStore, uuid: AssetUUID) {
+    let Some(registration) = ResidencyRegistration::named(R::NAME) else {
+        return;
+    };
+    for dependent in registration.depending_on() {
         dependent.copies.wake(store, uuid);
     }
 }
@@ -200,7 +219,36 @@ pub(super) fn wake_dependents(store: &AssetStore, uuid: AssetUUID) {
 #[cfg(test)]
 mod tests {
     use super::ResidencyRegistration;
-    use crate::residency::{MeshOnGpu, Wanted};
+    use crate::residency::{ImageOnGpu, MaterialOnGpu, MeshOnGpu, TextureOnGpu, Wanted};
+    use khora_core::residency::Residency;
+
+    /// The names of the residencies whose copies may be made on `name`'s.
+    fn depending_on(name: &str) -> Vec<&'static str> {
+        let registration = ResidencyRegistration::named(name).expect("a registered residency");
+        registration
+            .depending_on()
+            .map(|dependent| dependent.name)
+            .collect()
+    }
+
+    /// **Only a `Dependency` residency has other residencies made on it**;
+    /// every residency may have its own copies made on it.
+    #[test]
+    fn depending_on_reaches_others_only_from_a_dependency_residency() {
+        let on_textures = depending_on(TextureOnGpu::NAME);
+        assert!(on_textures.contains(&MaterialOnGpu::NAME));
+        assert!(
+            on_textures.contains(&TextureOnGpu::NAME),
+            "its derived forms"
+        );
+
+        assert_eq!(
+            depending_on(ImageOnGpu::NAME),
+            vec![ImageOnGpu::NAME],
+            "a UI image sharing a texture's uuid has no material made on it"
+        );
+        assert_eq!(depending_on(MeshOnGpu::NAME), vec![MeshOnGpu::NAME]);
+    }
 
     #[test]
     fn of_off_frame_registers_the_residency_of_does() {

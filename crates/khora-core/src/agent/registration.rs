@@ -239,7 +239,7 @@ pub fn check_registrations_in(
                     });
                 }
                 match input.kind {
-                    SourceKind::Resource | SourceKind::Locked | SourceKind::Resident
+                    SourceKind::Resource | SourceKind::Locked
                         if !input.optional && !runtime.holds(input.ty) =>
                     {
                         return Err(BootError::UnknownResource {

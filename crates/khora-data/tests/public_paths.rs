@@ -2039,7 +2039,12 @@ fn module_residency_paths_still_resolve() {
     let _ = [
         khora_data::residency::Wanted::Named,
         khora_data::residency::Wanted::Dependency,
+        khora_data::residency::Wanted::NamedBy(&["UiImage"]),
     ];
+    let _ = type_name::<khora_data::residency::UiImageRect>();
+    let _ = |copy: khora_data::residency::UiImageRect| (copy.rect, copy.page);
+    is_copy::<khora_data::residency::UiImageRect>();
+    is_debug::<khora_data::residency::UiImageRect>();
     is_copy::<khora_data::residency::Wanted>();
     is_debug::<khora_data::residency::Wanted>();
     is_eq::<khora_data::residency::Wanted>();
@@ -2814,10 +2819,7 @@ fn module_ui_paths_still_resolve() {
     let _ = khora_data::ui::image_atlas::UiImageAtlas::new;
     let _ = khora_data::ui::image_atlas::UiImageAtlas::ensure_atlas;
     let _ = khora_data::ui::image_atlas::UiImageAtlas::lock_atlas;
-    let _ = khora_data::ui::image_atlas::UiImageAtlas::get_rect;
-    let _ = khora_data::ui::image_atlas::UiImageAtlas::insert_rect;
     let _ = khora_data::ui::image_atlas::UiImageAtlas::has_atlas;
-    let _ = khora_data::ui::image_atlas::UiImageAtlas::cache_len;
     is_default::<khora_data::ui::image_atlas::UiImageAtlas>();
     let _ = type_name::<khora_data::ui::ExtractedUiNode>();
     let _ = extracted_ui_node_fields as fn(&khora_data::ui::ExtractedUiNode);

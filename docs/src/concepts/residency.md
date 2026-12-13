@@ -47,6 +47,8 @@ pub trait Residency: Send + Sync + 'static {
     fn needs(source: &Self::Source, out: &mut Vec<Needed>) { /* its dependencies, base form */ }
     fn release(resident: &Self::Resident, target: &mut Self::Target<'_>);
     fn reclaim(target: &mut Self::Target<'_>) -> bool { false }
+    fn carry(copy: &Self::Resident, target: &mut Self::Target<'_>)
+        -> Option<Result<Self::Resident, ResidencyError>> { None }
 }
 ```
 
@@ -61,13 +63,14 @@ Four live in `khora-data/src/residency/`, all on the GPU:
 
 | Residency | Source → resident | Target | Store |
 |---|---|---|---|
-| `image_on_gpu` (`ImageOnGpu`) | `CpuTexture` → `AtlasRect` | `AtlasTarget`: the device and the UI atlas | `Resident<ImageOnGpu>`, held by the `UiImageAtlas` resource |
+| `image_on_gpu` (`ImageOnGpu`) | `CpuTexture` → `UiImageRect` | `AtlasTarget`: the device and the UI atlas | `Assets<UiImageRect>` in the `AssetStore`, kept by the runner |
 | `gpu_mesh_sync` (`MeshOnGpu`) | `Mesh` → `GpuMesh` | the `GraphicsDevice` | `Assets<GpuMesh>` in the `AssetStore`, kept by the runner |
 | `gpu_texture_sync` (`TextureOnGpu`) | `CpuTexture` → `GpuTexture`, in two forms | the `GraphicsDevice` | `Assets<GpuTexture>` in the `AssetStore`, kept by the runner |
 | `gpu_material_sync` (`MaterialOnGpu`) | a material → `GpuMaterial` | `MaterialProjector`: the device, the pipeline system, the shared sampler, the store | `Assets<GpuMaterial>` in the `AssetStore`, kept by the runner |
 
-- `image_on_gpu` places every image a `UiImage` names in the UI atlas, and is
-  the one built entirely on the store described below.
+- `image_on_gpu` places every image a `UiImage` names, and nothing else, on a
+  page of the UI atlas (`wanted = NamedBy(&["UiImage"])`); the UI lane reads
+  each image's rect from the asset store (see [The UI atlas](#the-ui-atlas-pages-carried-never-freed-rect-by-rect)).
 - `gpu_mesh_sync` is run by the **runner** (below), which keeps its copies in
   the asset store, under each mesh's uuid, where the render lanes look them up
   by the uuid an entity's `AssetRef<Mesh>` names. A mesh shared by many entities is
@@ -113,10 +116,10 @@ is not a residency: a glyph is not an asset.
 <ol class="kp-steps-text">
 <li><strong>A name.</strong> An entity's <code>UiImage</code> holds the image's uuid. Nothing of the file is in memory yet.</li>
 <li><strong>Decoded off the frame.</strong> The resolver asks the asset service; the <code>loading</code> family decodes the file away from the frame, and the <code>CpuTexture</code> lands in the asset store at a frame boundary.</li>
-<li><strong>Made resident.</strong> At <code>PreExtract</code>, <code>image_on_gpu</code> asks its store to ensure the image. Nothing is kept under its uuid, so the residency places it in the atlas; the store keeps the rect beside the copy it was made from.</li>
+<li><strong>Made resident.</strong> At <code>PreExtract</code>, the runner of <code>image_on_gpu</code> reads the arrival. A <code>UiImage</code> names it and it has no copy, so the residency places it on the atlas's live page; its rect is kept in the asset store under the image's uuid.</li>
 <li><strong>Read, and kept.</strong> The UI lane samples the atlas at that rect. Later frames find the same copy and upload nothing.</li>
-<li><strong>The file changes.</strong> The reload puts a new copy in the asset store under the same uuid. The store sees another copy: it makes the image again and releases the old rect.</li>
-<li><strong>Refused.</strong> The atlas has no room. It is built again, once in that run, from the images in use; an image that still does not fit is logged once and waits until an image in use goes away. The last good rect of an image too large for any atlas stays.</li>
+<li><strong>The file changes.</strong> The reload puts a new copy in the asset store under the same uuid. The runner reads the arrival: it places the image again and releases the old rect at the maintenance.</li>
+<li><strong>Refused.</strong> The page has no room. If it holds rects released since it was started, a fresh page is started, once in that run, and the images still shown are carried onto it by the device; otherwise the image waits for room. The last good rect of an image too large for any page stays.</li>
 </ol>
 </figure>
 
@@ -352,42 +355,16 @@ stored values name. An evicted source named again is made resident again, as for
 an undone delete or a respawn. The material residency observes
 `AssetRef<Box<dyn Material>>` the same way.
 
-`image_on_gpu` collects, each frame, the textures every `UiImage` names.
+A `NamedBy` residency (`image_on_gpu`) reads only its listed holders: what they
+named since its last run (their `Changed<…>`), and the arrivals they name. A
+source something else names (a material's texture, an environment map) gets
+no copy, and a frame where no `UiImage` changed reads none.
 
 So a mesh that lands is uploaded at the next `PreExtract`, once for every entity
 naming it, and a frame where nothing arrived and no reference changed costs a
 read of an empty journal. When a mesh or a material changes, the reload replaces
 its copy in the store; the next residency run reads that arrival and uploads the
 new copy, and the entities, which hold only the uuid, draw it.
-
-## The store: made once per copy
-
-`Resident<R>` (`khora-core/src/residency/mod.rs`) is the store of one residency:
-for each asset uuid, one resident and the copy of the source it was made from (a
-clone of its handle, so that copy stays alive and no later copy can be mistaken
-for it).
-
-<div class="kp-figure-frame">
-
-{{#include ../images/residency/ensure.svg}}
-
-</div>
-
-| Call | Does |
-|---|---|
-| `ensure(key, source, target)` | returns the resident made from this copy, making it on `target` if the entry was made from another copy or none; a new resident replaces the stale one, which is released |
-| `get(key)` | the resident kept under `key`, whatever copy it was made from |
-| `insert(key, resident)` | keeps a resident placed by hand, with no copy behind it: the next `ensure` makes it again from its source |
-| `evict(key, target)` | removes the resident and releases it |
-| `evict_all(target)` | removes every resident and releases each, for a target made again whole |
-| `source(key)` | the copy the resident under `key` was made from; none for one placed by hand |
-
-Hot reload is the store's job, not each residency's: a residency only says how to
-make and release. A lane reads a residency's store as an input of its own, a
-`#[resident]` field of type `&'f Resident<R>`, which its contention declares as a
-read (see [Agents and Lanes](./agents-and-lanes.md)); the store is then a runtime
-resource. The UI lane reads the atlas through the `UiImageAtlas` resource, which
-holds the store.
 
 ## Refusals and retries
 
@@ -398,13 +375,17 @@ caller decides what is kept.
 
 | What is refused | What happens |
 |---|---|
-| An image the atlas has no room for | The atlas is built again from the images in use, at most once a run (see below). An image the rebuilt atlas still has no room for is left out, logged once as a warning, and tried again once an image in use then goes away or is replaced. |
-| An image larger than an empty atlas | No rebuild could hold it, so none is made. Its last good copy is drawn instead, across rebuilds. The refusal is logged once; a new copy is tried on the next frame. |
+| An image the atlas page has no room for (`no_room`) | A fresh page is started when the live one holds room lost to released rects, at most once a run, and the images still shown are carried onto it (see below). Otherwise the image waits, tried each run, until a rect is released. |
+| An image larger than an empty page | Refused: no fresh page could hold it, so none is started. Its last good copy is drawn instead, carried across fresh pages. |
 | A mesh's vertex buffer | The mesh has no GPU copy, logged as an error. The next frame tries again; once the device accepts, the mesh is uploaded under its uuid. A replaced mesh refused keeps its last good GPU copy meanwhile. |
 | A mesh's index buffer | The same, and the vertex buffer already made for it is given back to the device first. |
 | The material sampler | Made at boot on the app's device (`SharedSamplers`), shared by every material. Without it no material is made off the frame, nor on it. |
 | A texture's upload or view | The texture has no GPU copy, logged as an error, and the materials needing it wait; the next run tries again. |
 | A material's buffer, layout or bind group | That material is not uploaded this run, after a logged error, and the buffer its build made is given back. The next run tries it again; a replaced material keeps its last good GPU copy meanwhile. |
+
+Every refusal is logged once for a copy and the source generation it was made
+from: a copy refused run after run says so once, and again only when its
+source changes.
 
 What is *missing* is not a refusal. A material whose textures are not decoded yet
 waits, with no warning, until they land. A mesh with no material reference is
@@ -426,7 +407,8 @@ materials are released by the **`AssetEviction`** service
   its teardown over several frames. For a `Named` residency, a copy nothing names
   (`NamedSet::scan`: the components, the resources, the script fields, and what
   the stored values they name name in turn; a mesh made in code included); for a
-  `Dependency` residency, a copy no other copy depends on. The residencies are
+  `NamedBy` residency, a copy none of its holders names; for a `Dependency`
+  residency, a copy no other copy depends on. The residencies are
   visited dependents first, so a dependency is freed once nothing binds it.
   Retired residents do not count against the 16. A copy waiting or refused that
   nothing wants any more is forgotten, so it holds its dependencies no longer.
@@ -437,44 +419,55 @@ eviction uses skips orphan rows. Eviction removes only what nothing references,
 so it never changes what the game shows; a reference naming the asset again
 makes it resident again (see [How a residency is fed](#how-a-residency-is-fed)).
 
-### The UI atlas: rebuilt, never freed rect by rect
+### The UI atlas: pages carried, never freed rect by rect
 
-The UI atlas packs rects one after the other and cannot free one: `release` of
-an `ImageOnGpu` gives nothing back, and the rect of a replaced or no longer shown
-image is left unused. That room comes back when the atlas runs out of it. The
-first image of a run that does not fit makes `image_on_gpu` build the atlas
-again, as the glyph atlas does.
+The UI atlas (`UiImageAtlas`) packs rects one after the other on its **live
+page** and frees none alone. Each image's copy is a `UiImageRect`: its rect, and
+the number of the page it stands on. The UI lane binds the live page and draws a
+rect only from it.
 
-One rule says what the atlas draws. An image is **in use** when a live
-`UiImage` names it, whether or not the asset store holds a copy of it. For each
-image in use, the copy drawn is its current copy when that copy fits an empty
-atlas, and otherwise its **last good copy**: the one it was left out with, else
-the one its rect was made from. The last good copy also stands in while the
-store holds no copy, as while a reload decodes. An image with neither draws
-nothing. The rebuild:
+- **Room lost.** `release` of a rect (an image hidden and evicted, or replaced)
+  tells the atlas: on the live page the rect becomes room lost, which no image
+  can take again.
+- **A fresh page, only when it gives room.** When an image finds no room
+  (`no_room`), the runner calls `reclaim` once in that run. The atlas starts a
+  fresh page only when the live one holds room lost; a page full of rects still
+  drawn is not started again and again, and the image waits, tried each run,
+  until a rect is released.
+- **Carried, not made again.** On a fresh page the runner carries every copy
+  still wanted, in the order they were made (`carry`): the atlas copies each
+  rect from its old page onto the new one on the device
+  (`copy_texture_to_texture`). A carried copy keeps what it was made from, so it
+  is not made again, and its pixels are never read again from a source: a last
+  good copy (an image whose new file is too large for any page) and an image
+  whose new file is being decoded cross the fresh page as they were drawn. An
+  image whose new file has landed is not carried first: its new file is made
+  first, ahead of the images not placed yet, and its old copy is carried only if
+  that make is refused, before any image shown after it. A copy nothing wants
+  any more is taken off.
+- **Each residency on its own.** A UI image shares its uuid with the texture a
+  material binds, but no material is made on it: taking a rect off, or keeping
+  a replaced one, never looks at the materials.
+- **Left on the old page.** A copy the fresh page has no room for stays on its
+  old page, not drawn, and is carried on a later run, asking for the next fresh
+  page once room is lost again.
+- **Freed at the maintenance.** The old page is retired, not destroyed: its
+  rects are released at the maintenance, with the copies they were replaced by,
+  and the last one released destroys the page and its view.
 
-1. chooses the copy each image in use draws, before anything is evicted;
-2. makes a fresh texture, evicts every rect of the old atlas, and destroys the
-   old texture and its view. The UI lane sees the new view and binds it in place
-   of the old;
-3. uploads the chosen copies into the fresh texture, in the order the world
-   names the images, each at a new rect;
-4. leaves out the images it has no room for, each with the copy it tried: that
-   copy stays its last good copy, so a current copy too large for any atlas
-   never replaces it. They are logged once, and not tried again, nor the atlas
-   rebuilt, until an image drawn then goes away or draws another copy: only that
-   makes room. A new current copy that fits is tried at once.
-
-A run rebuilds the atlas at most once, however many images it refuses. An image
-larger than an empty atlas never causes a rebuild.
+An image larger than an empty page is refused, never short of room: it starts
+no fresh page.
 
 ## Write a residency
 
 1. Implement `Residency` for a unit type: its `NAME` (its DataSystem's name),
    its `DEVICE`, its source (an `Asset`), its resident (`Stored`) and target,
    `target`, `make` (fallible: `ResidencyError::refused`, or `no_room` when
-   `reclaim` may help) and `release`.
-2. Register it: `register_residency!(MeshOnGpu, wanted = Named);`, with
+   `reclaim` may help) and `release`; a pool that starts afresh gives `reclaim`,
+   and `carry` when its copies can move to the fresh room without their source.
+2. Register it: `register_residency!(MeshOnGpu, wanted = Named);` (or
+   `wanted = Dependency`, or `wanted = NamedBy(&["Holder"])` for what listed
+   reference holders name), with
    `after = [Other::NAME]` when its sources depend on another residency's.
 3. Readers look its copies up in the asset store, `Assets<R::Resident>`, by
    uuid (`AssetUUID::form_of` for a form other than the base). The runner

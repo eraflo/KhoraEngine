@@ -15,6 +15,7 @@
 //! Making copies: once per source, again when it is replaced or was refused, and off when it goes.
 
 use super::*;
+use crate::tests::logs::{record_warnings, warnings};
 
 /// **A landed source is made once, however many entities name it.**
 ///
@@ -188,4 +189,48 @@ fn a_source_gone_takes_its_copy_off_and_releases_it() {
         "the copy taken off is released"
     );
     assert_eq!(rig.branch_ledger().retired_count(), 0);
+}
+
+/// The refusals of the source labelled `label` logged on this thread since [`record_warnings`].
+fn refusals_logged(label: &str) -> usize {
+    let refusal = format!("the bench refuses `{label}`");
+    warnings()
+        .iter()
+        .filter(|line| line.contains(&refusal))
+        .count()
+}
+
+/// **A refusal is logged once per source generation.**
+///
+/// The target refuses every make of a source: the runner tries it again
+/// each run and logs the refusal the first time only. A new copy of the
+/// source, refused too, is logged once more, then not again.
+#[test]
+fn a_refusal_is_logged_once_per_source_generation() {
+    record_warnings();
+    let mut rig = Rig::new();
+    let elm = AssetUUID::new_v5("branches/elm");
+    rig.name(elm);
+    rig.bench().refuse("elm");
+    rig.land_branch(elm, "elm", &[]);
+    rig.frames(3);
+    assert_eq!(
+        rig.bench().attempts_of("elm"),
+        3,
+        "the premise: the refused make is tried each run"
+    );
+    assert_eq!(refusals_logged("elm"), 1, "logged the first time only");
+
+    rig.land_branch(elm, "elm", &[]);
+    rig.frames(3);
+    assert_eq!(
+        rig.bench().attempts_of("elm"),
+        6,
+        "the premise: the new copy is tried each run too"
+    );
+    assert_eq!(
+        refusals_logged("elm"),
+        2,
+        "a new source generation is logged once more"
+    );
 }

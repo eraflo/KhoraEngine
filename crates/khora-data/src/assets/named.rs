@@ -30,6 +30,8 @@ use crate::ecs::World;
 pub struct NamedSet {
     /// Every named asset, by uuid and kind.
     named: HashSet<(AssetUUID, AssetKind)>,
+    /// What each reference holder names itself, by the holder's name.
+    named_by: HashSet<(&'static str, AssetUUID, AssetKind)>,
 }
 
 impl NamedSet {
@@ -38,16 +40,13 @@ impl NamedSet {
     /// Each named copy `store` holds adds what it names, transitively. A value
     /// `store` holds that nothing names is no root: what it names is not named through it.
     pub fn scan(world: &World, runtime: &Runtime, store: &AssetStore) -> NamedSet {
+        let mut set = NamedSet::default();
         let mut pending = Vec::new();
         for registration in AssetReferenceRegistration::holders() {
-            match registration.scan {
-                ReferenceScan::Component { scan, .. } => scan(world, &mut pending),
-                ReferenceScan::Resource { scan, .. } => scan(runtime, &mut pending),
-            }
+            set.scan_holder(registration, world, runtime, &mut pending);
         }
         declared_references(world, &mut pending);
 
-        let mut set = NamedSet::default();
         while let Some(NamedAsset { uuid, kind, .. }) = pending.pop() {
             if !set.named.insert((uuid, kind)) {
                 continue;
@@ -59,9 +58,53 @@ impl NamedSet {
         set
     }
 
+    /// Returns what the listed reference holders of `world` and `runtime` name themselves.
+    ///
+    /// Read from those holders alone, by their registered names: what their
+    /// assets name in turn is not followed.
+    pub fn scan_holders(world: &World, runtime: &Runtime, holders: &[&str]) -> NamedSet {
+        let mut set = NamedSet::default();
+        let mut named = Vec::new();
+        for registration in AssetReferenceRegistration::holders() {
+            if holders.contains(&registration.holder) {
+                set.scan_holder(registration, world, runtime, &mut named);
+            }
+        }
+        set.named
+            .extend(named.into_iter().map(|asset| (asset.uuid, asset.kind)));
+        set
+    }
+
+    /// Appends what `registration`'s holder names to `out`, recording it as named by that holder.
+    fn scan_holder(
+        &mut self,
+        registration: &'static AssetReferenceRegistration,
+        world: &World,
+        runtime: &Runtime,
+        out: &mut Vec<NamedAsset>,
+    ) {
+        let start = out.len();
+        match registration.scan {
+            ReferenceScan::Component { scan, .. } => scan(world, out),
+            ReferenceScan::Resource { scan, .. } => scan(runtime, out),
+        }
+        self.named_by.extend(
+            out[start..]
+                .iter()
+                .map(|asset| (registration.holder, asset.uuid, asset.kind)),
+        );
+    }
+
     /// Returns whether the set names `uuid` as an asset of `kind`.
     pub fn names(&self, uuid: AssetUUID, kind: AssetKind) -> bool {
         self.named.contains(&(uuid, kind))
+    }
+
+    /// Returns whether one of `holders` itself names `uuid` as an asset of `kind`.
+    pub fn named_by(&self, holders: &[&'static str], uuid: AssetUUID, kind: AssetKind) -> bool {
+        holders
+            .iter()
+            .any(|holder| self.named_by.contains(&(*holder, uuid, kind)))
     }
 }
 
@@ -248,6 +291,55 @@ mod tests {
         assert!(
             !named.names(rock, kinds::TEXTURE),
             "an asset is named as its own kind only"
+        );
+    }
+
+    /// **A scan of listed holders reads what they name themselves.**
+    ///
+    /// It records which holder names what: neither another holder's names nor
+    /// what a named material names in turn.
+    #[test]
+    fn scan_holders_reads_only_the_listed_holders_direct_names() {
+        let badge = AssetUUID::new_v5("textures/badge.png");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let rock = AssetUUID::new_v5("meshes/rock.obj");
+        let mut world = World::new();
+        world.spawn(crate::ui::UiImage {
+            texture: Some(AssetRef::Asset(badge)),
+        });
+        world.spawn(AssetRef::<Box<dyn Material>>::Asset(brick));
+        world.spawn(AssetRef::<Mesh>::Asset(rock));
+
+        let named = NamedSet::scan_holders(&world, &Runtime::default(), &["UiImage"]);
+
+        assert!(named.names(badge, kinds::TEXTURE));
+        assert!(named.named_by(&["UiImage"], badge, kinds::TEXTURE));
+        assert!(
+            !named.names(brick, kinds::MATERIAL),
+            "another holder's name"
+        );
+        assert!(!named.names(rock, kinds::MESH), "another holder's name");
+    }
+
+    /// **`named_by` answers for the listed holders only**, whatever else names the asset.
+    #[test]
+    fn named_by_answers_for_the_listed_holders_only() {
+        let wall = AssetUUID::new_v5("textures/wall.png");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let mut world = World::new();
+        world.spawn(AssetRef::<Box<dyn Material>>::Asset(brick));
+        let store = AssetStore::new();
+        store_material(&store, brick, painted(wall));
+
+        let named = NamedSet::scan(&world, &Runtime::default(), &store);
+
+        assert!(
+            named.names(wall, kinds::TEXTURE),
+            "the premise: a material names it"
+        );
+        assert!(
+            !named.named_by(&["UiImage"], wall, kinds::TEXTURE),
+            "no UI image names it"
         );
     }
 }

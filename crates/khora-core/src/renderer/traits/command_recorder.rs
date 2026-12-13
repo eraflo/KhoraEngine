@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::math::{Extent3D, Origin3D};
 use crate::renderer::api::command::{
     BindGroupId, CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
 };
 use crate::renderer::api::pipeline::{ComputePipelineId, RenderPipelineId};
-use crate::renderer::api::resource::{BufferId, IndexFormat};
+use crate::renderer::api::resource::{BufferId, IndexFormat, TextureId};
 use crate::renderer::traits::{GpuProfiler, RenderPassError};
 use std::any::Any;
 use std::ops::Range;
@@ -164,6 +165,19 @@ pub trait CommandEncoder {
         size: u64,
     );
 
+    /// Records a copy of a `size` region of mip level 0 from one texture to another.
+    ///
+    /// The region starts at `source_origin` in `source` and lands at
+    /// `destination_origin` in `destination`; `source` is made with `COPY_SRC`,
+    /// `destination` with `COPY_DST`, both in the same format.
+    fn copy_texture_to_texture(
+        &mut self,
+        source: TextureId,
+        source_origin: Origin3D,
+        destination: TextureId,
+        destination_origin: Origin3D,
+        size: Extent3D,
+    );
     /// Finalizes the command recording and returns a handle to the resulting command buffer.
     ///
     /// This method consumes the encoder. The returned [`CommandBufferId`] can then

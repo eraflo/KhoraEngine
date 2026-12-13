@@ -26,6 +26,7 @@ use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::Runtime;
 use khora_data::ui::{GlyphAtlas, UiImageAtlas};
+use khora_data::AssetStore;
 use khora_lanes::ui::UiFamily;
 
 use crate::families::shadows::fixtures::{Pipelines, SubmitLog};
@@ -52,8 +53,8 @@ pub fn ui_agent() -> LaneAgent {
 }
 
 /// A runtime as the engine fills it for the UI, between two frames: the
-/// device among the backends, the pipeline system, the image atlas and the
-/// glyph atlas among the resources — no text renderer, and no
+/// device among the backends, the pipeline system, the image atlas, the
+/// glyph atlas and the asset store among the resources — no text renderer, and no
 /// `FrameContext`, which the windowing driver inserts once a frame begins.
 pub fn ui_runtime(device: &Arc<SubmitLog>) -> Runtime {
     let mut runtime = Runtime::new();
@@ -65,5 +66,6 @@ pub fn ui_runtime(device: &Arc<SubmitLog>) -> Runtime {
         .insert(Arc::new(Pipelines::default()) as Arc<dyn PipelineSystem>);
     runtime.resources.insert(Arc::new(UiImageAtlas::new()));
     runtime.resources.insert(Arc::new(GlyphAtlas::default()));
+    runtime.resources.insert(AssetStore::new());
     runtime
 }

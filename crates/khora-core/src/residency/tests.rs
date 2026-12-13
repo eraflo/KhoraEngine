@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use super::*;
-use crate::asset::{AssetKind, NamedAsset, NoLocalSource};
+use crate::asset::{AssetKind, AssetUUID, NamedAsset, NoLocalSource};
 
 /// A CPU asset: a number.
 struct Number(u32);
@@ -95,115 +95,6 @@ impl Residency for Summed {
     fn release(_resident: &u32, _target: &mut ()) {}
 }
 
-fn key() -> ResidentKey {
-    AssetUUID::new_v5("number")
-}
-
-#[test]
-fn the_same_source_copy_is_made_once() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    let source = AssetHandle::new(Number(3));
-    for _ in 0..3 {
-        let resident = store
-            .ensure(key(), &source, &mut &mut counter)
-            .expect("made");
-        assert_eq!(resident, 6);
-    }
-    assert_eq!(counter.made, vec![3], "made once");
-    assert_eq!(store.get(&key()), Some(6));
-}
-
-#[test]
-fn a_replaced_source_is_made_again_and_the_stale_resident_released() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    store
-        .ensure(key(), &AssetHandle::new(Number(3)), &mut &mut counter)
-        .expect("made");
-    let replaced = AssetHandle::new(Number(5));
-    let resident = store
-        .ensure(key(), &replaced, &mut &mut counter)
-        .expect("made again");
-    assert_eq!(resident, 10);
-    assert_eq!(counter.made, vec![3, 5]);
-    assert_eq!(counter.released, vec![6], "the stale resident goes back");
-    assert_eq!(store.len(), 1);
-}
-
-#[test]
-fn a_failed_make_keeps_the_last_good_resident() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    store
-        .ensure(key(), &AssetHandle::new(Number(3)), &mut &mut counter)
-        .expect("made");
-    counter.refuse = true;
-    let refused = store.ensure(key(), &AssetHandle::new(Number(5)), &mut &mut counter);
-    assert!(refused.is_err());
-    assert_eq!(store.get(&key()), Some(6), "the last good copy stays");
-    assert!(counter.released.is_empty());
-}
-
-#[test]
-fn a_resident_placed_by_hand_is_made_from_its_source_next() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    store.insert(key(), 100);
-    let resident = store
-        .ensure(key(), &AssetHandle::new(Number(4)), &mut &mut counter)
-        .expect("made");
-    assert_eq!(resident, 8);
-    assert_eq!(counter.released, vec![100]);
-}
-
-#[test]
-fn evict_releases_the_resident() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    store
-        .ensure(key(), &AssetHandle::new(Number(2)), &mut &mut counter)
-        .expect("made");
-    store.evict(&key(), &mut &mut counter);
-    assert!(store.is_empty());
-    assert_eq!(counter.released, vec![4]);
-}
-
-#[test]
-fn evict_all_releases_every_resident() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    for (name, value) in [("one", 1), ("two", 2)] {
-        store
-            .ensure(
-                AssetUUID::new_v5(name),
-                &AssetHandle::new(Number(value)),
-                &mut &mut counter,
-            )
-            .expect("made");
-    }
-    store.insert(AssetUUID::new_v5("by hand"), 100);
-    store.evict_all(&mut &mut counter);
-    assert!(store.is_empty());
-    counter.released.sort_unstable();
-    assert_eq!(counter.released, vec![2, 4, 100]);
-}
-
-#[test]
-fn source_is_the_copy_the_resident_was_made_from() {
-    let store = Resident::<Doubled>::new();
-    let mut counter = Counter::default();
-    assert!(store.source(&key()).is_none(), "nothing kept");
-    let copy = AssetHandle::new(Number(3));
-    store.ensure(key(), &copy, &mut &mut counter).expect("made");
-    assert!(
-        store.source(&key()) == Some(copy),
-        "the copy it was made from"
-    );
-    store.insert(key(), 100);
-    assert!(store.source(&key()).is_none(), "placed by hand");
-}
-
 /// **A target with no room says so; a refusal does not.**
 ///
 /// Only a no-room error is one [`Residency::reclaim`] may help; both name
@@ -223,6 +114,16 @@ fn a_no_room_error_may_be_reclaimed_and_a_refusal_may_not() {
 fn a_residency_reclaims_nothing_by_default() {
     let mut counter = Counter::default();
     assert!(!Doubled::reclaim(&mut &mut counter));
+    assert!(counter.released.is_empty(), "nothing is released");
+}
+
+/// **A residency carries no copy by default**: each is made again from its
+/// source once room is given back, and the device is left untouched.
+#[test]
+fn a_residency_carries_no_copy_by_default() {
+    let mut counter = Counter::default();
+    assert!(Doubled::carry(&6, &mut &mut counter).is_none());
+    assert!(counter.made.is_empty(), "nothing is made on the device");
     assert!(counter.released.is_empty(), "nothing is released");
 }
 

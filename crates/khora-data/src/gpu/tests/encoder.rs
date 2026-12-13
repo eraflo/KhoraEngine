@@ -111,6 +111,16 @@ impl CommandEncoder for RecordingEncoder {
     ) {
         unreachable!("the recorded work copies no buffer")
     }
+    fn copy_texture_to_texture(
+        &mut self,
+        _source: khora_core::renderer::api::resource::TextureId,
+        _source_origin: khora_core::math::Origin3D,
+        _destination: khora_core::renderer::api::resource::TextureId,
+        _destination_origin: khora_core::math::Origin3D,
+        _size: khora_core::math::Extent3D,
+    ) {
+        // A carry between UI atlas pages: accepted, its texels not kept.
+    }
     fn finish(self: Box<Self>) -> Option<CommandBufferId> {
         let mut log = self.log.lock_recovered();
         let buffer = CommandBufferId(log.next() as u64);

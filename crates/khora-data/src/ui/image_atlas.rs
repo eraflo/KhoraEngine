@@ -12,86 +12,78 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`UiImageAtlas`]: the UI images' GPU atlas and the rect of each image in it.
+//! [`UiImageAtlas`]: the UI images' GPU atlas, a live page and the pages retired from it.
 //!
-//! A runtime resource the `image_on_gpu` residency fills before the agents run;
-//! a full atlas is built again from the images in use.
+//! A runtime resource the `image_on_gpu` residency fills before the agents run.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::renderer::api::resource::{CpuTexture, TextureFormat};
-use khora_core::renderer::api::util::{AtlasRect, TextureAtlas};
+use khora_core::renderer::api::util::TextureAtlas;
 use khora_core::renderer::GraphicsDevice;
-use khora_core::residency::Resident;
+use khora_core::residency::ResidencyError;
 use khora_core::sync::LockExt;
 
-use crate::residency::{AtlasTarget, ImageOnGpu};
+use crate::residency::{ImageOnGpu, UiImageRect};
+use khora_core::residency::Residency;
 
 /// The side of the atlas [`UiImageAtlas::new`] makes, in pixels.
 const DEFAULT_SIZE: u32 = 2048;
 
-/// The label of the atlas texture.
+/// The label of an atlas page's texture.
 const LABEL: &str = "ui_image_atlas";
 
-/// The UI images' GPU atlas, and the rect each image was placed at.
+/// The UI images' GPU atlas: the live page images are placed on and sampled
+/// from, and the pages retired from it while a rect still stands on them.
 ///
-/// A runtime resource. The `image_on_gpu` residency makes the atlas and fills
-/// it; the UI lane reads it through [`lock_atlas`](Self::lock_atlas) and
-/// [`get_rect`](Self::get_rect). The atlas packs rects one after the other and
-/// frees none: when an image does not fit, it is built again, once a run, from
-/// the images in use, and the old texture and its view are destroyed.
+/// A runtime resource. The `image_on_gpu` residency makes the pages and fills
+/// them; the UI lane binds the live page through [`lock_atlas`](Self::lock_atlas)
+/// and reads each image's rect from the asset store. A page packs rects one
+/// after the other and frees none alone: a rect released is room lost. When
+/// an image finds no room on a page holding some, a fresh page is started and
+/// the rects still wanted are carried onto it; the old page is destroyed when
+/// its last rect is released.
 ///
 /// # Locks
 ///
-/// The atlas's `Mutex` sits above the device's leaf lock: it is held across the
-/// device calls that make, fill or destroy its own texture, never across a call
-/// that calls back. The store of rects, the refusals and the images left out
-/// are leaves below it.
+/// The live page's `Mutex` sits above the device's leaf lock: it is held
+/// across the device calls that make, fill, copy or destroy pages, never
+/// across a call that calls back. The book of pages sits between the two: taken
+/// after the live page, held across a carry's device copy, and never taken by
+/// the device. The order only descends: live page, book, device.
 pub struct UiImageAtlas {
-    /// The side of the atlas texture, in pixels.
+    /// The side of a page, in pixels.
     size: u32,
-    /// GPU texture atlas, made on the first image placed once a graphics
-    /// device is available.
+    /// The live page, made on the first image placed once a graphics device
+    /// is available.
     atlas: Mutex<Option<TextureAtlas>>,
-    /// Persistent `AssetUUID → AtlasRect` cache: the `image_on_gpu`
-    /// residency's store, which places an image again when its copy changes.
-    residents: Resident<ImageOnGpu>,
-    /// The images the atlas refused, so a refusal is logged once.
-    refused: Mutex<HashSet<AssetUUID>>,
-    /// The images a rebuilt atlas still had no room for, and the copies in use
-    /// then.
-    ///
-    /// Tried again once one of those copies goes out of use: only an image
-    /// going away, or replaced, makes room.
-    left_out: Mutex<Option<LeftOut>>,
+    /// The live page's number and rects, and the pages retired from it.
+    book: Mutex<PageBook>,
 }
 
 impl UiImageAtlas {
-    /// Creates an empty resource whose atlas, once made, is 2048 pixels
+    /// Creates an empty resource whose pages, once made, are 2048 pixels
     /// square.
     #[must_use]
     pub fn new() -> Self {
         Self::with_size(DEFAULT_SIZE)
     }
 
-    /// Creates an empty resource whose atlas, once made, is `size` pixels
+    /// Creates an empty resource whose pages, once made, are `size` pixels
     /// square.
     #[must_use]
     pub fn with_size(size: u32) -> Self {
         Self {
             size,
             atlas: Mutex::new(None),
-            residents: Resident::new(),
-            refused: Mutex::new(HashSet::new()),
-            left_out: Mutex::new(None),
+            book: Mutex::new(PageBook::default()),
         }
     }
 
-    /// Makes the GPU atlas if it is not made yet; idempotent.
+    /// Makes the live page if it is not made yet; idempotent.
     ///
-    /// Returns whether the atlas exists after the call.
+    /// Returns whether the page exists after the call.
     pub fn ensure_atlas(&self, device: &dyn GraphicsDevice) -> bool {
         let Some(mut guard) = self.lock_atlas() else {
             return false;
@@ -99,7 +91,7 @@ impl UiImageAtlas {
         self.made(&mut guard, device).is_some()
     }
 
-    /// Locks the GPU atlas, for the UI lane's read of its view.
+    /// Locks the live page, for the UI lane's read of its view.
     ///
     /// `None` when the lock is poisoned. Hold the guard no longer than the
     /// work needs.
@@ -113,172 +105,181 @@ impl UiImageAtlas {
         }
     }
 
-    /// Returns the `AtlasRect` previously stored for `id`, if any.
-    pub fn get_rect(&self, id: &AssetUUID) -> Option<AtlasRect> {
-        self.residents.get(id)
-    }
-
-    /// Stores `rect` under `id`, with no decoded copy behind it: the
-    /// `image_on_gpu` residency places the image again from its source.
-    pub fn insert_rect(&self, id: AssetUUID, rect: AtlasRect) {
-        self.residents.insert(id, rect);
-    }
-
-    /// Returns the `image_on_gpu` residency's store of rects.
-    pub fn residents(&self) -> &Resident<ImageOnGpu> {
-        &self.residents
-    }
-
-    /// Reports whether the GPU atlas has been initialized.
+    /// Reports whether the live page has been made.
     pub fn has_atlas(&self) -> bool {
         self.atlas.lock().ok().is_some_and(|g| g.is_some())
     }
 
-    /// Returns the number of cache entries.
-    pub fn cache_len(&self) -> usize {
-        self.residents.len()
+    /// Returns the number of the live page, once made: a rect on another page is not drawn from it.
+    pub fn live_page(&self) -> Option<u32> {
+        self.has_atlas().then(|| self.book.lock_recovered().live)
     }
 
-    /// Returns the copy the atlas draws for each image in use, making the atlas
-    /// if it is not yet; `None` when it cannot be made.
+    /// Places `source` on the live page, making the page if it is not yet.
     ///
-    /// `in_use` pairs each image a live `UiImage` names with its current copy,
-    /// `None` while it is not decoded (a reload in flight). An image draws its
-    /// current copy when that copy fits an empty atlas; otherwise its last good
-    /// copy: the one `left_out` holds for it, else the one its rect was made
-    /// from. An image with neither draws nothing.
-    pub(crate) fn drawable(
-        &self,
-        device: &dyn GraphicsDevice,
-        in_use: &[(AssetUUID, Option<AssetHandle<CpuTexture>>)],
-        left_out: &HashMap<AssetUUID, AssetHandle<CpuTexture>>,
-    ) -> Option<Drawables> {
-        let mut guard = self.lock_atlas()?;
-        let atlas = self.made(&mut guard, device)?;
-        let mut drawables = Drawables::default();
-        for (id, current) in in_use {
-            if let Some(current) = current {
-                if fits_when_empty(atlas, current) {
-                    drawables.copies.push(Drawable {
-                        id: *id,
-                        copy: current.clone(),
-                        current: true,
-                    });
-                    continue;
-                }
-                drawables.too_large.push((*id, current.clone()));
-            }
-            let last_good = left_out
-                .get(id)
-                .cloned()
-                .or_else(|| self.residents.source(id));
-            if let Some(copy) = last_good {
-                drawables.copies.push(Drawable {
-                    id: *id,
-                    copy,
-                    current: false,
-                });
-            }
-        }
-        Some(drawables)
-    }
-
-    /// Places `copy` as the image `id` names, making the atlas if it is not
-    /// yet; a copy already placed uploads nothing.
+    /// # Errors
     ///
-    /// `copy` is one [`drawable`](Self::drawable) chose: it fits an empty atlas.
+    /// Refused when no page could ever hold it, or the page cannot be made;
+    /// short of room (`no_room`) when the live page is full.
     pub(crate) fn place(
         &self,
         device: &dyn GraphicsDevice,
-        id: AssetUUID,
-        copy: &AssetHandle<CpuTexture>,
-    ) -> Placement {
-        let Some(mut guard) = self.lock_atlas() else {
-            return Placement::NoAtlas;
-        };
-        let Some(atlas) = self.made(&mut guard, device) else {
-            return Placement::NoAtlas;
-        };
-        let mut target = AtlasTarget { device, atlas };
-        match self.residents.ensure(id, copy, &mut target) {
-            Ok(_) => Placement::Placed,
-            Err(_) => Placement::Full,
+        source: &CpuTexture,
+    ) -> Result<UiImageRect, ResidencyError> {
+        let (width, height) = (source.size.width, source.size.height);
+        let mut guard = self
+            .lock_atlas()
+            .ok_or_else(|| refused("its lock is poisoned"))?;
+        let atlas = self
+            .made(&mut guard, device)
+            .ok_or_else(|| refused("its page cannot be made"))?;
+        if !atlas.could_hold(width, height) {
+            return Err(refused(format!(
+                "a {width}×{height} image is larger than a page of the UI atlas"
+            )));
         }
+        let rect = atlas
+            .allocate_and_upload(
+                device,
+                width,
+                height,
+                &source.pixels,
+                source.format.bytes_per_pixel(),
+            )
+            .ok_or_else(|| {
+                ResidencyError::no_room(
+                    ImageOnGpu::NAME,
+                    format!("a {width}×{height} image does not fit in the UI atlas"),
+                )
+            })?;
+        let mut book = self.book.lock_recovered();
+        book.held += 1;
+        Ok(UiImageRect {
+            rect,
+            page: book.live,
+        })
     }
 
-    /// Builds the atlas again with `images` alone, destroying the old texture
-    /// and its view.
+    /// Copies `copy` from the retired page it stands on onto the live page, on the device.
     ///
-    /// Every rect of the old atlas goes; `images` are the copies
-    /// [`drawable`](Self::drawable) chose, so none of them is lost with it.
-    /// Returns the images the fresh atlas has no room for, each with its copy;
-    /// `None` when the device cannot make the fresh atlas, which leaves the old
-    /// one as it was.
-    pub(crate) fn rebuild(
+    /// # Errors
+    ///
+    /// Short of room (`no_room`) when the live page is full; refused when its
+    /// page is not a retired one, or the device refuses the copy.
+    pub(crate) fn carry(
         &self,
         device: &dyn GraphicsDevice,
-        images: &[Drawable],
-    ) -> Option<Vec<(AssetUUID, AssetHandle<CpuTexture>)>> {
-        let mut guard = self.lock_atlas()?;
-        let mut fresh = match TextureAtlas::new(device, self.size, TextureFormat::Rgba8Unorm, LABEL)
-        {
-            Ok(fresh) => fresh,
-            Err(error) => {
-                log::error!("UiImageAtlas: failed to rebuild the GPU atlas: {error:?}");
-                return None;
+        copy: &UiImageRect,
+    ) -> Result<UiImageRect, ResidencyError> {
+        let mut guard = self
+            .lock_atlas()
+            .ok_or_else(|| refused("its lock is poisoned"))?;
+        let atlas = guard
+            .as_mut()
+            .ok_or_else(|| refused("it has no live page"))?;
+        let mut book = self.book.lock_recovered();
+        let live = book.live;
+        let Some(from) = book.retired.get(&copy.page) else {
+            return Err(refused(format!(
+                "page {} is not a retired page of the UI atlas",
+                copy.page
+            )));
+        };
+        let (origin, extent) = (
+            from.atlas.origin_of(&copy.rect),
+            from.atlas.extent_of(&copy.rect),
+        );
+        let source = from.atlas.texture();
+        let rect = atlas.allocate(extent.width, extent.height).ok_or_else(|| {
+            ResidencyError::no_room(
+                ImageOnGpu::NAME,
+                format!(
+                    "a {}×{} image carried does not fit in the UI atlas",
+                    extent.width, extent.height
+                ),
+            )
+        })?;
+        let mut encoder = device.create_command_encoder(Some("ui atlas carry"));
+        encoder.copy_texture_to_texture(
+            source,
+            origin,
+            atlas.texture(),
+            atlas.origin_of(&rect),
+            extent,
+        );
+        let Some(commands) = encoder.finish() else {
+            // The place is taken and holds nothing: room lost.
+            book.lost += 1;
+            return Err(refused("the device refused the copy"));
+        };
+        device.submit_command_buffer(commands);
+        book.held += 1;
+        Ok(UiImageRect { rect, page: live })
+    }
+
+    /// Records that `copy` is not drawn any more.
+    ///
+    /// On the live page its rect is room lost; on a retired page, the last
+    /// rect released destroys the page and its view.
+    pub(crate) fn release(&self, device: &dyn GraphicsDevice, copy: &UiImageRect) {
+        let emptied = {
+            let mut book = self.book.lock_recovered();
+            if copy.page == book.live {
+                book.held = book.held.saturating_sub(1);
+                book.lost += 1;
+                None
+            } else {
+                let empty = book.retired.get_mut(&copy.page).is_some_and(|page| {
+                    page.held = page.held.saturating_sub(1);
+                    page.held == 0
+                });
+                empty.then(|| book.retired.remove(&copy.page)).flatten()
             }
         };
-        match guard.take() {
-            Some(mut old) => {
-                self.residents.evict_all(&mut AtlasTarget {
-                    device,
-                    atlas: &mut old,
-                });
-                destroy(device, &old);
-            }
-            None => self.residents.evict_all(&mut AtlasTarget {
-                device,
-                atlas: &mut fresh,
-            }),
+        if let Some(page) = emptied {
+            destroy(device, &page.atlas);
         }
-        let atlas = guard.insert(fresh);
-        let mut target = AtlasTarget { device, atlas };
-        let mut left_out = Vec::new();
-        for image in images {
-            // No room left for this one; a smaller one may still fit.
-            if self
-                .residents
-                .ensure(image.id, &image.copy, &mut target)
-                .is_err()
-            {
-                left_out.push((image.id, image.copy.clone()));
-            }
+    }
+
+    /// Starts a fresh live page when the live one holds room lost to released
+    /// rects, retiring the old one while a rect stands on it.
+    ///
+    /// Returns whether a fresh page was started: `false` when the live page
+    /// lost no room (a fresh one would give none), or cannot be replaced.
+    pub(crate) fn reclaim(&self, device: &dyn GraphicsDevice) -> bool {
+        let Some(mut guard) = self.lock_atlas() else {
+            return false;
+        };
+        if guard.is_none() || self.book.lock_recovered().lost == 0 {
+            return false;
         }
-        Some(left_out)
+        let fresh = match TextureAtlas::new(device, self.size, TextureFormat::Rgba8Unorm, LABEL) {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                log::error!("UiImageAtlas: failed to start a fresh page: {error:?}");
+                return false;
+            }
+        };
+        let Some(old) = guard.replace(fresh) else {
+            return false;
+        };
+        let mut book = self.book.lock_recovered();
+        let (old_page, held) = (book.live, book.held);
+        book.live = book.next;
+        book.next += 1;
+        book.held = 0;
+        book.lost = 0;
+        if held == 0 {
+            drop(book);
+            destroy(device, &old);
+        } else {
+            book.retired
+                .insert(old_page, RetiredPage { atlas: old, held });
+        }
+        true
     }
 
-    /// Returns the images a rebuilt atlas left out, and the copies in use then.
-    pub(crate) fn left_out(&self) -> Option<LeftOut> {
-        self.left_out.lock_recovered().clone()
-    }
-
-    /// Remembers the images a rebuilt atlas left out, with the copies in use
-    /// now; none left out forgets them.
-    pub(crate) fn set_left_out(&self, left_out: LeftOut) {
-        *self.left_out.lock_recovered() = (!left_out.images.is_empty()).then_some(left_out);
-    }
-
-    /// Records that the atlas refused `id`; `true` the first time.
-    pub(crate) fn note_refusal(&self, id: AssetUUID) -> bool {
-        self.refused.lock_recovered().insert(id)
-    }
-
-    /// Forgets a refusal of `id`, once the image is placed.
-    pub(crate) fn forget_refusal(&self, id: &AssetUUID) {
-        self.refused.lock_recovered().remove(id);
-    }
-
-    /// Returns the atlas in `slot`, made on first need.
+    /// Returns the live page in `slot`, made on first need.
     fn made<'a>(
         &self,
         slot: &'a mut Option<TextureAtlas>,
@@ -286,7 +287,14 @@ impl UiImageAtlas {
     ) -> Option<&'a mut TextureAtlas> {
         if slot.is_none() {
             match TextureAtlas::new(device, self.size, TextureFormat::Rgba8Unorm, LABEL) {
-                Ok(atlas) => *slot = Some(atlas),
+                Ok(atlas) => {
+                    *slot = Some(atlas);
+                    let mut book = self.book.lock_recovered();
+                    book.live = book.next;
+                    book.next += 1;
+                    book.held = 0;
+                    book.lost = 0;
+                }
                 Err(e) => {
                     log::error!("UiImageAtlas: failed to allocate GPU atlas: {:?}", e);
                     return None;
@@ -303,60 +311,40 @@ impl Default for UiImageAtlas {
     }
 }
 
-/// The images a rebuilt atlas left out, and the copies drawn then.
-#[derive(Clone, Default)]
-pub(crate) struct LeftOut {
-    /// The images left out, each with the copy that found no room: its last
-    /// good copy until it is placed.
-    pub(crate) images: HashMap<AssetUUID, AssetHandle<CpuTexture>>,
-    /// Every image in use when they were left out, with the copy it drew.
-    pub(crate) in_use: HashMap<AssetUUID, AssetHandle<CpuTexture>>,
-}
-
-/// The copies the atlas draws for the images in use, and the current copies
-/// too large for it.
+/// The rects of the live page and the pages retired from it.
 #[derive(Default)]
-pub(crate) struct Drawables {
-    /// The copy each image in use draws, in the order the world names them.
-    pub(crate) copies: Vec<Drawable>,
-    /// The current copies larger than an empty atlas: no rebuild makes room.
-    pub(crate) too_large: Vec<(AssetUUID, AssetHandle<CpuTexture>)>,
+struct PageBook {
+    /// The number of the live page.
+    live: u32,
+    /// The number the next page made takes.
+    next: u32,
+    /// The rects held on the live page.
+    held: usize,
+    /// The rects released from the live page: room it cannot give again.
+    lost: usize,
+    /// The pages retired by a reclaim, by number, while a rect stands on them.
+    retired: HashMap<u32, RetiredPage>,
 }
 
-/// The copy one image in use draws.
-#[derive(Clone)]
-pub(crate) struct Drawable {
-    /// The image.
-    pub(crate) id: AssetUUID,
-    /// The copy drawn: its current one, or its last good one.
-    pub(crate) copy: AssetHandle<CpuTexture>,
-    /// Whether `copy` is the image's current copy.
-    pub(crate) current: bool,
+/// A page a reclaim retired, kept while a rect stands on it.
+struct RetiredPage {
+    atlas: TextureAtlas,
+    /// The rects still held on it.
+    held: usize,
 }
 
-/// What placing an image came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Placement {
-    /// It is in the atlas.
-    Placed,
-    /// The atlas has no room left: a rebuild may make some.
-    Full,
-    /// The atlas cannot be made, or its lock is poisoned.
-    NoAtlas,
-}
-
-/// Returns whether `copy` fits `atlas` once empty.
-fn fits_when_empty(atlas: &TextureAtlas, copy: &CpuTexture) -> bool {
-    atlas.could_hold(copy.size.width, copy.size.height)
+/// Returns a refusal of the image residency, for `reason`.
+fn refused(reason: impl Into<String>) -> ResidencyError {
+    ResidencyError::refused(ImageOnGpu::NAME, reason)
 }
 
 /// Destroys the texture of `atlas` and its view, logging what the device refuses.
 fn destroy(device: &dyn GraphicsDevice, atlas: &TextureAtlas) {
     if let Err(error) = device.destroy_texture_view(atlas.view()) {
-        log::warn!("UiImageAtlas: destroying the old view failed: {error}");
+        log::warn!("UiImageAtlas: destroying an old page's view failed: {error}");
     }
     if let Err(error) = device.destroy_texture(atlas.texture()) {
-        log::warn!("UiImageAtlas: destroying the old texture failed: {error}");
+        log::warn!("UiImageAtlas: destroying an old page failed: {error}");
     }
 }
 
@@ -369,23 +357,6 @@ mod tests {
     fn empty_atlas_has_no_gpu_resource() {
         let atlas = UiImageAtlas::new();
         assert!(!atlas.has_atlas());
-        assert_eq!(atlas.cache_len(), 0);
-    }
-
-    #[test]
-    fn cache_insert_and_get() {
-        let atlas = UiImageAtlas::new();
-        let id = AssetUUID::new_v5("test");
-        let rect = AtlasRect::default();
-        atlas.insert_rect(id, rect);
-        assert_eq!(atlas.get_rect(&id), Some(rect));
-        assert_eq!(atlas.cache_len(), 1);
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let atlas = UiImageAtlas::new();
-        assert!(atlas.get_rect(&AssetUUID::new_v5("absent")).is_none());
     }
 
     /// **The default atlas is 2048 px square.**
@@ -407,5 +378,52 @@ mod tests {
         let textures = device.textures();
         assert_eq!(textures.len(), 1, "made once");
         assert_eq!((textures[0].size.width, textures[0].size.height), (64, 64));
+    }
+
+    /// **A page the device refuses a view for leaves no texture behind.**
+    #[test]
+    fn a_page_whose_view_is_refused_gives_its_texture_back() {
+        let device = RecordingDevice::default();
+        device.refuse_views(true);
+
+        assert!(!UiImageAtlas::with_size(64).ensure_atlas(&device));
+
+        let made: Vec<_> = device.textures().iter().map(|page| page.id).collect();
+        assert_eq!(made.len(), 1, "the premise: the texture was made");
+        assert_eq!(device.destroyed_textures(), made, "and given back");
+    }
+
+    /// **A page the device refuses to clear leaves neither its texture nor its view behind.**
+    #[test]
+    fn a_page_whose_clear_is_refused_gives_its_texture_and_view_back() {
+        let device = RecordingDevice::default();
+        device.refuse_texture_writes(true);
+
+        assert!(!UiImageAtlas::with_size(64).ensure_atlas(&device));
+
+        let made: Vec<_> = device.textures().iter().map(|page| page.id).collect();
+        assert_eq!(made.len(), 1, "the premise: the texture was made");
+        assert_eq!(
+            device.destroyed_textures(),
+            made,
+            "the texture is given back"
+        );
+        assert_eq!(
+            device.destroyed_views().len(),
+            device.views().len(),
+            "and its view"
+        );
+    }
+
+    /// **The live page is numbered from 0 once made**; none before.
+    #[test]
+    fn live_page_is_none_before_the_first_page_and_0_after() {
+        let device = RecordingDevice::default();
+        let atlas = UiImageAtlas::with_size(64);
+        assert_eq!(atlas.live_page(), None);
+
+        assert!(atlas.ensure_atlas(&device));
+
+        assert_eq!(atlas.live_page(), Some(0));
     }
 }

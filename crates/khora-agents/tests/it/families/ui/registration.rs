@@ -120,6 +120,11 @@ fn the_ui_lane_declares_what_it_reads_and_writes() {
             TypeId::of::<Arc<GlyphAtlas>>(),
             "the glyph atlas",
         ),
+        (
+            SourceKind::Resource,
+            TypeId::of::<AssetStore>(),
+            "the asset store, holding each image's rect",
+        ),
     ] {
         assert!(
             declared.contains(&(kind, ty)),
@@ -129,7 +134,7 @@ fn the_ui_lane_declares_what_it_reads_and_writes() {
     }
     assert_eq!(
         declared.len(),
-        4,
+        5,
         "nothing else: {:?}",
         declaration.inputs()
     );
@@ -162,12 +167,13 @@ fn the_ui_lane_declares_what_it_reads_and_writes() {
 
 // ─── Boot ───────────────────────────────────────────────────────────────────
 
-/// A runtime holding what the UI reads at boot: the image atlas and the
-/// glyph atlas — and no text renderer.
+/// A runtime holding what the UI reads at boot: the image atlas, the glyph
+/// atlas and the asset store — and no text renderer.
 fn ui_boot_runtime() -> Runtime {
     let mut runtime = Runtime::new();
     runtime.resources.insert(Arc::new(UiImageAtlas::new()));
     runtime.resources.insert(Arc::new(GlyphAtlas::default()));
+    runtime.resources.insert(AssetStore::new());
     runtime
 }
 
@@ -214,6 +220,7 @@ fn assert_boot_refused_for_want_of(runtime: &Runtime, missing: &str) {
 fn boot_refuses_the_ui_family_without_the_image_atlas() {
     let mut runtime = Runtime::new();
     runtime.resources.insert(Arc::new(GlyphAtlas::default()));
+    runtime.resources.insert(AssetStore::new());
 
     assert_boot_refused_for_want_of(&runtime, "UiImageAtlas");
 }
@@ -224,8 +231,20 @@ fn boot_refuses_the_ui_family_without_the_image_atlas() {
 fn boot_refuses_the_ui_family_without_the_glyph_atlas() {
     let mut runtime = Runtime::new();
     runtime.resources.insert(Arc::new(UiImageAtlas::new()));
+    runtime.resources.insert(AssetStore::new());
 
     assert_boot_refused_for_want_of(&runtime, "GlyphAtlas");
+}
+
+/// Boot refuses the UI family on a runtime without the asset store: the lane
+/// could never find where an image is placed in the atlas.
+#[test]
+fn boot_refuses_the_ui_family_without_the_asset_store() {
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(Arc::new(UiImageAtlas::new()));
+    runtime.resources.insert(Arc::new(GlyphAtlas::default()));
+
+    assert_boot_refused_for_want_of(&runtime, "AssetStore");
 }
 
 // ─── The agent ──────────────────────────────────────────────────────────────
@@ -288,16 +307,36 @@ fn the_ui_agent_reads_the_frame_context_the_two_atlases_the_device_and_the_pipel
     );
 }
 
-/// UI images reach the atlas through the `image_on_gpu` residency, before
-/// the agents run; the UI never reads the decoded textures, so it declares
-/// no read of the `AssetStore` (a needless read would serialise its wave).
+/// **The UI reads the asset store, where each image's rect is kept, and never
+/// locks it.** The renderer reads the store too, for its meshes and
+/// materials: reads do not conflict, so the two still share a wave.
 #[test]
-fn the_ui_agent_leaves_the_asset_store_to_the_residency() {
+fn the_ui_agent_reads_the_asset_store_without_locking_it() {
+    let store = TypeId::of::<AssetStore>();
+    let contention = ui_agent().contention();
     assert!(
-        !ui_agent()
-            .contention()
-            .may_reach(TypeId::of::<AssetStore>()),
-        "the UI reads no texture from the AssetStore"
+        contention.reads.contains(&store),
+        "the rects are read from the store: {:?}",
+        contention.reads
+    );
+    assert!(
+        !contention.writes.contains(&store),
+        "and the store is not locked: {:?}",
+        contention.writes
+    );
+
+    let renderer = crate::families::render::fixtures::render_agent(
+        &crate::families::render::fixtures::EVERY_CAP,
+    );
+    assert!(
+        renderer.contention().reads.contains(&store),
+        "the premise: the renderer reads the store too: {:?}",
+        renderer.contention().reads
+    );
+    let conflicts = wave_conflicts(&placed(&ui_agent()), &placed(&renderer));
+    assert!(
+        conflicts.is_empty(),
+        "both reading the store, the UI and the renderer share a wave: {conflicts:?}"
     );
 }
 

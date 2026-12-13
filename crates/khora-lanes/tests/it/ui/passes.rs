@@ -21,10 +21,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::lane::guard::{InputRefusal, Reason, SourceKind};
 use khora_core::math::{Vec2, Vec4};
 use khora_data::render::ResourceId;
+use khora_data::residency::UiImageRect;
 
 use super::fixtures::{
     assert_empty_pass, floats, image_node, nth_node, rect, sized, styled_node, GpuKind, Ledger,
@@ -209,8 +210,8 @@ fn each_node_reaches_the_instance_storage_in_order() {
 }
 
 /// **An image node samples the rect its image holds in the atlas**, which
-/// the lane reads from the atlas this frame; an image the atlas has not
-/// placed yet samples the whole atlas. Both say they show an image.
+/// the lane reads from the asset store this frame; an image the atlas has
+/// not placed yet samples the whole atlas. Both say they show an image.
 #[test]
 fn an_image_node_samples_its_rect_in_the_atlas() {
     let mut ui = Ui::new();
@@ -220,9 +221,7 @@ fn an_image_node_samples_its_rect_in_the_atlas() {
         image_node(Vec2::ZERO, Vec2::new(64.0, 64.0), placed),
         image_node(Vec2::new(70.0, 0.0), Vec2::new(64.0, 64.0), missing),
     ]);
-    scene
-        .atlas
-        .insert_rect(placed, rect(0.25, 0.5, 0.375, 0.625));
+    scene.place(placed, rect(0.25, 0.5, 0.375, 0.625));
 
     ui.record(&scene).recorded();
 
@@ -232,6 +231,73 @@ fn an_image_node_samples_its_rect_in_the_atlas() {
     assert_eq!(instances[0][12..16], [0.25, 0.5, 0.375, 0.625]);
     assert_eq!(instances[1][10], 1.0, "so does the second");
     assert_eq!(instances[1][12..16], [0.0, 0.0, 1.0, 1.0]);
+}
+
+/// **The UI lane reads each rect from the store, every frame.** An image
+/// node samples the `UiImageRect` the asset store holds for its image now:
+/// a rect the store replaces between two frames is the one the second frame
+/// samples.
+#[test]
+fn the_ui_lane_reads_each_rect_from_the_store() {
+    let mut ui = Ui::new();
+    let badge = AssetUUID::new_v5("badge");
+    let scene = Scene::new().with_nodes(vec![image_node(Vec2::ZERO, Vec2::new(64.0, 64.0), badge)]);
+
+    scene.place(badge, rect(0.0, 0.0, 0.25, 0.25));
+    ui.record(&scene).recorded();
+    // Read each frame's instances once it is recorded: the storage is reused.
+    let first = instances(&ui, 0);
+    scene.place(badge, rect(0.5, 0.25, 0.75, 0.5));
+    ui.record(&scene).recorded();
+    let second = instances(&ui, 1);
+
+    assert_eq!(
+        first[0][12..16],
+        [0.0, 0.0, 0.25, 0.25],
+        "the first frame samples the rect stored then"
+    );
+    assert_eq!(
+        second[0][12..16],
+        [0.5, 0.25, 0.75, 0.5],
+        "the second samples the rect that replaced it"
+    );
+}
+
+/// **An image whose rect stands on a page other than the live one is drawn
+/// as not placed.** The atlas binds its live page alone: a rect a rebuild
+/// left on a retired page is not sampled from the live page, where other
+/// pixels stand at those coordinates.
+#[test]
+fn an_image_whose_rect_is_on_a_retired_page_is_drawn_as_not_placed() {
+    let mut ui = Ui::new();
+    let left = AssetUUID::new_v5("left on a retired page");
+    let missing = AssetUUID::new_v5("not placed yet");
+    let scene = Scene::new().with_nodes(vec![
+        image_node(Vec2::ZERO, Vec2::new(64.0, 64.0), left),
+        image_node(Vec2::new(70.0, 0.0), Vec2::new(64.0, 64.0), missing),
+    ]);
+    let live = scene.atlas.live_page().expect("the premise: a live page");
+    scene
+        .store
+        .store::<UiImageRect>()
+        .write()
+        .expect("the rect store")
+        .insert(
+            left,
+            AssetHandle::new(UiImageRect {
+                rect: rect(0.25, 0.5, 0.375, 0.625),
+                page: live + 1,
+            }),
+        );
+
+    ui.record(&scene).recorded();
+
+    let instances = instances(&ui, 0);
+    assert_eq!(
+        instances[0][12..16],
+        instances[1][12..16],
+        "the rect on another page is sampled as an image not placed"
+    );
 }
 
 /// **More nodes than the storage holds grow it: every node is drawn.** The

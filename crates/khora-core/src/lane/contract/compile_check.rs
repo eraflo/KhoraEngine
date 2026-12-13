@@ -35,7 +35,6 @@ use crate::lane::io::{
     Budget, Declaration, FixedStep, InputSource, Locked, SceneTarget, Target, TargetKey,
 };
 use crate::lane::work::Works;
-use crate::residency::{Residency, Resident};
 
 pub use super::output_ops::{
     deck_output_field, pass_field, staged_field, works_output_field, DeckOutputField, OutputOps,
@@ -104,30 +103,6 @@ impl<'f, T: Any + Send + Sync> DeckInputField<'f> for Option<&'f T> {
     }
     fn fetch(src: &mut InputSource<'f>, field: &'static str) -> Result<Self, InputRefusal> {
         Ok(src.deck_slot::<T>(field))
-    }
-}
-
-/// A field type `#[resident]` accepts: `&'f Resident<R>`.
-#[diagnostic::on_unimplemented(
-    message = "`#[resident]` reads what a residency made usable: the field must be `&'f Resident<R>`, not `{Self}`",
-    label = "not a resident reference"
-)]
-pub trait ResidentField<'f>: Sized {
-    /// Declares the residency's store read.
-    fn declare(d: &mut Declaration, field: &'static str);
-    /// Fetches the residency's store.
-    ///
-    /// # Errors
-    ///
-    /// Refused as `Missing` when the runtime holds no such store.
-    fn fetch(src: &mut InputSource<'f>, field: &'static str) -> Result<Self, InputRefusal>;
-}
-impl<'f, R: Residency> ResidentField<'f> for &'f Resident<R> {
-    fn declare(d: &mut Declaration, field: &'static str) {
-        d.read::<Resident<R>>(field, SourceKind::Resident);
-    }
-    fn fetch(src: &mut InputSource<'f>, field: &'static str) -> Result<Self, InputRefusal> {
-        src.entry::<Resident<R>>(field, SourceKind::Resident)
     }
 }
 
@@ -357,14 +332,6 @@ pub const fn deck_input_field<'f, T: DeckInputField<'f>>() -> InputOps<'f, T> {
     InputOps {
         declare: <T as DeckInputField<'f>>::declare,
         fetch: <T as DeckInputField<'f>>::fetch,
-        target: no_target::<T>,
-    }
-}
-/// Checks a `#[resident]` field's type.
-pub const fn resident_field<'f, T: ResidentField<'f>>() -> InputOps<'f, T> {
-    InputOps {
-        declare: <T as ResidentField<'f>>::declare,
-        fetch: <T as ResidentField<'f>>::fetch,
         target: no_target::<T>,
     }
 }

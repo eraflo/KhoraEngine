@@ -21,6 +21,7 @@
 //! A copy replaced or taken off is retired, and released at the next
 //! maintenance, after the frame's render.
 
+mod carry;
 mod chain;
 mod chained_requests;
 mod copies;
@@ -50,7 +51,7 @@ use std::sync::{Arc, RwLock};
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset};
 use khora_core::event::Channel;
 use khora_core::lane::OutputDeck;
-use khora_core::residency::{Form, Needed, Residency};
+use khora_core::residency::{Form, Needed, Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
@@ -173,6 +174,12 @@ impl<R: Residency> Runner<'_, R> {
     fn run(&self, mut making: Making<'_, '_, R>) {
         let mut queue = self.candidates();
         let mut reclaimed = false;
+        // The copies a reclaim left on the room it gave back, carried first.
+        if let Making::OnFrame(target) = &mut making {
+            self.carry_stranded(&mut **target, &mut reclaimed, &mut queue);
+        }
+        // What the listed holders name, read once a run, when a candidate asks.
+        let mut named_by: Option<NamedSet> = None;
         // The copies put back behind their base form this run, each once.
         let mut behind_base = HashSet::new();
         while let Some(uuid) = queue.pop_front() {
@@ -188,8 +195,16 @@ impl<R: Residency> Runner<'_, R> {
                 self.take_off(uuid);
                 continue;
             };
-            let wanted_by_name =
-                self.registration.wanted == Wanted::Named && form == <R::Form as Form>::BASE;
+            let wanted_by_name = form == <R::Form as Form>::BASE
+                && match self.registration.wanted {
+                    Wanted::Named => true,
+                    Wanted::NamedBy(holders) => named_by
+                        .get_or_insert_with(|| {
+                            NamedSet::scan_holders(self.world, self.runtime, holders)
+                        })
+                        .named_by(holders, source_uuid, <R::Source as Asset>::KIND),
+                    Wanted::Dependency => false,
+                };
             if !wanted_by_name && !self.registration.wanted_as_dependency(self.store, uuid) {
                 // No copy depends on it: one held would go stale unseen.
                 self.take_off(uuid);
@@ -321,26 +336,28 @@ impl<R: Residency> Runner<'_, R> {
                 Err(refusal) if refusal.no_room && !reclaimed => {
                     reclaimed = true;
                     if R::reclaim(target) {
-                        // Every copy stood on the room given back: each is taken
-                        // off, then made again; one not made again holds no room.
-                        let held: Vec<AssetUUID> = self.copies.read_recovered().keys().collect();
-                        held.iter().for_each(|held| self.retire(held));
-                        self.ledger.made.lock_recovered().forget_every_copy();
-                        queue.push_front(uuid);
-                        queue.extend(held.into_iter().filter(|held| *held != uuid));
+                        self.carry_held(target, Some(uuid), &mut queue);
                     } else {
-                        log::error!("{refusal}");
-                        self.ledger.refused(uuid);
-                        registration::wake_dependents(self.store, uuid);
+                        self.carry_left(target, uuid, &mut reclaimed, &mut queue);
+                        self.refuse(uuid, generation, &refusal);
                     }
                 }
                 Err(refusal) => {
-                    log::error!("{refusal}");
-                    self.ledger.refused(uuid);
-                    registration::wake_dependents(self.store, uuid);
+                    // Its old copy, left where it stood by a reclaim, is carried
+                    // now, ahead of the copies not made yet.
+                    self.carry_left(target, uuid, &mut reclaimed, &mut queue);
+                    self.refuse(uuid, generation, &refusal);
                 }
             }
         }
+    }
+
+    /// Records that the target refused the copy of `uuid` from the source
+    /// generation `generation`: logged once for it, tried again on the next run.
+    fn refuse(&self, uuid: AssetUUID, generation: u64, refusal: &ResidencyError) {
+        self.ledger.log_refusal(uuid, generation, refusal);
+        self.ledger.refused(uuid);
+        registration::wake_dependents::<R>(self.store, uuid);
     }
 
     /// Files the copy of `uuid` at `generation` on `with`, unless that very copy is in flight.
@@ -441,8 +458,12 @@ impl<R: Residency> Runner<'_, R> {
         }
 
         // A source named again after its copy was evicted.
-        if self.registration.wanted == Wanted::Named {
-            self.named_again().into_iter().for_each(&mut push);
+        match self.registration.wanted {
+            Wanted::Named => self.named_again().into_iter().for_each(&mut push),
+            Wanted::NamedBy(holders) => {
+                self.named_by_since(holders).into_iter().for_each(&mut push)
+            }
+            Wanted::Dependency => {}
         }
         queue
     }
@@ -505,6 +526,33 @@ impl<R: Residency> Runner<'_, R> {
         again
     }
 
+    /// Returns the stored sources the listed holders named since the last run.
+    ///
+    /// A component holder is read by its change ticks; a resource holder,
+    /// which has none, is read whole.
+    fn named_by_since(&self, holders: &[&'static str]) -> Vec<AssetUUID> {
+        let mut named = Vec::new();
+        for registration in AssetReferenceRegistration::holders() {
+            if !holders.contains(&registration.holder) {
+                continue;
+            }
+            match registration.scan {
+                ReferenceScan::Component { read_changed, .. } => {
+                    read_changed(self.world, self.since, &mut named)
+                }
+                ReferenceScan::Resource { scan, .. } => scan(self.runtime, &mut named),
+            }
+        }
+        let sources = self.sources.read_recovered();
+        named
+            .into_iter()
+            .filter(|asset| {
+                asset.kind == <R::Source as Asset>::KIND && sources.contains(&asset.uuid)
+            })
+            .map(|asset| asset.uuid)
+            .collect()
+    }
+
     /// Returns every stored source the residency wants a copy of, for a resync.
     fn wanted_sources(&self) -> Vec<AssetUUID> {
         let stored: Vec<AssetUUID> = self.sources.read_recovered().keys().collect();
@@ -520,6 +568,13 @@ impl<R: Residency> Runner<'_, R> {
                 .into_iter()
                 .filter(|uuid| self.registration.wanted_as_dependency(self.store, *uuid))
                 .collect(),
+            Wanted::NamedBy(holders) => {
+                let named = NamedSet::scan_holders(self.world, self.runtime, holders);
+                stored
+                    .into_iter()
+                    .filter(|uuid| named.named_by(holders, *uuid, <R::Source as Asset>::KIND))
+                    .collect()
+            }
         }
     }
 
@@ -539,6 +594,8 @@ impl<R: Residency> Runner<'_, R> {
         self.ledger.in_flight.lock_recovered().remove(&uuid);
         self.ledger.bases.lock_recovered().remove(&uuid);
         self.ledger.failing.lock_recovered().remove(&uuid);
+        self.ledger.stranded.lock_recovered().remove(&uuid);
+        self.ledger.logged.lock_recovered().remove(&uuid);
         if !self.registration.wanted_as_dependency(self.store, uuid) {
             self.ledger.forms.lock_recovered().forget(uuid);
         }

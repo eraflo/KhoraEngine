@@ -54,7 +54,6 @@ functions_under_200_lines crates/khora-script/src/bytecode/fingerprint.rs::instr
 # --- every_public_fn_is_named_by_a_test --------------------------------------
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::bus_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::deck_input_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::resident_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::resource_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::locked_field  # Deliberate: called only by the code the lane derives of khora-macros generate
 every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::budget_field  # Deliberate: called only by the code the lane derives of khora-macros generate

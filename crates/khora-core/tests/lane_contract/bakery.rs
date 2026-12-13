@@ -19,14 +19,12 @@
 use std::sync::{Arc, Mutex};
 
 use khora_core::agent::gorna::{AgentId, StrategyId};
-use khora_core::asset::Stored;
 use khora_core::event::{BetweenSessions, Mailbox, Reader, Supersedes};
 use khora_core::lane::cost::Cost;
 use khora_core::lane::family::{LaneFamily, Semantics};
 use khora_core::lane::io::{Budget, Locked, Target};
 use khora_core::lane::level::Level;
 use khora_core::lane::{Lane, LaneError, LaneReport, Staged};
-use khora_core::residency::{DeviceClass, Residency, ResidencyError, Resident};
 use khora_macros::{LaneInputs, LaneOutputs};
 
 use crate::fixtures::{level, Contacts, Counter, MixSettings, Positions};
@@ -133,44 +131,6 @@ pub fn abandoned(abandoned: &Abandoned) -> Vec<(u32, u32)> {
     abandoned.lock().expect("the abandon log").clone()
 }
 
-// ─── A residency ────────────────────────────────────────────────────────────
-
-/// A CPU asset a glaze is made from.
-pub struct Recipe;
-impl Stored for Recipe {}
-impl khora_core::asset::Asset for Recipe {
-    const KIND: khora_core::asset::AssetKind = khora_core::asset::AssetKind::__declare("recipe");
-    type LocalSource = khora_core::asset::NoLocalSource;
-    fn dependencies(&self, _out: &mut Vec<khora_core::asset::NamedAsset>) {}
-}
-
-/// A glaze on the device.
-#[derive(Clone)]
-pub struct Glaze;
-impl Stored for Glaze {}
-
-/// A residency of glazes, for a lane reading `#[resident]`.
-pub struct Glazes;
-
-impl Residency for Glazes {
-    const NAME: &'static str = "glazes";
-    const DEVICE: DeviceClass = DeviceClass::Cpu;
-    type Source = Recipe;
-    type Resident = Glaze;
-    type Form = ();
-    type Target<'a> = ();
-
-    fn target(_runtime: &khora_core::Runtime) -> Option<()> {
-        Some(())
-    }
-
-    fn make(_source: &Recipe, _form: (), _target: &mut ()) -> Result<Glaze, ResidencyError> {
-        Ok(Glaze)
-    }
-
-    fn release(_resident: &Glaze, _target: &mut ()) {}
-}
-
 // ─── Families ───────────────────────────────────────────────────────────────
 
 /// The outputs of a family that writes nothing: what its lanes read is all a
@@ -261,14 +221,6 @@ pub struct ReadsDeck<'f> {
     pub earlier: Option<&'f Contacts>,
 }
 
-/// What a residency made usable.
-#[derive(LaneInputs)]
-#[allow(dead_code)]
-pub struct ReadsResident<'f> {
-    #[resident]
-    pub glazes: &'f Resident<Glazes>,
-}
-
 /// A lock.
 #[derive(LaneInputs)]
 #[allow(dead_code)]
@@ -346,7 +298,6 @@ reading_lane!(OffFrameLane, QuietFamily, OffFrame<'f>);
 reading_lane!(BusLane, QuietFamily, ReadsBus<'f>);
 reading_lane!(FrameLane, QuietFamily, ReadsFrame);
 reading_lane!(DeckLane, QuietFamily, ReadsDeck<'f>);
-reading_lane!(ResidentLane, QuietFamily, ReadsResident<'f>);
 reading_lane!(LockLane, QuietFamily, ReadsLock<'f>);
 reading_lane!(OrdersLane, BakeFamily, TakesOrders<'f>);
 reading_lane!(UnclaimedLane, BakeFamily, TakesUnclaimed);

@@ -230,7 +230,7 @@ declaration, and the contention follows from it:
 | Lane field | Contention |
 |---|---|
 | `#[bus]` | nothing: the bus is read-only for everyone |
-| `#[resource]`, `#[resident]` | reads the entry |
+| `#[resource]` | reads the entry |
 | `#[locked]`, `#[take]` | locks the entry (draining a channel empties it for any other reader) |
 | `#[deck]` input | reads the deck slot |
 | `#[frame]` target or clear colour | reads the frame context |

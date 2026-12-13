@@ -16,7 +16,10 @@
 //! node instances of a UI scene.
 
 use khora_core::math::Vec4;
+use khora_core::sync::RwLockExt;
+use khora_data::residency::UiImageRect;
 use khora_data::ui::{UiImageAtlas, UiScene};
+use khora_data::AssetStore;
 
 /// One quad as the GPU reads it, laid out as `UiInstance` in `ui.wgsl` and
 /// `GlyphInstance` in `ui_text.wgsl`.
@@ -33,9 +36,17 @@ pub(super) struct UiInstanceData {
 
 /// Returns one instance per node of `scene`, in the scene's order.
 ///
-/// A node without a colour is white; an image not placed in the atlas yet
-/// spans the whole atlas.
-pub(super) fn instances_of(scene: &UiScene, atlas: &UiImageAtlas) -> Vec<UiInstanceData> {
+/// A node without a colour is white. An image's rect is the one `assets`
+/// holds for it on the atlas's live page; an image not placed there yet spans
+/// the whole page.
+pub(super) fn instances_of(
+    scene: &UiScene,
+    atlas: &UiImageAtlas,
+    assets: &AssetStore,
+) -> Vec<UiInstanceData> {
+    let live = atlas.live_page();
+    let rects = assets.store::<UiImageRect>();
+    let rects = rects.read_recovered();
     scene
         .nodes
         .iter()
@@ -47,8 +58,9 @@ pub(super) fn instances_of(scene: &UiScene, atlas: &UiImageAtlas) -> Vec<UiInsta
             let texture = node.image.as_ref().and_then(|image| image.texture.as_ref());
             let has_image = if texture.is_some() { 1.0 } else { 0.0 };
             let (uv_min, uv_max) = texture
-                .and_then(|texture| atlas.get_rect(&texture.uuid()))
-                .map(|rect| (rect.min.into(), rect.max.into()))
+                .and_then(|texture| rects.get(&texture.uuid()))
+                .filter(|copy| Some(copy.page) == live)
+                .map(|copy| (copy.rect.min.into(), copy.rect.max.into()))
                 .unwrap_or(([0.0, 0.0], [1.0, 1.0]));
             UiInstanceData {
                 pos: node.pos.into(),
@@ -94,9 +106,9 @@ mod tests {
     /// atlas, as a node with no image does.
     #[test]
     fn an_image_naming_no_texture_draws_its_box_alone() {
-        let atlas = UiImageAtlas::new();
-        let boxed = instances_of(&scene_with(None), &atlas);
-        let textureless = instances_of(&scene_with(Some(UiImage::default())), &atlas);
+        let (atlas, assets) = (UiImageAtlas::new(), AssetStore::new());
+        let boxed = instances_of(&scene_with(None), &atlas, &assets);
+        let textureless = instances_of(&scene_with(Some(UiImage::default())), &atlas, &assets);
 
         assert_eq!(
             textureless[0].params[2], boxed[0].params[2],

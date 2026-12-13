@@ -40,6 +40,7 @@ use khora_core::renderer::error::{RenderError, ResourceError};
 use khora_core::renderer::traits::{CommandEncoder, PipelineSystem, RenderPassError};
 use khora_core::renderer::GraphicsDevice;
 use khora_data::ui::{GlyphAtlas, UiImageAtlas, UiScene};
+use khora_data::AssetStore;
 use khora_macros::LaneInputs;
 
 use super::family::{UiFamily, UiOutputs};
@@ -203,7 +204,7 @@ impl Lane for UiLane {
         let device = out.pass.device();
         let failed = |error| LaneError::ExecutionFailed(Box::new(error));
 
-        let instances = instances_of(scene, inputs.atlas);
+        let instances = instances_of(scene, inputs.atlas, inputs.assets);
         let glyphs = glyph_instances_of(scene, inputs.glyphs);
         let layout = built.instance_layout;
         let needed = std::mem::size_of_val(instances.as_slice()) as u64;
@@ -345,6 +346,9 @@ pub struct UiInputs<'f> {
     /// The atlas image nodes sample, filled by the image residency.
     #[resource]
     pub atlas: &'f Arc<UiImageAtlas>,
+    /// The store holding each image's rect in the atlas, by uuid.
+    #[resource]
+    pub assets: &'f AssetStore,
     /// The glyphs of the frame's texts, made resident by `glyphs_on_gpu`.
     #[resource]
     pub glyphs: &'f Arc<GlyphAtlas>,

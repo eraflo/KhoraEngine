@@ -2723,7 +2723,6 @@ fn module_residency_paths_still_resolve() {
     ];
     is_copy::<khora_core::residency::DeviceClass>();
     is_hash::<khora_core::residency::DeviceClass>();
-    let _: khora_core::residency::ResidentKey = khora_core::asset::AssetUUID::new_v5("key");
     let _ = type_name::<khora_core::residency::ResidencyError>();
     is_error::<khora_core::residency::ResidencyError>();
     is_eq::<khora_core::residency::ResidencyError>();
@@ -2755,6 +2754,7 @@ fn residency_trait_items<R: khora_core::residency::Residency>() {
     let _ = R::needs;
     let _ = R::release;
     let _ = R::reclaim;
+    let _ = R::carry;
 }
 
 /// Names every item of the `Form` trait.

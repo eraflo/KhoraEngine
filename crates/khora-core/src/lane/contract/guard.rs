@@ -40,8 +40,6 @@ pub enum SourceKind {
     Frame,
     /// `#[deck]`: a slot an earlier phase wrote.
     Deck,
-    /// `#[resident]`: what a residency made usable by a device.
-    Resident,
     /// `#[resource]`: a runtime entry, read without locking.
     Resource,
     /// `#[locked]`: a runtime entry, locked.

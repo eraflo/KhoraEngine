@@ -95,9 +95,9 @@ impl<R: Residency> MadeFrom<R> {
         self.unlink(uuid);
     }
 
-    /// Forgets what every copy was made from, keeping the links: each is made again.
-    pub(crate) fn forget_every_copy(&mut self) {
-        self.made.clear();
+    /// Forgets what the copy of `uuid` was made from, keeping its links: it is made again.
+    pub(crate) fn forget_copy(&mut self, uuid: &AssetUUID) {
+        self.made.remove(uuid);
     }
 
     /// Records that the device refused the copy of `uuid`.

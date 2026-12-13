@@ -48,7 +48,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::gpu::GpuSetup;
 use khora_core::lane::erased::{AnyLane, Erased, LaneRun, RunOutcome};
 use khora_core::lane::guard::InputRefusal;
@@ -88,10 +88,12 @@ use khora_core::ui::types::UiRect;
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, DataSystemRegistration, SystemContext, Tick, World};
 use khora_data::render::{PassDescriptor, ResourceId, UiPassSlot};
+use khora_data::residency::UiImageRect;
 use khora_data::ui::{
     ExtractedUiNode, ExtractedUiText, GlyphAtlas, GlyphSlot, UiBorder, UiColor, UiImage,
     UiImageAtlas, UiScene, UiTextLayout, UiTransform,
 };
+use khora_data::AssetStore;
 use khora_lanes::ui::UiLane;
 
 /// The UI lane's one level.
@@ -615,6 +617,15 @@ impl CommandEncoder for LedgerEncoder {
         _dst: &BufferId,
         _dst_off: u64,
         _size: u64,
+    ) {
+    }
+    fn copy_texture_to_texture(
+        &mut self,
+        _source: khora_core::renderer::api::resource::TextureId,
+        _source_origin: khora_core::math::Origin3D,
+        _destination: khora_core::renderer::api::resource::TextureId,
+        _destination_origin: khora_core::math::Origin3D,
+        _size: khora_core::math::Extent3D,
     ) {
     }
     fn finish(self: Box<Self>) -> Option<CommandBufferId> {
@@ -1349,12 +1360,13 @@ pub fn rect(u0: f32, v0: f32, u1: f32, v1: f32) -> AtlasRect {
 }
 
 /// What a frame hands the UI lane: the scene on the bus, the target, the
-/// image atlas and the glyph atlas.
+/// image atlas, the glyph atlas and the asset store holding each image's rect.
 pub struct Scene {
     pub ui: UiScene,
     pub target: Option<Target>,
     pub atlas: Arc<UiImageAtlas>,
     pub glyphs: Arc<GlyphAtlas>,
+    pub store: AssetStore,
 }
 
 thread_local! {
@@ -1379,7 +1391,18 @@ impl Scene {
             target: Some(default_target()),
             atlas: THE_ATLAS.with(Arc::clone),
             glyphs: THE_GLYPHS.with(Arc::clone),
+            store: AssetStore::new(),
         }
+    }
+
+    /// Stores `rect` as the rect `image` is placed at, on the atlas's first
+    /// page, as the `image_on_gpu` residency stores it.
+    pub fn place(&self, image: AssetUUID, rect: AtlasRect) {
+        self.store
+            .store::<UiImageRect>()
+            .write()
+            .expect("the rect store")
+            .insert(image, AssetHandle::new(UiImageRect { rect, page: 0 }));
     }
 
     /// The same scene with no node and no text.
@@ -1535,6 +1558,7 @@ impl Ui {
         let mut runtime = Runtime::new();
         runtime.resources.insert(Arc::clone(&scene.atlas));
         runtime.resources.insert(Arc::clone(&scene.glyphs));
+        runtime.resources.insert(scene.store.clone());
         let mut deck = OutputDeck::new();
         let run = {
             let mut inputs = InputSource::new(frame, &bus, &runtime);

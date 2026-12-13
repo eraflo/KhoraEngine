@@ -1336,6 +1336,7 @@ mod trait_items {
         let _ = <T as khora_core::renderer::traits::CommandEncoder>::begin_compute_pass;
         let _ = <T as khora_core::renderer::traits::CommandEncoder>::begin_profiler_compute_pass;
         let _ = <T as khora_core::renderer::traits::CommandEncoder>::copy_buffer_to_buffer;
+        let _ = <T as khora_core::renderer::traits::CommandEncoder>::copy_texture_to_texture;
         let _ = <T as khora_core::renderer::traits::CommandEncoder>::finish;
         let _ = <T as khora_core::renderer::traits::CommandEncoder>::as_any_mut;
     }

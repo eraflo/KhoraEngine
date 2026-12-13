@@ -102,7 +102,6 @@ pub struct SpatialMixingInputs<'f> {
 | `#[bus]` | `&'f V` | A View a `Flow` published on the `LaneBus`. |
 | `#[frame]` | `Target`, `SceneTarget`, `ClearColor` or `FixedStep` | The frame's target (`SceneTarget` refuses one without depth), its clear colour, or the family's fixed step. |
 | `#[deck]` | `Option<&'f T>` | A deck slot an earlier phase may have written. |
-| `#[resident]` | `&'f Resident<R>` | What a residency made usable. |
 | `#[resource]` | `&'f T` or `Option<&'f T>` | A runtime entry, read without locking. `Option` for an entry the lane can run without (a GPU device, on a headless runtime): boot does not require it. |
 | `#[locked]` | `Locked<'f, T>` | A runtime entry registered as `Arc<Mutex<T>>`, locked for the record. |
 | `#[budget]` | `Budget` or `Option<Budget>` | The time lent to the lane; `Option` for a lane that may run before anything is lent. |

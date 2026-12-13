@@ -29,12 +29,11 @@ use khora_core::gpu::DeviceCaps;
 use khora_core::lane::erased::{AnyLane, Erased};
 use khora_core::lane::family::LaneFamily;
 use khora_core::lane::guard::SourceKind;
-use khora_core::residency::Resident;
 use khora_core::Runtime;
 
 use crate::bakery::{
-    BakeFamily, BusLane, DeckLane, FrameLane, Glazes, LockLane, OffFrameLane, Order, OrdersLane,
-    QuietFamily, ResidentLane, TheirsLane, UnclaimedLane, WatchedLane,
+    BakeFamily, BusLane, DeckLane, FrameLane, LockLane, OffFrameLane, Order, OrdersLane,
+    QuietFamily, TheirsLane, UnclaimedLane, WatchedLane,
 };
 use crate::fixtures::{Counter, MixSettings, SharedCounter};
 
@@ -51,9 +50,6 @@ fn frame_lane() -> Box<dyn AnyLane> {
 }
 fn deck_lane() -> Box<dyn AnyLane> {
     Box::new(Erased::new(DeckLane))
-}
-fn resident_lane() -> Box<dyn AnyLane> {
-    Box::new(Erased::new(ResidentLane))
 }
 fn lock_lane() -> Box<dyn AnyLane> {
     Box::new(Erased::new(LockLane))
@@ -99,7 +95,6 @@ fn runtime() -> Runtime {
     runtime.resources.insert(MixSettings { gain: 1.0 });
     let counter: SharedCounter = Arc::new(Mutex::new(Counter(0)));
     runtime.resources.insert(counter);
-    runtime.resources.insert(Resident::<Glazes>::default());
     runtime
         .resources
         .insert(Channel::<Order>::bounded(8, WhenFull::Reject));
@@ -156,21 +151,15 @@ fn a_background_lane_taking_its_familys_mailbox_boots() {
 }
 
 /// **A background lane reads nothing that lives inside one frame.** A run at
-/// the background spans frames: a View, the frame's target, a deck slot, a
-/// resident or a lock is one frame's, and the run would read it after that
+/// the background spans frames: a View, the frame's target, a deck slot or a
+/// lock is one frame's, and the run would read it after that
 /// frame ended. Boot refuses each, naming the lane, the field and the source.
 #[test]
 fn boot_refuses_a_background_lane_reading_what_lives_inside_a_frame() {
-    let cases: [(LaneConstructor, &str, &str, SourceKind); 5] = [
+    let cases: [(LaneConstructor, &str, &str, SourceKind); 4] = [
         (bus_lane, "BusLane", "view", SourceKind::Bus),
         (frame_lane, "FrameLane", "target", SourceKind::Frame),
         (deck_lane, "DeckLane", "earlier", SourceKind::Deck),
-        (
-            resident_lane,
-            "ResidentLane",
-            "glazes",
-            SourceKind::Resident,
-        ),
         (lock_lane, "LockLane", "counter", SourceKind::Locked),
     ];
     for (make, lane_name, field_name, kind) in cases {

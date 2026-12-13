@@ -34,7 +34,7 @@ use syn::{
 
 /// The input attributes, in the order the "names no source" message lists them.
 const INPUT_SOURCES: &[&str] = &[
-    "bus", "frame", "deck", "resident", "resource", "locked", "take", "budget", "works", "scope",
+    "bus", "frame", "deck", "resource", "locked", "take", "budget", "works", "scope",
 ];
 
 /// The output attributes.

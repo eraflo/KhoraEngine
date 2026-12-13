@@ -422,6 +422,23 @@ mod by_arrival {
         })
     }
 
+    /// A decoded `side`×`side` RGBA texture, every byte `fill`.
+    fn square_texture(side: u32, fill: u8) -> AssetHandle<CpuTexture> {
+        AssetHandle::new(CpuTexture {
+            pixels: vec![fill; (side * side * 4) as usize],
+            size: Extent3D {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            format: TextureFormat::Rgba8Unorm,
+            mip_level_count: 1,
+            sample_count: SampleCount::X1,
+            dimension: TextureDimension::D2,
+            usage: TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
+        })
+    }
+
     /// A runtime holding what the residencies and the eviction need: the asset
     /// store, a recording device, the material layouts, the shared samplers
     /// and the eviction service. It holds no copy channel: the copies are
@@ -1312,6 +1329,265 @@ mod by_arrival {
         assert!(
             gpu.gpu_mesh(uuid).is_some(),
             "the restored entity's mesh is made resident again"
+        );
+    }
+
+    /// **A texture only a material reads gets no rect in the UI atlas, even
+    /// when it lands again.**
+    ///
+    /// A material reads a texture in its base form, the copy under the
+    /// texture's own uuid. The texture's file changes and lands again: the UI
+    /// atlas, which places only what a `UiImage` names, places nothing.
+    #[test]
+    fn a_texture_a_material_reads_gets_no_rect_when_it_lands_again() {
+        use crate::residency::{ImageOnGpu, UiImageRect};
+        use crate::ui::UiImageAtlas;
+
+        let mut gpu = Gpu::new();
+        gpu.runtime
+            .resources
+            .insert(Arc::new(UiImageAtlas::with_size(64)));
+        let frame = |gpu: &Gpu, world: &mut World| {
+            gpu.run(world, ImageOnGpu::NAME);
+            gpu.frame(world);
+        };
+        let mut world = World::new();
+        let material = AssetUUID::new_v5("materials/metal.kmat");
+        let metal = AssetUUID::new_v5("textures/metal.png");
+        world.spawn(AssetRef::<Box<dyn Material>>::Asset(material));
+        gpu.land_texture(metal);
+        gpu.land_material(
+            material,
+            StandardMaterial {
+                metallic_roughness_texture: Some(metal),
+                ..Default::default()
+            },
+        );
+        frame(&gpu, &mut world);
+        frame(&gpu, &mut world);
+        assert!(
+            gpu.gpu_material(material).is_some(),
+            "the premise: the material is resident"
+        );
+
+        gpu.land_texture(metal);
+        frame(&gpu, &mut world);
+        frame(&gpu, &mut world);
+        gpu.evict(&mut world);
+
+        let rect = gpu
+            .store
+            .store::<UiImageRect>()
+            .read()
+            .expect("the rect store")
+            .get(&metal)
+            .map(|copy| **copy);
+        assert_eq!(rect, None, "a texture no `UiImage` names gets no rect");
+    }
+
+    /// **A UI image's old rect is given back once carried, though a material
+    /// reads the texture of the same uuid.**
+    ///
+    /// A texture is both shown by a `UiImage` and read by a material. A page
+    /// started afresh carries its rect; the old rect is not drawn by anything,
+    /// whatever the material was made with, so the maintenance gives it back
+    /// and destroys the old page with its last rect.
+    #[test]
+    fn a_carried_ui_image_of_a_texture_a_material_reads_gives_its_old_page_back() {
+        use crate::residency::{ImageOnGpu, ResidencyLedger, UiImageRect};
+        use crate::ui::components::{UiImage, UiTransform};
+        use crate::ui::UiImageAtlas;
+        use khora_core::math::Vec2;
+
+        let mut gpu = Gpu::new();
+        gpu.runtime
+            .resources
+            .insert(Arc::new(UiImageAtlas::with_size(64)));
+        let frame = |gpu: &Gpu, world: &mut World| {
+            gpu.run(world, ImageOnGpu::NAME);
+            gpu.frame(world);
+            gpu.evict(world);
+        };
+        let show = |world: &mut World, image: AssetUUID| {
+            world.spawn((
+                UiTransform {
+                    pos: Vec2::new(0.0, 0.0),
+                    size: Vec2::new(28.0, 28.0),
+                    z_index: 0,
+                },
+                UiImage {
+                    texture: Some(AssetRef::Asset(image)),
+                },
+            ))
+        };
+        let land = |gpu: &Gpu, name: &str| {
+            let uuid = AssetUUID::new_v5(name);
+            gpu.store
+                .store::<CpuTexture>()
+                .write()
+                .expect("the texture store")
+                .insert(uuid, square_texture(28, 9));
+            uuid
+        };
+
+        let mut world = World::new();
+        let material = AssetUUID::new_v5("materials/metal.kmat");
+        let metal = AssetUUID::new_v5("textures/metal.png");
+        world.spawn(AssetRef::<Box<dyn Material>>::Asset(material));
+        show(&mut world, metal);
+        gpu.land_texture(metal);
+        gpu.land_material(
+            material,
+            StandardMaterial {
+                metallic_roughness_texture: Some(metal),
+                ..Default::default()
+            },
+        );
+        frame(&gpu, &mut world);
+        frame(&gpu, &mut world);
+        assert!(
+            gpu.gpu_material(material).is_some(),
+            "the premise: the material is resident"
+        );
+        let rect_generation = gpu
+            .store
+            .store::<UiImageRect>()
+            .read()
+            .expect("the rect store")
+            .generation(&metal);
+        let texture_generation = gpu
+            .store
+            .store::<GpuTexture>()
+            .read()
+            .expect("the gpu texture store")
+            .generation(&metal);
+        assert!(
+            rect_generation.is_some() && rect_generation == texture_generation,
+            "the premise: the rect and the texture copy share uuid and generation"
+        );
+
+        // Three images fill the page beside the texture's; one goes, and a
+        // fourth finds no room: the page is started afresh.
+        let images = ["ui/a.png", "ui/b.png", "ui/c.png"].map(|name| land(&gpu, name));
+        let shown = images.map(|image| show(&mut world, image));
+        frame(&gpu, &mut world);
+        assert!(world.despawn(shown[1]), "the image's entity was alive");
+        frame(&gpu, &mut world);
+        let fourth = land(&gpu, "ui/e.png");
+        show(&mut world, fourth);
+        frame(&gpu, &mut world);
+        let pages: Vec<_> = gpu
+            .device
+            .textures()
+            .into_iter()
+            .filter(|texture| texture.size.width == 64)
+            .map(|texture| texture.id)
+            .collect();
+        assert_eq!(pages.len(), 2, "the premise: the page was started afresh");
+        frame(&gpu, &mut world);
+
+        assert_eq!(
+            gpu.store
+                .ledger::<ResidencyLedger<ImageOnGpu>>()
+                .superseded_count(),
+            0,
+            "no rect replaced is kept for the material"
+        );
+        assert!(
+            gpu.device.destroyed_textures().contains(&pages[0]),
+            "the old page is destroyed with its last rect"
+        );
+    }
+
+    /// **A material stays on the GPU when a UI image of its texture is taken off.**
+    ///
+    /// A texture is shown by a `UiImage` and read by a material. The image is
+    /// hidden in the frame a page is started afresh, so its rect is taken off
+    /// rather than carried: the material, made on the texture's GPU copy and
+    /// not on the rect, stays resident.
+    #[test]
+    fn a_material_stays_resident_when_a_ui_image_of_its_texture_is_taken_off() {
+        use crate::residency::ImageOnGpu;
+        use crate::ui::components::{UiImage, UiTransform};
+        use crate::ui::UiImageAtlas;
+        use khora_core::math::Vec2;
+
+        let mut gpu = Gpu::new();
+        gpu.runtime
+            .resources
+            .insert(Arc::new(UiImageAtlas::with_size(64)));
+        let frame = |gpu: &Gpu, world: &mut World| {
+            gpu.run(world, ImageOnGpu::NAME);
+            gpu.frame(world);
+            gpu.evict(world);
+        };
+        let show = |world: &mut World, image: AssetUUID| {
+            world.spawn((
+                UiTransform {
+                    pos: Vec2::new(0.0, 0.0),
+                    size: Vec2::new(28.0, 28.0),
+                    z_index: 0,
+                },
+                UiImage {
+                    texture: Some(AssetRef::Asset(image)),
+                },
+            ))
+        };
+        let land = |gpu: &Gpu, name: &str| {
+            let uuid = AssetUUID::new_v5(name);
+            gpu.store
+                .store::<CpuTexture>()
+                .write()
+                .expect("the texture store")
+                .insert(uuid, square_texture(28, 9));
+            uuid
+        };
+
+        let mut world = World::new();
+        let material = AssetUUID::new_v5("materials/metal.kmat");
+        let metal = AssetUUID::new_v5("textures/metal.png");
+        world.spawn(AssetRef::<Box<dyn Material>>::Asset(material));
+        let badge = show(&mut world, metal);
+        gpu.land_texture(metal);
+        gpu.land_material(
+            material,
+            StandardMaterial {
+                metallic_roughness_texture: Some(metal),
+                ..Default::default()
+            },
+        );
+        frame(&gpu, &mut world);
+        frame(&gpu, &mut world);
+        assert!(
+            gpu.gpu_material(material).is_some(),
+            "the premise: the material is resident"
+        );
+
+        // Three images fill the page beside the texture's; one goes. The
+        // texture's image is hidden as a fourth finds no room: the page is
+        // started afresh without it.
+        let images = ["ui/a.png", "ui/b.png", "ui/c.png"].map(|name| land(&gpu, name));
+        let shown = images.map(|image| show(&mut world, image));
+        frame(&gpu, &mut world);
+        assert!(world.despawn(shown[1]), "the image's entity was alive");
+        frame(&gpu, &mut world);
+        assert!(world.despawn(badge), "the texture's image entity was alive");
+        let fourth = land(&gpu, "ui/e.png");
+        show(&mut world, fourth);
+        frame(&gpu, &mut world);
+        let pages = gpu
+            .device
+            .textures()
+            .into_iter()
+            .filter(|texture| texture.size.width == 64)
+            .count();
+        assert_eq!(pages, 2, "the premise: the page was started afresh");
+        frame(&gpu, &mut world);
+        frame(&gpu, &mut world);
+
+        assert!(
+            gpu.gpu_material(material).is_some(),
+            "the material made on the texture stays resident"
         );
     }
 }

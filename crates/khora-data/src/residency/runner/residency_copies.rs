@@ -120,17 +120,21 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         // flight, of any residency, and none of the superseded copies kept here,
         // which are looked at again once one is released (a derived form's base).
         let mut kept = std::mem::take(&mut *ledger.superseded.lock_recovered());
+        let registration = ResidencyRegistration::named(R::NAME);
         let mut released = 0;
         loop {
             let free = kept.iter().position(|candidate| {
                 !kept
                     .iter()
                     .any(|other| other.made_with(candidate.uuid, candidate.generation))
-                    && !ResidencyRegistration::dependents().any(|dependent| {
-                        dependent
-                            .copies
-                            .made_with(store, candidate.uuid, candidate.generation)
-                    })
+                    && !registration
+                        .into_iter()
+                        .flat_map(ResidencyRegistration::depending_on)
+                        .any(|dependent| {
+                            dependent
+                                .copies
+                                .made_with(store, candidate.uuid, candidate.generation)
+                        })
             });
             let Some(free) = free else {
                 break;
@@ -152,8 +156,13 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         };
         // A copy is wanted as its residency says, or as a copy depending on it.
         let wanted = |uuid: AssetUUID| {
-            (registration.wanted == Wanted::Named && named.names(uuid, <R::Source as Asset>::KIND))
-                || registration.wanted_as_dependency(store, uuid)
+            let kind = <R::Source as Asset>::KIND;
+            let by_name = match registration.wanted {
+                Wanted::Named => named.names(uuid, kind),
+                Wanted::NamedBy(holders) => named.named_by(holders, uuid, kind),
+                Wanted::Dependency => false,
+            };
+            by_name || registration.wanted_as_dependency(store, uuid)
         };
         let ledger = store.ledger::<ResidencyLedger<R>>();
         let copies = store.store::<R::Resident>();

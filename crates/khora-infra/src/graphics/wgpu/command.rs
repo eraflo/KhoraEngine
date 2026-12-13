@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use khora_core::math::{Extent3D, Origin3D};
 use khora_core::renderer::api::command::{
     BindGroupId, CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
 };
@@ -373,6 +374,40 @@ impl CommandEncoder for WgpuCommandEncoder {
                 size,
             );
         }
+    }
+
+    fn copy_texture_to_texture(
+        &mut self,
+        source: TextureId,
+        source_origin: Origin3D,
+        destination: TextureId,
+        destination_origin: Origin3D,
+        size: Extent3D,
+    ) {
+        let (Some(source_texture), Some(destination_texture)) = (
+            self.device.get_wgpu_texture(source),
+            self.device.get_wgpu_texture(destination),
+        ) else {
+            log::warn!(
+                "copying between textures: {source:?} or {destination:?} is not on the device"
+            );
+            return;
+        };
+        encoder_mut(&mut self.encoder).copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &source_texture,
+                mip_level: 0,
+                origin: source_origin.into_wgpu(),
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &destination_texture,
+                mip_level: 0,
+                origin: destination_origin.into_wgpu(),
+                aspect: wgpu::TextureAspect::All,
+            },
+            size.into_wgpu(),
+        );
     }
 
     fn finish(mut self: Box<Self>) -> Option<CommandBufferId> {

@@ -222,7 +222,7 @@ impl<R: Residency> Landing for Made<R> {
                 log::error!("{refusal}");
                 ledger.refused(uuid);
                 drop(ledger);
-                registration::wake_dependents(store, uuid);
+                registration::wake_dependents::<R>(store, uuid);
             }
             Outcome::NotMade => {
                 ledger.asked.lock_recovered().insert(uuid);

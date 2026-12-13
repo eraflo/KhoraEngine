@@ -22,4 +22,8 @@ pub enum Wanted {
     Named,
     /// Only the sources another residency's copies depend on, asked for by that residency.
     Dependency,
+    /// Only the sources one of the listed reference holders names, by its registered name.
+    ///
+    /// A source something else names, and nothing listed does, gets no copy.
+    NamedBy(&'static [&'static str]),
 }

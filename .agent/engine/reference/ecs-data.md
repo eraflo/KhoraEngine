@@ -18,10 +18,11 @@ snapshot, atomic loads, game saves and prefab links.
   `schema`/`schema_complete`, snapshot fns, inspector `to_json`/`from_json`) in
   `crates/khora-data/src/scene/component_registration/mod.rs`.
 - Flows / DataSystems: `crates/khora-data/src/flow/`, `crates/khora-data/src/ecs/systems/`.
-- Residencies: the trait in `crates/khora-core/src/residency/mod.rs` (`Residency`, `Resident<R>`,
+- Residencies: the trait in `crates/khora-core/src/residency/mod.rs` (`Residency`,
   `DeviceClass`); `register_residency!` and one entry per residency in `crates/khora-data/src/residency/`,
-  a file or a folder with its `mod.rs` (`MeshOnGpu` as `gpu_mesh_sync`, `ImageOnGpu` into the UI atlas,
-  `TextureOnGpu` in `texture_on_gpu/` (a texture's linear upload and its sRGB view, two forms),
+  a file or a folder with its `mod.rs` (`MeshOnGpu` as `gpu_mesh_sync`, `ImageOnGpu` in `image_on_gpu/`
+  onto the UI atlas's pages, carried to a fresh page by the device, `TextureOnGpu` in `texture_on_gpu/` (one
+  copy per form, each with its mip chain drawn on the GPU, `mip_chain.rs`),
   `MaterialOnGpu` in `material_on_gpu/`: the residency, `projector.rs`, `uploads.rs`).
 - Derive macro: `crates/khora-macros/src/component/` (`mod.rs` the derive, one file per part it builds;
   `saved_view.rs` the component's `Serialize` through a borrowed view of its saved fields and

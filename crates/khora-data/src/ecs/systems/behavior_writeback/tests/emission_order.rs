@@ -17,14 +17,12 @@
 //!
 //! See the book: concepts/scripting/writing.md, "A script never writes the world".
 
-use std::cell::RefCell;
-use std::sync::Once;
-
 use super::*;
 use crate::ecs::{
     ComponentKey, ComponentProvenance, DataSystemRegistration, FieldKind, PackedField,
     PackedLayout, RuntimeComponentDecl, ScriptRole, SemanticDomain, Transform,
 };
+use crate::tests::logs::{record_warnings, warnings};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{
     BehaviorUpdate, CommandBuffer, ComponentName, ScriptSnapshot, ScriptValue, WorldCommand,
@@ -32,51 +30,12 @@ use khora_core::script::{
 
 // ─── What the boundary reported ─────────────────────────────────────────────
 
-thread_local! {
-    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The warnings logged on the thread that logged them, so tests running side
-/// by side do not read each other's.
-struct Warnings;
-
-impl log::Log for Warnings {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Warn
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            let line = record.args().to_string();
-            WARNINGS.with(|warnings| warnings.borrow_mut().push(line));
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-static LOGGER: Warnings = Warnings;
-
-/// Starts recording this thread's warnings afresh.
-fn record_warnings() {
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        log::set_logger(&LOGGER).expect("no other logger in this test binary");
-        log::set_max_level(log::LevelFilter::Warn);
-    });
-    WARNINGS.with(|warnings| warnings.borrow_mut().clear());
-}
-
 /// The lost writes reported since [`record_warnings`].
 fn lost_writes() -> Vec<String> {
-    WARNINGS.with(|warnings| {
-        warnings
-            .borrow()
-            .iter()
-            .filter(|line| line.contains("the last write wins"))
-            .cloned()
-            .collect()
-    })
+    warnings()
+        .into_iter()
+        .filter(|line| line.contains("the last write wins"))
+        .collect()
 }
 
 /// Whether `report` names `field` of `entity`'s `Guard`.

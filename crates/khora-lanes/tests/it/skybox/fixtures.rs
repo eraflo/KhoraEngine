@@ -472,6 +472,15 @@ impl CommandEncoder for LedgerEncoder {
         _size: u64,
     ) {
     }
+    fn copy_texture_to_texture(
+        &mut self,
+        _source: khora_core::renderer::api::resource::TextureId,
+        _source_origin: khora_core::math::Origin3D,
+        _destination: khora_core::renderer::api::resource::TextureId,
+        _destination_origin: khora_core::math::Origin3D,
+        _size: khora_core::math::Extent3D,
+    ) {
+    }
     fn finish(self: Box<Self>) -> Option<CommandBufferId> {
         if self.unfinishable && !self.by_bake {
             return None;
