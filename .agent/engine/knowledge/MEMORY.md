@@ -4,10 +4,20 @@ Living state of the engine. Update when state changes (build status, latest work
 Deep history lives in git and `docs/plans/`.
 
 ## Current state
-- **Branch**: `dev`, clean at `e430f94d`.
-- **Build**: `cargo gate` green (~7600 tests, xtask ~160). Treat the live count as truth.
-- **In progress**: the agents/lanes contract plan (`docs/plans/agents-lanes-contract.md`), Phase 8 (docs):
-  8a and 8b committed, 8c (`.agent/engine` brought to the contract) under way, then 8d–8f.
+- **Branch**: `dev` at `2520b458`, in step with `origin/dev`.
+- **Build**: `cargo gate` green (8748 tests, 12 doc, xtask 202). Treat the live count as truth.
+- **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
+  own equirect upload).
+
+## Latest work (2026-12-13) — every device copy is a residency
+- **The runner** (`khora-data/src/residency/runner/`): one per registered residency (`register_residency!`),
+  `wanted = Named | NamedBy(&[kinds]) | Dependency`; makes copies off the frame (`off_frame/`), keeps a replaced
+  copy until its dependents are remade, chains dependents in their dependency's pass, retires and releases at
+  maintenance. Its ledger holds five parts (`ledger/`: lineage, releases, off_frame, refusals, next_run).
+- **Five residencies**: meshes, textures (one copy per `TextureForm`, mip chain drawn on the GPU), materials,
+  UI images (atlas with pages, copies carried by a GPU copy when the atlas is rebuilt), fonts (`font_on_text`:
+  registered on the glyph rasteriser and the shaper, unregistered only while they hold that very file).
+- `Residency::make` / `derive` receive the asset's uuid. Contract: `docs/src/concepts/residency.md`.
 
 ## Latest work (2026-11-17) — Phase 7 done, conventions enforced, docs site
 - **The contract as the code holds it.** A domain writes a family, lanes and a registry line; `LaneAgent`
