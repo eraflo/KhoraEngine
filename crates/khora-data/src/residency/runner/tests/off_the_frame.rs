@@ -34,6 +34,7 @@ use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsag
 use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
+use khora_core::sync::LockExt;
 use khora_core::Runtime;
 
 use super::system;
@@ -43,8 +44,8 @@ use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::{AssetEviction, SharedSamplers};
 use crate::gpu::{Gpu, GpuReach};
 use crate::residency::{
-    take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
-    COPY_BACKLOG,
+    take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, PendingCopies,
+    ResidencyLedger, Ticket, COPY_BACKLOG,
 };
 
 khora_core::register_asset_kind!(
@@ -54,7 +55,7 @@ khora_core::register_asset_kind!(
 
 /// Clay: its label, uploaded as its copy's bytes, and whether a make refuses it.
 #[derive(Debug)]
-struct Clay {
+pub(super) struct Clay {
     label: &'static str,
     refused: Arc<AtomicBool>,
 }
@@ -72,9 +73,9 @@ inventory::submit!(AssetValueRegistration::of::<Clay>());
 
 /// A copy on the device: the buffer holding the label it was made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Fired {
+pub(super) struct Fired {
     buffer: BufferId,
-    label: &'static str,
+    pub(super) label: &'static str,
 }
 
 impl Stored for Fired {}
@@ -93,7 +94,7 @@ impl Stored for Thrown {}
 
 /// A resource naming clay: what keeps it wanted.
 #[derive(serde::Serialize)]
-struct Shelf(Vec<AssetRef<Clay>>);
+pub(super) struct Shelf(pub(super) Vec<AssetRef<Clay>>);
 
 inventory::submit! {
     AssetReferenceRegistration::resource::<Shelf>("ResidencyRunnerShelf")
@@ -153,7 +154,7 @@ impl CopyDevice for Wheel {
 }
 
 /// Clay fired off the frame, on the GPU.
-struct Kiln;
+pub(super) struct Kiln;
 
 impl Residency for Kiln {
     const NAME: &'static str = "residency_runner_kiln";
@@ -267,19 +268,19 @@ crate::register_residency!(Hearth, wanted = Named);
 /// A world and a runtime holding the asset store, the reserve, a shelf and
 /// the whole GPU reach — a recording device, a pipeline system and the shared
 /// samplers; the GPU's kind of work played by hand, on that reach.
-struct Workshop {
+pub(super) struct Workshop {
     store: AssetStore,
     device: Arc<RecordingDevice>,
     pipelines: LayoutOnlyPipelines,
     samplers: SharedSamplers,
     reserve: Reserve,
-    runtime: Runtime,
+    pub(super) runtime: Runtime,
     world: World,
 }
 
 impl Workshop {
     /// A workshop whose shelf names `named`, holding the GPU's copy channel: its copies are made off the frame.
-    fn new(named: &[AssetUUID]) -> Self {
+    pub(super) fn new(named: &[AssetUUID]) -> Self {
         let mut shop = Self::without_channel(named);
         shop.runtime.resources.insert(CopyRequest::<Gpu>::channel());
         shop
@@ -343,7 +344,7 @@ impl Workshop {
     }
 
     /// Runs the data system `name` once: handed the tick of its last run, its writes stamped with this one.
-    fn run(&mut self, name: &'static str) {
+    pub(super) fn run(&mut self, name: &'static str) {
         let observer = Observer::DataSystem(name);
         let ctx = SystemContext {
             since: self.world.observer_last_seen(observer),
@@ -358,7 +359,7 @@ impl Workshop {
     }
 
     /// Lands clay labelled `label` under `uuid`; returns its refusal flag, lowered.
-    fn land(&self, uuid: AssetUUID, label: &'static str) -> Arc<AtomicBool> {
+    pub(super) fn land(&self, uuid: AssetUUID, label: &'static str) -> Arc<AtomicBool> {
         let refused = Arc::new(AtomicBool::new(false));
         self.store
             .store::<Clay>()
@@ -394,7 +395,7 @@ impl Workshop {
     }
 
     /// Takes every GPU copy request the runner filed, as the GPU's kind of work does.
-    fn filed(&self) -> Vec<CopyRequest<Gpu>> {
+    pub(super) fn filed(&self) -> Vec<CopyRequest<Gpu>> {
         self.channel().drain()
     }
 
@@ -408,7 +409,7 @@ impl Workshop {
     }
 
     /// Makes each request off the frame by its own make, as the GPU's kind of work does, staged under its lease.
-    fn make(&self, requests: Vec<CopyRequest<Gpu>>) -> Staging {
+    pub(super) fn make(&self, requests: Vec<CopyRequest<Gpu>>) -> Staging {
         let reach = self.reach();
         let mut staging = Staging::new();
         for request in requests {
@@ -422,24 +423,24 @@ impl Workshop {
     }
 
     /// Receives a run's staging into the reserve, as a frame start does.
-    fn receive(&self, staging: Staging) {
+    pub(super) fn receive(&self, staging: Staging) {
         self.reserve.receive(staging);
     }
 
     /// Lands what the reserve holds, as the frame's boundary does.
-    fn intake(&self) {
+    pub(super) fn intake(&self) {
         take_in_copies(&self.runtime);
     }
 
     /// Plays one whole trip of the filed requests: made off the frame, received, landed.
-    fn fire_filed(&self) {
+    pub(super) fn fire_filed(&self) {
         let staging = self.make(self.filed());
         self.receive(staging);
         self.intake();
     }
 
     /// The copy `Kiln` holds for `uuid`.
-    fn copy(&self, uuid: AssetUUID) -> Option<Fired> {
+    pub(super) fn copy(&self, uuid: AssetUUID) -> Option<Fired> {
         self.store
             .store::<Fired>()
             .read()
@@ -479,7 +480,7 @@ impl Workshop {
     }
 
     /// Whether a buffer uploaded holding `label` was given back to the device.
-    fn released_made_of(&self, label: &str) -> bool {
+    pub(super) fn released_made_of(&self, label: &str) -> bool {
         self.device
             .destroyed_buffers()
             .iter()
@@ -487,12 +488,12 @@ impl Workshop {
     }
 
     /// The end-of-frame maintenance.
-    fn maintenance(&self) {
+    pub(super) fn maintenance(&self) {
         AssetEviction::new().tick(&self.world, &self.runtime);
     }
 
     /// What the runner keeps about the kiln's copies.
-    fn ledger(&self) -> Arc<ResidencyLedger<Kiln>> {
+    pub(super) fn ledger(&self) -> Arc<ResidencyLedger<Kiln>> {
         self.store.ledger::<ResidencyLedger<Kiln>>()
     }
 }
@@ -517,6 +518,16 @@ fn described<D: CopyDevice>(
             )
         })
         .collect()
+}
+
+/// Returns how many of the kiln's copies are parked under a ticket handed out after `before` and before `after`.
+fn parked_between(shop: &Workshop, before: Ticket, after: Ticket) -> usize {
+    let pending = shop.store.ledger::<PendingCopies<Fired>>();
+    // Tickets count down: those handed out between the two lie strictly below `before`.
+    (after.as_generation() + 1..before.as_generation())
+        .filter_map(Ticket::in_place_of)
+        .filter(|ticket| pending.get(*ticket).is_some())
+        .count()
 }
 
 /// **A copy is made off the frame and lands at the boundary.**
@@ -996,4 +1007,153 @@ fn a_request_for_a_generation_gone_makes_nothing() {
         "nothing made"
     );
     assert!(lease.is_none(), "nothing staged under a lease");
+}
+
+/// **A copy staged while the engine holds no asset store is retired.**
+///
+/// The copy is made off the frame and received, but the boundary finds no
+/// store to land it in. It is retired all the same: nothing is left in flight
+/// or parked for it, it is released at the next maintenance, and the next run
+/// files its source again.
+#[test]
+fn a_copy_staged_without_a_store_is_retired() {
+    let oak = AssetUUID::new_v5("clay/storeless");
+    let mut shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak");
+    shop.run(Kiln::NAME);
+    let before = Ticket::next();
+    let staging = shop.make(shop.filed());
+    let after = Ticket::next();
+    assert_eq!(
+        parked_between(&shop, before, after),
+        1,
+        "the premise: the copy made is parked in its pass"
+    );
+    shop.receive(staging);
+
+    shop.runtime.resources.remove::<AssetStore>();
+    shop.intake();
+    shop.runtime.resources.insert(shop.store.clone());
+
+    assert!(
+        shop.ledger()
+            .off_frame
+            .in_flight
+            .lock_recovered()
+            .is_empty(),
+        "the copy that could not land is no longer in flight"
+    );
+    assert_eq!(
+        parked_between(&shop, before, after),
+        0,
+        "the copy that could not land is no longer parked"
+    );
+    assert_eq!(shop.copy(oak), None, "nothing is stored");
+    assert_eq!(shop.ledger().retired_count(), 1, "it is retired");
+    shop.maintenance();
+    assert!(
+        shop.released_made_of("oak"),
+        "the copy that could not land is released at the next maintenance"
+    );
+    shop.run(Kiln::NAME);
+    assert_eq!(
+        uuids(&shop.filed()),
+        vec![oak],
+        "the source is filed again on the next run"
+    );
+}
+
+/// **A copy dropped before it landed is retired.**
+///
+/// The copy is made off the frame, and dropped without reaching a reserve,
+/// as a background job that finds none drops what it staged. It is retired:
+/// nothing is left in flight or parked for it, it is released at the next
+/// maintenance, and the next run files its source again.
+#[test]
+fn a_copy_dropped_unlanded_is_retired() {
+    let oak = AssetUUID::new_v5("clay/dropped");
+    let mut shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak");
+    shop.run(Kiln::NAME);
+    let mut filed = shop.filed();
+    assert_eq!(uuids(&filed), vec![oak], "the premise: the source is filed");
+    let before = Ticket::next();
+    let (made, lease) = filed.remove(0).make(&shop.store, &shop.reach());
+    let after = Ticket::next();
+    assert_eq!(made.len(), 1, "the premise: one copy is made");
+    assert_eq!(shop.uploads_of("oak"), 1, "the premise: made off the frame");
+
+    drop(made);
+    drop(lease);
+
+    assert_eq!(
+        shop.ledger().retired_count(),
+        1,
+        "the copy dropped is retired"
+    );
+    assert!(
+        shop.ledger()
+            .off_frame
+            .in_flight
+            .lock_recovered()
+            .is_empty(),
+        "the copy dropped is no longer in flight"
+    );
+    assert_eq!(
+        parked_between(&shop, before, after),
+        0,
+        "the copy dropped is no longer parked"
+    );
+    shop.maintenance();
+    assert!(
+        shop.released_made_of("oak"),
+        "the copy dropped is released at the next maintenance"
+    );
+    shop.run(Kiln::NAME);
+    assert_eq!(
+        uuids(&shop.filed()),
+        vec![oak],
+        "the source is filed again on the next run"
+    );
+}
+
+/// **A remake dropped before it landed is made again.**
+///
+/// The clay's copy is held when its source is replaced: the run files the new
+/// copy, made off the frame and dropped without reaching a reserve. The copy
+/// held is made from the old source; the frames that follow make the new one.
+#[test]
+fn a_remake_dropped_unlanded_is_made_again() {
+    let oak = AssetUUID::new_v5("clay/remake-dropped");
+    let mut shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak v1");
+    shop.run(Kiln::NAME);
+    shop.fire_filed();
+    assert_eq!(
+        shop.copy(oak).map(|copy| copy.label),
+        Some("oak v1"),
+        "the premise: the first copy landed"
+    );
+
+    shop.land(oak, "oak v2");
+    shop.run(Kiln::NAME);
+    let filed = shop.filed();
+    assert_eq!(uuids(&filed), vec![oak], "the premise: the remake is filed");
+    for request in filed {
+        let (made, lease) = request.make(&shop.store, &shop.reach());
+        drop(made);
+        drop(lease);
+    }
+    shop.maintenance();
+
+    for _ in 0..4 {
+        shop.run(Kiln::NAME);
+        shop.fire_filed();
+        shop.maintenance();
+    }
+    assert_eq!(
+        shop.copy(oak).map(|copy| copy.label),
+        Some("oak v2"),
+        "the copy held stays made from the source replaced"
+    );
 }

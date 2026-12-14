@@ -220,7 +220,7 @@ impl<R: Residency> Runner<'_, R> {
                     log::error!("{refusal}");
                 }
                 self.retire(&uuid);
-                self.ledger.lineage.made.lock_recovered().forget_copy(&uuid);
+                self.ledger.forget_copy(&uuid);
                 queue.push_back(uuid);
             }
         }

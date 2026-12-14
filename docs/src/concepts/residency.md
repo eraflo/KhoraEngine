@@ -216,7 +216,9 @@ in the asset store (`AssetStore::ledger::<ResidencyLedger<R>>()`), in five parts
   in another form than its base, and the base a derived form is made on. The
   store gives every value it inserts a generation it never gives again
   (`Assets::generation`); the same value stored again keeps its own. A record
-  holds no handle, so it keeps no copy alive;
+  holds no handle, so it keeps no copy alive. The lineage also **counts the
+  uses** of each dependency's copy at each generation: how many copies,
+  recorded made, in flight or superseded, were made with it;
 - **the releases**: the copies **retired** this frame, released at the next
   `Maintenance`, and the copies **superseded**, replaced by a newer one, each
   kept with what it was made with until no copy is made with it any more;
@@ -259,7 +261,10 @@ copy it had: the old pair is drawn until the new pair is whole.
 
 At `Maintenance`, a superseded copy is released once no copy was made with it:
 none held, none in flight, none itself superseded (a superseded copy keeps what
-it was made with). Residencies release in reverse order, dependents first, so a
+it was made with). Each residency reads that in its count of uses, at once;
+releasing a superseded copy takes its own uses away, so the superseded copies it
+was made with (a derived form's base) are looked at again in the same
+maintenance. Residencies release in reverse order, dependents first, so a
 dependency goes in the maintenance its last dependent goes in. A dependent whose
 remake is refused keeps its old copy, and that copy keeps its old dependency,
 until it is made again or goes.
@@ -285,7 +290,9 @@ source says `type Form = ()`.
 - A form `derives` from another of the same source (a view of the base copy,
   for instance) is made on that copy, by `derive(base, form, target)`: it waits for it,
   is made after it in the same run on the frame, or once it has landed off the
-  frame, and goes with it. Whether a form derives can depend on the device
+  frame, and goes with it. It holds its base from the moment it is asked, so a
+  base nothing else needs is not taken off before the derived form's first
+  run links it. Whether a form derives can depend on the device
   (`derives(form, runtime)`); one that does not is made by `make`, from its
   source, as a copy of its own.
 - A source replaced remakes every form of it; a source gone takes them all off.
@@ -310,7 +317,10 @@ it):
    source keeps its generation;
 3. at a frame's boundary, `residency_intake` lands it if it is still the copy in
    flight and its source and dependencies are still those it was made from. The
-   copy it replaces is superseded.
+   copy it replaces is superseded. Otherwise it is retired, released at the next
+   `Maintenance`. A copy that neither lands nor is abandoned (no asset store to
+   land in, no reserve to stage it in) is retired as it is dropped: it is no
+   longer in flight, and the next run files it again.
 
 The kind of work belongs to the device's domain, not to `loading`: the GPU's is
 `GpuCopyWork`, registered from `khora-lanes/src/render/gpu_copy_work.rs` (see
@@ -435,7 +445,10 @@ materials are released by the **`AssetEviction`** service
   the stored values they name name in turn; a mesh made in code included); for a
   `NamedBy` residency, a copy none of its holders names; for a `Dependency`
   residency, a copy no other copy depends on. The residencies are
-  visited dependents first, so a dependency is freed once nothing binds it.
+  visited dependents first, so a dependency is freed once nothing binds it. An
+  unwanted copy is taken off as a run takes one off: retired with every copy
+  made on it, its record, its refusal and its filing in flight forgotten (a copy
+  that lands for it afterwards is retired at the boundary), then released at once.
   Retired residents do not count against the 16. A copy waiting or refused that
   nothing wants any more is forgotten, so it holds its dependencies no longer.
 - The materials still have their own path, until they move to the runner.

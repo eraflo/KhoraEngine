@@ -16,8 +16,11 @@
 //!
 //! `Tile` copies what something names onto a `Room`: pages of a few places
 //! each, a fresh page started whenever the runner reclaims. `Card` does the
-//! same on a `Binder`, and carries its copies onto the fresh page.
+//! same on a `Binder`, and carries its copies onto the fresh page. An evicted
+//! copy is taken off as the run takes one off: its make out lands nothing, and
+//! no copy stays bound to it.
 
+use super::off_the_frame::{Kiln, Shelf, Workshop};
 use super::*;
 
 khora_core::register_asset_kind!(
@@ -428,4 +431,161 @@ fn a_carried_copy_keeps_its_generation() {
         "the carried cards stay current across later runs and a resync"
     );
     assert_eq!(binder(&rig).carried(), ["second", "third"], "carried once");
+}
+
+/// Returns every branch copy the store holds that was made on a leaf copy the store does not hold.
+fn branches_bound_to_a_leaf_gone(rig: &Rig) -> Vec<AssetUUID> {
+    let leaves = rig.store.store::<LeafCopy>();
+    let leaves = leaves.read().expect("the leaf copies");
+    let branches: Vec<AssetUUID> = rig
+        .store
+        .store::<BranchCopy>()
+        .read()
+        .expect("the branch copies")
+        .keys()
+        .collect();
+    let ledger = rig.branch_ledger();
+    let made = ledger.lineage.made.lock_recovered();
+    branches
+        .into_iter()
+        .filter(|branch| {
+            made.with_of(branch).is_some_and(|with| {
+                with.iter()
+                    .any(|(leaf, generation)| leaves.generation(leaf) != Some(*generation))
+            })
+        })
+        .collect()
+}
+
+/// **A copy evicted while it is made again does not land back.**
+///
+/// The clay's copy is held, and its source replaced: the run files the new
+/// copy. While it is made off the frame, nothing names the clay any more and
+/// the maintenance evicts the copy held. The new copy reaches the boundary: it
+/// is not stored, and is released at the next maintenance.
+#[test]
+fn a_copy_evicted_while_remade_does_not_land_back() {
+    let oak = AssetUUID::new_v5("clay/evicted");
+    let mut shop = Workshop::new(&[oak]);
+    shop.land(oak, "oak v1");
+    shop.run(Kiln::NAME);
+    shop.fire_filed();
+    assert_eq!(
+        shop.copy(oak).map(|copy| copy.label),
+        Some("oak v1"),
+        "the premise: the first copy landed"
+    );
+
+    shop.land(oak, "oak v2");
+    shop.run(Kiln::NAME);
+    let staging = shop.make(shop.filed());
+    shop.runtime.resources.insert(Shelf(Vec::new()));
+    shop.maintenance();
+    assert_eq!(
+        shop.copy(oak),
+        None,
+        "the premise: the copy held is evicted"
+    );
+    assert!(
+        shop.released_made_of("oak v1"),
+        "the premise: the evicted copy is released"
+    );
+
+    shop.receive(staging);
+    shop.intake();
+    assert_eq!(
+        shop.copy(oak),
+        None,
+        "the copy made for a copy evicted does not land back in the store"
+    );
+    assert_eq!(
+        shop.ledger().retired_count(),
+        1,
+        "it is retired at the boundary"
+    );
+    shop.maintenance();
+    assert!(
+        shop.released_made_of("oak v2"),
+        "the copy made for a copy evicted is released at the next maintenance"
+    );
+    shop.run(Kiln::NAME);
+    assert!(shop.filed().is_empty(), "nothing named is filed again");
+}
+
+/// **No copy stays bound to a copy the eviction released.**
+///
+/// Two branches are made on one leaf, a third on a leaf of its own. One
+/// branch of the shared leaf is named no more, then all of them; each
+/// maintenance frees one copy at most. After every maintenance and every
+/// frame, each branch copy the store holds was made on a leaf copy the store
+/// still holds, and each leaf copy released is one no branch copy held was
+/// made on.
+#[test]
+fn an_evicted_copy_unbinds_its_dependents() {
+    let mut rig = Rig::new();
+    let [oak, elm, ash] = [
+        "branches/bound/oak",
+        "branches/bound/elm",
+        "branches/bound/ash",
+    ]
+    .map(AssetUUID::new_v5);
+    let [acorn, nut] = ["leaves/bound/acorn", "leaves/bound/nut"].map(AssetUUID::new_v5);
+    rig.land_leaf(acorn, "acorn");
+    rig.land_leaf(nut, "nut");
+    rig.land_branch(oak, "oak", &[acorn]);
+    rig.land_branch(elm, "elm", &[acorn]);
+    rig.land_branch(ash, "ash", &[nut]);
+    rig.runtime
+        .resources
+        .insert(Grove([oak, elm, ash].map(AssetRef::Asset).to_vec()));
+    rig.frames(3);
+    let Some(acorn_copy) = rig.leaf_copy(acorn) else {
+        panic!("the premise: the shared leaf is made");
+    };
+    for branch in [oak, elm, ash] {
+        assert!(
+            rig.branch_copy(branch).is_some(),
+            "the premise: {branch:?} is made"
+        );
+    }
+
+    let mut eviction = AssetEviction::with_budget(1);
+    rig.runtime
+        .resources
+        .insert(Grove(vec![AssetRef::Asset(oak)]));
+    for step in 0..4 {
+        rig.maintenance_with(&mut eviction);
+        assert_eq!(
+            branches_bound_to_a_leaf_gone(&rig),
+            Vec::<AssetUUID>::new(),
+            "maintenance {step}: a branch is bound to a leaf copy released"
+        );
+        rig.frame();
+    }
+    assert_eq!(
+        rig.leaf_copy(acorn),
+        Some(acorn_copy),
+        "the leaf a named branch is made on is kept"
+    );
+    assert!(rig.branch_copy(oak).is_some(), "the named branch is kept");
+
+    rig.runtime.resources.remove::<Grove>();
+    for step in 0..6 {
+        rig.maintenance_with(&mut eviction);
+        assert_eq!(
+            branches_bound_to_a_leaf_gone(&rig),
+            Vec::<AssetUUID>::new(),
+            "maintenance {step} with nothing named: a branch is bound to a leaf copy released"
+        );
+    }
+    for branch in [oak, elm, ash] {
+        assert_eq!(rig.branch_copy(branch), None, "{branch:?} is evicted");
+    }
+    for leaf in [acorn, nut] {
+        assert_eq!(rig.leaf_copy(leaf), None, "{leaf:?} is evicted");
+    }
+    assert!(
+        rig.bench().released(Leaf::NAME).contains(&acorn_copy),
+        "the shared leaf is released once no branch is made on it"
+    );
 }

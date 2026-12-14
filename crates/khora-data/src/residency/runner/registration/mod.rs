@@ -173,22 +173,46 @@ pub(in crate::residency::runner) fn replace_copy<R: Residency>(
         )
     };
     ledger.refusals.failing.lock_recovered().remove(&uuid);
-    let mut made = ledger.lineage.made.lock_recovered();
     if let Some((stale, stale_generation)) = stale {
-        let stale_with = made.with_of(&uuid).unwrap_or_default();
-        ledger
-            .releases
-            .superseded
+        let stale_with = ledger
+            .lineage
+            .made
             .lock_recovered()
-            .push(Superseded {
-                uuid,
-                generation: stale_generation,
-                copy: stale,
-                with: stale_with,
-            });
+            .with_of(&uuid)
+            .unwrap_or_default();
+        ledger.supersede(Superseded {
+            uuid,
+            generation: stale_generation,
+            copy: stale,
+            with: stale_with,
+        });
     }
-    made.made(uuid, generation, with);
+    ledger.record_made(uuid, generation, with);
     landed
+}
+
+/// Takes the copy of `uuid` off: its source went, or nothing wants it.
+///
+/// The copy is retired with every copy made on it, and the ledger forgets it:
+/// its record, its filing in flight (a copy landing for it is retired at the
+/// boundary), its base, its refusal. Which source and form the copy is of is
+/// kept while a copy waits on it, so the source's arrival finds it again.
+pub(in crate::residency::runner) fn take_off<R: Residency>(
+    store: &AssetStore,
+    registration: &ResidencyRegistration,
+    uuid: AssetUUID,
+) {
+    retire_copy::<R>(store, uuid);
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    ledger.forget(&uuid);
+    ledger.take_in_flight(&uuid);
+    ledger.lineage.bases.lock_recovered().remove(&uuid);
+    ledger.refusals.failing.lock_recovered().remove(&uuid);
+    ledger.next_run.stranded.lock_recovered().remove(&uuid);
+    ledger.refusals.logged.lock_recovered().remove(&uuid);
+    if !registration.wanted_as_dependency(store, uuid) {
+        ledger.lineage.forms.lock_recovered().forget(uuid);
+    }
 }
 
 /// Queues `stale`, the copy of `uuid` just taken out of the store, and retires the copies made on it.

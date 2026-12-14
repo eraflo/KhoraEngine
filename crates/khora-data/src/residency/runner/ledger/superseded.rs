@@ -34,10 +34,3 @@ pub(crate) struct Superseded<R: Residency> {
     /// The dependencies' copies it was made with, which it keeps in turn.
     pub with: MadeWith,
 }
-
-impl<R: Residency> Superseded<R> {
-    /// Returns whether it was made with the copy of `dependency` at `generation`.
-    pub fn made_with(&self, dependency: AssetUUID, generation: u64) -> bool {
-        self.with.contains(&(dependency, generation))
-    }
-}

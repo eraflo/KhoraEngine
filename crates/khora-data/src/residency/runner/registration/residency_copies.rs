@@ -14,6 +14,7 @@
 
 //! [`ResidencyCopies`]: a residency's copies and ledger, reached without its type.
 
+use std::collections::HashMap;
 use std::marker::PhantomData;
 
 use khora_core::asset::{Asset, AssetHandle, AssetUUID};
@@ -21,10 +22,10 @@ use khora_core::residency::{Form, Residency};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
-use super::retire_copy;
 use super::ResidencyRegistration;
+use super::{retire_copy, take_off};
 use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
-use crate::residency::runner::{CopyPass, MadeOffFrame, ResidencyLedger, Wanted};
+use crate::residency::runner::{CopyPass, MadeOffFrame, MadeWith, ResidencyLedger, Wanted};
 
 /// What the runner, the eviction and the other residencies do with one
 /// residency's copies, without knowing its type.
@@ -41,7 +42,9 @@ pub trait ResidencyCopies: Send + Sync {
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64>;
 
     /// Asks for the copy of a uuid, in the form of a label, a dependent residency waits for.
-    fn ask(&self, store: &AssetStore, uuid: AssetUUID, form: &'static str);
+    ///
+    /// A form derived from another on the runtime's device holds its base from now on.
+    fn ask(&self, runtime: &Runtime, store: &AssetStore, uuid: AssetUUID, form: &'static str);
 
     /// Returns whether one of its copies, made or waiting, depends on a uuid.
     fn depends_on(&self, store: &AssetStore, uuid: AssetUUID) -> bool;
@@ -118,34 +121,36 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             R::release(copy, &mut target);
         }
 
-        // A superseded copy goes once no copy was made with it: none held or in
-        // flight, of any residency, and none of the superseded copies kept here,
-        // which are looked at again once one is released (a derived form's base).
-        let mut kept = std::mem::take(&mut *ledger.releases.superseded.lock_recovered());
-        let registration = ResidencyRegistration::named(R::NAME);
+        // A superseded copy goes once no copy, of any residency, held, in flight
+        // or itself superseded, was made with it: each residency counts its uses.
+        // Releasing one takes its own uses away, so the superseded copies it was
+        // made with (a derived form's base) are looked at again.
+        let used = |uuid: AssetUUID, generation: u64| {
+            ResidencyRegistration::named(R::NAME)
+                .into_iter()
+                .flat_map(ResidencyRegistration::depending_on)
+                .any(|dependent| dependent.copies.made_with(store, uuid, generation))
+        };
+        let kept: HashMap<(AssetUUID, u64), MadeWith> = ledger
+            .superseded()
+            .into_iter()
+            .map(|(uuid, generation, with)| ((uuid, generation), with))
+            .collect();
+        let mut look: Vec<(AssetUUID, u64)> = kept.keys().copied().collect();
         let mut released = 0;
-        loop {
-            let free = kept.iter().position(|candidate| {
-                !kept
-                    .iter()
-                    .any(|other| other.made_with(candidate.uuid, candidate.generation))
-                    && !registration
-                        .into_iter()
-                        .flat_map(ResidencyRegistration::depending_on)
-                        .any(|dependent| {
-                            dependent
-                                .copies
-                                .made_with(store, candidate.uuid, candidate.generation)
-                        })
-            });
-            let Some(free) = free else {
-                break;
+        while let Some((uuid, generation)) = look.pop() {
+            if used(uuid, generation) {
+                continue;
+            }
+            let Some(copy) = ledger.release_superseded(uuid, generation) else {
+                continue;
             };
-            let copy = kept.swap_remove(free);
-            R::release(&copy.copy, &mut target);
+            R::release(&copy, &mut target);
             released += 1;
+            if let Some(with) = kept.get(&(uuid, generation)) {
+                look.extend(with.iter().filter(|used| kept.contains_key(used)));
+            }
         }
-        ledger.releases.superseded.lock_recovered().extend(kept);
         retired.len() + released
     }
 
@@ -179,17 +184,11 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
                 .filter(|uuid| !held.contains(uuid) && !wanted(*uuid))
                 .collect()
         };
-        if !dropped.is_empty() {
-            let mut made = ledger.lineage.made.lock_recovered();
-            let mut forms = ledger.lineage.forms.lock_recovered();
-            let mut bases = ledger.lineage.bases.lock_recovered();
-            let mut failing = ledger.refusals.failing.lock_recovered();
-            for uuid in &dropped {
-                made.forget(uuid);
-                forms.forget(*uuid);
-                bases.remove(uuid);
-                failing.remove(uuid);
-            }
+        for uuid in &dropped {
+            ledger.forget(uuid);
+            ledger.lineage.forms.lock_recovered().forget(*uuid);
+            ledger.lineage.bases.lock_recovered().remove(uuid);
+            ledger.refusals.failing.lock_recovered().remove(uuid);
         }
 
         if budget == 0 {
@@ -204,20 +203,23 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         if unwanted.is_empty() {
             return 0;
         }
-        let Some(mut target) = R::target(runtime) else {
-            return 0;
-        };
+        // Each is taken off as a run takes a copy off: retired with the copies
+        // made on it, its filing in flight forgotten (a copy landing for it is
+        // retired at the boundary). The eviction then releases it at once.
         let mut evicted = 0;
         for uuid in unwanted {
-            let copy = copies.write_recovered().remove(&uuid);
-            ledger.lineage.made.lock_recovered().forget(&uuid);
-            ledger.lineage.forms.lock_recovered().forget(uuid);
-            ledger.lineage.bases.lock_recovered().remove(&uuid);
-            ledger.refusals.failing.lock_recovered().remove(&uuid);
-            if let Some(copy) = copy {
-                R::release(&copy, &mut target);
+            if copies.read_recovered().contains(&uuid) {
                 evicted += 1;
             }
+            take_off::<R>(store, registration, uuid);
+        }
+        let Some(mut target) = R::target(runtime) else {
+            return evicted;
+        };
+        let retired: Vec<AssetHandle<R::Resident>> =
+            std::mem::take(&mut *ledger.releases.retired.lock_recovered());
+        for copy in &retired {
+            R::release(copy, &mut target);
         }
         evicted
     }
@@ -229,7 +231,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             .generation(&uuid)
     }
 
-    fn ask(&self, store: &AssetStore, uuid: AssetUUID, form: &'static str) {
+    fn ask(&self, runtime: &Runtime, store: &AssetStore, uuid: AssetUUID, form: &'static str) {
         let Some(form) = <R::Form as Form>::ALL
             .iter()
             .copied()
@@ -240,6 +242,13 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         };
         let ledger = store.ledger::<ResidencyLedger<R>>();
         let copy = ledger.lineage.forms.lock_recovered().insert(uuid, form);
+        if let Some(base) = R::derives(form, runtime) {
+            ledger
+                .lineage
+                .bases
+                .lock_recovered()
+                .insert(copy, AssetUUID::form_of(uuid, base.label()));
+        }
         ledger.next_run.asked.lock_recovered().insert(copy);
     }
 

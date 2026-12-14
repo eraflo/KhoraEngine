@@ -167,8 +167,10 @@ costs it no row. Each asset a row names comes with the form it is named in:
 - an asset is requested from the `AssetService`. One the service decoded is
   in the store already; one being decoded lands in the store at a frame boundary, through the
   `asset_intake`, with no reference read again;
-- a value made in code needs nothing; one the store does not hold draws nothing,
-  and is logged.
+- a value made in code needs nothing; one the store does not hold draws nothing.
+  Nothing can read it again (it has no file), so it is never asked for: it is
+  reported once, a warning in the problems (`ProblemSource::References`), which
+  leaves once the value is stored again or nothing names it.
 
 So changing a reference — another mesh, a material's colour edited in the
 inspector — changes its uuid, and its new copy lands in the store under the new

@@ -1756,3 +1756,119 @@ fn a_derived_form_never_made_whose_bases_remake_is_refused_is_derived_from_the_b
         "the fresco hung again is made on the bright form"
     );
 }
+
+/// **A base form stays while a derived form asked of it waits.**
+///
+/// The fresco reads the stain raw, and is hung again reading it bright only:
+/// the bright form is asked of the stain, and nothing has been made on the
+/// raw copy for it yet. The maintenance that follows keeps the raw copy, and
+/// the bright form is then derived from it, without the raw copy being made
+/// again.
+#[test]
+fn a_base_stays_while_its_derived_form_waits() {
+    let (oak, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let bright = AssetUUID::form_of(oak, "bright");
+    let mut show = Exhibition::with_easel(&[fresco]);
+    stain(&show, oak, "oak", false);
+    show.hang(fresco, "dusk", &[stain_in(oak, "")]);
+    for _ in 0..4 {
+        soak_cycle(&mut show);
+    }
+    let raw = soaked(&show, oak).expect("the premise: the raw copy is made");
+    assert!(
+        show.mural(fresco).is_some(),
+        "the premise: the fresco is made on the raw copy"
+    );
+
+    show.hang(fresco, "dawn", &[stain_in(oak, "bright")]);
+    show.run(Mural::NAME);
+    assert_eq!(
+        soaked(&show, bright),
+        None,
+        "the premise: the bright form is asked, not made yet"
+    );
+    show.maintenance();
+    assert_eq!(
+        soaked(&show, oak),
+        Some(raw),
+        "the raw copy a derived form waits for is not evicted"
+    );
+
+    for _ in 0..6 {
+        soak_cycle(&mut show);
+    }
+    assert_eq!(
+        soaked(&show, oak),
+        Some(raw),
+        "the raw copy is still the one held, never made again"
+    );
+    let derived = soaked(&show, bright);
+    assert_eq!(
+        derived.and_then(|copy| copy.base),
+        Some(raw.id),
+        "the bright form is derived from the raw copy kept: {derived:?}"
+    );
+    assert!(
+        !show.atelier().released_by(Soak::NAME).contains(&raw),
+        "the raw copy is never released"
+    );
+    assert_eq!(
+        show.mural(fresco).map(|copy| copy.label),
+        Some("dawn"),
+        "the fresco hung again is made on the bright form"
+    );
+}
+
+/// **A superseded base form goes in the maintenance its superseded derived form goes.**
+///
+/// The fresco reads four dyes bright. The dyes are repainted: their raw and
+/// bright copies are made again, the old ones superseded, each old bright copy
+/// made on its old raw one. Once the fresco is made on the new bright copies,
+/// one maintenance releases every old copy, whatever order it looks at them in.
+#[test]
+fn a_superseded_base_goes_with_its_superseded_derived_form() {
+    let dyes = [
+        AssetUUID::new(),
+        AssetUUID::new(),
+        AssetUUID::new(),
+        AssetUUID::new(),
+    ];
+    let fresco = AssetUUID::new();
+    let mut show = Exhibition::new(&[fresco]);
+    for dye in dyes {
+        show.steep(dye, "indigo");
+    }
+    let slots: Vec<Slot> = dyes.iter().map(|dye| dye_in(*dye, "bright")).collect();
+    show.hang(fresco, "night", &slots);
+    show.frames(4);
+    let old: Vec<Stroke> = dyes
+        .iter()
+        .flat_map(|dye| [*dye, AssetUUID::form_of(*dye, "bright")])
+        .map(|copy| show.steeped(copy).expect("the premise: every form is made"))
+        .collect();
+
+    for dye in dyes {
+        show.steep(dye, "woad");
+    }
+    show.frames(4);
+    for dye in dyes {
+        assert_eq!(
+            show.steeped(AssetUUID::form_of(dye, "bright"))
+                .map(|copy| copy.label),
+            Some("woad"),
+            "the premise: each bright copy is made again"
+        );
+    }
+    assert!(
+        show.atelier().released_by(Steep::NAME).is_empty(),
+        "the premise: no maintenance ran yet"
+    );
+
+    show.maintenance();
+    let released = show.atelier().released_by(Steep::NAME);
+    let kept: Vec<&Stroke> = old.iter().filter(|copy| !released.contains(copy)).collect();
+    assert!(
+        kept.is_empty(),
+        "one maintenance releases every old bright copy and the old raw copy it was made on; kept: {kept:?}"
+    );
+}

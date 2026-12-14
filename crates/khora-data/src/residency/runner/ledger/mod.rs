@@ -23,7 +23,7 @@ mod refusals;
 mod releases;
 mod superseded;
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::residency::Residency;
 use khora_core::sync::LockExt;
 
@@ -39,9 +39,9 @@ pub(in crate::residency::runner) use superseded::Superseded;
 /// What the runner keeps about the copies of the residency `R`, beside them in the asset store.
 ///
 /// Its locks are taken in this order: `lineage.made`, then `next_run.asked`,
-/// `releases.retired`, `off_frame.in_flight`, `lineage.bases` or
-/// `refusals.failing`, each a leaf. No lock of one ledger is held while
-/// another residency's is taken.
+/// `releases.retired`, `releases.superseded`, `off_frame.in_flight`,
+/// `lineage.bases` or `refusals.failing`, then the uses count, each a leaf. No
+/// lock of one ledger is held while another residency's is taken.
 pub struct ResidencyLedger<R: Residency> {
     /// What each copy is made from.
     pub(crate) lineage: Lineage<R>,
@@ -81,17 +81,8 @@ impl<R: Residency> ResidencyLedger<R> {
     /// Returns whether a copy of `R` held, out of the runner or superseded was made with
     /// the copy of `dependency` at `generation`.
     pub fn made_with(&self, dependency: AssetUUID, generation: u64) -> bool {
-        self.lineage
-            .made
-            .lock_recovered()
-            .made_with(&dependency, generation)
+        self.lineage.uses(dependency, generation) > 0
             || self.off_frame.out.made_with(dependency, generation)
-            || self
-                .releases
-                .superseded
-                .lock_recovered()
-                .iter()
-                .any(|kept| kept.made_with(dependency, generation))
     }
 
     /// Records that the device refused the copy of `uuid`: tried again on the next run.
@@ -114,18 +105,157 @@ impl<R: Residency> ResidencyLedger<R> {
         self.lineage.made.lock_recovered().is_waiting(uuid)
     }
 
-    /// Returns whether a copy, made, waiting or in flight, depends on `uuid`.
+    /// Returns whether a copy, made, waiting, in flight or asked in a derived
+    /// form, depends on `uuid`.
     ///
     /// A copy in flight holds the dependencies it is made on until it lands:
-    /// none is evicted from under it.
+    /// none is evicted from under it. A derived form holds its base from the
+    /// moment it is asked, before its first run links it.
     pub fn depends_on(&self, uuid: &AssetUUID) -> bool {
         if self.lineage.made.lock_recovered().depends_on(uuid) {
             return true;
         }
-        self.off_frame
+        let in_flight = self
+            .off_frame
             .in_flight
             .lock_recovered()
             .values()
-            .any(|(_, with)| with.iter().any(|(dependency, _)| dependency == uuid))
+            .any(|(_, with)| with.iter().any(|(dependency, _)| dependency == uuid));
+        in_flight
+            || self
+                .lineage
+                .bases
+                .lock_recovered()
+                .values()
+                .any(|base| base == uuid)
+    }
+
+    /// Records that the copy of `uuid` was made from the source generation `source` and from `with`.
+    ///
+    /// Each copy in `with` gains a use; those of the record it replaces lose one.
+    pub(crate) fn record_made(&self, uuid: AssetUUID, source: u64, with: MadeWith) {
+        let mut made = self.lineage.made.lock_recovered();
+        let before = made.with_of(&uuid).unwrap_or_default();
+        self.lineage.gain(&with);
+        made.made(uuid, source, with);
+        self.lineage.lose(&before);
+    }
+
+    /// Records that `uuid` waits for a device copy of some of `dependencies`.
+    ///
+    /// The copies its last record was made with lose a use.
+    pub(crate) fn record_waiting(&self, uuid: AssetUUID, dependencies: Vec<AssetUUID>) {
+        let mut made = self.lineage.made.lock_recovered();
+        let before = made.with_of(&uuid).unwrap_or_default();
+        made.wait(uuid, dependencies);
+        self.lineage.lose(&before);
+    }
+
+    /// Forgets every record of `uuid`: its copy, its wait, its links.
+    ///
+    /// The copies its record was made with lose a use.
+    pub(crate) fn forget(&self, uuid: &AssetUUID) {
+        let mut made = self.lineage.made.lock_recovered();
+        let before = made.with_of(uuid).unwrap_or_default();
+        made.forget(uuid);
+        self.lineage.lose(&before);
+    }
+
+    /// Forgets what the copy of `uuid` was made from, keeping its links: it is made again.
+    ///
+    /// The copies its record was made with lose a use.
+    pub(crate) fn forget_copy(&self, uuid: &AssetUUID) {
+        let mut made = self.lineage.made.lock_recovered();
+        let before = made.with_of(uuid).unwrap_or_default();
+        made.forget_copy(uuid);
+        self.lineage.lose(&before);
+    }
+
+    /// Files the copy of `uuid`, from the source generation `generation`, in flight on `with`.
+    ///
+    /// Each copy in `with` gains a use; those of the entry it replaces lose one.
+    pub(crate) fn file_in_flight(&self, uuid: AssetUUID, generation: u64, with: MadeWith) {
+        self.lineage.gain(&with);
+        let before = self
+            .off_frame
+            .in_flight
+            .lock_recovered()
+            .insert(uuid, (generation, with));
+        if let Some((_, before)) = before {
+            self.lineage.lose(&before);
+        }
+    }
+
+    /// Takes the in-flight entry of `uuid`, if any: its copies lose a use.
+    pub(crate) fn take_in_flight(&self, uuid: &AssetUUID) -> Option<(u64, MadeWith)> {
+        let taken = self.off_frame.in_flight.lock_recovered().remove(uuid);
+        if let Some((_, with)) = &taken {
+            self.lineage.lose(with);
+        }
+        taken
+    }
+
+    /// Takes the in-flight entry of `uuid` when it is the one filed from
+    /// `generation` on `with`; returns whether it was.
+    pub(crate) fn take_in_flight_if(
+        &self,
+        uuid: &AssetUUID,
+        generation: u64,
+        with: &MadeWith,
+    ) -> bool {
+        let taken = {
+            let mut in_flight = self.off_frame.in_flight.lock_recovered();
+            let current = in_flight
+                .get(uuid)
+                .is_some_and(|(filed, filed_with)| *filed == generation && filed_with == with);
+            if current {
+                in_flight.remove(uuid)
+            } else {
+                None
+            }
+        };
+        match taken {
+            Some((_, with)) => {
+                self.lineage.lose(&with);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Keeps `stale`, a copy replaced by a newer one: each copy it was made with gains a use.
+    pub(crate) fn supersede(&self, stale: Superseded<R>) {
+        self.lineage.gain(&stale.with);
+        self.releases.superseded.lock_recovered().push(stale);
+    }
+
+    /// Takes out the superseded copy of `uuid` at `generation`, to be released; its copies lose a use.
+    pub(crate) fn release_superseded(
+        &self,
+        uuid: AssetUUID,
+        generation: u64,
+    ) -> Option<AssetHandle<R::Resident>> {
+        let taken = {
+            let mut superseded = self.releases.superseded.lock_recovered();
+            let found = superseded
+                .iter()
+                .position(|kept| kept.uuid == uuid && kept.generation == generation)?;
+            superseded.swap_remove(found)
+        };
+        self.lineage.lose(&taken.with);
+        Some(taken.copy)
+    }
+
+    /// Returns the uuid, generation and dependencies of every superseded copy kept.
+    pub(crate) fn superseded(&self) -> Vec<(AssetUUID, u64, MadeWith)> {
+        self.releases
+            .superseded
+            .lock_recovered()
+            .iter()
+            .map(|kept| (kept.uuid, kept.generation, kept.with.clone()))
+            .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

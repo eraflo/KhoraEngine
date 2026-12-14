@@ -34,13 +34,20 @@ pub(crate) trait Landing: Send {
     fn land(self: Box<Self>, store: &AssetStore);
     /// Retires the copy, never stored: released at the next maintenance.
     fn retire(self: Box<Self>);
+    /// Retires the copy, which neither landed nor was abandoned, and asks it
+    /// again on its residency's next run when it was the copy in flight.
+    fn retire_unlanded(self: Box<Self>);
 }
 
 /// A device copy made off the frame, or the refusal of its make, staged under the lease of its source.
 ///
-/// Abandoned, it is retired and released at the next maintenance: it never reaches the store.
+/// Abandoned, or dropped without landing (no asset store to land in, no
+/// reserve to stage it), it is retired and released at the next maintenance:
+/// it never reaches the store, and its filing leaves the copies in flight. A
+/// copy dropped so is asked again, as a copy that landed stale is.
 pub struct MadeCopy {
-    landing: Box<dyn Landing>,
+    /// How it lands or retires; taken by the one that does.
+    landing: Option<Box<dyn Landing>>,
 }
 
 impl MadeCopy {
@@ -55,7 +62,7 @@ impl MadeCopy {
         parked: Option<Parked<R>>,
     ) -> Self {
         Self {
-            landing: Box::new(Made {
+            landing: Some(Box::new(Made {
                 ledger,
                 uuid,
                 generation,
@@ -63,13 +70,24 @@ impl MadeCopy {
                 outcome,
                 _hold: hold,
                 parked,
-            }),
+            })),
         }
     }
 
     /// Lands the copy into `store`, or retires it when another is the one wanted.
-    pub(crate) fn land(self, store: &AssetStore) {
-        self.landing.land(store);
+    pub(crate) fn land(mut self, store: &AssetStore) {
+        if let Some(landing) = self.landing.take() {
+            landing.land(store);
+        }
+    }
+}
+
+impl Drop for MadeCopy {
+    /// Retires a copy that neither landed nor was abandoned, and asks it again.
+    fn drop(&mut self) {
+        if let Some(landing) = self.landing.take() {
+            landing.retire_unlanded();
+        }
     }
 }
 
@@ -85,8 +103,10 @@ impl Staged for MadeCopy {
     /// Retires the copy: its source changed while it was made.
     ///
     /// Runs under the reserve's lock; it reaches only its ledger's leaf locks.
-    fn abandon(self) {
-        self.landing.retire();
+    fn abandon(mut self) {
+        if let Some(landing) = self.landing.take() {
+            landing.retire();
+        }
     }
 }
 
@@ -119,14 +139,8 @@ struct Made<R: Residency> {
 impl<R: Residency> Made<R> {
     /// Takes the in-flight entry of the copy when it is still this one; returns whether it was.
     fn take_in_flight(&self) -> bool {
-        let mut in_flight = self.ledger.off_frame.in_flight.lock_recovered();
-        let current = in_flight
-            .get(&self.uuid)
-            .is_some_and(|(generation, with)| *generation == self.generation && *with == self.with);
-        if current {
-            in_flight.remove(&self.uuid);
-        }
-        current
+        self.ledger
+            .take_in_flight_if(&self.uuid, self.generation, &self.with)
     }
 
     /// Queues the copy, if one was made, to be released at the next maintenance.
@@ -243,13 +257,18 @@ impl<R: Residency> Landing for Made<R> {
 
     fn retire(self: Box<Self>) {
         self.unpark();
-        {
-            let mut in_flight = self.ledger.off_frame.in_flight.lock_recovered();
-            if in_flight.get(&self.uuid).is_some_and(|(generation, with)| {
-                *generation == self.generation && *with == self.with
-            }) {
-                in_flight.remove(&self.uuid);
-            }
+        self.take_in_flight();
+        Self::retire_copy(self.outcome, &self.ledger);
+    }
+
+    fn retire_unlanded(self: Box<Self>) {
+        self.unpark();
+        if self.take_in_flight() {
+            self.ledger
+                .next_run
+                .asked
+                .lock_recovered()
+                .insert(self.uuid);
         }
         Self::retire_copy(self.outcome, &self.ledger);
     }

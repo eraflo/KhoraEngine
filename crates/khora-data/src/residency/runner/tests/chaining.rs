@@ -43,7 +43,7 @@ use super::system;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
 use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
-use crate::gpu::{Gpu, GpuReach, SharedSamplers};
+use crate::gpu::{AssetEviction, Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
     take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, ResidencyLedger,
 };
@@ -881,6 +881,19 @@ fn uuids<D: CopyDevice>(filed: &[CopyRequest<D>]) -> Vec<AssetUUID> {
     filed.iter().map(|request| request.uuid).collect()
 }
 
+/// Plays the end-of-frame maintenance in `shop`.
+fn maintenance(shop: &Carpentry) {
+    AssetEviction::new().tick(&shop.world, &shop.runtime);
+}
+
+/// Returns whether a buffer uploaded holding `label` was given back to `shop`'s device.
+fn released_made_of(shop: &Carpentry, label: &str) -> bool {
+    shop.device
+        .destroyed_buffers()
+        .iter()
+        .any(|buffer| shop.device.data_of(*buffer).as_deref() == Some(label.as_bytes()))
+}
+
 /// Runs the spindles' and the rails' residencies once, then makes and lands
 /// what they filed, on the lathe and on the bench; returns how many requests
 /// they filed.
@@ -1188,4 +1201,80 @@ fn a_dependent_on_another_device_of_its_dependencys_class_is_made_once_on_its_de
         0,
         "no make of the rail was retired"
     );
+}
+
+/// **A superseded copy goes in the maintenance its last use goes.**
+///
+/// Three stools are made on one plank. The plank is made again: its old copy
+/// is superseded, kept while a stool held was made on it. The stools are made
+/// again on the new plank one at a time, a maintenance after each: the old
+/// plank copy is released in the maintenance after the third, not before.
+#[test]
+fn a_superseded_copy_goes_when_its_last_use_goes() {
+    let oak = AssetUUID::new_v5("carpentry/oak");
+    let stools = [
+        "carpentry/stool/one",
+        "carpentry/stool/two",
+        "carpentry/stool/three",
+    ]
+    .map(AssetUUID::new_v5);
+    let mut shop = Carpentry::new(&[], &stools);
+    shop.land_plank(oak, "oak v1", None);
+    for (stool, label) in stools.iter().zip(["one", "two", "three"]) {
+        shop.land_stool(*stool, label, oak);
+    }
+    shop.settle();
+    for (stool, label) in stools.iter().zip(["one", "two", "three"]) {
+        assert_eq!(
+            shop.copy::<Turned>(*stool),
+            Some(format!("{label} on oak v1")),
+            "the premise: each stool is made on the plank"
+        );
+    }
+
+    shop.land_plank(oak, "oak v2", None);
+    shop.frame();
+    let planks = shop.filed();
+    assert_eq!(uuids(&planks), vec![oak], "the premise: the plank is filed");
+    shop.land(shop.pass(planks));
+    assert_eq!(
+        shop.copy::<Sawn>(oak).as_deref(),
+        Some("oak v2"),
+        "the premise: the plank is made again"
+    );
+    shop.frame();
+    let remakes = shop.lathe_filed();
+    assert_eq!(
+        remakes.len(),
+        3,
+        "the premise: the three stools are filed on the new plank"
+    );
+    maintenance(&shop);
+    assert!(
+        !released_made_of(&shop, "oak v1"),
+        "the old plank copy is kept while three stools held are made on it"
+    );
+
+    for (index, remake) in remakes.into_iter().enumerate() {
+        shop.land(shop.lathe_pass(vec![remake]));
+        maintenance(&shop);
+        let last = index == 2;
+        assert_eq!(
+            released_made_of(&shop, "oak v1"),
+            last,
+            "after {} stools made again, the old plank copy is released: {last} expected",
+            index + 1
+        );
+    }
+    assert!(
+        !released_made_of(&shop, "oak v2"),
+        "the plank copy the stools are made on stays"
+    );
+    for (stool, label) in stools.iter().zip(["one", "two", "three"]) {
+        assert_eq!(
+            shop.copy::<Turned>(*stool),
+            Some(format!("{label} on oak v2")),
+            "each stool is made on the new plank"
+        );
+    }
 }

@@ -79,6 +79,12 @@ pub enum ProblemSource {
     ///
     /// Scope: the world as it is now.
     Data,
+    /// What the world's references name that nothing can show: a value made
+    /// in code the asset store does not hold.
+    ///
+    /// Scope: the world as it is now. One leaves once the value is held again,
+    /// or once nothing names it.
+    References,
     /// What the last load of the open scene reported, or why the scene a tool
     /// meant to open could not be.
     ///

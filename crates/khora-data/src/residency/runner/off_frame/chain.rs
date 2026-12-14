@@ -122,11 +122,7 @@ fn chained<R: MadeOffFrame>(
         return None;
     }
     let hold = ledger.off_frame.out.hold(with.clone());
-    ledger
-        .off_frame
-        .in_flight
-        .lock_recovered()
-        .insert(uuid, (generation, with.clone()));
+    ledger.file_in_flight(uuid, generation, with.clone());
     Some(
         CopyRequest::of::<R>(uuid, generation, with)
             .held(hold)

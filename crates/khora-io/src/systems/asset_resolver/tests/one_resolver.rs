@@ -398,6 +398,160 @@ fn a_made_reference_is_never_requested() {
     assert!(project.stored::<Mesh>(&made).is_none());
 }
 
+/// Returns the problems `problems` holds of the references that name `uuid`.
+fn reference_problems_naming(
+    problems: &khora_core::problems::Problems,
+    uuid: AssetUUID,
+) -> Vec<khora_core::problems::Problem> {
+    let uuid = uuid.to_string();
+    problems
+        .of_source(&khora_core::problems::ProblemSource::References)
+        .into_iter()
+        .filter(|problem| {
+            [
+                Some(&problem.message),
+                problem.note.as_ref(),
+                problem.module.as_ref(),
+                problem.component.as_ref(),
+                problem.field.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|text| text.contains(&uuid))
+        })
+        .collect()
+}
+
+/// **A value made in code gone from the store is reported once.**
+///
+/// A mesh made in code is named and held. Once it is taken out of the store,
+/// the frames that read every reference again, one after another, leave one
+/// problem of the references naming it, and no warning each time; once the
+/// mesh is stored again, the problem is cleared.
+#[test]
+fn a_made_value_gone_is_reported_once() {
+    use khora_core::problems::Problems;
+
+    let mut project = Project::new(&[]);
+    let problems = std::sync::Arc::new(Problems::default());
+    project
+        .runtime
+        .resources
+        .insert(std::sync::Arc::clone(&problems));
+    let made = AssetUUID::new();
+    let mesh = AssetHandle::new(ProceduralMesh::unit_cube().build());
+    let store_mesh = |project: &Project| {
+        project
+            .store
+            .store::<Mesh>()
+            .write()
+            .expect("the store's lock")
+            .insert(made, mesh.clone());
+    };
+    store_mesh(&project);
+    let mut world = World::new();
+    world.spawn(AssetRef::<Mesh>::Made(made));
+    for _ in 0..2 {
+        project.frame(&mut world);
+    }
+    assert!(
+        reference_problems_naming(&problems, made).is_empty(),
+        "the premise: a made value the store holds is no problem"
+    );
+
+    record_warnings();
+    project
+        .store
+        .store::<Mesh>()
+        .write()
+        .expect("the store's lock")
+        .remove(&made);
+    for frame in 0..6 {
+        // Any invalidation asks the resolver to read every reference again.
+        project.invalidate(&AssetUUID::new());
+        assert!(
+            project.frame(&mut world).reconciled,
+            "the premise: frame {frame} reads every reference"
+        );
+    }
+
+    let reported = reference_problems_naming(&problems, made);
+    assert_eq!(
+        reported.len(),
+        1,
+        "the made value gone is reported once: {reported:?}"
+    );
+    let warned = warnings_naming(made);
+    assert!(
+        warned.len() <= 1,
+        "the made value gone is warned about {} times over 6 reads: {warned:?}",
+        warned.len()
+    );
+
+    store_mesh(&project);
+    for _ in 0..2 {
+        project.frame(&mut world);
+    }
+    assert!(
+        reference_problems_naming(&problems, made).is_empty(),
+        "the problem is cleared once the made value is stored again"
+    );
+}
+
+/// **A made value gone is no problem once nothing names it.**
+///
+/// A mesh made in code, named by one entity, is taken out of the store: one
+/// problem of the references names it. The entity is despawned: nothing names
+/// the mesh any more, and its problem leaves within a few frames.
+#[test]
+fn a_made_value_gone_is_no_problem_once_nothing_names_it() {
+    use khora_core::problems::Problems;
+
+    let mut project = Project::new(&[]);
+    let problems = std::sync::Arc::new(Problems::default());
+    project
+        .runtime
+        .resources
+        .insert(std::sync::Arc::clone(&problems));
+    let made = AssetUUID::new();
+    project
+        .store
+        .store::<Mesh>()
+        .write()
+        .expect("the store's lock")
+        .insert(made, AssetHandle::new(ProceduralMesh::unit_cube().build()));
+    let mut world = World::new();
+    let holder = world.spawn(AssetRef::<Mesh>::Made(made));
+    for _ in 0..2 {
+        project.frame(&mut world);
+    }
+    project
+        .store
+        .store::<Mesh>()
+        .write()
+        .expect("the store's lock")
+        .remove(&made);
+    project.frame(&mut world);
+    assert_eq!(
+        reference_problems_naming(&problems, made).len(),
+        1,
+        "the premise: the made value gone is reported"
+    );
+
+    assert!(
+        world.despawn(holder),
+        "the premise: the holder is despawned"
+    );
+    for _ in 0..3 {
+        project.frame(&mut world);
+    }
+    assert!(
+        reference_problems_naming(&problems, made).is_empty(),
+        "a made value nothing names is still reported: {:?}",
+        reference_problems_naming(&problems, made)
+    );
+}
+
 /// The textures a landed material names are asked for when it lands, and land.
 #[test]
 fn the_dependencies_of_a_landed_value_are_requested() {

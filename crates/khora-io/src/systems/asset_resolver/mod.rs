@@ -20,6 +20,7 @@
 //!
 //! See the book: concepts/assets.md, "From reference to copy".
 
+mod made_missing;
 mod resolved;
 
 use std::sync::{Arc, Mutex};
@@ -36,6 +37,7 @@ use khora_data::ecs::{DataSystemRegistration, SystemContext, Tick, TickPhase, Wo
 use khora_data::AssetStore;
 
 use crate::asset::AssetService;
+use made_missing::MadeMissing;
 use resolved::Resolved;
 
 /// The resolver's name: its `DataSystem`'s, and the reader it reads every
@@ -96,7 +98,9 @@ fn resolve(world: &mut World, runtime: &Runtime, since: Tick) -> Resolved {
         resolved.reconciled = true;
         reconcile_all(world, runtime, store, &mut named);
     }
-    resolved.requested = ask(named, store, service.map(|service| &**service));
+    let missing = store.ledger::<MadeMissing>();
+    resolved.requested = ask(named, store, &missing, service.map(|service| &**service));
+    missing.settle(world, runtime, store);
     resolved
 }
 
@@ -126,11 +130,12 @@ fn reconcile_all(
 ///
 /// The service answers a copy it decoded at once, files a decode once while
 /// it is out, and answers a failure until a file changes. A local source is
-/// already built; a value made in code the store does not hold is logged:
-/// nothing shows it.
+/// already built; a value made in code the store does not hold is noted in
+/// `missing`, reported once: nothing shows it, and nothing reads it again.
 fn ask(
     mut named: Vec<NamedAsset>,
     store: &AssetStore,
+    missing: &MadeMissing,
     service: Option<&Mutex<AssetService>>,
 ) -> usize {
     if named.is_empty() {
@@ -150,12 +155,7 @@ fn ask(
             ReferenceForm::Local => {}
             ReferenceForm::Made => {
                 if !held {
-                    log::warn!(
-                        "asset_resolver: a {} made in code ({}) the asset store does not hold is \
-                         named; nothing shows it",
-                        asset.kind,
-                        asset.uuid
-                    );
+                    missing.named(asset.uuid, asset.kind);
                 }
             }
             ReferenceForm::Asset => match svc.as_mut() {

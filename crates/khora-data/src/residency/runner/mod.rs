@@ -214,9 +214,12 @@ impl<R: Residency> Runner<'_, R> {
                         stale |= self.ledger.remaking(&base_copy);
                     }
                     None => {
-                        self.registration
-                            .copies
-                            .ask(self.store, source_uuid, base.label());
+                        self.registration.copies.ask(
+                            self.runtime,
+                            self.store,
+                            source_uuid,
+                            base.label(),
+                        );
                         missing = true;
                         if behind_base.insert(uuid) {
                             queue.push_front(uuid);
@@ -248,7 +251,9 @@ impl<R: Residency> Runner<'_, R> {
                             stale |= maker.copies.remaking(self.store, copy_uuid);
                         }
                         None => {
-                            maker.copies.ask(self.store, dependency, label);
+                            maker
+                                .copies
+                                .ask(self.runtime, self.store, dependency, label);
                             missing = true;
                         }
                     }
@@ -256,16 +261,21 @@ impl<R: Residency> Runner<'_, R> {
             }
             if missing {
                 self.retire(&uuid);
-                self.ledger.lineage.made.lock_recovered().wait(uuid, linked);
+                self.ledger.record_waiting(uuid, linked);
                 // A copy chained on a dependency not landed yet stays in flight:
                 // it lands with that dependency.
-                let mut in_flight = self.ledger.off_frame.in_flight.lock_recovered();
-                let chained = in_flight.get(&uuid).is_some_and(|(_, with)| {
-                    with.iter()
-                        .any(|(_, generation)| Ticket::in_place_of(*generation).is_some())
-                });
+                let chained = self
+                    .ledger
+                    .off_frame
+                    .in_flight
+                    .lock_recovered()
+                    .get(&uuid)
+                    .is_some_and(|(_, with)| {
+                        with.iter()
+                            .any(|(_, generation)| Ticket::in_place_of(*generation).is_some())
+                    });
                 if !chained {
-                    in_flight.remove(&uuid);
+                    self.ledger.take_in_flight(&uuid);
                 }
                 continue;
             }
@@ -274,7 +284,7 @@ impl<R: Residency> Runner<'_, R> {
                 // or arrival remakes it. A dependency whose last make was refused
                 // is not being made again: the copies held are what is drawn.
                 if !self.copies.read_recovered().contains(&uuid) {
-                    self.ledger.lineage.made.lock_recovered().wait(uuid, linked);
+                    self.ledger.record_waiting(uuid, linked);
                 }
                 continue;
             }
@@ -363,11 +373,7 @@ impl<R: Residency> Runner<'_, R> {
             self.ledger.lineage.made.lock_recovered().refuse(uuid);
             return;
         }
-        self.ledger
-            .off_frame
-            .in_flight
-            .lock_recovered()
-            .insert(uuid, (generation, with));
+        self.ledger.file_in_flight(uuid, generation, with);
     }
 
     /// Returns every uuid whose copy may differ from its source, once each.
@@ -565,24 +571,8 @@ impl<R: Residency> Runner<'_, R> {
     }
 
     /// Takes the copy of `uuid` off: its source went, or nothing wants it.
-    ///
-    /// Which source and form the copy is of is kept while a copy waits on it,
-    /// so the source's arrival finds it again.
     fn take_off(&self, uuid: AssetUUID) {
-        self.retire(&uuid);
-        self.ledger.lineage.made.lock_recovered().forget(&uuid);
-        self.ledger
-            .off_frame
-            .in_flight
-            .lock_recovered()
-            .remove(&uuid);
-        self.ledger.lineage.bases.lock_recovered().remove(&uuid);
-        self.ledger.refusals.failing.lock_recovered().remove(&uuid);
-        self.ledger.next_run.stranded.lock_recovered().remove(&uuid);
-        self.ledger.refusals.logged.lock_recovered().remove(&uuid);
-        if !self.registration.wanted_as_dependency(self.store, uuid) {
-            self.ledger.lineage.forms.lock_recovered().forget(uuid);
-        }
+        registration::take_off::<R>(self.store, self.registration, uuid);
     }
 }
 
