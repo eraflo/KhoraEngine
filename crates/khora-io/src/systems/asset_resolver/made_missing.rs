@@ -22,7 +22,7 @@ use khora_core::asset::{AssetKind, AssetUUID};
 use khora_core::problems::{Problem, ProblemSeverity, ProblemSource, Problems};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
-use khora_data::assets::{AssetValueRegistration, NamedSet};
+use khora_data::assets::{AssetValueRegistration, SharedNamedIndex};
 use khora_data::ecs::World;
 use khora_data::AssetStore;
 
@@ -63,7 +63,9 @@ impl MadeMissing {
                 return;
             }
             if !missing.is_empty() {
-                let named = NamedSet::scan(world, runtime, store);
+                let named = store
+                    .ledger::<SharedNamedIndex>()
+                    .named(world, runtime, store);
                 missing.retain(|uuid, kind| {
                     let held = AssetValueRegistration::of_kind(*kind)
                         .is_some_and(|binding| (binding.holds)(store, *uuid));

@@ -70,6 +70,36 @@ fn collect_rows(world: &World, since: Option<Tick>, out: &mut Vec<NamedAsset>) {
     }
 }
 
+/// Appends to `out` every asset the rows of the declared component `key` page `page_id` holds name.
+pub(crate) fn declared_page_references(
+    world: &World,
+    key: crate::ecs::ComponentKey,
+    page_id: usize,
+    out: &mut Vec<NamedAsset>,
+) {
+    let Some(layout) = world
+        .components()
+        .vtable(key)
+        .and_then(|vtable| vtable.columns.packed())
+    else {
+        return;
+    };
+    let asset_fields: Vec<(usize, &ErgonType)> = (0..layout.fields().len())
+        .filter_map(|slot| layout.ty(slot).map(|ty| (slot, ty)))
+        .filter(|(_, ty)| names_assets(ty))
+        .collect();
+    for entity in world.page_holders(key, page_id) {
+        let Some(row) = world.row(entity, key) else {
+            continue;
+        };
+        for (slot, ty) in &asset_fields {
+            if let Some(value) = row.field(*slot) {
+                collect(ty, &value, out);
+            }
+        }
+    }
+}
+
 /// Returns whether a field of the declared component `key` in `world` can name an asset.
 pub(crate) fn declared_names_assets(world: &World, key: crate::ecs::ComponentKey) -> bool {
     let Some(vtable) = world.components().vtable(key) else {

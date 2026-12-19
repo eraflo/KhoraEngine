@@ -164,6 +164,30 @@ impl World {
         self.holders_written(key, Some(since))
     }
 
+    /// Returns every entity whose row of `key` page `page_id` holds, orphan rows left out.
+    pub(crate) fn page_holders(&self, key: ComponentKey, page_id: usize) -> Vec<EntityId> {
+        let Some(domain) = self
+            .storage
+            .registry
+            .vtable(key)
+            .map(|vtable| vtable.domain)
+        else {
+            return Vec::new();
+        };
+        let Some(page) = self.storage.pages.get(page_id) else {
+            return Vec::new();
+        };
+        if !page.columns.contains_key(&key) {
+            return Vec::new();
+        }
+        page.entities
+            .iter()
+            .enumerate()
+            .filter(|&(row, &entity)| self.holds_at(entity, domain, page_id, row))
+            .map(|(_, &entity)| entity)
+            .collect()
+    }
+
     /// Returns every entity holding `key`, only those written after `since` when given.
     fn holders_written(&self, key: ComponentKey, since: Option<Tick>) -> Vec<EntityId> {
         let Some(domain) = self

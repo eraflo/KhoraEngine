@@ -15,6 +15,7 @@
 //! Carrying a residency's copies onto the room a reclaim gave back.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use khora_core::asset::{Asset, AssetHandle, AssetUUID};
 use khora_core::residency::{Form, Residency, ResidencyError};
@@ -227,11 +228,10 @@ impl<R: Residency> Runner<'_, R> {
     }
 
     /// Returns what the references of the world and the runtime name, as the residency reads it.
-    fn named_set(&self) -> NamedSet {
+    fn named_set(&self) -> Arc<NamedSet> {
         match self.registration.wanted {
-            Wanted::NamedBy(holders) => NamedSet::scan_holders(self.world, self.runtime, holders),
-            Wanted::Named => NamedSet::scan(self.world, self.runtime, self.store),
-            Wanted::Dependency => NamedSet::default(),
+            Wanted::Named | Wanted::NamedBy(_) => self.named(),
+            Wanted::Dependency => Arc::default(),
         }
     }
 

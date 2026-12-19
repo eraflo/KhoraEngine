@@ -26,7 +26,7 @@ use super::{
 use crate::ecs::World;
 
 /// The assets, by uuid and kind, a world's references name, with what their stored copies name.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct NamedSet {
     /// Every named asset, by uuid and kind.
     named: HashSet<(AssetUUID, AssetKind)>,
@@ -48,19 +48,38 @@ impl NamedSet {
             set.scan_holder(registration, world, runtime, &mut pending);
         }
         declared_references(world, &mut pending);
+        set.close(pending, store);
+        set
+    }
 
+    /// Returns the set the roots name, closed over `store`: `named_by` says
+    /// which holder names which root, `roots` every root, holder or not.
+    pub(crate) fn closed(
+        named_by: HashSet<(&'static str, AssetUUID, AssetKind)>,
+        roots: Vec<NamedAsset>,
+        store: &AssetStore,
+    ) -> NamedSet {
+        let mut set = NamedSet {
+            named_by,
+            ..NamedSet::default()
+        };
+        set.close(roots, store);
+        set
+    }
+
+    /// Names everything `pending` names, and what each stored copy of it names in turn.
+    fn close(&mut self, mut pending: Vec<NamedAsset>, store: &AssetStore) {
         while let Some(NamedAsset { uuid, kind, form }) = pending.pop() {
             if form == ReferenceForm::Made {
-                set.made.insert((uuid, kind));
+                self.made.insert((uuid, kind));
             }
-            if !set.named.insert((uuid, kind)) {
+            if !self.named.insert((uuid, kind)) {
                 continue;
             }
             if let Some(binding) = AssetValueRegistration::of_kind(kind) {
                 (binding.dependencies_of)(store, uuid, &mut pending);
             }
         }
-        set
     }
 
     /// Returns what the listed reference holders of `world` and `runtime` name themselves.

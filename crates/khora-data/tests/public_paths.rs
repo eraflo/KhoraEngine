@@ -230,10 +230,18 @@ fn reference_scan_variants(x: &khora_data::assets::ReferenceScan) {
             key,
             names_assets,
             scan,
+            scan_page,
             scan_changed,
             read_changed,
         } => {
-            let _ = (key, names_assets, scan, scan_changed, read_changed);
+            let _ = (
+                key,
+                names_assets,
+                scan,
+                scan_page,
+                scan_changed,
+                read_changed,
+            );
         }
         khora_data::assets::ReferenceScan::Resource {
             scan,
@@ -1055,6 +1063,14 @@ fn module_assets_paths_still_resolve() {
     let _ = type_name::<khora_data::assets::NamedSet>();
     let _ = khora_data::assets::NamedSet::scan;
     let _ = khora_data::assets::NamedSet::names;
+    let _ = type_name::<khora_data::assets::NamedIndex>();
+    let _ = khora_data::assets::NamedIndex::refresh;
+    let _ = khora_data::assets::NamedIndex::named;
+    let _ = khora_data::assets::NamedIndex::pages_recounted;
+    is_default::<khora_data::assets::NamedIndex>();
+    let _ = type_name::<khora_data::assets::SharedNamedIndex>();
+    let _ = khora_data::assets::SharedNamedIndex::named;
+    is_default::<khora_data::assets::SharedNamedIndex>();
     let followed = khora_data::assets::Followed::default();
     let _ = (&followed.dependencies, &followed.gone, &followed.resynced);
     let _ = type_name::<khora_data::assets::LocalSourceRegistration>();

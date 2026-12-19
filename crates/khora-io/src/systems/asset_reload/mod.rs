@@ -28,7 +28,7 @@ use khora_core::asset::{AssetUUID, NamedAsset};
 use khora_core::lane::OutputDeck;
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
-use khora_data::assets::{AssetValueRegistration, NamedSet};
+use khora_data::assets::{AssetValueRegistration, SharedNamedIndex};
 use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
 use khora_data::AssetStore;
 
@@ -69,7 +69,11 @@ fn asset_reload_system(
                 .map(|binding| (*uuid, binding))
         })
         .collect();
-    let named = (!held.is_empty()).then(|| NamedSet::scan(world, runtime, store));
+    let named = (!held.is_empty()).then(|| {
+        store
+            .ledger::<SharedNamedIndex>()
+            .named(world, runtime, store)
+    });
 
     let mut svc = service.lock_recovered();
     let mut pending = HashSet::new();

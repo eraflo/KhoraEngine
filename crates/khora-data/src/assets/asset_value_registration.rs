@@ -65,6 +65,9 @@ pub struct AssetValueRegistration {
     pub restore: RestoreFn,
     /// Adds to a [`Followed`] what a reader of the kind's store learned since its last read.
     pub follow: fn(&AssetStore, &'static str, &mut Followed),
+    /// Appends what changed since a reader's last read: each uuid whose value
+    /// landed, was replaced or went; returns whether the reader must read the whole store.
+    pub changed_since: fn(&AssetStore, &'static str, &mut Vec<AssetUUID>) -> bool,
     /// Appends to a list every asset the kind's values in a store name.
     pub stored_dependencies: fn(&AssetStore, &mut Vec<NamedAsset>),
     /// Appends to a list every asset the copy a store holds under a uuid names.
@@ -88,6 +91,7 @@ impl AssetValueRegistration {
             is_shed: is_shed::<A>,
             restore: restore::<A>,
             follow: follow::<A>,
+            changed_since: changed_since::<A>,
             stored_dependencies: stored_dependencies::<A>,
             dependencies_of: dependencies_of::<A>,
         }
@@ -217,6 +221,32 @@ fn follow<A: Asset>(store: &AssetStore, reader: &'static str, out: &mut Followed
                     ArrivalKind::Shed | ArrivalKind::Restored => {}
                 }
             }
+        }
+    }
+}
+
+/// Appends to `out` each uuid whose `A` landed, was replaced or went since `reader` last read; returns whether it resyncs.
+///
+/// A copy shed or restored keeps its value: it is no change.
+fn changed_since<A: Asset>(
+    store: &AssetStore,
+    reader: &'static str,
+    out: &mut Vec<AssetUUID>,
+) -> bool {
+    let assets = store.store::<A>();
+    let assets = assets.read_recovered();
+    match assets.arrivals(reader) {
+        ArrivalsRead::Resync => true,
+        ArrivalsRead::Since(arrivals) => {
+            out.extend(
+                arrivals
+                    .into_iter()
+                    .filter(|arrival| {
+                        !matches!(arrival.kind, ArrivalKind::Shed | ArrivalKind::Restored)
+                    })
+                    .map(|arrival| arrival.uuid),
+            );
+            false
         }
     }
 }

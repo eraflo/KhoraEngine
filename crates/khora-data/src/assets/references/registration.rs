@@ -49,6 +49,7 @@ impl AssetReferenceRegistration {
                 key: ComponentKey::of::<T>,
                 names_assets,
                 scan: scan_rows::<T>,
+                scan_page: scan_page_rows::<T>,
                 scan_changed: scan_rows_changed::<T>,
                 read_changed: read_rows_changed::<T>,
             },
@@ -93,6 +94,24 @@ inventory::collect!(AssetReferenceRegistration);
 /// A row stored whole is read in place; a field-SoA row is copied out first.
 fn scan_rows<T: Component + AssetReferences>(world: &World, out: &mut Vec<NamedAsset>) {
     for entity in world.holders(ComponentKey::of::<T>()) {
+        match world.get::<T>(entity) {
+            Some(value) => value.references(out),
+            None => {
+                if let Some(value) = world.clone_component::<T>(entity) {
+                    value.references(out);
+                }
+            }
+        }
+    }
+}
+
+/// Appends what each row of the component `T` page `page_id` of `world` holds names.
+fn scan_page_rows<T: Component + AssetReferences>(
+    world: &World,
+    page_id: usize,
+    out: &mut Vec<NamedAsset>,
+) {
+    for entity in world.page_holders(ComponentKey::of::<T>(), page_id) {
         match world.get::<T>(entity) {
             Some(value) => value.references(out),
             None => {

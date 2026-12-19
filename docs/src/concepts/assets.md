@@ -516,8 +516,8 @@ three:
   font) is wanted while its residency wants it: named, or depended on by another
   copy;
 - **the store** — a decoded or built value (a `Mesh`, a material, a `CpuTexture`,
-  a prefab) is wanted while something names it (`NamedSet::scan`: a component, a
-  resource, a script field, or a value they name in turn) or a device copy made
+  a prefab) is wanted while something names it (a component, a resource, a
+  script field, or a value they name in turn) or a device copy made
   from it is held, in flight or kept superseded. It falls asleep after its last
   device copy is freed, and leaves the store as a `Gone`;
 - **the service** — what it counts served and current follows the store: a copy
@@ -537,6 +537,13 @@ carrying it. Only a value read from a file or a local source at its present
 generation is shed (`Rereadable`): a value made in code, or one the game stored
 itself, keeps its bytes, since nothing would give them back as they were. See
 [Read an asset on the CPU](../how-to/read-an-asset-on-the-cpu.md).
+
+What is named is kept by page (`SharedNamedIndex`, a ledger of the store): each
+reader (the eviction, the residencies, the resolver, the hot reload) refreshes it
+as it reads, and a refresh reads again only the pages whose rows were added,
+removed, moved or written since, every resource, and the values of the store
+that changed. A quiet frame reads no page; the set is the one a full scan
+(`NamedSet::scan`) would give.
 
 A copy nothing wants sleeps for at least two maintenance runs and 30 seconds of
 real time before it goes, so a despawn undone, a level reloaded or an asset
@@ -563,6 +570,26 @@ it runs on; the index sorts its entries by key, so the index of one folder and
 one registry is the same on every run. A dependency on the path *q* is
 *uuid(q)*, by the same function: for every indexed file *q*, an asset that names
 *q* depends on exactly the uuid *q* is indexed under.
+
+**The named index.** Write *P* for a world's pages, and for a page *p* its order
+*ω(p)*, its row count *n(p)* and, for each column *k* of a component naming
+assets, the summary tick *σ(p, k)*, the latest tick a row of *k* was written at.
+A refresh keeps, for each page, *(ω, n, σ)* as it read it and what its live rows
+named; it reads *p* again when one of them moved. A row added moves *n*; a row
+removed, moved or left behind by a migration moves *ω* (a page slot reused moves
+it too); a row written moves *σ*. So between two refreshes, a page none of which
+moved holds the rows it held, with the values it held: what it names is what was
+read. With *R* the roots (every page's names, every resource's, counted) and
+*close(R, S)* the closure of *R* through the values of the store *S*, a refresh
+leaves the index at
+
+> *named* = *close(R, S)* = `NamedSet::scan`(world, runtime, *S*),
+
+as it redoes the closure when a root is first counted or last uncounted, or when
+a value it names landed, was replaced or went. A refresh costs
+*O(|P| + Σ_{p moved} rows(p) + resources)*, the closure aside, which is redone
+only on those changes. As every observer of the world, it reads a write made in a
+later tick than its last refresh: the engine gives each system run its own tick.
 
 **The request contract.** For one uuid and one type, `request` files at most one
 decode while one is pending. Between two asset changes it answers `Failed` for a

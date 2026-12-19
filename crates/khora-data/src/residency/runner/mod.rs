@@ -52,7 +52,7 @@ use making::Making;
 
 use crate::assets::{
     declared_references_changed, ArrivalKind, ArrivalsRead, AssetReferenceRegistration, AssetStore,
-    AssetValueRegistration, Assets, Followed, NamedSet, ReferenceScan, Restores,
+    AssetValueRegistration, Assets, Followed, NamedSet, ReferenceScan, Restores, SharedNamedIndex,
 };
 use crate::ecs::{SystemContext, Tick, World};
 
@@ -151,7 +151,7 @@ impl<R: Residency> Runner<'_, R> {
             self.carry_stranded(&mut **target, &mut reclaimed, &mut queue);
         }
         // What the listed holders name, read once a run, when a candidate asks.
-        let mut named_by: Option<NamedSet> = None;
+        let mut named_by: Option<Arc<NamedSet>> = None;
         // The copies put back behind their base form this run, each once.
         let mut behind_base = HashSet::new();
         while let Some(uuid) = queue.pop_front() {
@@ -541,7 +541,7 @@ impl<R: Residency> Runner<'_, R> {
         };
         match self.registration.wanted {
             Wanted::Named => {
-                let named = NamedSet::scan(self.world, self.runtime, self.store);
+                let named = self.named();
                 stored
                     .into_iter()
                     .filter(|uuid| named.names(*uuid, <R::Source as Asset>::KIND))
@@ -552,7 +552,7 @@ impl<R: Residency> Runner<'_, R> {
                 .filter(|uuid| self.registration.wanted_as_dependency(self.store, *uuid))
                 .collect(),
             Wanted::NamedBy(holders) => {
-                let named = NamedSet::scan_holders(self.world, self.runtime, holders);
+                let named = self.named();
                 stored
                     .into_iter()
                     .filter(|uuid| named.named_by(holders, *uuid, <R::Source as Asset>::KIND))
@@ -576,18 +576,17 @@ impl<R: Residency> Runner<'_, R> {
         uuid: AssetUUID,
         source_uuid: AssetUUID,
         form: R::Form,
-        named_by: &mut Option<NamedSet>,
+        named_by: &mut Option<Arc<NamedSet>>,
     ) -> bool {
-        let by_name = form == <R::Form as Form>::BASE
-            && match self.registration.wanted {
-                Wanted::Named => true,
-                Wanted::NamedBy(holders) => named_by
-                    .get_or_insert_with(|| {
-                        NamedSet::scan_holders(self.world, self.runtime, holders)
-                    })
-                    .named_by(holders, source_uuid, <R::Source as Asset>::KIND),
-                Wanted::Dependency => false,
-            };
+        let by_name =
+            form == <R::Form as Form>::BASE
+                && match self.registration.wanted {
+                    Wanted::Named => true,
+                    Wanted::NamedBy(holders) => named_by
+                        .get_or_insert_with(|| self.named())
+                        .named_by(holders, source_uuid, <R::Source as Asset>::KIND),
+                    Wanted::Dependency => false,
+                };
         by_name || self.registration.wanted_as_dependency(self.store, uuid)
     }
 
@@ -632,15 +631,21 @@ impl<R: Residency> Runner<'_, R> {
         }
     }
 
+    /// Returns what the world and the runtime name, closed over the store, as the store's index keeps it.
+    fn named(&self) -> Arc<NamedSet> {
+        self.store
+            .ledger::<SharedNamedIndex>()
+            .named(self.world, self.runtime, self.store)
+    }
+
     /// Takes off and releases every copy of `R` held that nothing wants.
     ///
     /// Run when the target refused a copy for lack of room: the copies asleep
     /// are what holds it. Each is taken off as the eviction takes one off.
     fn free_unwanted(&self, target: &mut R::Target<'_>) {
         let named = match self.registration.wanted {
-            Wanted::Named => NamedSet::scan(self.world, self.runtime, self.store),
-            Wanted::NamedBy(holders) => NamedSet::scan_holders(self.world, self.runtime, holders),
-            Wanted::Dependency => NamedSet::default(),
+            Wanted::Named | Wanted::NamedBy(_) => self.named(),
+            Wanted::Dependency => Arc::default(),
         };
         let unwanted = self.registration.copies.unwanted(self.runtime, &named);
         if unwanted.is_empty() {

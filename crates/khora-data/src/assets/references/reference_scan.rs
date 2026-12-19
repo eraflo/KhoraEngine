@@ -30,6 +30,8 @@ pub enum ReferenceScan {
         names_assets: fn() -> bool,
         /// Appends what every row of the component names.
         scan: fn(&World, &mut Vec<NamedAsset>),
+        /// Appends what the rows of it one page holds name, by page id.
+        scan_page: fn(&World, usize, &mut Vec<NamedAsset>),
         /// Appends what each row written since a tick names, building into
         /// the store each local source it lacks; `Tick(0)` reads every row.
         scan_changed: fn(&World, Tick, &AssetStore, &mut Vec<NamedAsset>),

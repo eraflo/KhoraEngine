@@ -34,6 +34,7 @@ use khora_core::asset::AssetUUID;
 
 use crate::assets::{
     AssetStore, AssetValueRegistration, CpuReaderRegistration, NamedSet, Rereadable,
+    SharedNamedIndex,
 };
 use crate::ecs::World;
 use crate::residency::{ResidencyRegistration, Wanted};
@@ -100,7 +101,9 @@ impl AssetEviction {
             .resources
             .get::<SharedTime>()
             .map_or(0.0, |time| time.read_recovered().real_seconds());
-        let named = NamedSet::scan(world, runtime, store);
+        let named = store
+            .ledger::<SharedNamedIndex>()
+            .named(world, runtime, store);
         for residency in &residencies {
             let unwanted = residency.copies.unwanted(runtime, &named);
             self.dormancy.observe(

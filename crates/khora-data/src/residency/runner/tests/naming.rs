@@ -178,3 +178,108 @@ fn a_stored_source_nothing_named_at_the_resync_is_made_once_named() {
         "named after the resync, the stored source is made"
     );
 }
+
+/// **What a residency wants by its holders is read through the store's shared named index.**
+///
+/// A `UiImage` shows one texture; a material names another. The image
+/// residency places only the first, and after its run the store's index,
+/// read as it stands, names both, the first by `UiImage`: the residency
+/// refreshed it to answer.
+#[test]
+fn named_by_reads_the_index() {
+    use khora_core::asset::{kinds, Material, StandardMaterial};
+    use khora_core::math::Extent3D;
+    use khora_core::renderer::api::resource::{
+        CpuTexture, SampleCount, TextureDimension, TextureFormat, TextureUsage,
+    };
+    use khora_core::renderer::GraphicsDevice;
+
+    use crate::assets::SharedNamedIndex;
+    use crate::gpu::tests::device::RecordingDevice;
+    use crate::residency::{ImageOnGpu, UiImageRect};
+    use crate::ui::{UiImage, UiImageAtlas};
+
+    let badge = AssetUUID::new_v5("textures/badge.png");
+    let wall = AssetUUID::new_v5("textures/wall.png");
+    let brick = AssetUUID::new_v5("materials/brick.kmat");
+    let store = AssetStore::new();
+    let mut runtime = Runtime::default();
+    runtime.resources.insert(store.clone());
+    runtime
+        .resources
+        .insert(Arc::new(UiImageAtlas::with_size(64)));
+    runtime
+        .backends
+        .insert(Arc::new(RecordingDevice::default()) as Arc<dyn GraphicsDevice>);
+    free_unnamed_at_once(&mut runtime);
+    for uuid in [badge, wall] {
+        store
+            .store::<CpuTexture>()
+            .write()
+            .expect("the texture store")
+            .insert(
+                uuid,
+                AssetHandle::new(CpuTexture {
+                    pixels: vec![255; 16],
+                    size: Extent3D {
+                        width: 2,
+                        height: 2,
+                        depth_or_array_layers: 1,
+                    },
+                    format: TextureFormat::Rgba8Unorm,
+                    mip_level_count: 1,
+                    sample_count: SampleCount::X1,
+                    dimension: TextureDimension::D2,
+                    usage: TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
+                }),
+            );
+    }
+    store
+        .store::<Box<dyn Material>>()
+        .write()
+        .expect("the material store")
+        .insert(
+            brick,
+            AssetHandle::new(Box::new(StandardMaterial {
+                base_color_texture: Some(wall),
+                ..Default::default()
+            }) as Box<dyn Material>),
+        );
+    let mut world = World::new();
+    world.spawn(UiImage {
+        texture: Some(AssetRef::Asset(badge)),
+    });
+    world.spawn(AssetRef::<Box<dyn Material>>::Asset(brick));
+
+    let observer = Observer::DataSystem(ImageOnGpu::NAME);
+    let ctx = SystemContext {
+        since: world.observer_last_seen(observer),
+        resumed: world.observer_resumes(observer),
+        scope: None,
+    };
+    let tick = world.begin_run();
+    (system(ImageOnGpu::NAME).run)(&mut world, &runtime, &mut OutputDeck::new(), ctx);
+    world.note_observer_run(observer, tick);
+    world.end_run();
+
+    let placed = |uuid: AssetUUID| {
+        store
+            .store::<UiImageRect>()
+            .read()
+            .expect("the rect store")
+            .get(&uuid)
+            .is_some()
+    };
+    assert!(placed(badge), "the image a `UiImage` shows is placed");
+    assert!(!placed(wall), "a texture only a material names is not");
+    let shared = store.ledger::<SharedNamedIndex>();
+    let named = shared.index.lock_recovered().named();
+    assert!(
+        named.named_by(&["UiImage"], badge, kinds::TEXTURE),
+        "the residency read what `UiImage` names through the store's index"
+    );
+    assert!(
+        named.names(wall, kinds::TEXTURE) && !named.named_by(&["UiImage"], wall, kinds::TEXTURE),
+        "the index holds the whole named set, the material's texture named by no `UiImage`"
+    );
+}
