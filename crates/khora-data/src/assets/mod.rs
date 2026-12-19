@@ -18,6 +18,7 @@ mod arrivals;
 mod asset_value_registration;
 mod audio;
 mod changes;
+mod cpu_reader_registration;
 pub mod eviction;
 mod followed;
 mod inline_material;
@@ -26,14 +27,17 @@ mod local_source_registration;
 mod named;
 mod procedural_mesh;
 mod references;
+mod rereadable;
+mod restores;
 mod saved_local_source;
 mod storage;
 mod store;
 
 pub use arrivals::*;
-pub use asset_value_registration::{AssetValueRegistration, InsertFn};
+pub use asset_value_registration::{AssetValueRegistration, InsertFn, RestoreFn};
 pub use audio::*;
 pub use changes::AssetChanges;
+pub use cpu_reader_registration::CpuReaderRegistration;
 pub use eviction::{AssetEviction, LivenessConfig};
 pub use followed::Followed;
 pub use local_source_registration::{
@@ -46,6 +50,8 @@ pub use references::{
     declared_references, declared_references_changed, AssetReferenceRegistration, AssetReferences,
     ReferenceScan,
 };
+pub use rereadable::Rereadable;
+pub use restores::Restores;
 pub use saved_local_source::SavedLocalSource;
 pub use storage::*;
 pub use store::AssetStore;

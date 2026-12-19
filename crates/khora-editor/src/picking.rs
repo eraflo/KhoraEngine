@@ -27,6 +27,14 @@ use khora_sdk::prelude::ecs::{
 };
 use khora_sdk::GameWorld;
 
+// Picking tests a ray against the vertices of every mesh an entity names.
+inventory::submit! {
+    khora_sdk::khora_data::assets::CpuReaderRegistration::of::<Mesh>(
+        "editor_picking",
+        khora_sdk::khora_data::residency::Wanted::Named,
+    )
+}
+
 /// Half-extent of the clickable box given to entities that have no mesh.
 ///
 /// A light or a camera is drawn as a gizmo, with no bounds of its own:
@@ -286,5 +294,21 @@ mod tests {
 
         assert_eq!(at_origin, Some(entity), "the small box is clickable");
         assert_eq!(off_origin, None, "nothing extends past the small box");
+    }
+
+    /// **Picking keeps the vertices of every named mesh.**
+    ///
+    /// The editor declares itself a CPU reader of every mesh something names,
+    /// so the maintenance never sheds the vertices picking reads.
+    #[test]
+    fn picking_reads_every_named_mesh_on_the_cpu() {
+        use khora_sdk::khora_data::assets::CpuReaderRegistration;
+        use khora_sdk::khora_data::residency::Wanted;
+
+        assert!(
+            CpuReaderRegistration::readers_of(<Mesh as khora_sdk::khora_core::asset::Asset>::KIND)
+                .any(|reader| reader.name == "editor_picking" && reader.wanted == Wanted::Named),
+            "picking reads every named mesh on the CPU"
+        );
     }
 }

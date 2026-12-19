@@ -51,8 +51,8 @@ pub use wanted::Wanted;
 use making::Making;
 
 use crate::assets::{
-    declared_references_changed, ArrivalsRead, AssetReferenceRegistration, AssetStore,
-    AssetValueRegistration, Assets, Followed, NamedSet, ReferenceScan,
+    declared_references_changed, ArrivalKind, ArrivalsRead, AssetReferenceRegistration, AssetStore,
+    AssetValueRegistration, Assets, Followed, NamedSet, ReferenceScan, Restores,
 };
 use crate::ecs::{SystemContext, Tick, World};
 
@@ -156,31 +156,26 @@ impl<R: Residency> Runner<'_, R> {
         let mut behind_base = HashSet::new();
         while let Some(uuid) = queue.pop_front() {
             let (source_uuid, form) = self.ledger.lineage.forms.lock_recovered().resolve(uuid);
-            let source = {
+            let (source, shed, generation) = {
                 let sources = self.sources.read_recovered();
-                sources
-                    .get(&source_uuid)
-                    .cloned()
-                    .zip(sources.generation(&source_uuid))
+                (
+                    sources.get(&source_uuid).cloned(),
+                    sources.is_shed(&source_uuid),
+                    sources.generation(&source_uuid),
+                )
             };
-            let Some((source, generation)) = source else {
+            let Some(generation) = generation else {
                 self.take_off(uuid);
                 continue;
             };
-            let wanted_by_name = form == <R::Form as Form>::BASE
-                && match self.registration.wanted {
-                    Wanted::Named => true,
-                    Wanted::NamedBy(holders) => named_by
-                        .get_or_insert_with(|| {
-                            NamedSet::scan_holders(self.world, self.runtime, holders)
-                        })
-                        .named_by(holders, source_uuid, <R::Source as Asset>::KIND),
-                    Wanted::Dependency => false,
-                };
-            if !wanted_by_name && !self.registration.wanted_as_dependency(self.store, uuid) {
+            if !self.wanted(uuid, source_uuid, form, &mut named_by) {
                 self.leave_unwanted(uuid, generation);
                 continue;
             }
+            let Some(source) = source.filter(|_| !shed) else {
+                self.while_shed(uuid, source_uuid, generation);
+                continue;
+            };
 
             // A derived form is made on its base form's copy; a base form on
             // the copies of what its source needs, in the forms it names.
@@ -400,8 +395,10 @@ impl<R: Residency> Runner<'_, R> {
         match read {
             ArrivalsRead::Since(arrivals) => {
                 let forms = self.ledger.lineage.forms.lock_recovered();
+                // A source shed keeps its value: its copies are left as they are.
                 let woken: Vec<AssetUUID> = arrivals
                     .iter()
+                    .filter(|arrival| arrival.kind != ArrivalKind::Shed)
                     .flat_map(|arrival| {
                         std::iter::once(arrival.uuid).chain(forms.copies_of(arrival.uuid))
                     })
@@ -478,13 +475,12 @@ impl<R: Residency> Runner<'_, R> {
         if resynced {
             return self.wanted_sources();
         }
-        // Every copy's source is stored once the run's arrivals are read, so a
-        // store holding fewer copies than sources is one with a source to make.
-        // A source missed for a frame by that count is found on the next: the
-        // resources are read again while it lacks its copy.
+        // Every copy's source is stored or shed once the arrivals are read: fewer
+        // copies than sources means a source to make. One missed for a frame is
+        // found on the next, the resources read again while it lacks its copy.
         let sources = self.sources.read_recovered();
         let copies = self.copies.read_recovered();
-        if copies.len() < sources.len() {
+        if copies.len() < sources.len() + sources.shed_keys().count() {
             for registration in AssetReferenceRegistration::holders() {
                 if let ReferenceScan::Resource { scan, .. } = registration.scan {
                     scan(self.runtime, &mut named);
@@ -501,9 +497,7 @@ impl<R: Residency> Runner<'_, R> {
             if !seen.insert((uuid, kind)) {
                 continue;
             }
-            if kind == <R::Source as Asset>::KIND
-                && sources.contains(&uuid)
-                && !copies.contains(&uuid)
+            if kind == <R::Source as Asset>::KIND && sources.knows(&uuid) && !copies.contains(&uuid)
             {
                 again.push(uuid);
             }
@@ -534,16 +528,17 @@ impl<R: Residency> Runner<'_, R> {
         let sources = self.sources.read_recovered();
         named
             .into_iter()
-            .filter(|asset| {
-                asset.kind == <R::Source as Asset>::KIND && sources.contains(&asset.uuid)
-            })
+            .filter(|asset| asset.kind == <R::Source as Asset>::KIND && sources.knows(&asset.uuid))
             .map(|asset| asset.uuid)
             .collect()
     }
 
     /// Returns every stored source the residency wants a copy of, for a resync.
     fn wanted_sources(&self) -> Vec<AssetUUID> {
-        let stored: Vec<AssetUUID> = self.sources.read_recovered().keys().collect();
+        let stored: Vec<AssetUUID> = {
+            let sources = self.sources.read_recovered();
+            sources.keys().chain(sources.shed_keys()).collect()
+        };
         match self.registration.wanted {
             Wanted::Named => {
                 let named = NamedSet::scan(self.world, self.runtime, self.store);
@@ -572,6 +567,51 @@ impl<R: Residency> Runner<'_, R> {
         registration::retire_copy::<R>(self.store, *uuid);
     }
 
+    /// Returns whether the copy `uuid` (the `form` of `source_uuid`) is wanted:
+    /// its source named as the residency says, or a copy depending on it.
+    ///
+    /// What the listed holders name is read once a run, into `named_by`.
+    fn wanted(
+        &self,
+        uuid: AssetUUID,
+        source_uuid: AssetUUID,
+        form: R::Form,
+        named_by: &mut Option<NamedSet>,
+    ) -> bool {
+        let by_name = form == <R::Form as Form>::BASE
+            && match self.registration.wanted {
+                Wanted::Named => true,
+                Wanted::NamedBy(holders) => named_by
+                    .get_or_insert_with(|| {
+                        NamedSet::scan_holders(self.world, self.runtime, holders)
+                    })
+                    .named_by(holders, source_uuid, <R::Source as Asset>::KIND),
+                Wanted::Dependency => false,
+            };
+        by_name || self.registration.wanted_as_dependency(self.store, uuid)
+    }
+
+    /// Keeps the copy of `uuid`, whose source `source_uuid` is shed at
+    /// `generation`, or asks the source back to make it.
+    ///
+    /// A copy held and current needs nothing. Any other waits for the source
+    /// to be restored, the copy held kept meanwhile: its arrival wakes it.
+    fn while_shed(&self, uuid: AssetUUID, source_uuid: AssetUUID, generation: u64) {
+        let made = {
+            let made = self.ledger.lineage.made.lock_recovered();
+            (made.source_of(&uuid) == Some(generation))
+                .then(|| made.with_of(&uuid))
+                .flatten()
+        };
+        let current = self.copies.read_recovered().contains(&uuid)
+            && made.is_some_and(|with| registration::with_held(self.store, &with, R::NAME));
+        if !current {
+            self.store
+                .ledger::<Restores>()
+                .request(source_uuid, <R::Source as Asset>::KIND);
+        }
+    }
+
     /// Leaves the copy of `uuid`, which nothing wants, asleep or takes it off.
     ///
     /// A copy held and current, made from its source's present generation
@@ -586,16 +626,7 @@ impl<R: Residency> Runner<'_, R> {
                 .flatten()
         };
         let asleep = self.copies.read_recovered().contains(&uuid)
-            && made.is_some_and(|with| {
-                with.iter().all(|(dependency, held)| {
-                    inventory::iter::<ResidencyRegistration>
-                        .into_iter()
-                        .filter(|maker| maker.wanted == Wanted::Dependency || maker.name == R::NAME)
-                        .any(|maker| {
-                            maker.copies.copy_generation(self.store, *dependency) == Some(*held)
-                        })
-                })
-            });
+            && made.is_some_and(|with| registration::with_held(self.store, &with, R::NAME));
         if !asleep {
             self.take_off(uuid);
         }

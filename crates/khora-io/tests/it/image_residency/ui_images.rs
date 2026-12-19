@@ -14,17 +14,20 @@
 
 //! [`UiImages`]: the `image_on_gpu` residency and the maintenance after it,
 //! over an atlas of a given size, with the images' copies put in the asset
-//! store by hand.
+//! store by hand, and put back by hand when the residency asks for one shed.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_core::math::Vec2;
 use khora_core::renderer::api::resource::{CpuTexture, TextureId};
 use khora_core::renderer::traits::GraphicsDevice;
 use khora_core::Runtime;
+use khora_data::assets::Restores;
 use khora_data::ecs::{AssetRef, World};
 use khora_data::residency::UiImageRect;
 use khora_data::ui::components::{UiImage, UiTransform};
@@ -45,6 +48,8 @@ pub(super) struct UiImages {
     /// The side of the atlas, in pixels.
     size: u32,
     shown: Vec<(AssetUUID, EntityId)>,
+    /// The last copy put in the store under each image, to put back once shed.
+    copies: RefCell<HashMap<AssetUUID, AssetHandle<CpuTexture>>>,
 }
 
 impl UiImages {
@@ -76,6 +81,7 @@ impl UiImages {
             world: World::new(),
             size,
             shown: Vec::new(),
+            copies: RefCell::new(HashMap::new()),
         }
     }
 
@@ -106,11 +112,13 @@ impl UiImages {
         pixels: Vec<u8>,
     ) -> AssetUUID {
         let uuid = AssetUUID::new_v5(name);
+        let copy = decoded(width, height, pixels);
         self.store
             .store::<CpuTexture>()
             .write()
             .expect("the texture store")
-            .insert(uuid, decoded(width, height, pixels));
+            .insert(uuid, copy.clone());
+        self.copies.borrow_mut().insert(uuid, copy);
         uuid
     }
 
@@ -165,8 +173,24 @@ impl UiImages {
         run_system(&mut self.world, &self.runtime, "asset_eviction");
     }
 
-    /// One frame: the residency's run, then the maintenance.
+    /// The frame's boundary: each image the residency asked back since is
+    /// put back under the generation it kept, as the asset resolver does.
+    pub(super) fn serve_restores(&self) {
+        let copies = self.copies.borrow();
+        for (uuid, _) in self.store.ledger::<Restores>().take() {
+            if let Some(copy) = copies.get(&uuid) {
+                self.store
+                    .store::<CpuTexture>()
+                    .write()
+                    .expect("the texture store")
+                    .restore(uuid, copy.clone());
+            }
+        }
+    }
+
+    /// One frame: its boundary, the residency's run, then the maintenance.
     pub(super) fn frame(&mut self) {
+        self.serve_restores();
         self.run();
         self.maintenance();
     }

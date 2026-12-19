@@ -121,3 +121,84 @@ fn an_asset_gone_from_the_index_is_dropped_even_when_nothing_names_it() {
         "gone from the store: the residency retires its GPU copy"
     );
 }
+
+/// **A shed mesh gone from the index is dropped.**
+///
+/// The mesh an entity names was shed once on the GPU; its file is deleted and
+/// the folder listed again. As a held copy would be, it leaves the store as
+/// gone, so its GPU copy is retired and it stops being drawn.
+#[test]
+fn a_shed_asset_gone_from_the_index_is_dropped() {
+    let obj_path = "meshes/shed_gone.obj";
+    let mesh = AssetUUID::new_v5(obj_path);
+    let project = Project::new(&[(obj_path, TRIANGLE_OBJ.as_bytes().to_vec())]);
+    let mut world = World::new();
+    world.spawn(AssetRef::<Mesh>::Asset(mesh));
+    project.tick(&mut world);
+    assert!(
+        project.store.store::<Mesh>().write().unwrap().shed(&mesh),
+        "the premise: the mesh is shed"
+    );
+    project.watch::<Mesh>();
+
+    project.remove_and_reindex(obj_path);
+    project.invalidate(&mesh);
+    project.tick(&mut world);
+
+    assert!(
+        !project.store.store::<Mesh>().read().unwrap().knows(&mesh),
+        "the store drops the shed mesh"
+    );
+    assert_eq!(
+        project.arrived::<Mesh>(&mesh),
+        vec![ArrivalKind::Gone],
+        "gone from the store: the residency retires its GPU copy"
+    );
+}
+
+/// **A shed mesh edited on disk is replaced in the store.**
+///
+/// The mesh an entity names was shed; its file is saved with other vertices.
+/// The new mesh lands as a change, under a new generation, the arrival the
+/// mesh residency makes its GPU copy again on.
+#[test]
+fn a_shed_mesh_edited_on_disk_is_replaced() {
+    let obj_path = "meshes/shed_edited.obj";
+    let mesh = AssetUUID::new_v5(obj_path);
+    let project = Project::new(&[(obj_path, TRIANGLE_OBJ.as_bytes().to_vec())]);
+    let mut world = World::new();
+    world.spawn(AssetRef::<Mesh>::Asset(mesh));
+    project.tick(&mut world);
+    let generation = project
+        .store
+        .store::<Mesh>()
+        .read()
+        .unwrap()
+        .generation(&mesh);
+    assert!(
+        project.store.store::<Mesh>().write().unwrap().shed(&mesh),
+        "the premise: the mesh is shed"
+    );
+    project.watch::<Mesh>();
+
+    project.write(obj_path, QUAD_OBJ.as_bytes());
+    project.invalidate(&mesh);
+    project.tick(&mut world);
+
+    assert_eq!(
+        project.stored_mesh(&mesh).map(|mesh| mesh.positions.len()),
+        Some(6),
+        "the store holds the quad"
+    );
+    assert_ne!(
+        project
+            .store
+            .store::<Mesh>()
+            .read()
+            .unwrap()
+            .generation(&mesh),
+        generation,
+        "a new generation"
+    );
+    assert_eq!(project.arrived::<Mesh>(&mesh), vec![ArrivalKind::Replaced]);
+}

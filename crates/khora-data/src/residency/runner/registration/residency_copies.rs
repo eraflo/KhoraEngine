@@ -23,7 +23,7 @@ use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
 use super::ResidencyRegistration;
-use super::{retire_copy, take_off};
+use super::{retire_copy, take_off, with_held};
 use crate::assets::{ArrivalsRead, AssetStore, NamedSet};
 use crate::residency::runner::{CopyPass, MadeOffFrame, MadeWith, ResidencyLedger, Wanted};
 
@@ -51,6 +51,11 @@ pub trait ResidencyCopies: Send + Sync {
 
     /// Returns whether it holds a copy made from a source's uuid, in any form, held, in flight or kept superseded.
     fn holds_made_from(&self, store: &AssetStore, source: AssetUUID) -> bool;
+
+    /// Returns whether every copy asked of a source, in any form, is held and current.
+    ///
+    /// None waits, was refused, is asked for its next run or is in flight.
+    fn settled(&self, store: &AssetStore, source: AssetUUID) -> bool;
 
     /// Returns the generation of the copy the store holds for a uuid.
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64>;
@@ -250,6 +255,33 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             let superseded = ledger.releases.superseded.lock_recovered();
             superseded.iter().any(|kept| copies.contains(&kept.uuid))
         }
+    }
+
+    fn settled(&self, store: &AssetStore, source: AssetUUID) -> bool {
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        let mut copies = ledger.lineage.forms.lock_recovered().copies_of(source);
+        copies.push(source);
+        copies.into_iter().all(|copy| {
+            let held = self.copy_generation(store, copy).is_some();
+            let made = ledger.lineage.made.lock_recovered().with_of(&copy);
+            let waiting = ledger.is_waiting(&copy);
+            let refused = ledger.refusals.failing.lock_recovered().contains(&copy);
+            let asked = ledger.next_run.asked.lock_recovered().contains(&copy);
+            let in_flight = ledger
+                .off_frame
+                .in_flight
+                .lock_recovered()
+                .contains_key(&copy);
+            if !held && made.is_none() && !waiting && !refused && !asked && !in_flight {
+                // Never asked of this residency.
+                return true;
+            }
+            held && !waiting
+                && !refused
+                && !asked
+                && self.current_copy(store, copy).is_some()
+                && made.is_some_and(|with| with_held(store, &with, R::NAME))
+        })
     }
 
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64> {

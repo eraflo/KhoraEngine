@@ -17,7 +17,7 @@
 //! A copy nothing wants falls asleep ([`Dormancy`]) and is freed once it has
 //! slept as long as the [`LivenessConfig`] says, oldest first, a bounded
 //! number a run. A residency's copy is kept while its source is wanted
-//! ([`Wanted`](crate::residency::Wanted)) and freed through its residency's
+//! ([`Wanted`]) and freed through its residency's
 //! `release`; a stored value is kept while it is named or a device copy made
 //! from it is held, and freed out of the store (a `Gone` arrival).
 
@@ -32,9 +32,11 @@ use khora_core::Runtime;
 
 use khora_core::asset::AssetUUID;
 
-use crate::assets::{AssetStore, AssetValueRegistration, NamedSet};
+use crate::assets::{
+    AssetStore, AssetValueRegistration, CpuReaderRegistration, NamedSet, Rereadable,
+};
 use crate::ecs::World;
-use crate::residency::ResidencyRegistration;
+use crate::residency::{ResidencyRegistration, Wanted};
 
 pub use dormancy::Dormancy;
 pub use dormant::Dormant;
@@ -73,7 +75,8 @@ impl AssetEviction {
     /// default). A copy is wanted while a copy depending on it is held, so a
     /// dependent always goes before what it depends on; a stored value is
     /// wanted while it is named or a device copy made from it is held, so it
-    /// goes after its last device copy.
+    /// goes after its last device copy. Last, what the run has left of
+    /// `frees_per_run` sheds the bytes of named values no CPU reader needs.
     pub fn tick(&mut self, world: &World, runtime: &Runtime) {
         self.last_evicted_count = 0;
         self.runs += 1;
@@ -125,7 +128,9 @@ impl AssetEviction {
         }
 
         let mut freed_values = 0;
-        for (holder, uuid) in self.dormancy.choose(&config, self.runs, seconds) {
+        let chosen = self.dormancy.choose(&config, self.runs, seconds);
+        let sheds = config.frees_per_run.saturating_sub(chosen.len());
+        for (holder, uuid) in chosen {
             match holder {
                 Holder::Copies(name) => {
                     let Some(residency) =
@@ -140,15 +145,17 @@ impl AssetEviction {
                 Holder::Store(kind) => {
                     if let Some(binding) = AssetValueRegistration::of_kind(kind) {
                         (binding.remove)(store, uuid);
+                        store.ledger::<Rereadable>().forget(uuid);
                         freed_values += 1;
                     }
                 }
             }
             self.dormancy.observe_gone(holder, uuid);
         }
-        if self.last_evicted_count > retired || freed_values > 0 {
+        let shed = shed_uploaded(store, &named, &residencies, sheds);
+        if self.last_evicted_count > retired || freed_values > 0 || shed > 0 {
             log::trace!(
-                "AssetEviction: freed {} device copies and {freed_values} stored values nothing wants",
+                "AssetEviction: freed {} device copies and {freed_values} stored values nothing wants, shed {shed}",
                 self.last_evicted_count - retired
             );
         }
@@ -163,6 +170,73 @@ impl AssetEviction {
     pub fn dormancy(&self) -> &Dormancy {
         &self.dormancy
     }
+}
+
+/// Sheds the bytes of at most `bound` stored values no CPU reader needs; returns how many.
+///
+/// A value is shed when it is named (one nothing names sleeps instead), not
+/// as a value made in code, read from a file or a local source at its
+/// present generation ([`Rereadable`]: so it can be put back as it was), no
+/// [`CpuReaderRegistration`] of its kind wants it, and a residency of its
+/// kind made a copy of it with every copy asked of it made and current. Its
+/// generation and what it names are kept; a residency needing it again asks
+/// it back ([`Restores`](crate::assets::Restores)).
+fn shed_uploaded(
+    store: &AssetStore,
+    named: &NamedSet,
+    residencies: &[&'static ResidencyRegistration],
+    bound: usize,
+) -> usize {
+    if bound == 0 {
+        return 0;
+    }
+    let mut shed = 0;
+    for binding in inventory::iter::<AssetValueRegistration> {
+        let kind = binding.kind;
+        let makers: Vec<_> = residencies
+            .iter()
+            .filter(|residency| residency.source_kind == kind)
+            .collect();
+        if makers.is_empty() {
+            continue;
+        }
+        let wants = |wanted: Wanted, uuid: AssetUUID| match wanted {
+            Wanted::Named => named.names(uuid, kind),
+            Wanted::NamedBy(holders) => named.named_by(holders, uuid, kind),
+            Wanted::Dependency => false,
+        };
+        let read = |uuid: AssetUUID| {
+            CpuReaderRegistration::readers_of(kind).any(|reader| wants(reader.wanted, uuid))
+        };
+        let rereadable = store.ledger::<Rereadable>();
+        let mut values = (binding.stored)(store);
+        values.sort_unstable();
+        for uuid in values {
+            if shed == bound {
+                return shed;
+            }
+            let eligible = named.names(uuid, kind)
+                && !named.names_made(uuid, kind)
+                && !(binding.is_shed)(store, uuid)
+                && (binding.generation)(store, uuid)
+                    .is_some_and(|generation| rereadable.can_read_again(uuid, generation))
+                && !read(uuid)
+                // Every residency wanting a copy of it holds one, settled.
+                && makers.iter().all(|maker| {
+                    let wanted =
+                        wants(maker.wanted, uuid) || maker.wanted_as_dependency(store, uuid);
+                    let made = maker.copies.holds_made_from(store, uuid);
+                    (!wanted || made) && maker.copies.settled(store, uuid)
+                })
+                && makers
+                    .iter()
+                    .any(|maker| maker.copies.holds_made_from(store, uuid));
+            if eligible && (binding.shed)(store, uuid) {
+                shed += 1;
+            }
+        }
+    }
+    shed
 }
 
 #[cfg(test)]

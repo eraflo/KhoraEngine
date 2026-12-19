@@ -41,7 +41,7 @@ use super::super::registration::retire_copy;
 use super::{assert_uses_agree, system};
 use crate::assets::AssetEviction;
 use crate::assets::{
-    AssetReferenceRegistration, AssetStore, AssetValueRegistration, ARRIVALS_KEPT,
+    AssetReferenceRegistration, AssetStore, AssetValueRegistration, Restores, ARRIVALS_KEPT,
 };
 use crate::ecs::{
     AssetRef, ComponentProvenance, FieldKind, Observer, PackedField, PackedLayout,
@@ -50,6 +50,7 @@ use crate::ecs::{
 use crate::gpu::tests::free_unnamed_at_once;
 use crate::residency::{
     take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
+    ResidencyRegistration,
 };
 
 khora_core::register_asset_kind!(
@@ -130,6 +131,20 @@ impl Asset for Fresco {
 inventory::submit!(AssetValueRegistration::of::<Pigment>());
 inventory::submit!(AssetValueRegistration::of::<Dye>());
 inventory::submit!(AssetValueRegistration::of::<Fresco>());
+
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Pigment>(
+    "residency_runner_forms_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Dye>(
+    "residency_runner_forms_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Fresco>(
+    "residency_runner_forms_tests",
+    crate::residency::Wanted::Named
+));
 
 /// A resource naming frescoes: what keeps them wanted.
 #[derive(serde::Serialize)]
@@ -434,6 +449,12 @@ impl Asset for Stain {
 }
 
 inventory::submit!(AssetValueRegistration::of::<Stain>());
+
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Stain>(
+    "residency_runner_forms_tests",
+    crate::residency::Wanted::Named
+));
 
 /// The device copy of a stain.
 #[derive(Debug)]
@@ -1883,5 +1904,140 @@ fn a_superseded_base_goes_with_its_superseded_derived_form() {
     assert!(
         kept.is_empty(),
         "one maintenance releases every old bright copy and the old raw copy it was made on; kept: {kept:?}"
+    );
+}
+
+/// Sheds the pigment held under `uuid`; returns its value, to restore it with.
+fn shed_pigment(show: &Exhibition, uuid: AssetUUID) -> AssetHandle<Pigment> {
+    let pigments = show.store.store::<Pigment>();
+    let mut pigments = pigments.write_recovered();
+    let value = pigments
+        .get(&uuid)
+        .cloned()
+        .expect("the premise: the pigment is stored");
+    assert!(pigments.shed(&uuid), "the premise: the pigment is shed");
+    value
+}
+
+/// Returns whether the pigments' residency holds every copy asked of `pigment`, current.
+fn tints_settled(show: &Exhibition, pigment: AssetUUID) -> bool {
+    ResidencyRegistration::named(Tint::NAME)
+        .expect("the pigments' residency is registered")
+        .copies
+        .settled(&show.store, pigment)
+}
+
+/// **A source is settled once every copy asked of it is held and current.**
+///
+/// A pigment nothing asked a copy of is settled. Asked plain and glossy, it
+/// is not until both are made; changed, it is not until both are made again.
+#[test]
+fn a_source_is_settled_once_every_copy_asked_of_it_is_made() {
+    let (pigment, fresco) = (AssetUUID::new(), AssetUUID::new());
+    let mut show = Exhibition::new(&[fresco]);
+    show.paint(pigment, "ochre");
+    assert!(
+        tints_settled(&show, pigment),
+        "nothing was asked of it: nothing waits"
+    );
+
+    show.hang(
+        fresco,
+        "sunset",
+        &[pigment_in(pigment, ""), pigment_in(pigment, "glossy")],
+    );
+    show.run(Mural::NAME);
+    assert!(
+        !tints_settled(&show, pigment),
+        "both forms are asked, none is made"
+    );
+
+    show.frames(4);
+    assert!(
+        show.tint(pigment).is_some() && show.tint(AssetUUID::form_of(pigment, "glossy")).is_some(),
+        "the premise: both forms are made"
+    );
+    assert!(tints_settled(&show, pigment), "every form asked is made");
+
+    show.paint(pigment, "umber");
+    assert!(
+        !tints_settled(&show, pigment),
+        "changed, its copies are of the old pigment"
+    );
+    show.frames(4);
+    assert!(
+        tints_settled(&show, pigment),
+        "both forms are made again from the new pigment"
+    );
+}
+
+/// **A new form of a shed source restores it.**
+///
+/// A fresco is made on a pigment's plain copy, and the pigment is shed. A
+/// second fresco asks its glossy form: the pigment is asked back, and nothing
+/// is made from it until it is restored. The plain copy is untouched all along.
+#[test]
+fn a_new_form_of_a_shed_source_restores_it() {
+    let (pigment, first, second) = (AssetUUID::new(), AssetUUID::new(), AssetUUID::new());
+    let glossy = AssetUUID::form_of(pigment, "glossy");
+    let mut show = Exhibition::new(&[first]);
+    show.paint(pigment, "ochre");
+    show.hang(first, "dawn", &[pigment_in(pigment, "")]);
+    show.frames(4);
+    let plain = show
+        .tint(pigment)
+        .expect("the premise: the plain copy is made");
+    let value = shed_pigment(&show, pigment);
+
+    show.hang(second, "dusk", &[pigment_in(pigment, "glossy")]);
+    show.hang_only(&[first, second]);
+    show.frames(4);
+
+    assert_eq!(
+        show.tint(glossy),
+        None,
+        "nothing is made from a shed pigment"
+    );
+    assert_eq!(
+        show.store.ledger::<Restores>().take(),
+        vec![(pigment, PIGMENT)],
+        "the pigment is asked back"
+    );
+    assert_eq!(
+        show.tint(pigment),
+        Some(plain),
+        "the plain copy is untouched"
+    );
+    assert!(
+        show.atelier().released_by(Tint::NAME).is_empty(),
+        "no copy of the pigment is released"
+    );
+
+    assert!(
+        show.store
+            .store::<Pigment>()
+            .write_recovered()
+            .restore(pigment, value),
+        "the pigment was shed"
+    );
+    show.frames(4);
+
+    let made = show
+        .tint(glossy)
+        .expect("restored, its glossy copy is made");
+    assert_eq!((made.label, made.form), ("ochre", "glossy"));
+    assert_eq!(
+        show.tint(pigment),
+        Some(plain),
+        "the plain copy is still untouched"
+    );
+    assert_eq!(
+        show.atelier().made_by(Tint::NAME).len(),
+        2,
+        "the pigment is made once per form"
+    );
+    assert!(
+        show.mural(second).is_some(),
+        "the second fresco is made on the glossy copy"
     );
 }

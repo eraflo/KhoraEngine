@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use khora_core::asset::{AssetHandle, AssetUUID, Stored};
+use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset, Stored};
 use khora_core::sync::LockExt;
 
 use crate::assets::journal::Journal;
@@ -35,6 +35,9 @@ pub struct Assets<A: Stored> {
     generations: HashMap<AssetUUID, u64>,
     /// The generation the next insert gives; never given twice by this store.
     next_generation: u64,
+    /// The values whose bytes were dropped, each with what it names: its
+    /// generation is kept in `generations` until it is restored or removed.
+    shed: HashMap<AssetUUID, Vec<NamedAsset>>,
     /// The arrivals not every reader has read; a leaf lock, so a reader
     /// holding the store's read lock can read them.
     journal: Mutex<Journal>,
@@ -54,6 +57,7 @@ impl<A: Stored> Clone for Assets<A> {
             storage: self.storage.clone(),
             generations: self.generations.clone(),
             next_generation: self.next_generation,
+            shed: self.shed.clone(),
             journal: Mutex::new(Journal::new(kept)),
         }
     }
@@ -71,6 +75,7 @@ impl<A: Stored> Assets<A> {
             storage: HashMap::new(),
             generations: HashMap::new(),
             next_generation: 1,
+            shed: HashMap::new(),
             journal: Mutex::new(Journal::new(kept)),
         }
     }
@@ -79,14 +84,20 @@ impl<A: Stored> Assets<A> {
     ///
     /// Recorded as [`ArrivalKind::Landed`] for a uuid not held, else
     /// [`ArrivalKind::Replaced`]. Another value gets a new
-    /// [`generation`](Self::generation); the value already held, stored again, keeps its own.
+    /// [`generation`](Self::generation); the value already held, stored again,
+    /// keeps its own. A value stored over a shed copy replaces it, under a new generation.
     pub fn insert(&mut self, uuid: AssetUUID, handle: AssetHandle<A>) {
-        if self.storage.get(&uuid) != Some(&handle) || !self.generations.contains_key(&uuid) {
+        let was_shed = self.shed.remove(&uuid).is_some();
+        if was_shed
+            || self.storage.get(&uuid) != Some(&handle)
+            || !self.generations.contains_key(&uuid)
+        {
             self.generations.insert(uuid, self.next_generation);
             self.next_generation += 1;
         }
         let kind = match self.storage.insert(uuid, handle) {
             Some(_) => ArrivalKind::Replaced,
+            None if was_shed => ArrivalKind::Replaced,
             None => ArrivalKind::Landed,
         };
         self.journal.lock_recovered().record(Arrival { uuid, kind });
@@ -116,11 +127,13 @@ impl<A: Stored> Assets<A> {
     ///
     /// Clones already handed out keep the old asset alive until they drop, so
     /// a reader in flight never sees a half-loaded replacement. A removal is
-    /// recorded as [`ArrivalKind::Gone`]; removing nothing records nothing.
+    /// recorded as [`ArrivalKind::Gone`], as is forgetting a shed copy;
+    /// removing nothing records nothing.
     pub fn remove(&mut self, uuid: &AssetUUID) -> Option<AssetHandle<A>> {
         let removed = self.storage.remove(uuid);
+        let was_shed = self.shed.remove(uuid).is_some();
         self.generations.remove(uuid);
-        if removed.is_some() {
+        if removed.is_some() || was_shed {
             self.journal.lock_recovered().record(Arrival {
                 uuid: *uuid,
                 kind: ArrivalKind::Gone,
@@ -132,6 +145,41 @@ impl<A: Stored> Assets<A> {
     /// Returns an iterator over every cached UUID.
     pub fn keys(&self) -> impl Iterator<Item = AssetUUID> + '_ {
         self.storage.keys().copied()
+    }
+
+    /// Returns whether the copy under `uuid` is shed: its bytes dropped, its generation kept.
+    pub fn is_shed(&self, uuid: &AssetUUID) -> bool {
+        self.shed.contains_key(uuid)
+    }
+
+    /// Returns whether the store holds a value under `uuid`, or keeps it shed.
+    pub fn knows(&self, uuid: &AssetUUID) -> bool {
+        self.storage.contains_key(uuid) || self.shed.contains_key(uuid)
+    }
+
+    /// Returns an iterator over every UUID whose copy is shed.
+    pub fn shed_keys(&self) -> impl Iterator<Item = AssetUUID> + '_ {
+        self.shed.keys().copied()
+    }
+
+    /// Returns what the shed copy under `uuid` names, `None` when it is not shed.
+    pub fn shed_dependencies(&self, uuid: &AssetUUID) -> Option<&[NamedAsset]> {
+        self.shed.get(uuid).map(Vec::as_slice)
+    }
+
+    /// Puts `handle` back under the shed `uuid`, under the generation it kept; returns whether it was shed.
+    ///
+    /// Recorded as [`ArrivalKind::Restored`]. A uuid not shed is left as it is.
+    pub fn restore(&mut self, uuid: AssetUUID, handle: AssetHandle<A>) -> bool {
+        if self.shed.remove(&uuid).is_none() {
+            return false;
+        }
+        self.storage.insert(uuid, handle);
+        self.journal.lock_recovered().record(Arrival {
+            uuid,
+            kind: ArrivalKind::Restored,
+        });
+        true
     }
 
     /// Returns the number of cached assets.
@@ -160,8 +208,12 @@ impl<A: Stored> Assets<A> {
         let (touched, resynced): (Vec<AssetUUID>, bool) = match self.arrivals(reader) {
             ArrivalsRead::Since(arrivals) => {
                 let mut seen = HashSet::new();
+                // A copy shed or restored keeps its value: nothing changed.
                 let touched = arrivals
                     .into_iter()
+                    .filter(|arrival| {
+                        !matches!(arrival.kind, ArrivalKind::Shed | ArrivalKind::Restored)
+                    })
                     .map(|arrival| arrival.uuid)
                     .filter(|uuid| seen.insert(*uuid))
                     .collect();
@@ -199,6 +251,26 @@ impl<A: Stored> Assets<A> {
     }
 }
 
+impl<A: Asset> Assets<A> {
+    /// Drops the bytes of the value held under `uuid`, keeping its generation and what it names.
+    ///
+    /// Returns whether a value was shed. Recorded as [`ArrivalKind::Shed`]; it
+    /// is put back by [`restore`](Self::restore).
+    pub fn shed(&mut self, uuid: &AssetUUID) -> bool {
+        let Some(value) = self.storage.remove(uuid) else {
+            return false;
+        };
+        let mut names = Vec::new();
+        value.dependencies(&mut names);
+        self.shed.insert(*uuid, names);
+        self.journal.lock_recovered().record(Arrival {
+            uuid: *uuid,
+            kind: ArrivalKind::Shed,
+        });
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +281,18 @@ mod tests {
     #[derive(Debug, PartialEq)]
     struct TestAsset(String);
     impl Stored for TestAsset {}
+
+    khora_core::register_asset_kind!(
+        /// A test-only kind: the values these tests store.
+        const TEST_ASSET = "storage_test_asset"
+    );
+
+    impl Asset for TestAsset {
+        const KIND: khora_core::asset::AssetKind = TEST_ASSET;
+        type LocalSource = khora_core::asset::NoLocalSource;
+
+        fn dependencies(&self, _out: &mut Vec<khora_core::asset::NamedAsset>) {}
+    }
 
     const RESIDENCY: &str = "residency";
     const TEXT_LAYOUT: &str = "text_layout";
@@ -239,6 +323,20 @@ mod tests {
         Arrival {
             uuid,
             kind: ArrivalKind::Gone,
+        }
+    }
+
+    fn shed(uuid: AssetUUID) -> Arrival {
+        Arrival {
+            uuid,
+            kind: ArrivalKind::Shed,
+        }
+    }
+
+    fn restored(uuid: AssetUUID) -> Arrival {
+        Arrival {
+            uuid,
+            kind: ArrivalKind::Restored,
         }
     }
 
@@ -740,5 +838,208 @@ mod tests {
             "the other reader still has it"
         );
         assert_eq!(changes_now(&assets, TEXT_LAYOUT), nothing, "read once");
+    }
+
+    /// **A shed copy keeps its generation.**
+    ///
+    /// Shed, a value's bytes are dropped: the store holds no value under its
+    /// uuid, but keeps its generation and knows it as shed. Restored, it is
+    /// held again under the very generation it had.
+    #[test]
+    fn a_shed_copy_keeps_its_generation() {
+        let mut assets = store_read_by(ARRIVALS_KEPT, &[RESIDENCY]);
+        let rock = uuid("rock");
+        let value = copy("rock");
+        assets.insert(rock, value.clone());
+        let generation = assets
+            .generation(&rock)
+            .expect("a held value has a generation");
+        let _ = assets.arrivals(RESIDENCY);
+
+        assert!(assets.shed(&rock), "a held value is shed");
+        assert_eq!(assets.get(&rock), None, "its bytes are dropped");
+        assert!(!assets.contains(&rock), "the store holds no value under it");
+        assert!(assets.is_shed(&rock), "it is shed");
+        assert!(assets.knows(&rock), "the store still knows it");
+        assert_eq!(
+            assets.generation(&rock),
+            Some(generation),
+            "its generation is kept"
+        );
+        assert_eq!(
+            assets.arrivals(RESIDENCY),
+            ArrivalsRead::Since(vec![shed(rock)])
+        );
+
+        assert!(
+            assets.restore(rock, value.clone()),
+            "a shed copy is restored"
+        );
+        assert_eq!(assets.get(&rock), Some(&value), "its value is held again");
+        assert!(!assets.is_shed(&rock), "it is shed no more");
+        assert_eq!(
+            assets.generation(&rock),
+            Some(generation),
+            "restored under the generation it kept"
+        );
+        assert_eq!(
+            assets.arrivals(RESIDENCY),
+            ArrivalsRead::Since(vec![restored(rock)])
+        );
+    }
+
+    /// **Shedding or restoring what is not shed changes nothing.**
+    ///
+    /// A uuid never held is neither shed nor restored; a copy already shed is
+    /// not shed twice; a held value is not restored over. None is recorded.
+    #[test]
+    fn shedding_or_restoring_what_is_not_shed_changes_nothing() {
+        let mut assets = store_read_by(ARRIVALS_KEPT, &[RESIDENCY]);
+        let [rock, moss, absent] = [uuid("rock"), uuid("moss"), uuid("absent")];
+        let moss_value = copy("moss");
+        assets.insert(rock, copy("rock"));
+        assets.insert(moss, moss_value.clone());
+        let moss_generation = assets.generation(&moss);
+        assert!(assets.shed(&rock), "the premise: the rock is shed");
+        let _ = assets.arrivals(RESIDENCY);
+
+        assert!(!assets.shed(&absent), "a uuid never held is not shed");
+        assert!(!assets.shed(&rock), "a shed copy is not shed twice");
+        assert!(
+            !assets.restore(absent, copy("absent")),
+            "a uuid never held is not restored"
+        );
+        assert!(!assets.contains(&absent) && !assets.knows(&absent));
+        assert!(
+            !assets.restore(moss, copy("other moss")),
+            "a held value is not restored over"
+        );
+        assert_eq!(assets.get(&moss), Some(&moss_value), "the held value stays");
+        assert_eq!(assets.generation(&moss), moss_generation);
+        assert_eq!(
+            assets.arrivals(RESIDENCY),
+            ArrivalsRead::Since(vec![]),
+            "nothing is recorded"
+        );
+    }
+
+    /// **The shed copies are listed apart from the values.**
+    #[test]
+    fn the_shed_copies_are_listed_apart_from_the_values() {
+        let mut assets = Assets::<TestAsset>::new();
+        let [rock, moss] = [uuid("rock"), uuid("moss")];
+        assets.insert(rock, copy("rock"));
+        assets.insert(moss, copy("moss"));
+
+        assert!(assets.shed(&rock));
+
+        assert_eq!(
+            assets.keys().collect::<Vec<_>>(),
+            vec![moss],
+            "the values alone"
+        );
+        assert_eq!(
+            assets.shed_keys().collect::<Vec<_>>(),
+            vec![rock],
+            "the shed copies alone"
+        );
+    }
+
+    /// **Removing a shed copy is gone, and the store forgets it.**
+    #[test]
+    fn removing_a_shed_copy_is_gone_and_forgets_it() {
+        let mut assets = store_read_by(ARRIVALS_KEPT, &[RESIDENCY]);
+        let rock = uuid("rock");
+        assets.insert(rock, copy("rock"));
+        assert!(assets.shed(&rock), "the premise: the rock is shed");
+
+        assert!(
+            assets.remove(&rock).is_none(),
+            "a shed copy has no handle to give back"
+        );
+
+        assert_eq!(
+            assets.arrivals(RESIDENCY),
+            ArrivalsRead::Since(vec![landed(rock), shed(rock), gone(rock)])
+        );
+        assert!(!assets.knows(&rock) && !assets.is_shed(&rock));
+        assert_eq!(assets.generation(&rock), None, "its generation is let go");
+        assert_eq!(assets.shed_keys().count(), 0);
+        assert!(
+            !assets.restore(rock, copy("rock")),
+            "a copy removed is not restored"
+        );
+    }
+
+    /// **A value inserted over a shed copy is a change.**
+    ///
+    /// It is another value: it gets a new generation, one no value had, and is
+    /// recorded as [`ArrivalKind::Replaced`], the uuid being known to the store.
+    #[test]
+    fn a_value_inserted_over_a_shed_copy_is_a_change() {
+        let mut assets = store_read_by(ARRIVALS_KEPT, &[RESIDENCY]);
+        let rock = uuid("rock");
+        assets.insert(rock, copy("rock v1"));
+        let first = assets.generation(&rock).expect("a generation");
+        assert!(assets.shed(&rock), "the premise: the rock is shed");
+        let _ = assets.arrivals(RESIDENCY);
+
+        let second_value = copy("rock v2");
+        assets.insert(rock, second_value.clone());
+
+        assert!(!assets.is_shed(&rock), "a value is held again");
+        assert_eq!(assets.get(&rock), Some(&second_value));
+        let second = assets.generation(&rock).expect("a generation");
+        assert_ne!(second, first, "another value, another generation");
+        assert_eq!(
+            assets.arrivals(RESIDENCY),
+            ArrivalsRead::Since(vec![replaced(rock)])
+        );
+    }
+
+    /// **The changes pass over a shed copy and its restore.**
+    ///
+    /// Neither drops nor brings another copy: a reader of the changes reads
+    /// the uuid neither as arrived nor as gone.
+    #[test]
+    fn the_changes_pass_over_a_shed_copy_and_its_restore() {
+        let mut assets = Assets::<TestAsset>::new();
+        let value = copy("rock");
+        assets.insert(uuid("rock"), value.clone());
+        changes_now(&assets, RESIDENCY);
+
+        assert!(assets.shed(&uuid("rock")));
+        assert_eq!(
+            changes_now(&assets, RESIDENCY),
+            (vec![], vec![], false),
+            "a shed copy is not gone"
+        );
+
+        assert!(assets.restore(uuid("rock"), value));
+        assert_eq!(
+            changes_now(&assets, RESIDENCY),
+            (vec![], vec![], false),
+            "a restored copy is no new copy"
+        );
+    }
+
+    /// **What a shed copy names is kept while it is shed, and only then.**
+    #[test]
+    fn shed_dependencies_answer_for_a_shed_copy_only() {
+        let mut assets = store_read_by(ARRIVALS_KEPT, &[RESIDENCY]);
+        let rock = uuid("rock");
+        let value = copy("rock");
+        assets.insert(rock, value.clone());
+        assert_eq!(assets.shed_dependencies(&rock), None, "a held value");
+
+        assert!(assets.shed(&rock));
+        assert_eq!(
+            assets.shed_dependencies(&rock),
+            Some(&[][..]),
+            "a shed value keeps what it names: here nothing"
+        );
+
+        assert!(assets.restore(rock, value));
+        assert_eq!(assets.shed_dependencies(&rock), None, "restored");
     }
 }

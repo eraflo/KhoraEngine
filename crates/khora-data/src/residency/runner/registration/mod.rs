@@ -191,6 +191,23 @@ pub(in crate::residency::runner) fn replace_copy<R: Residency>(
     landed
 }
 
+/// Returns whether every copy `with` names is held at the generation it names.
+///
+/// A copy of `R` (named `own`) is made with the copies of the dependency
+/// residencies and, for a derived form, with its own base form's copy.
+pub(in crate::residency::runner) fn with_held(
+    store: &AssetStore,
+    with: &MadeWith,
+    own: &'static str,
+) -> bool {
+    with.iter().all(|(dependency, held)| {
+        inventory::iter::<ResidencyRegistration>
+            .into_iter()
+            .filter(|maker| maker.wanted == Wanted::Dependency || maker.name == own)
+            .any(|maker| maker.copies.copy_generation(store, *dependency) == Some(*held))
+    })
+}
+
 /// Takes the copy of `uuid` off: its source went, or nothing wants it.
 ///
 /// The copy is retired with every copy made on it, and the ledger forgets it:

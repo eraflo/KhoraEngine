@@ -59,6 +59,16 @@ use crate::residency::{
 /// How many engine frames a test waits, at most, for the copies to settle.
 const MOST_TICKS: usize = 16;
 
+// The engine's unlit draws read every named material on the CPU, so its bytes
+// are never shed; these tests, which hold no asset service to read one again,
+// declare the same reader.
+inventory::submit!(
+    crate::assets::CpuReaderRegistration::of::<Box<dyn Material>>(
+        "material_on_gpu_tests",
+        crate::residency::Wanted::Named
+    )
+);
+
 /// The registered data system called `name`.
 fn system(name: &'static str) -> &'static DataSystemRegistration {
     inventory::iter::<DataSystemRegistration>

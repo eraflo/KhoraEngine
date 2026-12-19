@@ -26,7 +26,7 @@ use anyhow::{anyhow, Context, Result};
 use khora_core::asset::{AssetHandle, AssetSource, AssetUUID, DecodeRequest, Stored};
 use khora_core::event::{Channel, WhenFull};
 use khora_core::sync::{LockExt, RwLockExt};
-use khora_data::assets::{AssetStore, InsertFn};
+use khora_data::assets::{AssetStore, AssetValueRegistration, InsertFn, Rereadable};
 use khora_telemetry::MetricsRegistry;
 
 use super::change::{AssetChanged, CHANGE_BACKLOG};
@@ -98,7 +98,7 @@ pub struct AssetService {
     /// The assets, by uuid and type, with a decode filed and not taken in.
     pub(super) pending: HashSet<(AssetUUID, TypeId)>,
     /// How a decoded value of each type a typed request named goes into the
-    /// store, for a type no [`AssetValueRegistration`](khora_data::assets::AssetValueRegistration) binds.
+    /// store, for a type no [`AssetValueRegistration`] binds.
     pub(super) inserters: HashMap<TypeId, InsertFn>,
     /// Each asset's generation, which a decode in flight holds to.
     pub(super) generations: Arc<Generations>,
@@ -110,6 +110,9 @@ pub struct AssetService {
     /// The assets, by uuid and type, whose store copy is served while they are
     /// decoded again: the last good copy, replaced when the new value lands.
     pub(super) meanwhile: HashSet<(AssetUUID, TypeId)>,
+    /// The shed copies, by uuid and type, whose decode is filed to put them
+    /// back under the generation they kept.
+    pub(super) restoring: HashSet<(AssetUUID, TypeId)>,
     /// The project whose loose `assets/` it serves; `None` for a pack.
     ///
     /// A project index filed off the frame is taken in only for this project.
@@ -170,6 +173,7 @@ impl AssetService {
             reloading: HashSet::new(),
             reconcile: false,
             meanwhile: HashSet::new(),
+            restoring: HashSet::new(),
             project_root: None,
         }
     }
@@ -295,7 +299,13 @@ impl AssetService {
 
     /// Records that the copy of `key` in the store is the one this service decoded.
     pub(super) fn landed(&mut self, key: (AssetUUID, TypeId)) {
-        let (uuid, _) = key;
+        let (uuid, type_id) = key;
+        // Read from its file, it can be read again: its bytes may be shed.
+        if let Some(binding) = AssetValueRegistration::of_value(type_id) {
+            if let Some(generation) = (binding.generation)(&self.store, uuid) {
+                self.store.ledger::<Rereadable>().mark(uuid, generation);
+            }
+        }
         self.current.insert(key);
         self.failed.remove(&key);
         self.served.insert(uuid);

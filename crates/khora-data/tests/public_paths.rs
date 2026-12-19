@@ -272,6 +272,9 @@ fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistratio
         &x.follow,
         &x.stored_dependencies,
         &x.dependencies_of,
+        &x.shed,
+        &x.is_shed,
+        &x.restore,
     );
 }
 
@@ -1039,6 +1042,16 @@ fn module_assets_paths_still_resolve() {
     let _ = khora_data::assets::AssetValueRegistration::of_kind;
     let _ = khora_data::assets::AssetValueRegistration::of_value;
     let _ = type_name::<khora_data::assets::InsertFn>();
+    let _ = type_name::<khora_data::assets::RestoreFn>();
+    let _ = type_name::<khora_data::assets::CpuReaderRegistration>();
+    let _ = |x: &khora_data::assets::CpuReaderRegistration| (x.name, x.kind, x.wanted);
+    let _ = khora_data::assets::CpuReaderRegistration::of::<khora_data::assets::SoundData>;
+    let _ = khora_data::assets::CpuReaderRegistration::readers_of;
+    let _ = type_name::<khora_data::assets::Restores>();
+    let _ = khora_data::assets::Restores::request;
+    let _ = khora_data::assets::Restores::take;
+    is_debug::<khora_data::assets::Restores>();
+    is_default::<khora_data::assets::Restores>();
     let _ = type_name::<khora_data::assets::NamedSet>();
     let _ = khora_data::assets::NamedSet::scan;
     let _ = khora_data::assets::NamedSet::names;
@@ -1103,6 +1116,11 @@ fn module_assets_paths_still_resolve() {
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::len;
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::is_empty;
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::writes;
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::shed;
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::is_shed;
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::knows;
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::shed_keys;
+    let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::restore;
     is_clone::<khora_data::assets::Assets<khora_data::assets::SoundData>>();
     is_default::<khora_data::assets::Assets<khora_data::assets::SoundData>>();
     let _ = khora_data::assets::Assets::<khora_data::assets::SoundData>::with_arrivals_kept;
@@ -1117,6 +1135,8 @@ fn module_assets_paths_still_resolve() {
         khora_data::assets::ArrivalKind::Landed,
         khora_data::assets::ArrivalKind::Replaced,
         khora_data::assets::ArrivalKind::Gone,
+        khora_data::assets::ArrivalKind::Shed,
+        khora_data::assets::ArrivalKind::Restored,
     ];
     is_copy::<khora_data::assets::ArrivalKind>();
     is_debug::<khora_data::assets::ArrivalKind>();
@@ -2068,6 +2088,7 @@ fn module_residency_paths_still_resolve() {
     let _ = <dyn khora_data::residency::ResidencyCopies>::unwanted;
     let _ = <dyn khora_data::residency::ResidencyCopies>::evict_copy;
     let _ = <dyn khora_data::residency::ResidencyCopies>::holds_made_from;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::settled;
     let _ = <dyn khora_data::residency::ResidencyCopies>::copy_generation;
     let _ = <dyn khora_data::residency::ResidencyCopies>::ask;
     let _ = <dyn khora_data::residency::ResidencyCopies>::depends_on;

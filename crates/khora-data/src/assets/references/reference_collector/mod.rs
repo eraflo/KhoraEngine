@@ -22,7 +22,7 @@ use std::fmt;
 use khora_core::asset::{AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use serde::ser::{self, Serialize};
 
-use crate::assets::{AssetStore, AssetValueRegistration, LocalSourceRegistration};
+use crate::assets::{AssetStore, AssetValueRegistration, LocalSourceRegistration, Restores};
 use crate::scene::record::{ASSET_VARIANT, MADE_VARIANT, OWN_RECORD_NAME};
 use walk_error::WalkError;
 
@@ -374,8 +374,11 @@ fn build_local<T: Serialize + ?Sized>(
     uuid: AssetUUID,
     payload: &T,
 ) {
-    let held =
-        AssetValueRegistration::of_kind(kind).is_some_and(|binding| (binding.holds)(store, uuid));
+    // A copy shed is rebuilt only once a reader asks it back.
+    let held = AssetValueRegistration::of_kind(kind).is_some_and(|binding| {
+        (binding.holds)(store, uuid)
+            || ((binding.is_shed)(store, uuid) && !store.ledger::<Restores>().is_asked(uuid))
+    });
     if held {
         return;
     }

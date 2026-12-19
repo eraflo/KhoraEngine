@@ -33,6 +33,14 @@ mod render;
 
 use gpu::UnlitGpu;
 
+// The lane reads the base colour of every material an entity names.
+khora_script::inventory::submit! {
+    khora_data::assets::CpuReaderRegistration::of::<Box<dyn Material>>(
+        "simple_unlit",
+        khora_data::residency::Wanted::Named,
+    )
+}
+
 /// The lane's one level: a difference a player sees, holding nothing of
 /// note on the device.
 const LEVELS: [Level; 1] = [Level {

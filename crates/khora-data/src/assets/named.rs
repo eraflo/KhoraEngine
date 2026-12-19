@@ -16,7 +16,7 @@
 
 use std::collections::HashSet;
 
-use khora_core::asset::{AssetKind, AssetUUID, NamedAsset};
+use khora_core::asset::{AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use khora_core::Runtime;
 
 use super::{
@@ -32,6 +32,8 @@ pub struct NamedSet {
     named: HashSet<(AssetUUID, AssetKind)>,
     /// What each reference holder names itself, by the holder's name.
     named_by: HashSet<(&'static str, AssetUUID, AssetKind)>,
+    /// The assets named as values made in code, which no file gives back.
+    made: HashSet<(AssetUUID, AssetKind)>,
 }
 
 impl NamedSet {
@@ -47,7 +49,10 @@ impl NamedSet {
         }
         declared_references(world, &mut pending);
 
-        while let Some(NamedAsset { uuid, kind, .. }) = pending.pop() {
+        while let Some(NamedAsset { uuid, kind, form }) = pending.pop() {
+            if form == ReferenceForm::Made {
+                set.made.insert((uuid, kind));
+            }
             if !set.named.insert((uuid, kind)) {
                 continue;
             }
@@ -98,6 +103,11 @@ impl NamedSet {
     /// Returns whether the set names `uuid` as an asset of `kind`.
     pub fn names(&self, uuid: AssetUUID, kind: AssetKind) -> bool {
         self.named.contains(&(uuid, kind))
+    }
+
+    /// Returns whether the set names `uuid`, of `kind`, as a value made in code.
+    pub fn names_made(&self, uuid: AssetUUID, kind: AssetKind) -> bool {
+        self.made.contains(&(uuid, kind))
     }
 
     /// Returns whether one of `holders` itself names `uuid` as an asset of `kind`.
@@ -340,6 +350,56 @@ mod tests {
         assert!(
             !named.named_by(&["UiImage"], wall, kinds::TEXTURE),
             "no UI image names it"
+        );
+    }
+
+    /// **What a shed copy names stays named.**
+    ///
+    /// A material a component names is shed: its bytes are gone, and the
+    /// texture it names is named all the same.
+    #[test]
+    fn what_a_shed_copy_names_stays_named() {
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        let wall = AssetUUID::new_v5("textures/wall.png");
+        let store = AssetStore::new();
+        store_material(&store, brick, painted(wall));
+        let mut world = World::new();
+        world.spawn(AssetRef::<Box<dyn Material>>::Asset(brick));
+        assert!(
+            store
+                .store::<Box<dyn Material>>()
+                .write()
+                .expect("the store's lock")
+                .shed(&brick),
+            "the premise: the material is shed"
+        );
+
+        let named = NamedSet::scan(&world, &Runtime::default(), &store);
+
+        assert!(named.names(brick, kinds::MATERIAL), "the material is named");
+        assert!(
+            named.names(wall, kinds::TEXTURE),
+            "the texture the shed material names is named"
+        );
+    }
+
+    /// **A value made in code is named as made; one read from a file is not.**
+    #[test]
+    fn names_made_answers_for_the_made_form_only() {
+        let made = AssetUUID::new_v5("made rock");
+        let rock = AssetUUID::new_v5("meshes/rock.obj");
+        let mut world = World::new();
+        world.spawn(AssetRef::<Mesh>::Made(made));
+        world.spawn(AssetRef::<Mesh>::Asset(rock));
+
+        let named = NamedSet::scan(&world, &Runtime::default(), &AssetStore::new());
+
+        assert!(named.names(made, kinds::MESH) && named.names_made(made, kinds::MESH));
+        assert!(named.names(rock, kinds::MESH), "the file's mesh is named");
+        assert!(!named.names_made(rock, kinds::MESH), "but not as made");
+        assert!(
+            !named.names_made(made, kinds::TEXTURE),
+            "as its own kind only"
         );
     }
 }

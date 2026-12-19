@@ -524,6 +524,20 @@ three:
   freed out of the store is forgotten at the next frame boundary, and decoded
   again from its file when something names it.
 
+A copy something names can still give back its **bytes**: once every device copy
+its residencies need is made and current, and no **CPU reader** reads its kind
+(`CpuReaderRegistration`: picking reads meshes, the audio flow sounds, the
+image-based lighting bake the environment map's texture, the unlit lane
+materials), the store **sheds** it. The value leaves main memory, its generation
+and what it names stay, so nothing made from it is made again. A residency that
+needs a new copy later (another form, a dependency remade) asks it back
+(`Restores`): a file's copy is decoded again and put back under its generation
+while the file did not change, a local source is rebuilt from the reference
+carrying it. Only a value read from a file or a local source at its present
+generation is shed (`Rereadable`): a value made in code, or one the game stored
+itself, keeps its bytes, since nothing would give them back as they were. See
+[Read an asset on the CPU](../how-to/read-an-asset-on-the-cpu.md).
+
 A copy nothing wants sleeps for at least two maintenance runs and 30 seconds of
 real time before it goes, so a despawn undone, a level reloaded or an asset
 swapped back finds it still there. No budget is read: the DCC lends memory to the

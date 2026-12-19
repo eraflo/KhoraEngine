@@ -59,13 +59,13 @@ fn asset_reload_system(
         return;
     };
 
-    // Every copy held of a changed asset, by kind.
+    // Every copy held, or shed, of a changed asset, by kind.
     let held: Vec<(AssetUUID, &'static AssetValueRegistration)> = changed
         .iter()
         .flat_map(|uuid| {
             inventory::iter::<AssetValueRegistration>
                 .into_iter()
-                .filter(|binding| (binding.holds)(store, *uuid))
+                .filter(|binding| (binding.holds)(store, *uuid) || (binding.is_shed)(store, *uuid))
                 .map(|binding| (*uuid, binding))
         })
         .collect();

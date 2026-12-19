@@ -73,6 +73,12 @@ impl Asset for Clay {
 
 inventory::submit!(AssetValueRegistration::of::<Clay>());
 
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Clay>(
+    "residency_runner_off_the_frame_tests",
+    crate::residency::Wanted::Named
+));
+
 /// A copy on the device: the buffer holding the label it was made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Fired {

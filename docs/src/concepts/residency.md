@@ -462,6 +462,15 @@ materials are released by the **`AssetEviction`** service
   holds a copy (held, in flight or kept superseded, in any form), falls asleep
   under its kind's store and leaves the store once it has slept (a `Gone`). Its
   device copies always go first.
+- **Shed bytes** last, within what is left of `frees_per_run`: a named stored
+  value no CPU reader wants, read from a file or a local source at its present
+  generation (`Rereadable`), of which every residency wanting a copy holds one,
+  current, with every copy asked of it made and none in flight, keeps its
+  generation and loses its bytes (`Assets::shed`, arrival `Shed`). A runner whose source is shed keeps
+  a current copy as it is; one it must make (a new form, a dependency remade)
+  asks the source back (`Restores`) and keeps its copy held meanwhile. The source
+  comes back as `Restored`, under the same generation, so a copy made from it is
+  not made again.
 
 ### Dormant copies
 

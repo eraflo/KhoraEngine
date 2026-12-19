@@ -148,6 +148,24 @@ inventory::submit!(AssetValueRegistration::of::<Plank>());
 inventory::submit!(AssetValueRegistration::of::<Chair>());
 inventory::submit!(AssetValueRegistration::of::<Stool>());
 
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Grain>(
+    "residency_runner_chaining_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Plank>(
+    "residency_runner_chaining_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Chair>(
+    "residency_runner_chaining_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Stool>(
+    "residency_runner_chaining_tests",
+    crate::residency::Wanted::Named
+));
+
 /// A copy on the device: the buffer holding its label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Piece {
@@ -520,6 +538,16 @@ impl Asset for Rail {
 
 inventory::submit!(AssetValueRegistration::of::<Spindle>());
 inventory::submit!(AssetValueRegistration::of::<Rail>());
+
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Spindle>(
+    "residency_runner_chaining_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Rail>(
+    "residency_runner_chaining_tests",
+    crate::residency::Wanted::Named
+));
 
 /// The device copy of a spindle.
 #[derive(Debug)]

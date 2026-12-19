@@ -155,6 +155,14 @@ impl Flow for AudioFlow {
 
 register_flow!(AudioFlow);
 
+// The mixing reads the samples of every sound a source names.
+inventory::submit! {
+    crate::assets::CpuReaderRegistration::of::<SoundData>(
+        "audio_flow",
+        crate::residency::Wanted::Named,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use khora_core::asset::{AssetHandle, AssetUUID};

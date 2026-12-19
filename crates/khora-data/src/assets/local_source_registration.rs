@@ -21,6 +21,8 @@ use khora_core::asset::{Asset, AssetHandle, AssetKind, LocalSource};
 use khora_core::ecs::entity::EntityId;
 use khora_core::sync::RwLockExt;
 
+use super::Rereadable;
+
 use super::{AssetStore, SavedLocalSource};
 use crate::scene::record::{
     EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ASSET_VARIANT,
@@ -163,6 +165,9 @@ fn read_local<A, S: SavedLocalSource<A>>(
 
 /// Builds the `S` written by position in `bytes` into `store`'s `Assets<A>`, unless it holds its uuid.
 ///
+/// A copy shed is put back, under the generation it kept: the same source
+/// builds the same value.
+///
 /// # Errors
 /// When `bytes` hold no `S`.
 fn publish_local<A: Asset, S: SavedLocalSource<A>>(
@@ -178,8 +183,14 @@ fn publish_local<A: Asset, S: SavedLocalSource<A>>(
     // Built outside the lock: a build may be long (a generated mesh).
     let built = AssetHandle::new(source.build());
     let mut copies = copies.write_recovered();
-    if !copies.contains(&uuid) {
-        copies.insert(uuid, built);
+    let stored = copies.restore(uuid, built.clone())
+        || (!copies.contains(&uuid) && {
+            copies.insert(uuid, built);
+            true
+        });
+    // The source builds this value again: its bytes can be shed.
+    if let Some(generation) = copies.generation(&uuid).filter(|_| stored) {
+        store.ledger::<Rereadable>().mark(uuid, generation);
     }
     Ok(())
 }

@@ -54,10 +54,10 @@ use khora_core::renderer::traits::{
 use khora_core::residency::Residency;
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
-use khora_data::assets::LivenessConfig;
+use khora_data::assets::{CpuReaderRegistration, LivenessConfig};
 use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
 use khora_data::gpu::SharedSamplers;
-use khora_data::residency::{MaterialOnGpu, TextureOnGpu};
+use khora_data::residency::{MaterialOnGpu, TextureOnGpu, Wanted};
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_telemetry::MetricsRegistry;
@@ -66,6 +66,18 @@ use khora_telemetry::MetricsRegistry;
 const TRIANGLE_OBJ: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 /// A quad: the decoder gives each of its two triangles its own vertices.
 const QUAD_OBJ: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
+
+// The editor's picking and the unlit draws read every named mesh and material
+// on the CPU, so the engine never sheds their bytes; these tests declare the
+// same readers.
+inventory::submit!(CpuReaderRegistration::of::<Mesh>(
+    "hot_reload_tests",
+    Wanted::Named
+));
+inventory::submit!(CpuReaderRegistration::of::<Box<dyn Material>>(
+    "hot_reload_tests",
+    Wanted::Named
+));
 
 /// What the device was asked to make and give back.
 #[derive(Debug, Default)]

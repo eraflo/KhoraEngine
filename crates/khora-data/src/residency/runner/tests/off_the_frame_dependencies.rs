@@ -88,6 +88,16 @@ impl Asset for Glaze {
 inventory::submit!(AssetValueRegistration::of::<Slip>());
 inventory::submit!(AssetValueRegistration::of::<Glaze>());
 
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Slip>(
+    "residency_runner_off_the_frame_dependencies_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<Glaze>(
+    "residency_runner_off_the_frame_dependencies_tests",
+    crate::residency::Wanted::Named
+));
+
 /// A copy on the device: the buffer holding the label it was made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Coat {

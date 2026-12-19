@@ -29,7 +29,8 @@ use crate::asset::AssetService;
 
 /// Takes in every decode the reserve holds into the runtime's asset service and store.
 ///
-/// First the service forgets what was freed out of the store it decodes into.
+/// First the service forgets what was freed out of the store it decodes into,
+/// and asks back the shed copies whose restore was lost.
 /// Nothing without a reserve, a service or a store.
 pub fn take_in_decoded(runtime: &Runtime) {
     // A service handed over since the last boundary is served from now on.
@@ -42,6 +43,7 @@ pub fn take_in_decoded(runtime: &Runtime) {
         let mut service = service.lock_recovered();
         if service.store().is_same(store) {
             service.forget_freed();
+            service.ask_lost_restores_again();
         }
     }
     let Some(reserve) = runtime.look_up::<Reserve>() else {

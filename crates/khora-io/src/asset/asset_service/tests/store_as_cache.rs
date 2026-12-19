@@ -15,7 +15,8 @@
 //! The store is the service's cache: a decoded value lands in the store the
 //! service holds and nowhere else, a kind is requested by its name, a failure
 //! is kept per kind until its own file changes, a store given to a service
-//! serves only what it decoded, and a copy freed from the store is forgotten.
+//! serves only what it decoded, a copy freed from the store is forgotten, and
+//! a shed one is read again under its generation unless its file changed.
 
 use std::sync::MutexGuard;
 
@@ -25,7 +26,7 @@ use khora_core::lane::Reserve;
 use khora_core::renderer::api::gpu_scene::{create_cube, Mesh};
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::Runtime;
-use khora_data::assets::ArrivalsRead;
+use khora_data::assets::{ArrivalKind, ArrivalsRead};
 use tempfile::TempDir;
 
 use super::*;
@@ -534,4 +535,186 @@ fn a_container_is_closed_with_its_last_freed_part() {
         !engine.svc().opened.contains_key(&file),
         "its last part freed, the glTF is closed"
     );
+}
+
+/// Sheds the copy of `kind` the store holds under `uuid`, as the eviction sheds it.
+fn shed(store: &AssetStore, kind: khora_core::asset::AssetKind, uuid: AssetUUID) {
+    let binding =
+        khora_data::assets::AssetValueRegistration::of_kind(kind).expect("the kind is bound");
+    assert!((binding.shed)(store, uuid), "the premise: the copy is shed");
+}
+
+/// Returns what [`READER`] reads of the textures under `uuid` since its last read.
+fn texture_arrivals(store: &AssetStore, uuid: AssetUUID) -> Vec<ArrivalKind> {
+    match store.store::<CpuTexture>().read().unwrap().arrivals(READER) {
+        ArrivalsRead::Since(arrivals) => arrivals
+            .into_iter()
+            .filter(|arrival| arrival.uuid == uuid)
+            .map(|arrival| arrival.kind)
+            .collect(),
+        ArrivalsRead::Resync => panic!("the store is watched first"),
+    }
+}
+
+/// Returns the generation of the texture the store keeps under `uuid`.
+fn texture_generation(store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
+    store
+        .store::<CpuTexture>()
+        .read()
+        .unwrap()
+        .generation(&uuid)
+}
+
+/// Decodes the texture at [`ALBEDO`] into `engine`, then sheds it; returns it and its generation.
+fn decoded_then_shed(engine: &Engine) -> (NamedAsset, u64) {
+    let albedo = NamedAsset::asset(uuid_of(ALBEDO), kinds::TEXTURE);
+    engine.svc().request_named(albedo);
+    assert_eq!(engine.frame(), 1, "the premise: the texture is decoded");
+    let generation =
+        texture_generation(&engine.store, albedo.uuid).expect("the premise: it landed");
+    let _ = engine
+        .store
+        .store::<CpuTexture>()
+        .read()
+        .unwrap()
+        .arrivals(READER);
+    shed(&engine.store, kinds::TEXTURE, albedo.uuid);
+    (albedo, generation)
+}
+
+/// **A shed copy is not forgotten by the service.**
+///
+/// Its bytes are gone, not the copy: the next boundary asks nothing, and the
+/// service still counts it served and current.
+#[test]
+fn a_shed_copy_is_not_forgotten_by_the_service() {
+    let engine = Engine::new(&[(ALBEDO, png(2, 2))]);
+    let (albedo, _) = decoded_then_shed(&engine);
+
+    assert_eq!(engine.frame(), 0, "nothing is filed");
+
+    let svc = engine.svc();
+    assert!(svc.served.contains(&albedo.uuid), "still served");
+    assert!(
+        svc.current
+            .contains(&(albedo.uuid, TypeId::of::<CpuTexture>())),
+        "still current: its file did not change"
+    );
+}
+
+/// **A restore keeps the generation when the file did not change.**
+///
+/// The shed texture is asked back: decoded once from its file, it is put
+/// back under its generation, read as restored, so nothing made from it is
+/// made again, and no change is announced.
+#[test]
+fn a_restore_keeps_the_generation_when_the_file_did_not_change() {
+    let engine = Engine::new(&[(ALBEDO, png(2, 2))]);
+    let (albedo, generation) = decoded_then_shed(&engine);
+    engine.frame();
+
+    engine.svc().request_restore(albedo);
+    assert_eq!(engine.frame(), 1, "decoded from its file once");
+
+    assert!(
+        engine
+            .store
+            .store::<CpuTexture>()
+            .read()
+            .unwrap()
+            .contains(&albedo.uuid),
+        "the texture is held again"
+    );
+    assert_eq!(
+        texture_generation(&engine.store, albedo.uuid),
+        Some(generation),
+        "under the generation it kept"
+    );
+    assert_eq!(
+        texture_arrivals(&engine.store, albedo.uuid),
+        vec![ArrivalKind::Shed, ArrivalKind::Restored],
+        "read as shed, then restored: no new value"
+    );
+    assert!(
+        drained_set(&engine.svc()).is_empty(),
+        "no change is announced"
+    );
+    assert_eq!(engine.svc().request_named(albedo), RequestState::Ready);
+}
+
+/// **A restore after an edit is a change.**
+///
+/// The texture's file changes while it is shed: asked back, its new pixels
+/// land as a new value, under a new generation, read as replaced, so what was
+/// made from it is made again.
+#[test]
+fn a_restore_after_an_edit_is_a_change() {
+    let engine = Engine::new(&[(ALBEDO, png(2, 2))]);
+    let (albedo, generation) = decoded_then_shed(&engine);
+    engine.frame();
+
+    write_files(engine._dir.path(), &[(ALBEDO, png(4, 4))]);
+    engine.svc().invalidate(&albedo.uuid);
+    engine.svc().request_restore(albedo);
+    assert_eq!(engine.frame(), 1, "decoded from its new file once");
+
+    let width = engine
+        .store
+        .store::<CpuTexture>()
+        .read()
+        .unwrap()
+        .get(&albedo.uuid)
+        .map(|texture| texture.size.width);
+    assert_eq!(width, Some(4), "the new pixels landed");
+    assert_ne!(
+        texture_generation(&engine.store, albedo.uuid),
+        Some(generation),
+        "a new value, a new generation"
+    );
+    assert_eq!(
+        texture_arrivals(&engine.store, albedo.uuid),
+        vec![ArrivalKind::Shed, ArrivalKind::Replaced],
+        "read as shed, then replaced"
+    );
+}
+
+/// **A glTF part shed is read again from its container under its generation.**
+///
+/// The mesh part loaded on the calling thread can be read again; shed and asked
+/// back, it is extracted once more and put back under the generation it kept.
+#[test]
+fn a_shed_gltf_part_is_restored_under_its_generation() {
+    let (gltf, bin) = triangle_gltf("tri.bin");
+    let engine = Engine::new(&[("models/tri.gltf", gltf), ("models/tri.bin", bin)]);
+    engine.svc().register_default_decoders(engine._dir.path());
+    let file = uuid_of("models/tri.gltf");
+    let mesh = AssetUUID::sub_asset(file, "mesh0/prim0");
+    assert!(
+        engine.svc().load::<Mesh>(&mesh).is_ok(),
+        "the mesh part loads"
+    );
+    let generation = engine
+        .store
+        .store::<Mesh>()
+        .read()
+        .unwrap()
+        .generation(&mesh);
+    assert!(
+        generation.is_some_and(|generation| engine
+            .store
+            .ledger::<khora_data::assets::Rereadable>()
+            .can_read_again(mesh, generation)),
+        "a part loaded from its file can be read again"
+    );
+    shed(&engine.store, kinds::MESH, mesh);
+
+    engine
+        .svc()
+        .request_restore(NamedAsset::asset(mesh, kinds::MESH));
+    assert_eq!(engine.frame(), 1, "extracted once more");
+
+    let meshes = engine.store.store::<Mesh>();
+    let meshes = meshes.read().unwrap();
+    assert!(meshes.contains(&mesh), "the part is held again");
+    assert_eq!(meshes.generation(&mesh), generation, "under its generation");
 }

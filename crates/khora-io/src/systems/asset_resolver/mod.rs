@@ -32,7 +32,7 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::assets::{
     declared_references, declared_references_changed, AssetReferenceRegistration,
-    AssetValueRegistration, Followed, ReferenceScan,
+    AssetValueRegistration, Followed, ReferenceScan, Restores,
 };
 use khora_data::ecs::{DataSystemRegistration, SystemContext, Tick, TickPhase, World};
 use khora_data::AssetStore;
@@ -112,6 +112,7 @@ fn resolve(world: &mut World, runtime: &Runtime, since: Tick) -> Resolved {
                 .filter(|asset| gone.contains(&(asset.uuid, asset.kind))),
         );
     }
+    restore_shed(world, runtime, store, service.map(|service| &**service));
     let missing = store.ledger::<MadeMissing>();
     resolved.requested = ask(named, store, &missing, service.map(|service| &**service));
     missing.settle(world, runtime, store);
@@ -150,6 +151,34 @@ fn reconcile_all(
             (binding.dependencies_of)(store, asset.uuid, named);
         }
     }
+}
+
+/// Reads again the shed copies a residency asked back.
+///
+/// A file's copy is decoded again by `service`, put back under its
+/// generation while the file did not change; a local source is rebuilt from
+/// the reference carrying it, by one read of every reference.
+fn restore_shed(
+    world: &World,
+    runtime: &Runtime,
+    store: &AssetStore,
+    service: Option<&Mutex<AssetService>>,
+) {
+    // Left asked while every reference is read: a local source is rebuilt only then.
+    let restores = store.ledger::<Restores>();
+    let asked = restores.asked();
+    if asked.is_empty() {
+        return;
+    }
+    if let Some(service) = service {
+        let mut service = service.lock_recovered();
+        for (uuid, kind) in &asked {
+            service.request_restore(NamedAsset::asset(*uuid, *kind));
+        }
+    }
+    let mut rebuilt = Vec::new();
+    reconcile_all(world, runtime, store, &mut rebuilt);
+    restores.take();
 }
 
 /// Asks `service` for each asset `named` names once; returns how many it asked.

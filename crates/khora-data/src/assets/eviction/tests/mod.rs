@@ -21,6 +21,7 @@ mod cpu_copies;
 mod liveness;
 mod orphans;
 mod retirement;
+mod shedding;
 
 use std::sync::Mutex;
 

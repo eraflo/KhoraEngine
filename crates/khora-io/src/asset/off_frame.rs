@@ -107,6 +107,8 @@ impl AssetService {
             Err(error) => {
                 log::warn!("asset {uuid} could not be decoded: {error}");
                 self.failed.insert(key);
+                // A restore that failed is not lost: its file changing asks again.
+                self.restoring.remove(&key);
                 return;
             }
         };
@@ -122,6 +124,16 @@ impl AssetService {
         }
         if let Some(container) = self.container_of(&uuid) {
             self.served_subs.entry(container).or_default().insert(uuid);
+        }
+        // A shed copy whose file did not change since it was served is put
+        // back under its generation: the copies made from it stay current.
+        if self.restoring.remove(&key) && self.current.contains(&key) {
+            if let Some(binding) = AssetValueRegistration::of_value(type_id) {
+                if (binding.restore)(&self.store, uuid, value).is_err() {
+                    log::warn!("asset {uuid} was decoded as another type than asked for; dropped");
+                }
+                return;
+            }
         }
         // A synchronous load of it landed first: that copy stays the one
         // served, so whoever holds it and the store agree.

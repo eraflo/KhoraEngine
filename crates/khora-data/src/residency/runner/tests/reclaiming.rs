@@ -46,6 +46,12 @@ impl Asset for TileSource {
 
 inventory::submit!(AssetValueRegistration::of::<TileSource>());
 
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<TileSource>(
+    "residency_runner_reclaiming_tests",
+    crate::residency::Wanted::Named
+));
+
 /// The device copy of a tile: the page it stands on.
 #[derive(Debug)]
 struct TileCopy {
@@ -207,6 +213,12 @@ impl Asset for CardSource {
 }
 
 inventory::submit!(AssetValueRegistration::of::<CardSource>());
+
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<CardSource>(
+    "residency_runner_reclaiming_tests",
+    crate::residency::Wanted::Named
+));
 
 /// The device copy of a card: the page it stands on, and the label of the source it was made from.
 #[derive(Debug)]

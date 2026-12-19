@@ -131,7 +131,8 @@ fn an_image_naming_no_texture_places_nothing() {
 /// what the `UiImage`s named since its last run and the copies that landed;
 /// it does not poll every image each frame. So a rect the store lost behind
 /// its back is not placed again while nothing changes, as a poll would; once
-/// the image's `UiImage` is written again, it is.
+/// the image's `UiImage` is written again, it is, its pixels shed since the
+/// upload asked back first.
 #[test]
 fn an_unchanged_image_set_reads_no_ui_image() {
     let mut images = UiImages::new();
@@ -165,7 +166,8 @@ fn an_unchanged_image_set_reads_no_ui_image() {
         .expect("the badge's entity shows an image") = UiImage {
         texture: Some(AssetRef::Asset(badge)),
     };
-    images.frame();
+    // One frame asks the shed pixels back; the next boundary restores them.
+    images.frames(2);
     images.assert_drawn(badge, 1, "the badge, named again");
 }
 

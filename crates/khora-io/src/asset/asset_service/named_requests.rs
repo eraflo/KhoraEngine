@@ -15,8 +15,10 @@
 //! The requests by kind: an asset a reference names, asked of the service
 //! without its Rust type.
 
-use khora_core::asset::NamedAsset;
-use khora_data::assets::AssetValueRegistration;
+use std::any::TypeId;
+
+use khora_core::asset::{AssetUUID, NamedAsset};
+use khora_data::assets::{AssetValueRegistration, Restores};
 
 use super::AssetService;
 use crate::asset::RequestState;
@@ -42,6 +44,53 @@ impl AssetService {
         self.decode_named(asset)
     }
 
+    /// Files the decode of the shed copy `asset` names, to be put back in the store.
+    ///
+    /// A copy whose file did not change since it was served is restored under
+    /// its generation; one whose file changed lands as a new value.
+    /// An asset no file of the index holds (a local source) is not filed.
+    pub fn request_restore(&mut self, asset: NamedAsset) {
+        let NamedAsset { uuid, kind, .. } = asset;
+        let Some(binding) = AssetValueRegistration::of_kind(kind) else {
+            log::warn!("asset {uuid}: the kind `{kind}` has no value to restore");
+            return;
+        };
+        if self.reader.index.get_metadata(&uuid).is_none() {
+            return;
+        }
+        let key = (uuid, (binding.value)());
+        // A file that failed to decode fails again until it changes, and its
+        // change decodes it as a new value.
+        if self.failed.contains(&key) {
+            return;
+        }
+        if self.current.contains(&key) {
+            self.restoring.insert(key);
+        }
+        self.file_decode(key);
+    }
+
+    /// Asks back each shed copy whose restore was filed but is not pending.
+    ///
+    /// A full backlog refused it, or a new index or decode channel dropped it.
+    pub(crate) fn ask_lost_restores_again(&mut self) {
+        let lost: Vec<(AssetUUID, TypeId)> = self
+            .restoring
+            .iter()
+            .filter(|key| !self.pending.contains(key))
+            .copied()
+            .collect();
+        for key in lost {
+            self.restoring.remove(&key);
+            let (uuid, type_id) = key;
+            if let Some(binding) = AssetValueRegistration::of_value(type_id) {
+                if (binding.is_shed)(&self.store, uuid) {
+                    self.store.ledger::<Restores>().request(uuid, binding.kind);
+                }
+            }
+        }
+    }
+
     /// Returns whether the store holds the current value of `asset`, else files its decode off the frame.
     ///
     /// As [`request_named`](Self::request_named), without serving a copy no
@@ -55,7 +104,8 @@ impl AssetService {
         };
         let key = (uuid, (binding.value)());
         if self.current.contains(&key) {
-            if (binding.holds)(&self.store, uuid) {
+            // A copy shed is still the current value: its bytes come back on a restore.
+            if (binding.holds)(&self.store, uuid) || (binding.is_shed)(&self.store, uuid) {
                 return RequestState::Ready;
             }
             self.current.remove(&key);

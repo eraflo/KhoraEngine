@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The arrivals journal of an asset store: which copies landed, were replaced or went.
+//! The arrivals journal of an asset store: which copies landed, were replaced, went, were shed or restored.
 
 use khora_core::asset::AssetUUID;
 
@@ -28,6 +28,10 @@ pub enum ArrivalKind {
     Replaced,
     /// The copy held under the uuid was removed.
     Gone,
+    /// The bytes of the copy held under the uuid were dropped; its generation is kept.
+    Shed,
+    /// A shed copy was put back under the generation it had.
+    Restored,
 }
 
 /// One change to an asset store: the uuid it touched and what happened to it.

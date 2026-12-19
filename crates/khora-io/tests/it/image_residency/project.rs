@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use khora_core::asset::{AssetDecoding, AssetUUID};
 use khora_core::lane::{Reserve, Staging};
 use khora_core::math::Vec2;
-use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::renderer::traits::GraphicsDevice;
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, World};
@@ -37,6 +36,11 @@ use super::{free_unnamed_at_once, run_system};
 
 /// The image the tests show, relative to the project's assets folder.
 const IMAGE: &str = "ui/badge.png";
+
+/// The pixels a decode of [`png`] of `rgba` holds.
+fn pixels(rgba: [u8; 4]) -> Vec<u8> {
+    rgba.repeat(4)
+}
 
 /// A real 2×2 PNG of one colour.
 fn png(rgba: [u8; 4]) -> Vec<u8> {
@@ -172,17 +176,6 @@ impl Project {
             .invalidate(&AssetUUID::new_v5(IMAGE));
     }
 
-    /// The pixels of the engine's current copy of the image.
-    fn held_pixels(&self) -> Vec<u8> {
-        self.store
-            .store::<CpuTexture>()
-            .read()
-            .expect("the texture store")
-            .get(&AssetUUID::new_v5(IMAGE))
-            .map(|texture| texture.pixels.clone())
-            .expect("the image is loaded")
-    }
-
     /// Whether the asset store holds a rect of the atlas for the image.
     fn placed(&self) -> bool {
         self.store
@@ -221,7 +214,11 @@ fn an_image_changed_on_disk_is_uploaded_again() {
         1,
         "the image is uploaded once, and not again while its file stays the same"
     );
-    assert_eq!(first[0].bytes, project.held_pixels(), "the image's pixels");
+    assert_eq!(
+        first[0].bytes,
+        pixels([255, 0, 0, 255]),
+        "the image's pixels"
+    );
     assert!(project.placed(), "the atlas places the image");
 
     project.save_image(&png([0, 255, 0, 255]));
@@ -231,9 +228,59 @@ fn an_image_changed_on_disk_is_uploaded_again() {
     assert_eq!(all.len(), 2, "the changed image is uploaded once more");
     assert_eq!(
         all[1].bytes,
-        project.held_pixels(),
+        pixels([0, 255, 0, 255]),
         "the second upload carries the new pixels"
     );
     assert_ne!(all[0].bytes, all[1].bytes, "the file's pixels changed");
     assert!(project.placed(), "the atlas still places the image");
+}
+
+/// **An image no file gives back keeps its pixels.**
+///
+/// A texture the game stores itself, under a uuid no file of the project
+/// holds, is named by a UI image and placed: nothing could read its pixels
+/// again, so they are never shed.
+#[test]
+fn an_image_no_file_gives_back_keeps_its_pixels() {
+    let project = Project::with_image(&png([255, 0, 0, 255]));
+    let stored = AssetUUID::new_v5("stored by the game");
+    project
+        .store
+        .store::<khora_core::renderer::api::resource::CpuTexture>()
+        .write()
+        .expect("the texture store")
+        .insert(stored, super::decoded(2, 2, pixels([0, 0, 255, 255])));
+    let mut world = World::new();
+    world.spawn((
+        UiTransform {
+            pos: Vec2::new(0.0, 0.0),
+            size: Vec2::new(32.0, 32.0),
+            z_index: 0,
+        },
+        UiImage {
+            texture: Some(AssetRef::Asset(stored)),
+        },
+    ));
+
+    project.settle(&mut world);
+    project.frame(&mut world);
+    assert!(
+        project
+            .store
+            .store::<UiImageRect>()
+            .read()
+            .expect("the rect store")
+            .contains(&stored),
+        "the premise: the atlas places the image"
+    );
+
+    assert!(
+        project
+            .store
+            .store::<khora_core::renderer::api::resource::CpuTexture>()
+            .read()
+            .expect("the texture store")
+            .contains(&stored),
+        "no file gives its pixels back: they are kept"
+    );
 }

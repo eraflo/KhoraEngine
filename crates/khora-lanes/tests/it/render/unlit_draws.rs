@@ -83,3 +83,21 @@ fn the_unlit_lane_draws_the_base_colour_its_material_uuid_names() {
         "the material's colour, then white for no material and for a GPU-only one"
     );
 }
+
+/// **The unlit lane keeps the CPU copy of every named material.**
+///
+/// It declares itself a CPU reader of every material something names, so the
+/// maintenance never sheds the base colour it draws in.
+#[test]
+fn the_unlit_lane_reads_every_named_material_on_the_cpu() {
+    use khora_core::asset::{kinds, Asset};
+    use khora_data::assets::CpuReaderRegistration;
+    use khora_data::residency::Wanted;
+
+    assert_eq!(<Box<dyn Material> as Asset>::KIND, kinds::MATERIAL);
+    assert!(
+        CpuReaderRegistration::readers_of(kinds::MATERIAL)
+            .any(|reader| reader.name == "simple_unlit" && reader.wanted == Wanted::Named),
+        "the unlit lane reads every named material on the CPU"
+    );
+}

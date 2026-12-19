@@ -25,6 +25,7 @@
 - [Add a shader](./how-to/add-a-shader.md)
 - [Add an asset decoder](./how-to/add-an-asset-decoder.md)
 - [Add a flow](./how-to/add-a-flow.md)
+- [Read an asset on the CPU](./how-to/read-an-asset-on-the-cpu.md)
 - [Control GORNA adaptation](./how-to/control-gorna-adaptation.md)
 - [Troubleshoot](./how-to/troubleshoot.md)
 - [Profile performance](./how-to/profile-performance.md)

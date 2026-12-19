@@ -19,7 +19,7 @@ use std::any::{Any, TypeId};
 use std::sync::OnceLock;
 
 use khora_core::asset::font::Font;
-use khora_core::asset::{Asset, AssetKind, AssetUUID, Material, NamedAsset};
+use khora_core::asset::{Asset, AssetHandle, AssetKind, AssetUUID, Material, NamedAsset};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::sync::RwLockExt;
@@ -29,6 +29,12 @@ use super::{ArrivalKind, ArrivalsRead, AssetStore, Followed};
 /// Puts a boxed value into a store under a uuid; gives back a value of another type.
 pub type InsertFn =
     fn(&AssetStore, AssetUUID, Box<dyn Any + Send>) -> Result<(), Box<dyn Any + Send>>;
+
+/// Puts a boxed value back under a shed uuid of a store; gives back a value of another type.
+///
+/// `Ok(false)` when the uuid is not shed: nothing is put back.
+pub type RestoreFn =
+    fn(&AssetStore, AssetUUID, Box<dyn Any + Send>) -> Result<bool, Box<dyn Any + Send>>;
 
 /// Binds an asset kind to the Rust type of its values.
 ///
@@ -47,8 +53,16 @@ pub struct AssetValueRegistration {
     pub insert: InsertFn,
     /// Removes the copy a store holds under a uuid.
     pub remove: fn(&AssetStore, AssetUUID),
+    /// Returns the generation of the copy a store holds, or keeps shed, under a uuid.
+    pub generation: fn(&AssetStore, AssetUUID) -> Option<u64>,
     /// Returns the uuid of every copy of the kind a store holds.
     pub stored: fn(&AssetStore) -> Vec<AssetUUID>,
+    /// Drops the bytes of the value a store holds under a uuid; returns whether it was shed.
+    pub shed: fn(&AssetStore, AssetUUID) -> bool,
+    /// Returns whether the copy a store keeps under a uuid is shed.
+    pub is_shed: fn(&AssetStore, AssetUUID) -> bool,
+    /// Puts a boxed value of the kind back under a shed uuid, under the generation it kept.
+    pub restore: RestoreFn,
     /// Adds to a [`Followed`] what a reader of the kind's store learned since its last read.
     pub follow: fn(&AssetStore, &'static str, &mut Followed),
     /// Appends to a list every asset the kind's values in a store name.
@@ -68,7 +82,11 @@ impl AssetValueRegistration {
             holds: holds::<A>,
             insert: insert::<A>,
             remove: remove::<A>,
+            generation: generation::<A>,
             stored: stored::<A>,
+            shed: shed::<A>,
+            is_shed: is_shed::<A>,
+            restore: restore::<A>,
             follow: follow::<A>,
             stored_dependencies: stored_dependencies::<A>,
             dependencies_of: dependencies_of::<A>,
@@ -143,9 +161,39 @@ fn remove<A: Asset>(store: &AssetStore, uuid: AssetUUID) {
     store.store::<A>().write_recovered().remove(&uuid);
 }
 
+/// Returns the generation of the `A` `store` holds, or keeps shed, under `uuid`.
+fn generation<A: Asset>(store: &AssetStore, uuid: AssetUUID) -> Option<u64> {
+    store.store::<A>().read_recovered().generation(&uuid)
+}
+
 /// Returns the uuid of every `A` `store` holds.
 fn stored<A: Asset>(store: &AssetStore) -> Vec<AssetUUID> {
-    store.store::<A>().read_recovered().keys().collect()
+    let assets = store.store::<A>();
+    let assets = assets.read_recovered();
+    assets.keys().chain(assets.shed_keys()).collect()
+}
+
+/// Drops the bytes of the `A` `store` holds under `uuid`; returns whether it was shed.
+fn shed<A: Asset>(store: &AssetStore, uuid: AssetUUID) -> bool {
+    store.store::<A>().write_recovered().shed(&uuid)
+}
+
+/// Returns whether the `A` `store` keeps under `uuid` is shed.
+fn is_shed<A: Asset>(store: &AssetStore, uuid: AssetUUID) -> bool {
+    store.store::<A>().read_recovered().is_shed(&uuid)
+}
+
+/// Puts `value` back under the shed `uuid` of `store`'s `Assets<A>`; gives it back when it is no `A`.
+fn restore<A: Asset>(
+    store: &AssetStore,
+    uuid: AssetUUID,
+    value: Box<dyn Any + Send>,
+) -> Result<bool, Box<dyn Any + Send>> {
+    let value = value.downcast::<A>()?;
+    Ok(store
+        .store::<A>()
+        .write_recovered()
+        .restore(uuid, AssetHandle::new(*value)))
 }
 
 /// Adds to `out` what `reader` learned of `store`'s `Assets<A>` since its last read.
@@ -165,6 +213,8 @@ fn follow<A: Asset>(store: &AssetStore, reader: &'static str, out: &mut Followed
                         }
                     }
                     ArrivalKind::Gone => out.gone.push(arrival.uuid),
+                    // The value is the same: nothing new is named, nothing went.
+                    ArrivalKind::Shed | ArrivalKind::Restored => {}
                 }
             }
         }
@@ -180,12 +230,20 @@ fn stored_dependencies<A: Asset>(store: &AssetStore, out: &mut Vec<NamedAsset>) 
             value.dependencies(out);
         }
     }
+    for uuid in assets.shed_keys() {
+        out.extend_from_slice(assets.shed_dependencies(&uuid).unwrap_or_default());
+    }
 }
 
 /// Appends to `out` every asset the `A` `store` holds under `uuid` names.
+///
+/// A shed copy names what it named when it was shed.
 fn dependencies_of<A: Asset>(store: &AssetStore, uuid: AssetUUID, out: &mut Vec<NamedAsset>) {
-    if let Some(value) = store.store::<A>().read_recovered().get(&uuid) {
-        value.dependencies(out);
+    let assets = store.store::<A>();
+    let assets = assets.read_recovered();
+    match assets.get(&uuid) {
+        Some(value) => value.dependencies(out),
+        None => out.extend_from_slice(assets.shed_dependencies(&uuid).unwrap_or_default()),
     }
 }
 
@@ -475,6 +533,123 @@ mod tests {
         assert!(
             of_absent.is_empty(),
             "the store holds no material under that uuid: {of_absent:?}"
+        );
+    }
+
+    /// Returns a material naming `texture` as its base colour.
+    fn coloured_with(texture: AssetUUID) -> Box<dyn Material> {
+        Box::new(StandardMaterial {
+            base_color_texture: Some(texture),
+            ..Default::default()
+        })
+    }
+
+    /// **A binding sheds and restores a value of its kind.**
+    ///
+    /// Shed, the store holds no copy of it and knows it shed; restored with a
+    /// value of its kind, it holds it again. A value of another type is given
+    /// back, and a uuid not shed is restored with nothing.
+    #[test]
+    fn a_binding_sheds_and_restores_a_value_of_its_kind() {
+        let store = AssetStore::new();
+        let meshes = AssetValueRegistration::of::<Mesh>();
+        let cube = AssetUUID::new_v5("meshes/cube.obj");
+        let stray = AssetUUID::new_v5("meshes/stray.obj");
+        assert!((meshes.insert)(&store, cube, Box::new(create_cube(1.0))).is_ok());
+
+        assert!((meshes.shed)(&store, cube), "a held mesh is shed");
+        assert!((meshes.is_shed)(&store, cube));
+        assert!(!(meshes.holds)(&store, cube), "no copy is held");
+        assert!(!(meshes.shed)(&store, stray), "a uuid not held is not shed");
+
+        let given_back = (meshes.restore)(&store, cube, Box::new(7_u32))
+            .expect_err("a value of another type is refused");
+        assert_eq!(given_back.downcast_ref::<u32>(), Some(&7));
+        assert!((meshes.is_shed)(&store, cube), "still shed");
+
+        assert_eq!(
+            (meshes.restore)(&store, cube, Box::new(create_cube(1.0))).ok(),
+            Some(true),
+            "a shed mesh is restored"
+        );
+        assert!((meshes.holds)(&store, cube) && !(meshes.is_shed)(&store, cube));
+        assert_eq!(
+            (meshes.restore)(&store, stray, Box::new(create_cube(1.0))).ok(),
+            Some(false),
+            "a uuid not shed is not restored"
+        );
+        assert!(!(meshes.holds)(&store, stray), "nothing landed for it");
+    }
+
+    /// **A shed value still names what it names.**
+    ///
+    /// The material's bytes are dropped; what it names stays listed, by the
+    /// copy's uuid and among the kind's stored values, so what it names stays named.
+    #[test]
+    fn a_shed_value_still_names_what_it_names() {
+        let store = AssetStore::new();
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        let base = AssetUUID::new_v5("textures/base.png");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        assert!((materials.insert)(&store, brick, Box::new(coloured_with(base))).is_ok());
+
+        assert!(
+            (materials.shed)(&store, brick),
+            "the premise: the material is shed"
+        );
+
+        let mut of_brick = Vec::new();
+        (materials.dependencies_of)(&store, brick, &mut of_brick);
+        assert_eq!(of_brick, vec![NamedAsset::asset(base, kinds::TEXTURE)]);
+        let mut stored = Vec::new();
+        (materials.stored_dependencies)(&store, &mut stored);
+        assert_eq!(stored, vec![NamedAsset::asset(base, kinds::TEXTURE)]);
+    }
+
+    /// **A shed copy is among the copies a store holds of its kind.**
+    ///
+    /// It is held with no bytes, so whoever frees what nothing names sees it.
+    #[test]
+    fn a_shed_copy_is_listed_among_the_stored() {
+        let store = AssetStore::new();
+        let meshes = AssetValueRegistration::of::<Mesh>();
+        let cube = AssetUUID::new_v5("meshes/cube.obj");
+        let rock = AssetUUID::new_v5("meshes/rock.obj");
+        assert!((meshes.insert)(&store, cube, Box::new(create_cube(1.0))).is_ok());
+        assert!((meshes.insert)(&store, rock, Box::new(create_cube(2.0))).is_ok());
+
+        assert!((meshes.shed)(&store, rock));
+
+        let mut listed = (meshes.stored)(&store);
+        listed.sort();
+        let mut expected = vec![cube, rock];
+        expected.sort();
+        assert_eq!(listed, expected, "the held mesh and the shed one");
+    }
+
+    /// **A reader follows a shed and a restore as nothing new.**
+    ///
+    /// Neither is gone, and neither names anything the landing did not name.
+    #[test]
+    fn a_reader_follows_a_shed_and_a_restore_as_nothing_new() {
+        let store = AssetStore::new();
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        let base = AssetUUID::new_v5("textures/base.png");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        assert!((materials.insert)(&store, brick, Box::new(coloured_with(base))).is_ok());
+        let _ = followed(&materials, &store);
+
+        assert!((materials.shed)(&store, brick));
+        assert_eq!(followed(&materials, &store), Followed::default(), "shed");
+
+        assert_eq!(
+            (materials.restore)(&store, brick, Box::new(coloured_with(base))).ok(),
+            Some(true)
+        );
+        assert_eq!(
+            followed(&materials, &store),
+            Followed::default(),
+            "restored"
         );
     }
 }

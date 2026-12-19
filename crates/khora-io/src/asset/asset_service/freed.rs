@@ -38,7 +38,10 @@ impl AssetService {
             let mut followed = Followed::default();
             (binding.follow)(&self.store, ASSET_SERVICE, &mut followed);
             let value = (binding.value)();
-            let held = |uuid: AssetUUID| (binding.holds)(&self.store, uuid);
+            // A copy shed is still held: its bytes come back on a restore.
+            let held = |uuid: AssetUUID| {
+                (binding.holds)(&self.store, uuid) || (binding.is_shed)(&self.store, uuid)
+            };
             if followed.resynced {
                 freed.extend(
                     self.current

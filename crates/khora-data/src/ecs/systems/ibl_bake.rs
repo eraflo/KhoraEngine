@@ -126,6 +126,14 @@ fn ibl_bake_system(
     );
 }
 
+// The bake reads the pixels of the texture an environment map names.
+inventory::submit! {
+    crate::assets::CpuReaderRegistration::of::<khora_core::renderer::api::resource::CpuTexture>(
+        "ibl_bake",
+        crate::residency::Wanted::NamedBy(&["EnvironmentMap"]),
+    )
+}
+
 inventory::submit! {
     DataSystemRegistration {
         name: "ibl_bake",

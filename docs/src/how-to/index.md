@@ -34,6 +34,7 @@ Looking for the exact signature? See the [API reference](../reference/api.md).
 | Add a `.wgsl` shader and a pipeline | [Add a shader](./add-a-shader.md) |
 | Decode a new asset format | [Add an asset decoder](./add-an-asset-decoder.md) |
 | Project the World into a View for lanes | [Add a flow](./add-a-flow.md) |
+| Read a mesh, texture or sound's bytes on the CPU | [Read an asset on the CPU](./read-an-asset-on-the-cpu.md) |
 | Pin or bound a family's choice of row | [Control GORNA adaptation](./control-gorna-adaptation.md) |
 
 The concepts behind these recipes: [Families and levels](../concepts/families-and-levels.md)

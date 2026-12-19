@@ -29,6 +29,7 @@ mod naming;
 mod off_the_frame;
 mod off_the_frame_dependencies;
 mod reclaiming;
+mod shed_sources;
 mod superseding;
 
 use std::collections::HashSet;
@@ -116,6 +117,16 @@ impl Asset for BranchSource {
 
 inventory::submit!(AssetValueRegistration::of::<LeafSource>());
 inventory::submit!(AssetValueRegistration::of::<BranchSource>());
+
+// Read on the CPU by these tests: the maintenance never sheds their bytes.
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<LeafSource>(
+    "residency_runner_tests",
+    crate::residency::Wanted::Named
+));
+inventory::submit!(crate::assets::CpuReaderRegistration::of::<BranchSource>(
+    "residency_runner_tests",
+    crate::residency::Wanted::Named
+));
 
 /// A copy made on the bench: its id there, and the label of the source it was made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
