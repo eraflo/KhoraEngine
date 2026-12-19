@@ -36,13 +36,14 @@ use khora_core::renderer::api::resource::{BufferDescriptor, BufferId, BufferUsag
 use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
-use khora_core::sync::RwLockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
-use super::system;
+use super::{assert_uses_agree, system};
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
 use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::{AssetEviction, Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
     take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, ResidencyLedger,
@@ -687,6 +688,7 @@ impl Carpentry {
         runtime
             .backends
             .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+        free_unnamed_at_once(&mut runtime);
         Self {
             store,
             device,
@@ -711,6 +713,7 @@ impl Carpentry {
         (system(name).run)(&mut self.world, &self.runtime, &mut deck, ctx);
         self.world.note_observer_run(observer, tick);
         self.world.end_run();
+        self.assert_uses_agree();
     }
 
     /// One frame of the residencies, in their order: grain, planks, then chairs and stools.
@@ -822,6 +825,17 @@ impl Carpentry {
     fn land(&self, staging: Staging) {
         self.reserve.receive(staging);
         take_in_copies(&self.runtime);
+        self.assert_uses_agree();
+    }
+
+    /// Asserts that the uses count of every ledger of the carpentry equals its recount.
+    fn assert_uses_agree(&self) {
+        assert_uses_agree::<Milling>(&self.store);
+        assert_uses_agree::<Sawing>(&self.store);
+        assert_uses_agree::<Joinery>(&self.store);
+        assert_uses_agree::<Turning>(&self.store);
+        assert_uses_agree::<Spinning>(&self.store);
+        assert_uses_agree::<Fitting>(&self.store);
     }
 
     /// Plays one frame, then makes and lands what it filed on both devices; returns how many requests it filed.
@@ -884,6 +898,7 @@ fn uuids<D: CopyDevice>(filed: &[CopyRequest<D>]) -> Vec<AssetUUID> {
 /// Plays the end-of-frame maintenance in `shop`.
 fn maintenance(shop: &Carpentry) {
     AssetEviction::new().tick(&shop.world, &shop.runtime);
+    shop.assert_uses_agree();
 }
 
 /// Returns whether a buffer uploaded holding `label` was given back to `shop`'s device.
@@ -920,6 +935,13 @@ fn rack_cycle(shop: &mut Carpentry) -> usize {
     }
     shop.land(staging);
     filed
+}
+
+/// Plays [`MOST_CYCLES`] cycles: enough for a copy waiting on a chain of asks to be made.
+fn play(shop: &mut Carpentry) {
+    for _ in 0..MOST_CYCLES {
+        shop.cycle();
+    }
 }
 
 /// **A chained dependent whose dependency did not land is retired, and asked again.**
@@ -1277,4 +1299,68 @@ fn a_superseded_copy_goes_when_its_last_use_goes() {
             "each stool is made on the new plank"
         );
     }
+}
+
+/// **A plank asleep while its grain was made again is made again once a chair is made on it.**
+///
+/// The chair moves from the oak plank to the elm one: nothing depends on oak
+/// any more, and it sleeps. Its grain is then made again. The chair moving
+/// back onto oak is made on a plank made on the grain the store holds, not
+/// on the one oak was cut from before it slept.
+#[test]
+fn a_plank_asleep_while_its_grain_was_made_again_is_made_again_once_used() {
+    let [ash, oak, elm, seat] = [
+        "carpentry/ash",
+        "carpentry/oak",
+        "carpentry/elm",
+        "carpentry/seat",
+    ]
+    .map(AssetUUID::new_v5);
+    let mut shop = Carpentry::new(&[seat], &[]);
+    shop.land_grain(ash, "ash v1");
+    shop.land_plank(oak, "oak", Some(ash));
+    shop.land_plank(elm, "elm", None);
+    shop.land_chair(seat, "seat", oak);
+    play(&mut shop);
+    assert_eq!(
+        shop.copy::<Joined>(seat).as_deref(),
+        Some("seat on oak"),
+        "the premise: the chair is made on oak"
+    );
+
+    shop.land_chair(seat, "seat", elm);
+    play(&mut shop);
+    assert_eq!(
+        shop.copy::<Joined>(seat).as_deref(),
+        Some("seat on elm"),
+        "the premise: the chair moved to elm"
+    );
+    shop.land_grain(ash, "ash v2");
+    play(&mut shop);
+    assert_eq!(
+        shop.copy::<Milled>(ash).as_deref(),
+        Some("ash v2"),
+        "the premise: the grain is made again"
+    );
+
+    shop.land_chair(seat, "seat", oak);
+    play(&mut shop);
+
+    let grain = shop
+        .store
+        .store::<Milled>()
+        .read_recovered()
+        .generation(&ash);
+    let with = shop
+        .store
+        .ledger::<ResidencyLedger<Sawing>>()
+        .lineage
+        .made
+        .lock_recovered()
+        .with_of(&oak);
+    assert_eq!(
+        with,
+        grain.map(|grain| vec![(ash, grain)]),
+        "the plank the chair is made on is made on the grain the store holds"
+    );
 }

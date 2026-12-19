@@ -51,15 +51,18 @@ use khora_core::renderer::api::material::GpuMaterial;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::Runtime;
 
-use super::AssetEviction;
+use super::{AssetEviction, LivenessConfig};
 use crate::assets::AssetStore;
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
 use crate::gpu::tests::device::LayoutOnlyPipelines;
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::SharedSamplers;
 use crate::residency::{run_residency, MaterialOnGpu, MeshOnGpu, ResidencyLedger};
 
-/// A runtime holding `store`, `device`, a pipeline system and the shared
-/// samplers, where the eviction and the residencies reach them.
+/// A runtime holding `store`, `device`, a pipeline system, the shared
+/// samplers and a clock, where the eviction and the residencies reach them.
+///
+/// A copy nothing names is freed by the first maintenance that sees it unnamed.
 fn runtime_with(store: &AssetStore, device: Arc<dyn GraphicsDevice>) -> Runtime {
     let mut runtime = Runtime::default();
     runtime.resources.insert(store.clone());
@@ -70,6 +73,7 @@ fn runtime_with(store: &AssetStore, device: Arc<dyn GraphicsDevice>) -> Runtime 
         linear_repeat: SamplerId(0),
     });
     runtime.backends.insert(device);
+    free_unnamed_at_once(&mut runtime);
     runtime
 }
 

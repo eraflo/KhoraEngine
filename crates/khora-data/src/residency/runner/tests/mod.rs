@@ -42,7 +42,7 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::script::{ErgonType, ScriptValue};
-use khora_core::sync::LockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
 use crate::assets::{
@@ -53,6 +53,7 @@ use crate::ecs::{
     PackedField, PackedLayout, RuntimeComponentDecl, SemanticDomain, SystemContext, Transform,
     World,
 };
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::AssetEviction;
 use crate::residency::ResidencyLedger;
 
@@ -334,7 +335,21 @@ fn declare_holder(world: &mut World) -> ComponentKey {
         .expect("`Holder` registers")
 }
 
-/// A world, a runtime holding the asset store and a bench, run as the scheduler runs them.
+/// Asserts that the uses count `R`'s ledger in `store` keeps equals its recount from the copies themselves.
+fn assert_uses_agree<R: Residency>(store: &AssetStore) {
+    let ledger = store.ledger::<ResidencyLedger<R>>();
+    assert_eq!(
+        ledger.lineage.counted_uses(),
+        ledger.recounted_uses(),
+        "the uses count of `{}` drifted from its recount",
+        R::NAME
+    );
+}
+
+/// A world, a runtime holding the asset store, a bench and a clock, run as the scheduler runs them.
+///
+/// A copy nothing names is freed by the first maintenance that sees it
+/// unnamed, unless a test gives the runtime another [`LivenessConfig`](crate::gpu::LivenessConfig).
 struct Rig {
     store: AssetStore,
     runtime: Runtime,
@@ -348,6 +363,7 @@ impl Rig {
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
         runtime.resources.insert(Bench::default());
+        free_unnamed_at_once(&mut runtime);
         let mut world = World::new();
         let holder = declare_holder(&mut world);
         Self {
@@ -378,6 +394,23 @@ impl Rig {
         (system(name).run)(&mut self.world, &self.runtime, &mut deck, ctx);
         self.world.note_observer_run(observer, tick);
         self.world.end_run();
+        self.assert_uses_agree();
+    }
+
+    /// Asserts that the uses count of the leaves' and the branches' ledgers equals its recount.
+    fn assert_uses_agree(&self) {
+        assert_uses_agree::<Leaf>(&self.store);
+        assert_uses_agree::<Branch>(&self.store);
+    }
+
+    /// Advances the real clock the eviction reads by `seconds`.
+    fn advance_real(&self, seconds: f64) {
+        self.runtime
+            .resources
+            .get::<khora_core::time::SharedTime>()
+            .expect("the rig holds a clock")
+            .write_recovered()
+            .advance_real_seconds(seconds);
     }
 
     /// One frame of the residencies, in their order: leaves, then branches.
@@ -393,7 +426,7 @@ impl Rig {
         }
     }
 
-    /// The end-of-frame maintenance, by a fresh eviction of the default budget; returns how many it freed.
+    /// The end-of-frame maintenance, by a fresh eviction; returns how many it freed.
     fn maintenance(&self) -> usize {
         self.maintenance_with(&mut AssetEviction::new())
     }
@@ -401,6 +434,7 @@ impl Rig {
     /// The end-of-frame maintenance, by `eviction`; returns how many it freed.
     fn maintenance_with(&self, eviction: &mut AssetEviction) -> usize {
         eviction.tick(&self.world, &self.runtime);
+        self.assert_uses_agree();
         eviction.last_evicted_count()
     }
 

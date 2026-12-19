@@ -95,13 +95,16 @@ fn budget_bounds_evictions_per_call() {
     for _ in 0..5 {
         cache_material(&store, AssetUUID::new());
     }
-    let mut eviction = AssetEviction::with_budget(2);
+    let mut runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 2,
+    });
+    let mut eviction = AssetEviction::new();
 
-    // No live refs → all 5 are orphans, but the budget caps the batch.
-    eviction.tick(
-        &world,
-        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
-    );
+    // No live refs → all 5 are orphans, but `frees_per_run` caps the batch.
+    eviction.tick(&world, &runtime);
 
     assert_eq!(eviction.last_evicted_count(), 2);
     assert_eq!(

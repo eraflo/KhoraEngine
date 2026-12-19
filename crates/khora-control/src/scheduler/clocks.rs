@@ -30,6 +30,11 @@ impl ExecutionScheduler {
         let now = self.frame_start;
         let tick = khora_core::time::DEFAULT_FIXED_DELTA_SECONDS;
         let fixed_steps = self.declared_fixed_steps();
+        // The wall clock between the two frame starts, neither clamped nor
+        // scaled: what a clock outside the game reads.
+        let real = self
+            .last_frame_instant
+            .map_or(0.0, |prev| now.duration_since(prev).as_secs_f64());
         let dt = match self.last_frame_instant {
             Some(prev) => now.duration_since(prev).as_secs_f32(),
             // First frame: advance by exactly one tick (no real history).
@@ -70,7 +75,7 @@ impl ExecutionScheduler {
         let rounds = self.fixed_due.values().copied().max().unwrap_or(0);
 
         // Publish the per-frame Time resource (read by Flows + game code).
-        self.publish_time(runtime, dt, (tick, ticks.steps), ticks.alpha);
+        self.publish_time(runtime, (dt, real), (tick, ticks.steps), ticks.alpha);
 
         (!fixed_steps.is_empty()).then_some(rounds)
     }
@@ -87,11 +92,11 @@ impl ExecutionScheduler {
     }
 
     /// Writes the frame's [`Time`](khora_core::time::Time) into the runtime's `SharedTime`,
-    /// when it holds one.
+    /// when it holds one: `dt` the simulated delta, `real` the wall clock's.
     fn publish_time(
         &self,
         runtime: &Runtime,
-        dt: f32,
+        (dt, real): (f32, f64),
         (fixed_delta, fixed_steps): (f32, u32),
         alpha: f32,
     ) {
@@ -104,6 +109,7 @@ impl ExecutionScheduler {
             time.fixed_steps = fixed_steps;
             time.interpolation_alpha = alpha;
             time.frame = time.frame.wrapping_add(1);
+            time.advance_real_seconds(real);
         }
     }
 }

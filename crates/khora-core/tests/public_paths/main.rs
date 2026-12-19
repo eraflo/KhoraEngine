@@ -3415,6 +3415,8 @@ fn module_time_paths_still_resolve() {
     let _ = khora_core::time::Time::scale;
     let _ = khora_core::time::Time::set_scale;
     let _ = khora_core::time::Time::is_running;
+    let _ = khora_core::time::Time::real_seconds;
+    let _ = khora_core::time::Time::advance_real_seconds;
     is_debug::<khora_core::time::Time>();
     is_clone::<khora_core::time::Time>();
     is_copy::<khora_core::time::Time>();

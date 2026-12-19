@@ -354,7 +354,12 @@ script timer counts down, and rendering carries on at real time because it reads
 the alpha, not the ticks. Between 0 and 1 it is slow motion; above it, fast
 forward.
 
-That one number is how the editor pauses a game. `PlayMode` stays inside
+Beside it runs **`Time::real_seconds`**: the wall clock the frames advanced, added
+each frame, neither scaled nor clamped. It is for what lives outside the game, such
+as how long a copy nothing names sleeps before it is freed (see
+[Residency](residency.md#dormant-copies)): it advances while the game is paused.
+
+The scale is how the editor pauses a game. `PlayMode` stays inside
 `khora-editor` and never becomes engine vocabulary: the editor writes a scale,
 exactly as a pause menu or a cutscene would. `Time::scale` is private and set only
 through `set_scale`, which clamps at zero: running a solver backwards is not a

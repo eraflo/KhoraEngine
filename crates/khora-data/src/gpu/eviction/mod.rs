@@ -14,20 +14,27 @@
 
 //! [`AssetEviction`]: releases the device copies nothing wants any more.
 //!
-//! It releases under a per-frame budget. A residency's copy is kept while its
-//! source is wanted ([`Wanted`](crate::residency::Wanted)); every copy is freed
-//! through its residency's `release`.
+//! A copy nothing wants falls asleep ([`Dormancy`]) and is released once it
+//! has slept as long as the [`LivenessConfig`] says, oldest first, a bounded
+//! number a run. A residency's copy is kept while its source is wanted
+//! ([`Wanted`](crate::residency::Wanted)); every copy is freed through its
+//! residency's `release`.
 
+mod dormancy;
+mod dormant;
+mod liveness_config;
+
+use khora_core::sync::RwLockExt;
+use khora_core::time::SharedTime;
 use khora_core::Runtime;
 
 use crate::assets::{AssetStore, NamedSet};
 use crate::ecs::World;
 use crate::residency::ResidencyRegistration;
 
-/// Default number of copies nothing wants released per frame, every residency together.
-///
-/// Bounded so a burst of despawns spreads its teardown over several frames.
-const DEFAULT_MAX_PER_FRAME: usize = 16;
+pub use dormancy::Dormancy;
+pub use dormant::Dormant;
+pub use liveness_config::LivenessConfig;
 
 /// The GPU asset caches' maintenance service, the twin of
 /// [`EcsMaintenance`](crate::ecs::EcsMaintenance).
@@ -35,36 +42,34 @@ const DEFAULT_MAX_PER_FRAME: usize = 16;
 /// Ticked in [`TickPhase::Maintenance`](crate::ecs::TickPhase::Maintenance),
 /// after the frame's render has read the caches; it removes only what no
 /// reference names, so it never changes game semantics.
+#[derive(Default)]
 pub struct AssetEviction {
-    max_per_frame: usize,
+    /// The copies nothing wants, asleep until they are freed.
+    dormancy: Dormancy,
+    /// The maintenance runs ticked so far.
+    runs: u64,
     last_evicted_count: usize,
 }
 
 impl AssetEviction {
-    /// Creates a new eviction service with the default per-frame budget.
+    /// Creates a new eviction service, with no copy asleep.
     pub fn new() -> Self {
-        Self {
-            max_per_frame: DEFAULT_MAX_PER_FRAME,
-            last_evicted_count: 0,
-        }
+        Self::default()
     }
 
-    /// Creates a new eviction service with a custom per-frame budget.
-    pub fn with_budget(max_per_frame: usize) -> Self {
-        Self {
-            max_per_frame,
-            last_evicted_count: 0,
-        }
-    }
-
-    /// Frees every retired copy, then up to `max_per_frame` copies nothing wants.
+    /// Frees every retired copy, then the copies nothing wants that have slept long enough.
     ///
     /// The retired copies are those the residencies took out of the store
-    /// because their source was replaced or went; they are outside the
-    /// budget, being already out of the store. Copies nothing wants are freed
-    /// dependents first: a material before the textures it binds.
+    /// because their source was replaced or went: already out of the store,
+    /// they are freed whatever the bound. A copy nothing wants falls asleep;
+    /// it is freed once dormant `min_dormant_runs` runs and
+    /// `max_dormant_seconds` of real time, oldest first, at most
+    /// `frees_per_run` a run (the runtime's [`LivenessConfig`], else the
+    /// default). A copy is wanted while a copy depending on it is held, so a
+    /// dependent always goes before what it depends on.
     pub fn tick(&mut self, world: &World, runtime: &Runtime) {
         self.last_evicted_count = 0;
+        self.runs += 1;
         let Some(store) = runtime.resources.get::<AssetStore>() else {
             return;
         };
@@ -74,25 +79,38 @@ impl AssetEviction {
         for residency in residencies.iter().rev() {
             self.last_evicted_count += residency.copies.free_retired(runtime);
         }
-        let mut remaining = self.max_per_frame;
-        if remaining == 0 {
-            return;
-        }
         let retired = self.last_evicted_count;
-        {
-            let named = NamedSet::scan(world, runtime, store);
-            for residency in residencies.iter().rev() {
-                if remaining == 0 {
-                    break;
-                }
-                let evicted = residency.copies.evict(runtime, &named, remaining);
-                remaining -= evicted;
-                self.last_evicted_count += evicted;
+
+        let config = runtime
+            .resources
+            .get::<LivenessConfig>()
+            .copied()
+            .unwrap_or_default();
+        let seconds = runtime
+            .resources
+            .get::<SharedTime>()
+            .map_or(0.0, |time| time.read_recovered().real_seconds());
+        let named = NamedSet::scan(world, runtime, store);
+        for residency in &residencies {
+            let unwanted = residency.copies.unwanted(runtime, &named);
+            self.dormancy
+                .observe(residency.name, &unwanted, self.runs, seconds);
+        }
+        for (holder, uuid) in self.dormancy.choose(&config, self.runs, seconds) {
+            let Some(residency) = residencies
+                .iter()
+                .find(|residency| residency.name == holder)
+            else {
+                continue;
+            };
+            if residency.copies.evict_copy(runtime, uuid) {
+                self.last_evicted_count += 1;
             }
+            self.dormancy.observe_gone(holder, uuid);
         }
         if self.last_evicted_count > retired {
             log::trace!(
-                "AssetEviction: reclaimed {} device copies nothing wants",
+                "AssetEviction: freed {} device copies nothing wants",
                 self.last_evicted_count - retired
             );
         }
@@ -103,15 +121,9 @@ impl AssetEviction {
         self.last_evicted_count
     }
 
-    /// Returns the maximum number of orphans freed per frame.
-    pub fn max_per_frame(&self) -> usize {
-        self.max_per_frame
-    }
-}
-
-impl Default for AssetEviction {
-    fn default() -> Self {
-        Self::new()
+    /// Returns the copies nothing wants, asleep until they are freed.
+    pub fn dormancy(&self) -> &Dormancy {
+        &self.dormancy
     }
 }
 

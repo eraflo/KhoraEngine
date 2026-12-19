@@ -1919,11 +1919,37 @@ fn module_gpu_paths_still_resolve() {
         PhantomData::<khora_data::gpu::eviction::AssetEviction>,
     );
     let _ = khora_data::gpu::eviction::AssetEviction::new;
-    let _ = khora_data::gpu::eviction::AssetEviction::with_budget;
     let _ = khora_data::gpu::eviction::AssetEviction::tick;
     let _ = khora_data::gpu::eviction::AssetEviction::last_evicted_count;
-    let _ = khora_data::gpu::eviction::AssetEviction::max_per_frame;
     is_default::<khora_data::gpu::eviction::AssetEviction>();
+    let _ = type_name::<khora_data::gpu::eviction::LivenessConfig>();
+    same_type(
+        PhantomData::<khora_data::gpu::LivenessConfig>,
+        PhantomData::<khora_data::gpu::eviction::LivenessConfig>,
+    );
+    let _ = |config: khora_data::gpu::LivenessConfig| {
+        (
+            config.min_dormant_runs,
+            config.max_dormant_seconds,
+            config.frees_per_run,
+        )
+    };
+    is_copy::<khora_data::gpu::LivenessConfig>();
+    is_debug::<khora_data::gpu::LivenessConfig>();
+    is_partial_eq::<khora_data::gpu::LivenessConfig>();
+    is_default::<khora_data::gpu::LivenessConfig>();
+    let _ =
+        |dormant: khora_data::gpu::eviction::Dormant| (dormant.since_run, dormant.since_seconds);
+    is_copy::<khora_data::gpu::eviction::Dormant>();
+    is_debug::<khora_data::gpu::eviction::Dormant>();
+    is_partial_eq::<khora_data::gpu::eviction::Dormant>();
+    let _ = khora_data::gpu::eviction::Dormancy::observe;
+    let _ = khora_data::gpu::eviction::Dormancy::choose;
+    let _ = khora_data::gpu::eviction::Dormancy::dormant;
+    let _ = khora_data::gpu::eviction::Dormancy::observe_gone;
+    let _ = khora_data::gpu::eviction::AssetEviction::dormancy;
+    is_debug::<khora_data::gpu::eviction::Dormancy>();
+    is_default::<khora_data::gpu::eviction::Dormancy>();
     let _ = type_name::<khora_data::gpu::ibl::EnvironmentMap>();
     let _ = type_name::<khora_data::gpu::EnvironmentMap>();
     let _ = type_name::<khora_data::EnvironmentMap>();
@@ -2031,7 +2057,8 @@ fn module_residency_paths_still_resolve() {
         )
     };
     let _ = <dyn khora_data::residency::ResidencyCopies>::free_retired;
-    let _ = <dyn khora_data::residency::ResidencyCopies>::evict;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::unwanted;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::evict_copy;
     let _ = <dyn khora_data::residency::ResidencyCopies>::copy_generation;
     let _ = <dyn khora_data::residency::ResidencyCopies>::ask;
     let _ = <dyn khora_data::residency::ResidencyCopies>::depends_on;

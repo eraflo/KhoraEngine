@@ -52,9 +52,10 @@ use khora_core::renderer::traits::{
     RenderPassError,
 };
 use khora_core::residency::Residency;
+use khora_core::time::SharedTime;
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-use khora_data::gpu::SharedSamplers;
+use khora_data::gpu::{LivenessConfig, SharedSamplers};
 use khora_data::residency::{MaterialOnGpu, TextureOnGpu};
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
@@ -451,6 +452,17 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
     std::fs::write(path, bytes).expect("writes the file");
 }
 
+/// Gives `runtime` a clock and a liveness under which a copy nothing names is
+/// freed by the first maintenance that sees it unnamed: no floor of runs, no sleep.
+fn free_unnamed_at_once(runtime: &mut Runtime) {
+    runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 16,
+    });
+    runtime.resources.insert(SharedTime::default());
+}
+
 /// A project on disk, opened as the editor opens one and served into a
 /// runtime with a device, the asset store, the material layouts, the shared
 /// samplers, the eviction, and the reserve the `loading` family stages its
@@ -498,6 +510,7 @@ impl Project {
         runtime
             .resources
             .insert(Arc::new(Mutex::new(AssetEviction::new())));
+        free_unnamed_at_once(&mut runtime);
         runtime.resources.insert(reserve.clone());
         runtime.services.insert(Arc::clone(&service));
         runtime

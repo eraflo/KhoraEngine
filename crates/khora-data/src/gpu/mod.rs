@@ -21,7 +21,7 @@ pub mod eviction;
 pub mod ibl;
 
 pub use copies::{Gpu, GpuReach, SharedSamplers};
-pub use eviction::AssetEviction;
+pub use eviction::{AssetEviction, LivenessConfig};
 pub use ibl::{EnvironmentMap, IblBaker, IblSource};
 
 #[cfg(test)]

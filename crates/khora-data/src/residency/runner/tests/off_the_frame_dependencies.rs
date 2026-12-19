@@ -32,10 +32,11 @@ use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
 
-use super::system;
+use super::{assert_uses_agree, system};
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
 use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::{AssetEviction, SharedSamplers};
 use crate::gpu::{Gpu, GpuReach};
 use crate::residency::{take_in_copies, Copies, CopyRequest, MadeOffFrame, ResidencyLedger};
@@ -266,6 +267,7 @@ impl Studio {
         runtime
             .backends
             .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+        free_unnamed_at_once(&mut runtime);
         let mut studio = Self {
             store,
             device,
@@ -299,6 +301,7 @@ impl Studio {
         (system(name).run)(&mut self.world, &self.runtime, &mut deck, ctx);
         self.world.note_observer_run(observer, tick);
         self.world.end_run();
+        self.assert_uses_agree();
     }
 
     /// One frame of the residencies, in their order: slips, then glazes.
@@ -362,6 +365,7 @@ impl Studio {
     fn land(&self, staging: Staging) {
         self.reserve.receive(staging);
         take_in_copies(&self.runtime);
+        self.assert_uses_agree();
     }
 
     /// Plays one whole trip of the filed requests: made off the frame, received, landed.
@@ -372,6 +376,13 @@ impl Studio {
     /// The end-of-frame maintenance.
     fn maintenance(&self) {
         AssetEviction::new().tick(&self.world, &self.runtime);
+        self.assert_uses_agree();
+    }
+
+    /// Asserts that the uses count of the slips' and the glazes' ledgers equals its recount.
+    fn assert_uses_agree(&self) {
+        assert_uses_agree::<Firing>(&self.store);
+        assert_uses_agree::<Glazing>(&self.store);
     }
 
     /// The copy the store holds for the slip `uuid`.

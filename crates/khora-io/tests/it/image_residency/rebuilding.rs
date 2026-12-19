@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::renderer::api::resource::TextureUsage;
+use khora_data::gpu::LivenessConfig;
 use khora_data::ui::UiImageAtlas;
 
 use super::ui_images::UiImages;
@@ -661,4 +662,96 @@ fn an_image_whose_new_file_finds_no_room_after_its_rebuild_keeps_its_last_good_c
         1,
         "the old page is destroyed once its last copy is carried"
     );
+}
+
+/// **An image shown on a full page is drawn while the hidden images sleep.**
+///
+/// The page holds four images, three of which are then hidden; a fifth is
+/// shown. The hidden images sleep under the default liveness, far from freed:
+/// how long a copy sleeps decides when memory is given back, never what is
+/// drawn, so the fifth image is drawn within a few frames all the same.
+#[test]
+fn an_image_shown_on_a_full_page_is_drawn_while_the_hidden_ones_sleep() {
+    let mut images = UiImages::new();
+    images.runtime.resources.insert(LivenessConfig::default());
+    let [a, b, c, d] = a_full_page(&mut images);
+
+    images.hide(a);
+    images.hide(b);
+    images.hide(c);
+    let e = images.show("ui/e.png", 5);
+    images.frames(3);
+
+    assert!(
+        images.rect_of(e).is_some(),
+        "the image shown has a rect, though the hidden ones still sleep"
+    );
+    images.assert_drawn(e, 5, "the image the full page refused");
+    images.assert_drawn(d, 4, "the image still shown");
+}
+
+/// **A retired page is freed at the maintenance, even when a full page frees the images asleep.**
+///
+/// The badge's last good rect is left on the old page, and taken off once the
+/// badge is hidden; a strip is hidden too, and sleeps. Images shown next find
+/// the live page full, and the strip asleep is freed to make room: the old
+/// page loses its last rect in `PreExtract`, but is destroyed only at the
+/// maintenance after the render.
+#[test]
+fn a_retired_page_freed_to_make_room_is_destroyed_at_maintenance() {
+    let mut images = UiImages::new();
+    let LeftOut { x, badge, .. } = a_badge_left_out_by_a_rebuild(&mut images);
+    images.runtime.resources.insert(LivenessConfig::default());
+    images.maintenance();
+    let first_page = images.device.textures()[0];
+    assert!(
+        images.device.destroyed_textures().is_empty(),
+        "the premise: the old page holds the badge's last good rect"
+    );
+
+    images.hide(badge);
+    images.hide(x);
+    images.show("ui/f.png", 6);
+    images.show("ui/g.png", 7);
+    images.show("ui/h.png", 8);
+    images.run();
+
+    assert!(
+        images.device.destroyed_textures().is_empty(),
+        "nothing is destroyed at `PreExtract`"
+    );
+    images.maintenance();
+    assert!(
+        images.device.destroyed_textures().contains(&first_page),
+        "its last rect released, the old page is destroyed at the maintenance"
+    );
+}
+
+/// **An image hidden then shown again while it sleeps keeps its rect.**
+///
+/// Hidden, the image sleeps under the default liveness; shown again two
+/// frames later (a hide undone), it is drawn from the rect it had, never
+/// uploaded again.
+#[test]
+fn an_image_shown_again_while_it_sleeps_keeps_its_rect() {
+    let mut images = UiImages::new();
+    images.runtime.resources.insert(LivenessConfig::default());
+    let a = images.show("ui/a.png", 1);
+    images.frame();
+    let Some(rect) = images.rect_of(a) else {
+        panic!("the premise: the image is placed");
+    };
+
+    images.hide(a);
+    images.frames(2);
+    images.name(a);
+    images.frames(2);
+
+    assert_eq!(images.rect_of(a), Some(rect), "the image keeps its rect");
+    assert_eq!(
+        images.device.uploads_of(SIDE, SIDE).len(),
+        1,
+        "the image is uploaded once"
+    );
+    images.assert_drawn(a, 1, "the image shown again");
 }

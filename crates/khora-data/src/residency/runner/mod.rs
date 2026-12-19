@@ -178,8 +178,7 @@ impl<R: Residency> Runner<'_, R> {
                     Wanted::Dependency => false,
                 };
             if !wanted_by_name && !self.registration.wanted_as_dependency(self.store, uuid) {
-                // No copy depends on it: one held would go stale unseen.
-                self.take_off(uuid);
+                self.leave_unwanted(uuid, generation);
                 continue;
             }
 
@@ -322,6 +321,9 @@ impl<R: Residency> Runner<'_, R> {
                 }
                 Err(refusal) if refusal.no_room && !reclaimed => {
                     reclaimed = true;
+                    // The copies asleep hold room the device lacks: they go
+                    // first, so the room is given back to what is wanted.
+                    self.free_unwanted(target);
                     if R::reclaim(target) {
                         self.carry_held(target, Some(uuid), &mut queue);
                     } else {
@@ -568,6 +570,65 @@ impl<R: Residency> Runner<'_, R> {
     /// maintenance, with every copy made on it.
     fn retire(&self, uuid: &AssetUUID) {
         registration::retire_copy::<R>(self.store, *uuid);
+    }
+
+    /// Leaves the copy of `uuid`, which nothing wants, asleep or takes it off.
+    ///
+    /// A copy held and current, made from its source's present generation
+    /// `generation` and from the dependencies' copies held now, sleeps, freed
+    /// by the eviction once it has slept long enough. Any other would go stale
+    /// unseen, nothing asking it again, and is taken off.
+    fn leave_unwanted(&self, uuid: AssetUUID, generation: u64) {
+        let made = {
+            let made = self.ledger.lineage.made.lock_recovered();
+            (made.source_of(&uuid) == Some(generation))
+                .then(|| made.with_of(&uuid))
+                .flatten()
+        };
+        let asleep = self.copies.read_recovered().contains(&uuid)
+            && made.is_some_and(|with| {
+                with.iter().all(|(dependency, held)| {
+                    inventory::iter::<ResidencyRegistration>
+                        .into_iter()
+                        .filter(|maker| maker.wanted == Wanted::Dependency || maker.name == R::NAME)
+                        .any(|maker| {
+                            maker.copies.copy_generation(self.store, *dependency) == Some(*held)
+                        })
+                })
+            });
+        if !asleep {
+            self.take_off(uuid);
+        }
+    }
+
+    /// Takes off and releases every copy of `R` held that nothing wants.
+    ///
+    /// Run when the target refused a copy for lack of room: the copies asleep
+    /// are what holds it. Each is taken off as the eviction takes one off.
+    fn free_unwanted(&self, target: &mut R::Target<'_>) {
+        let named = match self.registration.wanted {
+            Wanted::Named => NamedSet::scan(self.world, self.runtime, self.store),
+            Wanted::NamedBy(holders) => NamedSet::scan_holders(self.world, self.runtime, holders),
+            Wanted::Dependency => NamedSet::default(),
+        };
+        let unwanted = self.registration.copies.unwanted(self.runtime, &named);
+        if unwanted.is_empty() {
+            return;
+        }
+        // Only the copies taken off here are released on the frame: one
+        // retired before waits for the maintenance, after the render.
+        let before = self.ledger.releases.retired.lock_recovered().len();
+        for uuid in unwanted {
+            self.take_off(uuid);
+        }
+        let taken: Vec<AssetHandle<R::Resident>> = {
+            let mut retired = self.ledger.releases.retired.lock_recovered();
+            let at = before.min(retired.len());
+            retired.split_off(at)
+        };
+        for copy in &taken {
+            R::release(copy, target);
+        }
     }
 
     /// Takes the copy of `uuid` off: its source went, or nothing wants it.

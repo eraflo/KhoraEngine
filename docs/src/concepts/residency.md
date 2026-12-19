@@ -245,7 +245,12 @@ copy made again or taken off; the copies refused before; for a `Named`
 residency, the stored sources without a copy named again. For each:
 
 - **no source** → the copy is retired;
-- **a `Dependency` source nothing depends on** → its copy, if any, is retired;
+- **a source nothing wants** (a `Dependency` source nothing depends on, a
+  `NamedBy` source none of its holders names) → a copy held and current (made
+  from its source's present generation and from the dependencies' copies held
+  now) is left asleep, for the eviction to free once it has slept long enough
+  (see [Dormant copies](#dormant-copies)); any other is retired, since nothing
+  would ask it again;
 - **a dependency without its device copy** → the copy is retired, the
   dependency asked for, and the copy waits: the dependency's arrival wakes it;
 - **current** (same generations, copy held) → nothing;
@@ -439,19 +444,36 @@ materials are released by the **`AssetEviction`** service
   render that may still read them, each through its residency's `release`.
   **Superseded** ones — replaced by a newer copy — are freed at the first tick
   no copy is made with them any more. None is leaked.
-- **Unwanted** copies are freed up to 16 a frame, so a burst of despawns spreads
-  its teardown over several frames. For a `Named` residency, a copy nothing names
-  (`NamedSet::scan`: the components, the resources, the script fields, and what
-  the stored values they name name in turn; a mesh made in code included); for a
-  `NamedBy` residency, a copy none of its holders names; for a `Dependency`
-  residency, a copy no other copy depends on. The residencies are
-  visited dependents first, so a dependency is freed once nothing binds it. An
-  unwanted copy is taken off as a run takes one off: retired with every copy
-  made on it, its record, its refusal and its filing in flight forgotten (a copy
-  that lands for it afterwards is retired at the boundary), then released at once.
-  Retired residents do not count against the 16. A copy waiting or refused that
-  nothing wants any more is forgotten, so it holds its dependencies no longer.
+- **Unwanted** copies first fall asleep (see [Dormant copies](#dormant-copies)).
+  For a `Named` residency, a copy nothing names (`NamedSet::scan`: the
+  components, the resources, the script fields, and what the stored values they
+  name name in turn; a mesh made in code included); for a `NamedBy` residency, a
+  copy none of its holders names; for a `Dependency` residency, a copy no other
+  copy depends on. A copy is wanted while a copy depending on it is held, so a
+  dependent always goes before what it depends on: a texture falls asleep only
+  once its last material is freed. A copy freed is taken off as a run takes one
+  off: retired with every copy made on it, its record, its refusal and its filing
+  in flight forgotten (a copy that lands for it afterwards is retired at the
+  boundary), then released at once. A copy waiting or refused that nothing wants
+  any more is forgotten, so it holds its dependencies no longer.
 - The materials still have their own path, until they move to the runner.
+
+### Dormant copies
+
+A copy nothing wants is not freed at once: it is **dormant** (`Dormancy`), kept as
+it is, and woken for free if something names it again: a despawn undone, a level
+reloaded, an asset swapped back. It is freed once it has slept **both** at least
+`min_dormant_runs` maintenance runs (2 by default: a despawn undone in the next
+frames finds its copy) **and** `max_dormant_seconds` of real time (30 s by
+default), the oldest first, at most `frees_per_run` a run (16 by default), so a
+burst of despawns spreads its teardown over several frames. Retired copies do not
+count against it. The three numbers are a runtime resource, `LivenessConfig`; the
+eviction reads the defaults when the runtime holds none.
+
+The sleep is measured on `Time::real_seconds`, the wall clock the frames advanced,
+neither scaled nor clamped: a paused game, or an editor editing, frees as a
+running one does. No budget enters it. The DCC lends memory to the agents, never
+to the data layer: a copy goes by its own age, never because a device is full.
 
 A despawned entity whose page is not compacted yet keeps no asset alive: the query
 eviction uses skips orphan rows. Eviction removes only what nothing references,
@@ -469,7 +491,12 @@ rect only from it.
   tells the atlas: on the live page the rect becomes room lost, which no image
   can take again.
 - **A fresh page, only when it gives room.** When an image finds no room
-  (`no_room`), the runner calls `reclaim` once in that run. The atlas starts a
+  (`no_room`), the runner first frees the copies of the residency nothing wants
+  (images hidden and asleep), at once: the device's own refusal is what frees
+  them before their sleep ends, so a hidden image never keeps a shown one from
+  being drawn. A copy retired before, in that run, still waits for the
+  maintenance.
+  Then it calls `reclaim`, once in that run. The atlas starts a
   fresh page only when the live one holds room lost; a page full of rects still
   drawn is not started again and again, and the image waits, tried each run,
   until a rect is released.

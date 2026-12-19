@@ -48,6 +48,7 @@ use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, Worl
 use crate::gpu::tests::device::{
     BoundEntry, Destroyed, LayoutOnlyPipelines, RecordingDevice, MATERIAL_LAYOUT,
 };
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::{AssetEviction, Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
     take_in_copies, CopyRequest, GpuTexture, MaterialOnGpu, ResidencyLedger, TextureForm,
@@ -234,6 +235,7 @@ impl Studio {
         runtime
             .backends
             .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+        free_unnamed_at_once(&mut runtime);
         Self {
             store,
             device,

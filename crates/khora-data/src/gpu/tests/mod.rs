@@ -17,3 +17,19 @@
 pub(crate) mod device;
 mod encoder;
 pub(crate) mod pipelines;
+
+use khora_core::time::SharedTime;
+use khora_core::Runtime;
+
+use crate::gpu::LivenessConfig;
+
+/// Gives `runtime` a clock and a liveness under which a copy nothing names is
+/// freed by the first maintenance that sees it unnamed: no floor of runs, no sleep.
+pub(crate) fn free_unnamed_at_once(runtime: &mut Runtime) {
+    runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 16,
+    });
+    runtime.resources.insert(SharedTime::default());
+}

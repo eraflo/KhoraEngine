@@ -84,14 +84,19 @@ fn retired_resources_are_freed_beyond_the_orphan_budget() {
         );
     }
     let device = Arc::new(DestroyRecorder::default());
-    let runtime = runtime_with(&store, device.clone());
+    let mut runtime = runtime_with(&store, device.clone());
+    runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 1,
+    });
     run_meshes(&mut world, &runtime);
     assert_eq!(
         retired_meshes(&store),
         3,
         "the premise: the meshes are retired"
     );
-    let mut eviction = AssetEviction::with_budget(1);
+    let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);
 

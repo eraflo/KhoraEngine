@@ -20,6 +20,7 @@ mod allocations;
 mod background;
 mod begin_frame;
 mod budget_pressure;
+mod clocks;
 mod concurrent_exec;
 mod deck_writes;
 mod fixed_agent_sub_clocks;

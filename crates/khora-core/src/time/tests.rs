@@ -73,3 +73,35 @@ mod scale_tests {
         assert_eq!(time.scale(), 0.0);
     }
 }
+
+mod real_time_tests {
+    use super::super::*;
+
+    #[test]
+    fn a_fresh_clock_has_no_real_time() {
+        assert_eq!(Time::default().real_seconds(), 0.0);
+    }
+
+    /// The real clock is the wall clock: what a copy's sleep is measured on,
+    /// so a stopped or slowed game never holds memory longer.
+    #[test]
+    fn real_time_advances_by_the_wall_clock_whatever_the_scale() {
+        let mut time = Time::default();
+        time.set_scale(0.0);
+        time.advance_real_seconds(0.5);
+        time.set_scale(0.25);
+        time.advance_real_seconds(0.25);
+
+        assert_eq!(time.real_seconds(), 0.75);
+    }
+
+    /// A long stall is not cut to the frame's cap: the real clock counts
+    /// every second the wall clock passed.
+    #[test]
+    fn real_time_is_not_clamped() {
+        let mut time = Time::default();
+        time.advance_real_seconds(90.0);
+
+        assert_eq!(time.real_seconds(), 90.0);
+    }
+}

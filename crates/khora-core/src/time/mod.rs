@@ -57,6 +57,12 @@ pub struct Time {
     /// slow motion or fast-forward, not an editor concept. Private so
     /// [`set_scale`](Self::set_scale), which clamps negatives, is the only way in.
     scale: f32,
+    /// Wall-clock seconds the frames have advanced, unscaled and unclamped.
+    ///
+    /// Advances while the simulation is stopped: what a clock outside the game
+    /// (a copy's sleep before it is freed) reads. Private so
+    /// [`advance_real_seconds`](Self::advance_real_seconds) is the only way in.
+    real_seconds: f64,
 }
 
 impl Default for Time {
@@ -68,6 +74,7 @@ impl Default for Time {
             frame: 0,
             fixed_steps: 0,
             scale: 1.0,
+            real_seconds: 0.0,
         }
     }
 }
@@ -100,6 +107,17 @@ impl Time {
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.scale > 0.0
+    }
+
+    /// Returns the wall-clock seconds the frames have advanced, whatever the scale.
+    #[must_use]
+    pub fn real_seconds(&self) -> f64 {
+        self.real_seconds
+    }
+
+    /// Advances the real clock by `seconds` of wall clock, neither scaled nor clamped.
+    pub fn advance_real_seconds(&mut self, seconds: f64) {
+        self.real_seconds += seconds;
     }
 }
 

@@ -144,6 +144,12 @@ impl<R: Residency> MadeFrom<R> {
         self.made.get(uuid).map(|made| made.with.clone())
     }
 
+    /// Returns the dependencies' copies each copy recorded made was made with.
+    #[cfg(test)]
+    pub(crate) fn every_with(&self) -> impl Iterator<Item = &MadeWith> + '_ {
+        self.made.values().map(|made| &made.with)
+    }
+
     /// Returns every uuid with a record: made, waiting or refused.
     pub fn known(&self) -> impl Iterator<Item = AssetUUID> + '_ {
         self.made

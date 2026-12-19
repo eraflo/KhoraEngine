@@ -35,8 +35,19 @@ pub trait ResidencyCopies: Send + Sync {
     /// Releases the copies retired since the last maintenance; returns how many.
     fn free_retired(&self, runtime: &Runtime) -> usize;
 
-    /// Releases at most `budget` copies nothing wants any more; returns how many.
-    fn evict(&self, runtime: &Runtime, named: &NamedSet, budget: usize) -> usize;
+    /// Returns the copies it holds that nothing wants, and forgets its pending copies nothing wants.
+    ///
+    /// A copy is wanted as its residency says, or as a copy depending on it
+    /// holds it. A copy that waits or was refused, holds no room and that
+    /// nothing wants is forgotten, with its hold on its dependencies: it is
+    /// not a copy to free, and is not returned.
+    fn unwanted(&self, runtime: &Runtime, named: &NamedSet) -> Vec<AssetUUID>;
+
+    /// Takes off the copy of a uuid as a run takes a copy off, and releases it; returns whether a copy was held.
+    ///
+    /// The copies made on it are retired, and its filing in flight is
+    /// forgotten: a copy landing for it is retired at the boundary.
+    fn evict_copy(&self, runtime: &Runtime, uuid: AssetUUID) -> bool;
 
     /// Returns the generation of the copy the store holds for a uuid.
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64>;
@@ -154,12 +165,12 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         retired.len() + released
     }
 
-    fn evict(&self, runtime: &Runtime, named: &NamedSet, budget: usize) -> usize {
+    fn unwanted(&self, runtime: &Runtime, named: &NamedSet) -> Vec<AssetUUID> {
         let Some(store) = runtime.resources.get::<AssetStore>() else {
-            return 0;
+            return Vec::new();
         };
         let Some(registration) = ResidencyRegistration::named(R::NAME) else {
-            return 0;
+            return Vec::new();
         };
         // A copy is wanted as its residency says, or as a copy depending on it.
         let wanted = |uuid: AssetUUID| {
@@ -175,7 +186,7 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
         let copies = store.store::<R::Resident>();
 
         // A copy that waits or was refused, holds no room and that nothing wants is
-        // forgotten, outside the budget, and with it its hold on its dependencies.
+        // forgotten, and with it its hold on its dependencies.
         let pending: Vec<AssetUUID> = ledger.lineage.made.lock_recovered().pending().collect();
         let dropped: Vec<AssetUUID> = {
             let held = copies.read_recovered();
@@ -191,37 +202,33 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             ledger.refusals.failing.lock_recovered().remove(uuid);
         }
 
-        if budget == 0 {
-            return 0;
-        }
-        let unwanted: Vec<AssetUUID> = copies
-            .read_recovered()
-            .keys()
-            .filter(|uuid| !wanted(*uuid))
-            .take(budget)
-            .collect();
-        if unwanted.is_empty() {
-            return 0;
-        }
-        // Each is taken off as a run takes a copy off: retired with the copies
-        // made on it, its filing in flight forgotten (a copy landing for it is
-        // retired at the boundary). The eviction then releases it at once.
-        let mut evicted = 0;
-        for uuid in unwanted {
-            if copies.read_recovered().contains(&uuid) {
-                evicted += 1;
-            }
-            take_off::<R>(store, registration, uuid);
-        }
-        let Some(mut target) = R::target(runtime) else {
-            return evicted;
+        let held: Vec<AssetUUID> = copies.read_recovered().keys().collect();
+        held.into_iter().filter(|uuid| !wanted(*uuid)).collect()
+    }
+
+    fn evict_copy(&self, runtime: &Runtime, uuid: AssetUUID) -> bool {
+        let Some(store) = runtime.resources.get::<AssetStore>() else {
+            return false;
         };
-        let retired: Vec<AssetHandle<R::Resident>> =
-            std::mem::take(&mut *ledger.releases.retired.lock_recovered());
-        for copy in &retired {
-            R::release(copy, &mut target);
+        let Some(registration) = ResidencyRegistration::named(R::NAME) else {
+            return false;
+        };
+        let held = store
+            .store::<R::Resident>()
+            .read_recovered()
+            .contains(&uuid);
+        take_off::<R>(store, registration, uuid);
+        // Taken off, it waits among the retired copies: released at once, as
+        // the eviction frees it.
+        if let Some(mut target) = R::target(runtime) {
+            let ledger = store.ledger::<ResidencyLedger<R>>();
+            let retired: Vec<AssetHandle<R::Resident>> =
+                std::mem::take(&mut *ledger.releases.retired.lock_recovered());
+            for copy in &retired {
+                R::release(copy, &mut target);
+            }
         }
-        evicted
+        held
     }
 
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64> {

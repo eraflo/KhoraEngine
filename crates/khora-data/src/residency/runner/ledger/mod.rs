@@ -246,6 +246,28 @@ impl<R: Residency> ResidencyLedger<R> {
         Some(taken.copy)
     }
 
+    /// Recounts the uses of each dependency's copy from the copies recorded
+    /// made, filed in flight and kept superseded: what the uses count must equal.
+    #[cfg(test)]
+    pub(crate) fn recounted_uses(&self) -> std::collections::HashMap<(AssetUUID, u64), usize> {
+        let mut uses = std::collections::HashMap::new();
+        let mut count = |with: &MadeWith| {
+            for used in with {
+                *uses.entry(*used).or_insert(0) += 1;
+            }
+        };
+        for with in self.lineage.made.lock_recovered().every_with() {
+            count(with);
+        }
+        for (_, with) in self.off_frame.in_flight.lock_recovered().values() {
+            count(with);
+        }
+        for kept in self.releases.superseded.lock_recovered().iter() {
+            count(&kept.with);
+        }
+        uses
+    }
+
     /// Returns the uuid, generation and dependencies of every superseded copy kept.
     pub(crate) fn superseded(&self) -> Vec<(AssetUUID, u64, MadeWith)> {
         self.releases

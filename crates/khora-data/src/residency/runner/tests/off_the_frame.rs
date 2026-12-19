@@ -37,10 +37,11 @@ use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 
-use super::system;
+use super::{assert_uses_agree, system};
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
 use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::{AssetEviction, SharedSamplers};
 use crate::gpu::{Gpu, GpuReach};
 use crate::residency::{
@@ -316,6 +317,7 @@ impl Workshop {
         runtime
             .backends
             .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+        free_unnamed_at_once(&mut runtime);
         Self {
             store,
             device,
@@ -356,6 +358,7 @@ impl Workshop {
         (system(name).run)(&mut self.world, &self.runtime, &mut deck, ctx);
         self.world.note_observer_run(observer, tick);
         self.world.end_run();
+        self.assert_uses_agree();
     }
 
     /// Lands clay labelled `label` under `uuid`; returns its refusal flag, lowered.
@@ -430,6 +433,7 @@ impl Workshop {
     /// Lands what the reserve holds, as the frame's boundary does.
     pub(super) fn intake(&self) {
         take_in_copies(&self.runtime);
+        self.assert_uses_agree();
     }
 
     /// Plays one whole trip of the filed requests: made off the frame, received, landed.
@@ -490,6 +494,14 @@ impl Workshop {
     /// The end-of-frame maintenance.
     pub(super) fn maintenance(&self) {
         AssetEviction::new().tick(&self.world, &self.runtime);
+        self.assert_uses_agree();
+    }
+
+    /// Asserts that the uses count of the kiln's, the potter's and the hearth's ledgers equals its recount.
+    pub(super) fn assert_uses_agree(&self) {
+        assert_uses_agree::<Kiln>(&self.store);
+        assert_uses_agree::<Potter>(&self.store);
+        assert_uses_agree::<Hearth>(&self.store);
     }
 
     /// What the runner keeps about the kiln's copies.

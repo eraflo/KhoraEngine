@@ -36,6 +36,7 @@ use khora_core::Runtime;
 use super::{FontOnText, FontsOnText};
 use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
 use crate::gpu::tests::device::RecordingDevice;
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::AssetEviction;
 use crate::tests::logs::{record_warnings, warnings};
 use crate::ui::{GlyphAtlas, UiText, UiTextLayout, UiTransform};
@@ -307,6 +308,7 @@ impl Rig {
         let rasterizer = Arc::new(RecordingRasterizer::default());
         let mut runtime = Runtime::new();
         runtime.resources.insert(store.clone());
+        free_unnamed_at_once(&mut runtime);
         let backend: Arc<dyn TextShaper> = shaper.clone();
         runtime.backends.insert(backend);
         if with_rasterizer {

@@ -19,7 +19,7 @@ use khora_core::renderer::api::gpu_scene::GpuMesh;
 use khora_core::renderer::api::pipeline::PrimitiveTopology;
 use khora_core::renderer::api::resource::{BufferId, IndexFormat};
 
-use super::{ResidencyLedger, Superseded};
+use super::{MadeWith, ResidencyLedger, Superseded};
 use crate::residency::MeshOnGpu;
 
 /// A copy standing for any device copy: what it holds is never read.
@@ -105,5 +105,70 @@ fn uses_count_made_in_flight_and_superseded() {
     assert!(
         ledger.release_superseded(first, 7).is_none(),
         "released once"
+    );
+}
+
+/// **The uses count always equals a recount from the copies themselves.**
+///
+/// After each operation that records a copy made, waiting, filed in flight,
+/// taken out of flight, superseded, forgotten or released, the count kept
+/// step by step equals the uses recounted from the records made, the
+/// filings in flight and the superseded copies.
+#[test]
+fn the_uses_count_agrees_with_a_recount() {
+    let ledger = ResidencyLedger::<MeshOnGpu>::default();
+    let [first, second, third] = [(); 3].map(|()| AssetUUID::new());
+    let [oak, elm] = [(); 2].map(|()| AssetUUID::new());
+    let agrees = |step: &str| {
+        assert_eq!(
+            ledger.lineage.counted_uses(),
+            ledger.recounted_uses(),
+            "after {step}, the uses count drifted from its recount"
+        );
+    };
+
+    ledger.record_made(first, 1, vec![(oak, 1), (elm, 1)]);
+    agrees("a copy recorded made with two dependencies");
+    ledger.record_made(second, 1, vec![(oak, 1)]);
+    agrees("a second copy recorded made with one of them");
+    ledger.record_made(first, 2, vec![(oak, 2)]);
+    agrees("a copy recorded made again with another generation");
+    ledger.file_in_flight(third, 1, vec![(oak, 2), (elm, 1)]);
+    agrees("a copy filed in flight");
+    ledger.file_in_flight(third, 2, vec![(elm, 2)]);
+    agrees("a copy filed in flight again");
+    let earlier: MadeWith = vec![(oak, 2), (elm, 1)];
+    assert!(
+        !ledger.take_in_flight_if(&third, 1, &earlier),
+        "the premise: an earlier filing is not taken"
+    );
+    agrees("an earlier filing refused");
+    let last: MadeWith = vec![(elm, 2)];
+    assert!(ledger.take_in_flight_if(&third, 2, &last));
+    agrees("the filing taken out of flight");
+    ledger.supersede(Superseded {
+        uuid: second,
+        generation: 1,
+        copy: a_copy(),
+        with: vec![(oak, 1)],
+    });
+    agrees("a copy superseded");
+    ledger.record_waiting(second, vec![oak]);
+    agrees("a copy waiting");
+    ledger.file_in_flight(second, 3, vec![(oak, 2)]);
+    agrees("a waiting copy filed in flight");
+    assert!(ledger.take_in_flight(&second).is_some());
+    agrees("a filing taken");
+    ledger.forget_copy(&first);
+    agrees("a copy's record forgotten, its links kept");
+    ledger.record_made(first, 3, vec![(oak, 2), (oak, 2)]);
+    agrees("a copy made with one dependency named twice");
+    ledger.forget(&first);
+    agrees("a copy forgotten");
+    assert!(ledger.release_superseded(second, 1).is_some());
+    agrees("the superseded copy released");
+    assert!(
+        ledger.recounted_uses().is_empty(),
+        "every copy gone, nothing is used"
     );
 }

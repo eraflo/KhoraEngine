@@ -32,7 +32,7 @@ use khora_data::ui::UiImageAtlas;
 use khora_data::{AssetEviction, AssetStore};
 
 use super::upload_log::UploadLog;
-use super::{decoded, run_system, SIDE, SMALL_ATLAS};
+use super::{decoded, free_unnamed_at_once, run_system, SIDE, SMALL_ATLAS};
 
 /// The UI images of one test: shown on entities of their own, placed by the
 /// `image_on_gpu` residency, their rects released by the eviction at the
@@ -65,6 +65,7 @@ impl UiImages {
         runtime
             .resources
             .insert(Arc::new(Mutex::new(AssetEviction::new())));
+        free_unnamed_at_once(&mut runtime);
         runtime
             .backends
             .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);

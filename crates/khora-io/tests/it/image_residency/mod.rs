@@ -31,8 +31,10 @@ use khora_core::math::dimension::Extent3D;
 use khora_core::renderer::api::resource::{
     CpuTexture, SampleCount, TextureDimension, TextureFormat, TextureUsage,
 };
+use khora_core::time::SharedTime;
 use khora_core::Runtime;
 use khora_data::ecs::{DataSystemRegistration, Observer, SystemContext, World};
+use khora_data::gpu::LivenessConfig;
 
 /// The side of the atlas most tests fill: it holds four [`SIDE`]-pixel
 /// images, two on each of two rows.
@@ -40,6 +42,17 @@ const SMALL_ATLAS: u32 = 64;
 
 /// The side of an image of most tests.
 const SIDE: u32 = 28;
+
+/// Gives `runtime` a clock and a liveness under which a copy nothing names is
+/// freed by the first maintenance that sees it unnamed: no floor of runs, no sleep.
+fn free_unnamed_at_once(runtime: &mut Runtime) {
+    runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 16,
+    });
+    runtime.resources.insert(SharedTime::default());
+}
 
 /// The registered data system called `name`.
 fn data_system(name: &str) -> &'static DataSystemRegistration {

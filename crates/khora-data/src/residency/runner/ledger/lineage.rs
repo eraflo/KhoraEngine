@@ -59,6 +59,12 @@ impl<R: Residency> Lineage<R> {
             .unwrap_or(0)
     }
 
+    /// Returns the whole uses count: for each dependency's copy at each generation, its uses.
+    #[cfg(test)]
+    pub(crate) fn counted_uses(&self) -> HashMap<(AssetUUID, u64), usize> {
+        self.uses.lock_recovered().clone()
+    }
+
     /// Counts one more copy made with each of `with`.
     pub(crate) fn gain(&self, with: &[(AssetUUID, u64)]) {
         if with.is_empty() {

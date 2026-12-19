@@ -22,6 +22,7 @@
 
 use super::off_the_frame::{Kiln, Shelf, Workshop};
 use super::*;
+use crate::gpu::LivenessConfig;
 
 khora_core::register_asset_kind!(
     /// A test-only kind: a value packed into a room's page.
@@ -549,7 +550,12 @@ fn an_evicted_copy_unbinds_its_dependents() {
         );
     }
 
-    let mut eviction = AssetEviction::with_budget(1);
+    rig.runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 1,
+    });
+    let mut eviction = AssetEviction::new();
     rig.runtime
         .resources
         .insert(Grove(vec![AssetRef::Asset(oak)]));

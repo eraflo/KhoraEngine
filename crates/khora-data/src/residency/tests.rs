@@ -396,6 +396,7 @@ mod by_arrival {
 
     use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
     use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
+    use crate::gpu::tests::free_unnamed_at_once;
     use crate::gpu::SharedSamplers;
     use crate::residency::{GpuTexture, MaterialOnGpu, MeshOnGpu, TextureForm, TextureOnGpu};
     use crate::{AssetEviction, AssetStore};
@@ -467,6 +468,7 @@ mod by_arrival {
             runtime
                 .resources
                 .insert(Arc::new(Mutex::new(AssetEviction::new())));
+            free_unnamed_at_once(&mut runtime);
             runtime
                 .backends
                 .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);

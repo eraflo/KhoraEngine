@@ -38,7 +38,7 @@ use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
 use super::super::registration::retire_copy;
-use super::system;
+use super::{assert_uses_agree, system};
 use crate::assets::{
     AssetReferenceRegistration, AssetStore, AssetValueRegistration, ARRIVALS_KEPT,
 };
@@ -46,6 +46,7 @@ use crate::ecs::{
     AssetRef, ComponentProvenance, FieldKind, Observer, PackedField, PackedLayout,
     RuntimeComponentDecl, SemanticDomain, SystemContext, Transform, World,
 };
+use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::AssetEviction;
 use crate::residency::{
     take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
@@ -595,6 +596,7 @@ impl Exhibition {
         runtime.resources.insert(Gallery(
             hung.iter().map(|uuid| AssetRef::Asset(*uuid)).collect(),
         ));
+        free_unnamed_at_once(&mut runtime);
         Self {
             store,
             reserve,
@@ -639,6 +641,7 @@ impl Exhibition {
         (system(name).run)(&mut self.world, &self.runtime, &mut deck, ctx);
         self.world.note_observer_run(observer, tick);
         self.world.end_run();
+        self.assert_uses_agree();
     }
 
     /// One frame of the residencies, in their order: pigments, dyes, then frescoes.
@@ -655,9 +658,18 @@ impl Exhibition {
         }
     }
 
-    /// The end-of-frame maintenance, by a fresh eviction of the default budget.
+    /// The end-of-frame maintenance, by a fresh eviction.
     fn maintenance(&self) {
         AssetEviction::new().tick(&self.world, &self.runtime);
+        self.assert_uses_agree();
+    }
+
+    /// Asserts that the uses count of every ledger of the exhibition equals its recount.
+    fn assert_uses_agree(&self) {
+        assert_uses_agree::<Tint>(&self.store);
+        assert_uses_agree::<Steep>(&self.store);
+        assert_uses_agree::<Soak>(&self.store);
+        assert_uses_agree::<Mural>(&self.store);
     }
 
     /// Lands a pigment labelled `label` under `uuid`.
@@ -787,6 +799,7 @@ impl Exhibition {
         }
         self.reserve.receive(staging);
         take_in_copies(&self.runtime);
+        self.assert_uses_agree();
     }
 }
 

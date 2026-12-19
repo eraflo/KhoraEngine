@@ -15,6 +15,7 @@
 //! Dependencies: a branch waits for its leaves' device copies, follows them when remade, leaves with them.
 
 use super::*;
+use crate::gpu::LivenessConfig;
 
 /// Frames enough for every named branch and the leaves it depends on to be made.
 const SETTLE: usize = 3;
@@ -159,8 +160,8 @@ fn a_dependencys_copy_gone_takes_its_dependents_off() {
 
 /// **A dependency replaced while nothing depends on it is made again before a dependent binds it.**
 ///
-/// The only branch depending on a leaf is evicted, and the budget is spent
-/// before the leaf's turn: the leaf's copy stays a while, wanted by nothing.
+/// The only branch depending on a leaf is evicted, one copy freed a run: the
+/// leaf's copy, wanted while the branch held it, stays a while, wanted by nothing.
 /// The leaf is replaced, then the branch named again: the leaf's copy the
 /// branch binds is the one made from the replacing source.
 #[test]
@@ -178,7 +179,12 @@ fn a_dependency_replaced_while_nothing_depends_on_it_is_made_again_before_a_depe
     );
 
     rig.world.despawn(naming);
-    rig.maintenance_with(&mut AssetEviction::with_budget(1));
+    rig.runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 1,
+    });
+    rig.maintenance_with(&mut AssetEviction::new());
     assert_eq!(
         rig.branch_copy(oak),
         None,
@@ -186,7 +192,7 @@ fn a_dependency_replaced_while_nothing_depends_on_it_is_made_again_before_a_depe
     );
     assert!(
         rig.leaf_copy(acorn).is_some(),
-        "the premise: the budget left the leaf's copy for a later maintenance"
+        "the premise: the leaf's copy is left for a later maintenance"
     );
 
     rig.land_leaf(acorn, "acorn v2");

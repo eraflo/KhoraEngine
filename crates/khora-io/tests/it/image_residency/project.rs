@@ -32,8 +32,8 @@ use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_telemetry::MetricsRegistry;
 
-use super::run_system;
 use super::upload_log::UploadLog;
+use super::{free_unnamed_at_once, run_system};
 
 /// The image the tests show, relative to the project's assets folder.
 const IMAGE: &str = "ui/badge.png";
@@ -95,6 +95,7 @@ impl Project {
         runtime
             .resources
             .insert(Arc::new(Mutex::new(AssetEviction::new())));
+        free_unnamed_at_once(&mut runtime);
         runtime.resources.insert(reserve.clone());
         runtime.services.insert(Arc::clone(&service));
         runtime
