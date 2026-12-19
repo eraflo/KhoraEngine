@@ -30,8 +30,9 @@ pub mod residency;
 pub mod scene;
 pub mod ui;
 
+pub use assets::AssetEviction;
 pub use assets::AssetStore;
-pub use gpu::{AssetEviction, EnvironmentMap, IblBaker, IblSource};
+pub use gpu::{EnvironmentMap, IblBaker, IblSource};
 pub use ui::components::*;
 
 #[cfg(test)]

@@ -309,3 +309,36 @@ fn an_external_change_invalidates_the_containers_reading_the_changed_file() {
         "the file the hero reads beside it changed: {changed:?}"
     );
 }
+
+/// A sub-asset whose container could not be opened is decoded again once the
+/// container's file changes: its failure goes with the file it was read from.
+#[test]
+fn a_failed_sub_asset_is_retried_when_its_container_changes() {
+    let files = shared_files();
+    let hero_path = std::path::PathBuf::from(HERO_PATH);
+    files
+        .lock()
+        .unwrap()
+        .insert(hero_path.clone(), vec![0xff, 0xfe, 0xfd]);
+    let mut svc = shared_service(files.clone());
+    assert!(
+        svc.load::<TestMesh>(&hero_body()).is_err(),
+        "the premise: a container that is no text does not open"
+    );
+    assert!(svc.has_failed(&hero_body()), "the premise: the sub failed");
+
+    files.lock().unwrap().insert(hero_path, HERO_BYTES.to_vec());
+    svc.invalidate(&hero());
+
+    assert!(
+        !svc.has_failed(&hero_body()),
+        "the container's file changed: its sub's failure is forgotten"
+    );
+    assert!(
+        !matches!(
+            svc.request::<TestMesh>(&hero_body()),
+            crate::asset::Requested::Failed
+        ),
+        "and the sub is asked again"
+    );
+}

@@ -17,6 +17,7 @@
 //! mesh and material residencies, and a device recording what it is asked to
 //! destroy.
 
+mod cpu_copies;
 mod liveness;
 mod orphans;
 mod retirement;

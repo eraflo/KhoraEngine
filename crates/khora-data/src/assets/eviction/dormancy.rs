@@ -18,16 +18,16 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::asset::AssetUUID;
 
-use super::{Dormant, LivenessConfig};
+use super::{Dormant, Holder, LivenessConfig};
 
-/// The copies nothing names, each under its holder (a residency's name), with when it fell asleep.
+/// The copies nothing names, each under its [`Holder`], with when it fell asleep.
 ///
 /// A copy seen unnamed becomes dormant; seen wanted again, or gone, it wakes
 /// and leaves. It is chosen to be freed once it has slept long enough, as the
 /// [`LivenessConfig`] says.
 #[derive(Debug, Default)]
 pub struct Dormancy {
-    asleep: HashMap<(&'static str, AssetUUID), Dormant>,
+    asleep: HashMap<(Holder, AssetUUID), Dormant>,
 }
 
 impl Dormancy {
@@ -37,13 +37,7 @@ impl Dormancy {
     /// dormant keeps when it fell asleep. A dormant copy of `holder` missing
     /// from `unwanted` (wanted again, or gone from the holder) leaves. The
     /// copies of the other holders are untouched.
-    pub fn observe(
-        &mut self,
-        holder: &'static str,
-        unwanted: &[AssetUUID],
-        run: u64,
-        seconds: f64,
-    ) {
+    pub fn observe(&mut self, holder: Holder, unwanted: &[AssetUUID], run: u64, seconds: f64) {
         let unwanted: HashSet<AssetUUID> = unwanted.iter().copied().collect();
         self.asleep
             .retain(|(of, uuid), _| *of != holder || unwanted.contains(uuid));
@@ -65,8 +59,8 @@ impl Dormancy {
         config: &LivenessConfig,
         run: u64,
         seconds: f64,
-    ) -> Vec<(&'static str, AssetUUID)> {
-        let mut ready: Vec<(&(&'static str, AssetUUID), &Dormant)> = self
+    ) -> Vec<(Holder, AssetUUID)> {
+        let mut ready: Vec<(&(Holder, AssetUUID), &Dormant)> = self
             .asleep
             .iter()
             .filter(|(_, dormant)| {
@@ -89,12 +83,12 @@ impl Dormancy {
     }
 
     /// Forgets the copy of `uuid` held by `holder`: it was freed.
-    pub fn observe_gone(&mut self, holder: &'static str, uuid: AssetUUID) {
+    pub fn observe_gone(&mut self, holder: Holder, uuid: AssetUUID) {
         self.asleep.remove(&(holder, uuid));
     }
 
     /// Returns when the copy of `uuid` held by `holder` fell asleep, if it is dormant.
-    pub fn dormant(&self, holder: &'static str, uuid: AssetUUID) -> Option<Dormant> {
+    pub fn dormant(&self, holder: Holder, uuid: AssetUUID) -> Option<Dormant> {
         self.asleep.get(&(holder, uuid)).copied()
     }
 }
@@ -103,12 +97,12 @@ impl Dormancy {
 mod tests {
     use khora_core::asset::AssetUUID;
 
-    use super::{Dormancy, Dormant, LivenessConfig};
+    use super::{Dormancy, Dormant, Holder, LivenessConfig};
 
-    /// A holder of copies, as a residency's name.
-    const MESHES: &str = "meshes";
+    /// A holder of copies, a residency by its name.
+    const MESHES: Holder = Holder::Copies("meshes");
     /// Another holder of copies.
-    const TEXTURES: &str = "textures";
+    const TEXTURES: Holder = Holder::Copies("textures");
 
     /// A config whose copies sleep `runs` runs and `seconds` seconds, `frees` going a run.
     fn sleeping(runs: u32, seconds: f64, frees: usize) -> LivenessConfig {

@@ -129,7 +129,7 @@ fn invalidate_returns_false_when_nothing_cached() {
 }
 
 #[test]
-fn a_failed_load_is_remembered_until_an_asset_changes_or_the_index_is_replaced() {
+fn a_failed_load_is_remembered_until_it_changes_or_the_index_is_replaced() {
     let dir = tempdir().unwrap();
     let bytes = IndexBuilder::new(crate::trust::FileGuard::new(
         dir.path(),
@@ -156,7 +156,15 @@ fn a_failed_load_is_remembered_until_an_asset_changes_or_the_index_is_replaced()
     assert!(svc.has_failed(&missing));
 
     svc.invalidate(&AssetUUID::new_v5("another"));
-    assert!(!svc.has_failed(&missing), "any change forgets the failure");
+    assert!(
+        svc.has_failed(&missing),
+        "a change to another asset keeps the failure"
+    );
+    svc.invalidate(&missing);
+    assert!(
+        !svc.has_failed(&missing),
+        "a change to it forgets the failure"
+    );
 
     assert!(svc
         .load::<khora_core::renderer::api::resource::CpuTexture>(&missing)

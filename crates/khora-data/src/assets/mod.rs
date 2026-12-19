@@ -18,6 +18,7 @@ mod arrivals;
 mod asset_value_registration;
 mod audio;
 mod changes;
+pub mod eviction;
 mod followed;
 mod inline_material;
 mod journal;
@@ -33,6 +34,7 @@ pub use arrivals::*;
 pub use asset_value_registration::{AssetValueRegistration, InsertFn};
 pub use audio::*;
 pub use changes::AssetChanges;
+pub use eviction::{AssetEviction, LivenessConfig};
 pub use followed::Followed;
 pub use local_source_registration::{
     check_local_source_shapes, check_local_sources, LocalSourceRegistration, PublishLocalFn,

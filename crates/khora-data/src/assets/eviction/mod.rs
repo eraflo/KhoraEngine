@@ -12,35 +12,40 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`AssetEviction`]: releases the device copies nothing wants any more.
+//! [`AssetEviction`]: frees the copies nothing wants any more, on the device and in the store.
 //!
-//! A copy nothing wants falls asleep ([`Dormancy`]) and is released once it
-//! has slept as long as the [`LivenessConfig`] says, oldest first, a bounded
+//! A copy nothing wants falls asleep ([`Dormancy`]) and is freed once it has
+//! slept as long as the [`LivenessConfig`] says, oldest first, a bounded
 //! number a run. A residency's copy is kept while its source is wanted
-//! ([`Wanted`](crate::residency::Wanted)); every copy is freed through its
-//! residency's `release`.
+//! ([`Wanted`](crate::residency::Wanted)) and freed through its residency's
+//! `release`; a stored value is kept while it is named or a device copy made
+//! from it is held, and freed out of the store (a `Gone` arrival).
 
 mod dormancy;
 mod dormant;
+mod holder;
 mod liveness_config;
 
 use khora_core::sync::RwLockExt;
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
 
-use crate::assets::{AssetStore, NamedSet};
+use khora_core::asset::AssetUUID;
+
+use crate::assets::{AssetStore, AssetValueRegistration, NamedSet};
 use crate::ecs::World;
 use crate::residency::ResidencyRegistration;
 
 pub use dormancy::Dormancy;
 pub use dormant::Dormant;
+pub use holder::Holder;
 pub use liveness_config::LivenessConfig;
 
-/// The GPU asset caches' maintenance service, the twin of
+/// The asset copies' maintenance service, the twin of
 /// [`EcsMaintenance`](crate::ecs::EcsMaintenance).
 ///
 /// Ticked in [`TickPhase::Maintenance`](crate::ecs::TickPhase::Maintenance),
-/// after the frame's render has read the caches; it removes only what no
+/// after the frame's render has read the copies; it removes only what no
 /// reference names, so it never changes game semantics.
 #[derive(Default)]
 pub struct AssetEviction {
@@ -66,7 +71,9 @@ impl AssetEviction {
     /// `max_dormant_seconds` of real time, oldest first, at most
     /// `frees_per_run` a run (the runtime's [`LivenessConfig`], else the
     /// default). A copy is wanted while a copy depending on it is held, so a
-    /// dependent always goes before what it depends on.
+    /// dependent always goes before what it depends on; a stored value is
+    /// wanted while it is named or a device copy made from it is held, so it
+    /// goes after its last device copy.
     pub fn tick(&mut self, world: &World, runtime: &Runtime) {
         self.last_evicted_count = 0;
         self.runs += 1;
@@ -93,24 +100,55 @@ impl AssetEviction {
         let named = NamedSet::scan(world, runtime, store);
         for residency in &residencies {
             let unwanted = residency.copies.unwanted(runtime, &named);
-            self.dormancy
-                .observe(residency.name, &unwanted, self.runs, seconds);
+            self.dormancy.observe(
+                Holder::Copies(residency.name),
+                &unwanted,
+                self.runs,
+                seconds,
+            );
         }
-        for (holder, uuid) in self.dormancy.choose(&config, self.runs, seconds) {
-            let Some(residency) = residencies
-                .iter()
-                .find(|residency| residency.name == holder)
-            else {
-                continue;
+        // A stored value is wanted while it is named or a device copy made
+        // from it is held: it falls asleep once its last copy is freed.
+        for binding in inventory::iter::<AssetValueRegistration> {
+            let made_from = |uuid: AssetUUID| {
+                residencies.iter().any(|residency| {
+                    residency.source_kind == binding.kind
+                        && residency.copies.holds_made_from(store, uuid)
+                })
             };
-            if residency.copies.evict_copy(runtime, uuid) {
-                self.last_evicted_count += 1;
+            let unwanted: Vec<AssetUUID> = (binding.stored)(store)
+                .into_iter()
+                .filter(|uuid| !named.names(*uuid, binding.kind) && !made_from(*uuid))
+                .collect();
+            self.dormancy
+                .observe(Holder::Store(binding.kind), &unwanted, self.runs, seconds);
+        }
+
+        let mut freed_values = 0;
+        for (holder, uuid) in self.dormancy.choose(&config, self.runs, seconds) {
+            match holder {
+                Holder::Copies(name) => {
+                    let Some(residency) =
+                        residencies.iter().find(|residency| residency.name == name)
+                    else {
+                        continue;
+                    };
+                    if residency.copies.evict_copy(runtime, uuid) {
+                        self.last_evicted_count += 1;
+                    }
+                }
+                Holder::Store(kind) => {
+                    if let Some(binding) = AssetValueRegistration::of_kind(kind) {
+                        (binding.remove)(store, uuid);
+                        freed_values += 1;
+                    }
+                }
             }
             self.dormancy.observe_gone(holder, uuid);
         }
-        if self.last_evicted_count > retired {
+        if self.last_evicted_count > retired || freed_values > 0 {
             log::trace!(
-                "AssetEviction: freed {} device copies nothing wants",
+                "AssetEviction: freed {} device copies and {freed_values} stored values nothing wants",
                 self.last_evicted_count - retired
             );
         }

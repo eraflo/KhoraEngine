@@ -45,6 +45,7 @@ use khora_core::script::{ErgonType, ScriptValue};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
+use crate::assets::AssetEviction;
 use crate::assets::{
     AssetReferenceRegistration, AssetStore, AssetValueRegistration, ARRIVALS_KEPT,
 };
@@ -54,7 +55,6 @@ use crate::ecs::{
     World,
 };
 use crate::gpu::tests::free_unnamed_at_once;
-use crate::gpu::AssetEviction;
 use crate::residency::ResidencyLedger;
 
 khora_core::register_asset_kind!(
@@ -349,7 +349,7 @@ fn assert_uses_agree<R: Residency>(store: &AssetStore) {
 /// A world, a runtime holding the asset store, a bench and a clock, run as the scheduler runs them.
 ///
 /// A copy nothing names is freed by the first maintenance that sees it
-/// unnamed, unless a test gives the runtime another [`LivenessConfig`](crate::gpu::LivenessConfig).
+/// unnamed, unless a test gives the runtime another [`LivenessConfig`](crate::assets::LivenessConfig).
 struct Rig {
     store: AssetStore,
     runtime: Runtime,

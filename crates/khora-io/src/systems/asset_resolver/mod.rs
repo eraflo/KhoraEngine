@@ -23,6 +23,7 @@
 mod made_missing;
 mod resolved;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::{NamedAsset, ReferenceForm};
@@ -58,7 +59,8 @@ fn asset_resolver_system(
 ///
 /// An event is a change the asset service announces, a replaced index, a
 /// decode abandoned, a request the backlog refused, or a store read that lost
-/// arrivals or saw a copy go. A local source a reference carries is built into
+/// arrivals. A copy gone is asked again while something still names it. A
+/// local source a reference carries is built into
 /// the store; a value made in code is never asked for. Returns what the run
 /// did; does nothing without an asset store.
 fn resolve(world: &mut World, runtime: &Runtime, since: Tick) -> Resolved {
@@ -81,14 +83,16 @@ fn resolve(world: &mut World, runtime: &Runtime, since: Tick) -> Resolved {
     }
     declared_references_changed(world, since, &mut named);
 
-    // What the values that landed since name; a copy gone or arrivals lost
-    // leave the store unknown to this reader.
+    // What the values that landed since name, and the copies gone; arrivals
+    // lost leave the store unknown to this reader.
     let mut reconcile = false;
+    let mut gone = HashSet::new();
     for binding in inventory::iter::<AssetValueRegistration> {
         let mut followed = Followed::default();
         (binding.follow)(store, ASSET_RESOLVER, &mut followed);
         named.append(&mut followed.dependencies);
-        reconcile |= followed.resynced || !followed.gone.is_empty();
+        reconcile |= followed.resynced;
+        gone.extend(followed.gone.into_iter().map(|uuid| (uuid, binding.kind)));
     }
     if let Some(service) = service {
         reconcile |= service.lock_recovered().take_reconcile();
@@ -97,6 +101,16 @@ fn resolve(world: &mut World, runtime: &Runtime, since: Tick) -> Resolved {
     if reconcile {
         resolved.reconciled = true;
         reconcile_all(world, runtime, store, &mut named);
+    } else if !gone.is_empty() {
+        // A copy gone is asked again only while something still names it, in
+        // the form naming it: one freed because nothing did is left gone.
+        let mut every = Vec::new();
+        reconcile_all(world, runtime, store, &mut every);
+        named.extend(
+            every
+                .into_iter()
+                .filter(|asset| gone.contains(&(asset.uuid, asset.kind))),
+        );
     }
     let missing = store.ledger::<MadeMissing>();
     resolved.requested = ask(named, store, &missing, service.map(|service| &**service));
@@ -104,14 +118,17 @@ fn resolve(world: &mut World, runtime: &Runtime, since: Tick) -> Resolved {
     resolved
 }
 
-/// Appends what every holder, every resource, every declared field and every
-/// stored value names, building the local sources the store lacks.
+/// Appends what every holder, resource and declared field names, and what their stored copies name.
+///
+/// The local sources the store lacks are built. A stored value nothing names
+/// is no root: what it names is not appended through it.
 fn reconcile_all(
     world: &World,
     runtime: &Runtime,
     store: &AssetStore,
     named: &mut Vec<NamedAsset>,
 ) {
+    let roots = named.len();
     for registration in AssetReferenceRegistration::holders() {
         match registration.scan {
             ReferenceScan::Component { scan_changed, .. } => {
@@ -121,8 +138,17 @@ fn reconcile_all(
         }
     }
     declared_references(world, named);
-    for binding in inventory::iter::<AssetValueRegistration> {
-        (binding.stored_dependencies)(store, named);
+
+    let mut seen = HashSet::new();
+    let mut next = roots;
+    while let Some(asset) = named.get(next).copied() {
+        next += 1;
+        if !seen.insert((asset.uuid, asset.kind)) {
+            continue;
+        }
+        if let Some(binding) = AssetValueRegistration::of_kind(asset.kind) {
+            (binding.dependencies_of)(store, asset.uuid, named);
+        }
     }
 }
 

@@ -49,6 +49,9 @@ pub trait ResidencyCopies: Send + Sync {
     /// forgotten: a copy landing for it is retired at the boundary.
     fn evict_copy(&self, runtime: &Runtime, uuid: AssetUUID) -> bool;
 
+    /// Returns whether it holds a copy made from a source's uuid, in any form, held, in flight or kept superseded.
+    fn holds_made_from(&self, store: &AssetStore, source: AssetUUID) -> bool;
+
     /// Returns the generation of the copy the store holds for a uuid.
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64>;
 
@@ -229,6 +232,24 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             }
         }
         held
+    }
+
+    fn holds_made_from(&self, store: &AssetStore, source: AssetUUID) -> bool {
+        let ledger = store.ledger::<ResidencyLedger<R>>();
+        let mut copies = ledger.lineage.forms.lock_recovered().copies_of(source);
+        copies.push(source);
+        let held = {
+            let held = store.store::<R::Resident>();
+            let held = held.read_recovered();
+            copies.iter().any(|copy| held.contains(copy))
+        };
+        held || {
+            let in_flight = ledger.off_frame.in_flight.lock_recovered();
+            copies.iter().any(|copy| in_flight.contains_key(copy))
+        } || {
+            let superseded = ledger.releases.superseded.lock_recovered();
+            superseded.iter().any(|kept| copies.contains(&kept.uuid))
+        }
     }
 
     fn copy_generation(&self, store: &AssetStore, uuid: AssetUUID) -> Option<u64> {

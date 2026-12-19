@@ -22,7 +22,7 @@
 
 use super::off_the_frame::{Kiln, Shelf, Workshop};
 use super::*;
-use crate::gpu::LivenessConfig;
+use crate::assets::LivenessConfig;
 
 khora_core::register_asset_kind!(
     /// A test-only kind: a value packed into a room's page.

@@ -670,17 +670,35 @@ mod references_removed {
 
     /// An inline material edited again and again leaves only the copy its
     /// reference names in the store.
+    ///
+    /// Each frame ends with the maintenance's eviction, under a liveness that
+    /// frees a copy nothing names the first time it is seen unnamed.
     #[test]
-    #[ignore = "a known defect: no CPU copy is ever freed; the liveness rule over CPU copies (phase G5) fixes it"]
     fn an_edited_inline_material_leaves_no_copy_behind() {
-        let project = Project::new(&[]);
+        let mut project = Project::new(&[]);
+        project
+            .runtime
+            .resources
+            .insert(khora_data::assets::LivenessConfig {
+                min_dormant_runs: 0,
+                max_dormant_seconds: 0.0,
+                ..Default::default()
+            });
+        let mut eviction = khora_data::assets::AssetEviction::new();
         let mut world = World::new();
         let entity = world.spawn(tinted(0.0));
-        project.counted_frame(&mut world);
+        let mut frame = |project: &Project, world: &mut World| {
+            project.counted_frame(world);
+            eviction.tick(world, &project.runtime);
+        };
+        frame(&project, &mut world);
 
         for edit in 1..=50 {
             assert!(world.set_component(entity, tinted(edit as f32 / 100.0)));
-            project.counted_frame(&mut world);
+            frame(&project, &mut world);
+        }
+        for _ in 0..2 {
+            frame(&project, &mut world);
         }
 
         let held = project

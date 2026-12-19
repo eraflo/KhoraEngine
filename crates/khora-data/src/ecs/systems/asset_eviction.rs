@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex};
 use khora_core::lane::OutputDeck;
 use khora_core::Runtime;
 
+use crate::assets::AssetEviction;
 use crate::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
-use crate::gpu::AssetEviction;
 
 fn asset_eviction_system(
     world: &mut World,

@@ -34,10 +34,10 @@ use khora_core::ui::text::{
 use khora_core::Runtime;
 
 use super::{FontOnText, FontsOnText};
+use crate::assets::AssetEviction;
 use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
 use crate::gpu::tests::device::RecordingDevice;
 use crate::gpu::tests::free_unnamed_at_once;
-use crate::gpu::AssetEviction;
 use crate::tests::logs::{record_warnings, warnings};
 use crate::ui::{GlyphAtlas, UiText, UiTextLayout, UiTransform};
 use crate::AssetStore;

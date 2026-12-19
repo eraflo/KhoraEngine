@@ -39,6 +39,7 @@ use khora_core::Runtime;
 
 use super::super::registration::retire_copy;
 use super::{assert_uses_agree, system};
+use crate::assets::AssetEviction;
 use crate::assets::{
     AssetReferenceRegistration, AssetStore, AssetValueRegistration, ARRIVALS_KEPT,
 };
@@ -47,7 +48,6 @@ use crate::ecs::{
     RuntimeComponentDecl, SemanticDomain, SystemContext, Transform, World,
 };
 use crate::gpu::tests::free_unnamed_at_once;
-use crate::gpu::AssetEviction;
 use crate::residency::{
     take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, ResidencyLedger,
 };

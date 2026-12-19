@@ -38,11 +38,12 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 
 use super::{assert_uses_agree, system};
+use crate::assets::AssetEviction;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
 use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::tests::free_unnamed_at_once;
-use crate::gpu::{AssetEviction, SharedSamplers};
+use crate::gpu::SharedSamplers;
 use crate::gpu::{Gpu, GpuReach};
 use crate::residency::{
     take_in_copies, Copies, CopyDevice, CopyRequest, MadeOffFrame, MadeWith, PendingCopies,

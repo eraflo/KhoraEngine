@@ -62,6 +62,7 @@ fn is_ui_layout_view<T: khora_core::ui::UiLayoutView>() {}
 #[allow(unused_imports)]
 mod every_pub_mod {
     use khora_data::assets as _;
+    use khora_data::assets::eviction as _;
     use khora_data::ecs as _;
     use khora_data::ecs::component as _;
     use khora_data::ecs::layout as _;
@@ -91,7 +92,6 @@ mod every_pub_mod {
     use khora_data::flow::shadow as _;
     use khora_data::flow::ui as _;
     use khora_data::gpu as _;
-    use khora_data::gpu::eviction as _;
     use khora_data::gpu::ibl as _;
     use khora_data::physics as _;
     use khora_data::physics::collision as _;
@@ -268,6 +268,7 @@ fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistratio
         &x.holds,
         &x.insert,
         &x.remove,
+        &x.stored,
         &x.follow,
         &x.stored_dependencies,
         &x.dependencies_of,
@@ -1907,49 +1908,56 @@ fn module_gpu_paths_still_resolve() {
     is_copy::<khora_data::gpu::SharedSamplers>();
     is_debug::<khora_data::gpu::SharedSamplers>();
     is_eq::<khora_data::gpu::SharedSamplers>();
-    let _ = type_name::<khora_data::gpu::eviction::AssetEviction>();
-    let _ = type_name::<khora_data::gpu::AssetEviction>();
+    let _ = type_name::<khora_data::assets::eviction::AssetEviction>();
+    let _ = type_name::<khora_data::assets::AssetEviction>();
     let _ = type_name::<khora_data::AssetEviction>();
     same_type(
-        PhantomData::<khora_data::gpu::AssetEviction>,
-        PhantomData::<khora_data::gpu::eviction::AssetEviction>,
+        PhantomData::<khora_data::assets::AssetEviction>,
+        PhantomData::<khora_data::assets::eviction::AssetEviction>,
     );
     same_type(
         PhantomData::<khora_data::AssetEviction>,
-        PhantomData::<khora_data::gpu::eviction::AssetEviction>,
+        PhantomData::<khora_data::assets::eviction::AssetEviction>,
     );
-    let _ = khora_data::gpu::eviction::AssetEviction::new;
-    let _ = khora_data::gpu::eviction::AssetEviction::tick;
-    let _ = khora_data::gpu::eviction::AssetEviction::last_evicted_count;
-    is_default::<khora_data::gpu::eviction::AssetEviction>();
-    let _ = type_name::<khora_data::gpu::eviction::LivenessConfig>();
+    let _ = khora_data::assets::eviction::AssetEviction::new;
+    let _ = khora_data::assets::eviction::AssetEviction::tick;
+    let _ = khora_data::assets::eviction::AssetEviction::last_evicted_count;
+    is_default::<khora_data::assets::eviction::AssetEviction>();
+    let _ = type_name::<khora_data::assets::eviction::LivenessConfig>();
     same_type(
-        PhantomData::<khora_data::gpu::LivenessConfig>,
-        PhantomData::<khora_data::gpu::eviction::LivenessConfig>,
+        PhantomData::<khora_data::assets::LivenessConfig>,
+        PhantomData::<khora_data::assets::eviction::LivenessConfig>,
     );
-    let _ = |config: khora_data::gpu::LivenessConfig| {
+    let _ = |config: khora_data::assets::LivenessConfig| {
         (
             config.min_dormant_runs,
             config.max_dormant_seconds,
             config.frees_per_run,
         )
     };
-    is_copy::<khora_data::gpu::LivenessConfig>();
-    is_debug::<khora_data::gpu::LivenessConfig>();
-    is_partial_eq::<khora_data::gpu::LivenessConfig>();
-    is_default::<khora_data::gpu::LivenessConfig>();
+    is_copy::<khora_data::assets::LivenessConfig>();
+    is_debug::<khora_data::assets::LivenessConfig>();
+    is_partial_eq::<khora_data::assets::LivenessConfig>();
+    is_default::<khora_data::assets::LivenessConfig>();
     let _ =
-        |dormant: khora_data::gpu::eviction::Dormant| (dormant.since_run, dormant.since_seconds);
-    is_copy::<khora_data::gpu::eviction::Dormant>();
-    is_debug::<khora_data::gpu::eviction::Dormant>();
-    is_partial_eq::<khora_data::gpu::eviction::Dormant>();
-    let _ = khora_data::gpu::eviction::Dormancy::observe;
-    let _ = khora_data::gpu::eviction::Dormancy::choose;
-    let _ = khora_data::gpu::eviction::Dormancy::dormant;
-    let _ = khora_data::gpu::eviction::Dormancy::observe_gone;
-    let _ = khora_data::gpu::eviction::AssetEviction::dormancy;
-    is_debug::<khora_data::gpu::eviction::Dormancy>();
-    is_default::<khora_data::gpu::eviction::Dormancy>();
+        |dormant: khora_data::assets::eviction::Dormant| (dormant.since_run, dormant.since_seconds);
+    is_copy::<khora_data::assets::eviction::Dormant>();
+    is_debug::<khora_data::assets::eviction::Dormant>();
+    is_partial_eq::<khora_data::assets::eviction::Dormant>();
+    let _ = khora_data::assets::eviction::Dormancy::observe;
+    let _ = khora_data::assets::eviction::Dormancy::choose;
+    let _ = khora_data::assets::eviction::Dormancy::dormant;
+    let _ = khora_data::assets::eviction::Dormancy::observe_gone;
+    let _ = khora_data::assets::eviction::AssetEviction::dormancy;
+    is_debug::<khora_data::assets::eviction::Dormancy>();
+    is_default::<khora_data::assets::eviction::Dormancy>();
+    let _ = [
+        khora_data::assets::eviction::Holder::Copies("gpu_mesh_sync"),
+        khora_data::assets::eviction::Holder::Store(khora_core::asset::kinds::MESH),
+    ];
+    is_copy::<khora_data::assets::eviction::Holder>();
+    is_debug::<khora_data::assets::eviction::Holder>();
+    is_eq::<khora_data::assets::eviction::Holder>();
     let _ = type_name::<khora_data::gpu::ibl::EnvironmentMap>();
     let _ = type_name::<khora_data::gpu::EnvironmentMap>();
     let _ = type_name::<khora_data::EnvironmentMap>();
@@ -2059,6 +2067,7 @@ fn module_residency_paths_still_resolve() {
     let _ = <dyn khora_data::residency::ResidencyCopies>::free_retired;
     let _ = <dyn khora_data::residency::ResidencyCopies>::unwanted;
     let _ = <dyn khora_data::residency::ResidencyCopies>::evict_copy;
+    let _ = <dyn khora_data::residency::ResidencyCopies>::holds_made_from;
     let _ = <dyn khora_data::residency::ResidencyCopies>::copy_generation;
     let _ = <dyn khora_data::residency::ResidencyCopies>::ask;
     let _ = <dyn khora_data::residency::ResidencyCopies>::depends_on;

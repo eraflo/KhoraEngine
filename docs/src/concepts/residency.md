@@ -387,8 +387,9 @@ The mesh and material residencies work per asset, never per entity:
   texture, and is tried again on the next run.
 
 **The references.** One case no arrival covers: a GPU copy evicted because no
-reference named it (see [Eviction](#eviction)), whose CPU copy stays in the
-store. The runner of a `Named` residency reads the references written since its
+reference named it (see [Eviction](#eviction)), whose CPU copy is still in the
+store (it sleeps there in turn before it is freed; once freed, a name asks for
+it again and its arrival feeds the residency). The runner of a `Named` residency reads the references written since its
 last run (every holder's `Changed<…>`, and the script-declared fields), and what
 the values that landed since name; while a stored source has no copy, it also
 reads the resources, which have no change ticks. Each is closed over what the
@@ -436,7 +437,7 @@ not drawn by the lit lanes: there is no default material.
 
 A resident costs device memory for as long as it is kept. The meshes and
 materials are released by the **`AssetEviction`** service
-(`khora-data/src/gpu/eviction/`), ticked by the `asset_eviction` DataSystem in
+(`khora-data/src/assets/eviction/`), ticked by the `asset_eviction` DataSystem in
 `Maintenance`, at the end of the frame:
 
 - **Retired** residents — the copies a residency took out because their
@@ -456,11 +457,16 @@ materials are released by the **`AssetEviction`** service
   in flight forgotten (a copy that lands for it afterwards is retired at the
   boundary), then released at once. A copy waiting or refused that nothing wants
   any more is forgotten, so it holds its dependencies no longer.
-- The materials still have their own path, until they move to the runner.
+- **Stored values** follow, in the same runs and within the same `frees_per_run`:
+  a value of the store nothing names, and from which no residency of its kind
+  holds a copy (held, in flight or kept superseded, in any form), falls asleep
+  under its kind's store and leaves the store once it has slept (a `Gone`). Its
+  device copies always go first.
 
 ### Dormant copies
 
-A copy nothing wants is not freed at once: it is **dormant** (`Dormancy`), kept as
+A copy nothing wants is not freed at once: it is **dormant** (`Dormancy`, by
+holder: a residency's copies, or a kind's store), kept as
 it is, and woken for free if something names it again: a despawn undone, a level
 reloaded, an asset swapped back. It is freed once it has slept **both** at least
 `min_dormant_runs` maintenance runs (2 by default: a despawn undone in the next

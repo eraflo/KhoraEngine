@@ -185,16 +185,21 @@ the resolver, decoded, or reloaded — has the assets it names (its
 
 **What waits.** The resolver keeps no list of what it asked for. When something
 may leave a named asset without its copy — a file of the project changed, the
-index replaced, a service swapped in, a decode turned down, a copy gone from the
-store, or the resolver fallen behind the store's arrivals — the service asks for
-a **reconcile**, and the resolver reads once everything named: every row of every
-holder, every resource, every declared field, and what every stored value names.
-Each asset is asked for again; one the store holds is ready at once, one still
-decoding is not filed twice. A **failed decode** is logged once, as a warning,
-and is not filed again until a file of the project changes; that change asks for
-a reconcile, and the asset is filed again with the reference unchanged. There is
-no fallback asset. An asset whose copy left the store because its file was
-deleted comes back the same way, with its file.
+index replaced, a service swapped in, a decode turned down, or the resolver
+fallen behind the store's arrivals — the service asks for a **reconcile**, and the
+resolver reads once everything named: every row of every holder, every resource,
+every declared field, and what the stored copies of those name in turn. A value
+the store holds that nothing names is no root: what it names is not asked through
+it. Each asset is asked for again; one the store holds is ready at once, one still
+decoding is not filed twice. A **copy gone** from the store is asked for again
+only while something still names it, in the form naming it (a file decoded, a
+local source built, a value made in code reported missing); one the eviction
+freed because nothing names it stays gone. A **failed decode** is logged once,
+as a warning, and is not filed again until its own file, or a file it reads,
+changes, or the index is replaced; that change asks for a reconcile, and the asset
+is filed again with the reference unchanged. There is no fallback asset. An asset
+whose copy left the store because its file was deleted comes back the same way,
+with its file.
 
 A UI text's font, a UI image's texture and an audio source's sound are
 references like any other (`Option<AssetRef<…>>` fields): resolved by the same
@@ -502,11 +507,29 @@ shaders compose is a [shader overlay](./trust.md#shader-overlays).
 
 ## What stays in memory
 
-The store keeps every asset the service decoded: dropping the last handle does
-not unload it, and loading it again finds the stored copy. What is
-freed while the game runs is the **device** side: the GPU meshes and materials no
-live entity references are released by the eviction service, a few each frame
-(see [Residency — eviction](./residency.md#eviction)).
+One rule frees every copy, whoever holds it: a copy is kept while it is
+**wanted**, and one nothing wants is freed once it has slept long enough (see
+[Residency — dormant copies](./residency.md#dormant-copies)). The holders are
+three:
+
+- **the device** — a copy a residency made (a GPU mesh, a texture, a glyph run's
+  font) is wanted while its residency wants it: named, or depended on by another
+  copy;
+- **the store** — a decoded or built value (a `Mesh`, a material, a `CpuTexture`,
+  a prefab) is wanted while something names it (`NamedSet::scan`: a component, a
+  resource, a script field, or a value they name in turn) or a device copy made
+  from it is held, in flight or kept superseded. It falls asleep after its last
+  device copy is freed, and leaves the store as a `Gone`;
+- **the service** — what it counts served and current follows the store: a copy
+  freed out of the store is forgotten at the next frame boundary, and decoded
+  again from its file when something names it.
+
+A copy nothing wants sleeps for at least two maintenance runs and 30 seconds of
+real time before it goes, so a despawn undone, a level reloaded or an asset
+swapped back finds it still there. No budget is read: the DCC lends memory to the
+agents, never to the data layer, and a copy goes by its own age. A value made in
+code (`add_mesh`) that nothing names is freed the same way; named afterwards, it
+is reported missing, never silently drawn as nothing.
 
 ## Under the hood
 
@@ -530,7 +553,8 @@ one registry is the same on every run. A dependency on the path *q* is
 **The request contract.** For one uuid and one type, `request` files at most one
 decode while one is pending. Between two asset changes it answers `Failed` for a
 uuid whose last decode failed, so a system resolving every frame does not retry a
-broken file every frame; any change clears it.
+broken file every frame; a change to that file, or to a file it reads, clears it,
+and so does a replaced index.
 
 **The watcher's budget.** Each watched folder holds a token bucket of capacity
 *b* = 512, refilled at *b* tokens a second; an event passes when it takes a

@@ -47,6 +47,8 @@ pub struct AssetValueRegistration {
     pub insert: InsertFn,
     /// Removes the copy a store holds under a uuid.
     pub remove: fn(&AssetStore, AssetUUID),
+    /// Returns the uuid of every copy of the kind a store holds.
+    pub stored: fn(&AssetStore) -> Vec<AssetUUID>,
     /// Adds to a [`Followed`] what a reader of the kind's store learned since its last read.
     pub follow: fn(&AssetStore, &'static str, &mut Followed),
     /// Appends to a list every asset the kind's values in a store name.
@@ -66,6 +68,7 @@ impl AssetValueRegistration {
             holds: holds::<A>,
             insert: insert::<A>,
             remove: remove::<A>,
+            stored: stored::<A>,
             follow: follow::<A>,
             stored_dependencies: stored_dependencies::<A>,
             dependencies_of: dependencies_of::<A>,
@@ -138,6 +141,11 @@ fn insert<A: Asset>(
 /// Removes the `A` `store` holds under `uuid`.
 fn remove<A: Asset>(store: &AssetStore, uuid: AssetUUID) {
     store.store::<A>().write_recovered().remove(&uuid);
+}
+
+/// Returns the uuid of every `A` `store` holds.
+fn stored<A: Asset>(store: &AssetStore) -> Vec<AssetUUID> {
+    store.store::<A>().read_recovered().keys().collect()
 }
 
 /// Adds to `out` what `reader` learned of `store`'s `Assets<A>` since its last read.
@@ -315,6 +323,40 @@ mod tests {
         assert!(
             AssetValueRegistration::of_value(TypeId::of::<u32>()).is_none(),
             "a type no kind binds"
+        );
+    }
+
+    /// A binding lists the uuid of every copy of its kind a store holds, and
+    /// nothing of another kind or of a copy removed.
+    #[test]
+    fn a_binding_lists_the_copies_a_store_holds() {
+        let store = AssetStore::new();
+        let meshes = AssetValueRegistration::of::<Mesh>();
+        let materials = AssetValueRegistration::of::<Box<dyn Material>>();
+        let cube = AssetUUID::new_v5("meshes/cube.obj");
+        let rock = AssetUUID::new_v5("meshes/rock.obj");
+        let brick = AssetUUID::new_v5("materials/brick.kmat");
+        assert!((meshes.insert)(&store, cube, Box::new(create_cube(1.0))).is_ok());
+        assert!((meshes.insert)(&store, rock, Box::new(create_cube(2.0))).is_ok());
+        let material: Box<dyn Material> = Box::new(StandardMaterial::default());
+        assert!((materials.insert)(&store, brick, Box::new(material)).is_ok());
+
+        let mut held = (meshes.stored)(&store);
+        held.sort();
+        let mut expected = vec![cube, rock];
+        expected.sort();
+        assert_eq!(held, expected, "both meshes, not the material");
+
+        (meshes.remove)(&store, rock);
+        assert_eq!(
+            (meshes.stored)(&store),
+            vec![cube],
+            "a removed copy is not listed"
+        );
+        assert_eq!((materials.stored)(&store), vec![brick]);
+        assert!(
+            (AssetValueRegistration::of::<CpuTexture>().stored)(&store).is_empty(),
+            "a kind the store holds nothing of lists nothing"
         );
     }
 

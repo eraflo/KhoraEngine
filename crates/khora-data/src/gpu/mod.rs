@@ -13,15 +13,15 @@
 // limitations under the License.
 
 //! What the GPU side of the asset store needs: the device copies are made off
-//! the frame on [`Gpu`], released once nothing wants them ([`AssetEviction`]),
-//! and the image-based lighting bakes ([`ibl`]).
+//! the frame on [`Gpu`], and the image-based lighting bakes ([`ibl`]).
+//!
+//! Copies nothing wants are released by the
+//! [`AssetEviction`](crate::assets::AssetEviction).
 
 mod copies;
-pub mod eviction;
 pub mod ibl;
 
 pub use copies::{Gpu, GpuReach, SharedSamplers};
-pub use eviction::{AssetEviction, LivenessConfig};
 pub use ibl::{EnvironmentMap, IblBaker, IblSource};
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::renderer::api::resource::TextureUsage;
-use khora_data::gpu::LivenessConfig;
+use khora_data::assets::LivenessConfig;
 use khora_data::ui::UiImageAtlas;
 
 use super::ui_images::UiImages;

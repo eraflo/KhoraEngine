@@ -43,13 +43,14 @@ use khora_core::residency::{Form, Needed, Residency};
 use khora_core::sync::RwLockExt;
 use khora_core::Runtime;
 
+use crate::assets::AssetEviction;
 use crate::assets::{AssetStore, ARRIVALS_KEPT};
 use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
 use crate::gpu::tests::device::{
     BoundEntry, Destroyed, LayoutOnlyPipelines, RecordingDevice, MATERIAL_LAYOUT,
 };
 use crate::gpu::tests::free_unnamed_at_once;
-use crate::gpu::{AssetEviction, Gpu, GpuReach, SharedSamplers};
+use crate::gpu::{Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
     take_in_copies, CopyRequest, GpuTexture, MaterialOnGpu, ResidencyLedger, TextureForm,
     TextureOnGpu,
@@ -1506,8 +1507,8 @@ fn a_resync_lets_go_of_a_material_gone_from_both_stores() {
 
 /// **A material the eviction freed holds no texture copy.**
 ///
-/// Nothing names it, so the eviction frees its GPU copy while its CPU copy
-/// stays in the store; the texture's GPU copies, which only it bound, go too.
+/// Nothing names it, so the eviction frees its GPU copy; the texture's GPU
+/// copies, which only it bound, go too.
 #[test]
 fn a_material_the_eviction_freed_holds_no_texture_copy() {
     let mut studio = Studio::new();
@@ -1527,14 +1528,6 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
     assert!(
         studio.gpu_material(material).is_none(),
         "the premise: its GPU copy is freed"
-    );
-    assert!(
-        studio
-            .store
-            .store::<Box<dyn Material>>()
-            .read_recovered()
-            .contains(&material),
-        "the premise: its CPU copy stays"
     );
     assert!(
         studio.gpu_texture(paint, TextureForm::Srgb).is_none()

@@ -38,6 +38,7 @@ use super::manifest::PackManifest;
 use super::reader::AssetReader;
 use crate::asset::AssetIndex;
 
+mod freed;
 mod invalidation;
 mod named_requests;
 mod sub_assets;
@@ -88,8 +89,9 @@ pub struct AssetService {
     pub(super) external_files: HashMap<AssetUUID, Vec<String>>,
     /// The assets, by uuid and type, whose last decode as that type failed.
     ///
-    /// Forgotten when any asset changes or the index is replaced: only such a
-    /// change can fix what made a load fail.
+    /// Forgotten for an asset when its file, or a file it reads, changes, and
+    /// all when the index is replaced: only such a change can fix what made a
+    /// load fail.
     pub(super) failed: HashSet<(AssetUUID, TypeId)>,
     /// Where [`request`](Self::request) files a decode for the `loading` family.
     pub(super) requests: Channel<DecodeRequest>,

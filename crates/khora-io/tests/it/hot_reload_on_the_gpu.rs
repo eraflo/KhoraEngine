@@ -54,8 +54,9 @@ use khora_core::renderer::traits::{
 use khora_core::residency::Residency;
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
+use khora_data::assets::LivenessConfig;
 use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-use khora_data::gpu::{LivenessConfig, SharedSamplers};
+use khora_data::gpu::SharedSamplers;
 use khora_data::residency::{MaterialOnGpu, TextureOnGpu};
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};

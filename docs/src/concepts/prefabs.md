@@ -29,6 +29,12 @@ So a prefab edit reaches every instance on its next load — every field the
 instance did not override — and a scene full of guards stays small: each guard
 is a link and a handful of values.
 
+The prefab's own copy in memory is only a cache of its file. An instance links
+to it by uuid, which keeps nothing alive: once nothing names the prefab, its copy
+sleeps and is freed like any asset nothing wants (see
+[Assets — what stays in memory](./assets.md#what-stays-in-memory)), and the next
+use — a load, a save collapsing an instance, a revert — reads the file again.
+
 ## Identity inside an instance
 
 Two instances of the same prefab hold the same entities — two swords, two

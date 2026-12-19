@@ -15,7 +15,7 @@
 //! Dependencies: a branch waits for its leaves' device copies, follows them when remade, leaves with them.
 
 use super::*;
-use crate::gpu::LivenessConfig;
+use crate::assets::LivenessConfig;
 
 /// Frames enough for every named branch and the leaves it depends on to be made.
 const SETTLE: usize = 3;
@@ -251,6 +251,13 @@ fn a_dependent_refused_again_keeps_no_copy_bound_to_a_released_dependency() {
 #[test]
 fn a_copy_that_waited_while_unnamed_is_made_once_named_again() {
     let mut rig = Rig::new();
+    // The branch's source sleeps through the maintenances while unnamed, as
+    // the default floor keeps it; no resolver here would read it again.
+    rig.runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 2,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 16,
+    });
     let oak = AssetUUID::new_v5("branches/oak");
     let acorn = AssetUUID::new_v5("leaves/acorn");
     rig.land_branch(oak, "oak", &[acorn]);

@@ -17,6 +17,7 @@
 //! scheduler runs it.
 
 mod audio_sources;
+mod freed_copies;
 mod material_textures;
 mod one_resolver;
 mod reference_forms;

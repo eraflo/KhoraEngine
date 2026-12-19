@@ -849,7 +849,7 @@ fn a_script_component_relaid_out_to_name_a_texture_has_it_requested() {
 }
 
 /// A mesh taken out of the store while an entity names it is asked for
-/// again: its going asks every reference to be read, with no file changed.
+/// again, with no file changed and no holder read whole.
 #[test]
 fn a_named_mesh_gone_from_the_store_is_asked_again() {
     let mesh_path = "meshes/rock.obj";
@@ -870,8 +870,8 @@ fn a_named_mesh_gone_from_the_store_is_asked_again() {
         .expect("the store's lock")
         .remove(&mesh);
     assert!(
-        project.frame(&mut world).reconciled,
-        "a copy gone asks every reference to be read"
+        !project.frame(&mut world).reconciled,
+        "a copy gone is asked for alone"
     );
     assert_eq!(project.decode(), 1, "the mesh is filed again");
     project.frame(&mut world);

@@ -21,7 +21,7 @@ pub(crate) mod pipelines;
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
 
-use crate::gpu::LivenessConfig;
+use crate::assets::LivenessConfig;
 
 /// Gives `runtime` a clock and a liveness under which a copy nothing names is
 /// freed by the first maintenance that sees it unnamed: no floor of runs, no sleep.

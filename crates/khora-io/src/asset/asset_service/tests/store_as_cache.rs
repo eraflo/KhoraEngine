@@ -14,7 +14,8 @@
 
 //! The store is the service's cache: a decoded value lands in the store the
 //! service holds and nowhere else, a kind is requested by its name, a failure
-//! is kept per kind, and a store given to a service serves only what it decoded.
+//! is kept per kind until its own file changes, a store given to a service
+//! serves only what it decoded, and a copy freed from the store is forgotten.
 
 use std::sync::MutexGuard;
 
@@ -36,6 +37,8 @@ const CUBE: &str = "meshes/cube.obj";
 const TRIANGLE_OBJ: &[u8] = b"v 0.0 0.0 0.0\nv 1.0 0.0 0.0\nv 0.0 1.0 0.0\nf 1 2 3\n";
 const ALBEDO: &str = "textures/albedo.png";
 const BODY_FONT: &str = "fonts/body.ttf";
+/// A `.kmat` that holds no material.
+const BROKEN_MATERIAL: &str = "materials/broken.kmat";
 /// A TrueType file starts with `00 01 00 00`; the font decoder keeps the bytes as they are.
 const FONT_BYTES: &[u8] = b"\0\x01\0\0font file bytes";
 /// The reader the tests follow the mesh store's arrivals as.
@@ -96,6 +99,41 @@ fn answer<A: Stored>(requested: &Requested<A>) -> &'static str {
         Requested::Pending => "Pending",
         Requested::Failed => "Failed",
     }
+}
+
+/// A glTF holding one triangle whose positions sit in the buffer file `uri`
+/// beside it: the glTF's JSON and the buffer's bytes.
+fn triangle_gltf(uri: &str) -> (Vec<u8>, Vec<u8>) {
+    let corners: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let bin: Vec<u8> = corners
+        .iter()
+        .flatten()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let json = format!(
+        r#"{{
+            "asset": {{ "version": "2.0" }},
+            "buffers": [ {{ "uri": "{uri}", "byteLength": {len} }} ],
+            "bufferViews": [ {{ "buffer": 0, "byteOffset": 0, "byteLength": {len} }} ],
+            "accessors": [ {{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }} ],
+            "meshes": [ {{ "primitives": [ {{ "attributes": {{ "POSITION": 0 }} }} ] }} ],
+            "nodes": [ {{ "mesh": 0 }} ],
+            "scenes": [ {{ "nodes": [0] }} ],
+            "scene": 0
+        }}"#,
+        len = bin.len()
+    );
+    (json.into_bytes(), bin)
+}
+
+/// Removes the copy of `kind` the store holds under `uuid`, as the eviction frees it.
+fn free(store: &AssetStore, kind: khora_core::asset::AssetKind, uuid: AssetUUID) {
+    let binding =
+        khora_data::assets::AssetValueRegistration::of_kind(kind).expect("the kind is bound");
+    (binding.remove)(store, uuid);
 }
 
 /// A project's files served by a service wired as the engine wires it: the
@@ -361,5 +399,139 @@ fn the_cached_count_is_the_copies_this_service_decoded() {
         engine.svc().cached_count(),
         1,
         "the changed mesh is not counted"
+    );
+}
+
+/// A copy freed from the store is forgotten by the service at the next
+/// boundary: it counts it neither served nor current. Named again, it is
+/// decoded from its file and lands.
+#[test]
+fn a_freed_asset_is_forgotten_by_the_service() {
+    let engine = Engine::new(&[(CUBE, TRIANGLE_OBJ.to_vec())]);
+    let cube = uuid_of(CUBE);
+    let key = (cube, TypeId::of::<Mesh>());
+    engine.svc().request::<Mesh>(&cube);
+    assert_eq!(engine.frame(), 1, "the premise: the mesh is decoded");
+    {
+        let svc = engine.svc();
+        assert!(
+            svc.served.contains(&cube) && svc.current.contains(&key),
+            "the premise: the service served it and holds it current"
+        );
+    }
+
+    let meshes =
+        khora_data::assets::AssetValueRegistration::of_kind(kinds::MESH).expect("a mesh is bound");
+    (meshes.remove)(&engine.store, cube);
+    assert_eq!(engine.frame(), 0, "nothing was filed");
+
+    {
+        let svc = engine.svc();
+        assert!(!svc.served.contains(&cube), "the freed mesh is not served");
+        assert!(!svc.current.contains(&key), "nor current");
+    }
+    let mesh = NamedAsset::asset(cube, kinds::MESH);
+    assert_eq!(engine.svc().request_named(mesh), RequestState::Pending);
+    assert_eq!(
+        engine.frame(),
+        1,
+        "named again, it is decoded from its file"
+    );
+    assert!(
+        engine.store.store::<Mesh>().read().unwrap().contains(&cube),
+        "and lands in the store"
+    );
+    assert_eq!(engine.svc().request_named(mesh), RequestState::Ready);
+}
+
+/// A material that failed to decode is not decoded again when another
+/// file changes: one decode, and so one warning, in all.
+#[test]
+fn an_invalidation_retries_only_what_it_touches() {
+    let engine = Engine::new(&[
+        (BROKEN_MATERIAL, b"not a material".to_vec()),
+        (CUBE, TRIANGLE_OBJ.to_vec()),
+    ]);
+    let broken = NamedAsset::asset(uuid_of(BROKEN_MATERIAL), kinds::MATERIAL);
+    assert_eq!(engine.svc().request_named(broken), RequestState::Pending);
+    assert_eq!(engine.frame(), 1, "the premise: its decode is filed once");
+    assert_eq!(
+        engine.svc().request_named(broken),
+        RequestState::Failed,
+        "the premise: it failed"
+    );
+
+    engine.svc().invalidate(&uuid_of(CUBE));
+
+    assert_eq!(
+        engine.svc().request_named(broken),
+        RequestState::Failed,
+        "a change to another file leaves the failure as it was"
+    );
+    assert_eq!(engine.frame(), 0, "not decoded again");
+    assert!(engine.svc().has_failed(&broken.uuid));
+}
+
+/// A material that failed to decode is decoded again once its own file changes.
+#[test]
+fn an_invalidated_broken_asset_is_retried() {
+    let engine = Engine::new(&[(BROKEN_MATERIAL, b"not a material".to_vec())]);
+    let broken = NamedAsset::asset(uuid_of(BROKEN_MATERIAL), kinds::MATERIAL);
+    engine.svc().request_named(broken);
+    assert_eq!(engine.frame(), 1);
+    assert_eq!(
+        engine.svc().request_named(broken),
+        RequestState::Failed,
+        "the premise: it failed"
+    );
+
+    engine.svc().invalidate(&broken.uuid);
+
+    assert!(
+        !engine.svc().has_failed(&broken.uuid),
+        "its failure is forgotten"
+    );
+    assert_eq!(engine.svc().request_named(broken), RequestState::Pending);
+    assert_eq!(engine.frame(), 1, "its decode is filed again");
+}
+
+/// A container opened to read its parts is closed once every part it served
+/// is freed from the store; while one part is still held, it stays open.
+#[test]
+fn a_container_is_closed_with_its_last_freed_part() {
+    let (gltf, bin) = triangle_gltf("tri.bin");
+    let engine = Engine::new(&[("models/tri.gltf", gltf), ("models/tri.bin", bin)]);
+    engine.svc().register_default_decoders(engine._dir.path());
+    let file = uuid_of("models/tri.gltf");
+    let mesh = AssetUUID::sub_asset(file, "mesh0/prim0");
+    let scene = AssetUUID::sub_asset(file, "scene");
+    assert!(
+        engine.svc().load::<Mesh>(&mesh).is_ok(),
+        "the mesh part loads"
+    );
+    assert!(
+        engine
+            .svc()
+            .load::<khora_data::scene::PrefabAsset>(&scene)
+            .is_ok(),
+        "the scene part loads"
+    );
+    assert!(
+        engine.svc().opened.contains_key(&file),
+        "the premise: the glTF is open"
+    );
+
+    free(&engine.store, kinds::MESH, mesh);
+    engine.frame();
+    assert!(
+        engine.svc().opened.contains_key(&file),
+        "the scene part is still held: the glTF stays open"
+    );
+
+    free(&engine.store, kinds::PREFAB, scene);
+    engine.frame();
+    assert!(
+        !engine.svc().opened.contains_key(&file),
+        "its last part freed, the glTF is closed"
     );
 }

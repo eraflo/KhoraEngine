@@ -448,12 +448,13 @@ fn the_intake_records_the_files_a_container_read_beside_it() {
 // ─── Failures ───────────────────────────────────────────────────────────────
 
 /// **A decode that failed is recorded: the asset answers `Failed` and files
-/// nothing, until an asset changes.** The font is indexed, then its file
+/// nothing, until it changes.** The font is indexed, then its file
 /// disappears: its decode fails off the frame, the intake records it —
-/// `has_failed` — and asking again costs nothing. An invalidation forgets
-/// the failure: the next request is filed again.
+/// `has_failed` — and asking again costs nothing. Another asset's
+/// invalidation keeps the failure; the font's own forgets it: the next
+/// request is filed again.
 #[test]
-fn a_failed_decode_answers_failed_until_an_asset_changes() {
+fn a_failed_decode_answers_failed_until_it_changes() {
     let project = Project::new(&[(FONT, FONT_BYTES)]);
     project.remove(FONT);
     let mut world = World::new();
@@ -474,8 +475,18 @@ fn a_failed_decode_answers_failed_until_an_asset_changes() {
     project
         .svc()
         .invalidate(&AssetUUID::new_v5("fonts/other.ttf"));
+    assert!(
+        project.svc().has_failed(&font()),
+        "a change to another asset keeps it"
+    );
+    assert!(project.filed().is_empty(), "and files nothing");
 
-    assert!(!project.svc().has_failed(&font()), "a change forgets it");
+    project.svc().invalidate(&font());
+
+    assert!(
+        !project.svc().has_failed(&font()),
+        "a change to it forgets it"
+    );
     assert_eq!(answer(&project.svc().request::<Font>(&font())), "Pending");
     assert_eq!(project.filed().len(), 1, "it is asked for again");
 }
@@ -787,8 +798,8 @@ fn a_gltf_whose_buffer_changed_while_its_first_decode_is_in_flight_is_never_inst
 }
 
 /// **A failure decoded before a change lands after it without sticking.**
-/// A change forgets every failure, since a file one asset reads besides its
-/// own may be what failed it: a glTF exported before its buffer fails to
+/// A decode in flight when a file it read changes is never taken as the
+/// answer, failed or not: a glTF exported before its buffer fails to
 /// decode; the buffer is written and announced while that decode is in
 /// flight. The glTF is asked for again, and decodes, rather than answering
 /// `Failed` until some other file changes.
@@ -812,6 +823,38 @@ fn a_failure_decoded_before_its_missing_buffer_appeared_does_not_stick() {
         settled_second_corner_x(&project, &mut world, &file),
         1.0,
         "the glTF decodes once its buffer is there"
+    );
+}
+
+/// **A glTF that failed on its broken buffer is decoded again once the buffer is fixed.**
+///
+/// The failure landed before the change: the buffer is no asset, so only
+/// the glTF reading it can carry the failure away.
+#[test]
+fn a_failure_on_a_broken_buffer_is_retried_when_the_buffer_changes() {
+    let (gltf, bin) = triangle_gltf_with_buffer("tri.bin");
+    let project = Project::new(&[("models/tri.gltf", &gltf), ("models/tri.bin", b"short")]);
+    project.svc().register_default_decoders(project.root());
+    let file = AssetUUID::new_v5("models/tri.gltf");
+    let mut world = World::new();
+    assert_eq!(answer(&project.svc().request::<Mesh>(&file)), "Pending");
+    project.background();
+    project.intake(&mut world);
+    assert_eq!(
+        answer(&project.svc().request::<Mesh>(&file)),
+        "Failed",
+        "the premise: a buffer shorter than the glTF says fails it"
+    );
+
+    project.write("models/tri.bin", &bin);
+    project
+        .svc()
+        .invalidate_through("models/tri.bin", &AssetUUID::new_v5);
+
+    assert_eq!(
+        answer(&project.svc().request::<Mesh>(&file)),
+        "Pending",
+        "the buffer it reads changed: the glTF is asked again"
     );
 }
 

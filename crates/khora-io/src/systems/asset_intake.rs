@@ -29,10 +29,21 @@ use crate::asset::AssetService;
 
 /// Takes in every decode the reserve holds into the runtime's asset service and store.
 ///
+/// First the service forgets what was freed out of the store it decodes into.
 /// Nothing without a reserve, a service or a store.
 pub fn take_in_decoded(runtime: &Runtime) {
     // A service handed over since the last boundary is served from now on.
     crate::asset::attach_decoding(runtime);
+    // What the engine freed out of the store the service decodes into, it serves no more.
+    if let (Some(service), Some(store)) = (
+        runtime.services.get::<Arc<Mutex<AssetService>>>(),
+        runtime.resources.get::<AssetStore>(),
+    ) {
+        let mut service = service.lock_recovered();
+        if service.store().is_same(store) {
+            service.forget_freed();
+        }
+    }
     let Some(reserve) = runtime.look_up::<Reserve>() else {
         return;
     };

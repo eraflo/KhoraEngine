@@ -22,9 +22,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::AssetUUID;
+use khora_core::Runtime;
+use khora_data::assets::{AssetEviction, LivenessConfig};
 use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::{
-    capture_subtree, write_scene_file, CompactEncoding, PrefabSource, SceneRecord,
+    capture_subtree, instantiate_prefab, write_scene_file, CompactEncoding, PrefabAsset,
+    PrefabSource, SceneRecord,
 };
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::serialization::{prefab_catalog, read_prefab, AssetPrefabs};
@@ -152,6 +155,62 @@ fn an_asset_that_is_not_a_prefab_is_refused() {
         "a scene was read as a prefab"
     );
     assert!(prefabs.prefab(AssetUUID::new()).is_err());
+}
+
+/// **A prefab freed while its instances live is read again at its next use.**
+///
+/// An instance links to its prefab by id, which names no copy: nothing
+/// naming the prefab, its stored copy is freed once it has slept. Read again,
+/// it is decoded from its file anew and is the record first read.
+#[test]
+fn a_freed_prefab_is_read_again_at_its_next_use() {
+    let project = Project::new();
+    let written = named_prefab("Bullet");
+    project.write("prefabs/bullet.kprefab", &written);
+    let assets = Arc::new(Mutex::new(project.open()));
+    let prefabs = AssetPrefabs::new(Arc::clone(&assets));
+    let bullet = AssetUUID::new_v5("prefabs/bullet.kprefab");
+    let mut world = World::new();
+    for _ in 0..2 {
+        instantiate_prefab(&mut world, bullet, &prefabs).expect("the bullet is placed");
+    }
+    let store = assets.lock().expect("the service").store().clone();
+    let held = || {
+        store
+            .store::<PrefabAsset>()
+            .read()
+            .expect("the prefab store")
+            .contains(&bullet)
+    };
+    assert!(held(), "the premise: the prefab read is held");
+    let mut runtime = Runtime::default();
+    runtime.resources.insert(store.clone());
+    runtime.resources.insert(LivenessConfig {
+        min_dormant_runs: 0,
+        max_dormant_seconds: 0.0,
+        frees_per_run: 16,
+    });
+    let mut eviction = AssetEviction::new();
+
+    for _ in 0..3 {
+        eviction.tick(&world, &runtime);
+    }
+    assert!(
+        !held(),
+        "nothing names the prefab: its copy is freed while its instances live"
+    );
+
+    let loads = assets.lock().expect("the service").load_count();
+    assert_eq!(
+        read_prefab(&mut assets.lock().expect("the service"), bullet),
+        Ok(written),
+        "read again, it is the record first read"
+    );
+    assert_eq!(
+        assets.lock().expect("the service").load_count(),
+        loads + 1,
+        "decoded again from its file"
+    );
 }
 
 /// **`read_prefab` reads a prefab from a service**, and refuses a scene and

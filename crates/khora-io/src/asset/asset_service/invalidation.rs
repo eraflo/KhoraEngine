@@ -20,7 +20,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{AssetSource, AssetUUID};
 use khora_core::event::Channel;
 
 use super::AssetService;
@@ -66,9 +66,11 @@ impl AssetService {
         rel_fwd: Option<&str>,
         uuid_of: &dyn Fn(&str) -> Option<AssetUUID>,
     ) -> bool {
-        self.failed.clear();
-        // What failed or was in flight may come now: the references are read again.
+        // What was in flight may come now: the references are read again.
         self.reconcile = true;
+        if self.reader.index.get_metadata(&uuid).is_none() {
+            self.forget_container_failures();
+        }
         let mut any = false;
         let mut pending = vec![uuid];
         let mut seen = HashSet::new();
@@ -98,14 +100,44 @@ impl AssetService {
         any
     }
 
+    /// Forgets the failures of every container and of the parts they hold.
+    ///
+    /// For a changed file the index does not list (a glTF's `.bin`): only a
+    /// container reads such a file, and one whose decode failed recorded none
+    /// of the files it read, so any of them may succeed now.
+    fn forget_container_failures(&mut self) {
+        let reader = Arc::clone(&self.reader);
+        self.failed.retain(|(failed, _)| {
+            let part = matches!(
+                reader
+                    .index
+                    .get_metadata(failed)
+                    .and_then(|meta| meta.default_source()),
+                Some(AssetSource::Sub { .. })
+            );
+            !part && reader.opener_of(failed).is_err()
+        });
+    }
+
     /// Drops and announces `uuid` and every sub-asset it served.
     fn invalidate_file(&mut self, uuid: &AssetUUID) -> bool {
         let mut any = self.opened.remove(uuid).is_some();
+        // Its bytes changed: a decode of it, or of a part it holds, that
+        // failed may succeed now, served before or not.
+        let index = Arc::clone(&self.reader.index);
+        self.failed.retain(|(failed, _)| {
+            failed != uuid
+                && !matches!(
+                    index.get_metadata(failed).and_then(|meta| meta.default_source()),
+                    Some(AssetSource::Sub { container, .. }) if container == uuid
+                )
+        });
         let subs = self.served_subs.get(uuid);
         for target in std::iter::once(uuid).chain(subs.into_iter().flatten()) {
             // A decode in flight that read it is of the bytes before the
             // change: it is never installed.
             self.generations.bump(target);
+            self.failed.retain(|(uuid, _)| uuid != target);
             let held = self.current.len();
             self.current.retain(|(uuid, _)| uuid != target);
             any |= self.current.len() != held;

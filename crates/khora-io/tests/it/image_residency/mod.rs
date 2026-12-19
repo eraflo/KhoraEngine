@@ -33,8 +33,8 @@ use khora_core::renderer::api::resource::{
 };
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
+use khora_data::assets::LivenessConfig;
 use khora_data::ecs::{DataSystemRegistration, Observer, SystemContext, World};
-use khora_data::gpu::LivenessConfig;
 
 /// The side of the atlas most tests fill: it holds four [`SIDE`]-pixel
 /// images, two on each of two rows.

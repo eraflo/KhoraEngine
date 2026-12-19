@@ -16,8 +16,10 @@
 //! first, once it has slept long enough, a bounded number a run.
 
 use super::*;
+use crate::assets::eviction::Holder;
+use crate::assets::LivenessConfig;
 use crate::assets::NamedSet;
-use crate::gpu::LivenessConfig;
+use crate::residency::runner::Superseded;
 use crate::residency::ResidencyRegistration;
 
 /// A liveness whose copies sleep `runs` maintenance runs and `seconds` of real time, sixteen freed a run.
@@ -54,9 +56,11 @@ fn overflow_leaves(rig: &Rig, uuid: AssetUUID) {
 /// **The eviction frees the copies nothing wants through release, dependents first.**
 ///
 /// Twenty branches, each depending on its own leaf, are named by a resource
-/// that then goes. Each maintenance frees at most sixteen copies: the
-/// branches first, then the leaves no branch depends on any more. Every
-/// copy is released once, through its residency's release.
+/// that then goes. Each maintenance frees at most sixteen copies, the
+/// sources nothing names any more among them: the branch copies first, then
+/// the leaf copies no branch depends on any more, a device copy before a
+/// source that fell asleep in the same run. Every copy is released once,
+/// through its residency's release.
 #[test]
 fn eviction_frees_unnamed_copies_through_release_dependents_first() {
     let mut rig = Rig::new();
@@ -97,18 +101,17 @@ fn eviction_frees_unnamed_copies_through_release_dependents_first() {
         "the premise: sixteen copies freed a run"
     );
     let mut ticks = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         let before = rig.bench().events().len();
         let freed = rig.maintenance_with(&mut eviction);
         let events = rig.bench().events()[before..].to_vec();
         ticks.push((freed, events));
     }
 
-    let counts: Vec<(usize, usize, usize)> = ticks
+    let counts: Vec<(usize, usize)> = ticks
         .iter()
-        .map(|(freed, events)| {
+        .map(|(_, events)| {
             (
-                *freed,
                 Bench::released_in(events, Branch::NAME).len(),
                 Bench::released_in(events, Leaf::NAME).len(),
             )
@@ -116,9 +119,16 @@ fn eviction_frees_unnamed_copies_through_release_dependents_first() {
         .collect();
     assert_eq!(
         counts,
-        vec![(16, 16, 0), (16, 4, 12), (8, 0, 8)],
-        "(freed, branches, leaves) per maintenance: sixteen at most, branches first"
+        vec![(16, 0), (4, 12), (0, 4), (0, 4)],
+        "(branches, leaves) released per maintenance: sixteen frees at most, the sources \
+         nothing names taking their share, branches first"
     );
+    for ((freed, _), (branches, leaves)) in ticks.iter().zip(&counts) {
+        assert!(
+            *freed >= branches + leaves,
+            "every copy released is counted freed: {freed} < {branches} + {leaves}"
+        );
+    }
     let (_, second) = &ticks[1];
     let first_leaf = second.iter().position(
         |event| matches!(event, Event::Released { residency, .. } if *residency == Leaf::NAME),
@@ -542,6 +552,93 @@ fn evict_copy_takes_off_and_releases_a_held_copy() {
     );
 }
 
+/// **`holds_made_from` sees a copy of a source held, in flight or kept superseded, and nothing else.**
+///
+/// A leaf with no copy holds nothing made from it. Its copy held, filed in
+/// flight, or kept superseded by a newer one, each holds it; another leaf's
+/// copies never do, nor does another residency's.
+#[test]
+fn holds_made_from_sees_a_copy_held_in_flight_or_superseded() {
+    let rig = Rig::new();
+    let [acorn, nut] = ["leaves/acorn", "leaves/nut"].map(AssetUUID::new_v5);
+    rig.land_leaf(acorn, "acorn");
+    rig.land_leaf(nut, "nut");
+    let leaves = copies_of(Leaf::NAME);
+    let ledger = rig.store.ledger::<ResidencyLedger<Leaf>>();
+    let generation = rig
+        .store
+        .store::<LeafSource>()
+        .read()
+        .expect("the leaf store")
+        .generation(&acorn)
+        .expect("the premise: the leaf is stored");
+    let copy = || {
+        AssetHandle::new(LeafCopy(Made {
+            id: 7,
+            label: "acorn",
+        }))
+    };
+
+    assert!(
+        !leaves.holds_made_from(&rig.store, acorn),
+        "no copy of the leaf exists"
+    );
+
+    rig.store
+        .store::<LeafCopy>()
+        .write()
+        .expect("the leaf copies")
+        .insert(acorn, copy());
+    assert!(
+        leaves.holds_made_from(&rig.store, acorn),
+        "its copy is held"
+    );
+    assert!(
+        !leaves.holds_made_from(&rig.store, nut),
+        "a copy of another leaf holds nothing made from this one"
+    );
+    assert!(
+        !copies_of(Branch::NAME).holds_made_from(&rig.store, acorn),
+        "the branches hold no copy of a leaf"
+    );
+    rig.store
+        .store::<LeafCopy>()
+        .write()
+        .expect("the leaf copies")
+        .remove(&acorn);
+    assert!(
+        !leaves.holds_made_from(&rig.store, acorn),
+        "its copy gone, nothing holds it"
+    );
+
+    ledger.file_in_flight(acorn, generation, Vec::new());
+    assert!(
+        leaves.holds_made_from(&rig.store, acorn),
+        "its copy is in flight"
+    );
+    assert!(ledger.take_in_flight(&acorn).is_some());
+    assert!(
+        !leaves.holds_made_from(&rig.store, acorn),
+        "its copy landed nowhere, nothing holds it"
+    );
+
+    ledger.supersede(Superseded {
+        uuid: acorn,
+        generation,
+        copy: copy(),
+        with: Vec::new(),
+    });
+    assert!(
+        leaves.holds_made_from(&rig.store, acorn),
+        "its copy is kept superseded"
+    );
+    assert!(ledger.release_superseded(acorn, generation).is_some());
+    assert!(
+        !leaves.holds_made_from(&rig.store, acorn),
+        "its superseded copy released, nothing holds it"
+    );
+}
+
 /// **A sleeping dependency stays resident through a resync of its residency's arrivals.**
 ///
 /// A leaf only a branch was made on: nothing names the branch, it is freed,
@@ -577,7 +674,10 @@ fn a_sleeping_dependency_stays_resident_through_a_resync() {
     rig.frame();
     rig.maintenance_with(&mut eviction);
     assert!(
-        eviction.dormancy().dormant(Leaf::NAME, acorn).is_some(),
+        eviction
+            .dormancy()
+            .dormant(Holder::Copies(Leaf::NAME), acorn)
+            .is_some(),
         "the premise: the leaf, wanted by no branch any more, sleeps"
     );
 
