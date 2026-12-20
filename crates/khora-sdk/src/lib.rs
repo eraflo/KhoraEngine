@@ -77,6 +77,8 @@ mod run_default;
 mod runtime_config;
 pub mod scripts;
 mod traits;
+mod unregistered_asset;
+mod unregistered_reason;
 mod vessel;
 mod window_provider;
 pub mod winit_adapters;
@@ -91,6 +93,8 @@ pub use runtime_config::{
     RuntimeConfig, DEFAULT_GAME_VERSION, DEFAULT_SCENE_REL_PATH, RUNTIME_CONFIG_FILE,
 };
 pub use traits::{EngineApp, PhaseProvider, WindowProvider};
+pub use unregistered_asset::UnregisteredAsset;
+pub use unregistered_reason::UnregisteredReason;
 
 /// The engine's version, as the SDK was built: what an application that does
 /// not name its game's version is versioned by.

@@ -55,6 +55,7 @@ fn is_application_handler<T: winit::application::ApplicationHandler>() {}
 fn is_clone<T: Clone>() {}
 fn is_debug<T: std::fmt::Debug>() {}
 fn is_default<T: Default>() {}
+fn is_error<T: std::error::Error>() {}
 fn is_window_provider<T: khora_sdk::WindowProvider>() {}
 
 // ---------------------------------------------------------------------------
@@ -102,6 +103,19 @@ fn declared_component_error_variants(x: &khora_sdk::DeclaredComponentError) {
         khora_sdk::DeclaredComponentError::Refused(error) => {
             let _: &khora_data::ecs::RowError = error;
         }
+    }
+}
+
+fn unregistered_asset_fields(x: &khora_sdk::UnregisteredAsset) {
+    let _: &khora_core::asset::AssetKind = &x.kind;
+    let _: &&'static str = &x.value;
+    let _: &khora_sdk::UnregisteredReason = &x.reason;
+}
+
+fn unregistered_reason_variants(x: &khora_sdk::UnregisteredReason) {
+    match x {
+        khora_sdk::UnregisteredReason::NotRegistered => {}
+        khora_sdk::UnregisteredReason::OtherType => {}
     }
 }
 
@@ -593,7 +607,7 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::GameWorld::spawn::<khora_sdk::prelude::ecs::Transform>;
     let _ = khora_sdk::GameWorld::despawn;
     let _ = khora_sdk::GameWorld::spawn_camera;
-    let _ = khora_sdk::GameWorld::add_mesh;
+    let _ = khora_sdk::GameWorld::add_asset::<khora_sdk::Mesh>;
     let _ = khora_sdk::GameWorld::pin::<khora_sdk::Mesh>;
     let _ = khora_sdk::GameWorld::unpin;
     let _ = khora_sdk::GameWorld::set_assets;
@@ -605,6 +619,14 @@ fn module_crate_root_paths_still_resolve() {
     let _ = declared_component_error_variants as fn(&khora_sdk::DeclaredComponentError);
     is_clone::<khora_sdk::DeclaredComponentError>();
     is_debug::<khora_sdk::DeclaredComponentError>();
+    let _ = type_name::<khora_sdk::UnregisteredAsset>();
+    let _ = unregistered_asset_fields as fn(&khora_sdk::UnregisteredAsset);
+    is_clone::<khora_sdk::UnregisteredAsset>();
+    is_error::<khora_sdk::UnregisteredAsset>();
+    let _ = type_name::<khora_sdk::UnregisteredReason>();
+    let _ = unregistered_reason_variants as fn(&khora_sdk::UnregisteredReason);
+    is_clone::<khora_sdk::UnregisteredReason>();
+    is_debug::<khora_sdk::UnregisteredReason>();
     let _ = khora_sdk::GameWorld::remove_component::<khora_sdk::prelude::ecs::Transform>;
     let _ = khora_sdk::GameWorld::query::<&'static khora_sdk::prelude::ecs::Transform>;
     let _ = khora_sdk::GameWorld::query_mut::<&'static mut khora_sdk::prelude::ecs::Transform>;

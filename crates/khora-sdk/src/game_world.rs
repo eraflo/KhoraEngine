@@ -14,16 +14,16 @@
 
 //! [`GameWorld`], the game's typed facade over the ECS world, and its game saves.
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, InlineMaterial, Material};
 use khora_core::ecs::entity::EntityId;
-use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_core::script::ScriptValue;
 use khora_core::sync::RwLockExt;
-use khora_data::assets::{AssetPins, SavedLocalSource};
+use khora_data::assets::{AssetPins, AssetValueRegistration, SavedLocalSource};
 use khora_data::ecs::{
     AssetRef, Camera, Component, ComponentBundle, ComponentKey, GlobalTransform, Mut, Query,
     QueryMut, ReadOnlyWorldQuery, RowError, ScriptRole, Transform, World, WorldQuery,
@@ -34,6 +34,8 @@ use khora_data::scene::{NoPrefabs, PrefabSource};
 use khora_data::AssetStore;
 use khora_io::scene_loads::{LoadOutcome, SceneLoadHub};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
+
+use crate::{UnregisteredAsset, UnregisteredReason};
 
 /// Why [`GameWorld::add_declared_component`] attached nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,15 +118,17 @@ impl GameWorld {
         }
     }
 
-    /// Publishes this world's meshes made in code in `assets`, the engine's asset store.
+    /// Publishes this world's values made in code in `assets`, the engine's asset store.
     ///
-    /// The engine sets its store on the world it runs, so what
-    /// [`add_mesh`](Self::add_mesh) publishes is resolved, made resident and drawn.
+    /// The engine sets its store on the world it runs, before the app's
+    /// setup, so what [`add_asset`](Self::add_asset) publishes is resolved,
+    /// made resident and used. The store replaces the world's: a value added
+    /// before this call stays in the old store, out of the engine's reach.
     pub fn set_assets(&mut self, assets: AssetStore) {
         self.assets = assets;
     }
 
-    /// Returns the asset store this world's meshes made in code are published in.
+    /// Returns the asset store this world's values made in code are published in.
     pub fn assets(&self) -> &AssetStore {
         &self.assets
     }
@@ -196,31 +200,50 @@ impl GameWorld {
     // Asset Management
     // ─────────────────────────────────────────────────────────────────────
 
-    /// Publishes `mesh` in this world's asset store and returns the reference naming it.
+    /// Publishes `value` in this world's asset store and returns the reference naming it.
     ///
-    /// Attach the returned reference (its [`AssetRef::Made`] form) to an entity
-    /// to draw that entity with the mesh. The store ([`assets`](Self::assets)) holds its only copy:
-    /// a scene or a game save leaves the reference out, reported not saved; a
-    /// `FastestLoad` snapshot, read back in the same session, keeps it.
+    /// Any kind whose values are bound to `A` (`AssetValueRegistration::of::<A>()`)
+    /// can be added: a mesh, a texture, a sound, a game's own kind. The returned
+    /// reference is [`AssetRef::Made`]: the store ([`assets`](Self::assets))
+    /// holds the value's only copy, kept while something names it; a scene or
+    /// a game save leaves the reference out, reported not saved.
+    ///
+    /// # Errors
+    ///
+    /// [`UnregisteredAsset`] when no stored value of `A`'s kind is registered,
+    /// or the kind's values are of another type: such a value would be stored
+    /// and never freed, so nothing is stored.
     ///
     /// # Examples
     ///
     /// ```rust,ignore
     /// // `mesh` is CPU-side geometry you have built or loaded.
-    /// let mesh_ref = world.add_mesh(mesh);
+    /// let mesh_ref = world.add_asset(mesh)?;
     /// let entity = world.spawn((Transform::identity(), mesh_ref));
     /// ```
     ///
     /// For the common case of built-in shapes, prefer the procedural helpers
     /// [`spawn_plane`](crate::spawn_plane), [`spawn_cube_at`](crate::spawn_cube_at),
     /// and [`spawn_sphere`](crate::spawn_sphere), which attach the mesh for you.
-    pub fn add_mesh(&mut self, mesh: Mesh) -> AssetRef<Mesh> {
+    pub fn add_asset<A: Asset>(&mut self, value: A) -> Result<AssetRef<A>, UnregisteredAsset> {
+        let refused = |reason| UnregisteredAsset {
+            kind: A::KIND,
+            value: std::any::type_name::<A>(),
+            reason,
+        };
+        match AssetValueRegistration::of_kind(A::KIND) {
+            None => return Err(refused(UnregisteredReason::NotRegistered)),
+            Some(registration) if (registration.value)() != TypeId::of::<A>() => {
+                return Err(refused(UnregisteredReason::OtherType))
+            }
+            Some(_) => {}
+        }
         let uuid = AssetUUID::new();
         self.assets
-            .store::<Mesh>()
+            .store::<A>()
             .write_recovered()
-            .insert(uuid, AssetHandle::new(mesh));
-        AssetRef::Made(uuid)
+            .insert(uuid, AssetHandle::new(value));
+        Ok(AssetRef::Made(uuid))
     }
 
     /// Pins what `asset` names under `scope`, keeping it in memory until that scope is unpinned.

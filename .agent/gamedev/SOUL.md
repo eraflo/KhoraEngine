@@ -55,7 +55,7 @@ The SDK surface a game's Rust uses:
 | **Entry** | `run_default()` (what `khora-runtime` runs), or `run_winit::<WinitWindowProvider, MyGame>(bootstrap)`. |
 | **App traits** | `EngineApp` (requires `PhaseProvider`): `window_config`, `game_identity`, `keeps_user_files`, `new`, `setup`, `provide`, `update`, `startup_ready`, `on_shutdown`. |
 | **Assets** | `open_game_assets::<MyGame>(runtime, dir)` in the bootstrap closure — the signed pack, or loose `assets/`. |
-| **World** | `GameWorld` — `spawn`, `add_component`, `add_declared_component`, `get_component(_mut)`, `update_transform`, `set_parent`, `add_material`, `query(_mut)`, `save_game`/`load_game`/`file_load_game`. |
+| **World** | `GameWorld` — `spawn`, `add_component`, `add_declared_component`, `get_component(_mut)`, `update_transform`, `set_parent`, `add_material`, `add_asset`, `query(_mut)`, `save_game`/`load_game`/`file_load_game`. |
 | **Spawning** | `Vessel::at(world, pos).with_component(..).build()`; `spawn_plane`, `spawn_cube_at`, `spawn_sphere`. |
 | **Prelude** | `prelude::{ecs, materials, math}` modules, `InputEvent`, `KeyCode`, `MouseButton`, `SharedTime`, `SaaTrackingAllocator`. |
 | **Families** | `Activation` (`activate`, `deactivate`, `scope`) from `runtime.resources` — every family starts on. |

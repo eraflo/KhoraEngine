@@ -154,7 +154,7 @@ needs to resume a game instead of restarting it.
 ### What is not saved
 
 Provenance decides by component. One value of a saved component can still be
-out of reach of every file: a **mesh made in code** (`GameWorld::add_mesh`)
+out of reach of every file: a **value made in code** (`GameWorld::add_asset`)
 lives only in the session's asset store, and its entity names it with
 `AssetRef::Made(uuid)`, as a material made in code is. Writing that uuid down
 would save a reference no load could resolve. Such a value is **session-only**,

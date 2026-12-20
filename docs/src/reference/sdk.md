@@ -209,7 +209,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 | Queries | `query::<...>()`, `query_mut::<...>()` |
 | Transforms | `sync_global_transform`, `update_transform` |
 | Hierarchy | `set_parent` |
-| Assets | `add_mesh` (a mesh made in code: published in the world's asset store, returned as an `AssetRef::<Mesh>::Made` that saves leave out — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
+| Assets | `add_asset` (a value made in code, of any kind whose values are registered: published in the world's asset store, returned as an `AssetRef::<A>::Made` that saves leave out; a kind with no `AssetValueRegistration` for `A` is refused with `UnregisteredAsset`, naming the kind, and nothing is stored — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
 | Game saves | `save_game`, `load_game`; `file_load_game` and `take_load_outcome` to load one off the frame |
 | Internal | `inner_world`, `inner_world_mut` (low-level; prefer the wrapped surface) |
 

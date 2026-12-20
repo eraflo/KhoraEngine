@@ -73,5 +73,5 @@ Handle it as "not loaded".
   `AssetEviction`, and read it — with your reader declared, `get` still finds it;
   without, `is_shed` is true.
 
-A value made in code (`add_mesh`), or one your game stored itself, is never
+A value made in code (`add_asset`), or one your game stored itself, is never
 shed: only a value read from a file or a local source can be put back as it was.

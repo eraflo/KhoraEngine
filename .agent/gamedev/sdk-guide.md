@@ -197,6 +197,7 @@ binary never reads loose files.
 | Attach a script's component | `add_declared_component(e, "Hover", &[("speed", ScriptValue::Float(0.9))])` → `Result<(), DeclaredComponentError>` |
 | Hierarchy | `set_parent(child, Some(parent))` |
 | Materials | `add_material(StandardMaterial { … })` → `AssetRef<Box<dyn Material>>`; a mesh with no material is not drawn |
+| Values made in code | `add_asset(value)?` → `AssetRef::<A>::Made` for any kind whose values are registered (mesh, texture, sound, a game's own); `Err(UnregisteredAsset)` names a kind with no `AssetValueRegistration::of::<A>()`; saves leave it out, reported `NotSaved` |
 | Despawn | `despawn(e)` |
 
 `add_declared_component` takes a component an Ergon script declares (a `behavior` or a `component`);

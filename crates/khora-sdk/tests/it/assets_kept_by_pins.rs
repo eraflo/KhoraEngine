@@ -114,7 +114,9 @@ impl khora_sdk::EngineApp for PinsInSetup {
         }
     }
     fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let mesh = world.add_mesh(triangle(0.0));
+        let mesh = world
+            .add_asset(triangle(0.0))
+            .expect("a mesh is a registered kind");
         let entity = world.spawn((
             Transform::identity(),
             GlobalTransform::identity(),
@@ -210,7 +212,11 @@ impl khora_sdk::EngineApp for TwoLevels {
         }
     }
     fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let [a, b] = [0.0, 1.0].map(|x| world.add_mesh(triangle(x)));
+        let [a, b] = [0.0, 1.0].map(|x| {
+            world
+                .add_asset(triangle(x))
+                .expect("a mesh is a registered kind")
+        });
         let level1 = [&a, &b]
             .map(|mesh| {
                 world.spawn((
@@ -266,7 +272,9 @@ fn a_level_transition_keeps_the_shared_assets() {
     );
 
     let world = engine.game_world_mut().expect("a game world");
-    let c = world.add_mesh(triangle(2.0));
+    let c = world
+        .add_asset(triangle(2.0))
+        .expect("a mesh is a registered kind");
     world.pin(LEVEL2, &b);
     world.pin(LEVEL2, &c);
     for entity in level1 {

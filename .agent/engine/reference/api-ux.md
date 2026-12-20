@@ -41,6 +41,9 @@ private.
   hidden. Game code sees only the public API. Add a re-export only when game code genuinely needs the type.
 - Prefer ergonomic builders (`Vessel::at(world, pos).with_component(..).build()`) and a clean `prelude`.
 - `#[non_exhaustive]` on public enums/structs likely to grow; newtype IDs, no bare integers.
+- **One way to add a value made in code, for every kind:** `GameWorld::add_asset<A>` stores it as `AssetRef::Made`
+  when `AssetValueRegistration::of::<A>()` binds its kind, else returns `UnregisteredAsset` (a value no
+  registration frees would leak). No per-kind `add_*` for stored values; `add_material` stays the inline form.
 - `#![warn(missing_docs)]` is on — every public item needs rustdoc with a compiling `# Examples` block.
 - Keep the gamedev profile ([`../../gamedev/`](../../gamedev/)) in sync: a public-API change should be
   reflected in the gamedev `sdk-guide.md` and skills.

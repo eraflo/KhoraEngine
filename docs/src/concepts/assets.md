@@ -567,7 +567,7 @@ swapped back finds it still there; an app sets its own times in
 `EngineApp::provide` by inserting a `LivenessConfig` (`khora_sdk::LivenessConfig`).
 No budget is read: the DCC lends memory to the
 agents, never to the data layer, and a copy goes by its own age. A value made in
-code (`add_mesh`) that nothing names is freed the same way; named afterwards, it
+code (`add_asset`) that nothing names is freed the same way; named afterwards, it
 is reported missing, never silently drawn as nothing.
 
 ## Under the hood
