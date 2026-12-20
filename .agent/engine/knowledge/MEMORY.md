@@ -4,10 +4,14 @@ Living state of the engine. Update when state changes (build status, latest work
 Deep history lives in git and `docs/plans/`.
 
 ## Current state
-- **Branch**: `dev` at `2520b458`, in step with `origin/dev`.
-- **Build**: `cargo gate` green (8748 tests, 12 doc, xtask 202). Treat the live count as truth.
+- **Branch**: `dev` at `34e87849`, in step with `origin/dev`.
+- **Build**: `cargo gate` green (8876 tests, 12 doc, xtask 202). Treat the live count as truth.
+- **Next on the asset pipeline**: G6 (editor, Ergon, SDK: `AssetKindEditor`, Ergon kinds by name, `add_asset`),
+  G7 (scripts as an asset kind), G8 (remaining A+ items, the "add an asset kind" how-to). Spec:
+  `docs/research/2026-11-26_generic-asset-pipeline.md` §8.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
-  own equirect upload).
+  own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
+  was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
 
 ## Latest work (2026-12-20) — asset liveness (G5)
 - **One rule for every copy**: a copy lives while something names it (component, resource, script field, a value
