@@ -39,14 +39,14 @@ pub(super) fn domain_registration(name: &syn::Ident, domain: Option<&syn::Ident>
 
 /// Returns the `ComponentRegistration` of `name`, saved through its mirror `serializable_name`.
 ///
-/// It carries `field_schema`, the schema traced once into the static
-/// `schema_cell`, and the check `attrs` declare.
+/// It carries `field_schema`, the schema the generated `traced_of` traces
+/// once, and the check `attrs` declare.
 pub(super) fn component_registration(
     name: &syn::Ident,
     serializable_name: &syn::Ident,
     attrs: &ComponentAttrs,
     field_schema: &impl ToTokens,
-    schema_cell: &syn::Ident,
+    traced_of: &syn::Ident,
 ) -> impl ToTokens {
     let provenance_ident = &attrs.provenance;
     let formerly = &attrs.formerly;
@@ -86,39 +86,25 @@ pub(super) fn component_registration(
                     })
                 },
                 schema: || {
-                    crate::scene::schema::traced_once::<#serializable_name>(
-                        &#schema_cell,
-                        stringify!(#name),
-                    )
+                    #traced_of()
                     .fingerprint
                 },
                 schema_complete: || {
-                    crate::scene::schema::traced_once::<#serializable_name>(
-                        &#schema_cell,
-                        stringify!(#name),
-                    )
+                    #traced_of()
                     .complete
                 },
                 names_assets: || {
-                    crate::scene::schema::traced_once::<#serializable_name>(
-                        &#schema_cell,
-                        stringify!(#name),
-                    )
+                    #traced_of()
                     .names_assets
                 },
+                asset_paths: || #traced_of().asset_paths.as_slice(),
                 unsupported_shape: || {
-                    crate::scene::schema::traced_once::<#serializable_name>(
-                        &#schema_cell,
-                        stringify!(#name),
-                    )
+                    #traced_of()
                     .unsupported
                     .as_deref()
                 },
                 schema_stopped_at: || {
-                    crate::scene::schema::traced_once::<#serializable_name>(
-                        &#schema_cell,
-                        stringify!(#name),
-                    )
+                    #traced_of()
                     .stopped_at
                     .as_deref()
                 },

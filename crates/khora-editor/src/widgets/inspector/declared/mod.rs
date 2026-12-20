@@ -18,8 +18,11 @@
 
 mod asset_slot;
 mod fields;
+mod held;
 mod hints;
 mod ranged;
+mod slot_context;
+mod slot_edit;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,8 +38,11 @@ use super::card::{render_card, CardAction, CardHead, CardPrefab};
 use super::display::icon_for_domain_tag;
 use super::walker::{FieldAction, Marks};
 use crate::widgets::{Column, Painter};
-use asset_slot::SlotMemory;
+pub(crate) use asset_slot::{render_slot, SlotMemory};
 use fields::{render_field, FieldContext};
+pub(crate) use held::Held;
+pub(crate) use slot_context::SlotContext;
+pub(crate) use slot_edit::SlotEdit;
 
 /// Returns the tag a card's header carries for the part its component plays.
 pub fn kind_tag(kind: DeclaredCardKind) -> &'static str {

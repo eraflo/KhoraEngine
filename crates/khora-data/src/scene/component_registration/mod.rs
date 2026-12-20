@@ -114,6 +114,12 @@ pub struct ComponentRegistration {
     /// [`AssetReferenceRegistration`](crate::assets::AssetReferenceRegistration).
     pub names_assets: fn() -> bool,
 
+    /// Where the component's saved form holds asset references, each with the
+    /// kind it names, as its traced schema says.
+    ///
+    /// A component that is itself a reference has one path, of no step.
+    pub asset_paths: fn() -> &'static [crate::scene::schema::AssetPath],
+
     /// The first serde shape of the saved form that only a self-describing
     /// input can read, described for a person; `None` when there is none.
     ///

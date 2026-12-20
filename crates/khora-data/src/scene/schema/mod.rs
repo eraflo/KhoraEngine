@@ -18,6 +18,8 @@
 
 mod access;
 mod adjacent;
+mod asset_path;
+mod asset_step;
 mod container;
 mod elements;
 mod entry;
@@ -25,6 +27,7 @@ mod expecting;
 mod fields;
 mod format;
 mod one;
+mod path_walk;
 mod payload;
 mod progress;
 mod shape_refusal;
@@ -38,10 +41,13 @@ use std::fmt;
 
 use serde::de::DeserializeOwned;
 
+pub use asset_path::AssetPath;
+pub use asset_step::AssetStep;
 pub(crate) use container::Container;
 pub(crate) use expecting::reads_unit_variant;
 pub(crate) use fields::Fields;
 pub(crate) use format::Format;
+use path_walk::PathWalk;
 pub(crate) use payload::Payload;
 pub(crate) use shape_refusal::trace_refusal;
 pub use traced::{traced_once, Traced};
@@ -108,6 +114,72 @@ impl Schema {
         self.containers
             .values()
             .any(|container| matches!(container, Container::Own { .. }))
+    }
+}
+
+impl Schema {
+    /// Returns where a value of the schema's type holds asset references, each with its kind.
+    ///
+    /// A struct's fields are named by the names it is read under. A struct read
+    /// under older names too lists more names than fields, so its fields cannot
+    /// be told apart by name: `root_fields`, the root struct's current names in
+    /// order, names its fields (`#[derive(Component)]` gives them); a nested
+    /// struct with older names is not walked. A reference inside a tuple or an
+    /// enum's variant has no step to reach it and is not listed.
+    pub fn asset_paths(&self, root_fields: &[&'static str]) -> Vec<AssetPath> {
+        let mut walk = PathWalk::default();
+        self.collect_asset_paths(&self.root, root_fields, &mut walk);
+        walk.paths
+    }
+
+    /// Adds to `walk.paths` the references `format` holds, reached by `walk.steps`.
+    ///
+    /// `fields_named` names `format`'s fields when it is a struct read under older names too.
+    fn collect_asset_paths(
+        &self,
+        format: &Format,
+        fields_named: &[&'static str],
+        walk: &mut PathWalk,
+    ) {
+        match format {
+            Format::Option(held) => self.step_into(AssetStep::Some, held, walk),
+            Format::Seq(item) => self.step_into(AssetStep::Item, item, walk),
+            Format::Map(_, value) => self.step_into(AssetStep::Value, value, walk),
+            Format::Named(key) => {
+                if walk.open.contains(key) {
+                    return;
+                }
+                match self.containers.get(key) {
+                    Some(Container::Own { kind, .. }) => walk.paths.push(AssetPath {
+                        steps: walk.steps.clone(),
+                        kind: *kind,
+                    }),
+                    Some(Container::Struct(fields)) => {
+                        let names = if fields_named.len() == fields.formats.len() {
+                            fields_named
+                        } else if fields.names.len() == fields.formats.len() {
+                            fields.names
+                        } else {
+                            return;
+                        };
+                        walk.open.push(*key);
+                        for (name, field) in names.iter().zip(&fields.formats) {
+                            self.step_into(AssetStep::Field(name), field, walk);
+                        }
+                        walk.open.pop();
+                    }
+                    _ => {}
+                }
+            }
+            Format::Primitive(_) | Format::Tuple(_) | Format::Unknown => {}
+        }
+    }
+
+    /// Adds the references `format` holds, one `step` further down.
+    fn step_into(&self, step: AssetStep, format: &Format, walk: &mut PathWalk) {
+        walk.steps.push(step);
+        self.collect_asset_paths(format, &[], walk);
+        walk.steps.pop();
     }
 }
 

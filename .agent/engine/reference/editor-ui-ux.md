@@ -68,6 +68,11 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   `ErgonType` — Duration in s, Angle in deg (stored rad), `T?` Set / *Set to none*, arrays, structs, entity
   drop slot). `card.rs::render_card` returns a `CardAction` (Remove/Revert/Apply); the caller turns it into
   the JSON or declared edit.
+- Asset slots: one core, `declared/asset_slot.rs::render_slot` (`Held` → `Option<SlotEdit>`, drawn with a
+  `SlotContext`), behind two adapters: the script field (`render_asset`, a `ScriptValue`) and a Rust
+  component's JSON (`walker.rs::render_asset_slot`). The walker finds references by the registration's
+  `asset_paths` (`inspector/asset_slots.rs::AssetSlots`: an `Option` has no JSON level, an item matches by
+  index); never special-case a component's reference field by name.
 
 ## Hard rules
 - **For every design/UI-UX decision — typography, color, spacing, layout, motion, UX writing — use

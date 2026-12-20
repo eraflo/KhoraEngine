@@ -11,6 +11,7 @@
 
 pub mod add_component;
 pub mod asset_pane;
+mod asset_slots;
 pub mod card;
 mod debug_tab;
 pub mod declared;

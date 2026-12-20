@@ -19,25 +19,15 @@ use quote::{quote, ToTokens};
 
 /// Returns the `AssetReferenceRegistration` of the component `name`.
 ///
-/// It holds references when the schema of its mirror `serializable_name`,
-/// traced once into `schema_cell`, names an asset; its references are listed
-/// through its `Serialize` impl, the fields its mirror saves.
-pub(super) fn registration(
-    name: &syn::Ident,
-    serializable_name: &syn::Ident,
-    schema_cell: &syn::Ident,
-) -> impl ToTokens {
+/// It holds references when the schema of its mirror, traced once by
+/// `traced_of`, names an asset; its references are listed through its
+/// `Serialize` impl, the fields its mirror saves.
+pub(super) fn registration(name: &syn::Ident, traced_of: &syn::Ident) -> impl ToTokens {
     quote! {
         inventory::submit! {
             crate::assets::AssetReferenceRegistration::component::<#name>(
                 stringify!(#name),
-                || {
-                    crate::scene::schema::traced_once::<#serializable_name>(
-                        &#schema_cell,
-                        stringify!(#name),
-                    )
-                    .names_assets
-                },
+                || #traced_of().names_assets,
             )
         }
     }
@@ -47,14 +37,13 @@ pub(super) fn registration(
 mod tests {
     use super::*;
 
-    /// The registration names the component and asks its mirror's traced
+    /// The registration names the component and asks the component's traced
     /// schema whether it names assets.
     #[test]
     fn the_trace_of_the_mirror_decides_the_holder() {
         let expanded = registration(
             &quote::format_ident!("Loadout"),
-            &quote::format_ident!("SerializableLoadout"),
-            &quote::format_ident!("CELL"),
+            &quote::format_ident!("__khora_traced_of_Loadout"),
         )
         .into_token_stream()
         .to_string()
@@ -65,7 +54,7 @@ mod tests {
             "{expanded}"
         );
         assert!(
-            expanded.contains("traced_once::<SerializableLoadout>(&CELL"),
+            expanded.contains("__khora_traced_of_Loadout().names_assets"),
             "{expanded}"
         );
     }

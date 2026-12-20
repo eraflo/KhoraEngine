@@ -20,6 +20,8 @@
 #![allow(dead_code)]
 
 mod adjacent;
+mod asset_paths;
+mod asset_paths_edges;
 mod enums;
 mod fingerprint;
 mod incomplete;
@@ -28,6 +30,7 @@ mod naming_assets;
 mod read_by_shape;
 mod recursion;
 mod registrations;
+mod root_fields;
 
 use std::collections::{BTreeMap, HashMap};
 

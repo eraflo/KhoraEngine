@@ -29,6 +29,7 @@ mod soa;
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote, ToTokens};
+use syn::ext::IdentExt;
 use syn::{parse_macro_input, Data, DeriveInput};
 
 use crate::script_fields::script_methods;
@@ -90,26 +91,40 @@ pub(crate) fn derive_component(input: TokenStream) -> TokenStream {
     let field_schema = schema::field_schema(fields, &split.included);
     let mirror = mirror::mirror(&input, &serializable_name, fields, &split);
 
-    let schema_cell = format_ident!("__KHORA_SCHEMA_OF_{}", name);
+    let traced_of = format_ident!("__khora_traced_of_{}", name);
+    let saved_fields: Vec<String> = split
+        .included
+        .iter()
+        .filter_map(|field| field.ident.as_ref())
+        .map(|ident| ident.unraw().to_string())
+        .collect();
     let registration = inventory::component_registration(
         name,
         &serializable_name,
         &attrs,
         &field_schema,
-        &schema_cell,
+        &traced_of,
     );
     let serde_impls = saved_view::serde_impls(&input, fields, &split.included, &serializable_name);
-    let references = references::registration(name, &serializable_name, &schema_cell);
+    let references = references::registration(name, &traced_of);
     let expanded = quote! {
         #component_impl
         #domain_registration
 
         // The mirror's schema, traced once: it cannot change while the
-        // program runs.
+        // program runs. Its fields are named by their current names: a
+        // field also read under an older one is not told apart by the trace.
         #[doc(hidden)]
-        #[allow(non_upper_case_globals)]
-        static #schema_cell: ::std::sync::OnceLock<crate::scene::schema::Traced> =
-            ::std::sync::OnceLock::new();
+        #[allow(non_snake_case)]
+        fn #traced_of() -> &'static crate::scene::schema::Traced {
+            static CELL: ::std::sync::OnceLock<crate::scene::schema::Traced> =
+                ::std::sync::OnceLock::new();
+            crate::scene::schema::traced_once::<#serializable_name>(
+                &CELL,
+                stringify!(#name),
+                &[#(#saved_fields),*],
+            )
+        }
         #soa_layout_impl
         #mirror
         #serde_impls

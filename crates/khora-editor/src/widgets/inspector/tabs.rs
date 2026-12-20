@@ -9,6 +9,7 @@
 //! The inspector's tabs: `Properties`, the component cards, and `Debug`.
 //! A tab implements [`InspectorTab`].
 
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use crate::commands::CommandHistory;
@@ -24,8 +25,9 @@ use crate::ops::prefab_overrides::reverted;
 use crate::widgets::{Column, Painter};
 
 use super::add_component::{is_author_facing, render_add_component};
+use super::asset_slots::AssetSlots;
 use super::card::{category_for, render_card, CardAction, CardHead, CardPrefab};
-use super::declared::{render_declared_cards, restored, scene_names};
+use super::declared::{render_declared_cards, restored, scene_names, SlotContext, SlotMemory};
 use super::display::icon_for_domain_tag;
 use super::instance_band::render_instance_band;
 use super::tag_chips::render_tag_chips;
@@ -218,9 +220,36 @@ fn render_component_card(
         })
         .cloned()
         .collect();
+    // Where the component holds asset references, each drawn as a slot
+    // naming and offering the browser's assets as they stand this frame.
+    let asset_paths = inventory::iter::<khora_sdk::ComponentRegistration>
+        .into_iter()
+        .find(|registration| registration.type_name == cj.type_name)
+        .map_or(&[][..], |registration| (registration.asset_paths)());
+    let assets = if asset_paths.is_empty() {
+        Vec::new()
+    } else {
+        state.asset_entries.clone()
+    };
+    let memory = RefCell::new(SlotMemory {
+        query: std::mem::take(&mut state.asset_picker_query),
+        reveal: None,
+    });
+    let slots = AssetSlots {
+        paths: asset_paths,
+        cx: SlotContext {
+            theme,
+            id: format!("component.{}.{}", entity.index, cj.type_name),
+            tooltip: None,
+            assets: &assets,
+            asset_epoch: state.asset_epoch,
+            memory: Some(&memory),
+        },
+    };
     let mut marks = Marks::new(&overridden)
         .read_only(prefab.is_some_and(|prefab| prefab.read_only))
-        .with_problems(&field_problems);
+        .with_problems(&field_problems)
+        .with_asset_slots(&slots);
     let action = render_card(
         p,
         column,
@@ -244,6 +273,11 @@ fn render_component_card(
             }
         },
     );
+    let memory = std::mem::take(&mut *memory.borrow_mut());
+    state.asset_picker_query = memory.query;
+    if let Some(path) = memory.reveal {
+        state.push_request(EditorRequest::RevealAsset { path });
+    }
     if changed {
         edits.push(PropertyEdit::SetComponentJson {
             entity,

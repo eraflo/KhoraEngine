@@ -55,14 +55,15 @@ fn traced_once_traces_into_its_cell_and_keeps_it() {
         fingerprint: schema.fingerprint(),
         complete: schema.is_complete(),
         names_assets: false,
+        asset_paths: Vec::new(),
         unsupported: None,
         stopped_at: None,
     };
 
-    assert_eq!(traced_once::<Pinned>(&cell, "Pinned"), &expected);
+    assert_eq!(traced_once::<Pinned>(&cell, "Pinned", &[]), &expected);
     assert_eq!(cell.get(), Some(&expected));
     assert!(std::ptr::eq(
-        traced_once::<Pinned>(&cell, "Pinned"),
+        traced_once::<Pinned>(&cell, "Pinned", &[]),
         cell.get().expect("traced")
     ));
 }

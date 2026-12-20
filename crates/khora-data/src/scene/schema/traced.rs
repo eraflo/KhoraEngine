@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use serde::de::DeserializeOwned;
 
-use super::schema_of;
+use super::{schema_of, AssetPath};
 
 /// What a type's trace says, kept once traced: see [`traced_once`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct Traced {
     pub complete: bool,
     /// Whether a value of the type can name an asset, at any depth.
     pub names_assets: bool,
+    /// Where a value of the type holds asset references, each with the kind it names.
+    pub asset_paths: Vec<AssetPath>,
     /// The first shape the type holds that only a self-describing input can
     /// read, described for a person: see [`Schema::unsupported_shape`](super::Schema::unsupported_shape).
     pub unsupported: Option<String>,
@@ -39,9 +41,18 @@ pub struct Traced {
 
 /// Returns what `T`'s trace says, traced once into `cell`.
 ///
+/// `root_fields` names the fields of `T`, when it is a struct, by their current
+/// names in order: a struct also read under older names lists more names than
+/// it has fields, so its references could not be placed without them. Empty
+/// for any other type. Every caller sharing `cell` passes the same names.
+///
 /// An incomplete trace is logged as a warning: a snapshot of `name` cannot be
 /// guarded, so none is written or read.
-pub fn traced_once<'c, T: DeserializeOwned>(cell: &'c OnceLock<Traced>, name: &str) -> &'c Traced {
+pub fn traced_once<'c, T: DeserializeOwned>(
+    cell: &'c OnceLock<Traced>,
+    name: &str,
+    root_fields: &[&'static str],
+) -> &'c Traced {
     cell.get_or_init(|| {
         let schema = schema_of::<T>();
         if !schema.is_complete() {
@@ -54,6 +65,7 @@ pub fn traced_once<'c, T: DeserializeOwned>(cell: &'c OnceLock<Traced>, name: &s
             fingerprint: schema.fingerprint(),
             complete: schema.is_complete(),
             names_assets: schema.names_assets(),
+            asset_paths: schema.asset_paths(root_fields),
             unsupported: schema.unsupported_shape().map(str::to_owned),
             stopped_at: schema.stopped_at().map(str::to_owned),
         }

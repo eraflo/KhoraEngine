@@ -30,11 +30,13 @@ use crate::assets::LocalSourceRegistration;
 
 use super::{Record, RecordError, ReferenceReader, ReportEntry, VariantPayload};
 
-/// The variant of a reference to a project asset.
-pub(crate) const ASSET_VARIANT: &str = "Asset";
+/// The variant of a reference to a project asset, in a record and in the
+/// inspector's JSON form.
+pub const ASSET_VARIANT: &str = "Asset";
 
-/// The variant of a reference to a value made in code.
-pub(crate) const MADE_VARIANT: &str = "Made";
+/// The variant of a reference to a value made in code, in a record and in the
+/// inspector's JSON form.
+pub const MADE_VARIANT: &str = "Made";
 
 /// The serde name of a local source a record reader hands a reference undecoded.
 pub(crate) const LOCAL_RECORD_NAME: &str = "khora.LocalSourceRecord";

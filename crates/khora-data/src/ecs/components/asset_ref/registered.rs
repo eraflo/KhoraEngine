@@ -41,7 +41,7 @@ macro_rules! register_asset_ref {
 
             /// Returns what the trace of the reference's positional form says.
             fn schema() -> &'static $crate::scene::schema::Traced {
-                $crate::scene::schema::traced_once::<$crate::ecs::AssetRef<$asset>>(&SCHEMA, NAME)
+                $crate::scene::schema::traced_once::<$crate::ecs::AssetRef<$asset>>(&SCHEMA, NAME, &[])
             }
 
             inventory::submit! {
@@ -72,6 +72,7 @@ macro_rules! register_asset_ref {
                     schema: || schema().fingerprint,
                     schema_complete: || schema().complete,
                     names_assets: || schema().names_assets,
+                    asset_paths: || schema().asset_paths.as_slice(),
                     unsupported_shape: || schema().unsupported.as_deref(),
                     schema_stopped_at: || schema().stopped_at.as_deref(),
                     column_to_snapshot: $crate::ecs::__asset_ref_forms::to_snapshot::<$asset>,

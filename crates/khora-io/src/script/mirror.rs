@@ -774,6 +774,7 @@ mod tests {
             schema: || unreachable!("the mirror traces no schema"),
             schema_complete: || unreachable!("the mirror traces no schema"),
             names_assets: || unreachable!("the mirror traces no schema"),
+            asset_paths: || unreachable!("the mirror traces no schema"),
             unsupported_shape: || unreachable!("the mirror traces no schema"),
             schema_stopped_at: || unreachable!("the mirror traces no schema"),
             column_to_snapshot: |_, _, _, _| unreachable!("the mirror reads no column"),

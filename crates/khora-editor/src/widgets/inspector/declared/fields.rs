@@ -33,6 +33,7 @@ use super::super::renderers::humanise;
 use super::asset_slot::{asset_text, pick_asset, render_asset, SlotMemory};
 use super::hints::range_note;
 use super::ranged::{render_label, render_number, render_read_only_gauge};
+use super::slot_context::SlotContext;
 
 /// What a field row needs besides its value: the theme, the names of the
 /// scene's entities, and a stable id for the widgets it allocates.
@@ -68,6 +69,18 @@ impl FieldContext<'_> {
             id: format!("{}.{part}", self.id),
             range: None,
             tooltip: None,
+            assets: self.assets,
+            asset_epoch: self.asset_epoch,
+            memory: self.memory,
+        }
+    }
+
+    /// Returns what an asset slot of the row draws with.
+    pub(crate) fn slot(&self) -> SlotContext<'_> {
+        SlotContext {
+            theme: self.theme,
+            id: self.id.clone(),
+            tooltip: self.tooltip,
             assets: self.assets,
             asset_epoch: self.asset_epoch,
             memory: self.memory,
@@ -531,7 +544,7 @@ fn render_array(
             block.small_button("+ Add item");
             let mut picked = None;
             block.menu_on_click_last(&mut |menu| {
-                picked = pick_asset(menu, *kind, None, true, cx);
+                picked = pick_asset(menu, *kind, None, true, &cx.slot());
                 if picked.is_some() {
                     menu.close_menu();
                 }

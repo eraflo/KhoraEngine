@@ -171,6 +171,8 @@ dropped on an entity, or chosen with *Assign to selected*, gives it the
 reference. Opening it opens the file with the system's application. A kind that
 does something else (instantiates, opens in a tool of its own) declares it to
 the editor with an `AssetKindEditor` (`khora-editor/src/asset_kinds/`).
+In the Inspector, an `AssetRef` of the kind, a whole component or a field at any
+depth of one, is an asset slot offering the project's files of that kind.
 
 ## Step 5 — Verify it works
 

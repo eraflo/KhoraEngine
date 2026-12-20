@@ -16,6 +16,12 @@ use khora_tool_ui::widgets::{self};
 use serde_json::Value;
 
 use crate::widgets::enum_variants::editable_variants;
+use khora_sdk::khora_core::asset::AssetUUID;
+use khora_sdk::khora_data::scene::record::ASSET_VARIANT;
+use khora_sdk::khora_data::scene::schema::AssetStep;
+
+use super::asset_slots::{held_of, AssetSlots};
+use super::declared::{render_slot, Held, SlotContext, SlotEdit};
 
 use super::renderers::{
     humanise, is_color, is_float_marker, is_quat, is_vec3, render_color, render_number_row,
@@ -48,6 +54,8 @@ pub struct Marks<'a> {
     problems: &'a [Problem],
     /// What the marked rows were asked this frame.
     pub actions: Vec<FieldAction>,
+    /// Where the component holds asset references, each drawn as a slot.
+    slots: Option<&'a AssetSlots<'a>>,
 }
 
 impl<'a> Marks<'a> {
@@ -59,6 +67,28 @@ impl<'a> Marks<'a> {
             path: Vec::new(),
             problems: &[],
             actions: Vec::new(),
+            slots: None,
+        }
+    }
+
+    /// Returns the same marks, drawing the asset references `slots` lists as slots.
+    pub(crate) fn with_asset_slots(mut self, slots: &'a AssetSlots<'a>) -> Self {
+        self.slots = Some(slots);
+        self
+    }
+
+    /// Returns the marks of a list's items, at the list's path.
+    ///
+    /// A list differs whole, so its items carry no mark of their own, but
+    /// their references are still slots.
+    fn items(&self) -> Marks<'a> {
+        Marks {
+            overridden: &[],
+            no_apply: self.no_apply,
+            path: self.path.clone(),
+            problems: &[],
+            actions: Vec::new(),
+            slots: self.slots,
         }
     }
 
@@ -110,6 +140,27 @@ impl<'a> Marks<'a> {
     ) {
         self.path.push(field.to_owned());
         if self.covers() {
+            self.mark_row(ui, top, theme);
+        }
+        self.path.pop();
+    }
+
+    /// Marks the slot of a component that is itself a reference, drawn at
+    /// `top`, when its `form` overrides the prefab's.
+    ///
+    /// A local value's fields are marked on their own rows: its slot is
+    /// marked only when the form itself differs.
+    fn mark_root_slot(
+        &mut self,
+        ui: &mut dyn UiBuilder,
+        form: String,
+        local: bool,
+        top: [f32; 2],
+        theme: &UiTheme,
+    ) {
+        self.path.push(form);
+        let whole = self.overridden.contains(&self.path);
+        if whole || (!local && self.covers()) {
             self.mark_row(ui, top, theme);
         }
         self.path.pop();
@@ -173,6 +224,9 @@ pub fn render_value_marked(
     theme: &UiTheme,
     marks: &mut Marks<'_>,
 ) -> bool {
+    if let Some(changed) = render_asset_slot(ui, None, value, theme, marks) {
+        return changed;
+    }
     match value {
         Value::Object(map) => render_object(ui, map, theme, marks),
         Value::Array(arr) => render_array(ui, "", arr, theme, marks),
@@ -190,8 +244,14 @@ fn render_object(
     theme: &UiTheme,
     marks: &mut Marks<'_>,
 ) -> bool {
-    // Single-key objects are serde-tagged enum variants.
-    if map.len() == 1 {
+    // Single-key objects are serde-tagged enum variants, but for a struct of
+    // one field leading to an asset reference.
+    let leads_to_asset = |key: &String| {
+        marks
+            .slots
+            .is_some_and(|slots| slots.leads_through(&marks.path, key))
+    };
+    if map.len() == 1 && !map.keys().next().is_some_and(leads_to_asset) {
         let key = map.keys().next().cloned().expect("a one-key map has a key");
 
         // A switchable enum: picking a variant replaces the payload with that
@@ -300,6 +360,9 @@ fn render_field_value(
     theme: &UiTheme,
     marks: &mut Marks<'_>,
 ) -> bool {
+    if let Some(changed) = render_asset_slot(ui, Some(label), value, theme, marks) {
+        return changed;
+    }
     match value {
         Value::Bool(b) => {
             let mut local = *b;
@@ -355,7 +418,7 @@ fn render_array(
     label: &str,
     arr: &mut [Value],
     theme: &UiTheme,
-    _marks: &mut Marks<'_>,
+    marks: &mut Marks<'_>,
 ) -> bool {
     if arr.iter().all(|v| v.is_number()) {
         match arr.len() {
@@ -367,13 +430,95 @@ fn render_array(
 
     let mut changed = false;
     ui.collapsing(label, true, &mut |inner| {
-        // A list differs whole: its elements carry no mark of their own.
-        let mut unmarked = Marks::default();
+        let mut items = marks.items();
         for (i, v) in arr.iter_mut().enumerate() {
-            if render_field(inner, &format!("[{}]", i), v, theme, &mut unmarked) {
+            items.path.push(i.to_string());
+            if render_field(inner, &format!("[{}]", i), v, theme, &mut items) {
                 changed = true;
             }
+            items.path.pop();
         }
     });
     changed
+}
+
+/// Draws the asset reference at the current path as a slot; returns whether
+/// the author changed it, or `None` when no reference sits there.
+///
+/// `label` names the slot; a component that is itself a reference names it by
+/// its kind. A local value's own fields are walked below its slot.
+fn render_asset_slot(
+    ui: &mut dyn UiBuilder,
+    label: Option<&str>,
+    value: &mut Value,
+    theme: &UiTheme,
+    marks: &mut Marks<'_>,
+) -> Option<bool> {
+    let slots = marks.slots?;
+    let at = slots.at(&marks.path)?;
+    let held = held_of(value)?;
+    let label = label.map_or_else(|| humanise(at.kind.name()), str::to_owned);
+    let optional = at.steps.last() == Some(&AssetStep::Some);
+    let cx = SlotContext {
+        id: format!("{}.{}", slots.cx.id, marks.path.join(".")),
+        ..slots.cx.clone()
+    };
+    let local = match held {
+        Held::Local(variant) => Some(variant.to_owned()),
+        _ => None,
+    };
+    // The form the reference is in: what a prefab override of a component
+    // that is itself a reference is listed under.
+    let form = value
+        .as_object()
+        .and_then(|form| form.keys().next().cloned());
+    let top = ui.cursor_pos();
+    let edit = render_slot(ui, &label, at.kind, &held, optional, &cx);
+    if marks.path.is_empty() {
+        if let Some(form) = form {
+            marks.mark_root_slot(ui, form, local.is_some(), top, theme);
+        }
+    }
+    match edit {
+        Some(SlotEdit::Pick(uuid)) => {
+            let Some(picked) = asset_value(uuid) else {
+                return Some(false);
+            };
+            if *value == picked {
+                return Some(false);
+            }
+            *value = picked;
+            return Some(true);
+        }
+        Some(SlotEdit::Clear) => {
+            *value = Value::Null;
+            return Some(true);
+        }
+        None => {}
+    }
+    // A local value's own fields, below the slot naming its form.
+    let Some(variant) = local else {
+        return Some(false);
+    };
+    let Some(inner) = value
+        .as_object_mut()
+        .and_then(|form| form.get_mut(&variant))
+    else {
+        return Some(false);
+    };
+    marks.path.push(variant);
+    let changed = match inner {
+        Value::Object(m) if !is_float_marker(m) => render_object(ui, m, theme, marks),
+        Value::Null => false,
+        _ => render_field(ui, "value", inner, theme, marks),
+    };
+    marks.path.pop();
+    Some(changed)
+}
+
+/// Returns the JSON form of a reference to the project's asset `uuid`.
+fn asset_value(uuid: AssetUUID) -> Option<Value> {
+    let mut form = serde_json::Map::new();
+    form.insert(ASSET_VARIANT.to_owned(), serde_json::to_value(uuid).ok()?);
+    Some(Value::Object(form))
 }

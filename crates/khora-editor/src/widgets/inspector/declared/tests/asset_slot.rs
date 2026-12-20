@@ -333,6 +333,28 @@ fn a_slot_holding_an_asset_gone_from_the_project_says_so_in_amber() {
         said.contains("This prefab is no longer in the project."),
         "{said}"
     );
+    assert!(said.contains("Pick another."), "{said}");
+    assert!(
+        !said.contains("set to none"),
+        "a required slot cannot be set to none: {said}"
+    );
+}
+
+/// An optional slot holding an asset gone from the project offers to clear it.
+#[test]
+fn an_optional_slot_holding_an_asset_gone_from_the_project_offers_to_set_it_to_none() {
+    let mut value = prefab_value(gone());
+    let (ui, changed) = draw(
+        &optional(asset(kinds::PREFAB)),
+        &mut value,
+        Input::default(),
+    );
+    assert!(!changed);
+    let said = ui.said_tooltips().join("\n");
+    assert!(
+        said.contains("This prefab is no longer in the project."),
+        "{said}"
+    );
     assert!(said.contains("Pick another, or set to none."), "{said}");
 }
 

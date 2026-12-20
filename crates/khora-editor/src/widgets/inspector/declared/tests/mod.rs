@@ -35,6 +35,8 @@ use super::{kind_tag, provenance_line, restored, reverted, scene_names};
 
 mod asset_slot;
 mod rendering;
+mod rust_asset_slot;
+mod rust_asset_slot_edges;
 
 /// Edits as they print — `PropertyEdit` is compared by what it says.
 fn said(edits: &[PropertyEdit]) -> Vec<String> {

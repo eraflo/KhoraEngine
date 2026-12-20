@@ -364,6 +364,23 @@ the open was in flight, as it keeps the scene, and the Problems tab always
 lists what the scene's own load reported. A failed open leaves the editor with
 no project; why it failed joins the load problems of the scene it was left on.
 
+**Asset references in the Inspector.** A Rust component's card is drawn from its
+JSON, but every `AssetRef<A>` it holds, at any depth, is drawn as the asset slot a
+script's field gets: where they sit is listed by the component's registration
+(`ComponentRegistration::asset_paths`, from its schema trace, each path with the
+kind it names). What the slot holds is read from the reference's JSON form:
+
+| Form | Slot |
+|---|---|
+| `null` (an `Option` set to none) | `none — drop a {kind}`; a pick or a drop sets it |
+| `{"Asset": uuid}` | the asset's name and folder, or `missing · …`; right-click → *Choose…*, *Reveal in Assets*, and *Set to none* when optional |
+| `{"<form>": …}` (`Procedural`, `Inline`) | the form's name, `local` beside it, its fields below; a pick or a drop replaces it |
+| `{"Made": uuid}` | `made in code`, read-only |
+
+A pick or a drop writes `{"Asset": uuid}` at the reference's path, and the card
+writes the component back whole. A drag of another kind is ignored. A reference
+inside an enum's variant has no path and is drawn as before, as a variant row.
+
 **Declared components in the Inspector.** A component a script declares is a
 card like a Rust component's, read from its declared fields rather than through
 JSON: its fields in declaration order, each drawn by its Ergon type.
