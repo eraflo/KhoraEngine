@@ -234,7 +234,12 @@ fn procedural_mesh_kind_variants(x: &khora_core::asset::ProceduralMeshKind) {
 }
 
 fn asset_kind_registration_fields(x: &khora_core::asset::AssetKindRegistration) {
-    let _: (&khora_core::asset::AssetKind, &Option<&'static str>) = (&x.kind, &x.ergon_name);
+    let _: (
+        &khora_core::asset::AssetKind,
+        &Option<&'static str>,
+        &Option<khora_core::ui::editor::Icon>,
+        &Option<&'static str>,
+    ) = (&x.kind, &x.ergon_name, &x.icon, &x.plural);
 }
 
 fn asset_metadata_fields(x: &khora_core::asset::AssetMetadata) {
@@ -1703,6 +1708,10 @@ fn module_asset_paths_still_resolve() {
     let _ = khora_core::asset::AssetKind::from_ergon_name
         as fn(&str) -> Option<khora_core::asset::AssetKind>;
     let _ = khora_core::asset::AssetKind::all as fn() -> Vec<khora_core::asset::AssetKind>;
+    let _ = khora_core::asset::AssetKind::icon
+        as fn(khora_core::asset::AssetKind) -> khora_core::ui::editor::Icon;
+    let _ = khora_core::asset::AssetKind::plural
+        as fn(khora_core::asset::AssetKind) -> Option<&'static str>;
     let _: khora_core::asset::AssetKind = khora_core::asset::AssetKind::__declare("probe");
     is_debug::<khora_core::asset::AssetKind>();
     is_clone::<khora_core::asset::AssetKind>();
@@ -3511,6 +3520,73 @@ fn a_game_kind_declared_by_the_macro_is_registered() {
     let all = AssetKind::all();
     assert!(all.contains(&LOOT_TABLE) && all.contains(&LOOT_NOTE));
     assert!(all.contains(&khora_core::asset::kinds::MESH));
+}
+
+khora_core::register_asset_kind!(
+    /// A game's own kind with a look: a cube, listed as "Rocks".
+    pub const ROCK = "rock", ergon = "Rock", icon = Cube, plural = "Rocks"
+);
+
+khora_core::register_asset_kind!(
+    /// A game's own kind with a look, its keys in the other order and no Ergon name.
+    pub const PEBBLE = "pebble", plural = "Pebbles", icon = Image
+);
+
+khora_core::register_asset_kind!(
+    /// A game's own kind with an icon and no plural.
+    pub const GRAVEL = "gravel", icon = Zap
+);
+
+khora_core::register_asset_kind!(
+    /// A game's own kind with a plural and no icon.
+    pub const DUNE = "dune", ergon = "Dune", plural = "Dunes",
+);
+
+/// **A kind declares its icon and its plural with the macro**, in either
+/// order, with or without an Ergon name.
+#[test]
+fn a_kind_declares_its_icon_and_plural() {
+    use khora_core::ui::editor::Icon;
+
+    assert_eq!(ROCK.icon(), Icon::Cube);
+    assert_eq!(ROCK.plural(), Some("Rocks"));
+    assert_eq!(ROCK.ergon_name(), Some("Rock"));
+    assert_eq!(PEBBLE.icon(), Icon::Image);
+    assert_eq!(PEBBLE.plural(), Some("Pebbles"));
+    assert_eq!(PEBBLE.ergon_name(), None);
+    let registered: Vec<(&str, Option<Icon>, Option<&str>)> =
+        inventory::iter::<khora_core::asset::AssetKindRegistration>
+            .into_iter()
+            .filter(|registration| [ROCK, PEBBLE].contains(&registration.kind))
+            .map(|registration| {
+                (
+                    registration.kind.name(),
+                    registration.icon,
+                    registration.plural,
+                )
+            })
+            .collect();
+    assert!(
+        registered.contains(&("rock", Some(Icon::Cube), Some("Rocks")))
+            && registered.contains(&("pebble", Some(Icon::Image), Some("Pebbles"))),
+        "the registrations carry the look: {registered:?}"
+    );
+}
+
+/// **A game kind that declares no look shows the box and has no plural**;
+/// each key of the look stands on its own.
+#[test]
+fn a_game_kind_without_a_look_shows_the_box() {
+    use khora_core::ui::editor::Icon;
+
+    assert_eq!(LOOT_NOTE.icon(), Icon::Box);
+    assert_eq!(LOOT_NOTE.plural(), None);
+    assert_eq!(LOOT_TABLE.icon(), Icon::Box);
+    assert_eq!(LOOT_TABLE.plural(), None);
+    assert_eq!(GRAVEL.icon(), Icon::Zap);
+    assert_eq!(GRAVEL.plural(), None);
+    assert_eq!(DUNE.icon(), Icon::Box);
+    assert_eq!(DUNE.plural(), Some("Dunes"));
 }
 
 #[test]

@@ -20,9 +20,11 @@ use khora_sdk::editor_ui::{
     AssetFileOp, EditorRequest, FontFamilyHint, InlineEditEvent, TextAlign, UiBuilder, UiTheme,
 };
 
+use khora_sdk::khora_core::asset::kinds;
+
 use super::AssetBrowserPanel;
 use crate::panels::problems::view::SCRIPT_DIR;
-use crate::widgets::tile::{paint_asset_tile, AssetTile, AssetTileKind};
+use crate::widgets::tile::{paint_asset_tile, AssetTile};
 
 /// The name a new script is offered before anything is typed.
 const DEFAULT_NAME: &str = "NewScript";
@@ -133,7 +135,7 @@ impl AssetBrowserPanel {
         }
         self.current_folder = Some(folder.clone());
         self.search_filter.clear();
-        if self.selected_filter != Some(AssetTileKind::Script) {
+        if self.selected_filter != Some(kinds::SCRIPT) {
             self.selected_filter = None;
         }
         self.renaming_index = None;
@@ -238,7 +240,8 @@ pub(super) fn paint_new_script_tile(
         origin,
         size,
         name: "",
-        kind: AssetTileKind::Script,
+        kind: kinds::SCRIPT,
+        glyph: "ERG",
         selected: true,
         badge: None,
         quarantined: false,

@@ -27,7 +27,7 @@ use khora_tool_ui::widgets::{self};
 use super::fields::FieldContext;
 use super::ranged::render_label;
 use crate::drag_payload::unpack_asset_drag;
-use crate::widgets::asset_kind::{asset_kind_icon, asset_kind_noun};
+use crate::widgets::asset_kind::asset_kind_noun;
 
 /// The height of a slot's well.
 const SLOT_H: f32 = 22.0;
@@ -252,8 +252,8 @@ fn paint_contents(
     let y = rect[1] + (SLOT_H - size) * 0.5 - 1.0;
     let (icon, icon_color) = match (held, present) {
         (Some(_), None) => (Icon::Warn, theme.warning),
-        (Some(_), Some(_)) => (asset_kind_icon(kind), theme.text_dim),
-        (None, _) => (asset_kind_icon(kind), theme.text_muted),
+        (Some(_), Some(_)) => (kind.icon(), theme.text_dim),
+        (None, _) => (kind.icon(), theme.text_muted),
     };
     ui.paint_text_styled(
         [rect[0] + 8.0, y],

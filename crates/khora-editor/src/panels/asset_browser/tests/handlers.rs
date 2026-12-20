@@ -16,10 +16,7 @@
 
 use khora_sdk::khora_core::asset::{kinds, AssetKind};
 
-use super::super::handlers::{
-    builtins, handler_for, tile_kind_for, ActivationKind, AssetKindHandler,
-};
-use crate::widgets::tile::AssetTileKind;
+use super::super::handlers::{builtins, handler_for, ActivationKind, AssetKindHandler};
 
 /// Each built-in handler is the one found for the kind it owns.
 #[test]
@@ -38,15 +35,7 @@ fn each_builtin_handler_is_found_by_the_kind_it_owns() {
         let owned = handler.kind();
         let found = handler_for(owned).expect("a handler is registered for its kind");
         assert_eq!(found.kind(), owned);
-        assert_eq!(found.tile_kind(), handler.tile_kind());
-        assert_eq!(tile_kind_for(owned), handler.tile_kind());
     }
-}
-
-/// A prefab is drawn as a scene.
-#[test]
-fn a_prefab_shows_the_scene_tile() {
-    assert_eq!(tile_kind_for(kinds::PREFAB), AssetTileKind::Scene);
 }
 
 /// A scene's handler loads the scene activated, at its path.
@@ -63,14 +52,9 @@ fn activating_a_scene_loads_it() {
     );
 }
 
-/// A kind no handler owns finds none and shows the unknown tile.
+/// A kind no handler owns finds none.
 #[test]
-fn a_kind_no_handler_owns_gets_the_unknown_tile() {
+fn a_kind_no_handler_owns_has_no_handler() {
     let unhandled = AssetKind::__declare("xyz");
     assert!(handler_for(unhandled).is_none());
-    assert_eq!(tile_kind_for(unhandled), AssetTileKind::Unknown);
-    assert!(
-        handler_for(kinds::FONT).is_none(),
-        "a font has no tile of its own"
-    );
 }

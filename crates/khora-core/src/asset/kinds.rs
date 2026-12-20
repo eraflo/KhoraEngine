@@ -16,45 +16,45 @@
 
 crate::register_asset_kind!(
     /// A mesh, `Mesh` in Ergon.
-    pub const MESH = "mesh", ergon = "Mesh"
+    pub const MESH = "mesh", ergon = "Mesh", icon = Cube, plural = "Meshes"
 );
 
 crate::register_asset_kind!(
     /// A material, `Material` in Ergon.
-    pub const MATERIAL = "material", ergon = "Material"
+    pub const MATERIAL = "material", ergon = "Material", icon = Circle, plural = "Materials"
 );
 
 crate::register_asset_kind!(
     /// A texture, `Texture` in Ergon.
-    pub const TEXTURE = "texture", ergon = "Texture"
+    pub const TEXTURE = "texture", ergon = "Texture", icon = Image, plural = "Textures"
 );
 
 crate::register_asset_kind!(
     /// A sound, `Sound` in Ergon.
-    pub const SOUND = "sound", ergon = "Sound"
+    pub const SOUND = "sound", ergon = "Sound", icon = Music, plural = "Sounds"
 );
 
 crate::register_asset_kind!(
     /// A font, `Font` in Ergon.
-    pub const FONT = "font", ergon = "Font"
+    pub const FONT = "font", ergon = "Font", icon = Pen, plural = "Fonts"
 );
 
 crate::register_asset_kind!(
     /// A prefab, `Prefab` in Ergon.
-    pub const PREFAB = "prefab", ergon = "Prefab"
+    pub const PREFAB = "prefab", ergon = "Prefab", icon = Prefab, plural = "Prefabs"
 );
 
 crate::register_asset_kind!(
     /// A scene, a document poured into the world; `Scene` in Ergon.
-    pub const SCENE = "scene", ergon = "Scene"
+    pub const SCENE = "scene", ergon = "Scene", icon = Film, plural = "Scenes"
 );
 
 crate::register_asset_kind!(
     /// A shader source, which no script holds.
-    pub const SHADER = "shader"
+    pub const SHADER = "shader", icon = Zap, plural = "Shaders"
 );
 
 crate::register_asset_kind!(
     /// An Ergon module, which no script holds as a value.
-    pub const SCRIPT = "script"
+    pub const SCRIPT = "script", icon = Code, plural = "Scripts"
 );

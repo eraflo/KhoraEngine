@@ -17,6 +17,7 @@
 mod activation;
 mod current_folder;
 mod handlers;
+mod kinds;
 mod new_script;
 mod quarantine;
 mod reveal;

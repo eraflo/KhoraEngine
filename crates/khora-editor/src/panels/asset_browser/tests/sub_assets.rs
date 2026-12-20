@@ -22,7 +22,7 @@ use khora_sdk::editor_ui::{
     AssetEntry, EditorPanel, EditorRequest, EditorState, FontFamilyHint, Interaction, TextAlign,
     UiBuilder, UiTheme,
 };
-use khora_sdk::khora_core::asset::Material;
+use khora_sdk::khora_core::asset::{kinds, Material};
 
 use super::super::AssetBrowserPanel;
 use crate::hot_reload::collect_asset_entries;
@@ -207,11 +207,9 @@ fn a_gltf_in_the_project_is_one_tile_with_its_parts_folded() {
 /// its scene or its material.
 #[test]
 fn a_kind_filter_keeps_only_the_parts_of_its_kind() {
-    use crate::widgets::tile::AssetTileKind;
-
     let (mut panel, _state) = browsing(listing());
     panel.toggle_container(SHIP_AT);
-    panel.selected_filter = Some(AssetTileKind::Mesh);
+    panel.selected_filter = Some(kinds::MESH);
 
     let tiles = panel.grid_tiles();
 

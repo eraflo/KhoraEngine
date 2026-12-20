@@ -16,7 +16,7 @@
 //! behind their file's tile, never renamed, moved or deleted on their own.
 
 use khora_sdk::editor_ui::{UiBuilder, UiTheme};
-use khora_sdk::khora_core::asset::AssetUUID;
+use khora_sdk::khora_core::asset::{AssetKind, AssetUUID};
 
 use super::{AssetBrowserPanel, FlatAsset, TILE_SIZE};
 
@@ -31,7 +31,7 @@ impl AssetBrowserPanel {
         let filter_text = self.search_filter.to_lowercase();
         let current_folder = self.current_folder.clone().unwrap_or_default();
         let kind_kept =
-            |asset: &FlatAsset| self.selected_filter.is_none_or(|kind| asset.tile == kind);
+            |asset: &FlatAsset| self.selected_filter.is_none_or(|kind| asset.kind == kind);
         let named = |asset: &FlatAsset| {
             filter_text.is_empty() || asset.name.to_lowercase().contains(&filter_text)
         };
@@ -65,6 +65,11 @@ impl AssetBrowserPanel {
             }
         }
         tiles
+    }
+
+    /// Keeps the grid's tiles of `kind` only, or every tile for `None`.
+    pub(super) fn filter_by_kind(&mut self, kind: Option<AssetKind>) {
+        self.selected_filter = kind;
     }
 
     /// Returns the parts of the file at `flat[idx]`, in index order.

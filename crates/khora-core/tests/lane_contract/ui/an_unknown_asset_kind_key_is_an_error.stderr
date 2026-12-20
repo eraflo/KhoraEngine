@@ -1,0 +1,10 @@
+error: `register_asset_kind!` takes `ergon = "…"`, `icon = Ident` and `plural = "…"`, not `plurals = "Relics"`
+ --> tests/lane_contract/ui/an_unknown_asset_kind_key_is_an_error.rs:1:1
+  |
+1 | / khora_core::register_asset_kind!(
+2 | |     /// A kind with a key the macro does not know.
+3 | |     pub const RELIC = "relic", icon = Cube, plurals = "Relics"
+4 | | );
+  | |_^
+  |
+  = note: this error originates in the macro `$crate::register_asset_kind` which comes from the expansion of the macro `khora_core::register_asset_kind` (in Nightly builds, run with -Z macro-backtrace for more info)

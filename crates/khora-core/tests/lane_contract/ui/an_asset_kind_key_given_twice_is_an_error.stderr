@@ -1,0 +1,10 @@
+error: `register_asset_kind!` takes `icon` once
+ --> tests/lane_contract/ui/an_asset_kind_key_given_twice_is_an_error.rs:1:1
+  |
+1 | / khora_core::register_asset_kind!(
+2 | |     /// A kind whose icon is given twice.
+3 | |     pub const RELIC = "relic", icon = Cube, plural = "Relics", icon = Zap
+4 | | );
+  | |_^
+  |
+  = note: this error originates in the macro `$crate::register_asset_kind` which comes from the expansion of the macro `khora_core::register_asset_kind` (in Nightly builds, run with -Z macro-backtrace for more info)

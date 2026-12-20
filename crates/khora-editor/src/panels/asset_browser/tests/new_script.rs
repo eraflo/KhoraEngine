@@ -19,12 +19,11 @@
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::{AssetEntry, AssetFileOp, EditorState, UiTheme};
-use khora_sdk::khora_core::asset::AssetUUID;
+use khora_sdk::khora_core::asset::{kinds, AssetUUID};
 
 use super::super::new_script::{behavior_name, script_folder_for, script_source};
 use super::super::AssetBrowserPanel;
 use crate::tests::requests::file_ops;
-use crate::widgets::tile::AssetTileKind;
 
 fn entry(path: &str, kind: &str) -> AssetEntry {
     AssetEntry {
@@ -49,7 +48,7 @@ fn browsing(entries: Vec<AssetEntry>) -> (AssetBrowserPanel, Arc<Mutex<EditorSta
     panel.rescan_if_needed();
     panel.current_folder = Some("props".to_owned());
     panel.search_filter = "crate".to_owned();
-    panel.selected_filter = Some(AssetTileKind::Mesh);
+    panel.selected_filter = Some(kinds::MESH);
     (panel, state)
 }
 
@@ -207,11 +206,11 @@ fn starting_a_script_outside_scripts_opens_scripts_with_nothing_hiding_it() {
 #[test]
 fn starting_a_script_keeps_a_script_filter() {
     let (mut panel, _state) = browsing(a_small_project());
-    panel.selected_filter = Some(AssetTileKind::Script);
+    panel.selected_filter = Some(kinds::SCRIPT);
 
     panel.start_new_script("props");
 
-    assert_eq!(panel.selected_filter, Some(AssetTileKind::Script));
+    assert_eq!(panel.selected_filter, Some(kinds::SCRIPT));
 }
 
 #[test]

@@ -33,6 +33,7 @@ use super::super::fields::{render_field, value_text, FieldContext};
 use super::super::render_declared_cards;
 use super::rendering::{Drawn, Input, Spy};
 use crate::drag_payload::{pack_asset_drag, pack_entity};
+use crate::tests::painted::browser_tile_icons;
 use crate::tests::requests::reveals;
 use crate::widgets::{Column, Painter};
 
@@ -333,6 +334,30 @@ fn a_slot_holding_an_asset_gone_from_the_project_says_so_in_amber() {
         "{said}"
     );
     assert!(said.contains("Pick another, or set to none."), "{said}");
+}
+
+/// **The slot and the tile show one icon for a kind**: for every kind the
+/// engine declares, the icon an empty slot of it paints is the one the
+/// browser paints on a tile of it.
+#[test]
+fn the_slot_and_the_tile_show_one_icon() {
+    for (kind, path) in [
+        (kinds::MESH, "meshes/one.obj"),
+        (kinds::MATERIAL, "materials/one.kmat"),
+        (kinds::TEXTURE, "textures/one.png"),
+        (kinds::SOUND, "sounds/one.wav"),
+        (kinds::FONT, "fonts/one.ttf"),
+        (kinds::PREFAB, "prefabs/one.kprefab"),
+        (kinds::SCENE, "scenes/one.kscene"),
+        (kinds::SHADER, "shaders/one.wgsl"),
+        (kinds::SCRIPT, "scripts/one.erg"),
+    ] {
+        let tile = browser_tile_icons(vec![entry(path, kind.name())]);
+        let mut value = ScriptValue::Null;
+        let (ui, _) = draw(&optional(asset(kind)), &mut value, Input::default());
+        let slot: Vec<String> = ui.glyphs().into_iter().map(|(glyph, _)| glyph).collect();
+        assert_eq!(slot, tile, "the slot and the tile of a {kind}");
+    }
 }
 
 // ─── A drag over it, a drop on it ───────────────────────────────────────────

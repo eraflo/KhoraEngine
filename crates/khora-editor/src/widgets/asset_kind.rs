@@ -12,24 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! How the editor shows a kind of asset: its icon, and the word a sentence
-//! names it by. One place, so a renamed kind changes here only.
+//! The word a sentence names a kind of asset by. Its icon is the kind's own
+//! ([`AssetKind::icon`]).
 
-use khora_sdk::editor_ui::Icon;
-use khora_sdk::khora_core::asset::{kinds, AssetKind};
-
-/// Returns the icon an asset of `kind` is shown with; a kind with none of its own, a box.
-pub fn asset_kind_icon(kind: AssetKind) -> Icon {
-    match kind {
-        kinds::PREFAB => Icon::Prefab,
-        kinds::SOUND => Icon::Music,
-        kinds::MATERIAL => Icon::Circle,
-        kinds::MESH => Icon::Cube,
-        kinds::TEXTURE => Icon::Image,
-        kinds::SCENE => Icon::Film,
-        _ => Icon::Box,
-    }
-}
+use khora_sdk::khora_core::asset::AssetKind;
 
 /// Returns the word a sentence names an asset of `kind` by: its name, `"prefab"`, `"sound"`, …
 pub fn asset_kind_noun(kind: AssetKind) -> &'static str {
@@ -38,37 +24,9 @@ pub fn asset_kind_noun(kind: AssetKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use khora_sdk::khora_core::asset::kinds;
 
-    /// **Each kind has its own icon** — a sound its note, a scene its film —
-    /// and a kind with none of its own a box.
-    #[test]
-    fn each_asset_kind_is_shown_with_its_icon() {
-        let shown: Vec<Icon> = [
-            kinds::PREFAB,
-            kinds::SOUND,
-            kinds::MATERIAL,
-            kinds::MESH,
-            kinds::TEXTURE,
-            kinds::SCENE,
-            kinds::FONT,
-        ]
-        .into_iter()
-        .map(asset_kind_icon)
-        .collect();
-        assert_eq!(
-            shown,
-            [
-                Icon::Prefab,
-                Icon::Music,
-                Icon::Circle,
-                Icon::Cube,
-                Icon::Image,
-                Icon::Film,
-                Icon::Box,
-            ]
-        );
-    }
+    use super::*;
 
     /// **Each kind is named by its own word**, the one the index writes — a
     /// sound is a `sound`.

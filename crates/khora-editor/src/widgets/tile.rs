@@ -12,77 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The asset browser's tile: a thumbnail tinted by the asset's category,
+//! The asset browser's tile: a thumbnail showing the asset's kind and format,
 //! over its name.
 
 use khora_sdk::editor_ui::{FontFamilyHint, Icon, TextAlign, UiBuilder, UiTheme};
+use khora_sdk::khora_core::asset::AssetKind;
 use khora_tool_ui::widgets::{paint, with_alpha};
 
-/// The category an asset tile is drawn as: its tint, icon and format glyph.
+/// Returns the colour an asset tile's thumbnail is filled with.
 ///
-/// An asset kind's handler gives it; several kinds may share one (a prefab
-/// is drawn as a scene).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AssetTileKind {
-    /// A mesh or model file.
-    Mesh,
-    /// An image.
-    Texture,
-    /// A sound.
-    Sound,
-    /// A shader source.
-    Shader,
-    /// A scene file.
-    Scene,
-    /// An authored material (`.kmat`), referenced through `AssetRef::Asset`.
-    Material,
-    /// An Ergon script (`.erg`).
-    Script,
-    /// An asset of a kind no handler draws.
-    Unknown,
-}
-
-impl AssetTileKind {
-    pub(crate) fn icon(self) -> Icon {
-        match self {
-            Self::Mesh => Icon::Cube,
-            Self::Texture => Icon::Image,
-            Self::Sound => Icon::Music,
-            Self::Shader => Icon::Zap,
-            Self::Scene => Icon::Globe,
-            Self::Material => Icon::Circle,
-            Self::Script => Icon::Code,
-            Self::Unknown => Icon::Box,
-        }
-    }
-
-    /// Returns the colour the tile's thumbnail is filled with.
-    pub(crate) fn accent(self, theme: &UiTheme) -> [f32; 4] {
-        let raw = match self {
-            Self::Mesh => theme.accent_a,
-            Self::Texture => theme.accent_c,
-            Self::Sound => theme.success,
-            Self::Shader => theme.accent_a,
-            Self::Scene => theme.accent_a,
-            Self::Material => theme.accent_c,
-            Self::Script => theme.warning,
-            Self::Unknown => theme.surface_active,
-        };
-        with_alpha(raw, 0.85)
-    }
-
-    fn glyph_label(self) -> &'static str {
-        match self {
-            Self::Mesh => "FBX",
-            Self::Texture => "TEX",
-            Self::Sound => "OGG",
-            Self::Shader => "GLSL",
-            Self::Scene => "SCN",
-            Self::Material => "MAT",
-            Self::Script => "KSCR",
-            Self::Unknown => "—",
-        }
-    }
+/// One tone for every kind: the icon and the format glyph tell kinds apart,
+/// and gold stays the selection's.
+pub(crate) fn tile_tone(theme: &UiTheme) -> [f32; 4] {
+    with_alpha(theme.surface_active, 0.85)
 }
 
 /// What the user did to an asset tile this frame.
@@ -105,8 +47,10 @@ pub struct AssetTile<'a> {
     pub size: [f32; 2],
     /// The name under the thumbnail.
     pub name: &'a str,
-    /// The category it is drawn as.
-    pub kind: AssetTileKind,
+    /// The kind it is of: its icon.
+    pub kind: AssetKind,
+    /// The format glyph on its thumbnail: its file's extension, upper-cased.
+    pub glyph: &'a str,
     /// Whether it is selected.
     pub selected: bool,
     /// The problems its file has, if any.
@@ -128,6 +72,7 @@ pub(crate) fn paint_asset_tile(
         size,
         name,
         kind,
+        glyph,
         selected,
         badge,
         quarantined,
@@ -151,7 +96,7 @@ pub(crate) fn paint_asset_tile(
     let thumb_y = origin[1] + 4.0;
     let tw = w - 8.0;
     let th = thumb_h - 8.0;
-    let accent = kind.accent(theme);
+    let accent = tile_tone(theme);
     ui.paint_rect_filled([thumb_x, thumb_y], [tw, th], accent, 4.0);
     ui.paint_rect_stroke(
         [thumb_x, thumb_y],
@@ -180,7 +125,7 @@ pub(crate) fn paint_asset_tile(
 
     ui.paint_text_styled(
         [thumb_x + tw - 4.0, thumb_y + th - 14.0],
-        kind.glyph_label(),
+        glyph,
         9.5,
         with_alpha([1.0, 1.0, 1.0, 1.0], 0.55),
         FontFamilyHint::Monospace,

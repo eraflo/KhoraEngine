@@ -17,11 +17,11 @@
 use std::collections::HashSet;
 
 use khora_sdk::editor_ui::*;
-use khora_sdk::khora_core::asset::{kinds, AssetUUID};
+use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID};
 use khora_sdk::khora_core::problems::Problem;
 
 use crate::drag_payload::{pack_asset_drag, payload_is_entity, unpack_entity};
-use crate::widgets::tile::{paint_asset_tile, AssetTile, AssetTileKind};
+use crate::widgets::tile::{paint_asset_tile, AssetTile};
 use khora_tool_ui::widgets::paint;
 use khora_tool_ui::widgets::with_alpha;
 
@@ -30,6 +30,20 @@ use super::new_script::paint_new_script_tile;
 use super::{AssetBrowserPanel, FlatAsset, TILE_GAP, TILE_SIZE, TOOLBAR_HEIGHT};
 
 impl AssetBrowserPanel {
+    /// Returns the format glyph the tile at `flat[idx]` shows: its file's extension, upper-cased.
+    ///
+    /// A part shows its file's.
+    pub(super) fn tile_glyph(&self, idx: usize) -> String {
+        self.flat
+            .get(idx)
+            .and_then(|asset| {
+                let file = asset.rel_path.rsplit('/').next()?;
+                file.rsplit_once('.').map(|(_, extension)| extension)
+            })
+            .map(str::to_uppercase)
+            .unwrap_or_default()
+    }
+
     /// Shows the file grid: its toolbar, the tiles, a rename in progress and
     /// the search field.
     pub(super) fn show_grid(&mut self, ui: &mut dyn UiBuilder, theme: &UiTheme, grid: [f32; 4]) {
@@ -277,12 +291,14 @@ impl AssetBrowserPanel {
             }
             let selected = self.selected_index == Some(*orig_idx);
             let id_salt = format!("tile-{orig_idx}");
+            let glyph = self.tile_glyph(*orig_idx);
             let tile = AssetTile {
                 id_salt: &id_salt,
                 origin: [tx, ty],
                 size: [TILE_SIZE, tile_h],
                 name: &asset.name,
-                kind: asset.tile,
+                kind: asset.kind,
+                glyph: &glyph,
                 selected,
                 badge: counts_of(&asset.rel_path).and_then(crate::widgets::tile_badge::tile_badge),
                 quarantined: asset.container.is_none() && quarantined.contains(&asset.rel_path),
@@ -295,7 +311,7 @@ impl AssetBrowserPanel {
                 self.last_epoch.unwrap_or(0),
             ));
             if ui.is_last_item_dragged() {
-                clicks.dragging_ghost = Some((asset.name.clone(), asset.tile));
+                clicks.dragging_ghost = Some((asset.name.clone(), asset.kind));
             }
             // Tiles cover the grid, so the grid-wide drop target never sees an
             // entity released onto a tile.
@@ -428,7 +444,7 @@ impl AssetBrowserPanel {
                 log::info!(
                     "Asset selected: {} ({:?}) — {}",
                     asset.name,
-                    asset.tile,
+                    asset.kind,
                     asset.rel_path
                 );
             }
@@ -546,7 +562,7 @@ struct TileClicks {
     to_rename: Option<usize>,
     to_duplicate: Option<String>,
     to_delete: Option<String>,
-    dragging_ghost: Option<(String, AssetTileKind)>,
+    dragging_ghost: Option<(String, AssetKind)>,
     entity_drop: Option<khora_sdk::prelude::ecs::EntityId>,
     to_toggle: Option<usize>,
 }

@@ -22,14 +22,14 @@ use std::sync::{Arc, Mutex};
 use khora_sdk::editor_ui::*;
 use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID};
 
-use crate::widgets::tile::AssetTileKind;
 use khora_tool_ui::widgets::with_alpha;
 
-use handlers::{handler_for, tile_kind_for, ActivationKind};
+use handlers::{handler_for, ActivationKind};
 use naming::entity_display_name;
 
 mod folder_tree;
 mod grid;
+mod kind_row;
 mod naming;
 mod new_script;
 mod panel;
@@ -58,8 +58,6 @@ struct FlatAsset {
     /// Folder containing the asset (forward-slash, no trailing /). `""`
     /// for assets that sit directly under `assets/`.
     folder: String,
-    /// The tile it is drawn as.
-    tile: AssetTileKind,
     /// Its kind.
     kind: AssetKind,
     /// The asset's identity, as its index entry gives it.
@@ -83,7 +81,7 @@ pub struct AssetBrowserPanel {
     /// The `EditorState::project_folder` what the panel shows is of; another
     /// one forgets it all.
     shown_project: Option<String>,
-    selected_filter: Option<AssetTileKind>,
+    selected_filter: Option<AssetKind>,
     selected_index: Option<usize>,
     /// `flat` index of the tile currently being inline-renamed, if any.
     renaming_index: Option<usize>,
@@ -288,7 +286,6 @@ impl AssetBrowserPanel {
                     name,
                     rel_path,
                     folder,
-                    tile: tile_kind_for(kind),
                     kind,
                     uuid,
                     container,
@@ -498,7 +495,7 @@ impl AssetBrowserPanel {
         ui: &mut dyn UiBuilder,
         cursor: [f32; 2],
         name: &str,
-        kind: AssetTileKind,
+        kind: AssetKind,
         theme: &UiTheme,
     ) {
         let text_w = ui.measure_text(name, 11.5, FontFamilyHint::Proportional)[0];
@@ -508,7 +505,9 @@ impl AssetBrowserPanel {
         let h = 24.0;
         let x = cursor[0] + 14.0;
         let y = cursor[1] + 6.0;
-        let accent = kind.accent(theme);
+        // The tile's tone is a fill: the ghost's frame and icon are drawn in
+        // the text's, as the tile draws its icon.
+        let ink = theme.text_dim;
         // The unclipped overlay layer keeps the ghost visible once the cursor
         // leaves the panel, toward the folder tree or the viewport.
         ui.overlay_rect_filled(
@@ -526,7 +525,7 @@ impl AssetBrowserPanel {
         ui.overlay_rect_stroke(
             [x, y],
             [w, h],
-            with_alpha(accent, 0.9),
+            with_alpha(theme.separator, 0.9),
             theme.radius_md,
             1.0,
         );
@@ -534,7 +533,7 @@ impl AssetBrowserPanel {
             [x + pad, y + 6.0],
             kind.icon().glyph(),
             12.0,
-            accent,
+            ink,
             FontFamilyHint::Icons,
         );
         ui.overlay_text(

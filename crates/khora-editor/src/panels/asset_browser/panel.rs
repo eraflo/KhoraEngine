@@ -15,24 +15,13 @@
 //! The asset browser as an editor panel: the frame it draws each tick.
 
 use khora_sdk::editor_ui::*;
+use khora_sdk::khora_core::asset::AssetKind;
 
 use crate::widgets::panel_header::paint_panel_header;
-use crate::widgets::tile::AssetTileKind;
 use khora_tool_ui::widgets::paint;
 use khora_tool_ui::widgets::with_alpha;
 
 use super::{AssetBrowserPanel, HEADER_HEIGHT, SIDEBAR_WIDTH};
-
-const SIDEBAR_CATEGORIES: &[(AssetTileKind, &str, Icon)] = &[
-    (AssetTileKind::Unknown, "All Assets", Icon::Database),
-    (AssetTileKind::Scene, "Scenes", Icon::Film),
-    (AssetTileKind::Mesh, "Meshes", Icon::Cube),
-    (AssetTileKind::Texture, "Textures", Icon::Image),
-    (AssetTileKind::Material, "Materials", Icon::Circle),
-    (AssetTileKind::Sound, "Sound", Icon::Music),
-    (AssetTileKind::Shader, "Shaders", Icon::Zap),
-    (AssetTileKind::Script, "Scripts", Icon::Code),
-];
 
 impl EditorPanel for AssetBrowserPanel {
     fn id(&self) -> &str {
@@ -83,7 +72,8 @@ impl AssetBrowserPanel {
         // Collected, then applied after the loop: the menu closures cannot
         // borrow `self` mutably.
         let mut header_delete_selected = false;
-        let mut header_filter_pick: Option<Option<AssetTileKind>> = None;
+        let mut header_filter_pick: Option<Option<AssetKind>> = None;
+        let rows = self.kind_rows();
         let mut header_new_folder = false;
         let mut header_new_script = false;
         let mut header_reveal_project = false;
@@ -105,13 +95,9 @@ impl AssetBrowserPanel {
                 }
                 "ab-filter" => {
                     ui.context_menu_last(&mut |menu| {
-                        for (kind, label, _icon) in SIDEBAR_CATEGORIES {
-                            if menu.button(label) {
-                                header_filter_pick = Some(if *kind == AssetTileKind::Unknown {
-                                    None
-                                } else {
-                                    Some(*kind)
-                                });
+                        for row in &rows {
+                            if menu.button(&row.label) {
+                                header_filter_pick = Some(row.kind);
                                 menu.close_menu();
                             }
                         }
@@ -137,7 +123,7 @@ impl AssetBrowserPanel {
             }
         }
         if let Some(pick) = header_filter_pick {
-            self.selected_filter = pick;
+            self.filter_by_kind(pick);
         }
         if header_delete_selected {
             self.ask_to_delete_selected();
@@ -174,18 +160,15 @@ impl AssetBrowserPanel {
         let mut row_y = body_y + 8.0;
         let row_h = 22.0;
         let mut new_filter = self.selected_filter;
-        for (kind, label, icon) in SIDEBAR_CATEGORIES {
-            let count = if *kind == AssetTileKind::Unknown {
-                self.flat.len()
-            } else {
-                self.flat.iter().filter(|a| a.tile == *kind).count()
-            };
-            let active = self.selected_filter == Some(*kind)
-                || (self.selected_filter.is_none() && *kind == AssetTileKind::Unknown);
+        for row in self.kind_rows() {
+            let count = self.count_of(&row);
+            let active = self.selected_filter == row.kind;
             let row_x = px + 4.0;
             let row_w = sidebar_w - 8.0;
-            let interaction =
-                ui.interact_rect(&format!("ab-side-{}", label), [row_x, row_y, row_w, row_h]);
+            let interaction = ui.interact_rect(
+                &format!("ab-side-{}", row.label),
+                [row_x, row_y, row_w, row_h],
+            );
             if active {
                 ui.paint_rect_filled(
                     [row_x, row_y],
@@ -204,7 +187,7 @@ impl AssetBrowserPanel {
             paint::icon(
                 ui,
                 [row_x + 8.0, row_y + 5.0],
-                *icon,
+                row.icon,
                 12.0,
                 if active {
                     theme.primary
@@ -215,7 +198,7 @@ impl AssetBrowserPanel {
             paint::text(
                 ui,
                 [row_x + 26.0, row_y + 5.0],
-                label,
+                &row.label,
                 11.5,
                 if active { theme.text } else { theme.text_dim },
             );
@@ -228,15 +211,11 @@ impl AssetBrowserPanel {
                 TextAlign::Right,
             );
             if interaction.clicked {
-                new_filter = if *kind == AssetTileKind::Unknown {
-                    None
-                } else {
-                    Some(*kind)
-                };
+                new_filter = row.kind;
             }
             row_y += row_h + 1.0;
         }
-        self.selected_filter = new_filter;
+        self.filter_by_kind(new_filter);
 
         row_y += 8.0;
         paint::text(ui, [px + 8.0, row_y], "FOLDERS", 10.0, theme.text_muted);

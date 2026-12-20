@@ -23,6 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::AssetKindRegistration;
 use crate::script::is_language_type;
+use crate::ui::editor::Icon;
 
 /// A kind of asset the engine knows, by its registered name: `"mesh"`, `"sound"`, …
 ///
@@ -47,6 +48,30 @@ impl AssetKind {
     /// twice, a name not in lowercase ASCII, an Ergon name the language holds.
     pub fn ergon_name(self) -> Option<&'static str> {
         registry().ergon_of.get(self.0).copied().flatten()
+    }
+
+    /// Returns the icon a tool shows the kind with, a box for a kind that declares none.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a registration is refused: a name or an Ergon name declared
+    /// twice, a name not in lowercase ASCII, an Ergon name the language holds.
+    pub fn icon(self) -> Icon {
+        registry()
+            .look_of
+            .get(self.0)
+            .and_then(|look| look.0)
+            .unwrap_or(Icon::Box)
+    }
+
+    /// Returns the word a tool lists several of the kind under, `None` for a kind that declares none.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a registration is refused: a name or an Ergon name declared
+    /// twice, a name not in lowercase ASCII, an Ergon name the language holds.
+    pub fn plural(self) -> Option<&'static str> {
+        registry().look_of.get(self.0).and_then(|look| look.1)
     }
 
     /// Returns the registered kind named `name`, if any.
@@ -146,6 +171,8 @@ struct KindRegistry {
     names: Vec<&'static str>,
     /// Each kind's index, by its name.
     index_of: HashMap<&'static str, u16>,
+    /// Each kind's look in a tool, by its name: its icon and its plural, where declared.
+    look_of: HashMap<&'static str, (Option<Icon>, Option<&'static str>)>,
 }
 
 /// Returns the registry of every kind submitted with [`register_asset_kind!`](crate::register_asset_kind).
@@ -169,6 +196,7 @@ fn build_registry<'a>(
         by_ergon: HashMap::new(),
         names: Vec::new(),
         index_of: HashMap::new(),
+        look_of: HashMap::new(),
     };
     for registration in registrations {
         let name = registration.kind.name();
@@ -184,6 +212,9 @@ fn build_registry<'a>(
                 .is_none(),
             "the asset kind `{name}` is registered twice"
         );
+        registry
+            .look_of
+            .insert(name, (registration.icon, registration.plural));
         if let Some(ergon) = registration.ergon_name {
             assert!(
                 !is_language_type(ergon),
@@ -220,6 +251,7 @@ fn is_lowercase_name(name: &str) -> bool {
 mod tests {
     use super::{build_registry, AssetKind};
     use crate::asset::{kinds, AssetKindRegistration};
+    use crate::ui::editor::Icon;
 
     /// **Each of the engine's kinds is registered once**, listed by name in order.
     #[test]
@@ -337,6 +369,52 @@ mod tests {
         );
     }
 
+    /// **Every kind the engine declares has a look**: its own icon, never the
+    /// box, and the word a tool lists several of it under.
+    #[test]
+    fn every_built_in_kind_has_a_look() {
+        let looks: Vec<(&str, Icon, Option<&str>)> = [
+            kinds::MESH,
+            kinds::MATERIAL,
+            kinds::TEXTURE,
+            kinds::SOUND,
+            kinds::FONT,
+            kinds::PREFAB,
+            kinds::SCENE,
+            kinds::SHADER,
+            kinds::SCRIPT,
+        ]
+        .into_iter()
+        .map(|kind| (kind.name(), kind.icon(), kind.plural()))
+        .collect();
+        assert_eq!(
+            looks,
+            [
+                ("mesh", Icon::Cube, Some("Meshes")),
+                ("material", Icon::Circle, Some("Materials")),
+                ("texture", Icon::Image, Some("Textures")),
+                ("sound", Icon::Music, Some("Sounds")),
+                ("font", Icon::Pen, Some("Fonts")),
+                ("prefab", Icon::Prefab, Some("Prefabs")),
+                ("scene", Icon::Film, Some("Scenes")),
+                ("shader", Icon::Zap, Some("Shaders")),
+                ("script", Icon::Code, Some("Scripts")),
+            ]
+        );
+        for kind in AssetKind::all() {
+            assert_ne!(kind.icon(), Icon::Box, "{kind} shows the box");
+            assert!(kind.plural().is_some(), "{kind} has no plural");
+        }
+    }
+
+    /// **A kind that declares no look shows the box and has no plural** of its own.
+    #[test]
+    fn a_kind_without_a_look_shows_the_box() {
+        let undeclared = AssetKind::__declare("probe_unregistered");
+        assert_eq!(undeclared.icon(), Icon::Box);
+        assert_eq!(undeclared.plural(), None);
+    }
+
     /// **Two registrations of one name are refused** when the registry is built.
     #[test]
     #[should_panic(expected = "the asset kind `twice` is registered twice")]
@@ -346,10 +424,14 @@ mod tests {
             AssetKindRegistration {
                 kind: twice,
                 ergon_name: None,
+                icon: None,
+                plural: None,
             },
             AssetKindRegistration {
                 kind: twice,
                 ergon_name: Some("Twice"),
+                icon: None,
+                plural: None,
             },
         ]);
     }
@@ -366,6 +448,8 @@ mod tests {
                 build_registry(&[AssetKindRegistration {
                     kind: AssetKind::__declare("probe"),
                     ergon_name: Some(taken),
+                    icon: None,
+                    plural: None,
                 }])
             });
             assert!(built.is_err(), "`{taken}` is registered as an asset type");
@@ -383,6 +467,8 @@ mod tests {
                 build_registry(&[AssetKindRegistration {
                     kind: AssetKind::__declare(refused),
                     ergon_name: None,
+                    icon: None,
+                    plural: None,
                 }])
             });
             assert!(built.is_err(), "`{refused}` is registered as a kind");
@@ -390,6 +476,8 @@ mod tests {
         let built = build_registry(&[AssetKindRegistration {
             kind: AssetKind::__declare("loot_table2"),
             ergon_name: Some("LootTable"),
+            icon: None,
+            plural: None,
         }]);
         assert_eq!(built.by_ergon.len(), 1, "a lowercase name is kept");
     }
@@ -402,10 +490,14 @@ mod tests {
             AssetKindRegistration {
                 kind: AssetKind::__declare("one"),
                 ergon_name: Some("Same"),
+                icon: None,
+                plural: None,
             },
             AssetKindRegistration {
                 kind: AssetKind::__declare("two"),
                 ergon_name: Some("Same"),
+                icon: None,
+                plural: None,
             },
         ]);
     }

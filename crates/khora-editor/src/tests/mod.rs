@@ -15,6 +15,7 @@
 //! Test support shared by the editor's test modules.
 
 pub(crate) mod gltf_fixture;
+pub(crate) mod painted;
 pub(crate) mod project_index;
 pub(crate) mod requests;
 pub(crate) mod scene_files;

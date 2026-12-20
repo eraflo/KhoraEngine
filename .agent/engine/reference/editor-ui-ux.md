@@ -35,6 +35,14 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   and the `PrefabInstance` link itself (also the root's `Parent`) — excluded in both the editor
   (`PLACEMENT`, `LINK`) and `prefab/overrides.rs`.
 
+## Asset kinds in the editor
+- A kind's look is the kind's own: `icon` and `plural` keys of `register_asset_kind!`, read by
+  `AssetKind::icon()` (a box when none) and `AssetKind::plural()`. The editor keeps no table of kinds:
+  the asset browser's sidebar and Filter menu are `kind_rows` (`panels/asset_browser/kind_row.rs`, the
+  kinds the project holds), the tile shows `kind.icon()` and its file's extension (`tile_glyph`), the
+  Inspector's asset slot `kind.icon()`. Every tile has one tone (`widgets/tile.rs::tile_tone`): gold is
+  the selection's.
+
 ## Scripts (Ergon) in the editor
 - Mount: `project_scripts/` (`follow_open_project`, each frame) — `khora_sdk::scripts::mount`/`unmount` of
   `<project>/assets`. Problems tab: `panels/problems/` (`view.rs` = pure view model: `grouped`, `tab_title`,

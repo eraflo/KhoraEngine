@@ -19,7 +19,7 @@
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::{AssetEntry, EditorRequest, EditorState, UiTheme};
-use khora_sdk::khora_core::asset::AssetUUID;
+use khora_sdk::khora_core::asset::{kinds, AssetUUID};
 use khora_sdk::prelude::ecs::EntityId;
 use khora_sdk::MetricsRegistry;
 
@@ -27,7 +27,6 @@ use super::super::AssetBrowserPanel;
 use crate::hot_reload::collect_asset_entries;
 use crate::project_vfs::ProjectVfs;
 use crate::tests::requests::reveals;
-use crate::widgets::tile::AssetTileKind;
 
 /// The path an asset slot asks the browser to reveal: forward slashes, under
 /// `assets/`.
@@ -56,7 +55,7 @@ fn browsing(entries: Vec<AssetEntry>) -> (AssetBrowserPanel, Arc<Mutex<EditorSta
     let mut panel = AssetBrowserPanel::new(Arc::clone(&state), UiTheme::default());
     panel.rescan_if_needed();
     panel.search_filter = "alarm".to_owned();
-    panel.selected_filter = Some(AssetTileKind::Sound);
+    panel.selected_filter = Some(kinds::SOUND);
     if let Ok(mut state) = state.lock() {
         state.select(EntityId {
             index: 3,

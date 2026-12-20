@@ -117,6 +117,22 @@ fn an_ergon_fn_key_given_twice_is_an_error() {
         .compile_fail("tests/lane_contract/ui/an_ergon_fn_key_given_twice_is_an_error.rs");
 }
 
+/// A `register_asset_kind!` key the macro does not know is an error naming
+/// its keys, never dropped.
+#[test]
+fn an_unknown_asset_kind_key_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/an_unknown_asset_kind_key_is_an_error.rs");
+}
+
+/// A `register_asset_kind!` key given twice is an error: neither value
+/// silently wins.
+#[test]
+fn an_asset_kind_key_given_twice_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/an_asset_kind_key_given_twice_is_an_error.rs");
+}
+
 // ─── What the derives and `register_agent!` must accept ─────────────────────
 
 /// The generated `declare`/`fetch`/`open`/`commit` bind `d`, `src`, `sink`

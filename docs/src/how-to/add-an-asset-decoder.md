@@ -17,7 +17,11 @@ for one the data layer owns (`SoundData`).
 
 A new format is a new **asset kind**: declare it once, beside the type, with
 `register_asset_kind!`. Named like your files' extension, in lowercase ASCII, it
-indexes them; with `ergon = "…"`, a script can hold one. The engine refuses at
+indexes them; with `ergon = "…"`, a script can hold one. Its look in a tool is
+declared with it: `icon = …`, one of the editor's icons (`Icon`), and
+`plural = "…"`, the word the asset browser lists several under. Each key is
+optional: without an icon the editor shows a box, without a plural it lists the
+kind under its name with an `s`. The engine refuses at
 start a name or an Ergon name declared twice, a name not in lowercase, a name
 another kind's extension or a file of no asset already uses (`png`, `bin`), an
 Ergon name the language already holds (`int`, `Entity`, `Vec3`, …) and one an
@@ -26,7 +30,7 @@ engine component or event holds (`Transform`, `Light`, `Touched`, …).
 ```rust
 khora_core::register_asset_kind!(
     /// A height map, `HeightMap` in Ergon.
-    pub const HEIGHTMAP = "heightmap", ergon = "HeightMap"
+    pub const HEIGHTMAP = "heightmap", ergon = "HeightMap", icon = Image, plural = "Height maps"
 );
 ```
 
