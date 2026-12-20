@@ -17,6 +17,9 @@ HDR/tone mapping, post-processing, GPU occupancy and synchronization (no Vulkan 
 - Device copies of assets are residencies (`crates/khora-data/src/residency/`: meshes, textures, materials, UI images on
   atlas pages, fonts on the text backends), made off the frame by the residency runner,
   read by a lane through its `#[resource]` inputs (`AssetStore`), never built by the lane; pass order is `register_pass!` (`crates/khora-data/src/render/frame_graph.rs`).
+  A device copy nothing names sleeps, then is freed oldest first by `AssetEviction` (`LivenessConfig`), and a
+  target out of room frees the sleeping copies first; a stored value's CPU bytes are shed once its device copies
+  are made, unless a `CpuReaderRegistration` reads its kind. No VRAM budget is read in the data layer.
 - Shaders: `crates/khora-infra/src/graphics/shader/shaders/` — `pipelines/` (entry points), `lib/` (`std`/`lighting`/`shadow`), `standalone/egui.wgsl` (the one raw string). `graphics/wgpu/pipeline_system/mod.rs` (the `PipelineSystem` backend) composes them via `naga_oil #import`.
 - Backend: `crates/khora-infra/src/graphics/wgpu/` (`WgpuRenderSystem`, `WgpuDevice`).
 - Render API traits: `crates/khora-core/src/renderer/`.

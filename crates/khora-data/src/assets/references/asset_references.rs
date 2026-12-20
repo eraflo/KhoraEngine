@@ -18,6 +18,7 @@ use khora_core::asset::NamedAsset;
 use serde::Serialize;
 
 use super::reference_collector::ReferenceCollector;
+use super::LocalPayload;
 use crate::assets::AssetStore;
 
 /// Lists the assets a value names, each by its uuid and its kind.
@@ -92,5 +93,16 @@ impl<T: Serialize + ?Sized> AssetReferences for T {
         if let Err(error) = self.serialize(&mut ReferenceCollector::building(out, store)) {
             log::warn!("a value could not be walked for the assets it names: {error}");
         }
+    }
+}
+
+/// Appends to `out` what `value` names, and to `kept` each local source it carries, as bytes.
+pub(crate) fn references_keeping_sources<T: Serialize + ?Sized>(
+    value: &T,
+    out: &mut Vec<NamedAsset>,
+    kept: &mut Vec<LocalPayload>,
+) {
+    if let Err(error) = value.serialize(&mut ReferenceCollector::keeping(out, kept)) {
+        log::warn!("a value could not be walked for the assets it names: {error}");
     }
 }

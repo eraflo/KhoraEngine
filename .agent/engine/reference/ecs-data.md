@@ -26,6 +26,11 @@ snapshot, atomic loads, game saves and prefab links.
   `MaterialOnGpu` in `material_on_gpu/`: the residency, `projector.rs`, `uploads.rs`; `FontsOnText` in
   `font_on_text/`, a font on the text shaper and the glyph rasteriser, released only while they hold its very file).
   `make` and `derive` are given the asset's uuid; the runner in `runner/` (`ledger/`, `off_frame/`, `registration/`).
+- Liveness: `crates/khora-data/src/assets/eviction/` (`AssetEviction::tick`, `Dormancy` by `Holder`,
+  `LivenessConfig`), what is named in `assets/named.rs` (`NamedSet::scan`, the oracle) and `assets/named_index/`
+  (`SharedNamedIndex`, a store ledger kept by page, refreshed on read), pins in `assets/pins.rs` (`AssetPins`),
+  shedding: `CpuReaderRegistration`, `Rereadable`, `Restores`, the shed slot of `Assets<A>` (`storage.rs`).
+  Book: `docs/src/concepts/assets.md` §What stays in memory, `residency.md` §Dormant copies.
 - Derive macro: `crates/khora-macros/src/component/` (`mod.rs` the derive, one file per part it builds;
   `saved_view.rs` the component's `Serialize` through a borrowed view of its saved fields and
   `Deserialize` through its mirror; `references.rs` its `AssetReferenceRegistration`).

@@ -9,6 +9,16 @@ Deep history lives in git and `docs/plans/`.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
   own equirect upload).
 
+## Latest work (2026-12-20) — asset liveness (G5)
+- **One rule for every copy**: a copy lives while something names it (component, resource, script field, a value
+  they name, a pin); one nothing names sleeps (`LivenessConfig`, 2 runs and 30 s) and goes oldest first, whoever
+  holds it: device copies (`Holder::Copies`), stored values (`Holder::Store`), the service's served/current sets
+  (`forget_freed`). The data layer reads no budget (owner, 2026-12-14).
+- **Shedding**: a stored value no `CpuReaderRegistration` wants, read from a file or a local source at its present
+  generation (`Rereadable`), drops its bytes once its device copies are made; asked back through `Restores`.
+- **What is named** is kept by page (`SharedNamedIndex`, refreshed on read; `NamedSet::scan` is the oracle).
+- **Pins**: `GameWorld::pin(scope, &asset_ref)` / `unpin(scope)` (`AssetPins`).
+
 ## Latest work (2026-12-13) — every device copy is a residency
 - **The runner** (`khora-data/src/residency/runner/`): one per registered residency (`register_residency!`),
   `wanted = Named | NamedBy(&[kinds]) | Dependency`; makes copies off the frame (`off_frame/`), keeps a replaced

@@ -33,8 +33,8 @@ use khora_core::Runtime;
 use khora_core::asset::AssetUUID;
 
 use crate::assets::{
-    AssetStore, AssetValueRegistration, CpuReaderRegistration, NamedSet, Rereadable,
-    SharedNamedIndex,
+    AssetPins, AssetStore, AssetValueRegistration, CpuReaderRegistration, NamedSet, Rereadable,
+    Restores, SharedNamedIndex,
 };
 use crate::ecs::World;
 use crate::residency::{ResidencyRegistration, Wanted};
@@ -177,22 +177,21 @@ impl AssetEviction {
 
 /// Sheds the bytes of at most `bound` stored values no CPU reader needs; returns how many.
 ///
+/// A shed value a CPU reader wants again is asked back.
+///
 /// A value is shed when it is named (one nothing names sleeps instead), not
 /// as a value made in code, read from a file or a local source at its
 /// present generation ([`Rereadable`]: so it can be put back as it was), no
 /// [`CpuReaderRegistration`] of its kind wants it, and a residency of its
 /// kind made a copy of it with every copy asked of it made and current. Its
 /// generation and what it names are kept; a residency needing it again asks
-/// it back ([`Restores`](crate::assets::Restores)).
+/// it back ([`Restores`]).
 fn shed_uploaded(
     store: &AssetStore,
     named: &NamedSet,
     residencies: &[&'static ResidencyRegistration],
     bound: usize,
 ) -> usize {
-    if bound == 0 {
-        return 0;
-    }
     let mut shed = 0;
     for binding in inventory::iter::<AssetValueRegistration> {
         let kind = binding.kind;
@@ -212,17 +211,26 @@ fn shed_uploaded(
             CpuReaderRegistration::readers_of(kind).any(|reader| wants(reader.wanted, uuid))
         };
         let rereadable = store.ledger::<Rereadable>();
+        let pins = store.ledger::<AssetPins>();
         let mut values = (binding.stored)(store);
         values.sort_unstable();
         for uuid in values {
+            // A shed value a CPU reader wants again is asked back.
+            if (binding.is_shed)(store, uuid) {
+                if read(uuid) {
+                    store.ledger::<Restores>().request(uuid, kind);
+                }
+                continue;
+            }
             if shed == bound {
-                return shed;
+                continue;
             }
             let eligible = named.names(uuid, kind)
                 && !named.names_made(uuid, kind)
                 && !(binding.is_shed)(store, uuid)
                 && (binding.generation)(store, uuid)
                     .is_some_and(|generation| rereadable.can_read_again(uuid, generation))
+                && !pins.pins_local_without_source(uuid, kind)
                 && !read(uuid)
                 // Every residency wanting a copy of it holds one, settled.
                 && makers.iter().all(|maker| {

@@ -20,7 +20,7 @@ use khora_core::asset::{AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use khora_core::Runtime;
 
 use super::{
-    declared_references, AssetReferenceRegistration, AssetStore, AssetValueRegistration,
+    declared_references, AssetPins, AssetReferenceRegistration, AssetStore, AssetValueRegistration,
     ReferenceScan,
 };
 use crate::ecs::World;
@@ -34,6 +34,8 @@ pub struct NamedSet {
     named_by: HashSet<(&'static str, AssetUUID, AssetKind)>,
     /// The assets named as values made in code, which no file gives back.
     made: HashSet<(AssetUUID, AssetKind)>,
+    /// The assets a pin names, whatever else names them.
+    pinned: HashSet<(AssetUUID, AssetKind)>,
 }
 
 impl NamedSet {
@@ -48,19 +50,29 @@ impl NamedSet {
             set.scan_holder(registration, world, runtime, &mut pending);
         }
         declared_references(world, &mut pending);
+        let pinned = store.ledger::<AssetPins>().pinned();
+        set.pinned = pinned
+            .iter()
+            .map(|asset| (asset.uuid, asset.kind))
+            .collect();
+        pending.extend(pinned);
         set.close(pending, store);
         set
     }
 
-    /// Returns the set the roots name, closed over `store`: `named_by` says
-    /// which holder names which root, `roots` every root, holder or not.
+    /// Returns the set `roots` name, closed over `store`.
+    ///
+    /// `named_by` says which holder names which root, `pinned` which a pin
+    /// names; `roots` holds every root, holder or not.
     pub(crate) fn closed(
         named_by: HashSet<(&'static str, AssetUUID, AssetKind)>,
+        pinned: HashSet<(AssetUUID, AssetKind)>,
         roots: Vec<NamedAsset>,
         store: &AssetStore,
     ) -> NamedSet {
         let mut set = NamedSet {
             named_by,
+            pinned,
             ..NamedSet::default()
         };
         set.close(roots, store);
@@ -127,6 +139,14 @@ impl NamedSet {
     /// Returns whether the set names `uuid`, of `kind`, as a value made in code.
     pub fn names_made(&self, uuid: AssetUUID, kind: AssetKind) -> bool {
         self.made.contains(&(uuid, kind))
+    }
+
+    /// Returns whether a pin names `uuid` as an asset of `kind`.
+    ///
+    /// A pin keeps every copy made of what it names, though none of the
+    /// holders a residency reads names it.
+    pub fn pinned(&self, uuid: AssetUUID, kind: AssetKind) -> bool {
+        self.pinned.contains(&(uuid, kind))
     }
 
     /// Returns whether one of `holders` itself names `uuid` as an asset of `kind`.

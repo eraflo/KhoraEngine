@@ -22,6 +22,7 @@ mod activation;
 mod app_provides_to_the_runtime;
 mod asset_value_bindings;
 mod assets_decoded_off_the_frame;
+mod assets_kept_by_pins;
 mod camera_aspect_follows_target;
 mod camera_view_prepares_the_frame;
 mod decision_watch_in_the_runtime;

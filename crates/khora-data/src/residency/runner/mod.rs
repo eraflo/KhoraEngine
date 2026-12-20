@@ -553,9 +553,14 @@ impl<R: Residency> Runner<'_, R> {
                 .collect(),
             Wanted::NamedBy(holders) => {
                 let named = self.named();
+                let kind = <R::Source as Asset>::KIND;
+                let copies = self.copies.read_recovered();
                 stored
                     .into_iter()
-                    .filter(|uuid| named.named_by(holders, *uuid, <R::Source as Asset>::KIND))
+                    .filter(|uuid| {
+                        named.named_by(holders, *uuid, kind)
+                            || (named.pinned(*uuid, kind) && copies.contains(uuid))
+                    })
                     .collect()
             }
         }
@@ -578,15 +583,19 @@ impl<R: Residency> Runner<'_, R> {
         form: R::Form,
         named_by: &mut Option<Arc<NamedSet>>,
     ) -> bool {
-        let by_name =
-            form == <R::Form as Form>::BASE
-                && match self.registration.wanted {
-                    Wanted::Named => true,
-                    Wanted::NamedBy(holders) => named_by
-                        .get_or_insert_with(|| self.named())
-                        .named_by(holders, source_uuid, <R::Source as Asset>::KIND),
-                    Wanted::Dependency => false,
-                };
+        let by_name = form == <R::Form as Form>::BASE
+            && match self.registration.wanted {
+                Wanted::Named => true,
+                Wanted::NamedBy(holders) => {
+                    let named = named_by.get_or_insert_with(|| self.named());
+                    let kind = <R::Source as Asset>::KIND;
+                    // A pin keeps a copy held; it makes none.
+                    named.named_by(holders, source_uuid, kind)
+                        || (named.pinned(source_uuid, kind)
+                            && self.copies.read_recovered().contains(&uuid))
+                }
+                Wanted::Dependency => false,
+            };
         by_name || self.registration.wanted_as_dependency(self.store, uuid)
     }
 

@@ -20,6 +20,7 @@
 mod cpu_copies;
 mod liveness;
 mod orphans;
+mod pins;
 mod retirement;
 mod shedding;
 

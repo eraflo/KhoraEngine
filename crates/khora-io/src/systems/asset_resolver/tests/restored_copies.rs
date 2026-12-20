@@ -98,6 +98,113 @@ fn a_local_source_is_rebuilt_on_restore() {
     );
 }
 
+/// **A pinned local source is rebuilt on restore with no entity carrying it.**
+///
+/// An inline material is built, pinned by its reference as a game pins it,
+/// and its entity despawned: the pin alone names it, so the eviction may
+/// shed it. Asked back, it is rebuilt from the pinned source under its
+/// generation, as when a component carries it.
+#[test]
+fn a_pinned_local_source_is_rebuilt_on_restore() {
+    use khora_data::assets::AssetPins;
+
+    let project = Project::new(&[]);
+    let mut world = World::new();
+    let inline =
+        AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(Box::new(StandardMaterial {
+            roughness: 0.3,
+            ..Default::default()
+        })));
+    let entity = world.spawn(inline.clone());
+    project.frame(&mut world);
+    let local = material_uuid(&world, entity);
+    let generation = material_generation(&project.store, local)
+        .expect("the premise: the inline material is built");
+    project
+        .store
+        .ledger::<AssetPins>()
+        .pin_reference("level", &inline);
+    assert!(
+        world.despawn(entity),
+        "the premise: its entity is despawned"
+    );
+    project.frame(&mut world);
+    shed(&project.store, kinds::MATERIAL, local);
+
+    project
+        .store
+        .ledger::<Restores>()
+        .request(local, kinds::MATERIAL);
+    project.frame(&mut world);
+
+    assert_eq!(
+        project.stored_roughness(&local),
+        Some(0.3),
+        "rebuilt from the pin naming it"
+    );
+    assert_eq!(
+        material_generation(&project.store, local),
+        Some(generation),
+        "under the generation it kept"
+    );
+}
+
+/// **A local shed while one scope kept its source is rebuilt after that scope goes.**
+///
+/// One scope pins an inline material by its reference, keeping its source;
+/// another names it alone. Its entity despawned, the kept source lets it be
+/// shed. The first scope is unpinned: the second still pins it, and asked
+/// back it is rebuilt, or it is left with no bytes and no way to get them.
+#[test]
+fn a_local_shed_under_a_kept_source_is_rebuilt_after_that_scope_goes() {
+    use khora_core::asset::{NamedAsset, ReferenceForm};
+    use khora_data::assets::AssetPins;
+
+    let project = Project::new(&[]);
+    let mut world = World::new();
+    let inline =
+        AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(Box::new(StandardMaterial {
+            roughness: 0.3,
+            ..Default::default()
+        })));
+    let entity = world.spawn(inline.clone());
+    project.frame(&mut world);
+    let local = material_uuid(&world, entity);
+    let pins = project.store.ledger::<AssetPins>();
+    pins.pin_reference("kept", &inline);
+    pins.pin(
+        "named",
+        NamedAsset {
+            uuid: local,
+            kind: kinds::MATERIAL,
+            form: ReferenceForm::Local,
+        },
+    );
+    assert!(
+        world.despawn(entity),
+        "the premise: its entity is despawned"
+    );
+    project.frame(&mut world);
+    assert!(
+        !pins.pins_local_without_source(local, kinds::MATERIAL),
+        "the premise: a scope keeps its source, so it may be shed"
+    );
+    shed(&project.store, kinds::MATERIAL, local);
+
+    pins.unpin("kept");
+    project
+        .store
+        .ledger::<Restores>()
+        .request(local, kinds::MATERIAL);
+    project.frame(&mut world);
+
+    assert_eq!(
+        project.stored_roughness(&local),
+        Some(0.3),
+        "still pinned, it is rebuilt when asked back"
+    );
+}
+
 /// **A project asset asked back is read again from its file.**
 ///
 /// A material a component names is served, then shed and asked back: its

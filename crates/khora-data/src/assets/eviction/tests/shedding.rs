@@ -201,6 +201,37 @@ fn a_texture_sheds_its_pixels_once_uploaded() {
     );
 }
 
+/// **A pinned texture sheds its pixels once uploaded, as an unpinned one.**
+///
+/// A pin keeps a value named; it reads no bytes. The texture a named
+/// material reads is also pinned: once on the GPU, its pixels are shed all
+/// the same, to be read again from its file on demand.
+#[test]
+fn a_pinned_texture_sheds_its_pixels_once_uploaded() {
+    use khora_core::asset::{kinds, NamedAsset};
+
+    use crate::assets::AssetPins;
+
+    let store = AssetStore::new();
+    let mut world = World::new();
+    let runtime = runtime_on_a_device(&store);
+    let (texture, _, _) = uploaded_texture(&store, &mut world, &runtime);
+    store
+        .ledger::<AssetPins>()
+        .pin("always", NamedAsset::asset(texture, kinds::TEXTURE));
+
+    AssetEviction::new().tick(&world, &runtime);
+
+    assert!(
+        is_shed::<CpuTexture>(&store, texture),
+        "a pin reads no pixels: they are shed"
+    );
+    assert!(
+        holds_gpu_texture(&store, texture, TextureForm::Srgb),
+        "its device copy stays"
+    );
+}
+
 /// **A mesh the editor picks keeps its vertices.**
 ///
 /// A CPU reader reads the meshes a picker names. A mesh it names keeps its

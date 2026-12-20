@@ -16,13 +16,15 @@
 
 mod matches_the_scan;
 
-use khora_core::asset::{kinds, AssetHandle, AssetKind, AssetUUID, Material, StandardMaterial};
+use khora_core::asset::{
+    kinds, AssetHandle, AssetKind, AssetUUID, Material, NamedAsset, StandardMaterial,
+};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::script::{ErgonType, ScriptValue};
 use khora_core::Runtime;
 
 use super::NamedIndex;
-use crate::assets::{AssetStore, NamedSet};
+use crate::assets::{AssetPins, AssetStore, NamedSet};
 use crate::ecs::{
     AssetRef, ComponentKey, ComponentProvenance, FieldKind, PackedField, PackedLayout,
     RuntimeComponentDecl, SemanticDomain, Transform, World,
@@ -366,4 +368,108 @@ fn a_store_resync_redoes_the_closure() {
     refresh_exact(&mut index, &world, &runtime, &store);
     assert!(index.named().names(moss, kinds::TEXTURE), "the new texture");
     assert!(!index.named().names(wall, kinds::TEXTURE), "the old one");
+}
+
+/// **A pin or an unpin is read again by the next refresh, which reads no page for it.**
+///
+/// One entity names a mesh. A scope pins a material whose stored copy names
+/// a texture: the refresh names both, recounting no page. Unpinning the scope
+/// releases them the same way. The index answers as the full scan each time.
+#[test]
+fn pins_are_read_again_by_the_index() {
+    let rock = AssetUUID::new_v5("meshes/rock.obj");
+    let brick = AssetUUID::new_v5("materials/brick.kmat");
+    let wall = AssetUUID::new_v5("textures/wall.png");
+    let (store, runtime) = (AssetStore::new(), Runtime::default());
+    store_material(&store, brick, painted(wall));
+    let mut world = World::new();
+    world.spawn(AssetRef::<Mesh>::Asset(rock));
+    let mut index = NamedIndex::default();
+    refresh_exact(&mut index, &world, &runtime, &store);
+    let pins = store.ledger::<AssetPins>();
+
+    world.end_run();
+    pins.pin("level", NamedAsset::asset(brick, kinds::MATERIAL));
+    assert_eq!(
+        refresh_exact(&mut index, &world, &runtime, &store),
+        0,
+        "a pin reads no page"
+    );
+    assert!(
+        index.named().names(brick, kinds::MATERIAL),
+        "the pinned material"
+    );
+    assert!(
+        index.named().names(wall, kinds::TEXTURE),
+        "the texture the pinned material names"
+    );
+
+    world.end_run();
+    pins.unpin("level");
+    assert_eq!(
+        refresh_exact(&mut index, &world, &runtime, &store),
+        0,
+        "an unpin reads no page"
+    );
+    assert!(
+        !index.named().names(brick, kinds::MATERIAL),
+        "the material is released"
+    );
+    assert!(
+        !index.named().names(wall, kinds::TEXTURE),
+        "and the texture only it named"
+    );
+    assert!(
+        index.named().names(rock, kinds::MESH),
+        "the entity's mesh stays"
+    );
+}
+
+/// **A pin and a declared field naming one asset each keep it named.**
+///
+/// Neither names it by a registered holder, so both count one root. A
+/// script's component and a scope name one sound: unpinning leaves it named
+/// by the field, despawning the field's row leaves it named by the pin, and
+/// it goes once neither names it.
+#[test]
+fn a_pin_and_a_declared_field_name_one_asset_apart() {
+    let shot = AssetUUID::new_v5("sounds/shot.ogg");
+    let (store, runtime) = (AssetStore::new(), Runtime::default());
+    let mut world = World::new();
+    let turret = declare_turret(&mut world, kinds::SOUND);
+    let gunner = world.spawn(Transform::identity());
+    world
+        .add_runtime_component(gunner, turret, &shooting(shot))
+        .expect("`Turret` attaches");
+    let pins = store.ledger::<AssetPins>();
+    pins.pin("level", NamedAsset::asset(shot, kinds::SOUND));
+    let mut index = NamedIndex::default();
+    refresh_exact(&mut index, &world, &runtime, &store);
+
+    world.end_run();
+    pins.unpin("level");
+    refresh_exact(&mut index, &world, &runtime, &store);
+    assert!(
+        index.named().names(shot, kinds::SOUND),
+        "unpinned, the field still names it"
+    );
+
+    world.end_run();
+    pins.pin("level", NamedAsset::asset(shot, kinds::SOUND));
+    refresh_exact(&mut index, &world, &runtime, &store);
+    world.end_run();
+    assert!(world.despawn(gunner), "the field's row is despawned");
+    refresh_exact(&mut index, &world, &runtime, &store);
+    assert!(
+        index.named().names(shot, kinds::SOUND),
+        "its row despawned, the pin still names it"
+    );
+
+    world.end_run();
+    pins.unpin("level");
+    refresh_exact(&mut index, &world, &runtime, &store);
+    assert!(
+        !index.named().names(shot, kinds::SOUND),
+        "named by neither, it goes"
+    );
 }

@@ -26,6 +26,7 @@ mod journal;
 mod local_source_registration;
 mod named;
 mod named_index;
+mod pins;
 mod procedural_mesh;
 mod references;
 mod rereadable;
@@ -47,7 +48,10 @@ pub use local_source_registration::{
 };
 pub use named::NamedSet;
 pub use named_index::{NamedIndex, SharedNamedIndex};
-pub(crate) use references::{declared_names_assets, declared_page_references};
+pub use pins::AssetPins;
+pub(crate) use references::{
+    declared_names_assets, declared_page_references, references_keeping_sources, LocalPayload,
+};
 pub use references::{
     declared_references, declared_references_changed, AssetReferenceRegistration, AssetReferences,
     ReferenceScan,

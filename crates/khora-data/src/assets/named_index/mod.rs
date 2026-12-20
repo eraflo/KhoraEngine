@@ -25,8 +25,8 @@ use khora_core::asset::NamedAsset;
 use khora_core::Runtime;
 
 use super::{
-    declared_names_assets, declared_page_references, AssetReferenceRegistration, AssetStore,
-    AssetValueRegistration, NamedSet, ReferenceScan,
+    declared_names_assets, declared_page_references, AssetPins, AssetReferenceRegistration,
+    AssetStore, AssetValueRegistration, NamedSet, ReferenceScan,
 };
 use crate::ecs::{ComponentKey, World};
 use page_names::PageNames;
@@ -71,6 +71,8 @@ pub struct NamedIndex {
     /// What each resource holder named, by its registration's address: two
     /// registrations may share a name.
     resources: HashMap<usize, Vec<NamedAsset>>,
+    /// What the store's pins named at the last refresh.
+    pins: Vec<NamedAsset>,
     /// How many times each root is named.
     roots: HashMap<Root, u32>,
     /// The roots closed over the store's values.
@@ -107,6 +109,7 @@ impl NamedIndex {
         }
         self.read_pages(world);
         self.read_resources(runtime);
+        self.read_pins(store);
         self.read_arrivals(store);
         if self.stale {
             self.close(store);
@@ -233,6 +236,23 @@ impl NamedIndex {
         }
     }
 
+    /// Reads the store's pins again, counting what changed.
+    fn read_pins(&mut self, store: &AssetStore) {
+        let pinned = store.ledger::<AssetPins>().pinned();
+        if pinned == self.pins {
+            return;
+        }
+        // What is pinned is part of the set, though no root came or went.
+        self.stale = true;
+        let roots: Vec<Root> = pinned.iter().map(|asset| (None, *asset)).collect();
+        self.count(&roots);
+        let before: Vec<Root> = std::mem::replace(&mut self.pins, pinned)
+            .into_iter()
+            .map(|asset| (None, asset))
+            .collect();
+        self.uncount(&before);
+    }
+
     /// Reads the store's arrivals: a named value that landed, changed or went
     /// changes what the set names through it.
     fn read_arrivals(&mut self, store: &AssetStore) {
@@ -281,8 +301,13 @@ impl NamedIndex {
             .keys()
             .filter_map(|(holder, asset)| holder.map(|holder| (holder, asset.uuid, asset.kind)))
             .collect();
+        let pinned = self
+            .pins
+            .iter()
+            .map(|asset| (asset.uuid, asset.kind))
+            .collect();
         let roots = self.roots.keys().map(|(_, asset)| *asset).collect();
-        self.closed = Arc::new(NamedSet::closed(named_by, roots, store));
+        self.closed = Arc::new(NamedSet::closed(named_by, pinned, roots, store));
         self.stale = false;
     }
 }

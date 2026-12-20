@@ -594,6 +594,8 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::GameWorld::despawn;
     let _ = khora_sdk::GameWorld::spawn_camera;
     let _ = khora_sdk::GameWorld::add_mesh;
+    let _ = khora_sdk::GameWorld::pin::<khora_sdk::Mesh>;
+    let _ = khora_sdk::GameWorld::unpin;
     let _ = khora_sdk::GameWorld::set_assets;
     let _ = khora_sdk::GameWorld::assets;
     let _ = khora_sdk::GameWorld::save_game_reporting;
@@ -682,6 +684,11 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_core::platform::KeyCode>,
     );
     // trait `khora_sdk::LayoutSystem` is `khora_core::ui::LayoutSystem`: see `trait_items::khora_sdk_layout_system_same`
+    let _ = type_name::<khora_sdk::LivenessConfig>();
+    same_type(
+        PhantomData::<khora_sdk::LivenessConfig>,
+        PhantomData::<khora_data::assets::LivenessConfig>,
+    );
     let _ = type_name::<khora_sdk::LogEntry>();
     same_type(
         PhantomData::<khora_sdk::LogEntry>,

@@ -545,9 +545,23 @@ removed, moved or written since, every resource, and the values of the store
 that changed. A quiet frame reads no page; the set is the one a full scan
 (`NamedSet::scan`) would give.
 
+A game keeps an asset across a gap where nothing names it (a level unloaded
+before the next is spawned) with a **pin**: `GameWorld::pin(scope, &asset_ref)`
+names what the reference names until `unpin(scope)`, whatever the entities name
+(`AssetPins`, a ledger of the store, read as a root by the scan and the index).
+Pin the next level's assets, despawn the current one, spawn the next, then unpin:
+what the two levels share is never freed, read or made again. A pin keeps the
+copies already made of what it names, a UI atlas copy included, but makes none a
+residency reading only some holders would not make (`NamedBy`). Bytes shed once
+uploaded are asked back as soon as a CPU reader wants them again. A reference pinned
+whole keeps the local sources it carries (an inline material), so a shed value is
+built again from the pin; a local pinned by its name alone keeps its bytes.
+
 A copy nothing wants sleeps for at least two maintenance runs and 30 seconds of
 real time before it goes, so a despawn undone, a level reloaded or an asset
-swapped back finds it still there. No budget is read: the DCC lends memory to the
+swapped back finds it still there; an app sets its own times in
+`EngineApp::provide` by inserting a `LivenessConfig` (`khora_sdk::LivenessConfig`).
+No budget is read: the DCC lends memory to the
 agents, never to the data layer, and a copy goes by its own age. A value made in
 code (`add_mesh`) that nothing names is freed the same way; named afterwards, it
 is reported missing, never silently drawn as nothing.

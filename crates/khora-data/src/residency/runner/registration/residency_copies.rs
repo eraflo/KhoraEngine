@@ -185,7 +185,10 @@ impl<R: Residency, C: Chaining<R> + 'static> ResidencyCopies for Of<R, C> {
             let kind = <R::Source as Asset>::KIND;
             let by_name = match registration.wanted {
                 Wanted::Named => named.names(uuid, kind),
-                Wanted::NamedBy(holders) => named.named_by(holders, uuid, kind),
+                // A copy held of what a pin names is kept as it is.
+                Wanted::NamedBy(holders) => {
+                    named.named_by(holders, uuid, kind) || named.pinned(uuid, kind)
+                }
                 Wanted::Dependency => false,
             };
             by_name || registration.wanted_as_dependency(store, uuid)

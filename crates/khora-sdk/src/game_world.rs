@@ -17,12 +17,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use khora_core::asset::{AssetHandle, AssetUUID, InlineMaterial, Material};
+use khora_core::asset::{Asset, AssetHandle, AssetUUID, InlineMaterial, Material};
 use khora_core::ecs::entity::EntityId;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_core::script::ScriptValue;
 use khora_core::sync::RwLockExt;
+use khora_data::assets::{AssetPins, SavedLocalSource};
 use khora_data::ecs::{
     AssetRef, Camera, Component, ComponentBundle, ComponentKey, GlobalTransform, Mut, Query,
     QueryMut, ReadOnlyWorldQuery, RowError, ScriptRole, Transform, World, WorldQuery,
@@ -220,6 +221,29 @@ impl GameWorld {
             .write_recovered()
             .insert(uuid, AssetHandle::new(mesh));
         AssetRef::Made(uuid)
+    }
+
+    /// Pins what `asset` names under `scope`, keeping it in memory until that scope is unpinned.
+    ///
+    /// A pinned asset stays named though no entity names it, so neither its
+    /// stored value nor its device copies are freed: pin the next level's
+    /// assets before despawning the current one, and those they share are
+    /// never read nor made again.
+    pub fn pin<A>(&mut self, scope: &str, asset: &AssetRef<A>)
+    where
+        A: Asset,
+        A::LocalSource: SavedLocalSource<A>,
+    {
+        self.assets
+            .ledger::<AssetPins>()
+            .pin_reference(scope, asset);
+    }
+
+    /// Releases every asset `scope` pins; one another scope pins stays.
+    ///
+    /// An asset nothing names any more then sleeps and is freed like any other.
+    pub fn unpin(&mut self, scope: &str) {
+        self.assets.ledger::<AssetPins>().unpin(scope);
     }
 
     // ─────────────────────────────────────────────────────────────────────

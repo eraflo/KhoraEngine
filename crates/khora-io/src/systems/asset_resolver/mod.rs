@@ -31,7 +31,7 @@ use khora_core::lane::OutputDeck;
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::assets::{
-    declared_references, declared_references_changed, AssetReferenceRegistration,
+    declared_references, declared_references_changed, AssetPins, AssetReferenceRegistration,
     AssetValueRegistration, Followed, ReferenceScan, Restores,
 };
 use khora_data::ecs::{DataSystemRegistration, SystemContext, Tick, TickPhase, World};
@@ -178,6 +178,15 @@ fn restore_shed(
     }
     let mut rebuilt = Vec::new();
     reconcile_all(world, runtime, store, &mut rebuilt);
+    // A local value no entity carries is built again from the pin keeping its source.
+    let pins = store.ledger::<AssetPins>();
+    for (uuid, kind) in &asked {
+        let shed = AssetValueRegistration::of_kind(*kind)
+            .is_some_and(|binding| (binding.is_shed)(store, *uuid));
+        if shed {
+            pins.rebuild(store, *uuid, *kind);
+        }
+    }
     restores.take();
 }
 

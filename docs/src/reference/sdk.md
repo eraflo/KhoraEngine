@@ -209,7 +209,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 | Queries | `query::<...>()`, `query_mut::<...>()` |
 | Transforms | `sync_global_transform`, `update_transform` |
 | Hierarchy | `set_parent` |
-| Assets | `add_mesh` (a mesh made in code: published in the world's asset store, returned as an `AssetRef::<Mesh>::Made` that saves leave out — see [what is not saved](../concepts/serialization.md)), `add_material`; `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
+| Assets | `add_mesh` (a mesh made in code: published in the world's asset store, returned as an `AssetRef::<Mesh>::Made` that saves leave out — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
 | Game saves | `save_game`, `load_game`; `file_load_game` and `take_load_outcome` to load one off the frame |
 | Internal | `inner_world`, `inner_world_mut` (low-level; prefer the wrapped surface) |
 
@@ -397,7 +397,7 @@ alone. The major groups:
 | Monitors | `MemoryMonitor` |
 | Backends + traits | `WgpuRenderSystem`, `RenderSystem`, `WgpuPipelineSystem`, `PipelineSystem`, `RapierPhysicsWorld`, `PhysicsProvider`, `CpalAudioDevice`, `AudioDevice`, `DefaultMixBus`, `AudioMixBus`, `TaffyLayoutSystem`, `LayoutSystem` |
 | Scene I/O | `SerializationService`, `SerializationServiceError`, `SceneFile`, `SerializationGoal`, `LoadReport`, `SceneLoadHub`, `LoadOutcome`, `ComponentRegistration`, `serialize_subtree`, `instantiate_subtree` |
-| Assets | `open_game_assets`, `AssetService`, `AssetIo`, `FileLoader`, `PackLoader`, `PackBuilder`, `IndexBuilder`, `IndexHub`, `AssetWatcher`, `AssetSource` |
+| Assets | `open_game_assets`, `LivenessConfig` (how long a copy nothing names sleeps; insert one in `provide`), `AssetService`, `AssetIo`, `FileLoader`, `PackLoader`, `PackBuilder`, `IndexBuilder`, `IndexHub`, `AssetWatcher`, `AssetSource` |
 | Signed packs | `PackKey`, `PackSigner`, `SignedManifest`, `PackSealError`, `stamp_pack_key`, `stamped_pack_key` |
 | Trust | the `trust` module: `Trust`, `ProjectTrust`, refusals and the quarantine |
 | Files | the `fs` module: `write_atomic` (a crash mid-write leaves the previous file whole), `read_bounded` (refuses a file past a size cap), paths under a root, walking a tree; use it rather than `std::fs` for a save |

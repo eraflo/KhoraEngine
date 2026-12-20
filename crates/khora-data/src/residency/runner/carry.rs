@@ -243,7 +243,9 @@ impl<R: Residency> Runner<'_, R> {
         let by_name = form == <R::Form as Form>::BASE
             && match self.registration.wanted {
                 Wanted::Named => named.names(source, kind),
-                Wanted::NamedBy(holders) => named.named_by(holders, source, kind),
+                Wanted::NamedBy(holders) => {
+                    named.named_by(holders, source, kind) || named.pinned(source, kind)
+                }
                 Wanted::Dependency => false,
             };
         by_name || self.registration.wanted_as_dependency(self.store, uuid)

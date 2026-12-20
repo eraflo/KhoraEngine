@@ -15,6 +15,7 @@
 //! [`ReferenceCollector`], the serializer that lists the asset references a
 //! value writes, and writes nothing.
 
+mod locals;
 mod walk_error;
 
 use std::fmt;
@@ -22,8 +23,10 @@ use std::fmt;
 use khora_core::asset::{AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use serde::ser::{self, Serialize};
 
+use super::LocalPayload;
 use crate::assets::{AssetStore, AssetValueRegistration, LocalSourceRegistration, Restores};
 use crate::scene::record::{ASSET_VARIANT, MADE_VARIANT, OWN_RECORD_NAME};
+use locals::Locals;
 use walk_error::WalkError;
 
 /// Walks a value through serde, as a save writes it, and appends each asset
@@ -37,8 +40,8 @@ use walk_error::WalkError;
 /// dropped; nothing is allocated.
 pub(super) struct ReferenceCollector<'o> {
     out: &'o mut Vec<NamedAsset>,
-    /// The store each local source met is built into when it lacks it; none to only list.
-    store: Option<&'o AssetStore>,
+    /// What becomes of each local source met.
+    locals: Locals<'o>,
     /// What the value being serialized is to the collector.
     at: At,
 }
@@ -48,7 +51,7 @@ impl<'o> ReferenceCollector<'o> {
     pub(super) fn new(out: &'o mut Vec<NamedAsset>) -> Self {
         Self {
             out,
-            store: None,
+            locals: Locals::Listed,
             at: At::Value,
         }
     }
@@ -58,7 +61,17 @@ impl<'o> ReferenceCollector<'o> {
     pub(super) fn building(out: &'o mut Vec<NamedAsset>, store: &'o AssetStore) -> Self {
         Self {
             out,
-            store: Some(store),
+            locals: Locals::Built(store),
+            at: At::Value,
+        }
+    }
+
+    /// Returns a collector of the references of a whole value, into `out`,
+    /// keeping each local source met into `kept`, as bytes.
+    pub(super) fn keeping(out: &'o mut Vec<NamedAsset>, kept: &'o mut Vec<LocalPayload>) -> Self {
+        Self {
+            out,
+            locals: Locals::Kept(kept),
             at: At::Value,
         }
     }
@@ -67,7 +80,7 @@ impl<'o> ReferenceCollector<'o> {
     fn nested(&mut self, at: At) -> ReferenceCollector<'_> {
         ReferenceCollector {
             out: &mut *self.out,
-            store: self.store,
+            locals: self.locals.reborrow(),
             at,
         }
     }
@@ -212,9 +225,25 @@ impl ser::Serializer for &mut ReferenceCollector<'_> {
         };
         let listed = self.out.len();
         value.serialize(&mut self.nested(At::Identity { kind, form }))?;
-        if let (ReferenceForm::Local, Some(store)) = (form, self.store) {
-            if let Some(named) = self.out.get(listed) {
-                build_local(store, kind, variant, named.uuid, value);
+        let named = self.out.get(listed).copied();
+        if let (ReferenceForm::Local, Some(named)) = (form, named) {
+            match &mut self.locals {
+                Locals::Listed => {}
+                Locals::Built(store) => build_local(store, kind, variant, named.uuid, value),
+                Locals::Kept(kept) => match payload_bytes(value) {
+                    Ok(bytes) => kept.push(LocalPayload {
+                        uuid: named.uuid,
+                        kind,
+                        variant,
+                        bytes,
+                    }),
+                    Err(error) => {
+                        log::warn!(
+                            "the `{variant}` {kind} {} could not be kept: {error}",
+                            named.uuid
+                        )
+                    }
+                },
             }
         }
         Ok(())
@@ -386,16 +415,20 @@ fn build_local<T: Serialize + ?Sized>(
         log::warn!("a `{variant}` {kind} reference has no local source registered to build it");
         return;
     };
+    let built = payload_bytes(payload).and_then(|bytes| (registration.publish)(&bytes, store));
+    if let Err(error) = built {
+        log::warn!("the `{variant}` {kind} {uuid} could not be built: {error}");
+    }
+}
+
+/// Returns the positional bytes a local source's payload writes, as its registration reads them.
+fn payload_bytes<T: Serialize + ?Sized>(payload: &T) -> Result<Vec<u8>, String> {
     // MessagePack is no human-readable format: the payload writes its bytes.
-    let built = rmp_serde::to_vec(payload)
+    rmp_serde::to_vec(payload)
         .map_err(|error| error.to_string())
         .and_then(|encoded| {
             rmp_serde::from_slice::<Vec<u8>>(&encoded).map_err(|error| error.to_string())
         })
-        .and_then(|bytes| (registration.publish)(&bytes, store));
-    if let Err(error) = built {
-        log::warn!("the `{variant}` {kind} {uuid} could not be built: {error}");
-    }
 }
 
 #[cfg(test)]

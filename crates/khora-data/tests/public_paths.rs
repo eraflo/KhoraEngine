@@ -1071,6 +1071,12 @@ fn module_assets_paths_still_resolve() {
     let _ = type_name::<khora_data::assets::SharedNamedIndex>();
     let _ = khora_data::assets::SharedNamedIndex::named;
     is_default::<khora_data::assets::SharedNamedIndex>();
+    let _ = type_name::<khora_data::assets::AssetPins>();
+    let _ = khora_data::assets::AssetPins::pin;
+    let _ = khora_data::assets::AssetPins::unpin;
+    let _ = khora_data::assets::AssetPins::pinned;
+    is_debug::<khora_data::assets::AssetPins>();
+    is_default::<khora_data::assets::AssetPins>();
     let followed = khora_data::assets::Followed::default();
     let _ = (&followed.dependencies, &followed.gone, &followed.resynced);
     let _ = type_name::<khora_data::assets::LocalSourceRegistration>();

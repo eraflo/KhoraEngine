@@ -151,6 +151,8 @@ pub use khora_infra::telemetry::memory_monitor::MemoryMonitor;
 // I/O
 pub use khora_core::asset::{AssetSource, IndexKind, IndexTicket};
 pub use khora_core::scene::{SceneFile, SerializationGoal};
+/// How long an asset nothing names sleeps before it is freed: an app provides its own in `EngineApp::provide`.
+pub use khora_data::assets::LivenessConfig;
 pub use khora_data::assets::SoundData;
 pub use khora_data::scene::record::LoadReport;
 pub use khora_io::asset::decoders::audio::SymphoniaDecoder;

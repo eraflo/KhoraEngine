@@ -17,13 +17,16 @@
 
 mod asset_references;
 mod declared;
+mod local_payload;
 mod reference_collector;
 mod reference_scan;
 mod registration;
 
+pub(crate) use asset_references::references_keeping_sources;
 pub use asset_references::AssetReferences;
 pub(crate) use declared::{declared_names_assets, declared_page_references};
 pub use declared::{declared_references, declared_references_changed};
+pub(crate) use local_payload::LocalPayload;
 pub use reference_scan::ReferenceScan;
 pub use registration::AssetReferenceRegistration;
 
