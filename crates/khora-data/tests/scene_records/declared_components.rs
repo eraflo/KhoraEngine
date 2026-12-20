@@ -551,3 +551,72 @@ fn a_component_registered_from_a_scene_attaches_with_its_defaults() {
         Some(ScriptValue::Array(Vec::new()))
     );
 }
+
+/// **An asset in an `any` slot round-trips through a scene with its kind and
+/// form**, bare and deep in the value, in every encoding.
+#[test]
+fn an_asset_value_round_trips_through_a_scene_with_its_kind() {
+    use khora_core::asset::{kinds, AssetKind, AssetUUID, NamedAsset};
+    use khora_core::script::{ErgonType, ScriptAsset};
+    use khora_data::ecs::{ComponentProvenance, PackedLayout, RuntimeComponentDecl};
+    let held = |uuid: AssetUUID, kind: AssetKind| {
+        ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kind)))
+    };
+    let register = |world: &mut World| {
+        world
+            .register_runtime_component(RuntimeComponentDecl {
+                name: "Stash".to_owned(),
+                domain: SemanticDomain::Script,
+                provenance: ComponentProvenance::Authored,
+                resumable: false,
+                layout: PackedLayout::typed(
+                    vec![
+                        field("held", FieldKind::Value, ScriptValue::Null),
+                        field("deep", FieldKind::Value, ScriptValue::Null),
+                    ],
+                    vec![ErgonType::Any, ErgonType::Any],
+                )
+                .expect("a valid layout"),
+            })
+            .expect("`Stash` registers")
+    };
+    let shot = AssetUUID::new_v5("sounds/shot.ogg");
+    let skin = AssetUUID::new_v5("textures/skin.png");
+    let saved = ScriptValue::Struct(vec![
+        ("held".into(), held(shot, kinds::SOUND)),
+        (
+            "deep".into(),
+            ScriptValue::Struct(vec![(
+                "skins".into(),
+                ScriptValue::Array(vec![held(skin, kinds::TEXTURE), ScriptValue::Null]),
+            )]),
+        ),
+    ]);
+    let mut src = World::new();
+    register(&mut src);
+    let entity = src.spawn(Transform::identity());
+    attach(&mut src, entity, "Stash", saved.clone());
+    src.mark_authored(entity).expect("authored");
+    let id = src.persistent_id(entity).expect("an identity");
+    let record = capture_world(&src).expect("captures");
+
+    for (name, encoding) in every_encoding() {
+        let back = through(&record, name, encoding);
+        for declared in [true, false] {
+            let mut dst = World::new();
+            if declared {
+                register(&mut dst);
+            }
+            apply(&mut dst, &back, Identity::Keep)
+                .unwrap_or_else(|e| panic!("{name}: the load failed: {e}"));
+            let loaded = dst.entity_with_id(id).expect("loaded");
+            for (field, value) in saved.as_fields().expect("a struct") {
+                assert_eq!(
+                    field_of(&dst, loaded, "Stash", field).as_ref(),
+                    Some(value),
+                    "{name} (world declares: {declared}): `{field}`"
+                );
+            }
+        }
+    }
+}

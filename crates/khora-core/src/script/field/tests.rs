@@ -24,10 +24,10 @@ use std::fmt::Debug;
 use std::marker::PhantomData;
 
 use super::{ErgonType, FieldHints, FieldRange, ScriptField};
-use crate::asset::{kinds, AssetKind, AssetUUID};
+use crate::asset::{kinds, AssetKind, AssetUUID, NamedAsset};
 use crate::ecs::entity::EntityId;
 use crate::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
-use crate::script::ScriptValue;
+use crate::script::{ScriptAsset, ScriptValue};
 
 /// The Ergon spelling of `T`.
 fn spelled<T: ScriptField>() -> String {
@@ -527,6 +527,14 @@ fn asset(kind: AssetKind) -> ErgonType {
     ErgonType::Asset(kind)
 }
 
+/// A script value naming the project asset `bytes` of `kind`.
+fn asset_value(bytes: [u8; 16], kind: AssetKind) -> ScriptValue {
+    ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(
+        AssetUUID::from_bytes(bytes),
+        kind,
+    )))
+}
+
 /// **Each asset kind reads back from its spelling** as that kind — not as a
 /// struct of that name, which the language would otherwise take it for.
 #[test]
@@ -561,17 +569,18 @@ fn an_optional_and_an_array_of_assets_read_back_from_their_spelling() {
     );
 }
 
-/// **An asset type is written as Ergon spells it** — `Display` and the
-/// signature alike, with its `?` and `[]` — and both read back.
+/// **An asset type is shown as Ergon spells it and saved by its kind name**,
+/// with its `?` and `[]`, and both read back.
 #[test]
 fn an_asset_type_is_written_as_its_spelling() {
     for (kind, spelling) in ASSET_SPELLINGS {
         let ty = asset(kind);
+        let saved = format!("asset<{}>", kind.name());
         assert_eq!(ty.to_string(), spelling);
-        assert_eq!(ty.signature(), spelling);
+        assert_eq!(ty.signature(), saved);
         let optional = ErgonType::Optional(Box::new(ty.clone()));
         assert_eq!(optional.to_string(), format!("{spelling}?"));
-        assert_eq!(optional.signature(), format!("{spelling}?"));
+        assert_eq!(optional.signature(), format!("{saved}?"));
         let array = ErgonType::Array(Box::new(optional.clone()));
         assert_eq!(array.to_string(), format!("{spelling}?[]"));
         for written in [ty, optional, array] {
@@ -587,23 +596,22 @@ fn an_asset_type_is_written_as_its_spelling() {
     }
 }
 
-/// **An asset type is saved as its spelling** — what a declared field's
+/// **An asset type is saved as its signature** — what a declared field's
 /// record keeps — and read back from it.
 #[test]
 fn an_asset_type_is_saved_as_its_spelling() {
     let ty = ErgonType::Optional(Box::new(asset(kinds::PREFAB)));
     let text = serde_json::to_string(&ty).expect("serializes");
-    assert_eq!(text, "\"Prefab?\"");
+    assert_eq!(text, "\"asset<prefab>?\"");
     assert_eq!(serde_json::from_str::<ErgonType>(&text).expect("reads"), ty);
 }
 
-/// **An asset type admits an asset reference, whatever its kind** — the kind
-/// is static, never in the value — and nothing else: no entity, no text, no
-/// struct, and no `null` unless the type is optional.
+/// **An asset type admits an asset reference of its kind** and nothing else:
+/// no entity, no text, no struct, and no `null` unless the type is optional.
 #[test]
 fn an_asset_type_admits_an_asset_reference_and_nothing_else() {
-    let reference = ScriptValue::Asset(AssetUUID::from_bytes([0x5c; 16]));
     for (kind, _) in ASSET_SPELLINGS {
+        let reference = asset_value([0x5c; 16], kind);
         let ty = asset(kind);
         assert!(ty.admits(&reference), "{kind:?} admits an asset reference");
         for other in [
@@ -622,9 +630,10 @@ fn an_asset_type_admits_an_asset_reference_and_nothing_else() {
         assert!(optional.admits(&ScriptValue::Null), "{kind:?}? admits null");
         assert!(optional.admits(&reference), "{kind:?}? admits a reference");
     }
+    let mesh = asset_value([0x5c; 16], kinds::MESH);
     assert!(
         ErgonType::Array(Box::new(asset(kinds::MESH)))
-            .admits(&ScriptValue::Array(vec![reference.clone(), reference])),
+            .admits(&ScriptValue::Array(vec![mesh.clone(), mesh])),
         "an array of meshes admits references"
     );
 }
@@ -633,7 +642,7 @@ fn an_asset_type_admits_an_asset_reference_and_nothing_else() {
 /// and a `string` field refuse an asset reference.
 #[test]
 fn another_type_refuses_an_asset_reference() {
-    let reference = ScriptValue::Asset(AssetUUID::from_bytes([0x6d; 16]));
+    let reference = asset_value([0x6d; 16], kinds::PREFAB);
     assert!(!ErgonType::Entity.admits(&reference));
     assert!(!ErgonType::Str.admits(&reference));
     assert!(!ErgonType::named_struct("Prefab").admits(&reference));
@@ -679,6 +688,79 @@ fn ergon_asset_types_name_registered_kinds() {
             "{spelling}"
         );
     }
+}
+
+/// **An asset type is saved by its kind's registered name**, `asset<texture>`,
+/// the key records already use, and reads back from it.
+#[test]
+fn an_asset_type_is_saved_by_its_kind_name() {
+    let ty = asset(kinds::TEXTURE);
+    assert_eq!(ty.signature(), "asset<texture>");
+    assert_eq!(ErgonType::parse(&ty.signature()), Some(ty));
+}
+
+/// **A kind no script spells round-trips through its signature**: a shader
+/// field reads back a shader, not a struct named `shader`.
+#[test]
+fn a_kind_without_an_ergon_name_round_trips() {
+    for kind in [kinds::SHADER, kinds::SCRIPT] {
+        let ty = asset(kind);
+        assert_eq!(
+            ErgonType::parse(&ty.signature()),
+            Some(ty.clone()),
+            "{kind}"
+        );
+        let array = ErgonType::Array(Box::new(ErgonType::Optional(Box::new(ty))));
+        assert_eq!(
+            ErgonType::parse(&array.signature()),
+            Some(array.clone()),
+            "{kind}"
+        );
+    }
+}
+
+/// **An unknown asset kind is not read as a struct**: `asset<nope>` is no
+/// type, and its record refuses it by name, while a bare `Nope` stays the
+/// language's own struct.
+#[test]
+fn an_unknown_asset_kind_is_not_read_as_a_struct() {
+    assert_eq!(
+        ErgonType::parse("asset<texture>"),
+        Some(asset(kinds::TEXTURE)),
+        "the saved form of a registered kind reads"
+    );
+    assert_eq!(ErgonType::parse("asset<nope>"), None);
+    assert_eq!(ErgonType::parse("asset<nope>?"), None);
+    assert_eq!(ErgonType::parse("Loot{a:asset<nope>}"), None);
+    assert_eq!(
+        ErgonType::parse("Nope"),
+        Some(ErgonType::named_struct("Nope"))
+    );
+    let error = serde_json::from_str::<ErgonType>("\"asset<nope>\"")
+        .expect_err("an unregistered kind is refused");
+    assert!(
+        error
+            .to_string()
+            .contains("asset kind `nope` is not registered"),
+        "{error}"
+    );
+}
+
+/// **A field refuses an asset of another kind**: a texture field takes a
+/// texture, never a mesh, at any depth.
+#[test]
+fn a_field_refuses_an_asset_of_another_kind() {
+    let mesh = asset_value([0x7e; 16], kinds::MESH);
+    let texture = asset_value([0x7e; 16], kinds::TEXTURE);
+    assert!(!asset(kinds::TEXTURE).admits(&mesh));
+    assert!(asset(kinds::TEXTURE).admits(&texture));
+    assert!(!ErgonType::Optional(Box::new(asset(kinds::TEXTURE))).admits(&mesh));
+    assert!(!ErgonType::Array(Box::new(asset(kinds::TEXTURE)))
+        .admits(&ScriptValue::Array(vec![texture, mesh.clone()])));
+    assert!(
+        ErgonType::Any.admits(&mesh),
+        "an `any` slot takes every kind"
+    );
 }
 
 // ─── Inspector hints ────────────────────────────────────────────────────────

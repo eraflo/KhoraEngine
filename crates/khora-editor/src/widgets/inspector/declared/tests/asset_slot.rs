@@ -22,8 +22,8 @@ use khora_sdk::editor_ui::{
     AssetEntry, DeclaredCard, DeclaredCardKind, DeclaredFieldView, EditorState, Icon,
     InspectedEntity, PropertyEdit, UiTheme,
 };
-use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID};
-use khora_sdk::khora_core::script::{ErgonType, FieldHints, ScriptValue};
+use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID, NamedAsset};
+use khora_sdk::khora_core::script::{ErgonType, FieldHints, ScriptAsset, ScriptValue};
 use khora_sdk::khora_data::ecs::SemanticDomain;
 use khora_sdk::prelude::ecs::EntityId;
 use khora_tool_ui::widgets::DOCK_DRAG_TAG;
@@ -78,6 +78,11 @@ fn gone() -> AssetUUID {
     AssetUUID::from_bytes([
         0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0, 0, 0, 0, 0, 0, 0, 0x42,
     ])
+}
+
+/// The script value naming the prefab `uuid`.
+fn prefab_value(uuid: AssetUUID) -> ScriptValue {
+    ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kinds::PREFAB)))
 }
 
 /// A drag of the asset at `at` in [`project`], started at [`EPOCH`].
@@ -159,12 +164,12 @@ fn a_read_asset_value_names_its_asset_or_says_it_is_missing() {
     let assets = project();
     let prefab = asset(kinds::PREFAB);
     assert_eq!(
-        value_text(&ScriptValue::Asset(uuid(BULLET)), &prefab, &names, &assets),
+        value_text(&prefab_value(uuid(BULLET)), &prefab, &names, &assets),
         "bullet"
     );
     assert_eq!(
         value_text(
-            &ScriptValue::Asset(uuid(ROCKET)),
+            &prefab_value(uuid(ROCKET)),
             &optional(prefab.clone()),
             &names,
             &assets
@@ -172,7 +177,7 @@ fn a_read_asset_value_names_its_asset_or_says_it_is_missing() {
         "rocket"
     );
     assert_eq!(
-        value_text(&ScriptValue::Asset(gone()), &prefab, &names, &assets),
+        value_text(&prefab_value(gone()), &prefab, &names, &assets),
         "missing · abcdef01"
     );
     assert_eq!(
@@ -198,7 +203,7 @@ fn a_read_only_asset_row_names_its_asset() {
         memory: None,
     };
     let mut ui = Spy::default();
-    let mut value = ScriptValue::Asset(uuid(BULLET));
+    let mut value = prefab_value(uuid(BULLET));
     render_field(
         &mut ui,
         "bullet",
@@ -258,7 +263,7 @@ fn an_entry_of_no_asset_kind_is_offered_by_no_picker() {
 #[test]
 fn a_held_asset_slot_shows_its_kinds_icon_its_name_and_its_folder() {
     let theme = UiTheme::default();
-    let mut value = ScriptValue::Asset(uuid(BULLET));
+    let mut value = prefab_value(uuid(BULLET));
     let (ui, changed) = draw(
         &optional(asset(kinds::PREFAB)),
         &mut value,
@@ -304,10 +309,10 @@ fn an_empty_asset_slot_asks_for_an_asset_of_its_kind() {
 #[test]
 fn a_slot_holding_an_asset_gone_from_the_project_says_so_in_amber() {
     let theme = UiTheme::default();
-    let mut value = ScriptValue::Asset(gone());
+    let mut value = prefab_value(gone());
     let (ui, changed) = draw(&asset(kinds::PREFAB), &mut value, Input::default());
     assert!(!changed);
-    assert_eq!(value, ScriptValue::Asset(gone()), "showing it keeps it");
+    assert_eq!(value, prefab_value(gone()), "showing it keeps it");
     assert!(
         ui.texts()
             .iter()
@@ -365,28 +370,24 @@ fn pointing() -> Input {
 fn dropping_an_asset_of_the_slots_kind_writes_its_identity() {
     for (ty, held) in [
         (optional(asset(kinds::PREFAB)), ScriptValue::Null),
-        (asset(kinds::PREFAB), ScriptValue::Asset(uuid(BULLET))),
+        (asset(kinds::PREFAB), prefab_value(uuid(BULLET))),
     ] {
         let mut value = held.clone();
         let (_, changed) = draw(&ty, &mut value, dropping(dragged(ROCKET)));
-        assert_eq!(
-            value,
-            ScriptValue::Asset(uuid(ROCKET)),
-            "{ty:?} holding {held:?}"
-        );
+        assert_eq!(value, prefab_value(uuid(ROCKET)), "{ty:?} holding {held:?}");
         assert!(changed, "{ty:?}: the drop is a change");
     }
 }
 
 #[test]
 fn dropping_an_asset_of_another_kind_is_taken_and_changes_nothing() {
-    let mut value = ScriptValue::Asset(uuid(BULLET));
+    let mut value = prefab_value(uuid(BULLET));
     let (ui, changed) = draw(
         &optional(asset(kinds::PREFAB)),
         &mut value,
         dropping(dragged(CRATE)),
     );
-    assert_eq!(value, ScriptValue::Asset(uuid(BULLET)));
+    assert_eq!(value, prefab_value(uuid(BULLET)));
     assert!(!changed);
     assert_eq!(ui.drop_left(), None, "the slot takes the drop");
 }
@@ -401,14 +402,14 @@ fn dropping_what_is_no_asset_of_this_list_changes_nothing() {
         DOCK_DRAG_TAG,
         pack_asset_drag(ROCKET as u32, EPOCH + 1),
     ] {
-        let mut value = ScriptValue::Asset(uuid(BULLET));
+        let mut value = prefab_value(uuid(BULLET));
         let (ui, changed) = draw(
             &optional(asset(kinds::PREFAB)),
             &mut value,
             dropping(payload),
         );
         assert_slot(&ui, Icon::Prefab);
-        assert_eq!(value, ScriptValue::Asset(uuid(BULLET)), "{payload:#x}");
+        assert_eq!(value, prefab_value(uuid(BULLET)), "{payload:#x}");
         assert!(!changed, "{payload:#x}");
     }
 }
@@ -468,7 +469,7 @@ fn a_drag_of_anything_else_over_an_asset_slot_leaves_it_as_it_was() {
 
 #[test]
 fn set_to_none_clears_a_held_optional_asset() {
-    let mut value = ScriptValue::Asset(uuid(BULLET));
+    let mut value = prefab_value(uuid(BULLET));
     let (ui, changed) = draw(
         &optional(asset(kinds::PREFAB)),
         &mut value,
@@ -491,7 +492,7 @@ fn set_to_none_is_offered_only_for_a_held_optional_asset() {
     };
     let (held, _) = draw(
         &optional(asset(kinds::PREFAB)),
-        &mut ScriptValue::Asset(uuid(BULLET)),
+        &mut prefab_value(uuid(BULLET)),
         menu(),
     );
     assert_slot(&held, Icon::Prefab);
@@ -501,7 +502,7 @@ fn set_to_none_is_offered_only_for_a_held_optional_asset() {
         held.buttons()
     );
     for (ty, value) in [
-        (asset(kinds::PREFAB), ScriptValue::Asset(uuid(BULLET))),
+        (asset(kinds::PREFAB), prefab_value(uuid(BULLET))),
         (optional(asset(kinds::PREFAB)), ScriptValue::Null),
     ] {
         let mut value = value;
@@ -522,13 +523,13 @@ fn the_context_menu_reveals_only_an_asset_still_in_the_project() {
         ..Input::default()
     };
     let ty = optional(asset(kinds::PREFAB));
-    let (held, _) = draw(&ty, &mut ScriptValue::Asset(uuid(BULLET)), menu());
+    let (held, _) = draw(&ty, &mut prefab_value(uuid(BULLET)), menu());
     assert!(
         held.buttons().iter().any(|text| text == "Reveal in Assets"),
         "{:?}",
         held.buttons()
     );
-    for value in [ScriptValue::Asset(gone()), ScriptValue::Null] {
+    for value in [prefab_value(gone()), ScriptValue::Null] {
         let mut shown = value.clone();
         let (ui, _) = draw(&ty, &mut shown, menu());
         assert!(
@@ -542,7 +543,7 @@ fn the_context_menu_reveals_only_an_asset_still_in_the_project() {
 #[test]
 fn the_context_menu_offers_to_choose_another_asset() {
     let ty = optional(asset(kinds::PREFAB));
-    for value in [ScriptValue::Asset(uuid(BULLET)), ScriptValue::Null] {
+    for value in [prefab_value(uuid(BULLET)), ScriptValue::Null] {
         let mut shown = value.clone();
         let (ui, _) = draw(
             &ty,
@@ -587,7 +588,7 @@ fn an_empty_optional_asset_draws_no_set_button_and_changes_nothing_on_its_own() 
 #[test]
 fn picking_an_asset_writes_its_identity() {
     for (ty, held) in [
-        (asset(kinds::PREFAB), ScriptValue::Asset(uuid(BULLET))),
+        (asset(kinds::PREFAB), prefab_value(uuid(BULLET))),
         (optional(asset(kinds::PREFAB)), ScriptValue::Null),
     ] {
         let mut value = held.clone();
@@ -600,11 +601,7 @@ fn picking_an_asset_writes_its_identity() {
                 ..Input::default()
             },
         );
-        assert_eq!(
-            value,
-            ScriptValue::Asset(uuid(ROCKET)),
-            "{ty:?} holding {held:?}"
-        );
+        assert_eq!(value, prefab_value(uuid(ROCKET)), "{ty:?} holding {held:?}");
         assert!(changed, "{ty:?}: the pick is a change");
     }
 }
@@ -718,10 +715,7 @@ fn adding_an_item_to_an_asset_list_pushes_only_a_picked_asset() {
             ..Input::default()
         },
     );
-    assert_eq!(
-        value,
-        ScriptValue::Array(vec![ScriptValue::Asset(uuid(ROCKET))])
-    );
+    assert_eq!(value, ScriptValue::Array(vec![prefab_value(uuid(ROCKET))]));
     assert!(changed);
 }
 
@@ -781,7 +775,7 @@ fn dropping_an_asset_on_a_cards_slot_edits_its_field() {
             entity,
             component: "Armory".to_owned(),
             field: "bullet".to_owned(),
-            value: ScriptValue::Asset(uuid(ROCKET)),
+            value: prefab_value(uuid(ROCKET)),
         }
     );
     assert_eq!(said, [expected]);
@@ -858,7 +852,7 @@ fn reveal_in_assets_asks_the_browser_for_the_held_assets_path() {
     let inspected = armory(vec![(
         "bullet",
         optional(asset(kinds::PREFAB)),
-        ScriptValue::Asset(uuid(ROCKET)),
+        prefab_value(uuid(ROCKET)),
     )]);
     let mut state = EditorState {
         asset_entries: project(),
@@ -887,7 +881,7 @@ fn reveal_in_assets_names_the_path_with_forward_slashes() {
     let inspected = armory(vec![(
         "bullet",
         asset(kinds::PREFAB),
-        ScriptValue::Asset(uuid(ROCKET)),
+        prefab_value(uuid(ROCKET)),
     )]);
     let mut state = EditorState {
         asset_entries: assets,
@@ -981,7 +975,7 @@ fn a_pickers_query_outlives_the_frame_until_a_pick_clears_it() {
                 entity: inspected.entity,
                 component: "Armory".to_owned(),
                 field: "bullet".to_owned(),
-                value: ScriptValue::Asset(halberd),
+                value: prefab_value(halberd),
             }
         )]
     );
@@ -1024,7 +1018,7 @@ fn a_query_left_by_a_dismissed_picker_hides_nothing_from_a_picker_without_search
 
 #[test]
 fn choose_in_the_context_menu_picks_an_asset() {
-    let mut value = ScriptValue::Asset(uuid(BULLET));
+    let mut value = prefab_value(uuid(BULLET));
     let (_, changed) = draw(
         &optional(asset(kinds::PREFAB)),
         &mut value,
@@ -1034,7 +1028,7 @@ fn choose_in_the_context_menu_picks_an_asset() {
             ..Input::default()
         },
     );
-    assert_eq!(value, ScriptValue::Asset(uuid(ROCKET)));
+    assert_eq!(value, prefab_value(uuid(ROCKET)));
     assert!(changed);
 }
 
@@ -1048,9 +1042,9 @@ fn picking_or_dropping_the_asset_already_held_is_no_change() {
         },
         dropping(dragged(BULLET)),
     ] {
-        let mut value = ScriptValue::Asset(uuid(BULLET));
+        let mut value = prefab_value(uuid(BULLET));
         let (_, changed) = draw(&asset(kinds::PREFAB), &mut value, input);
-        assert_eq!(value, ScriptValue::Asset(uuid(BULLET)));
+        assert_eq!(value, prefab_value(uuid(BULLET)));
         assert!(!changed);
     }
 }
@@ -1067,17 +1061,14 @@ fn a_slot_within_a_struct_or_a_list_takes_a_drop_of_its_kind() {
     let (_, changed) = draw(&loadout, &mut value, dropping(dragged(ROCKET)));
     assert_eq!(
         value,
-        ScriptValue::Struct(vec![("shell".to_owned(), ScriptValue::Asset(uuid(ROCKET)))])
+        ScriptValue::Struct(vec![("shell".to_owned(), prefab_value(uuid(ROCKET)))])
     );
     assert!(changed);
 
     let list = ErgonType::Array(Box::new(asset(kinds::PREFAB)));
-    let mut value = ScriptValue::Array(vec![ScriptValue::Asset(uuid(BULLET))]);
+    let mut value = ScriptValue::Array(vec![prefab_value(uuid(BULLET))]);
     let (_, changed) = draw(&list, &mut value, dropping(dragged(ROCKET)));
-    assert_eq!(
-        value,
-        ScriptValue::Array(vec![ScriptValue::Asset(uuid(ROCKET))])
-    );
+    assert_eq!(value, ScriptValue::Array(vec![prefab_value(uuid(ROCKET))]));
     assert!(changed);
 }
 
@@ -1216,7 +1207,7 @@ fn the_add_item_picker_of_a_long_list_searches_and_pushes_the_pick() {
                 entity: inspected.entity,
                 component: "Armory".to_owned(),
                 field: "arsenal".to_owned(),
-                value: ScriptValue::Array(vec![ScriptValue::Asset(halberd)]),
+                value: ScriptValue::Array(vec![prefab_value(halberd)]),
             }
         )]
     );

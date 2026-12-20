@@ -294,8 +294,18 @@ impl Sequence {
         };
         let value = match self.rng.below(3) {
             0 => ScriptValue::Null,
-            1 => ScriptValue::Asset(self.rng.pick(&self.pools.sounds)),
-            _ => ScriptValue::Asset(self.rng.pick(&self.pools.textures)),
+            1 => ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(
+                    self.rng.pick(&self.pools.sounds),
+                    kinds::SOUND,
+                ),
+            )),
+            _ => ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(
+                    self.rng.pick(&self.pools.textures),
+                    kinds::TEXTURE,
+                ),
+            )),
         };
         if let Some(mut row) = self.world.row_mut(entity, turret) {
             let _ = row.set_field(0, &value);

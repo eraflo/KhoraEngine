@@ -346,3 +346,137 @@ fn a_snapshot_registers_its_declared_components_in_a_fresh_world() {
         "a new row's entity field names no entity"
     );
 }
+
+/// **A snapshot naming an asset kind no registration knows is refused**,
+/// naming the kind, and the world is left as it was.
+#[test]
+fn a_snapshot_naming_an_unregistered_kind_is_refused() {
+    use khora_core::asset::AssetKind;
+    use khora_core::script::ErgonType;
+    use khora_data::ecs::{ComponentProvenance, PackedLayout, RuntimeComponentDecl};
+    // A kind the build that wrote the snapshot registered, and this one does not.
+    let unregistered = AssetKind::__declare("nope");
+    let ty = ErgonType::Optional(Box::new(ErgonType::Asset(unregistered)));
+    let mut src = World::new();
+    src.register_runtime_component(RuntimeComponentDecl {
+        name: "Ammo".to_owned(),
+        domain: SemanticDomain::Script,
+        provenance: ComponentProvenance::Authored,
+        resumable: false,
+        layout: PackedLayout::typed(
+            vec![field("icon", FieldKind::of(&ty), ScriptValue::Null)],
+            vec![ty],
+        )
+        .expect("a valid layout"),
+    })
+    .expect("`Ammo` registers");
+    let entity = src.spawn(Transform::identity());
+    attach(&mut src, entity, "Ammo", ScriptValue::Struct(Vec::new()));
+    let file = snapshot_of(&src);
+
+    let mut world = World::new();
+    let kept = world.spawn(Transform::identity());
+    match prepare_snapshot(&mut world, file) {
+        Ok(prepared) => {
+            prepared.abandon(&mut world);
+            panic!("a snapshot naming an unregistered asset kind was accepted");
+        }
+        Err(failure) => assert!(
+            failure
+                .message
+                .contains("asset kind `nope` is not registered"),
+            "the refusal names the kind: {}",
+            failure.message
+        ),
+    }
+    assert_eq!(world.iter_entities().collect::<Vec<_>>(), vec![kept]);
+    assert_eq!(world.components().key_named("Ammo"), None);
+}
+
+/// Declares `Stash`, one `any` field `held`, in `world`.
+fn declare_stash(world: &mut World) {
+    use khora_core::script::ErgonType;
+    use khora_data::ecs::{ComponentProvenance, PackedLayout, RuntimeComponentDecl};
+    world
+        .register_runtime_component(RuntimeComponentDecl {
+            name: "Stash".to_owned(),
+            domain: SemanticDomain::Script,
+            provenance: ComponentProvenance::Authored,
+            resumable: false,
+            layout: PackedLayout::typed(
+                vec![field("held", FieldKind::Value, ScriptValue::Null)],
+                vec![ErgonType::Any],
+            )
+            .expect("a valid layout"),
+        })
+        .expect("`Stash` registers");
+}
+
+/// A world whose one entity holds `held` in its `Stash`, with that entity's identity.
+fn stashing(held: ScriptValue) -> (World, khora_core::ecs::PersistentId) {
+    let mut world = World::new();
+    declare_stash(&mut world);
+    let entity = world.spawn(Transform::identity());
+    attach(
+        &mut world,
+        entity,
+        "Stash",
+        ScriptValue::Struct(vec![("held".to_owned(), held)]),
+    );
+    let id = world.mark_authored(entity).expect("authored");
+    (world, id)
+}
+
+/// The script value naming `uuid`, of `kind`, in `form`.
+fn script_asset(
+    uuid: khora_core::asset::AssetUUID,
+    kind: khora_core::asset::AssetKind,
+    form: khora_core::asset::ReferenceForm,
+) -> ScriptValue {
+    ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+        khora_core::asset::NamedAsset { uuid, kind, form },
+    ))
+}
+
+/// **A snapshot names an asset value's kind by its name**, never by its index
+/// in this build's kind registry: a build registering other kinds would read
+/// the index as another kind, and nothing in the snapshot guards it.
+#[test]
+fn a_snapshot_names_an_asset_values_kind_by_its_name() {
+    use khora_core::asset::{kinds, AssetUUID, ReferenceForm};
+    let (world, _) = stashing(script_asset(
+        AssetUUID::new_v5("textures/skin.png"),
+        kinds::TEXTURE,
+        ReferenceForm::Asset,
+    ));
+
+    let bytes = snapshot_of(&world).to_bytes();
+
+    let name = kinds::TEXTURE.name().as_bytes();
+    assert!(
+        bytes.windows(name.len()).any(|window| window == name),
+        "the snapshot holds no `{}`: the kind is written by its index",
+        kinds::TEXTURE.name()
+    );
+}
+
+/// **Stop brings back an asset value made in code as made**, with its kind:
+/// a snapshot is read in the session that wrote it, where the made copy lives.
+#[test]
+fn a_snapshot_keeps_an_asset_value_made_in_code_made() {
+    use khora_core::asset::{kinds, AssetUUID, ReferenceForm};
+    let made = script_asset(AssetUUID::new(), kinds::MESH, ReferenceForm::Made);
+    let (src, id) = stashing(made.clone());
+
+    let mut dst = World::new();
+    declare_stash(&mut dst);
+    let applied = load_snapshot(&mut dst, &snapshot_of(&src)).expect("the snapshot loads");
+
+    let entity = dst.entity_with_id(id).expect("the entity is back");
+    assert_eq!(
+        field_of(&dst, entity, "Stash", "held"),
+        Some(made),
+        "report {:?}",
+        applied.report.entries
+    );
+}

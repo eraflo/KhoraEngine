@@ -15,12 +15,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::{from_value, to_value};
-use crate::asset::AssetUUID;
+use crate::asset::{kinds, AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use crate::ecs::entity::EntityId;
 use crate::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
 use crate::script::{
     FrozenFrame, FrozenLocal, FrozenMachine, FrozenValue, InstanceLifecycle, PendingBody,
-    PendingSequence, RecordedFault, ScriptSnapshot, ScriptValue, TimerRemaining,
+    PendingSequence, RecordedFault, ScriptAsset, ScriptSnapshot, ScriptValue, TimerRemaining,
 };
 
 /// `value` written as a script value and read back.
@@ -30,6 +30,11 @@ where
 {
     let written = to_value(value).expect("writes as a script value");
     from_value(&written).unwrap_or_else(|e| panic!("reads back from {written:?}: {e}"))
+}
+
+/// The script value naming the prefab `uuid`.
+fn prefab(uuid: AssetUUID) -> ScriptValue {
+    ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kinds::PREFAB)))
 }
 
 fn entity(index: u32, generation: u32) -> EntityId {
@@ -267,30 +272,34 @@ fn an_entity_round_trips() {
 /// A loadout naming the assets it uses: one chosen, one not yet.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Loadout {
-    bullet: Option<AssetUUID>,
-    hit: Option<AssetUUID>,
+    bullet: Option<ScriptAsset>,
+    hit: Option<ScriptAsset>,
     rounds: u32,
 }
 
-/// **An asset reference is an `Asset`** — not text, not sixteen numbers —
+/// The script asset naming `uuid`, of `kind`, in `form`.
+fn script_asset(uuid: AssetUUID, kind: AssetKind, form: ReferenceForm) -> ScriptAsset {
+    ScriptAsset::new(NamedAsset { uuid, kind, form })
+}
+
+/// **A script asset is an `Asset` value** — not text, not sixteen numbers —
 /// wherever it sits: alone, in a list, in an option, in a struct. Its serde
-/// name `khora.AssetUUID` is what tells it apart, as `khora.EntityId` does an
-/// entity.
+/// name `khora.ScriptAsset` is what tells it apart, as `khora.EntityId` does
+/// an entity.
 #[test]
 fn an_asset_reference_is_an_asset_value_wherever_it_sits() {
-    let bullet = AssetUUID::from_bytes([0x1a; 16]);
-    assert_eq!(
-        to_value(&bullet).expect("writes"),
-        ScriptValue::Asset(bullet)
+    let bullet = script_asset(
+        AssetUUID::from_bytes([0x1a; 16]),
+        kinds::PREFAB,
+        ReferenceForm::Asset,
     );
+    let asset = ScriptValue::Asset(bullet);
+    assert_eq!(to_value(&bullet).expect("writes"), asset);
     assert_eq!(
         to_value(&vec![bullet]).expect("writes"),
-        ScriptValue::Array(vec![ScriptValue::Asset(bullet)])
+        ScriptValue::Array(vec![asset.clone()])
     );
-    assert_eq!(
-        to_value(&Some(bullet)).expect("writes"),
-        ScriptValue::Asset(bullet)
-    );
+    assert_eq!(to_value(&Some(bullet)).expect("writes"), asset);
     let loadout = Loadout {
         bullet: Some(bullet),
         hit: None,
@@ -299,26 +308,66 @@ fn an_asset_reference_is_an_asset_value_wherever_it_sits() {
     assert_eq!(
         to_value(&loadout).expect("writes"),
         fields(&[
-            ("bullet", ScriptValue::Asset(bullet)),
+            ("bullet", asset),
             ("hit", ScriptValue::Null),
             ("rounds", ScriptValue::Int(6)),
         ])
     );
 }
 
-/// **An asset reference round trips**, alone and as an optional field of a
-/// struct, chosen or not.
+/// **A bare uuid names no kind, so it writes as its hyphenated text**, and
+/// reads back from that text or from an asset value's uuid.
 #[test]
-fn an_asset_reference_round_trips() {
+fn a_bare_uuid_writes_as_its_text_and_reads_back_from_text_or_an_asset() {
     for uuid in [
         AssetUUID::from_bytes([0; 16]),
         AssetUUID::from_bytes([0xff; 16]),
         AssetUUID::new_v5("prefabs/bullet.kprefab"),
     ] {
+        let text = ScriptValue::Str(uuid.to_string());
+        assert_eq!(to_value(&uuid).expect("writes"), text);
+        assert_eq!(from_value::<AssetUUID>(&text), Ok(uuid));
         assert_eq!(round_trip(&uuid), uuid);
-        assert_eq!(from_value::<AssetUUID>(&ScriptValue::Asset(uuid)), Ok(uuid));
+        assert_eq!(
+            from_value::<AssetUUID>(&ScriptValue::Asset(script_asset(
+                uuid,
+                kinds::SOUND,
+                ReferenceForm::Made,
+            ))),
+            Ok(uuid),
+            "an asset value gives its uuid"
+        );
+    }
+}
+
+/// **A script asset round trips with its kind and form**, alone and as an
+/// optional field of a struct, chosen or not.
+#[test]
+fn an_asset_reference_round_trips() {
+    for asset in [
+        script_asset(
+            AssetUUID::from_bytes([0; 16]),
+            kinds::PREFAB,
+            ReferenceForm::Asset,
+        ),
+        script_asset(
+            AssetUUID::from_bytes([0xff; 16]),
+            kinds::MESH,
+            ReferenceForm::Made,
+        ),
+        script_asset(
+            AssetUUID::new_v5("textures/skin.png"),
+            kinds::TEXTURE,
+            ReferenceForm::Local,
+        ),
+    ] {
+        assert_eq!(round_trip(&asset), asset);
+        assert_eq!(
+            from_value::<ScriptAsset>(&ScriptValue::Asset(asset)),
+            Ok(asset)
+        );
         let loadout = Loadout {
-            bullet: Some(uuid),
+            bullet: Some(asset),
             hit: None,
             rounds: 1,
         };
@@ -330,20 +379,34 @@ fn an_asset_reference_round_trips() {
 /// hold one, alone or named.
 #[test]
 fn a_script_value_holding_an_asset_round_trips() {
-    let value = ScriptValue::Asset(AssetUUID::from_bytes([0x42; 16]));
+    let value = prefab(AssetUUID::from_bytes([0x42; 16]));
     assert_eq!(round_trip(&value), value);
     let named = vec![("bullet".to_owned(), value)];
     assert_eq!(round_trip(&named), named);
 }
 
-/// **An asset is read only from an asset value**: an entity, text or a
-/// number is refused where an `AssetUUID` is read, and an asset where an
-/// entity is.
+/// **A script asset is read only from an asset value**: its uuid's text,
+/// an entity, a number or `null` is refused where one is read. A uuid is
+/// refused from an entity, a number or text that is no uuid, and an asset
+/// where an entity is read.
 #[test]
 fn an_asset_is_read_only_from_an_asset_value() {
+    let uuid = AssetUUID::from_bytes([3; 16]);
+    for other in [
+        ScriptValue::Str(uuid.to_string()),
+        ScriptValue::Entity(entity(1, 0)),
+        ScriptValue::Int(3),
+        ScriptValue::Null,
+    ] {
+        assert!(
+            from_value::<ScriptAsset>(&other).is_err(),
+            "a script asset from {other:?}"
+        );
+    }
     assert!(from_value::<AssetUUID>(&ScriptValue::Entity(entity(1, 0))).is_err());
     assert!(from_value::<AssetUUID>(&ScriptValue::Int(3)).is_err());
-    assert!(from_value::<EntityId>(&ScriptValue::Asset(AssetUUID::from_bytes([3; 16]))).is_err());
+    assert!(from_value::<AssetUUID>(&ScriptValue::Str("bullet".to_owned())).is_err());
+    assert!(from_value::<EntityId>(&prefab(uuid)).is_err());
 }
 
 /// **The engine's math types round trip** — a script value already holds

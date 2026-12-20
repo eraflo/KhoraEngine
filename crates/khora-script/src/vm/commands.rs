@@ -25,9 +25,9 @@
 //! projection of what the loaded programs read, with this frame's own writes
 //! over it — every write is observed as it is queued.
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{kinds, AssetUUID};
 use khora_core::math::Quaternion;
-use khora_core::script::{ComponentName, ScriptValue, WorldCommand};
+use khora_core::script::{ComponentName, ScriptAsset, ScriptValue, WorldCommand};
 
 use super::instruction::WriteMode;
 use super::{Fault, Instruction, Machine, Program, Reg, Step, Value};
@@ -253,7 +253,8 @@ impl Machine {
     ) -> Result<(), Fault> {
         let entity = self.entity_at(entity)?;
         let material = match self.read(material)? {
-            Value::Asset(material) => material,
+            Value::Asset(material) if material.kind() == kinds::MATERIAL => material,
+            Value::Asset(other) => return Err(kind_mismatch("Material", other)),
             Value::Null => {
                 let what = program.string(what).unwrap_or("the material");
                 return Err(Fault::NativeFailed {
@@ -313,7 +314,8 @@ impl Machine {
                 .map_or_else(|| "this prefab".to_owned(), String::clone)
         };
         let prefab = match self.read(prefab)? {
-            Value::Asset(prefab) => prefab,
+            Value::Asset(prefab) if prefab.kind() == kinds::PREFAB => prefab,
+            Value::Asset(other) => return Err(kind_mismatch("Prefab", other)),
             Value::Null => {
                 return Err(Fault::NoPrefab {
                     message: format!("{} is `null`", what()),
@@ -324,13 +326,13 @@ impl Machine {
         if host
             .prefabs
             .as_ref()
-            .is_some_and(|prefabs| !prefabs.contains(&prefab))
+            .is_some_and(|prefabs| !prefabs.contains(&prefab.uuid()))
         {
             return Err(Fault::NoPrefab {
                 message: format!("{} names no prefab", what()),
             });
         }
-        Ok(prefab)
+        Ok(prefab.uuid())
     }
 
     /// Reads the components of spawn `spawn`, their values following one
@@ -399,6 +401,17 @@ impl Machine {
             ComponentName::new(declared.component.as_str()),
             ScriptValue::Struct(fields),
         ))
+    }
+}
+
+/// Returns the fault of an asset of another kind where `expected` is read.
+///
+/// The value names its kind, so a field typed loosely is still checked at run time.
+fn kind_mismatch(expected: &'static str, found: ScriptAsset) -> Fault {
+    let kind = found.kind();
+    Fault::TypeMismatch {
+        expected,
+        found: kind.ergon_name().unwrap_or(kind.name()),
     }
 }
 

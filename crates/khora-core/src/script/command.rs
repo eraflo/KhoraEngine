@@ -136,8 +136,8 @@ pub enum WorldCommand {
     SetMaterial {
         /// The entity.
         entity: EntityId,
-        /// The material, by its asset identity.
-        material: AssetUUID,
+        /// The material, with its kind and the form naming it.
+        material: super::ScriptAsset,
     },
     /// Destroys the entity.
     Despawn {

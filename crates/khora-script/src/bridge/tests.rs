@@ -32,7 +32,12 @@ macro_rules! define_samples {
                 ScriptValue::Int(-7),
                 ScriptValue::Float(2.5),
                 ScriptValue::Entity(EntityId { index: 3, generation: 2 }),
-                ScriptValue::Asset(khora_core::asset::AssetUUID::from_bytes([7; 16])),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(
+                        khora_core::asset::AssetUUID::from_bytes([7; 16]),
+                        khora_core::asset::kinds::PREFAB,
+                    ),
+                )),
                 ScriptValue::Vec2(Vec2::new(1.0, 2.0)),
                 ScriptValue::Vec3(Vec3::new(1.0, 2.0, 3.0)),
                 ScriptValue::Vec4(Vec4::new(1.0, 2.0, 3.0, 4.0)),

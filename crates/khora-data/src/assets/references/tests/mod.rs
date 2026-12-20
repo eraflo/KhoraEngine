@@ -34,10 +34,13 @@ use khora_core::asset::{
 use khora_core::ecs::PersistentId;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
-use khora_core::script::{ErgonType, ScriptValue};
+use khora_core::script::{ErgonType, ScriptAsset, ScriptValue};
 use khora_macros::Component;
 
-use super::{declared_references, AssetReferenceRegistration, AssetReferences, ReferenceScan};
+use super::{
+    declared_names_assets, declared_references, AssetReferenceRegistration, AssetReferences,
+    ReferenceScan,
+};
 use crate::ecs::{
     AssetRef, ComponentKey, ComponentProvenance, FieldKind, Name, PackedField, PackedLayout,
     RuntimeComponentDecl, SemanticDomain, Transform, World,

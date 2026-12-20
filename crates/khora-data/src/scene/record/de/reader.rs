@@ -27,6 +27,7 @@ use crate::scene::record::reference_form::LOCAL_RECORD_NAME;
 use crate::scene::record::watch::{Event, Step};
 use crate::scene::record::{
     Record, RecordError, VariantPayload, ASSET_NAME, ENTITY_NAME, OWN_RECORD_NAME,
+    SCRIPT_ASSET_NAME,
 };
 
 /// The deserializer over one record.
@@ -322,6 +323,11 @@ impl<'de> de::Deserializer<'de> for Reader<'_, '_, '_> {
             // An asset reference: its snapshot's form, once it names its kind.
             return visitor.visit_newtype_struct(OwnForm(self));
         }
+        if name == SCRIPT_ASSET_NAME && names_made(record) {
+            // A value made in code: read whole, and told to the references,
+            // so a load from a file drops it and says so.
+            self.cx.references.read_session_only();
+        }
         if name == ASSET_NAME {
             return match record {
                 Record::Asset(uuid) => visitor.visit_newtype_struct(AssetBytes(*uuid.as_bytes())),
@@ -488,4 +494,26 @@ fn entity_fields(
     entity: EntityId,
 ) -> MapDeserializer<'static, std::array::IntoIter<(&'static str, u32), 2>, RecordError> {
     MapDeserializer::new([("index", entity.index), ("generation", entity.generation)].into_iter())
+}
+
+/// Returns whether `record`, a script asset's, names a value made in code.
+///
+/// Its `form` field is the variant `Made`: a struct's field, or a map's entry
+/// where an encoding writes structs as maps (text, msgpack).
+fn names_made(record: &Record) -> bool {
+    let made = |form: &Record| match form {
+        Record::Variant { variant, .. } => variant == "Made",
+        Record::Str(variant) => variant == "Made",
+        _ => false,
+    };
+    match record {
+        Record::Newtype { value, .. } => names_made(value),
+        Record::Struct { fields, .. } => fields
+            .iter()
+            .any(|(name, form)| name == "form" && made(form)),
+        Record::Map(entries) => entries
+            .iter()
+            .any(|(name, form)| matches!(name, Record::Str(name) if name == "form") && made(form)),
+        _ => false,
+    }
 }

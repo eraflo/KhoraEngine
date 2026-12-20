@@ -42,6 +42,7 @@ pub mod frozen;
 mod language_types;
 pub mod projection;
 pub mod reads;
+mod script_asset;
 pub mod snapshot;
 pub mod table;
 pub mod value;
@@ -60,6 +61,7 @@ pub use frozen::{FrozenFrame, FrozenLocal, FrozenMachine, FrozenValue, PendingBo
 pub use language_types::{is_language_type, BUILTIN_TYPES, ENGINE_TYPES};
 pub use projection::{ColumnSnapshot, ComponentProjection, FrameComponents, ProjectedComponent};
 pub use reads::ScriptReads;
+pub use script_asset::{ScriptAsset, ASSET_KIND_NAME};
 pub use snapshot::{
     InstanceLifecycle, PendingSequence, RecordedFault, ScriptSnapshot, TimerRemaining,
 };

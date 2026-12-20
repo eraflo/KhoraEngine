@@ -190,7 +190,7 @@ impl Hash {
             }
             Value::Asset(asset) => {
                 self.text("asset");
-                self.0.update(asset.as_bytes());
+                self.0.update(asset.uuid().as_bytes());
             }
             Value::Str(StrRef::Const(index)) => {
                 self.text("str");

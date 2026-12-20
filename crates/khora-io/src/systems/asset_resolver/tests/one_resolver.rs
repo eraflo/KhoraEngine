@@ -714,7 +714,12 @@ fn a_scene_named_by_a_written_script_field_is_not_warned_every_frame() {
         .add_runtime_component(
             entity,
             portal,
-            &ScriptValue::Struct(vec![("next".to_owned(), ScriptValue::Asset(next))]),
+            &ScriptValue::Struct(vec![(
+                "next".to_owned(),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(next, kinds::SCENE),
+                )),
+            )]),
         )
         .expect("`Portal` attaches");
     record_warnings();
@@ -761,7 +766,12 @@ fn a_texture_a_script_field_names_is_requested_when_written() {
         .add_runtime_component(
             entity,
             banner,
-            &ScriptValue::Struct(vec![("flag".to_owned(), ScriptValue::Asset(red))]),
+            &ScriptValue::Struct(vec![(
+                "flag".to_owned(),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(red, kinds::TEXTURE),
+                )),
+            )]),
         )
         .expect("`Banner` attaches");
     assert!(
@@ -777,7 +787,12 @@ fn a_texture_a_script_field_names_is_requested_when_written() {
     world
         .row_mut(entity, banner)
         .expect("the banner's row")
-        .set_field(0, &ScriptValue::Asset(blue))
+        .set_field(
+            0,
+            &ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(blue, kinds::TEXTURE),
+            )),
+        )
         .expect("`flag` takes a texture");
     assert!(
         project.frame(&mut world).requested > 0,
@@ -838,7 +853,12 @@ fn a_script_component_relaid_out_to_name_a_texture_has_it_requested() {
     world
         .row_mut(entities[1], pole)
         .expect("the pole's row")
-        .set_field(1, &ScriptValue::Asset(flag))
+        .set_field(
+            1,
+            &ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(flag, kinds::TEXTURE),
+            )),
+        )
         .expect("`flag` takes a texture");
     settle(&project, &mut world);
 

@@ -191,7 +191,12 @@ fn a_gpu_mesh_a_script_field_names_is_kept() {
         .add_runtime_component(
             entity,
             turret,
-            &ScriptValue::Struct(vec![("body".to_owned(), ScriptValue::Asset(uuid))]),
+            &ScriptValue::Struct(vec![(
+                "body".to_owned(),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(uuid, kinds::MESH),
+                )),
+            )]),
         )
         .expect("`Turret` attaches");
     let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));

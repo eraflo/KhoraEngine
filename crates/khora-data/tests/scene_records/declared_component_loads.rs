@@ -910,7 +910,12 @@ fn a_load_and_a_relayout_keep_the_same_value_of_every_shape() {
     for (at, &int) in INT_BOUNDARIES.iter().enumerate() {
         let entity = src.spawn(Transform::identity());
         let icon = match at % 2 {
-            0 => ScriptValue::Asset(AssetUUID::new_v5(&format!("assets/icon{at}"))),
+            0 => ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(
+                    AssetUUID::new_v5(&format!("assets/icon{at}")),
+                    kinds::MESH,
+                ),
+            )),
             _ => ScriptValue::Null,
         };
         super::declared_components::attach(
@@ -976,4 +981,205 @@ fn a_load_and_a_relayout_keep_the_same_value_of_every_shape() {
         }
     }
     assert!(disagree.is_empty(), "{disagree:#?}");
+}
+
+/// The script value naming the project asset `uuid` of `kind`.
+fn held_asset(
+    uuid: khora_core::asset::AssetUUID,
+    kind: khora_core::asset::AssetKind,
+) -> ScriptValue {
+    ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+        khora_core::asset::NamedAsset::asset(uuid, kind),
+    ))
+}
+
+/// **A scene naming an asset kind no registration knows fails its load**,
+/// naming the kind, and leaves the world as it was: the field is never read
+/// as a struct of that name.
+#[test]
+fn a_scene_naming_an_unregistered_kind_fails_its_load() {
+    use khora_core::asset::AssetKind;
+    use khora_core::script::ErgonType;
+    // A kind the build that wrote the file registered, and this one does not.
+    let unregistered = AssetKind::__declare("nope");
+    let mut src = World::new();
+    declare_typed_ammo(
+        &mut src,
+        &[
+            ("rounds", ErgonType::Optional(Box::new(ErgonType::Int))),
+            (
+                "icon",
+                ErgonType::Optional(Box::new(ErgonType::Asset(unregistered))),
+            ),
+        ],
+    );
+    let entity = src.spawn(Transform::identity());
+    super::declared_components::attach(
+        &mut src,
+        entity,
+        "Ammo",
+        ScriptValue::Struct(vec![("rounds".into(), ScriptValue::Int(3))]),
+    );
+    src.mark_authored(entity).expect("authored");
+    let record = capture_world(&src).expect("captures");
+    let compact = CompactEncoding.encode(&record).expect("encodes");
+
+    let mut world = open_world();
+    let failure = match CompactEncoding.decode(&compact) {
+        Err(error) => error.to_string(),
+        Ok(read) => match apply(&mut world, &read, Identity::Keep) {
+            Ok(_) => panic!("a scene naming an unregistered asset kind loaded"),
+            Err(failure) => failure.message,
+        },
+    };
+    assert!(
+        failure.contains("asset kind `nope` is not registered"),
+        "the refusal names the kind: {failure}"
+    );
+    assert_untouched(&world, "an unregistered asset kind");
+    assert_eq!(world.components().key_named("Ammo"), None);
+}
+
+/// **A declaration with one untyped field keeps its typed references**: a
+/// file whose `rounds` lost its type still names the texture its `icon`
+/// holds once loaded, in every encoding.
+#[test]
+fn a_partly_untyped_declaration_keeps_its_typed_references() {
+    use khora_core::asset::{kinds, AssetUUID, NamedAsset};
+    use khora_core::script::ErgonType;
+    let icon = AssetUUID::new_v5("textures/icon.png");
+    let mut src = World::new();
+    declare_typed_ammo(
+        &mut src,
+        &[
+            ("rounds", ErgonType::Optional(Box::new(ErgonType::Int))),
+            (
+                "icon",
+                ErgonType::Optional(Box::new(ErgonType::Asset(kinds::TEXTURE))),
+            ),
+        ],
+    );
+    let entity = src.spawn(Transform::identity());
+    super::declared_components::attach(
+        &mut src,
+        entity,
+        "Ammo",
+        ScriptValue::Struct(vec![
+            ("rounds".into(), ScriptValue::Int(3)),
+            ("icon".into(), held_asset(icon, kinds::TEXTURE)),
+        ]),
+    );
+    src.mark_authored(entity).expect("authored");
+    let mut record = capture_world(&src).expect("captures");
+    let ammo = record
+        .declared
+        .iter_mut()
+        .find(|declared| declared.name == "Ammo")
+        .expect("the file declares `Ammo`");
+    let rounds = ammo
+        .fields
+        .iter_mut()
+        .find(|field| field.name == "rounds")
+        .expect("`Ammo` has `rounds`");
+    rounds.ty = None;
+
+    for (name, encoding) in every_encoding() {
+        let back = through(&record, name, encoding);
+        let mut dst = World::new();
+        apply(&mut dst, &back, Identity::Keep)
+            .unwrap_or_else(|e| panic!("{name}: the load failed: {e}"));
+        let mut out = Vec::new();
+        khora_data::assets::declared_references(&dst, &mut out);
+        assert!(
+            out.contains(&NamedAsset::asset(icon, kinds::TEXTURE)),
+            "{name}: the texture is named: {out:?}"
+        );
+    }
+}
+
+/// Rewrites the kind of every script asset in `record` as `kind`; returns how many.
+fn forge_script_asset_kinds(record: &mut Record, kind: &Record) -> usize {
+    match record {
+        Record::Struct { name, fields } if name == "khora.ScriptAssetFields" => fields
+            .iter_mut()
+            .filter(|(field, _)| field == "kind")
+            .map(|(_, value)| *value = kind.clone())
+            .count(),
+        Record::Struct { fields, .. } => fields
+            .iter_mut()
+            .map(|(_, value)| forge_script_asset_kinds(value, kind))
+            .sum(),
+        Record::Some(inner) | Record::Newtype { value: inner, .. } => {
+            forge_script_asset_kinds(inner, kind)
+        }
+        Record::Seq(items) | Record::TupleStruct { fields: items, .. } => items
+            .iter_mut()
+            .map(|item| forge_script_asset_kinds(item, kind))
+            .sum(),
+        Record::Variant {
+            payload: khora_data::scene::record::VariantPayload::Newtype(inner),
+            ..
+        } => forge_script_asset_kinds(inner, kind),
+        _ => 0,
+    }
+}
+
+/// **A scene whose asset value writes its kind in a form no build reads fails
+/// its load whole**, naming why, and leaves the world as it was: an unknown
+/// name, a number, nothing.
+#[test]
+fn a_scene_whose_asset_value_kind_cannot_be_read_fails_its_load() {
+    use khora_core::asset::{kinds, AssetUUID};
+    use khora_core::script::ErgonType;
+    let mut src = World::new();
+    declare_typed_ammo(&mut src, &[("held", ErgonType::Any)]);
+    let entity = src.spawn(Transform::identity());
+    super::declared_components::attach(
+        &mut src,
+        entity,
+        "Ammo",
+        ScriptValue::Struct(vec![(
+            "held".into(),
+            held_asset(AssetUUID::new_v5("textures/skin.png"), kinds::TEXTURE),
+        )]),
+    );
+    let id = src.mark_authored(entity).expect("authored");
+    let record = capture_world(&src).expect("captures");
+
+    let unreadable = [
+        (
+            "an unknown name",
+            Record::Newtype {
+                name: khora_core::script::ASSET_KIND_NAME.to_owned(),
+                value: Box::new(Record::Str("nope".to_owned())),
+            },
+        ),
+        ("a bare unknown name", Record::Str("nope".to_owned())),
+        ("a number", Record::U64(0)),
+        ("nothing", Record::Unit),
+    ];
+    for (case, kind) in unreadable {
+        let mut forged = record.clone();
+        assert_eq!(
+            forge_script_asset_kinds(value_mut(&mut forged, id, "Ammo"), &kind),
+            1,
+            "{case}: the ammo records one asset with its kind"
+        );
+        let mut world = open_world();
+        match apply(&mut world, &forged, Identity::Keep) {
+            Ok(applied) => panic!(
+                "{case}: a scene whose asset kind cannot be read loaded, holding {:?}, reporting {:?}",
+                world
+                    .entity_with_id(id)
+                    .and_then(|loaded| field_of(&world, loaded, "Ammo", "held")),
+                applied.report.entries
+            ),
+            Err(failure) => assert!(
+                !case.contains("unknown") || failure.message.contains("`nope`"),
+                "{case}: the refusal names the kind: {}",
+                failure.message
+            ),
+        }
+        assert_untouched(&world, case);
+    }
 }

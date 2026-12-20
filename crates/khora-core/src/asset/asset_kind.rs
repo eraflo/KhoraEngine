@@ -82,6 +82,33 @@ impl AssetKind {
         registry().ergon_of.keys().copied().map(Self).collect()
     }
 
+    /// Returns the kind's position in [`all`](Self::all), for a value that holds it compactly.
+    ///
+    /// Built once per run and never saved: a file names a kind by its name.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a registration is refused: a name or an Ergon name declared
+    /// twice, a name not in lowercase ASCII, an Ergon name the language holds.
+    /// Panics as well if `self` was never registered, which only a kind made
+    /// with the hidden declaration helper can be.
+    pub fn index(self) -> u16 {
+        match registry().index_of.get(self.0) {
+            Some(&index) => index,
+            None => panic!("the asset kind `{}` is not registered", self.0),
+        }
+    }
+
+    /// Returns the kind at `index` in [`all`](Self::all), `None` past its end.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a registration is refused: a name or an Ergon name declared
+    /// twice, a name not in lowercase ASCII, an Ergon name the language holds.
+    pub fn from_index(index: u16) -> Option<Self> {
+        registry().names.get(usize::from(index)).copied().map(Self)
+    }
+
     /// Returns the kind named `name`, for the constant [`register_asset_kind!`](crate::register_asset_kind) declares.
     #[doc(hidden)]
     pub const fn __declare(name: &'static str) -> Self {
@@ -115,6 +142,10 @@ struct KindRegistry {
     ergon_of: BTreeMap<&'static str, Option<&'static str>>,
     /// Each kind a script holds, by its Ergon name.
     by_ergon: HashMap<&'static str, AssetKind>,
+    /// Every kind's name, sorted: a kind's index is its position here.
+    names: Vec<&'static str>,
+    /// Each kind's index, by its name.
+    index_of: HashMap<&'static str, u16>,
 }
 
 /// Returns the registry of every kind submitted with [`register_asset_kind!`](crate::register_asset_kind).
@@ -136,6 +167,8 @@ fn build_registry<'a>(
     let mut registry = KindRegistry {
         ergon_of: BTreeMap::new(),
         by_ergon: HashMap::new(),
+        names: Vec::new(),
+        index_of: HashMap::new(),
     };
     for registration in registrations {
         let name = registration.kind.name();
@@ -162,6 +195,16 @@ fn build_registry<'a>(
             );
         }
     }
+    registry.names = registry.ergon_of.keys().copied().collect();
+    registry.index_of = registry
+        .names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let index = u16::try_from(index).expect("more asset kinds than a u16 counts");
+            (*name, index)
+        })
+        .collect();
     registry
 }
 
@@ -244,6 +287,20 @@ mod tests {
         for name in ["Shader", "Audio", "Script", "", "mesh", "Prefab?", "Entity"] {
             assert_eq!(AssetKind::from_ergon_name(name), None, "{name:?}");
         }
+    }
+
+    /// **A kind's index reads back to it**, for every registered kind, in the
+    /// order of [`AssetKind::all`]; an index past the last kind is none.
+    #[test]
+    fn a_kind_index_round_trips() {
+        let all = AssetKind::all();
+        for (at, kind) in all.iter().copied().enumerate() {
+            assert_eq!(usize::from(kind.index()), at, "{kind}");
+            assert_eq!(AssetKind::from_index(kind.index()), Some(kind), "{kind}");
+        }
+        let past = u16::try_from(all.len()).expect("fewer kinds than a u16 holds");
+        assert_eq!(AssetKind::from_index(past), None);
+        assert_eq!(AssetKind::from_index(u16::MAX), None);
     }
 
     /// **A declared kind is named by the name it was declared with.**

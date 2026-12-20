@@ -221,6 +221,14 @@ switches it off while editing.
 - **A value carried by name must fit its declared type.** Layouts record each field's and state slot's
   written type (`BehaviorLayout::field_types`, `StateLayout::types`); `persistence::set` drops a carried
   value `bridge::fits` refuses (a `null` into a retyped `int`), so the field takes its default.
+- **An asset value names itself.** `Value::Asset` / `ScriptValue::Asset` hold a `ScriptAsset`
+  (`khora-core/src/script/script_asset.rs`): uuid, kind as its index in the kind registry
+  (`AssetKind::index`, never saved) and form — twenty bytes, so `Value` stays 24 and `ScriptValue` 32
+  (pinned by size tests). A field admits an asset of its own kind only; `SetMaterial` / `Spawn` check
+  the kind at run time; a `Made` value stays made (`SetMaterial` writes `AssetRef::Made`, a save
+  reports it `NotSaved` through `khora.SessionOnly`). Saved as `khora.ScriptAsset { uuid, kind, form }`,
+  the kind by its name; a declared type is saved as `asset<name>`, and an unregistered kind fails
+  the load by name (`ErgonType::read`). Through `value_serde`, a bare `AssetUUID` is its text.
 - **Arrays and structs are values** (`Value::Obj(ObjRef)`, `Object::{Array, Struct}`): the compiler copies
   (`Copy`) a value read from a place when it is bound — `bytecode/objects.rs::compile_value` — and writes
   through a path in place, evaluating indices and the right-hand side *first*, so no write goes through a

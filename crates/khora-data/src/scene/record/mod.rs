@@ -50,6 +50,9 @@ pub(crate) const ENTITY_NAME: &str = "khora.EntityId";
 /// The serde name that marks an asset reference.
 pub(crate) const ASSET_NAME: &str = "khora.AssetUUID";
 
+/// The serde name of an asset a script value holds: its uuid, kind and form.
+pub(crate) const SCRIPT_ASSET_NAME: &str = "khora.ScriptAsset";
+
 /// The serde name of a value only this session holds, such as a reference to
 /// a value made in code.
 ///

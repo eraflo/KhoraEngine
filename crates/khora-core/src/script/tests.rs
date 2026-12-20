@@ -24,8 +24,10 @@ use super::{
     BatchShapeError, ColumnBatch, CommandBuffer, ComponentName, ScriptValue, WorldCommand,
     WriteTarget,
 };
+use crate::asset::{kinds, AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 use crate::ecs::entity::EntityId;
 use crate::math::{Quaternion, Vec3};
+use crate::script::ScriptAsset;
 
 fn entity(index: u32) -> EntityId {
     EntityId {
@@ -285,28 +287,66 @@ fn an_accessor_declines_rather_than_panicking_on_the_wrong_shape() {
     assert_eq!(value.as_entity(), None);
 }
 
-/// **An asset reference is named `asset`**, whatever its kind — the kind is
-/// the field's type, never the value's.
+/// A script asset naming the project asset `bytes` of `kind`.
+fn script_asset(bytes: [u8; 16], kind: AssetKind) -> ScriptAsset {
+    ScriptAsset::new(NamedAsset::asset(AssetUUID::from_bytes(bytes), kind))
+}
+
+/// **An asset reference is named `asset`**, whatever its kind.
 #[test]
 fn an_asset_value_reports_its_type_as_asset() {
-    let uuid = crate::asset::AssetUUID::from_bytes([0x1a; 16]);
-    assert_eq!(ScriptValue::Asset(uuid).type_name(), "asset");
+    let asset = script_asset([0x1a; 16], kinds::PREFAB);
+    assert_eq!(ScriptValue::Asset(asset).type_name(), "asset");
 }
 
 /// **`as_asset` reads an asset reference back** and declines any other
 /// shape, an entity and `null` included.
 #[test]
 fn as_asset_reads_an_asset_and_declines_the_rest() {
-    let uuid = crate::asset::AssetUUID::from_bytes([0x2b; 16]);
-    assert_eq!(ScriptValue::Asset(uuid).as_asset(), Some(uuid));
+    let asset = script_asset([0x2b; 16], kinds::PREFAB);
+    assert_eq!(ScriptValue::Asset(asset).as_asset(), Some(asset));
     assert_eq!(ScriptValue::Entity(entity(1)).as_asset(), None);
     assert_eq!(ScriptValue::Null.as_asset(), None);
     assert_eq!(ScriptValue::Int(3).as_asset(), None);
     assert_eq!(
-        ScriptValue::Asset(uuid).as_entity(),
+        ScriptValue::Asset(asset).as_entity(),
         None,
         "an asset is no entity"
     );
+}
+
+/// **A script asset carries its kind and form**, and reads back the asset it
+/// was made from, a made value as made.
+#[test]
+fn a_script_asset_reads_back_its_uuid_kind_and_form() {
+    let uuid = AssetUUID::from_bytes([0x3c; 16]);
+    for kind in AssetKind::all() {
+        for form in [
+            ReferenceForm::Asset,
+            ReferenceForm::Local,
+            ReferenceForm::Made,
+        ] {
+            let named = NamedAsset { uuid, kind, form };
+            let asset = ScriptAsset::new(named);
+            assert_eq!(asset.uuid(), uuid);
+            assert_eq!(asset.kind(), kind, "{kind}");
+            assert_eq!(asset.form(), form, "{kind} {form:?}");
+            assert_eq!(asset.named(), named);
+        }
+    }
+    assert_ne!(
+        script_asset([0x3c; 16], kinds::MESH),
+        script_asset([0x3c; 16], kinds::TEXTURE),
+        "two kinds of one uuid are two values"
+    );
+}
+
+/// **A script asset is twenty bytes** — a uuid, a kind index and a form — so
+/// a script value stays thirty-two.
+#[test]
+fn a_script_asset_is_twenty_bytes() {
+    assert_eq!(std::mem::size_of::<ScriptAsset>(), 20);
+    assert_eq!(std::mem::size_of::<ScriptValue>(), 32);
 }
 
 #[test]
@@ -868,7 +908,7 @@ fn spawning_a_prefab_twice_is_not_a_conflict() {
 fn setting_a_material_names_its_entity() {
     let paint = WorldCommand::SetMaterial {
         entity: entity(4),
-        material: crate::asset::AssetUUID::from_bytes([0x5a; 16]),
+        material: script_asset([0x5a; 16], kinds::MATERIAL),
     };
     assert_eq!(paint.entity(), Some(entity(4)));
 }
@@ -880,7 +920,7 @@ fn setting_a_material_names_its_entity() {
 fn two_materials_on_one_entity_in_a_frame_conflict() {
     let paint = |byte: u8| WorldCommand::SetMaterial {
         entity: entity(4),
-        material: crate::asset::AssetUUID::from_bytes([byte; 16]),
+        material: script_asset([byte; 16], kinds::MATERIAL),
     };
     let mut buffer = CommandBuffer::new();
     buffer.push(paint(0x5a));

@@ -376,8 +376,10 @@ fn fits(value: &FrozenValue, ty: &str, structs: &[crate::vm::StructLayout]) -> b
             FrozenValue::Literal(_) | FrozenValue::Text(_) | FrozenValue::Expired
         ),
         "Entity" => matches!(value, FrozenValue::Entity(_)),
+        // An asset fits a slot of its own kind only: the value names it.
         ty if khora_core::asset::AssetKind::from_ergon_name(ty).is_some() => {
-            matches!(value, FrozenValue::Asset(_))
+            matches!(value, FrozenValue::Asset(asset)
+                if Some(asset.kind()) == khora_core::asset::AssetKind::from_ergon_name(ty))
         }
         "Vec2" => matches!(value, FrozenValue::Vec2(_)),
         "Vec3" => matches!(value, FrozenValue::Vec3(_)),

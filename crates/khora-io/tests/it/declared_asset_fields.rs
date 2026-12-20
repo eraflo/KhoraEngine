@@ -21,12 +21,12 @@
 //! never as text or as sixteen numbers, and its field's type — the kind — is
 //! saved with the component's declaration.
 
-use khora_core::asset::{kinds, AssetKind, AssetUUID};
+use khora_core::asset::{kinds, AssetKind, AssetUUID, NamedAsset};
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 use khora_core::math::Vec3;
 use khora_core::scene::{SceneFile, SerializationGoal};
-use khora_core::script::{ErgonType, ScriptValue};
+use khora_core::script::{ErgonType, ScriptAsset, ScriptValue};
 use khora_data::ecs::{
     ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl,
     SemanticDomain, Transform, World,
@@ -50,6 +50,20 @@ fn optional(kind: AssetKind) -> ErgonType {
 /// The asset a field named `name` refers to in the armed world.
 fn chosen(name: &str) -> AssetUUID {
     AssetUUID::new_v5(&format!("assets/{name}"))
+}
+
+/// The script value naming the project asset `uuid` of `kind`.
+fn held(uuid: AssetUUID, kind: AssetKind) -> ScriptValue {
+    ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kind)))
+}
+
+/// The value the field named `name` holds in the armed world: its asset, of its kind.
+fn chosen_value(name: &str) -> ScriptValue {
+    let (_, kind) = FIELDS
+        .iter()
+        .find(|(field, _)| *field == name)
+        .unwrap_or_else(|| panic!("`Armory` has no `{name}`"));
+    held(chosen(name), *kind)
 }
 
 /// The value of `entity`'s `component` field `name`.
@@ -116,7 +130,7 @@ fn armory(armed: bool) -> (World, PersistentId) {
     let values = FIELDS
         .iter()
         .filter(|_| armed)
-        .map(|(name, _)| ((*name).to_owned(), ScriptValue::Asset(chosen(name))))
+        .map(|(name, _)| ((*name).to_owned(), chosen_value(name)))
         .collect();
     world
         .add_runtime_component(entity, key, &ScriptValue::Struct(values))
@@ -140,7 +154,7 @@ fn assert_armed(world: &World, id: PersistentId, case: &str) {
     for (name, _) in FIELDS {
         assert_eq!(
             field_of(world, entity, "Armory", name),
-            Some(ScriptValue::Asset(chosen(name))),
+            Some(chosen_value(name)),
             "{case}: `{name}`"
         );
     }
@@ -239,7 +253,7 @@ fn a_fastest_load_snapshot_restores_asset_fields() {
         &mut world,
         entity,
         "bullet",
-        ScriptValue::Asset(AssetUUID::new_v5("assets/other")),
+        held(AssetUUID::new_v5("assets/other"), kinds::PREFAB),
     );
     set(&mut world, entity, "shot", ScriptValue::Null);
 
@@ -261,7 +275,7 @@ fn a_game_save_keeps_asset_fields_the_game_changed() {
         .unwrap_or_else(|e| panic!("the scene save failed: {e:?}"));
     let entity = world.entity_with_id(id).expect("alive");
     let other = AssetUUID::new_v5("assets/other");
-    set(&mut world, entity, "bullet", ScriptValue::Asset(other));
+    set(&mut world, entity, "bullet", held(other, kinds::PREFAB));
     set(&mut world, entity, "shot", ScriptValue::Null);
 
     let save_file = service
@@ -279,7 +293,7 @@ fn a_game_save_keeps_asset_fields_the_game_changed() {
     let entity = fresh.entity_with_id(id).expect("the entity is back");
     assert_eq!(
         field_of(&fresh, entity, "Armory", "bullet"),
-        Some(ScriptValue::Asset(other)),
+        Some(held(other, kinds::PREFAB)),
         "the asset the game chose"
     );
     assert_eq!(
@@ -289,7 +303,7 @@ fn a_game_save_keeps_asset_fields_the_game_changed() {
     );
     assert_eq!(
         field_of(&fresh, entity, "Armory", "skin"),
-        Some(ScriptValue::Asset(chosen("skin"))),
+        Some(chosen_value("skin")),
         "an asset the game left as the scene had it"
     );
 }
@@ -458,7 +472,7 @@ fn a_scene_older_than_its_prefab(prefab: AssetUUID) -> (SceneFile, Prefabs, Pers
         &mut then,
         root,
         "bullet",
-        ScriptValue::Asset(the_old_sound()),
+        held(the_old_sound(), kinds::SOUND),
     );
     let mut prefabs_then = Prefabs::default();
     prefabs_then.0.insert(
@@ -508,7 +522,7 @@ fn an_instance_keeps_the_asset_its_prefab_holds_under_a_scene_declaring_another_
         .expect("the instance is back");
     assert_eq!(
         field_of(&world, root, "Armory", "bullet"),
-        Some(ScriptValue::Asset(chosen("bullet"))),
+        Some(chosen_value("bullet")),
         "the prefab's `Prefab? bullet` into the world's `Prefab? bullet`: report {report:?}"
     );
 }
@@ -532,8 +546,7 @@ fn an_instance_puts_no_prefab_into_a_field_its_scene_declares_a_sound() {
     let ty = type_of(&world, "Armory", "bullet");
     let value = field_of(&world, root, "Armory", "bullet");
     assert!(
-        !(ty == Some(optional(kinds::SOUND))
-            && value == Some(ScriptValue::Asset(chosen("bullet")))),
+        !(ty == Some(optional(kinds::SOUND)) && value == Some(chosen_value("bullet"))),
         "a prefab in a `Sound?` field: {ty:?} = {value:?}, report {report:?}"
     );
 }

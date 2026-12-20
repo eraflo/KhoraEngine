@@ -18,7 +18,7 @@
 use khora_core::asset::NamedAsset;
 use khora_core::script::{ErgonType, ScriptValue};
 
-use crate::ecs::{Tick, World};
+use crate::ecs::{FieldKind, PackedLayout, Tick, World};
 
 /// Appends to `out` every asset named by a field of a declared component in `world`.
 ///
@@ -46,10 +46,7 @@ fn collect_rows(world: &World, since: Option<Tick>, out: &mut Vec<NamedAsset>) {
         let Some(layout) = vtable.columns.packed() else {
             continue;
         };
-        let asset_fields: Vec<(usize, &ErgonType)> = (0..layout.fields().len())
-            .filter_map(|slot| layout.ty(slot).map(|ty| (slot, ty)))
-            .filter(|(_, ty)| names_assets(ty))
-            .collect();
+        let asset_fields = asset_slots(layout);
         if asset_fields.is_empty() {
             continue;
         }
@@ -61,9 +58,9 @@ fn collect_rows(world: &World, since: Option<Tick>, out: &mut Vec<NamedAsset>) {
             let Some(row) = world.row(entity, vtable.key) else {
                 continue;
             };
-            for (slot, ty) in &asset_fields {
+            for slot in &asset_fields {
                 if let Some(value) = row.field(*slot) {
-                    collect(ty, &value, out);
+                    collect(&value, out);
                 }
             }
         }
@@ -84,17 +81,14 @@ pub(crate) fn declared_page_references(
     else {
         return;
     };
-    let asset_fields: Vec<(usize, &ErgonType)> = (0..layout.fields().len())
-        .filter_map(|slot| layout.ty(slot).map(|ty| (slot, ty)))
-        .filter(|(_, ty)| names_assets(ty))
-        .collect();
+    let asset_fields = asset_slots(layout);
     for entity in world.page_holders(key, page_id) {
         let Some(row) = world.row(entity, key) else {
             continue;
         };
-        for (slot, ty) in &asset_fields {
+        for slot in &asset_fields {
             if let Some(value) = row.field(*slot) {
-                collect(ty, &value, out);
+                collect(&value, out);
             }
         }
     }
@@ -108,31 +102,45 @@ pub(crate) fn declared_names_assets(world: &World, key: crate::ecs::ComponentKey
     let Some(layout) = vtable.columns.packed() else {
         return false;
     };
-    (0..layout.fields().len()).any(|slot| layout.ty(slot).is_some_and(names_assets))
+    !asset_slots(layout).is_empty()
+}
+
+/// Returns the slots of `layout` an asset can sit in.
+///
+/// Those of a type that can hold one, and the untyped ones held out of line,
+/// whose values say nothing of their shape until read.
+fn asset_slots(layout: &PackedLayout) -> Vec<usize> {
+    (0..layout.fields().len())
+        .filter(|&slot| match layout.ty(slot) {
+            Some(ty) => names_assets(ty),
+            None => layout.fields()[slot].kind == FieldKind::Value,
+        })
+        .collect()
 }
 
 /// Returns whether a field of type `ty` can name an asset.
+///
+/// A value names its own assets, so what matters is whether one can sit in
+/// it: an asset field, at any depth of optionals, arrays and structs, and any
+/// slot whose shape is not written (`any`, a struct read without its fields).
 fn names_assets(ty: &ErgonType) -> bool {
     match ty {
-        ErgonType::Asset(_) => true,
+        ErgonType::Asset(_) | ErgonType::Any | ErgonType::Struct { fields: None, .. } => true,
         ErgonType::Optional(inner) | ErgonType::Array(inner) => names_assets(inner),
+        ErgonType::Struct {
+            fields: Some(fields),
+            ..
+        } => fields.iter().any(|(_, ty)| names_assets(ty)),
         _ => false,
     }
 }
 
-/// Appends the assets `value`, of type `ty`, names.
-fn collect(ty: &ErgonType, value: &ScriptValue, out: &mut Vec<NamedAsset>) {
-    match (ty, value) {
-        (_, ScriptValue::Null) => {}
-        (ErgonType::Asset(kind), ScriptValue::Asset(uuid)) => {
-            out.push(NamedAsset::asset(*uuid, *kind));
-        }
-        (ErgonType::Optional(inner), value) => collect(inner, value, out),
-        (ErgonType::Array(inner), ScriptValue::Array(items)) => {
-            for item in items {
-                collect(inner, item, out);
-            }
-        }
+/// Appends the assets `value` names, at any depth: each says its kind and form.
+fn collect(value: &ScriptValue, out: &mut Vec<NamedAsset>) {
+    match value {
+        ScriptValue::Asset(asset) => out.push(asset.named()),
+        ScriptValue::Array(items) => items.iter().for_each(|item| collect(item, out)),
+        ScriptValue::Struct(fields) => fields.iter().for_each(|(_, field)| collect(field, out)),
         _ => {}
     }
 }

@@ -943,7 +943,7 @@ fn world_command_variants(x: &khora_core::script::command::WorldCommand) {
         }
         khora_core::script::command::WorldCommand::SetMaterial { entity, material } => {
             let _: &khora_core::ecs::entity::EntityId = entity;
-            let _: &khora_core::asset::AssetUUID = material;
+            let _: &khora_core::script::ScriptAsset = material;
         }
         khora_core::script::command::WorldCommand::Despawn { .. } => {}
         khora_core::script::command::WorldCommand::SetComponent { .. } => {}

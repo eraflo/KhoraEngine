@@ -273,11 +273,21 @@ fn every_asset_ref_form_round_trips_through_each_encoding() {
         with_fields(&[
             (
                 "bullet",
-                ScriptValue::Asset(AssetUUID::new_v5("prefabs/bullet.kprefab")),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(
+                        AssetUUID::new_v5("prefabs/bullet.kprefab"),
+                        khora_core::asset::kinds::PREFAB,
+                    ),
+                )),
             ),
             (
                 "shot",
-                ScriptValue::Asset(AssetUUID::new_v5("sounds/shot.ogg")),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(
+                        AssetUUID::new_v5("sounds/shot.ogg"),
+                        khora_core::asset::kinds::SOUND,
+                    ),
+                )),
             ),
         ]),
     );

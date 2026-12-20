@@ -378,8 +378,8 @@ impl<'p> Snapshot<'p> {
                             .ok_or_else(|| format!("`{name}.{field}` is of no kind: `{kind}`"))?;
                         let ty = match input.text()? {
                             "" => None,
-                            ty => Some(ErgonType::parse(ty).ok_or_else(|| {
-                                format!("`{name}.{field}` is of no type: `{ty}`")
+                            ty => Some(ErgonType::read(ty).map_err(|error| {
+                                format!("`{name}.{field}` is of no type: {error}")
                             })?),
                         };
                         let len = input.count(1)?;

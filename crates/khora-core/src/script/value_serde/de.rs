@@ -14,9 +14,11 @@
 
 //! Reading a serde value from a [`ScriptValue`].
 
+use serde::de::value::MapDeserializer;
 use serde::de::{self, DeserializeSeed, IntoDeserializer, Visitor};
 
 use super::{ValueSerdeError, ASSET_NAME, ENTITY_NAME};
+use crate::script::script_asset::SCRIPT_ASSET_NAME;
 use crate::script::ScriptValue;
 
 impl de::Error for ValueSerdeError {
@@ -180,9 +182,22 @@ impl<'de> de::Deserializer<'de> for Reader<'de> {
         match (name, self.0) {
             // An asset's identity reads itself from its hyphenated text.
             (ASSET_NAME, ScriptValue::Asset(asset)) => {
-                visitor.visit_newtype_struct(asset.to_string().into_deserializer())
+                visitor.visit_newtype_struct(asset.uuid().to_string().into_deserializer())
+            }
+            (ASSET_NAME, ScriptValue::Str(text)) => {
+                visitor.visit_newtype_struct(text.as_str().into_deserializer())
             }
             (ASSET_NAME, _) => Err(self.refused("an asset")),
+            // A script asset reads its fields from an asset value.
+            (SCRIPT_ASSET_NAME, ScriptValue::Asset(asset)) => {
+                visitor.visit_newtype_struct(MapDeserializer::<_, ValueSerdeError>::new(
+                    asset
+                        .written()
+                        .into_iter()
+                        .map(|(name, text)| (name, Text(text))),
+                ))
+            }
+            (SCRIPT_ASSET_NAME, _) => Err(self.refused("an asset")),
             _ => visitor.visit_newtype_struct(self),
         }
     }
@@ -398,5 +413,48 @@ impl<'de> de::EnumAccess<'de> for Variant<'de> {
     ) -> Result<(T::Value, Reader<'de>), ValueSerdeError> {
         let name = seed.deserialize(self.name.into_deserializer())?;
         Ok((name, Reader(self.payload)))
+    }
+}
+
+/// A script asset's field, written as text: read as a string, a newtype
+/// around one (an asset's identity) or a unit variant (its kind, its form).
+struct Text(String);
+
+impl<'de> IntoDeserializer<'de, ValueSerdeError> for Text {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
+impl<'de> de::Deserializer<'de> for Text {
+    type Error = ValueSerdeError;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ValueSerdeError> {
+        visitor.visit_string(self.0)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, ValueSerdeError> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        _: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, ValueSerdeError> {
+        visitor.visit_enum(self.0.into_deserializer())
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct seq tuple tuple_struct map struct
+        identifier ignored_any
     }
 }

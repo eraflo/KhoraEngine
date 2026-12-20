@@ -520,3 +520,390 @@ fn an_instance_override_naming_a_mesh_made_in_code_is_reported_dropped() {
         applied.report.entries
     );
 }
+
+/// Rewrites every asset a script value in `record` names as a project asset
+/// to name a value made in code, as no save writes it; returns how many.
+fn forge_made_script_assets(record: &mut Record) -> usize {
+    use khora_data::scene::record::VariantPayload;
+    match record {
+        Record::Struct { fields, .. } => fields
+            .iter_mut()
+            .map(|(name, value)| match value {
+                Record::Variant { variant, .. } if name == "form" && variant == "Asset" => {
+                    *variant = "Made".to_owned();
+                    1
+                }
+                other => forge_made_script_assets(other),
+            })
+            .sum(),
+        Record::Some(inner) | Record::Newtype { value: inner, .. } => {
+            forge_made_script_assets(inner)
+        }
+        Record::Seq(items) | Record::TupleStruct { fields: items, .. } => {
+            items.iter_mut().map(forge_made_script_assets).sum()
+        }
+        Record::Map(entries) => entries
+            .iter_mut()
+            .map(|(_, value)| forge_made_script_assets(value))
+            .sum(),
+        Record::Variant { payload, .. } => match payload {
+            VariantPayload::Newtype(inner) => forge_made_script_assets(inner),
+            VariantPayload::Tuple(items) => items.iter_mut().map(forge_made_script_assets).sum(),
+            VariantPayload::Struct(fields) => fields
+                .iter_mut()
+                .map(|(_, value)| forge_made_script_assets(value))
+                .sum(),
+            VariantPayload::Unit => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// **A script field naming a value made in code, written into a scene record
+/// (by hand: no save writes one), is dropped with its component on load** and
+/// reported `Dropped`, as a reference component's is; the entity keeps its
+/// other components.
+#[test]
+fn a_made_asset_in_a_script_field_read_from_a_file_is_dropped() {
+    use khora_core::asset::{kinds, NamedAsset};
+    use khora_core::script::{ErgonType, ScriptAsset, ScriptValue};
+    use khora_data::ecs::{
+        ComponentProvenance, FieldKind, PackedLayout, RuntimeComponentDecl, SemanticDomain,
+    };
+    let mut src = World::new();
+    src.register_runtime_component(RuntimeComponentDecl {
+        name: "Stash".to_owned(),
+        domain: SemanticDomain::Script,
+        provenance: ComponentProvenance::Authored,
+        resumable: false,
+        layout: PackedLayout::typed(
+            vec![super::declared_components::field(
+                "held",
+                FieldKind::Value,
+                ScriptValue::Null,
+            )],
+            vec![ErgonType::Any],
+        )
+        .expect("a valid layout"),
+    })
+    .expect("`Stash` registers");
+    let entity = src.spawn(Transform::identity());
+    super::declared_components::attach(
+        &mut src,
+        entity,
+        "Stash",
+        ScriptValue::Struct(vec![(
+            "held".to_owned(),
+            ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(
+                AssetUUID::new(),
+                kinds::MESH,
+            ))),
+        )]),
+    );
+    let id = src.mark_authored(entity).expect("authored");
+    let mut record = capture_world(&src).expect("captures");
+    assert_eq!(
+        forge_made_script_assets(value_mut(&mut record, id, "Stash")),
+        1,
+        "the stash records one asset by its form"
+    );
+
+    let mut dst = World::new();
+    let applied = apply(&mut dst, &record, Identity::Keep).expect("the record loads");
+
+    let loaded = dst.entity_with_id(id).expect("the entity loads");
+    assert_eq!(
+        super::declared_components::field_of(&dst, loaded, "Stash", "held"),
+        None,
+        "a stash naming a value made in code was read from a file"
+    );
+    assert!(
+        dst.get::<Transform>(loaded).is_some(),
+        "the entity lost its transform"
+    );
+    assert!(
+        applied.report.entries.iter().any(|entry| {
+            entry.entity == Some(id)
+                && entry.component.as_deref() == Some("Stash")
+                && entry.kind == ReportKind::Dropped
+        }),
+        "the stash dropped is not reported: {:?}",
+        applied.report.entries
+    );
+}
+
+/// Declares `Stash`, one `any` field `held`, in `world`.
+fn declare_stash(world: &mut World) {
+    use khora_core::script::{ErgonType, ScriptValue};
+    use khora_data::ecs::{
+        ComponentProvenance, FieldKind, PackedLayout, RuntimeComponentDecl, SemanticDomain,
+    };
+    world
+        .register_runtime_component(RuntimeComponentDecl {
+            name: "Stash".to_owned(),
+            domain: SemanticDomain::Script,
+            provenance: ComponentProvenance::Authored,
+            resumable: false,
+            layout: PackedLayout::typed(
+                vec![super::declared_components::field(
+                    "held",
+                    FieldKind::Value,
+                    ScriptValue::Null,
+                )],
+                vec![ErgonType::Any],
+            )
+            .expect("a valid layout"),
+        })
+        .expect("`Stash` registers");
+}
+
+/// The script value naming a mesh `uuid` in `form`.
+fn script_mesh(
+    uuid: AssetUUID,
+    form: khora_core::asset::ReferenceForm,
+) -> khora_core::script::ScriptValue {
+    use khora_core::asset::{kinds, NamedAsset};
+    khora_core::script::ScriptValue::Asset(khora_core::script::ScriptAsset::new(NamedAsset {
+        uuid,
+        kind: kinds::MESH,
+        form,
+    }))
+}
+
+/// A scene whose hero holds a project mesh in its `Stash`: the world, the
+/// hero and the scene captured from it.
+fn hero_with_a_stash() -> (World, EntityId, PersistentId, SceneRecord) {
+    use khora_core::asset::ReferenceForm;
+    let mut world = World::new();
+    declare_stash(&mut world);
+    let hero = world.spawn((Transform::identity(), Name::new("Hero")));
+    super::declared_components::attach(
+        &mut world,
+        hero,
+        "Stash",
+        khora_core::script::ScriptValue::Struct(vec![(
+            "held".to_owned(),
+            script_mesh(AssetUUID::new(), ReferenceForm::Asset),
+        )]),
+    );
+    let id = world.mark_authored(hero).expect("authored");
+    let base = capture_world(&world).expect("the scene captures");
+    (world, hero, id, base)
+}
+
+/// Whether `world`'s `entity` holds, in its `Stash`, a value made in code.
+fn stashes_a_made_value(world: &World, entity: EntityId) -> bool {
+    matches!(
+        super::declared_components::field_of(world, entity, "Stash", "held"),
+        Some(khora_core::script::ScriptValue::Asset(asset))
+            if asset.form() == khora_core::asset::ReferenceForm::Made
+    )
+}
+
+/// **A game save over a hero whose script was given a mesh made in code
+/// leaves it out and says so**, keeps the hero's other change, and a load of
+/// it gives no made value back.
+#[test]
+fn a_game_save_reports_a_script_asset_made_in_code_left_out() {
+    use khora_core::asset::ReferenceForm;
+    let (mut world, hero, hero_id, base) = hero_with_a_stash();
+    super::declared_components::set_field(
+        &mut world,
+        hero,
+        "Stash",
+        "held",
+        script_mesh(AssetUUID::new(), ReferenceForm::Made),
+    );
+    world.get_mut::<Name>(hero).expect("named").0 = "Hero, played".into();
+
+    let (save, left_out) =
+        khora_data::scene::capture_save_reporting(&world, AssetUUID::new(), &base)
+            .expect("the game captures");
+    assert!(
+        left_out.iter().any(|entry| entry.entity == Some(hero_id)
+            && entry.component.as_deref() == Some("Stash")
+            && entry.kind == ReportKind::NotSaved),
+        "the save does not report the made value it left out: {left_out:?}"
+    );
+    let mut loaded = World::new();
+    khora_data::scene::prepare_game(&mut loaded, khora_data::scene::compose(&base, &save))
+        .expect("the game prepares")
+        .commit(&mut loaded, Identity::Keep);
+
+    let hero = loaded.entity_with_id(hero_id).expect("the hero loads");
+    assert_eq!(
+        loaded.get::<Name>(hero).map(Name::as_str),
+        Some("Hero, played"),
+        "the hero's other change is lost"
+    );
+    assert!(
+        !stashes_a_made_value(&loaded, hero),
+        "a game save brought back a value made in code"
+    );
+}
+
+/// **A game save file naming a script asset made in code (by hand: no save
+/// writes one) loads without it**, reported `Dropped` on the hero.
+#[test]
+fn a_game_save_file_naming_a_script_asset_made_in_code_drops_it() {
+    use khora_core::asset::ReferenceForm;
+    let (mut world, hero, hero_id, base) = hero_with_a_stash();
+    super::declared_components::set_field(
+        &mut world,
+        hero,
+        "Stash",
+        "held",
+        script_mesh(AssetUUID::new(), ReferenceForm::Asset),
+    );
+    let mut save = khora_data::scene::capture_save(&world, AssetUUID::new(), &base)
+        .expect("the game captures");
+    assert_eq!(
+        forge_made_script_assets(value_mut(&mut save.changes, hero_id, "Stash")),
+        1,
+        "the save records the stash's new asset by its form"
+    );
+
+    let mut loaded = World::new();
+    let applied =
+        khora_data::scene::prepare_game(&mut loaded, khora_data::scene::compose(&base, &save))
+            .expect("the game prepares")
+            .commit(&mut loaded, Identity::Keep);
+
+    let hero = loaded.entity_with_id(hero_id).expect("the hero loads");
+    assert!(
+        !stashes_a_made_value(&loaded, hero),
+        "a game save file gave back a value made in code"
+    );
+    assert!(
+        applied.report.entries.iter().any(|entry| {
+            entry.entity == Some(hero_id)
+                && entry.component.as_deref() == Some("Stash")
+                && entry.kind == ReportKind::Dropped
+        }),
+        "the load does not report the stash it refused: {:?}",
+        applied.report.entries
+    );
+}
+
+/// A prefab whose member holds a project mesh in its `Stash`, by its ids.
+fn stash_prefab() -> Crate {
+    use khora_core::asset::ReferenceForm;
+    let mut world = World::new();
+    declare_stash(&mut world);
+    let root = world.spawn((Transform::identity(), Name::new("Crate")));
+    let member = world.spawn((Transform::identity(), Name::new("Lid")));
+    world.set_parent(member, Some(root));
+    super::declared_components::attach(
+        &mut world,
+        member,
+        "Stash",
+        khora_core::script::ScriptValue::Struct(vec![(
+            "held".to_owned(),
+            script_mesh(AssetUUID::new(), ReferenceForm::Asset),
+        )]),
+    );
+    world.mark_authored(root).expect("authored");
+    let member = world.mark_authored(member).expect("authored");
+    Crate {
+        record: khora_data::scene::capture_subtree(&world, root).expect("the crate captures"),
+        member,
+        mesh: AssetRef::<Mesh>::Asset(AssetUUID::new()),
+    }
+}
+
+/// **A scene whose prefab instance overrides a member's script asset with
+/// one made in code (by hand: no save writes one) loads the member without
+/// it**, and the load reports it `Dropped` on the member.
+#[test]
+fn an_instance_override_naming_a_script_asset_made_in_code_is_reported_dropped() {
+    use khora_core::asset::ReferenceForm;
+    let prefab = stash_prefab();
+    let id = AssetUUID::new();
+    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
+    let mut world = World::new();
+    let level = world.spawn((Transform::identity(), Name::new("Level")));
+    world.mark_authored(level).expect("authored");
+    let root = khora_data::scene::instantiate_prefab(&mut world, id, &library)
+        .expect("the crate instantiates");
+    world.set_parent(root, Some(level));
+    let instance = world.persistent_id(root).expect("an id");
+    let lid_id = PersistentId::within(instance, prefab.member);
+    let lid = world.entity_with_id(lid_id).expect("the instance's lid");
+    super::declared_components::set_field(
+        &mut world,
+        lid,
+        "Stash",
+        "held",
+        script_mesh(AssetUUID::new(), ReferenceForm::Asset),
+    );
+    let mut scene =
+        khora_data::scene::collapse(&capture_world(&world).expect("captures"), &library)
+            .expect("the scene collapses");
+    assert_eq!(
+        forge_made_script_assets(value_mut(
+            &mut scene.instances[0].delta.changes,
+            lid_id,
+            "Stash"
+        )),
+        1,
+        "the override records the stash's asset by its form"
+    );
+
+    let (expanded, report) =
+        khora_data::scene::expand_reporting(&scene, &library).expect("the scene expands");
+    let mut loaded = World::new();
+    let applied = apply(&mut loaded, &expanded, Identity::Keep).expect("the scene loads");
+
+    let lid = loaded.entity_with_id(lid_id).expect("the lid loads");
+    assert!(
+        !stashes_a_made_value(&loaded, lid),
+        "the lid kept a value made in code read from a file"
+    );
+    let reported = report.iter().chain(&applied.report.entries).any(|entry| {
+        entry.entity == Some(lid_id)
+            && entry.component.as_deref() == Some("Stash")
+            && entry.kind == ReportKind::Dropped
+    });
+    assert!(
+        reported,
+        "the load does not report the override it refused: {report:?} {:?}",
+        applied.report.entries
+    );
+}
+
+/// **A scene file naming a script asset made in code drops it in every
+/// encoding**: written by hand into the record, then into a file and read
+/// back, the stash is still refused and reported `Dropped`.
+#[test]
+fn a_made_script_asset_in_a_scene_file_is_dropped_in_every_encoding() {
+    let (_, _, id, mut record) = hero_with_a_stash();
+    assert_eq!(
+        forge_made_script_assets(value_mut(&mut record, id, "Stash")),
+        1,
+        "the stash records one asset by its form"
+    );
+    let mut kept = Vec::new();
+    for (name, encoding) in every_encoding() {
+        let read = through(&record, name, encoding);
+        let mut loaded = World::new();
+        let applied = apply(&mut loaded, &read, Identity::Keep)
+            .unwrap_or_else(|e| panic!("{name}: the scene loads: {}", e.message));
+        let hero = loaded.entity_with_id(id).expect("the hero loads");
+        let reported = applied.report.entries.iter().any(|entry| {
+            entry.entity == Some(id)
+                && entry.component.as_deref() == Some("Stash")
+                && entry.kind == ReportKind::Dropped
+        });
+        if stashes_a_made_value(&loaded, hero) || !reported {
+            kept.push(format!(
+                "{name}: kept {:?}, reported {:?}",
+                super::declared_components::field_of(&loaded, hero, "Stash", "held"),
+                applied.report.entries
+            ));
+        }
+    }
+    assert!(
+        kept.is_empty(),
+        "a value made in code was read from a file: {kept:#?}"
+    );
+}

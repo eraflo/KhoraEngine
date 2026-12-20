@@ -854,7 +854,12 @@ fn name_in_a_script_field(show: &mut Exhibition, fresco: AssetUUID) {
         .add_runtime_component(
             entity,
             holder,
-            &ScriptValue::Struct(vec![("fresco".to_owned(), ScriptValue::Asset(fresco))]),
+            &ScriptValue::Struct(vec![(
+                "fresco".to_owned(),
+                ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(fresco, FRESCO),
+                )),
+            )]),
         )
         .expect("`FrescoHolder` attaches");
 }

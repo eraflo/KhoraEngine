@@ -245,10 +245,14 @@ it: the `EnvironmentMap`, which names the sky's texture, registers one. A test
 over every registration checks that each component naming assets is a holder,
 which catches a component registered by hand without its registration. A
 component a script declares has no Rust type to scan: `declared_references`
-reads every declared field typed with an asset kind, through optionals and
-arrays (`Prefab?`, `Sound[]`, `Prefab?[]`), and names each value's uuid as that
-kind; a `null` names nothing. `declared_references_changed` reads only the rows
-written since a tick.
+reads every declared field an asset can sit in: one typed with an asset kind at
+any depth of optionals, arrays and structs (`Prefab?`, `Sound[]`,
+`Loot{icon:Texture?}`), and one whose shape is not written (`any`, a struct read
+without its fields, an untyped field). A script value holding an asset says
+what it names: its uuid, its kind and its form (`ScriptAsset`, twenty bytes), so
+each is named as itself, and a value made in code stays made wherever a script
+carries it. A `null` names nothing. `declared_references_changed` reads only the
+rows written since a tick.
 
 A reference field is saved in the forms the component `AssetRef<A>` is saved in
 (see [Serialization](./serialization.md#how-components-serialize)), and a

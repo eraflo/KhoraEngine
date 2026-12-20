@@ -59,7 +59,12 @@ fn declare_turret(world: &mut World, kind: AssetKind) -> ComponentKey {
 
 /// A `Turret` row whose shot names `uuid`.
 fn shooting(uuid: AssetUUID) -> ScriptValue {
-    ScriptValue::Struct(vec![("shot".to_owned(), ScriptValue::Asset(uuid))])
+    ScriptValue::Struct(vec![(
+        "shot".to_owned(),
+        ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+            khora_core::asset::NamedAsset::asset(uuid, kinds::SOUND),
+        )),
+    )])
 }
 
 /// A material whose base colour names `texture`.
@@ -317,7 +322,12 @@ fn declared_fields_are_kept_by_page() {
     world
         .row_mut(entity, turret)
         .expect("the entity holds a turret")
-        .set_field(0, &ScriptValue::Asset(boom))
+        .set_field(
+            0,
+            &ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(boom, kinds::SOUND),
+            )),
+        )
         .expect("the field holds a sound");
     refresh_exact(&mut index, &world, &runtime, &store);
     assert!(index.named().names(boom, kinds::SOUND), "the written field");

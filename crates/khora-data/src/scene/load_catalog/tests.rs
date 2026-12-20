@@ -84,7 +84,12 @@ fn every_kind(someone: khora_core::ecs::entity::EntityId) -> PackedLayout {
         field(
             "bullet",
             &optional(ErgonType::Asset(kinds::PREFAB)),
-            ScriptValue::Asset(AssetUUID::new_v5("prefabs/bullet.kprefab")),
+            ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(
+                    AssetUUID::new_v5("prefabs/bullet.kprefab"),
+                    kinds::PREFAB,
+                ),
+            )),
         ),
         field(
             "shot",

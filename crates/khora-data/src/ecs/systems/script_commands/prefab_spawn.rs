@@ -15,10 +15,10 @@
 //! The commands that bring an asset into the world: a prefab instance at the
 //! id a turn reserved, and a material on an entity.
 
-use khora_core::asset::{AssetUUID, Material};
+use khora_core::asset::{kinds, AssetUUID, Material, ReferenceForm};
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::{Quaternion, Vec3};
-use khora_core::script::{ComponentName, ScriptValue};
+use khora_core::script::{ComponentName, ScriptAsset, ScriptValue};
 
 use super::apply::{add_component, key_of, set_component, ApplyError};
 use crate::ecs::{AssetRef, Transform, World};
@@ -91,23 +91,44 @@ pub(super) fn spawn_prefab(
 
 /// Gives `entity` the material `material`, replacing the one it has: the asset
 /// resolver loads it at the next frame's extraction.
+///
+/// The reference keeps the value's form, so a material made in code stays
+/// made. A value of another kind, or a local one (a script value carries no
+/// local source), is refused.
 pub(super) fn set_material(
     world: &mut World,
     entity: EntityId,
-    material: AssetUUID,
+    material: ScriptAsset,
 ) -> Result<(), ApplyError> {
+    const COMPONENT: &str = "AssetRef<Box<dyn Material>>";
     if !world.contains(entity) {
         return Err(ApplyError::NoSuchEntity(entity));
     }
+    let refused = |reason: String| ApplyError::Rejected {
+        component: COMPONENT.to_owned(),
+        reason,
+    };
+    if material.kind() != kinds::MATERIAL {
+        return Err(refused(format!(
+            "a {} is no material",
+            material.kind().name()
+        )));
+    }
+    let reference = match material.form() {
+        ReferenceForm::Asset => AssetRef::<Box<dyn Material>>::Asset(material.uuid()),
+        ReferenceForm::Made => AssetRef::<Box<dyn Material>>::Made(material.uuid()),
+        ReferenceForm::Local => {
+            return Err(refused(
+                "a local material a script holds carries no source".to_owned(),
+            ))
+        }
+    };
     if let Some(mut current) = world.get_mut::<AssetRef<Box<dyn Material>>>(entity) {
-        *current = AssetRef::<Box<dyn Material>>::Asset(material);
+        *current = reference;
         return Ok(());
     }
     world
-        .add_component(entity, AssetRef::<Box<dyn Material>>::Asset(material))
+        .add_component(entity, reference)
         .map(|_| ())
-        .map_err(|error| ApplyError::Rejected {
-            component: "AssetRef<Box<dyn Material>>".to_owned(),
-            reason: format!("{error:?}"),
-        })
+        .map_err(|error| refused(format!("{error:?}")))
 }

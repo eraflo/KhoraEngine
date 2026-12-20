@@ -14,9 +14,11 @@
 
 //! [`ReferenceForm`], the form in which a reference names its asset.
 
+use serde::{Deserialize, Serialize};
+
 /// The form in which a reference names its asset: a project file, a value it
 /// carries itself, or a value made in code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ReferenceForm {
     /// An asset of the project, decoded from its file.
     Asset,

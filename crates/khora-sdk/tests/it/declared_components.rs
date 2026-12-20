@@ -524,3 +524,82 @@ fn a_behavior_attached_in_setup_takes_a_field_its_module_adds_after_startup() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A script component holding a mesh.
+const HULL: &str = "component Hull { Mesh? model; }";
+
+/// A game world knowing what `source`, the one module of its scripts, declares.
+fn world_declaring(source: &str) -> GameWorld {
+    let root = std::env::temp_dir().join(format!(
+        "khora-sdk-declared-made-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
+    ));
+    let scripts = root.join("scripts");
+    std::fs::create_dir_all(&scripts).expect("a scratch script directory");
+    std::fs::write(scripts.join("hull.erg"), source).expect("the script is written");
+    let compiled = ProjectCompiler::default().compile_all(&scripts);
+    assert_eq!(compiled.reloads.len(), 1, "the module compiles");
+    let mut world = GameWorld::new();
+    let report = apply_declarations(
+        world.inner_world_mut(),
+        &mut DeclaredComponents::default(),
+        &compiled.declarations,
+    );
+    assert!(report.refused.is_empty(), "nothing refused: {report:?}");
+    let _ = std::fs::remove_dir_all(&root);
+    world
+}
+
+/// **A value made in code stays made in a script field**: attached through
+/// `add_declared_component`, the named set names the mesh as made, never as a
+/// project asset, and a save of the scene reports it not saved.
+#[test]
+fn a_made_value_in_a_script_field_stays_made() {
+    use khora_sdk::khora_core::asset::{kinds, AssetUUID, NamedAsset, ReferenceForm};
+    use khora_sdk::khora_core::script::ScriptAsset;
+    use khora_sdk::khora_core::Runtime as Resources;
+    use khora_sdk::khora_data::assets::NamedSet;
+    use khora_sdk::khora_data::scene::record::ReportKind;
+    use khora_sdk::khora_data::AssetStore;
+    use khora_sdk::{SerializationGoal, SerializationService};
+
+    let mut world = world_declaring(HULL);
+    let entity = world.spawn(Transform::identity());
+    let mesh = AssetUUID::new();
+    let made = ScriptValue::Asset(ScriptAsset::new(NamedAsset {
+        uuid: mesh,
+        kind: kinds::MESH,
+        form: ReferenceForm::Made,
+    }));
+
+    world
+        .add_declared_component(entity, "Hull", &[("model", made)])
+        .expect("`Hull` attaches");
+
+    let named = NamedSet::scan(
+        world.inner_world(),
+        &Resources::default(),
+        &AssetStore::new(),
+    );
+    assert!(named.names(mesh, kinds::MESH), "the mesh is named");
+    assert!(
+        named.names_made(mesh, kinds::MESH),
+        "the mesh is named as made in code"
+    );
+
+    let inner = world.inner_world_mut();
+    inner.mark_authored(entity).expect("authored");
+    let id = inner.persistent_id(entity).expect("an identity");
+    let (_, report) = SerializationService::new()
+        .save_world_reporting(world.inner_world(), SerializationGoal::EditorInterchange)
+        .unwrap_or_else(|e| panic!("the scene did not save: {e}"));
+    assert!(
+        report.iter().any(|entry| entry.kind == ReportKind::NotSaved
+            && entry.component.as_deref() == Some("Hull")
+            && entry.entity == Some(id)),
+        "the save reports the mesh made in code not saved: {report:?}"
+    );
+}

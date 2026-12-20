@@ -15,9 +15,10 @@
 //! What applies to an asset: `==` and `!=` with an asset of its kind or with
 //! `null`. Another kind, an entity, arithmetic and ordering are refused.
 
+use khora_core::asset::kinds;
 use khora_script::vm::Value;
 
-use super::{asset, build, bullet_uuid, other_uuid, refused_at, run_fn, KINDS};
+use super::{asset, asset_of, build, bullet_uuid, other_uuid, refused_at, run_fn, KINDS};
 
 /// **Two assets of one kind compare by identity**: the same asset is equal,
 /// another is not, and `!=` says the opposite.
@@ -49,7 +50,7 @@ fn an_asset_compares_with_null() {
          fn bool Chosen(Sound? s) { return s != null; }
          fn bool Same(Sound? a, Sound? b) { return a == b; }",
     );
-    let shot = asset(bullet_uuid());
+    let shot = asset_of(bullet_uuid(), kinds::SOUND);
     assert_eq!(run_fn(&program, "Unset", &[shot]), Value::Bool(false));
     assert_eq!(run_fn(&program, "Unset", &[Value::Null]), Value::Bool(true));
     assert_eq!(run_fn(&program, "Chosen", &[shot]), Value::Bool(true));

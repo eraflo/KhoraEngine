@@ -14,7 +14,9 @@
 
 //! How a run of the tracer answers each request serde makes of a deserializer.
 
-use serde::de::{self, Visitor};
+use khora_core::asset::AssetKind;
+use khora_core::script::ASSET_KIND_NAME;
+use serde::de::{self, IntoDeserializer, Visitor};
 
 use super::{child, TraceError, Tracer};
 use crate::scene::schema::access::{Entry, One, Variant};
@@ -249,6 +251,16 @@ impl<'de> de::Deserializer<'de> for &mut Tracer<'_> {
         name: &'static str,
         visitor: V,
     ) -> Result<V::Value, TraceError> {
+        if name == ASSET_KIND_NAME {
+            // An asset kind is written as its name, which only a registered
+            // kind's satisfies: answered with one.
+            self.out = Format::Primitive("string");
+            let kind = AssetKind::all()
+                .into_iter()
+                .next()
+                .ok_or_else(|| TraceError::Message("no asset kind is registered".to_owned()))?;
+            return visitor.visit_newtype_struct(kind.name().into_deserializer());
+        }
         let key = key::<V>(name);
         let entered = self.enter(key)?;
         let slot = child(self.slot, key, "", 0);

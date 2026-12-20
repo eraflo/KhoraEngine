@@ -154,3 +154,59 @@ fn a_reference_beside_a_shape_read_by_its_shape_still_names_assets() {
         pick.unsupported_shape()
     );
 }
+
+/// Types holding a script's asset values, for the traces below.
+mod script_assets {
+    use khora_core::script::ScriptAsset;
+    use serde::Deserialize;
+
+    /// A script asset in an option and in each kind of enum variant.
+    #[derive(Deserialize)]
+    pub struct Pouch {
+        pub maybe: Option<ScriptAsset>,
+        pub chosen: Chosen,
+        pub many: Vec<ScriptAsset>,
+    }
+
+    /// Nothing, one asset, a pair, or an asset beside a count.
+    #[derive(Deserialize)]
+    pub enum Chosen {
+        Nothing,
+        One(ScriptAsset),
+        Pair(ScriptAsset, ScriptAsset),
+        Counted { asset: ScriptAsset, count: u32 },
+    }
+}
+
+/// **A script asset's kind traces as a string wherever it sits** — in an
+/// option, in each kind of enum variant, in a list, in a script value and a
+/// frozen machine — and the trace is
+/// complete: no registered kind's name is written into the schema, so its
+/// fingerprint does not follow which kinds a build registers.
+#[test]
+fn a_script_assets_kind_traces_as_a_string_wherever_it_sits() {
+    use khora_core::asset::AssetKind;
+    use khora_core::script::ScriptAsset;
+
+    let one = schema_of::<ScriptAsset>();
+    let pouch = schema_of::<script_assets::Pouch>();
+    let frozen = schema_of::<khora_core::script::FrozenMachine>();
+    let value = schema_of::<khora_core::script::ScriptValue>();
+    for schema in [&one, &pouch, &frozen, &value] {
+        assert!(schema.is_complete(), "{schema}");
+        let text = schema.to_string();
+        assert!(text.contains("kind:string"), "{text}");
+        for kind in AssetKind::all() {
+            assert!(
+                !text.contains(&format!(":{}", kind.name())),
+                "the schema writes the kind `{kind}`: {text}"
+            );
+        }
+    }
+    assert_eq!(
+        one.to_string(),
+        "struct khora.ScriptAsset(struct khora.ScriptAssetFields{uuid:struct khora.AssetUUID(bytes),\
+         kind:string,form:enum ReferenceForm{Asset,Local,Made}})",
+        "the canonical text a snapshot's fingerprint hashes"
+    );
+}

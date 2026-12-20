@@ -88,8 +88,9 @@ impl Owned {
             ("bool", Self::Scalar(Value::Bool(_))) => true,
             ("string", Self::Str(_)) => true,
             ("Entity", Self::Scalar(Value::Entity(_))) => true,
-            (ty, Self::Scalar(Value::Asset(_)))
-                if khora_core::asset::AssetKind::from_ergon_name(ty).is_some() =>
+            // An asset fits a slot of its own kind only: the value names it.
+            (ty, Self::Scalar(Value::Asset(asset)))
+                if khora_core::asset::AssetKind::from_ergon_name(ty) == Some(asset.kind()) =>
             {
                 true
             }

@@ -229,9 +229,7 @@ pub(crate) fn declaration_from_record(record: &Record) -> Result<DeclaredRecord,
                 let kind = text(field, "kind")?;
                 let ty = match part(field, "ty")? {
                     Record::None => None,
-                    Record::Str(ty) => {
-                        Some(ErgonType::parse(ty).ok_or_else(|| format!("`{ty}` is not a type"))?)
-                    }
+                    Record::Str(ty) => Some(ErgonType::read(ty)?),
                     _ => return Err("a field type that is not text".to_owned()),
                 };
                 Ok(DeclaredFieldRecord {
@@ -587,10 +585,7 @@ fn typed_layout(
     fields: Vec<PackedField>,
     types: Vec<Option<ErgonType>>,
 ) -> Result<PackedLayout, crate::ecs::LayoutError> {
-    if types.iter().any(Option::is_none) {
-        return PackedLayout::new(fields);
-    }
-    PackedLayout::typed(fields, types.into_iter().flatten().collect())
+    PackedLayout::with_types(fields, types)
 }
 
 /// A declared component's row, read: its values by field name, the rest its defaults.

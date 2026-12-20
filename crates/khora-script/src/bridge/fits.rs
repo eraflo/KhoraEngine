@@ -50,8 +50,10 @@ pub fn fits(value: &ScriptValue, ty: &str) -> bool {
         "bool" => matches!(value, ScriptValue::Bool(_)),
         "string" => matches!(value, ScriptValue::Str(_)),
         "Entity" => matches!(value, ScriptValue::Entity(_)),
+        // An asset fits a slot of its own kind only: the value names it.
         ty if khora_core::asset::AssetKind::from_ergon_name(ty).is_some() => {
-            matches!(value, ScriptValue::Asset(_))
+            matches!(value, ScriptValue::Asset(asset)
+                if Some(asset.kind()) == khora_core::asset::AssetKind::from_ergon_name(ty))
         }
         "Vec2" => matches!(value, ScriptValue::Vec2(_)),
         "Vec3" => matches!(value, ScriptValue::Vec3(_)),

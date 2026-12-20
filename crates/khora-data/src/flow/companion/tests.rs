@@ -219,6 +219,51 @@ fn an_entity_in_a_pending_sequence_is_an_entity_value_of_the_row() {
     );
 }
 
+/// **An asset a suspended machine or the state's data holds is an `Asset`
+/// value of the row**, with its kind and form, so the named set names it and
+/// a save tells a made one apart; the row reads back to the same snapshot.
+#[test]
+fn an_asset_in_a_companion_is_an_asset_value_of_the_row() {
+    use khora_core::asset::{kinds, AssetUUID, NamedAsset, ReferenceForm};
+    use khora_core::script::ScriptAsset;
+    fn holds(value: &ScriptValue, wanted: ScriptAsset) -> bool {
+        match value {
+            ScriptValue::Asset(asset) => *asset == wanted,
+            ScriptValue::Array(items) => items.iter().any(|item| holds(item, wanted)),
+            ScriptValue::Struct(fields) => fields.iter().any(|(_, item)| holds(item, wanted)),
+            _ => false,
+        }
+    }
+    let shot = ScriptAsset::new(NamedAsset::asset(
+        AssetUUID::new_v5("sounds/shot.ogg"),
+        kinds::SOUND,
+    ));
+    let hull = ScriptAsset::new(NamedAsset {
+        uuid: AssetUUID::new(),
+        kind: kinds::MESH,
+        form: ReferenceForm::Made,
+    });
+    let mut snapshot = busy();
+    snapshot
+        .state_fields
+        .push(("hull".to_owned(), ScriptValue::Asset(hull)));
+    if let Some(pending) = snapshot.pending.as_mut() {
+        pending.machine.registers.push(FrozenValue::Asset(shot));
+        pending.machine.registers.push(FrozenValue::Asset(hull));
+    }
+
+    let row = companion_row(&snapshot).expect("a row");
+
+    for (field, asset) in [("pending", shot), ("pending", hull), ("state_fields", hull)] {
+        assert!(
+            holds(value_of(&row, field), asset),
+            "`{field}` holds no {asset:?}: {:?}",
+            value_of(&row, field)
+        );
+    }
+    assert_eq!(companion_snapshot(&row).expect("reads back"), snapshot);
+}
+
 /// **A row a companion cannot hold is refused**, never read as an empty
 /// state: a `pending` that is no suspended sequence.
 #[test]

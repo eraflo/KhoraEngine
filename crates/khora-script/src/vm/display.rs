@@ -153,7 +153,7 @@ pub(crate) fn show(value: Value, shown: Shown, out: &mut String) {
         }
         Value::Asset(asset) => {
             out.push_str("Asset#");
-            for byte in &asset.as_bytes()[..4] {
+            for byte in &asset.uuid().as_bytes()[..4] {
                 let _ = write!(out, "{byte:02x}");
             }
         }

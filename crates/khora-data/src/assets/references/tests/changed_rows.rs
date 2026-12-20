@@ -134,9 +134,27 @@ fn only_changed_declared_rows_are_scanned() {
     world.observe(gun);
     let bullet = AssetUUID::new_v5("prefabs/bullet.kprefab");
     let rocket = AssetUUID::new_v5("prefabs/rocket.kprefab");
-    spawn_gun(&mut world, gun, &[("bullet", ScriptValue::Asset(bullet))]);
+    spawn_gun(
+        &mut world,
+        gun,
+        &[(
+            "bullet",
+            ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(bullet, kinds::PREFAB),
+            )),
+        )],
+    );
     let seen = tick_passed(&mut world);
-    spawn_gun(&mut world, gun, &[("bullet", ScriptValue::Asset(rocket))]);
+    spawn_gun(
+        &mut world,
+        gun,
+        &[(
+            "bullet",
+            ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(rocket, kinds::PREFAB),
+            )),
+        )],
+    );
 
     let mut since = Vec::new();
     declared_references_changed(&world, seen, &mut since);

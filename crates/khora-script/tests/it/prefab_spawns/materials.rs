@@ -29,14 +29,14 @@ fn set_material_queues_the_material_for_the_entity() {
     let (_, commands) = run(
         &program,
         "Paint",
-        &[Value::Entity(SUBJECT), Value::Asset(stone())],
+        &[Value::Entity(SUBJECT), Value::Asset(as_material(stone()))],
     );
 
     assert_eq!(
         commands,
         vec![WorldCommand::SetMaterial {
             entity: SUBJECT,
-            material: stone(),
+            material: as_material(stone()),
         }]
     );
 }
@@ -49,14 +49,14 @@ fn set_material_takes_an_optional_holding_one() {
     let (_, commands) = run(
         &program,
         "Paint",
-        &[Value::Entity(SUBJECT), Value::Asset(stone())],
+        &[Value::Entity(SUBJECT), Value::Asset(as_material(stone()))],
     );
 
     assert_eq!(
         commands,
         vec![WorldCommand::SetMaterial {
             entity: SUBJECT,
-            material: stone(),
+            material: as_material(stone()),
         }]
     );
 }
@@ -99,6 +99,25 @@ fn another_asset_kind_is_refused() {
         "m)",
         &["`Material", "`Mesh?`"],
     );
+}
+
+/// **A texture passed as a material faults the turn**, which queues nothing:
+/// the value names its own kind, and a material is checked at run time too.
+#[test]
+fn set_material_of_another_kind_faults() {
+    let program = build("fn void Paint(Entity e, Material m) { e.SetMaterial(m); }");
+    let texture = ScriptAsset::new(NamedAsset::asset(stone(), kinds::TEXTURE));
+
+    let ran = run_on(
+        &program,
+        "Paint",
+        &[Value::Entity(SUBJECT), Value::Asset(texture)],
+        host(),
+    );
+
+    let fault = fault_of(&ran);
+    assert!(fault.contains("Material"), "{fault}");
+    assert!(ran.commands.is_empty(), "{:?}", ran.commands);
 }
 
 /// **`SetMaterial` is the language's**, as `Set` is: a behavior's member

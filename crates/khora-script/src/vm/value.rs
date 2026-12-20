@@ -39,11 +39,11 @@ pub enum Value {
     /// and a register already holds more than that — and because an entity
     /// outlives the frame that named it, which the arena's contents do not.
     Entity(EntityId),
-    /// An asset reference: its identity alone, the kind being the type's.
+    /// An asset reference: its identity, kind and form.
     ///
-    /// Inline like [`Entity`](Self::Entity): sixteen bytes, what a register
-    /// already holds for a colour.
-    Asset(khora_core::asset::AssetUUID),
+    /// Inline like [`Entity`](Self::Entity): twenty bytes, which a register
+    /// holds without growing.
+    Asset(khora_core::script::ScriptAsset),
     /// Text, wherever it lives.
     Str(StrRef),
     /// A 2D vector.
@@ -271,5 +271,12 @@ mod tests {
     fn null_is_distinguishable_from_unit() {
         assert!(Value::Null.is_null());
         assert!(!Value::Unit.is_null());
+    }
+
+    /// **A register stays twenty-four bytes** with an asset's kind and form in it.
+    #[test]
+    fn the_vm_value_keeps_its_size() {
+        assert_eq!(std::mem::size_of::<Value>(), 24);
+        assert_eq!(std::mem::size_of::<khora_core::script::ScriptAsset>(), 20);
     }
 }

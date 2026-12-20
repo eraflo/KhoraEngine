@@ -32,7 +32,7 @@ const FIRE: &str = "fn Entity Fire(Prefab bullet) {
 fn a_prefab_spawn_queues_its_command_with_the_root_it_returns() {
     let program = build(FIRE);
 
-    let (result, commands) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (result, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     let root = entity_of(&result);
     assert_eq!(
@@ -63,7 +63,7 @@ fn facing_is_carried_as_the_roots_rotation() {
          }",
     );
 
-    let (_, commands) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (_, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     match commands.as_slice() {
         [WorldCommand::SpawnPrefab {
@@ -87,7 +87,7 @@ fn an_optional_prefab_holding_one_spawns_it() {
          }",
     );
 
-    let (result, commands) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (result, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     assert_eq!(
         commands,
@@ -118,6 +118,20 @@ fn a_null_prefab_faults_naming_the_argument() {
     assert!(ran.commands.is_empty(), "{:?}", ran.commands);
 }
 
+/// **A sound passed as a prefab faults the turn**, which queues nothing: the
+/// value names its own kind, and a prefab is checked at run time too.
+#[test]
+fn a_prefab_spawn_of_another_kind_faults() {
+    let program = build(FIRE);
+    let sound = ScriptAsset::new(NamedAsset::asset(bullet(), kinds::SOUND));
+
+    let ran = run_on(&program, "Fire", &[Value::Asset(sound)], host());
+
+    let fault = fault_of(&ran);
+    assert!(fault.contains("Prefab"), "{fault}");
+    assert!(ran.commands.is_empty(), "{:?}", ran.commands);
+}
+
 /// A `null` prefab that is not a name is "this prefab".
 #[test]
 fn a_null_prefab_that_is_not_a_name_is_this_prefab() {
@@ -145,7 +159,7 @@ fn a_prefab_the_catalog_does_not_hold_faults() {
     let ran = run_on(
         &program,
         "Fire",
-        &[Value::Asset(bullet())],
+        &[Value::Asset(as_prefab(bullet()))],
         host().with_prefabs(catalog),
     );
 
@@ -163,7 +177,7 @@ fn a_prefab_the_catalog_holds_spawns() {
     let ran = run_on(
         &program,
         "Fire",
-        &[Value::Asset(bullet())],
+        &[Value::Asset(as_prefab(bullet()))],
         host().with_prefabs(catalog),
     );
 
@@ -178,7 +192,7 @@ fn without_a_catalog_any_prefab_is_accepted() {
     let program = build(FIRE);
     let unknown = AssetUUID::new();
 
-    let (result, commands) = run(&program, "Fire", &[Value::Asset(unknown)]);
+    let (result, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(unknown))]);
 
     match commands.as_slice() {
         [WorldCommand::SpawnPrefab { entity, prefab, .. }] => {
@@ -200,7 +214,7 @@ fn two_prefab_spawns_are_two_roots() {
          }",
     );
 
-    let (result, commands) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (result, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     let roots = prefab_roots(&commands);
     assert_eq!(roots.len(), 2, "{commands:?}");
@@ -219,7 +233,7 @@ fn a_set_after_a_prefab_spawn_names_the_root() {
          }",
     );
 
-    let (_, commands) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (_, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     let roots = prefab_roots(&commands);
     assert_eq!(roots.len(), 1, "{commands:?}");
@@ -251,7 +265,7 @@ fn the_written_components_are_readable_in_the_same_turn() {
          }",
     );
 
-    let (result, _) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (result, _) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     assert_eq!(result, Value::Int(7101));
 }
@@ -268,7 +282,7 @@ fn a_set_after_a_prefab_spawn_merges_onto_what_it_wrote() {
          }",
     );
 
-    let (result, _) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (result, _) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     assert_eq!(result, Value::Int(3010));
 }
@@ -288,8 +302,8 @@ fn a_prefab_spawn_reserves_once_however_its_run_is_sliced() {
 
     for slice in 1..=40 {
         let mut host = host();
-        let mut machine =
-            Machine::new(&program, "Fire", &[Value::Asset(bullet())]).expect("`Fire` exists");
+        let mut machine = Machine::new(&program, "Fire", &[Value::Asset(as_prefab(bullet()))])
+            .expect("`Fire` exists");
         let mut completed = false;
         for _ in 0..100_000 {
             match machine.run(&program, &mut host, slice) {
@@ -355,7 +369,7 @@ fn a_prefab_spawns_components_run_before_its_at() {
     let (_, commands) = run(
         &program,
         "Fire",
-        &[Value::Asset(bullet()), Value::Entity(SUBJECT)],
+        &[Value::Asset(as_prefab(bullet())), Value::Entity(SUBJECT)],
     );
 
     assert_eq!(
@@ -381,7 +395,7 @@ fn a_prefab_spawns_facing_written_first_runs_first() {
     let (_, commands) = run(
         &program,
         "Fire",
-        &[Value::Asset(bullet()), Value::Entity(SUBJECT)],
+        &[Value::Asset(as_prefab(bullet())), Value::Entity(SUBJECT)],
     );
 
     assert_eq!(
@@ -424,8 +438,8 @@ fn a_prefab_spawn_cut_inside_its_arguments_resumes_into_one_spawn() {
     for target in [&original, &edited] {
         for slice in 1..=30 {
             let mut host = host();
-            let mut machine =
-                Machine::new(&original, "Fire", &[Value::Asset(bullet())]).expect("`Fire` exists");
+            let mut machine = Machine::new(&original, "Fire", &[Value::Asset(as_prefab(bullet()))])
+                .expect("`Fire` exists");
             let mut program = &original;
             let mut moved = false;
             let mut completed = false;
@@ -478,7 +492,7 @@ fn an_int_written_for_a_float_field_of_a_prefab_spawn_is_widened() {
          }",
     );
 
-    let (_, commands) = run(&program, "Fire", &[Value::Asset(bullet())]);
+    let (_, commands) = run(&program, "Fire", &[Value::Asset(as_prefab(bullet()))]);
 
     match commands.as_slice() {
         [WorldCommand::SpawnPrefab { components, .. }] => assert_eq!(
@@ -510,7 +524,7 @@ fn a_prefab_spawn_whose_field_faults_takes_no_id() {
     let ran = run_on(
         &program,
         "Fire",
-        &[Value::Asset(bullet()), Value::Int(0)],
+        &[Value::Asset(as_prefab(bullet())), Value::Int(0)],
         host,
     );
 
@@ -538,8 +552,8 @@ fn a_prefab_spawn_cut_inside_its_fields_resumes_with_every_argument_in_place() {
 
     for slice in 1..=40 {
         let mut host = host();
-        let mut machine =
-            Machine::new(&program, "Fire", &[Value::Asset(bullet())]).expect("`Fire` exists");
+        let mut machine = Machine::new(&program, "Fire", &[Value::Asset(as_prefab(bullet()))])
+            .expect("`Fire` exists");
         let mut completed = false;
         for _ in 0..10_000 {
             match machine.run(&program, &mut host, slice) {

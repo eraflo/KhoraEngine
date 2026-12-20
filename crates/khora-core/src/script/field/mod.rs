@@ -20,6 +20,9 @@ use crate::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
 
 use super::{ScriptValue, ENGINE_TYPES};
 
+/// The word an asset type's saved form opens with: `asset<texture>`.
+const ASSET_PREFIX: &str = "asset";
+
 mod hints;
 
 pub use hints::{FieldHints, FieldRange};
@@ -85,6 +88,26 @@ impl ErgonType {
         (at == text.len()).then_some(ty)
     }
 
+    /// Reads a type from its [signature](Self::signature), saying why it is none.
+    ///
+    /// As [`parse`](Self::parse), and an asset kind no registration declares is named.
+    ///
+    /// # Errors
+    /// The reason, for a person, when `text` names no type.
+    pub fn read(text: &str) -> Result<Self, String> {
+        Self::parse(text).ok_or_else(|| {
+            let mut rest = text;
+            while let Some(found) = rest.find("asset<") {
+                rest = &rest[found + ASSET_PREFIX.len() + 1..];
+                let kind = rest.split('>').next().unwrap_or(rest);
+                if AssetKind::named(kind).is_none() {
+                    return format!("asset kind `{kind}` is not registered");
+                }
+            }
+            format!("`{text}` is not an Ergon type")
+        })
+    }
+
     fn parse_at(text: &[u8], at: &mut usize) -> Option<Self> {
         if text[*at..].starts_with(b"<any>") {
             *at += b"<any>".len();
@@ -97,6 +120,14 @@ impl ErgonType {
         let name = std::str::from_utf8(&text[start..*at]).ok()?;
         let ty = match name {
             "" => return None,
+            // An asset type's saved form names its kind by its registered name.
+            ASSET_PREFIX if text.get(*at) == Some(&b'<') => {
+                let kind_start = *at + 1;
+                let length = text[kind_start..].iter().position(|byte| *byte == b'>')?;
+                let kind = std::str::from_utf8(&text[kind_start..kind_start + length]).ok()?;
+                *at = kind_start + length + 1;
+                Self::Asset(AssetKind::named(kind)?)
+            }
             "bool" => Self::Bool,
             "int" => Self::Int,
             "float" => Self::Float,
@@ -180,6 +211,7 @@ impl ErgonType {
             ),
             Self::Optional(inner) => format!("{}?", inner.signature()),
             Self::Array(element) => format!("{}[]", element.signature()),
+            Self::Asset(kind) => format!("{ASSET_PREFIX}<{}>", kind.name()),
             other => other.to_string(),
         }
     }
@@ -197,9 +229,8 @@ impl ErgonType {
                 ScriptValue::Float(_) | ScriptValue::Int(_),
             )
             | (Self::Str, ScriptValue::Str(_))
-            | (Self::Entity, ScriptValue::Entity(_))
-            // The kind is the field's, never the value's: any reference fits.
-            | (Self::Asset(_), ScriptValue::Asset(_)) => true,
+            | (Self::Entity, ScriptValue::Entity(_)) => true,
+            (Self::Asset(kind), ScriptValue::Asset(asset)) => asset.kind() == *kind,
             (Self::Any, _) => true,
             (Self::Engine(name), value) => value.type_name() == *name,
             (Self::Optional(_), ScriptValue::Null) => true,
@@ -311,8 +342,7 @@ impl serde::Serialize for ErgonType {
 impl<'de> serde::Deserialize<'de> for ErgonType {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        Self::parse(&text)
-            .ok_or_else(|| serde::de::Error::custom(format!("`{text}` is not an Ergon type")))
+        Self::read(&text).map_err(serde::de::Error::custom)
     }
 }
 

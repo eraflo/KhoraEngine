@@ -19,7 +19,9 @@ use khora_core::script::{FrozenMachine, PendingBody, ScriptValue};
 use khora_script::vm::{resume, Machine, ResumeTier, Run, Value};
 use khora_script::Host;
 
-use super::{asset, boundary, build, bullet_uuid, other_uuid, run_fn};
+use khora_core::asset::kinds;
+
+use super::{asset, asset_of, boundary, build, bullet_uuid, other_uuid, run_fn, script_asset};
 
 /// **An asset passed in, held in a local and returned comes back the same**
 /// — the engine reads the identity it gave.
@@ -32,7 +34,7 @@ fn an_asset_carried_through_a_local_and_a_return_is_the_same_asset() {
     for function in ["Keep", "Through"] {
         assert_eq!(
             boundary(run_fn(&program, function, &[asset(bullet_uuid())])),
-            ScriptValue::Asset(bullet_uuid()),
+            ScriptValue::Asset(script_asset(bullet_uuid(), kinds::PREFAB)),
             "`{function}`"
         );
         assert_eq!(
@@ -54,14 +56,17 @@ fn a_choice_between_two_assets_returns_the_one_chosen() {
              return chosen;
          }",
     );
-    let (a, b) = (asset(bullet_uuid()), asset(other_uuid()));
+    let (a, b) = (
+        asset_of(bullet_uuid(), kinds::SOUND),
+        asset_of(other_uuid(), kinds::SOUND),
+    );
     assert_eq!(
         boundary(run_fn(&program, "Pick", &[a, b, Value::Bool(true)])),
-        ScriptValue::Asset(bullet_uuid())
+        ScriptValue::Asset(script_asset(bullet_uuid(), kinds::SOUND))
     );
     assert_eq!(
         boundary(run_fn(&program, "Pick", &[a, b, Value::Bool(false)])),
-        ScriptValue::Asset(other_uuid())
+        ScriptValue::Asset(script_asset(other_uuid(), kinds::SOUND))
     );
     assert_eq!(
         run_fn(&program, "Pick", &[a, Value::Null, Value::Bool(false)]),
@@ -75,7 +80,7 @@ fn a_choice_between_two_assets_returns_the_one_chosen() {
 fn an_asset_crosses_the_bridge_unchanged() {
     assert_eq!(
         boundary(asset(bullet_uuid())),
-        ScriptValue::Asset(bullet_uuid())
+        ScriptValue::Asset(script_asset(bullet_uuid(), kinds::PREFAB))
     );
 }
 
@@ -228,4 +233,71 @@ fn an_entity_held_is_not_rebuilt_into_an_asset_local() {
     );
     let tier = resume(&frozen, old.fingerprint(), &edited).map(|(_, tier)| tier);
     assert_eq!(tier, Ok(ResumeTier::Restarted), "an entity is no prefab");
+}
+
+/// `Guard.Hold`, taking a `param` and holding `local` across an `await`;
+/// `n` is the edit.
+fn hold_typed(param: &str, local: &str, n: i64) -> String {
+    format!(
+        "behavior Guard {{
+             async int Hold({param}? a) {{
+                 {local};
+                 await 1.0s;
+                 int n = {n};
+                 if (x == null) {{ n = n + 1; }}
+                 return n;
+             }}
+         }}"
+    )
+}
+
+/// `Guard.Hold` of `old`, suspended at its `await` holding a texture.
+fn suspended_with_a_texture(old: &khora_script::vm::Program) -> FrozenMachine {
+    let mut host = Host::new();
+    let mut machine = Machine::new(
+        old,
+        "Guard.Hold",
+        &[asset_of(bullet_uuid(), kinds::TEXTURE)],
+    )
+    .expect("`Guard.Hold` exists");
+    assert!(
+        matches!(machine.run(old, &mut host, u64::MAX), Run::Suspended(_)),
+        "stops at its await"
+    );
+    machine.freeze(old, PendingBody::Sequence).expect("freezes")
+}
+
+/// **A texture held is not rebuilt into a local declared a sound**: the
+/// value names its kind, so the edit retyping the local restarts the body
+/// rather than lay a texture out where a sound is declared.
+#[test]
+fn a_texture_held_is_not_rebuilt_into_a_sound_local() {
+    let old = build(&hold_typed("Texture", "Texture? x = a", 0));
+    let frozen = suspended_with_a_texture(&old);
+
+    let kept = build(&hold_typed("Texture", "Texture? x = a", 10));
+    assert_eq!(
+        resume(&frozen, old.fingerprint(), &kept).map(|(_, tier)| tier),
+        Ok(ResumeTier::Rebuilt),
+        "the premise: a texture is laid out again into a texture local"
+    );
+    let edited = build(&hold_typed("Texture", "Sound? x = null", 10));
+    let tier = resume(&frozen, old.fingerprint(), &edited).map(|(_, tier)| tier);
+    assert_eq!(tier, Ok(ResumeTier::Restarted), "a texture is no sound");
+}
+
+/// **A body whose parameter is declared a sound is not restarted with a
+/// texture**: the frozen argument does not fit the parameter, so the body is
+/// abandoned rather than run on a texture typed a sound.
+#[test]
+fn a_texture_argument_does_not_restart_a_body_taking_a_sound() {
+    let old = build(&hold_typed("Texture", "Texture? x = a", 0));
+    let frozen = suspended_with_a_texture(&old);
+
+    let edited = build(&hold_typed("Sound", "Sound? x = a", 10));
+    let resumed = resume(&frozen, old.fingerprint(), &edited).map(|(_, tier)| tier);
+    assert!(
+        resumed.is_err(),
+        "a texture argument restarted a body taking a sound: {resumed:?}"
+    );
 }

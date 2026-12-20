@@ -16,9 +16,10 @@
 
 use serde::ser::{self, Serialize};
 
-use super::{ValueSerdeError, ASSET_NAME, ENTITY_NAME};
+use super::{ValueSerdeError, ENTITY_NAME};
 use crate::ecs::entity::EntityId;
-use crate::script::ScriptValue;
+use crate::script::script_asset::SCRIPT_ASSET_NAME;
+use crate::script::{ScriptAsset, ScriptValue};
 
 impl ser::Error for ValueSerdeError {
     fn custom<T: std::fmt::Display>(message: T) -> Self {
@@ -118,20 +119,25 @@ impl ser::Serializer for Writer {
         value: &T,
     ) -> Result<ScriptValue, ValueSerdeError> {
         let inner = value.serialize(Writer)?;
-        if name != ASSET_NAME {
+        if name != SCRIPT_ASSET_NAME {
+            // An asset's bare identity says no kind: it is its hyphenated text.
             return Ok(inner);
         }
-        // An asset's identity writes itself as its hyphenated text.
-        match &inner {
-            ScriptValue::Str(text) => text
-                .parse()
-                .map(ScriptValue::Asset)
-                .map_err(|error| ValueSerdeError(format!("an asset identity `{text}`: {error}"))),
-            other => Err(ValueSerdeError(format!(
-                "an asset identity written as {}",
-                other.type_name()
-            ))),
-        }
+        // A script asset writes itself as an asset value.
+        let written = match &inner {
+            ScriptValue::Struct(fields) => ScriptAsset::from_written(
+                fields
+                    .iter()
+                    .filter_map(|(name, value)| Some((name.as_str(), value.as_str()?))),
+            ),
+            _ => None,
+        };
+        written.map(ScriptValue::Asset).ok_or_else(|| {
+            ValueSerdeError(format!(
+                "an asset a script holds written as {}",
+                inner.type_name()
+            ))
+        })
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,

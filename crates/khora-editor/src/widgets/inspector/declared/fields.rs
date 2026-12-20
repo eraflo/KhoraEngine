@@ -20,8 +20,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use khora_sdk::editor_ui::{AssetEntry, FontFamilyHint, UiBuilder, UiTheme};
+use khora_sdk::khora_core::asset::NamedAsset;
 use khora_sdk::khora_core::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
-use khora_sdk::khora_core::script::{ErgonType, FieldRange, ScriptValue};
+use khora_sdk::khora_core::script::{ErgonType, FieldRange, ScriptAsset, ScriptValue};
 use khora_sdk::prelude::ecs::EntityId;
 use khora_tool_ui::widgets::paint::tint;
 use khora_tool_ui::widgets::{self};
@@ -162,7 +163,7 @@ pub fn value_text(
         (ScriptValue::Entity(entity), _) => entity_text(*entity, names),
         (ScriptValue::Array(items), _) => format!("{} items", items.len()),
         (ScriptValue::Struct(fields), _) => format!("{} fields", fields.len()),
-        (ScriptValue::Asset(asset), _) => asset_text(*asset, assets),
+        (ScriptValue::Asset(asset), _) => asset_text(asset.uuid(), assets),
     }
 }
 
@@ -536,7 +537,9 @@ fn render_array(
                 }
             });
             if let Some(uuid) = picked {
-                items.push(ScriptValue::Asset(uuid));
+                items.push(ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(
+                    uuid, *kind,
+                ))));
                 changed = true;
             }
         } else if block.small_button("+ Add item") {

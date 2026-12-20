@@ -231,7 +231,9 @@ mod tests {
 
     #[test]
     fn a_value_holds_an_asset_inside_a_list_or_a_struct() {
-        let shot = ScriptValue::Asset(AssetUUID::from_bytes([3; 16]));
+        let shot = ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+            khora_core::asset::NamedAsset::asset(AssetUUID::from_bytes([3; 16]), kinds::SOUND),
+        ));
         assert!(value_holds_asset(&shot));
         assert!(value_holds_asset(&ScriptValue::Array(vec![
             ScriptValue::Null,

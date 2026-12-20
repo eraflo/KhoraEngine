@@ -22,9 +22,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::asset::AssetUUID;
 use crate::ecs::entity::EntityId;
 use crate::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
+
+use super::ScriptAsset;
 
 /// A value handed to the engine by a script.
 ///
@@ -67,11 +68,11 @@ pub enum ScriptValue {
     Struct(Vec<(String, ScriptValue)>),
     /// The absent optional.
     Null,
-    /// An asset reference — `Prefab`, `Sound`, … — by its identity. The kind
-    /// is the field's type, never part of the value.
+    /// An asset reference — `Prefab`, `Sound`, … — with its kind and form, so
+    /// a value held where no type says its kind still names it.
     ///
     /// Last, so the variants a binary encoding numbers keep their numbers.
-    Asset(AssetUUID),
+    Asset(ScriptAsset),
 }
 
 impl ScriptValue {
@@ -163,7 +164,7 @@ impl ScriptValue {
     accessor!(
         as_asset,
         Asset,
-        AssetUUID,
+        ScriptAsset,
         "The value as an asset reference, if it is one."
     );
 

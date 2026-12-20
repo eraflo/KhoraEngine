@@ -160,9 +160,9 @@ pub enum FrozenValue {
         /// Each field, by name.
         fields: Vec<(String, FrozenValue)>,
     },
-    /// An asset reference, by its identity. Last, so the variants a binary
-    /// encoding numbers keep their numbers.
-    Asset(crate::asset::AssetUUID),
+    /// An asset reference, with its kind and form. Last, so the variants a
+    /// binary encoding numbers keep their numbers.
+    Asset(crate::script::ScriptAsset),
 }
 
 #[cfg(test)]

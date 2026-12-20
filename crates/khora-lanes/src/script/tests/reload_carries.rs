@@ -506,3 +506,90 @@ fn a_reload_that_changes_nothing_leaves_the_instance_as_it_was() {
 
     assert_eq!(run(true), run(false));
 }
+
+/// A guard holding a texture in a field and in a struct's field.
+const TEXTURED: &str = r#"
+struct Look { Texture? icon; }
+behavior Guard {
+    Texture? icon;
+    Look look = Look { };
+}
+"#;
+
+/// The guard after an edit that declares both a sound.
+const SOUNDED: &str = r#"
+struct Look { Sound? icon; }
+behavior Guard {
+    Sound? icon;
+    Look look = Look { };
+}
+"#;
+
+/// A texture, as the inspector gives one to a script field.
+fn a_texture() -> ScriptValue {
+    use khora_core::asset::{kinds, AssetUUID, NamedAsset};
+    ScriptValue::Asset(khora_core::script::ScriptAsset::new(NamedAsset::asset(
+        AssetUUID::from_bytes([0x5a; 16]),
+        kinds::TEXTURE,
+    )))
+}
+
+/// The guard of [`TEXTURED`], loaded with a texture in `icon` and `look.icon`.
+fn guard_holding_a_texture() -> ScriptRuntime {
+    let mut runtime = runtime_of(TEXTURED);
+    let mut view = view_of(1);
+    view.instances[0].arrival = Some(super::loaded(
+        ScriptSnapshot::default()
+            .with_field("icon", a_texture())
+            .with_field(
+                "look",
+                ScriptValue::Struct(vec![("icon".to_owned(), a_texture())]),
+            ),
+    ));
+    run_behaviors(
+        &view,
+        &EventQueue::new(),
+        &mut runtime,
+        &mut Host::new(),
+        u64::MAX,
+    );
+    let before = held(&runtime);
+    assert_eq!(
+        before.field("icon"),
+        Some(&a_texture()),
+        "the premise: the field holds the texture"
+    );
+    assert_eq!(
+        before.field("look"),
+        Some(&ScriptValue::Struct(vec![("icon".to_owned(), a_texture())])),
+        "the premise: the struct's field holds the texture"
+    );
+    runtime
+}
+
+/// **A reload retyping a texture field to a sound leaves the texture
+/// behind**: the field starts at its default, as a declared component's
+/// relayout does, rather than hold a texture typed a sound.
+#[test]
+fn a_reload_retyping_a_texture_field_to_a_sound_starts_it_at_its_default() {
+    let mut runtime = guard_holding_a_texture();
+    runtime.reload(MODULE, compile(SOUNDED));
+    assert_eq!(held(&runtime).field("icon"), Some(&ScriptValue::Null));
+}
+
+/// **A reload retyping a struct's texture field to a sound leaves the
+/// texture behind**: the struct does not take it, one level down.
+#[test]
+fn a_reload_retyping_a_structs_texture_field_to_a_sound_leaves_the_texture() {
+    let mut runtime = guard_holding_a_texture();
+    runtime.reload(MODULE, compile(SOUNDED));
+    let look = held(&runtime).field("look").cloned();
+    let icon = match &look {
+        Some(ScriptValue::Struct(fields)) => fields
+            .iter()
+            .find(|(name, _)| name == "icon")
+            .map(|(_, value)| value.clone()),
+        other => panic!("`look` holds a struct: {other:?}"),
+    };
+    assert_eq!(icon, Some(ScriptValue::Null), "`look` is {look:?}");
+}

@@ -34,11 +34,11 @@ mod materials;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{kinds, AssetUUID, NamedAsset};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{
     ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, ProjectedComponent,
-    ScriptValue, WorldCommand,
+    ScriptAsset, ScriptValue, WorldCommand,
 };
 use khora_script::vm::{Machine, Program, Run, Value};
 use khora_script::{
@@ -206,6 +206,16 @@ fn bullet() -> AssetUUID {
         0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f, 0x40, 0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8,
         0x09,
     ])
+}
+
+/// The project prefab `uuid`, as a script value holds it.
+fn as_prefab(uuid: AssetUUID) -> ScriptAsset {
+    ScriptAsset::new(NamedAsset::asset(uuid, kinds::PREFAB))
+}
+
+/// The project material `uuid`, as a script value holds it.
+fn as_material(uuid: AssetUUID) -> ScriptAsset {
+    ScriptAsset::new(NamedAsset::asset(uuid, kinds::MATERIAL))
 }
 
 /// Another prefab's identity.

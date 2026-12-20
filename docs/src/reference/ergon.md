@@ -69,7 +69,7 @@ Comments are `// line` and `/* block */`.
 | `Duration`, `Angle` | runs — distinct from `float` and from each other; `2s + 500ms` is `2.5s`, `2s + 90deg` is refused |
 | `T?` | runs — holds a value or `null`; one declared without a value starts `null`; `a ?? b`, `?.`, `if (var x = opt)`, `while (var x = opt)` and `match` unwrap it |
 | `T[]` | runs — `[1, 2, 3]`, `xs[i]`, `xs.Length`, `foreach`, `xs.Push(v)`, `xs.RemoveAt(i)`; one declared without a value starts `[]` |
-| `Prefab`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font` | runs — a reference to an asset of that kind, by its identity, never its path; no literal: a field is `Prefab?`, chosen in the inspector; `==` / `!=` between two of one kind and against `null`, nothing else; shown in `$"…"` as `Asset#` and the first eight hex digits of its identity |
+| `Prefab`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font` | runs — a reference to an asset of that kind, by its identity, never its path; the value carries its kind and form, so an asset passed where another kind is read (`SetMaterial`, `Spawn`) faults the turn; no literal: a field is `Prefab?`, chosen in the inspector; `==` / `!=` between two of one kind and against `null`, nothing else; shown in `$"…"` as `Asset#` and the first eight hex digits of its identity |
 | `Map<K, V>` | checks — no literal, no indexing |
 
 The one implicit conversion: an `int` where a `float` is expected. A

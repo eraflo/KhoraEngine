@@ -302,7 +302,12 @@ mod tests {
             .add_runtime_component(
                 gunner,
                 turret,
-                &ScriptValue::Struct(vec![("shot".to_owned(), ScriptValue::Asset(shot))]),
+                &ScriptValue::Struct(vec![(
+                    "shot".to_owned(),
+                    ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                        khora_core::asset::NamedAsset::asset(shot, khora_core::asset::kinds::SOUND),
+                    )),
+                )]),
             )
             .expect("`Turret` attaches");
         let mut runtime = Runtime::default();

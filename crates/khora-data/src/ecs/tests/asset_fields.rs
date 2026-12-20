@@ -78,8 +78,15 @@ fn an_asset_field_admits_a_reference_or_null_and_nothing_else() {
     let layout = gun_layout();
     assert_eq!(layout.ty(0), Some(&optional(kinds::PREFAB)));
     assert_eq!(
-        layout.admit(0, &ScriptValue::Asset(bullet())),
-        Some(ScriptValue::Asset(bullet()))
+        layout.admit(
+            0,
+            &ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                khora_core::asset::NamedAsset::asset(bullet(), kinds::PREFAB)
+            ))
+        ),
+        Some(ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+            khora_core::asset::NamedAsset::asset(bullet(), kinds::PREFAB)
+        )))
     );
     assert_eq!(layout.admit(0, &ScriptValue::Null), Some(ScriptValue::Null));
     for other in [
@@ -92,4 +99,33 @@ fn an_asset_field_admits_a_reference_or_null_and_nothing_else() {
     ] {
         assert_eq!(layout.admit(0, &other), None, "refuses {other:?}");
     }
+}
+
+/// **A layout keeps each type it is given and leaves only an untyped field
+/// untyped**: one field with no type never takes the others' away.
+#[test]
+fn a_layout_keeps_each_type_given_and_leaves_only_an_untyped_field_untyped() {
+    let fields = vec![
+        PackedField {
+            name: "rounds".to_owned(),
+            kind: FieldKind::Int,
+            default: ScriptValue::Int(0),
+        },
+        PackedField {
+            name: "bullet".to_owned(),
+            kind: FieldKind::of(&optional(kinds::PREFAB)),
+            default: ScriptValue::Null,
+        },
+    ];
+    let layout =
+        PackedLayout::with_types(fields.clone(), vec![None, Some(optional(kinds::PREFAB))])
+            .expect("a valid layout");
+    assert_eq!(layout.ty(0), None, "`rounds` is untyped");
+    assert_eq!(layout.ty(1), Some(&optional(kinds::PREFAB)));
+    assert_eq!(layout.slot_of("bullet"), Some(1));
+
+    let typed = PackedLayout::typed(fields, vec![ErgonType::Int, optional(kinds::PREFAB)])
+        .expect("a valid layout");
+    assert_eq!(typed.ty(0), Some(&ErgonType::Int));
+    assert_eq!(typed.ty(1), Some(&optional(kinds::PREFAB)));
 }

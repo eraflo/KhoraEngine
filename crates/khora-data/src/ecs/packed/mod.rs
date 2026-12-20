@@ -233,9 +233,22 @@ impl PackedLayout {
     ///
     /// As [`new`](Self::new).
     pub fn typed(fields: Vec<PackedField>, types: Vec<ErgonType>) -> Result<Self, LayoutError> {
+        Self::with_types(fields, types.into_iter().map(Some).collect())
+    }
+
+    /// Creates a layout of `fields`, each of the Ergon type at its position in
+    /// `types`, where one is given; a field given `None` is untyped alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn with_types(
+        fields: Vec<PackedField>,
+        types: Vec<Option<ErgonType>>,
+    ) -> Result<Self, LayoutError> {
         let mut layout = Self::new(fields)?;
         for (slot, ty) in types.into_iter().enumerate().take(layout.types.len()) {
-            layout.types[slot] = Some(ty);
+            layout.types[slot] = ty;
         }
         Ok(layout)
     }

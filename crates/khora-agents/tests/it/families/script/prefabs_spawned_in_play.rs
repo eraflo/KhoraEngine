@@ -24,12 +24,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use khora_core::asset::AssetUUID;
+use khora_core::asset::{kinds, AssetUUID, NamedAsset};
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 use khora_core::math::{Quaternion, Vec3};
 use khora_core::problems::ProblemSeverity;
-use khora_core::script::ScriptValue;
+use khora_core::script::{ScriptAsset, ScriptValue};
 use khora_core::Runtime;
 use khora_data::ecs::{Name, Parent, PrefabInstance, Transform, World};
 use khora_data::scene::{capture_subtree, PrefabCatalog, PrefabLibrary, PrefabSource, SceneRecord};
@@ -125,7 +125,12 @@ fn session(bullet: AssetUUID, listed: &[AssetUUID]) -> (Session, PersistentId) {
 fn gun(session: &mut Session, bullet: Option<AssetUUID>) -> EntityId {
     let entity = session.world.spawn(Transform::identity());
     let fields: Vec<(&str, ScriptValue)> = bullet
-        .map(|uuid| vec![("bullet", ScriptValue::Asset(uuid))])
+        .map(|uuid| {
+            vec![(
+                "bullet",
+                ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kinds::PREFAB))),
+            )]
+        })
         .unwrap_or_default();
     attach(&mut session.world, entity, "Gun", &fields);
     entity
@@ -312,7 +317,10 @@ fn the_scripting_agent_hands_its_lane_the_prefab_catalog() {
             khora_core::agent::gorna::StrategyId::Balanced,
             std::time::Duration::from_millis(1),
         );
-        let row = vec![("bullet".to_owned(), ScriptValue::Asset(bullet))];
+        let row = vec![(
+            "bullet".to_owned(),
+            ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(bullet, kinds::PREFAB))),
+        )];
         let listed = Arc::new(listed);
 
         for frame in 0..3 {

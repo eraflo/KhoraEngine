@@ -211,8 +211,9 @@ A trace that did not reach every value ends its text with `!incomplete`: its
 component cannot be guarded, as above.
 
 A declared field's Ergon type is written as its **signature**: `bool`, `int`,
-`float`, `Duration`, `Angle`, `string`, `Entity`; an asset kind (`Prefab`,
-`Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font`, or a game's own); an engine type (`Vec2`, `Vec3`,
+`float`, `Duration`, `Angle`, `string`, `Entity`; an asset kind by its
+registered name, `asset<texture>` (every kind, a game's own included; a name no
+registration declares fails the load, naming it); an engine type (`Vec2`, `Vec3`,
 `Vec4`, `Quat`, `Color`); a struct as `Name{field:T,…}`; each followed by any
 number of `?` (optional) and `[]` (array) suffixes — `Mesh?[]` is an array of
 optional meshes. Records, compact declarations and snapshot tables all carry this

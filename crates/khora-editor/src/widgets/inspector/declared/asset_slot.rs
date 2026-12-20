@@ -19,8 +19,8 @@
 use std::cell::RefCell;
 
 use khora_sdk::editor_ui::{AssetEntry, FontFamilyHint, Icon, TextAlign, UiBuilder};
-use khora_sdk::khora_core::asset::{AssetKind, AssetUUID};
-use khora_sdk::khora_core::script::ScriptValue;
+use khora_sdk::khora_core::asset::{AssetKind, AssetUUID, NamedAsset};
+use khora_sdk::khora_core::script::{ScriptAsset, ScriptValue};
 use khora_tool_ui::widgets::paint::tint;
 use khora_tool_ui::widgets::{self};
 
@@ -80,7 +80,7 @@ pub(crate) fn render_asset(
 ) -> bool {
     let theme = cx.theme;
     let held = match value {
-        ScriptValue::Asset(uuid) => Some(*uuid),
+        ScriptValue::Asset(asset) => Some(asset.uuid()),
         _ => None,
     };
     let present = held.and_then(|uuid| cx.assets.iter().find(|entry| entry.uuid == uuid));
@@ -159,7 +159,7 @@ pub(crate) fn render_asset(
         }
     }
     if let Some(uuid) = chosen {
-        let picked = ScriptValue::Asset(uuid);
+        let picked = ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kind)));
         if *value == picked {
             return false;
         }

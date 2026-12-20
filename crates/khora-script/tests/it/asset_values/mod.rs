@@ -31,8 +31,8 @@ mod display;
 mod fingerprints;
 mod operators;
 
-use khora_core::asset::AssetUUID;
-use khora_core::script::ScriptValue;
+use khora_core::asset::{kinds, AssetKind, AssetUUID, NamedAsset};
+use khora_core::script::{ScriptAsset, ScriptValue};
 use khora_script::vm::{Machine, Program, Run, Value};
 use khora_script::{compile_module, Arena, CompileOutcome, Diagnostic, Host, MemoryLoader};
 
@@ -124,11 +124,24 @@ fn other_uuid() -> AssetUUID {
     AssetUUID::from_bytes([0xee; 16])
 }
 
-/// `uuid` as a register holds it, through the engine's bridge — the way a
-/// field the inspector set reaches a script.
+/// The project asset `uuid` of `kind`, as a script value holds it.
+fn script_asset(uuid: AssetUUID, kind: AssetKind) -> ScriptAsset {
+    ScriptAsset::new(NamedAsset::asset(uuid, kind))
+}
+
+/// The prefab `uuid` as a register holds it, through the engine's bridge — the
+/// way a field the inspector set reaches a script.
 fn asset(uuid: AssetUUID) -> Value {
-    khora_script::bridge::to_register(&ScriptValue::Asset(uuid), &mut Arena::new())
-        .unwrap_or_else(|e| panic!("an asset reference reaches a register: {e:?}"))
+    asset_of(uuid, kinds::PREFAB)
+}
+
+/// The asset `uuid` of `kind` as a register holds it, through the engine's bridge.
+fn asset_of(uuid: AssetUUID, kind: AssetKind) -> Value {
+    khora_script::bridge::to_register(
+        &ScriptValue::Asset(script_asset(uuid, kind)),
+        &mut Arena::new(),
+    )
+    .unwrap_or_else(|e| panic!("an asset reference reaches a register: {e:?}"))
 }
 
 /// `value`, a register holding no text, as the engine reads it back.

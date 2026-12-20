@@ -456,7 +456,12 @@ impl Rig {
             .add_runtime_component(
                 entity,
                 self.holder,
-                &ScriptValue::Struct(vec![("branch".to_owned(), ScriptValue::Asset(branch))]),
+                &ScriptValue::Struct(vec![(
+                    "branch".to_owned(),
+                    ScriptValue::Asset(khora_core::script::ScriptAsset::new(
+                        khora_core::asset::NamedAsset::asset(branch, BRANCH),
+                    )),
+                )]),
             )
             .expect("`Holder` attaches");
         entity

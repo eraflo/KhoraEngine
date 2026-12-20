@@ -65,11 +65,47 @@ fn setting_a_material_replaces_the_entitys_material() {
         &mut world,
         vec![WorldCommand::SetMaterial {
             entity,
-            material: stone,
+            material: khora_core::script::ScriptAsset::new(khora_core::asset::NamedAsset::asset(
+                stone,
+                khora_core::asset::kinds::MATERIAL,
+            )),
         }],
     );
 
     assert_eq!(material_asset(&world, entity), Some(stone));
+}
+
+/// **A material made in code stays made**: the entity's reference names it
+/// as a value only the session holds, never as a project asset.
+#[test]
+fn set_material_keeps_a_made_material_made() {
+    use khora_core::asset::{kinds, NamedAsset, ReferenceForm};
+    use khora_core::script::ScriptAsset;
+
+    let mut world = World::new();
+    let entity = world.spawn((
+        Transform::identity(),
+        AssetRef::<Box<dyn Material>>::Asset(AssetUUID::new()),
+    ));
+    let painted = AssetUUID::new();
+    let made = ScriptAsset::new(NamedAsset {
+        uuid: painted,
+        kind: kinds::MATERIAL,
+        form: ReferenceForm::Made,
+    });
+
+    frame(
+        &mut world,
+        vec![WorldCommand::SetMaterial {
+            entity,
+            material: made,
+        }],
+    );
+
+    match world.get::<AssetRef<Box<dyn Material>>>(entity) {
+        Some(AssetRef::<Box<dyn Material>>::Made(uuid)) => assert_eq!(*uuid, painted),
+        other => panic!("a made material, not {other:?}"),
+    }
 }
 
 /// A second material replaces the first.
@@ -86,7 +122,10 @@ fn setting_a_material_again_replaces_the_asset() {
         &mut world,
         vec![WorldCommand::SetMaterial {
             entity,
-            material: stone,
+            material: khora_core::script::ScriptAsset::new(khora_core::asset::NamedAsset::asset(
+                stone,
+                khora_core::asset::kinds::MATERIAL,
+            )),
         }],
     );
 
@@ -104,7 +143,10 @@ fn setting_a_material_adds_one_when_the_entity_has_none() {
         &mut world,
         vec![WorldCommand::SetMaterial {
             entity,
-            material: stone,
+            material: khora_core::script::ScriptAsset::new(khora_core::asset::NamedAsset::asset(
+                stone,
+                khora_core::asset::kinds::MATERIAL,
+            )),
         }],
     );
 
@@ -126,11 +168,15 @@ fn setting_a_material_on_a_despawned_entity_changes_nothing() {
         vec![
             WorldCommand::SetMaterial {
                 entity: gone,
-                material: stone,
+                material: khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(stone, khora_core::asset::kinds::MATERIAL),
+                ),
             },
             WorldCommand::SetMaterial {
                 entity: kept,
-                material: stone,
+                material: khora_core::script::ScriptAsset::new(
+                    khora_core::asset::NamedAsset::asset(stone, khora_core::asset::kinds::MATERIAL),
+                ),
             },
         ],
     );
@@ -184,7 +230,10 @@ fn setting_a_material_on_a_prefab_spawns_root_in_the_same_batch() {
         },
         WorldCommand::SetMaterial {
             entity: root,
-            material: stone,
+            material: khora_core::script::ScriptAsset::new(khora_core::asset::NamedAsset::asset(
+                stone,
+                khora_core::asset::kinds::MATERIAL,
+            )),
         },
     ]);
     apply_script_commands(

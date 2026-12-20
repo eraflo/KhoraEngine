@@ -53,7 +53,7 @@ macro_rules! script_value_table {
             Int    : i64                           ;
             Float  : f32                           ;
             Entity : $crate::ecs::entity::EntityId ;
-            Asset  : $crate::asset::AssetUUID      ;
+            Asset  : $crate::script::ScriptAsset   ;
             Vec2   : $crate::math::Vec2            ;
             Vec3   : $crate::math::Vec3            ;
             Vec4   : $crate::math::Vec4            ;
@@ -111,8 +111,11 @@ mod tests {
         assert!(is_regular(&ScriptValue::Int(0)));
         assert!(is_regular(&ScriptValue::Vec3(crate::math::Vec3::ZERO)));
         assert!(
-            is_regular(&ScriptValue::Asset(crate::asset::AssetUUID::from_bytes(
-                [7; 16]
+            is_regular(&ScriptValue::Asset(crate::script::ScriptAsset::new(
+                crate::asset::NamedAsset::asset(
+                    crate::asset::AssetUUID::from_bytes([7; 16]),
+                    crate::asset::kinds::PREFAB,
+                )
             ))),
             "an asset reference is a regular value, carried like an entity"
         );
