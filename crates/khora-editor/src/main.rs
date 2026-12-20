@@ -30,6 +30,7 @@ static GLOBAL: khora_sdk::prelude::SaaTrackingAllocator =
 
 mod after_index;
 mod app;
+mod asset_kinds;
 mod bootstrap;
 mod build_game;
 mod camera;

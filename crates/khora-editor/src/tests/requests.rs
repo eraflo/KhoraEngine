@@ -32,22 +32,22 @@ pub(crate) fn prefab_spawns(state: &EditorState) -> Vec<(AssetUUID, Option<Entit
     })
 }
 
-/// The meshes queued to spawn: identity, world point and parent.
-pub(crate) fn mesh_spawns(state: &EditorState) -> Vec<(AssetUUID, [f32; 3], Option<EntityId>)> {
+/// The assets queued to place in the scene: identity, world point and parent.
+pub(crate) fn placements(state: &EditorState) -> Vec<(AssetUUID, [f32; 3], Option<EntityId>)> {
     queued(state, |request| match request {
-        EditorRequest::SpawnMesh {
-            mesh,
+        EditorRequest::PlaceAsset {
+            asset,
             point,
             parent,
-        } => Some((*mesh, *point, *parent)),
+        } => Some((*asset, *point, *parent)),
         _ => None,
     })
 }
 
-/// The textures and materials queued to assign to the entity each was dropped on.
-pub(crate) fn dropped_assignments(state: &EditorState) -> Vec<(AssetUUID, EntityId)> {
+/// The assets queued to give to an entity, with the entity each is given to.
+pub(crate) fn assignments(state: &EditorState) -> Vec<(AssetUUID, EntityId)> {
     queued(state, |request| match request {
-        EditorRequest::AssignDropped { asset, entity } => Some((*asset, *entity)),
+        EditorRequest::AssignAsset { asset, entity } => Some((*asset, *entity)),
         _ => None,
     })
 }

@@ -17,13 +17,13 @@
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::{AssetFileOp, EditorRequest, SceneInProject};
-use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID, InlineMaterial, Material};
-use khora_sdk::khora_data::ecs::AssetRef;
+use khora_sdk::khora_core::asset::{AssetKind, AssetUUID};
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::{AssetSource, EditorState, GameWorld};
 
+use crate::asset_kinds::{self, editor_for, Assign, Place, Placement};
+use crate::hot_reload;
 use crate::project_vfs::{AfterIndex, KeyChange, ProjectVfs};
-use crate::{hot_reload, ops};
 
 /// Recomputes the asset-browser cache (entries + directories) after a file
 /// operation and bumps the epoch so the panel rescans its flattened view.
@@ -224,54 +224,173 @@ fn run_file_op(pvfs: &mut ProjectVfs, op: AssetFileOp) -> Ran {
     Ran::Other
 }
 
-/// Takes the queued [`EditorRequest::SpawnMesh`]s: spawns an `AssetRef::Asset` entity at each drop.
+/// Takes the queued [`EditorRequest::PlaceAsset`]s: makes in the scene what each asset's kind places.
 ///
-/// Asked by dragging a mesh tile onto the viewport or a hierarchy row; the
-/// mesh loads on the next tick. The last one spawned is selected.
-pub fn spawn_queued_meshes(
+/// The kind is read from the project's index; what it makes is what its
+/// [`AssetKindEditor`](crate::asset_kinds::AssetKindEditor) places, at the
+/// drop point, under the parent. The last one made is selected.
+pub fn place_queued_assets(
     project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
     world: &mut GameWorld,
     editor_state: &Arc<Mutex<EditorState>>,
 ) {
-    let spawns = editor_state
+    let places = editor_state
         .lock()
         .map(|mut s| {
             s.take_requests(|request| match request {
-                EditorRequest::SpawnMesh {
-                    mesh,
+                EditorRequest::PlaceAsset {
+                    asset,
                     point,
                     parent,
-                } => Ok((mesh, point, parent)),
+                } => Ok(Placement {
+                    asset,
+                    point,
+                    parent,
+                }),
                 other => Err(other),
             })
         })
         .unwrap_or_default();
-    for (uuid, point, parent) in spawns {
-        let name = indexed_asset(project_vfs, uuid)
-            .map_or_else(|| "Mesh".to_owned(), |asset| asset.display_name);
-        let entity = ops::spawn_mesh_asset(world, uuid, point, &name);
-        // Parent under the hierarchy row it was dropped on, if any.
-        if let Some(parent) = parent {
-            world.set_parent(entity, Some(parent));
+    for placement in places {
+        place_asset(project_vfs, world, editor_state, placement);
+    }
+}
+
+/// Makes in the scene what the kind of the asset `placement` names places.
+fn place_asset(
+    project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
+    world: &mut GameWorld,
+    editor_state: &Arc<Mutex<EditorState>>,
+    placement: Placement,
+) {
+    let uuid = placement.asset;
+    let Some(asset) = indexed_asset(project_vfs, uuid) else {
+        log::warn!("Placing asset {uuid} ignored: the project has no such asset");
+        return;
+    };
+    let name = &asset.display_name;
+    let made = match editor_for(asset.kind).place {
+        None => {
+            log::warn!("Placing '{name}' ignored: a {} places nothing", asset.kind);
+            None
         }
+        Some(Place::Spawn) => match asset_kinds::spawn(world, asset.kind, placement, name) {
+            Ok(entity) => Some(entity),
+            Err(error) => {
+                log::warn!("Placing '{name}' failed: {error}");
+                None
+            }
+        },
+        Some(Place::Instantiate) => {
+            super::spawn_prefab(project_vfs, world, uuid, placement.parent);
+            None
+        }
+        Some(Place::OpenScene) => {
+            open_scene_of(editor_state, &asset);
+            None
+        }
+        Some(Place::Custom(place)) => place(project_vfs, world, placement),
+    };
+    if let Some(entity) = made {
         if let Ok(mut s) = editor_state.lock() {
             s.select(entity);
         }
-        log::info!("Spawned mesh '{name}' as entity {entity:?} at {point:?}");
+        log::info!(
+            "Placed '{name}' as entity {entity:?} at {:?}",
+            placement.point
+        );
+    }
+}
+
+/// Asks to open the scene `asset`, by its file under the project's `assets/`.
+fn open_scene_of(editor_state: &Arc<Mutex<EditorState>>, asset: &IndexedAsset) {
+    let Ok(mut state) = editor_state.lock() else {
+        return;
+    };
+    let Some(folder) = state.project_folder.clone() else {
+        log::warn!(
+            "Cannot open scene '{}': no project folder",
+            asset.display_name
+        );
+        return;
+    };
+    let path = std::path::Path::new(&folder).join("assets").join(
+        asset
+            .source_path
+            .replace('/', std::path::MAIN_SEPARATOR_STR),
+    );
+    state.push_request(EditorRequest::OpenScene {
+        path: path.to_string_lossy().into_owned(),
+    });
+    log::info!("Opening scene '{}'", asset.display_name);
+}
+
+/// Takes the queued [`EditorRequest::AssignAsset`]s: gives each entity what its asset's kind assigns.
+///
+/// The kind is read from the project's index; what the entity is given is
+/// what its [`AssetKindEditor`](crate::asset_kinds::AssetKindEditor) assigns.
+pub fn assign_queued_assets(
+    project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
+    world: &mut GameWorld,
+    editor_state: &Arc<Mutex<EditorState>>,
+) {
+    let assigns = editor_state
+        .lock()
+        .map(|mut s| {
+            s.take_requests(|request| match request {
+                EditorRequest::AssignAsset { asset, entity } => Ok((asset, entity)),
+                other => Err(other),
+            })
+        })
+        .unwrap_or_default();
+    for (uuid, entity) in assigns {
+        assign_asset(project_vfs, world, uuid, entity);
+    }
+}
+
+/// Gives `entity` what the kind of the asset `uuid` assigns.
+fn assign_asset(
+    project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
+    world: &mut GameWorld,
+    uuid: AssetUUID,
+    entity: EntityId,
+) {
+    let Some(asset) = indexed_asset(project_vfs, uuid) else {
+        log::warn!(
+            "Assigning asset {uuid} to entity {entity:?} ignored: the project has no such asset"
+        );
+        return;
+    };
+    let name = &asset.display_name;
+    match editor_for(asset.kind).assign {
+        None => log::warn!(
+            "Assigning '{name}' to entity {entity:?} ignored: a {} gives an entity nothing",
+            asset.kind
+        ),
+        Some(Assign::Attach) => match asset_kinds::attach(world, asset.kind, entity, uuid) {
+            Ok(()) => log::info!("Assigned {} '{name}' to entity {entity:?}", asset.kind),
+            Err(error) => log::warn!("Assigning '{name}' to entity {entity:?} failed: {error}"),
+        },
+        Some(Assign::Custom(assign)) => {
+            assign(world, entity, uuid);
+            log::info!("Assigned {} '{name}' to entity {entity:?}", asset.kind);
+        }
     }
 }
 
 /// An asset of the open project, as the editor names and dispatches it.
-struct IndexedAsset {
+pub(crate) struct IndexedAsset {
     /// Its kind.
-    kind: AssetKind,
+    pub(crate) kind: AssetKind,
+    /// Its file, forward-slash, under the project's `assets/`.
+    pub(crate) source_path: String,
     /// The file's stem, followed by the part's label for a part of a file
     /// (`ship mesh1/prim0`).
-    display_name: String,
+    pub(crate) display_name: String,
 }
 
 /// Returns `uuid` as the open project's index knows it, if it does.
-fn indexed_asset(
+pub(crate) fn indexed_asset(
     project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
     uuid: AssetUUID,
 ) -> Option<IndexedAsset> {
@@ -289,65 +408,7 @@ fn indexed_asset(
     };
     Some(IndexedAsset {
         kind: metadata.kind,
+        source_path: metadata.source_path.to_string_lossy().replace('\\', "/"),
         display_name,
     })
-}
-
-/// Takes the queued [`EditorRequest::AssignDropped`]s: assigns each dropped texture or `.kmat` to its entity.
-///
-/// A `.kmat` becomes an `AssetRef::Asset`; an image becomes the
-/// `base_color_texture` of a fresh inline standard material.
-pub fn assign_queued_drops(
-    project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
-    world: &mut GameWorld,
-    editor_state: &Arc<Mutex<EditorState>>,
-) {
-    let drops = editor_state
-        .lock()
-        .map(|mut s| {
-            s.take_requests(|request| match request {
-                EditorRequest::AssignDropped { asset, entity } => Ok((asset, entity)),
-                other => Err(other),
-            })
-        })
-        .unwrap_or_default();
-    for (uuid, entity) in drops {
-        assign_dropped(project_vfs, world, uuid, entity);
-    }
-}
-
-/// Gives `entity` the texture or material `uuid` names.
-fn assign_dropped(
-    project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
-    world: &mut GameWorld,
-    uuid: AssetUUID,
-    entity: EntityId,
-) {
-    let Some(asset) = indexed_asset(project_vfs, uuid) else {
-        log::warn!(
-            "Drop of asset {uuid} on entity {entity:?} ignored: the project has no such asset"
-        );
-        return;
-    };
-    let name = &asset.display_name;
-    match asset.kind {
-        kinds::MATERIAL => {
-            world.add_component(entity, AssetRef::<Box<dyn Material>>::Asset(uuid));
-            log::info!("Assigned material '{name}' to entity {entity:?}");
-        }
-        kinds::TEXTURE => {
-            let std_mat = khora_sdk::prelude::materials::StandardMaterial {
-                base_color_texture: Some(uuid),
-                ..Default::default()
-            };
-            world.add_component(
-                entity,
-                AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(Box::new(std_mat))),
-            );
-            log::info!("Assigned texture '{name}' to entity {entity:?} (base color)");
-        }
-        other => log::warn!(
-            "Drop of '{name}' on entity {entity:?} ignored: a {other}, not a texture or material"
-        ),
-    }
 }

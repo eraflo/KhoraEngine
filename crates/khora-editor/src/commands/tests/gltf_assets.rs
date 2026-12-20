@@ -14,7 +14,7 @@
 
 //! The drop requests carrying an asset's identity, processed against a
 //! project on disk: a glTF scene spawned as a linked instance of its nodes, a
-//! part of a file spawned or assigned by its own identity.
+//! file or a part of a file placed or assigned by its own identity.
 
 use khora_sdk::khora_core::asset::{AssetUUID, Material, StandardMaterial};
 use khora_sdk::khora_core::renderer::api::gpu_scene::Mesh;
@@ -22,7 +22,7 @@ use khora_sdk::khora_data::ecs::{AssetRef, PrefabInstance};
 
 use super::super::*;
 use crate::tests::gltf_fixture::{GltfProject, HULL_COLOR, MAST_COLOR, SHIP_GLTF, TRIANGLE_OBJ};
-use crate::tests::requests::mesh_spawns;
+use crate::tests::requests::placements;
 
 const SHIP: &str = "models/ship.gltf";
 const CRATE: &str = "models/crate.obj";
@@ -198,26 +198,26 @@ fn a_gltf_scene_dropped_on_a_row_hangs_under_it() {
     );
 }
 
-// ─── Spawning a mesh ────────────────────────────────────────────────────────
+// ─── Placing a mesh ─────────────────────────────────────────────────────────
 
-/// **A mesh part of a file spawns under its own identity, named after its
+/// **A mesh part of a file is placed under its own identity, named after its
 /// file and its label**: `ship mesh1/prim0`, where it was dropped.
 #[test]
-fn spawning_a_mesh_part_names_it_after_its_file_and_label() {
-    let project = ship_project("spawn-mesh-part");
+fn placing_a_mesh_part_names_it_after_its_file_and_label() {
+    let project = ship_project("place-mesh-part");
     let mesh = project.sub(SHIP, "mesh1/prim0");
     let mut world = GameWorld::new();
     let state = Arc::new(Mutex::new(EditorState::default()));
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::SpawnMesh {
-            mesh,
+        .push_request(EditorRequest::PlaceAsset {
+            asset: mesh,
             point: [1.0, 2.0, 3.0],
             parent: None,
         });
 
-    spawn_queued_meshes(Some(&project.vfs), &mut world, &state);
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
 
     let spawned = named(&world, "ship mesh1/prim0");
     assert_eq!(
@@ -230,16 +230,16 @@ fn spawning_a_mesh_part_names_it_after_its_file_and_label() {
         .translation;
     assert_eq!([at.x, at.y, at.z], [1.0, 2.0, 3.0], "placed where dropped");
     assert!(
-        mesh_spawns(&state.lock().expect("the editor state")).is_empty(),
+        placements(&state.lock().expect("the editor state")).is_empty(),
         "the request is consumed"
     );
 }
 
-/// A mesh file spawns under its own identity, named after its file — the
+/// A mesh file is placed under its own identity, named after its file — the
 /// OBJ drop keyed by identity.
 #[test]
-fn spawning_a_mesh_file_names_it_after_its_file() {
-    let project = GltfProject::with("spawn-mesh-file", &[(CRATE, TRIANGLE_OBJ)]);
+fn placing_a_mesh_file_names_it_after_its_file() {
+    let project = GltfProject::with("place-mesh-file", &[(CRATE, TRIANGLE_OBJ)]);
     let mesh = project.uuid(CRATE);
     let mut world = GameWorld::new();
     let row = target(&mut world);
@@ -247,13 +247,13 @@ fn spawning_a_mesh_file_names_it_after_its_file() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::SpawnMesh {
-            mesh,
+        .push_request(EditorRequest::PlaceAsset {
+            asset: mesh,
             point: [0.0, 0.0, 0.0],
             parent: Some(row),
         });
 
-    spawn_queued_meshes(Some(&project.vfs), &mut world, &state);
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
 
     let spawned = named(&world, "crate");
     assert_eq!(
@@ -265,6 +265,149 @@ fn spawning_a_mesh_file_names_it_after_its_file() {
         Some(row),
         "it hangs under the row it was dropped on"
     );
+}
+
+/// The roots of the linked instances in `world`, with the prefab each links to.
+fn instances(world: &GameWorld) -> Vec<(EntityId, AssetUUID)> {
+    world
+        .iter_entities()
+        .filter_map(|e| {
+            world
+                .get_component::<PrefabInstance>(e)
+                .map(|link| (e, link.prefab))
+        })
+        .collect()
+}
+
+/// **A glTF file placed in the scene instantiates its default scene**: one
+/// linked instance of the file's `scene` part, never one mesh of the file.
+#[test]
+fn placing_a_gltf_file_instantiates_its_scene() {
+    let project = ship_project("place-gltf-file");
+    let mut world = GameWorld::new();
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    state
+        .lock()
+        .expect("the editor state")
+        .push_request(EditorRequest::PlaceAsset {
+            asset: project.uuid(SHIP),
+            point: [0.0, 0.0, 0.0],
+            parent: None,
+        });
+
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
+
+    let roots = instances(&world);
+    assert_eq!(roots.len(), 1, "one instance: {roots:?}");
+    assert_eq!(
+        roots[0].1,
+        project.sub(SHIP, "scene"),
+        "the instance links to the file's scene"
+    );
+    let file_meshes = world
+        .iter_entities()
+        .filter(|e| {
+            world.get_component::<AssetRef<Mesh>>(*e).cloned()
+                == Some(AssetRef::<Mesh>::Asset(project.uuid(SHIP)))
+        })
+        .count();
+    assert_eq!(file_meshes, 0, "no single-mesh spawn of the file");
+}
+
+/// A glTF file placed on a row of the hierarchy instantiates its scene under it.
+#[test]
+fn placing_a_gltf_file_on_a_row_hangs_its_scene_under_it() {
+    let project = ship_project("place-gltf-file-under-row");
+    let mut world = GameWorld::new();
+    let row = target(&mut world);
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    state
+        .lock()
+        .expect("the editor state")
+        .push_request(EditorRequest::PlaceAsset {
+            asset: project.uuid(SHIP),
+            point: [0.0, 0.0, 0.0],
+            parent: Some(row),
+        });
+
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
+
+    let ship = named(&world, "Ship");
+    assert_eq!(
+        world.get_component::<Parent>(ship).map(|p| p.0),
+        Some(row),
+        "the instance's root hangs under the row"
+    );
+}
+
+/// **A glTF file whose parts could not be read is placed as one mesh** of
+/// its own identity: the index lists no scene of it to instantiate.
+#[test]
+fn placing_a_gltf_file_without_a_scene_spawns_it_as_one_mesh() {
+    const HULL: &str = "models/hull.gltf";
+    let project = GltfProject::with("place-unread-gltf", &[(HULL, "no glTF in here")]);
+    let file = project.uuid(HULL);
+    let scene = project.sub(HULL, "scene");
+    assert!(
+        project
+            .vfs
+            .lock()
+            .expect("the project")
+            .assets()
+            .index()
+            .get_metadata(&scene)
+            .is_none(),
+        "the premise: the index lists no scene of the file"
+    );
+    let listed = (project.vfs.lock().expect("the project").assets().index())
+        .get_metadata(&file)
+        .map(|metadata| metadata.kind);
+    assert_eq!(
+        listed,
+        Some(khora_sdk::khora_core::asset::kinds::MESH),
+        "the premise: the index lists the file as a mesh"
+    );
+    let mut world = GameWorld::new();
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    state
+        .lock()
+        .expect("the editor state")
+        .push_request(EditorRequest::PlaceAsset {
+            asset: file,
+            point: [0.0, 0.0, 0.0],
+            parent: None,
+        });
+
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
+
+    let spawned = named(&world, "hull");
+    assert_eq!(
+        world.get_component::<AssetRef<Mesh>>(spawned).cloned(),
+        Some(AssetRef::<Mesh>::Asset(file))
+    );
+    assert!(instances(&world).is_empty(), "no instance of a scene");
+}
+
+/// A scene part of a glTF placed in the scene instantiates that scene.
+#[test]
+fn placing_a_scene_part_instantiates_it() {
+    let project = ship_project("place-scene-part");
+    let scene = project.sub(SHIP, "scene0");
+    let mut world = GameWorld::new();
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    state
+        .lock()
+        .expect("the editor state")
+        .push_request(EditorRequest::PlaceAsset {
+            asset: scene,
+            point: [0.0, 0.0, 0.0],
+            parent: None,
+        });
+
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
+
+    let linked: Vec<AssetUUID> = instances(&world).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(linked, [scene], "one instance of the part");
 }
 
 // ─── Assigning a material or a texture ──────────────────────────────────────
@@ -281,12 +424,12 @@ fn assigning_a_gltf_material_references_it() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::AssignDropped {
+        .push_request(EditorRequest::AssignAsset {
             asset: material,
             entity,
         });
 
-    assign_queued_drops(Some(&project.vfs), &mut world, &state);
+    assign_queued_assets(Some(&project.vfs), &mut world, &state);
 
     match world.get_component::<AssetRef<Box<dyn Material>>>(entity) {
         Some(AssetRef::<Box<dyn Material>>::Asset(uuid)) => assert_eq!(*uuid, material),
@@ -305,12 +448,12 @@ fn assigning_a_material_file_references_it() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::AssignDropped {
+        .push_request(EditorRequest::AssignAsset {
             asset: material,
             entity,
         });
 
-    assign_queued_drops(Some(&project.vfs), &mut world, &state);
+    assign_queued_assets(Some(&project.vfs), &mut world, &state);
 
     match world.get_component::<AssetRef<Box<dyn Material>>>(entity) {
         Some(AssetRef::<Box<dyn Material>>::Asset(uuid)) => assert_eq!(*uuid, material),
@@ -345,12 +488,12 @@ fn assigning_a_gltf_texture_gives_an_inline_material_on_it() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::AssignDropped {
+        .push_request(EditorRequest::AssignAsset {
             asset: texture,
             entity,
         });
 
-    assign_queued_drops(Some(&project.vfs), &mut world, &state);
+    assign_queued_assets(Some(&project.vfs), &mut world, &state);
 
     assert_eq!(inline_base_color_texture(&world, entity), Some(texture));
 }
@@ -367,12 +510,12 @@ fn assigning_an_image_file_gives_an_inline_material_on_it() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::AssignDropped {
+        .push_request(EditorRequest::AssignAsset {
             asset: texture,
             entity,
         });
 
-    assign_queued_drops(Some(&project.vfs), &mut world, &state);
+    assign_queued_assets(Some(&project.vfs), &mut world, &state);
 
     assert_eq!(inline_base_color_texture(&world, entity), Some(texture));
 }
@@ -560,4 +703,58 @@ fn a_gltf_scene_that_cannot_decode_spawns_nothing() {
         0,
         "nothing of the scene is placed"
     );
+}
+
+/// The entities selected in `state`.
+fn selection(state: &Arc<Mutex<EditorState>>) -> std::collections::HashSet<EntityId> {
+    state.lock().expect("the editor state").selection.clone()
+}
+
+/// **A mesh placed in the scene is selected**, alone.
+#[test]
+fn placing_a_mesh_selects_it() {
+    let project = GltfProject::with("place-mesh-selected", &[(CRATE, TRIANGLE_OBJ)]);
+    let mut world = GameWorld::new();
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    state
+        .lock()
+        .expect("the editor state")
+        .push_request(EditorRequest::PlaceAsset {
+            asset: project.uuid(CRATE),
+            point: [0.0, 0.0, 0.0],
+            parent: None,
+        });
+
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
+
+    let spawned = named(&world, "crate");
+    assert_eq!(selection(&state), [spawned].into_iter().collect());
+}
+
+/// **A glTF scene placed in the scene leaves the selection as it was**, as
+/// an instantiated prefab always has.
+#[test]
+fn placing_a_gltf_scene_leaves_the_selection() {
+    let project = ship_project("place-gltf-selection-kept");
+    let mut world = GameWorld::new();
+    let row = target(&mut world);
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    {
+        let mut state = state.lock().expect("the editor state");
+        state.select(row);
+        state.push_request(EditorRequest::PlaceAsset {
+            asset: project.uuid(SHIP),
+            point: [0.0, 0.0, 0.0],
+            parent: None,
+        });
+    }
+
+    place_queued_assets(Some(&project.vfs), &mut world, &state);
+
+    assert_eq!(
+        instances(&world).len(),
+        1,
+        "the premise: the scene is placed"
+    );
+    assert_eq!(selection(&state), [row].into_iter().collect());
 }

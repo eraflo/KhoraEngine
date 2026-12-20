@@ -182,36 +182,3 @@ pub fn apply_after_index(world: &mut GameWorld, actions: Vec<AfterIndex>) {
         log::info!("Entity {entity:?} now references its saved material");
     }
 }
-
-/// Takes the queued [`EditorRequest::AssignMaterial`]s: sets `AssetRef::Asset(uuid)`
-/// on every selected entity, `uuid` being the chosen material's identity.
-///
-/// Two asked in one frame are both applied, in order: the last one asked is
-/// what the selection references.
-pub fn assign_queued_materials(
-    _project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
-    world: &mut GameWorld,
-    editor_state: &Arc<Mutex<EditorState>>,
-) {
-    let (materials, targets) = match editor_state.lock() {
-        Ok(mut s) => {
-            let materials = s.take_requests(|request| match request {
-                EditorRequest::AssignMaterial { material } => Ok(material),
-                other => Err(other),
-            });
-            let targets: Vec<EntityId> = s.selection.iter().copied().collect();
-            (materials, targets)
-        }
-        Err(_) => return,
-    };
-    for uuid in materials {
-        if targets.is_empty() {
-            log::warn!("Assign material {uuid} ignored: no entity selected");
-            continue;
-        }
-        for &entity in &targets {
-            world.add_component(entity, AssetRef::<Box<dyn Material>>::Asset(uuid));
-            log::info!("Assigned material {uuid} to entity {entity:?}");
-        }
-    }
-}

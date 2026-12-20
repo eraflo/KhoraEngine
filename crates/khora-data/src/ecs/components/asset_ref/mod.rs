@@ -14,11 +14,22 @@
 
 //! [`AssetRef`], the one reference to an asset of a kind.
 
+mod asset_ref_component;
 mod no_entities;
 mod registered;
 mod saved;
 mod snapshot;
 mod snapshot_form;
+
+pub use asset_ref_component::{component_of, AssetRefComponent};
+
+/// The saved forms `register_asset_ref!` registers a reference with, for its expansion in any crate.
+#[doc(hidden)]
+pub mod __forms {
+    pub use super::saved::{
+        from_json, remove, stage, stage_snapshot, to_json, to_record, to_snapshot,
+    };
+}
 
 use khora_core::asset::{Asset, AssetUUID, LocalSource};
 

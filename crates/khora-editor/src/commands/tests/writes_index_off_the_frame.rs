@@ -833,11 +833,11 @@ fn an_inline_material_changed_since_the_save_is_kept_at_the_landing() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::AssignDropped {
+        .push_request(EditorRequest::AssignAsset {
             asset: rust,
             entity,
         });
-    assign_queued_drops(Some(&project.vfs), &mut world, &state);
+    assign_queued_assets(Some(&project.vfs), &mut world, &state);
     assert!(
         matches!(
             world.get_component::<AssetRef<Box<dyn Material>>>(entity),

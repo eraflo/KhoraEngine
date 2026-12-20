@@ -27,7 +27,9 @@ mod tag;
 mod teleported;
 mod transform;
 
-pub use asset_ref::AssetRef;
+#[doc(hidden)]
+pub use asset_ref::__forms as __asset_ref_forms;
+pub use asset_ref::{component_of, AssetRef, AssetRefComponent};
 pub use audio::*;
 pub use camera::*;
 pub use children::*;

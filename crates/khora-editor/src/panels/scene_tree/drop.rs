@@ -16,12 +16,13 @@
 
 use khora_sdk::editor_ui::*;
 
-use crate::ops::AssetDrop;
+use crate::asset_kinds::editor_for;
 
 /// Queues what an asset dropped onto the hierarchy does, as the viewport does.
 ///
-/// A mesh spawns at the origin, as a tree has no 3D drop point; a texture or
-/// material is assigned to the `target` row, or else the selection.
+/// A kind that places is placed at the origin, as a tree has no 3D drop
+/// point, under the `target` row; one that assigns is given to the `target`
+/// row, or else the selection.
 pub(super) fn dispatch_asset_drop(
     state: &mut EditorState,
     idx: usize,
@@ -30,59 +31,35 @@ pub(super) fn dispatch_asset_drop(
     let Some(entry) = state.asset_entries.get(idx).cloned() else {
         return;
     };
-    let under = if target.is_some() {
-        " as child"
-    } else {
-        " at root"
-    };
-    match crate::ops::asset_drop(&state.asset_entries, &entry) {
-        AssetDrop::Mesh(uuid) => {
-            // Under the row it was dropped on, as Unity and Godot do.
-            state.push_request(EditorRequest::SpawnMesh {
-                mesh: uuid,
-                point: [0.0, 0.0, 0.0],
-                parent: target,
-            });
-            log::info!("Hierarchy: mesh '{}' dropped — spawning{under}", entry.name);
-        }
-        AssetDrop::Prefab(uuid) => {
-            state.push_request(EditorRequest::SpawnPrefab {
-                prefab: uuid,
-                parent: target,
-            });
-            log::info!("Hierarchy: '{}' dropped — instantiating{under}", entry.name);
-        }
-        AssetDrop::Scene(rel) => {
-            if let Some(pf) = state.project_folder.clone() {
-                let abs = std::path::Path::new(&pf)
-                    .join("assets")
-                    .join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
-                state.push_request(EditorRequest::OpenScene {
-                    path: abs.to_string_lossy().to_string(),
+    let editor = editor_for(entry.kind);
+    if editor.place.is_some() {
+        // Under the row it was dropped on, as Unity and Godot do.
+        state.push_request(EditorRequest::PlaceAsset {
+            asset: entry.uuid,
+            point: [0.0, 0.0, 0.0],
+            parent: target,
+        });
+        let under = if target.is_some() {
+            " as child"
+        } else {
+            " at root"
+        };
+        log::info!("Hierarchy: '{}' dropped — placing{under}", entry.name);
+    } else if editor.assign.is_some() {
+        match target.or_else(|| state.selection.iter().copied().next()) {
+            Some(entity) => {
+                state.push_request(EditorRequest::AssignAsset {
+                    asset: entry.uuid,
+                    entity,
                 });
-                log::info!("Hierarchy: scene '{}' dropped — loading", entry.name);
-            } else {
-                log::warn!("Hierarchy: cannot load scene '{}' — no project folder", rel);
+                log::info!("Hierarchy: '{}' dropped — assigning", entry.name);
             }
+            None => log::warn!(
+                "Hierarchy: drop '{}' on a row, or select an entity, to assign it",
+                entry.name
+            ),
         }
-        AssetDrop::Assign(uuid) => {
-            match target.or_else(|| state.selection.iter().copied().next()) {
-                Some(entity) => {
-                    state.push_request(EditorRequest::AssignDropped {
-                        asset: uuid,
-                        entity,
-                    });
-                    log::info!("Hierarchy: '{}' dropped — assigning", entry.name);
-                }
-                None => log::warn!(
-                    "Hierarchy: drop '{}' on a row, or select an entity, to assign it",
-                    entry.name
-                ),
-            }
-        }
-        AssetDrop::Ignored => log::info!(
-            "Hierarchy: asset kind '{}' is not droppable here",
-            entry.kind
-        ),
+    } else {
+        log::info!("Hierarchy: a {} is not droppable here", entry.kind);
     }
 }

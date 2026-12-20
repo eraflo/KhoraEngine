@@ -33,15 +33,16 @@ mod saved_in_project;
 mod scene;
 mod transport;
 
-pub use asset_ops::assign_queued_drops;
+pub use asset_ops::assign_queued_assets;
+pub(crate) use asset_ops::indexed_asset;
+pub(crate) use prefab::spawn_prefab;
 // For the asset browser's tests: the app follows key changes through the file operations.
 #[cfg(test)]
 pub(crate) use asset_ops::follow_key_changes;
+pub use asset_ops::place_queued_assets;
 pub use asset_ops::run_queued_asset_file_ops;
-pub use asset_ops::spawn_queued_meshes;
 pub use history::CommandHistory;
 pub use material::apply_after_index;
-pub use material::assign_queued_materials;
 pub use material::save_queued_materials;
 pub use prefab::apply_queued_instances;
 pub use prefab::save_queued_prefabs;

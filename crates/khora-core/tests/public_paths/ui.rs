@@ -225,13 +225,12 @@ fn editor_request_variants(x: &khora_core::ui::editor::EditorRequest) {
             parent: _,
         } => {}
         R::SaveAsPrefabAt { entity: _, path: _ } => {}
-        R::SpawnMesh {
-            mesh: _,
+        R::PlaceAsset {
+            asset: _,
             point: _,
             parent: _,
         } => {}
-        R::AssignMaterial { material: _ } => {}
-        R::AssignDropped {
+        R::AssignAsset {
             asset: _,
             entity: _,
         } => {}

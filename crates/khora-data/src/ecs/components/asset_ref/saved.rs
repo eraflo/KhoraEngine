@@ -92,7 +92,7 @@ where
 ///
 /// # Errors
 /// When the reference's local source cannot be written as a record.
-pub(crate) fn to_record<A>(
+pub fn to_record<A>(
     name: &str,
     column: &dyn AnyVec,
     row: usize,
@@ -112,7 +112,7 @@ where
 ///
 /// # Errors
 /// When the record names no form of the reference, or its form does not read.
-pub(crate) fn stage<A>(
+pub fn stage<A>(
     record: &Record,
     references: &mut dyn ReferenceReader,
 ) -> Result<StagedComponent, RecordError>
@@ -128,7 +128,7 @@ where
 ///
 /// # Errors
 /// When the reference's local source cannot be written by position.
-pub(crate) fn to_snapshot<A>(
+pub fn to_snapshot<A>(
     column: &dyn AnyVec,
     row: usize,
     out: &mut Vec<u8>,
@@ -147,7 +147,7 @@ where
 ///
 /// # Errors
 /// When the bytes hold no reference of this kind, consumed exactly.
-pub(crate) fn stage_snapshot<A>(
+pub fn stage_snapshot<A>(
     bytes: &[u8],
     references: &mut dyn ReferenceReader,
 ) -> Result<StagedComponent, RecordError>
@@ -161,7 +161,7 @@ where
 }
 
 /// Returns the inspector's JSON of `entity`'s `AssetRef<A>`: one key, its form's name.
-pub(crate) fn to_json<A>(world: &World, entity: EntityId) -> Option<serde_json::Value>
+pub fn to_json<A>(world: &World, entity: EntityId) -> Option<serde_json::Value>
 where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
@@ -173,7 +173,7 @@ where
 ///
 /// # Errors
 /// When the JSON names no form of the reference, or its form does not read.
-pub(crate) fn from_json<A>(
+pub fn from_json<A>(
     world: &mut World,
     entity: EntityId,
     value: &serde_json::Value,
@@ -195,7 +195,7 @@ where
 ///
 /// # Errors
 /// When the entity holds no such reference, with the world's reason.
-pub(crate) fn remove<A: Asset>(world: &mut World, entity: EntityId) -> Result<(), String> {
+pub fn remove<A: Asset>(world: &mut World, entity: EntityId) -> Result<(), String> {
     world
         .remove_component::<AssetRef<A>>(entity)
         .map(|_| ())

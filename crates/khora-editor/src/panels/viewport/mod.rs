@@ -15,7 +15,6 @@
 //! The 3D viewport panel: the offscreen render texture, its overlays, and
 //! the assets dropped on it.
 
-use std::path::{Path, MAIN_SEPARATOR_STR};
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::*;
@@ -490,10 +489,10 @@ impl ViewportPanel {
         );
     }
 
-    /// Queues what a dropped asset does, by its type.
+    /// Queues what a dropped asset does, as its kind's editor says.
     ///
-    /// A mesh spawns at the drop point on the ground; a texture or material is
-    /// assigned to the selection.
+    /// A kind that places is placed at the drop point on the ground; one that
+    /// assigns is given to the selection.
     fn dispatch_asset_drop(
         &self,
         ui: &dyn UiBuilder,
@@ -501,86 +500,43 @@ impl ViewportPanel {
         viewport_min: [f32; 2],
         viewport_size: [f32; 2],
     ) {
-        let request = match self.state.lock() {
-            Ok(state) => crate::ops::asset_drop(&state.asset_entries, entry),
-            Err(_) => return,
-        };
-        match request {
-            crate::ops::AssetDrop::Prefab(uuid) => {
-                if let Ok(mut state) = self.state.lock() {
-                    state.push_request(EditorRequest::SpawnPrefab {
-                        prefab: uuid,
-                        parent: None,
-                    });
-                    log::info!("Viewport: '{}' dropped — instantiating", entry.name);
-                }
+        let editor = crate::asset_kinds::editor_for(entry.kind);
+        if editor.place.is_some() {
+            let point = self.compute_drop_point(ui, viewport_min, viewport_size);
+            if let Ok(mut state) = self.state.lock() {
+                state.push_request(EditorRequest::PlaceAsset {
+                    asset: entry.uuid,
+                    point,
+                    parent: None,
+                });
+                log::info!(
+                    "Viewport: '{}' dropped at [{:.2}, {:.2}, {:.2}]",
+                    entry.name,
+                    point[0],
+                    point[1],
+                    point[2]
+                );
             }
-            crate::ops::AssetDrop::Scene(rel) => {
-                let abs = self
-                    .state
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.project_folder.clone())
-                    .map(|pf| {
-                        Path::new(&pf)
-                            .join("assets")
-                            .join(rel.replace('/', MAIN_SEPARATOR_STR))
-                            .to_string_lossy()
-                            .to_string()
-                    });
-                match abs {
-                    Some(abs) => {
-                        if let Ok(mut state) = self.state.lock() {
-                            state.push_request(EditorRequest::OpenScene { path: abs });
-                            log::info!("Viewport: scene '{}' dropped — loading", entry.name);
-                        }
+        } else if editor.assign.is_some() {
+            if let Ok(mut state) = self.state.lock() {
+                match state.selection.iter().copied().next() {
+                    Some(entity) => {
+                        state.push_request(EditorRequest::AssignAsset {
+                            asset: entry.uuid,
+                            entity,
+                        });
+                        log::info!(
+                            "Viewport: '{}' dropped — assigning to selected entity",
+                            entry.name
+                        );
                     }
-                    None => log::warn!(
-                        "Viewport: cannot load scene '{}' — no project folder set",
-                        rel
-                    ),
-                }
-            }
-            crate::ops::AssetDrop::Mesh(uuid) => {
-                let point = self.compute_drop_point(ui, viewport_min, viewport_size);
-                if let Ok(mut state) = self.state.lock() {
-                    state.push_request(EditorRequest::SpawnMesh {
-                        mesh: uuid,
-                        point,
-                        parent: None,
-                    });
-                    log::info!(
-                        "Viewport: mesh '{}' dropped at [{:.2}, {:.2}, {:.2}]",
-                        entry.name,
-                        point[0],
-                        point[1],
-                        point[2]
-                    );
-                }
-            }
-            crate::ops::AssetDrop::Assign(uuid) => {
-                if let Ok(mut state) = self.state.lock() {
-                    match state.selection.iter().copied().next() {
-                        Some(target) => {
-                            state.push_request(EditorRequest::AssignDropped {
-                                asset: uuid,
-                                entity: target,
-                            });
-                            log::info!(
-                                "Viewport: '{}' dropped — assigning to selected entity",
-                                entry.name
-                            );
-                        }
-                        None => {
-                            log::warn!("Viewport: select an entity to assign '{}' to", entry.name)
-                        }
+                    None => {
+                        log::warn!("Viewport: select an entity to assign '{}' to", entry.name)
                     }
                 }
             }
-            crate::ops::AssetDrop::Ignored => log::info!(
-                "Viewport: dropped asset kind '{}' is not droppable here",
-                entry.kind
-            ),
+        } else {
+            log::info!("Viewport: a {} is not droppable here", entry.kind);
         }
     }
 

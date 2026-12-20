@@ -15,16 +15,14 @@
 //! The asset browser: a folder tree beside a tile grid over the project's
 //! `assets/`. See the book: reference/editor.md, "06 — Asset browser".
 
-pub mod handlers;
-
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::*;
-use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID};
+use khora_sdk::khora_core::asset::{AssetKind, AssetUUID};
 
 use khora_tool_ui::widgets::with_alpha;
 
-use handlers::{handler_for, ActivationKind};
+use crate::asset_kinds::Open;
 use naming::entity_display_name;
 
 mod folder_tree;
@@ -574,18 +572,14 @@ impl AssetBrowserPanel {
             );
             return;
         };
-        let activation = handler_for(asset.kind)
-            .map(|h| h.activate(abs_path.clone()))
-            .unwrap_or(ActivationKind::OpenExternal { abs_path });
-
-        match activation {
-            ActivationKind::LoadScene { abs_path } => {
+        match crate::asset_kinds::editor_for(asset.kind).open {
+            Open::LoadScene => {
                 if let Ok(mut state) = self.state.lock() {
                     state.push_request(EditorRequest::OpenScene { path: abs_path });
                     log::info!("Asset browser: loading scene '{}'", asset.rel_path);
                 }
             }
-            ActivationKind::SpawnPrefab => {
+            Open::Instantiate => {
                 if let Ok(mut state) = self.state.lock() {
                     state.push_request(EditorRequest::SpawnPrefab {
                         prefab: asset.uuid,
@@ -594,23 +588,27 @@ impl AssetBrowserPanel {
                     log::info!("Asset browser: spawning prefab '{}'", asset.name);
                 }
             }
-            ActivationKind::OpenExternal { abs_path } => {
-                match if asset.kind == kinds::SCRIPT {
-                    crate::project_scripts::open_script(std::path::Path::new(&abs_path))
-                } else {
-                    open::that(&abs_path)
-                } {
-                    Ok(()) => log::info!(
-                        "Asset browser: opened '{}' in OS-default application",
-                        asset.rel_path
-                    ),
+            Open::Script => {
+                match crate::project_scripts::open_script(std::path::Path::new(&abs_path)) {
+                    Ok(()) => log::info!("Asset browser: opened script '{}'", asset.rel_path),
                     Err(e) => log::warn!(
-                        "Asset browser: failed to open '{}' externally: {}",
+                        "Asset browser: failed to open script '{}': {}",
                         asset.rel_path,
                         e
                     ),
                 }
             }
+            Open::External => match open::that(&abs_path) {
+                Ok(()) => log::info!(
+                    "Asset browser: opened '{}' in OS-default application",
+                    asset.rel_path
+                ),
+                Err(e) => log::warn!(
+                    "Asset browser: failed to open '{}' externally: {}",
+                    asset.rel_path,
+                    e
+                ),
+            },
         }
     }
 }

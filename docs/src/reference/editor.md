@@ -229,7 +229,18 @@ Empty folders are shown, so **New Folder** produces a usable target immediately.
 
 **While the identity registry is unread** (refused for its size, or a merge left conflict markers in it), Rename, Move, Delete, Duplicate and New Script are refused, and so is a scene, material or prefab saved to a path where no file is: the log says why, and that the file is to be mended. A material or a prefab saved over a file that is there is refused too, as its id is written into the prefab or assigned to the entity, and the id a renamed file holds is unknown meanwhile. Saving a scene over a file that is there still works. See [Trust — files of the project root](../concepts/trust.md#files-of-the-project-root).
 
-**Drag & drop.** Drag a tile onto a folder in the tree to **move** it (the move is mediated by the editor, so the identity registry freezes the UUID and references survive). Drag a tile into the **3D viewport** to instantiate it: a mesh spawns an entity at the drop point, a prefab places a linked instance, a scene loads, and a texture or material assigns to the selected entity.
+**Drag & drop.** Drag a tile onto a folder in the tree to **move** it (the move is mediated by the editor, so the identity registry freezes the UUID and references survive). Drag a tile into the **3D viewport** or onto the **hierarchy** to use it. What an asset does is its kind's, declared once (`AssetKindEditor`, `asset_kinds/`): a kind that **places** makes something at the drop point (in the hierarchy, at the origin, under the row dropped on); one that **assigns** gives itself to the entity (the row dropped on, else the selection), and is offered *Assign to selected* in its tile's menu; one that does neither is not dropped.
+
+| Kind | Double-click | Dropped into the scene | Dropped on an entity |
+|---|---|---|---|
+| mesh | opens the file | a glTF file with a default scene instantiates it; any other mesh spawns one entity with a default material | — |
+| prefab (a `.kprefab`, a glTF's scene) | places an instance | a linked instance, under the row | — |
+| scene | loads it | loads it | — |
+| material | opens the file | — | references it |
+| texture | opens the file | — | an inline standard material with it as base colour |
+| script | opens it in the script editor | — | — |
+| sound, shader, font | open the file | — | — |
+| a game's kind with a reference component | opens the file | an entity holding the reference | the reference, added or replaced |
 
 A drag remembers which version of the asset list it started from — the **asset
 epoch**, moved whenever the list changes: a project opened, a file added,

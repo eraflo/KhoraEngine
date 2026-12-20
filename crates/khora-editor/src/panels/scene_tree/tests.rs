@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An asset dropped onto the hierarchy queues the request its kind calls
-//! for, naming the asset by its identity — a glTF file standing for its
-//! default scene, a part of a file for itself.
+//! An asset dropped onto the hierarchy queues a placement or an assignment,
+//! as its kind says, naming the asset by its identity — a file for itself, a
+//! part of a file for itself.
 
 use khora_sdk::editor_ui::{AssetEntry, EditorState};
 use khora_sdk::khora_core::asset::AssetUUID;
@@ -22,7 +22,7 @@ use khora_sdk::prelude::ecs::EntityId;
 
 use super::drop::dispatch_asset_drop;
 use crate::tests::gltf_fixture::{file_entry, part_entry};
-use crate::tests::requests::{dropped_assignments, mesh_spawns, prefab_spawns};
+use crate::tests::requests::{assignments, placements, prefab_spawns};
 
 const SHIP: &str = "models/ship.glb";
 const CRATE: &str = "models/crate.obj";
@@ -78,94 +78,91 @@ fn part(label: &str) -> AssetUUID {
     AssetUUID::sub_asset(ship(), label)
 }
 
-/// **A glTF file dropped onto the hierarchy spawns its default scene**: a
-/// prefab instance of the file's `scene` part, at the root.
+/// The point a hierarchy drop places at: a tree has no 3D drop point.
+const ORIGIN: [f32; 3] = [0.0, 0.0, 0.0];
+
+/// **A glTF file dropped onto the hierarchy is placed by its own identity**,
+/// at the root: placing it instantiates its default scene.
 #[test]
-fn a_gltf_file_dropped_on_the_hierarchy_spawns_its_scene() {
+fn a_gltf_file_dropped_on_the_hierarchy_is_placed_at_the_root() {
     let mut state = state_with(entries());
     let idx = index_of(&state, ship());
 
     dispatch_asset_drop(&mut state, idx, None);
 
-    assert_eq!(prefab_spawns(&state), [(part("scene"), None)]);
-    assert!(mesh_spawns(&state).is_empty(), "no single-mesh spawn");
+    assert_eq!(placements(&state), [(ship(), ORIGIN, None)]);
+    assert!(prefab_spawns(&state).is_empty(), "no spawn of a part");
 }
 
-/// A glTF file dropped onto a row spawns its scene under that row.
+/// A glTF file dropped onto a row is placed under that row.
 #[test]
-fn a_gltf_file_dropped_on_a_row_spawns_its_scene_under_it() {
+fn a_gltf_file_dropped_on_a_row_is_placed_under_it() {
     let mut state = state_with(entries());
     let idx = index_of(&state, ship());
 
     dispatch_asset_drop(&mut state, idx, Some(row()));
 
-    assert_eq!(prefab_spawns(&state), [(part("scene"), Some(row()))]);
+    assert_eq!(placements(&state), [(ship(), ORIGIN, Some(row()))]);
 }
 
 /// A glTF file whose scene the index does not list — its parts could not be
-/// read — still spawns, as one mesh of its own identity.
+/// read — is still placed, by its own identity.
 #[test]
-fn a_gltf_file_without_its_scene_listed_spawns_as_one_mesh() {
+fn a_gltf_file_without_its_scene_listed_is_placed_by_its_identity() {
     let mut state = state_with(vec![file_entry(SHIP, "mesh")]);
 
     dispatch_asset_drop(&mut state, 0, None);
 
-    assert_eq!(mesh_spawns(&state), [(ship(), [0.0, 0.0, 0.0], None)]);
+    assert_eq!(placements(&state), [(ship(), ORIGIN, None)]);
     assert!(prefab_spawns(&state).is_empty());
 }
 
-/// **An OBJ still spawns as one mesh**, of its own identity.
+/// **An OBJ dropped onto a row is placed under it**, by its own identity.
 #[test]
-fn an_obj_dropped_on_the_hierarchy_spawns_its_mesh() {
+fn an_obj_dropped_on_the_hierarchy_is_placed_by_its_identity() {
     let mut state = state_with(entries());
     let crate_mesh = AssetUUID::new_v5(CRATE);
     let idx = index_of(&state, crate_mesh);
 
     dispatch_asset_drop(&mut state, idx, Some(row()));
 
-    assert_eq!(
-        mesh_spawns(&state),
-        [(crate_mesh, [0.0, 0.0, 0.0], Some(row()))]
-    );
+    assert_eq!(placements(&state), [(crate_mesh, ORIGIN, Some(row()))]);
     assert!(prefab_spawns(&state).is_empty());
 }
 
-/// **A mesh part of a file spawns as that mesh**, by its own identity.
+/// **A mesh part of a file is placed as that mesh**, by its own identity.
 #[test]
-fn a_mesh_part_dropped_on_the_hierarchy_spawns_that_mesh() {
+fn a_mesh_part_dropped_on_the_hierarchy_is_placed_by_its_identity() {
     let mut state = state_with(entries());
     let idx = index_of(&state, part("mesh1/prim0"));
 
     dispatch_asset_drop(&mut state, idx, None);
 
-    assert_eq!(
-        mesh_spawns(&state),
-        [(part("mesh1/prim0"), [0.0, 0.0, 0.0], None)]
-    );
+    assert_eq!(placements(&state), [(part("mesh1/prim0"), ORIGIN, None)]);
     assert!(prefab_spawns(&state).is_empty());
 }
 
-/// A scene part of a file spawns as that scene.
+/// A scene part of a file is placed as that scene.
 #[test]
-fn a_scene_part_dropped_on_the_hierarchy_spawns_that_scene() {
+fn a_scene_part_dropped_on_the_hierarchy_is_placed_by_its_identity() {
     let mut state = state_with(entries());
     let idx = index_of(&state, part("scene0"));
 
     dispatch_asset_drop(&mut state, idx, None);
 
-    assert_eq!(prefab_spawns(&state), [(part("scene0"), None)]);
+    assert_eq!(placements(&state), [(part("scene0"), ORIGIN, None)]);
 }
 
-/// A `.kprefab` spawns by its own identity.
+/// A `.kprefab` dropped onto a row is placed under it, by its own identity.
 #[test]
-fn a_prefab_file_dropped_on_the_hierarchy_spawns_it() {
+fn a_prefab_file_dropped_on_a_row_is_placed_under_it() {
     let mut state = state_with(entries());
     let turret = AssetUUID::new_v5(TURRET);
     let idx = index_of(&state, turret);
 
     dispatch_asset_drop(&mut state, idx, Some(row()));
 
-    assert_eq!(prefab_spawns(&state), [(turret, Some(row()))]);
+    assert_eq!(placements(&state), [(turret, ORIGIN, Some(row()))]);
 }
 
 /// **A material part dropped on a row is assigned to that row's entity**,
@@ -177,7 +174,8 @@ fn a_material_part_dropped_on_a_row_is_assigned_to_it() {
 
     dispatch_asset_drop(&mut state, idx, Some(row()));
 
-    assert_eq!(dropped_assignments(&state), [(part("material1"), row())]);
+    assert_eq!(assignments(&state), [(part("material1"), row())]);
+    assert!(placements(&state).is_empty(), "a material places nothing");
 }
 
 /// A texture part dropped on empty space is assigned to the selection.
@@ -193,5 +191,20 @@ fn a_texture_part_dropped_beside_the_rows_is_assigned_to_the_selection() {
 
     dispatch_asset_drop(&mut state, idx, None);
 
-    assert_eq!(dropped_assignments(&state), [(part("texture0"), selected)]);
+    assert_eq!(assignments(&state), [(part("texture0"), selected)]);
+}
+
+/// **A sound dropped on a row queues nothing**: its kind neither places nor
+/// assigns.
+#[test]
+fn a_sound_dropped_on_a_row_queues_nothing() {
+    let mut state = state_with(vec![file_entry("sounds/beep.wav", "sound")]);
+
+    dispatch_asset_drop(&mut state, 0, Some(row()));
+
+    assert!(
+        state.requests.is_empty(),
+        "a sound queued {:?}",
+        state.requests
+    );
 }

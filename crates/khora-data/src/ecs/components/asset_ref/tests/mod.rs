@@ -14,6 +14,7 @@
 
 //! What an asset reference names, in each of its forms, and how a field
 
+mod asset_ref_component;
 mod forms;
 mod local_sources;
 mod refused;

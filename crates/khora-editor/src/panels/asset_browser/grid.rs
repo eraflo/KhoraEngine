@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use khora_sdk::editor_ui::*;
-use khora_sdk::khora_core::asset::{kinds, AssetKind, AssetUUID};
+use khora_sdk::khora_core::asset::{AssetKind, AssetUUID};
 use khora_sdk::khora_core::problems::Problem;
 
 use crate::drag_payload::{pack_asset_drag, payload_is_entity, unpack_entity};
@@ -322,7 +322,7 @@ impl AssetBrowserPanel {
             }
             let idx = *orig_idx;
             let rel = asset.rel_path.clone();
-            let is_material = asset.kind == kinds::MATERIAL;
+            let assignable = crate::asset_kinds::editor_for(asset.kind).assign.is_some();
             let (uuid, name) = (asset.uuid, asset.name.clone());
             let file_ops = asset.container.is_none();
             ui.context_menu_last(&mut |menu| {
@@ -334,8 +334,8 @@ impl AssetBrowserPanel {
                     clicks.to_reveal = Some(idx);
                     menu.close_menu();
                 }
-                if is_material && menu.button("Assign to selected") {
-                    clicks.to_assign_material = Some((uuid, name.clone()));
+                if assignable && menu.button("Assign to selected") {
+                    clicks.to_assign = Some((uuid, name.clone()));
                     menu.close_menu();
                 }
                 if !file_ops {
@@ -373,7 +373,7 @@ impl AssetBrowserPanel {
         let TileClicks {
             to_select,
             to_activate,
-            to_assign_material,
+            to_assign,
             to_reveal,
             to_rename,
             to_duplicate,
@@ -394,15 +394,19 @@ impl AssetBrowserPanel {
         if let Some(idx) = to_toggle {
             self.toggle_container(idx);
         }
-        if let Some((uuid, name)) = to_assign_material {
+        if let Some((uuid, name)) = to_assign {
             if let Ok(mut state) = self.state.lock() {
-                if state.selection.is_empty() {
-                    log::warn!(
-                        "Asset browser: assign material '{name}' ignored — no entity selected"
-                    );
+                let selection: Vec<_> = state.selection.iter().copied().collect();
+                if selection.is_empty() {
+                    log::warn!("Asset browser: assign '{name}' ignored — no entity selected");
                 } else {
-                    state.push_request(EditorRequest::AssignMaterial { material: uuid });
-                    log::info!("Asset browser: assigning material '{name}' to selection");
+                    for entity in selection {
+                        state.push_request(EditorRequest::AssignAsset {
+                            asset: uuid,
+                            entity,
+                        });
+                    }
+                    log::info!("Asset browser: assigning '{name}' to the selection");
                 }
             }
         }
@@ -557,7 +561,7 @@ impl GridLayout {
 struct TileClicks {
     to_select: Option<usize>,
     to_activate: Option<usize>,
-    to_assign_material: Option<(AssetUUID, String)>,
+    to_assign: Option<(AssetUUID, String)>,
     to_reveal: Option<usize>,
     to_rename: Option<usize>,
     to_duplicate: Option<String>,

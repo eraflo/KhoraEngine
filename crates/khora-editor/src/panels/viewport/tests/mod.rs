@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An asset tile released over the viewport queues the request its kind
-//! calls for, naming the asset by its identity — a glTF file standing for
-//! its default scene, a part of a file for itself.
+//! An asset tile released over the viewport queues a placement or an
+//! assignment, as its kind says, naming the asset by its identity — a file
+//! for itself, a part of a file for itself.
 
 mod broken_play_camera;
 mod restricted_play;
@@ -33,7 +33,7 @@ use super::ViewportPanel;
 use crate::camera::EditorCamera;
 use crate::drag_payload::pack_asset_drag;
 use crate::tests::gltf_fixture::{file_entry, part_entry};
-use crate::tests::requests::{dropped_assignments, mesh_spawns, prefab_spawns};
+use crate::tests::requests::{assignments, placements, prefab_spawns};
 
 const SHIP: &str = "models/ship.glb";
 const CRATE: &str = "models/crate.obj";
@@ -228,67 +228,65 @@ fn part(label: &str) -> AssetUUID {
     AssetUUID::sub_asset(ship(), label)
 }
 
-/// **A glTF file dropped onto the viewport spawns its default scene**: a
-/// prefab instance of the file's `scene` part.
+/// The assets queued to place, with the parent each goes under; the drop point aside.
+fn placed(state: &EditorState) -> Vec<(AssetUUID, Option<EntityId>)> {
+    (placements(state).into_iter())
+        .map(|(uuid, _, parent)| (uuid, parent))
+        .collect()
+}
+
+/// **A glTF file dropped onto the viewport is placed by its own identity**:
+/// placing it instantiates its default scene.
 #[test]
-fn a_gltf_file_dropped_on_the_viewport_spawns_its_scene() {
+fn a_gltf_file_dropped_on_the_viewport_is_placed_by_its_identity() {
     let state = drop_on_viewport(entries(), ship());
 
     let state = state.lock().expect("the editor state");
-    assert_eq!(prefab_spawns(&state), [(part("scene"), None)]);
-    assert!(mesh_spawns(&state).is_empty(), "no single-mesh spawn");
+    assert_eq!(placed(&state), [(ship(), None)]);
+    assert!(prefab_spawns(&state).is_empty(), "no spawn of a part");
 }
 
-/// A glTF file whose scene the index does not list spawns as one mesh of
-/// its own identity.
+/// A glTF file whose scene the index does not list is placed by its own
+/// identity.
 #[test]
-fn a_gltf_file_without_its_scene_listed_spawns_as_one_mesh_in_the_viewport() {
+fn a_gltf_file_without_its_scene_listed_is_placed_by_its_identity_in_the_viewport() {
     let state = drop_on_viewport(vec![file_entry(SHIP, "mesh")], ship());
 
     let state = state.lock().expect("the editor state");
-    let spawned: Vec<_> = (mesh_spawns(&state).into_iter())
-        .map(|(uuid, _, parent)| (uuid, parent))
-        .collect();
-    assert_eq!(spawned, [(ship(), None)]);
+    assert_eq!(placed(&state), [(ship(), None)]);
     assert!(prefab_spawns(&state).is_empty());
 }
 
-/// **An OBJ dropped onto the viewport still spawns as one mesh**, of its own
-/// identity, at the scene's root.
+/// **An OBJ dropped onto the viewport is placed by its own identity**, at
+/// the scene's root.
 #[test]
-fn an_obj_dropped_on_the_viewport_spawns_its_mesh() {
+fn an_obj_dropped_on_the_viewport_is_placed_by_its_identity() {
     let crate_mesh = AssetUUID::new_v5(CRATE);
     let state = drop_on_viewport(entries(), crate_mesh);
 
     let state = state.lock().expect("the editor state");
-    let spawned: Vec<_> = (mesh_spawns(&state).into_iter())
-        .map(|(uuid, _, parent)| (uuid, parent))
-        .collect();
-    assert_eq!(spawned, [(crate_mesh, None)]);
+    assert_eq!(placed(&state), [(crate_mesh, None)]);
     assert!(prefab_spawns(&state).is_empty());
 }
 
-/// **A mesh part dropped onto the viewport spawns that mesh**, by its own
-/// identity.
+/// **A mesh part dropped onto the viewport is placed as that mesh**, by its
+/// own identity.
 #[test]
-fn a_mesh_part_dropped_on_the_viewport_spawns_that_mesh() {
+fn a_mesh_part_dropped_on_the_viewport_is_placed_by_its_identity() {
     let state = drop_on_viewport(entries(), part("mesh0/prim0"));
 
     let state = state.lock().expect("the editor state");
-    let spawned: Vec<_> = (mesh_spawns(&state).into_iter())
-        .map(|(uuid, _, parent)| (uuid, parent))
-        .collect();
-    assert_eq!(spawned, [(part("mesh0/prim0"), None)]);
+    assert_eq!(placed(&state), [(part("mesh0/prim0"), None)]);
 }
 
-/// A `.kprefab` dropped onto the viewport spawns by its own identity.
+/// A `.kprefab` dropped onto the viewport is placed by its own identity.
 #[test]
-fn a_prefab_file_dropped_on_the_viewport_spawns_it() {
+fn a_prefab_file_dropped_on_the_viewport_is_placed_by_its_identity() {
     let turret = AssetUUID::new_v5(TURRET);
     let state = drop_on_viewport(entries(), turret);
 
     let state = state.lock().expect("the editor state");
-    assert_eq!(prefab_spawns(&state), [(turret, None)]);
+    assert_eq!(placed(&state), [(turret, None)]);
 }
 
 /// **A material part dropped onto the viewport is assigned to the
@@ -298,10 +296,8 @@ fn a_material_part_dropped_on_the_viewport_is_assigned_to_the_selection() {
     let state = drop_on_viewport(entries(), part("material0"));
 
     let state = state.lock().expect("the editor state");
-    assert_eq!(
-        dropped_assignments(&state),
-        [(part("material0"), selected())]
-    );
+    assert_eq!(assignments(&state), [(part("material0"), selected())]);
+    assert!(placements(&state).is_empty(), "a material places nothing");
 }
 
 /// A texture part dropped onto the viewport is assigned to the selection,
@@ -311,10 +307,7 @@ fn a_texture_part_dropped_on_the_viewport_is_assigned_to_the_selection() {
     let state = drop_on_viewport(entries(), part("texture0"));
 
     let state = state.lock().expect("the editor state");
-    assert_eq!(
-        dropped_assignments(&state),
-        [(part("texture0"), selected())]
-    );
+    assert_eq!(assignments(&state), [(part("texture0"), selected())]);
 }
 
 /// The panel's render-target size, and the rect it records for input.

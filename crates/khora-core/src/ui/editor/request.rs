@@ -125,30 +125,23 @@ pub enum EditorRequest {
         /// A path ending in `/` takes the entity's name as its file stem.
         path: String,
     },
-    /// Spawns an entity drawing a mesh asset: a mesh file or a mesh sub-asset.
-    SpawnMesh {
-        /// The mesh's identity.
-        mesh: AssetUUID,
-        /// Where it is spawned, in world space.
+    /// Places an asset dropped into the scene, as its kind's editor says.
+    ///
+    /// A mesh spawns, a prefab is instantiated, a scene opens: whatever the
+    /// kind's place verb makes, at a point, under a parent.
+    PlaceAsset {
+        /// The asset's identity.
+        asset: AssetUUID,
+        /// Where it lands, in world space.
         point: [f32; 3],
-        /// The entity to parent it under, `None` for the scene's root.
+        /// The entity to parent what it makes under, `None` for the scene's root.
         parent: Option<EntityId>,
     },
-    /// Makes every selected entity reference a material by its identity.
-    ///
-    /// A `.kmat`, or a material inside another file, which a path cannot name.
-    AssignMaterial {
-        /// The material's identity.
-        material: AssetUUID,
-    },
-    /// Gives an entity a texture or a material dropped on it.
-    ///
-    /// A material is referenced; a texture becomes the base colour of an
-    /// inline standard material.
-    AssignDropped {
-        /// The texture's or material's identity.
+    /// Gives an entity an asset dropped on it, as its kind's editor says.
+    AssignAsset {
+        /// The asset's identity.
         asset: AssetUUID,
-        /// The entity it was dropped on.
+        /// The entity it is given to.
         entity: EntityId,
     },
     /// Shows an asset in the asset browser: its folder opened, its tile selected and inspected.
@@ -192,9 +185,8 @@ impl EditorRequest {
             | Self::ReportSaveProblems { .. }
             | Self::SpawnPrefab { .. }
             | Self::SaveAsPrefabAt { .. }
-            | Self::SpawnMesh { .. }
-            | Self::AssignMaterial { .. }
-            | Self::AssignDropped { .. }
+            | Self::PlaceAsset { .. }
+            | Self::AssignAsset { .. }
             | Self::RevealAsset { .. }
             | Self::ReleaseAsset { .. }
             | Self::AssetFile(_) => true,
@@ -227,5 +219,22 @@ mod tests {
             path: "level.kscene".to_owned()
         }
         .names_the_project());
+    }
+
+    /// An asset placed or given to an entity names the project open: a project switch drops it.
+    #[test]
+    fn placing_or_assigning_an_asset_names_the_project() {
+        let asset = crate::asset::AssetUUID::new_v5("models/crate.obj");
+        let entity = EntityId {
+            index: 0,
+            generation: 0,
+        };
+        assert!(EditorRequest::PlaceAsset {
+            asset,
+            point: [0.0; 3],
+            parent: None,
+        }
+        .names_the_project());
+        assert!(EditorRequest::AssignAsset { asset, entity }.names_the_project());
     }
 }

@@ -42,6 +42,12 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   kinds the project holds), the tile shows `kind.icon()` and its file's extension (`tile_glyph`), the
   Inspector's asset slot `kind.icon()`. Every tile has one tone (`widgets/tile.rs::tile_tone`): gold is
   the selection's.
+- What an asset does is declared by its kind: `AssetKindEditor { kind, open, place, assign }`
+  (`asset_kinds/`, built-ins in `builtin.rs`); `editor_for(kind)` gives a kind with none the
+  defaults (open externally; place and assign through its reference component, `component_of`,
+  when it has one). The viewport and the hierarchy push `EditorRequest::PlaceAsset` /
+  `AssignAsset` by uuid; `commands::place_queued_assets` / `assign_queued_assets` read the kind
+  from the index and run the verb. Never a `match` on kinds in a panel.
 
 ## Scripts (Ergon) in the editor
 - Mount: `project_scripts/` (`follow_open_project`, each frame) — `khora_sdk::scripts::mount`/`unmount` of

@@ -246,7 +246,7 @@ pub fn spawn_queued_prefabs(
 }
 
 /// Spawns `prefab` as a linked instance, its root under `parent` when given.
-fn spawn_prefab(
+pub(crate) fn spawn_prefab(
     project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
     world: &mut GameWorld,
     prefab: AssetUUID,

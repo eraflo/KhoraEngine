@@ -55,3 +55,50 @@ fn activating_a_prefab_queues_its_spawn_by_identity() {
 
     assert_eq!(prefab_spawns(&state.lock().expect("state")), [(uuid, None)]);
 }
+
+/// **Activating a scene's tile asks to open its file**, under the project's
+/// `assets/`; nothing is spawned.
+#[test]
+fn activating_a_scene_asks_to_open_its_file() {
+    const HARBOUR: &str = "scenes/coast/harbour.kscene";
+    let state = Arc::new(Mutex::new(EditorState {
+        project_folder: Some("project".to_owned()),
+        asset_entries: vec![AssetEntry {
+            name: "harbour.kscene".to_owned(),
+            kind: khora_sdk::khora_core::asset::kinds::SCENE,
+            source_path: HARBOUR.to_owned(),
+            uuid: AssetUUID::new_v5(HARBOUR),
+            container: None,
+        }],
+        asset_epoch: 1,
+        ..EditorState::default()
+    }));
+    let mut panel = AssetBrowserPanel::new(Arc::clone(&state), UiTheme::default());
+    panel.rescan_if_needed();
+    let harbour = panel
+        .flat
+        .iter()
+        .find(|asset| asset.rel_path == HARBOUR)
+        .cloned()
+        .expect("the browser lists the scene");
+
+    panel.activate_asset(&harbour);
+
+    let state = state.lock().expect("state");
+    let opened: Vec<&str> = (state.requests.iter())
+        .filter_map(|request| match request {
+            khora_sdk::editor_ui::EditorRequest::OpenScene { path } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened.len(), 1, "one scene is asked to open: {opened:?}");
+    assert_eq!(
+        std::path::Path::new(opened[0]),
+        std::path::Path::new("project")
+            .join("assets")
+            .join("scenes")
+            .join("coast")
+            .join("harbour.kscene"),
+    );
+    assert!(prefab_spawns(&state).is_empty(), "nothing is spawned");
+}

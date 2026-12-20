@@ -23,7 +23,11 @@ use khora_core::renderer::api::gpu_scene::Mesh;
 ///
 /// A value made in code is session-only: its record tells the save or load
 /// under way, so a scene leaves it out and a load from a file drops it. The
-/// reference is a holder of asset references, scanned row by row.
+/// reference is a holder of asset references, scanned row by row. The
+/// component is submitted as the one referencing `$asset`'s kind
+/// ([`AssetRefComponent`](crate::ecs::AssetRefComponent)), so a game's kind
+/// registered here is given to an entity by name.
+#[macro_export]
 macro_rules! register_asset_ref {
     ($asset:ty, domain = $domain:ident, default = $default:expr $(,)?) => {
         const _: () = {
@@ -32,53 +36,55 @@ macro_rules! register_asset_ref {
 
             /// The schema of the reference's positional form, traced once: the
             /// schema of the reference as a field holds it.
-            static SCHEMA: std::sync::OnceLock<crate::scene::schema::Traced> =
-                std::sync::OnceLock::new();
+            static SCHEMA: ::std::sync::OnceLock<$crate::scene::schema::Traced> =
+                ::std::sync::OnceLock::new();
 
             /// Returns what the trace of the reference's positional form says.
-            fn schema() -> &'static crate::scene::schema::Traced {
-                crate::scene::schema::traced_once::<super::AssetRef<$asset>>(&SCHEMA, NAME)
+            fn schema() -> &'static $crate::scene::schema::Traced {
+                $crate::scene::schema::traced_once::<$crate::ecs::AssetRef<$asset>>(&SCHEMA, NAME)
             }
 
             inventory::submit! {
-                crate::ecs::ComponentDomainRegistration {
+                $crate::ecs::ComponentDomainRegistration {
                     register: |world| {
-                        world.register_component::<super::AssetRef<$asset>>(
-                            crate::ecs::SemanticDomain::$domain,
+                        world.register_component::<$crate::ecs::AssetRef<$asset>>(
+                            $crate::ecs::SemanticDomain::$domain,
                         );
                     },
                 }
             }
 
             inventory::submit! {
-                crate::scene::ComponentRegistration {
-                    type_id: std::any::TypeId::of::<super::AssetRef<$asset>>(),
+                $crate::scene::ComponentRegistration {
+                    type_id: ::std::any::TypeId::of::<$crate::ecs::AssetRef<$asset>>(),
                     type_name: NAME,
                     // One of several forms, not a struct of fields. See `ComponentShape`.
-                    shape: crate::scene::ComponentShape::Opaque,
-                    provenance: crate::ecs::ComponentProvenance::Authored,
+                    shape: $crate::scene::ComponentShape::Opaque,
+                    provenance: $crate::ecs::ComponentProvenance::Authored,
                     formerly: &[],
                     resumable: false,
                     column_to_record: |column, row, references| {
-                        super::saved::to_record::<$asset>(NAME, column, row, references)
+                        $crate::ecs::__asset_ref_forms::to_record::<$asset>(
+                            NAME, column, row, references,
+                        )
                     },
-                    stage: super::saved::stage::<$asset>,
+                    stage: $crate::ecs::__asset_ref_forms::stage::<$asset>,
                     schema: || schema().fingerprint,
                     schema_complete: || schema().complete,
                     names_assets: || schema().names_assets,
                     unsupported_shape: || schema().unsupported.as_deref(),
                     schema_stopped_at: || schema().stopped_at.as_deref(),
-                    column_to_snapshot: super::saved::to_snapshot::<$asset>,
-                    stage_snapshot: super::saved::stage_snapshot::<$asset>,
+                    column_to_snapshot: $crate::ecs::__asset_ref_forms::to_snapshot::<$asset>,
+                    stage_snapshot: $crate::ecs::__asset_ref_forms::stage_snapshot::<$asset>,
                     create_default: |world, entity| {
                         world
                             .add_component(entity, $default)
                             .map(|_| ())
                             .map_err(|error| format!("{error:?}"))
                     },
-                    to_json: super::saved::to_json::<$asset>,
-                    from_json: super::saved::from_json::<$asset>,
-                    remove: super::saved::remove::<$asset>,
+                    to_json: $crate::ecs::__asset_ref_forms::to_json::<$asset>,
+                    from_json: $crate::ecs::__asset_ref_forms::from_json::<$asset>,
+                    remove: $crate::ecs::__asset_ref_forms::remove::<$asset>,
                     // One of several forms: no field a script reaches.
                     script_type: |_| None,
                     script_default: || None,
@@ -87,10 +93,14 @@ macro_rules! register_asset_ref {
             }
 
             inventory::submit! {
-                crate::assets::AssetReferenceRegistration::component::<super::AssetRef<$asset>>(
+                $crate::assets::AssetReferenceRegistration::component::<$crate::ecs::AssetRef<$asset>>(
                     NAME,
                     || schema().names_assets,
                 )
+            }
+
+            inventory::submit! {
+                $crate::ecs::AssetRefComponent::of::<$asset>(NAME)
             }
         };
     };

@@ -164,6 +164,14 @@ is resolved the same way once its value is registered: a field holding an
 its reader looks it up by uuid. An asset a device must hold — a GPU texture, a buffer —
 reaches it through a [residency](../concepts/residency.md).
 
+**In the editor**, a kind whose reference is a component (`register_asset_ref!`,
+in `khora-data`) needs no editor code: a file of it dropped into the viewport or
+on the hierarchy makes an entity holding the reference, at the drop point, and
+dropped on an entity, or chosen with *Assign to selected*, gives it the
+reference. Opening it opens the file with the system's application. A kind that
+does something else (instantiates, opens in a tool of its own) declares it to
+the editor with an `AssetKindEditor` (`khora-editor/src/asset_kinds/`).
+
 ## Step 5 — Verify it works
 
 Test the decoder on bytes, in its file's tests:
