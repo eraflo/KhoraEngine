@@ -15,15 +15,18 @@
 //! The built-in materials: what an inline material's saved forms and the
 //! `.kmat` decoder dispatch through by type name.
 
+use std::sync::OnceLock;
+
 use khora_core::asset::{
     EmissiveMaterial, Material, StandardMaterial, UnlitMaterial, WireframeMaterial,
 };
 
 use super::concrete::{
-    concrete_from_positional, concrete_schema, concrete_stage, concrete_to_positional,
-    concrete_to_record,
+    concrete_from_positional, concrete_stage, concrete_to_positional, concrete_to_record,
+    concrete_traced,
 };
 use super::MaterialRegistration;
+use crate::scene::schema::TraceSummary;
 
 inventory::submit! {
     MaterialRegistration {
@@ -32,14 +35,10 @@ inventory::submit! {
         stage: concrete_stage::<StandardMaterial>,
         to_positional: concrete_to_positional::<StandardMaterial>,
         from_positional: concrete_from_positional::<StandardMaterial>,
-        schema: || concrete_schema::<StandardMaterial>().fingerprint(),
-        schema_complete: || concrete_schema::<StandardMaterial>().is_complete(),
-        unsupported_shape: || {
-            concrete_schema::<StandardMaterial>()
-                .unsupported_shape()
-                .map(str::to_owned)
+        traced: || {
+            static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+            concrete_traced::<StandardMaterial>(&TRACED)
         },
-        schema_stopped_at: || concrete_schema::<StandardMaterial>().stopped_at().map(str::to_owned),
         create_default: || Box::new(StandardMaterial::default()) as Box<dyn Material>,
         serialize_json: |mat| {
             mat.as_any()
@@ -61,14 +60,10 @@ inventory::submit! {
         stage: concrete_stage::<UnlitMaterial>,
         to_positional: concrete_to_positional::<UnlitMaterial>,
         from_positional: concrete_from_positional::<UnlitMaterial>,
-        schema: || concrete_schema::<UnlitMaterial>().fingerprint(),
-        schema_complete: || concrete_schema::<UnlitMaterial>().is_complete(),
-        unsupported_shape: || {
-            concrete_schema::<UnlitMaterial>()
-                .unsupported_shape()
-                .map(str::to_owned)
+        traced: || {
+            static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+            concrete_traced::<UnlitMaterial>(&TRACED)
         },
-        schema_stopped_at: || concrete_schema::<UnlitMaterial>().stopped_at().map(str::to_owned),
         create_default: || Box::new(UnlitMaterial::default()) as Box<dyn Material>,
         serialize_json: |mat| {
             mat.as_any()
@@ -90,14 +85,10 @@ inventory::submit! {
         stage: concrete_stage::<EmissiveMaterial>,
         to_positional: concrete_to_positional::<EmissiveMaterial>,
         from_positional: concrete_from_positional::<EmissiveMaterial>,
-        schema: || concrete_schema::<EmissiveMaterial>().fingerprint(),
-        schema_complete: || concrete_schema::<EmissiveMaterial>().is_complete(),
-        unsupported_shape: || {
-            concrete_schema::<EmissiveMaterial>()
-                .unsupported_shape()
-                .map(str::to_owned)
+        traced: || {
+            static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+            concrete_traced::<EmissiveMaterial>(&TRACED)
         },
-        schema_stopped_at: || concrete_schema::<EmissiveMaterial>().stopped_at().map(str::to_owned),
         create_default: || Box::new(EmissiveMaterial::default()) as Box<dyn Material>,
         serialize_json: |mat| {
             mat.as_any()
@@ -119,14 +110,10 @@ inventory::submit! {
         stage: concrete_stage::<WireframeMaterial>,
         to_positional: concrete_to_positional::<WireframeMaterial>,
         from_positional: concrete_from_positional::<WireframeMaterial>,
-        schema: || concrete_schema::<WireframeMaterial>().fingerprint(),
-        schema_complete: || concrete_schema::<WireframeMaterial>().is_complete(),
-        unsupported_shape: || {
-            concrete_schema::<WireframeMaterial>()
-                .unsupported_shape()
-                .map(str::to_owned)
+        traced: || {
+            static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+            concrete_traced::<WireframeMaterial>(&TRACED)
         },
-        schema_stopped_at: || concrete_schema::<WireframeMaterial>().stopped_at().map(str::to_owned),
         create_default: || Box::new(WireframeMaterial::default()) as Box<dyn Material>,
         serialize_json: |mat| {
             mat.as_any()

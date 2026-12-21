@@ -136,7 +136,7 @@ fn a_snapshot_from_another_schema_is_refused() {
     let file = snapshot_of(&named_world("Saved"));
     for name in ["Transform", "Name"] {
         let reg = registration_of(name).expect("registered");
-        let fingerprint = (reg.schema)().to_le_bytes();
+        let fingerprint = (reg.traced)().summary.fingerprint.to_le_bytes();
         let mut payload = file.payload.clone();
         let at = only_place(&payload, &fingerprint);
         payload[at] ^= 0x01;

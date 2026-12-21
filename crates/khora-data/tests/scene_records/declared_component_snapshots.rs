@@ -248,7 +248,7 @@ fn a_snapshot_with_declared_components_still_refuses_another_rust_schema() {
     );
 
     let reg = registration_of("Transform").expect("registered");
-    let fingerprint = (reg.schema)().to_le_bytes();
+    let fingerprint = (reg.traced)().summary.fingerprint.to_le_bytes();
     let mut payload = file.payload.clone();
     let at = payload
         .windows(fingerprint.len())

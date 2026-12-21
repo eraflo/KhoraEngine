@@ -14,6 +14,8 @@
 
 //! The saved forms of an [`InlineMaterial`]: its material's type name and fields.
 
+use std::sync::OnceLock;
+
 use khora_core::asset::{InlineMaterial, Material};
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +24,7 @@ use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
-use crate::scene::schema::{fingerprint_of, schema_of};
+use crate::scene::schema::{fingerprint_of, schema_of, TraceSummary};
 use crate::scene::{
     material_from_json, material_from_positional, material_from_record, material_to_json,
     material_to_positional, material_to_record, materials_schema, materials_stopped_at,
@@ -108,30 +110,26 @@ impl SavedLocalSource<Box<dyn Material>> for InlineMaterial {
             .map(InlineMaterial::new)
     }
 
-    /// Covers every registered material's shape, since an inline one may be any of them.
-    fn schema() -> (u64, bool) {
-        let shape = schema_of::<InlineSnapshot>();
-        let (materials, materials_complete) = materials_schema();
-        (
-            fingerprint_of(&format!("{shape};{materials}")),
-            shape.is_complete() && materials_complete,
-        )
-    }
-
-    /// Covers every registered material, as [`Self::schema`] does.
-    fn unsupported_shape() -> Option<String> {
-        schema_of::<InlineSnapshot>()
-            .unsupported_shape()
-            .map(str::to_owned)
-            .or_else(materials_unsupported_shape)
-    }
-
-    /// Covers every registered material, as [`Self::schema`] does.
-    fn schema_stopped_at() -> Option<String> {
-        schema_of::<InlineSnapshot>()
-            .stopped_at()
-            .map(str::to_owned)
-            .or_else(materials_stopped_at)
+    /// Covers every registered material's shape, since an inline one may be
+    /// any of them; traced once, the materials being fixed when the program is linked.
+    fn traced() -> &'static TraceSummary {
+        static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+        TRACED.get_or_init(|| {
+            let shape = schema_of::<InlineSnapshot>();
+            let (materials, materials_complete) = materials_schema();
+            TraceSummary {
+                fingerprint: fingerprint_of(&format!("{shape};{materials}")),
+                complete: shape.is_complete() && materials_complete,
+                unsupported: shape
+                    .unsupported_shape()
+                    .map(str::to_owned)
+                    .or_else(materials_unsupported_shape),
+                stopped_at: shape
+                    .stopped_at()
+                    .map(str::to_owned)
+                    .or_else(materials_stopped_at),
+            }
+        })
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {
@@ -154,5 +152,29 @@ fn field<'a>(payload: &'a Record, name: &str) -> Option<&'a Record> {
             _ => None,
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An inline material's summary covers its own form and every registered
+    /// material: a change to any material's schema refuses an older snapshot.
+    #[test]
+    fn an_inline_material_summary_covers_every_registered_material() {
+        let summary = <InlineMaterial as SavedLocalSource<Box<dyn Material>>>::traced();
+        let shape = schema_of::<InlineSnapshot>();
+        let (materials, materials_complete) = materials_schema();
+
+        assert_eq!(
+            summary.fingerprint,
+            fingerprint_of(&format!("{shape};{materials}")),
+            "the fingerprint is not that of the inline form and every material"
+        );
+        assert_ne!(summary.fingerprint, shape.fingerprint());
+        assert_eq!(summary.complete, shape.is_complete() && materials_complete);
+        assert_eq!(summary.unsupported, materials_unsupported_shape());
+        assert_eq!(summary.stopped_at, materials_stopped_at());
     }
 }

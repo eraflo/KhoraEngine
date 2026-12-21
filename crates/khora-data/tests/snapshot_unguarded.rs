@@ -106,7 +106,7 @@ fn varint(out: &mut Vec<u8>, mut value: u64) {
 /// The registration says its schema is incomplete.
 #[test]
 fn the_registration_knows_its_schema_is_incomplete() {
-    assert!(!(registration().schema_complete)());
+    assert!(!(registration().traced)().summary.complete);
 }
 
 /// `write_snapshot` refuses a world holding it, naming it — and a world
@@ -135,7 +135,7 @@ fn a_snapshot_holding_an_unguarded_component_is_not_loaded() {
     varint(&mut payload, 1);
     varint(&mut payload, "Versioned".len() as u64);
     payload.extend_from_slice(b"Versioned");
-    payload.extend_from_slice(&(registration().schema)().to_le_bytes());
+    payload.extend_from_slice(&(registration().traced)().summary.fingerprint.to_le_bytes());
     varint(&mut payload, 1);
     payload.extend_from_slice(&id.to_bits().to_le_bytes());
     varint(&mut payload, 1); // one page

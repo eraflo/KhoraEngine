@@ -31,7 +31,7 @@ Components live in `crates/khora-data/src/ecs/components/`. The `#[derive(Compon
    never saved, never inspected, never found by name.
 4. The derive self-registers via `inventory` — there is no registration list to edit. Only hand-written
    impls stay explicit in `World::new`.
-5. **Snapshots:** `FastestLoad` needs the mirror's serde format traced in full (`schema_complete()`); a
+5. **Snapshots:** `FastestLoad` needs the mirror's serde format traced in full (`traced().summary.complete`); a
    field type the tracer cannot follow makes the component unguarded and the save falls back to compact.
    Check with a snapshot round-trip (see `khora-data/tests/snapshot_unguarded.rs`).
 6. Add `#[cfg(test)]` round-trip tests through `SerializationService` (record and snapshot); scene

@@ -225,7 +225,9 @@ fn render_component_card(
     let asset_paths = inventory::iter::<khora_sdk::ComponentRegistration>
         .into_iter()
         .find(|registration| registration.type_name == cj.type_name)
-        .map_or(&[][..], |registration| (registration.asset_paths)());
+        .map_or(&[][..], |registration| {
+            (registration.traced)().asset_paths.as_slice()
+        });
     let assets = if asset_paths.is_empty() {
         Vec::new()
     } else {

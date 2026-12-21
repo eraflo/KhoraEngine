@@ -258,15 +258,7 @@ fn asset_references_items<T: khora_data::assets::AssetReferences>() {
 }
 
 fn local_source_registration_fields(x: &khora_data::assets::LocalSourceRegistration) {
-    let _ = (
-        &x.kind,
-        &x.variant,
-        &x.read,
-        &x.schema,
-        &x.unsupported_shape,
-        &x.schema_stopped_at,
-        &x.publish,
-    );
+    let _ = (&x.kind, &x.variant, &x.read, &x.traced, &x.publish);
 }
 
 fn asset_value_registration_fields(x: &khora_data::assets::AssetValueRegistration) {
@@ -292,9 +284,7 @@ fn saved_local_source_items<A, S: khora_data::assets::SavedLocalSource<A>>() {
     let _ = S::from_payload;
     let _ = S::to_positional;
     let _ = S::from_positional;
-    let _ = S::schema;
-    let _ = S::unsupported_shape;
-    let _ = S::schema_stopped_at;
+    let _ = S::traced;
     let _ = S::to_json;
     let _ = S::from_json;
 }
@@ -306,10 +296,7 @@ fn material_registration_fields(x: &khora_data::scene::MaterialRegistration) {
         &x.stage,
         &x.to_positional,
         &x.from_positional,
-        &x.schema,
-        &x.schema_complete,
-        &x.unsupported_shape,
-        &x.schema_stopped_at,
+        &x.traced,
         &x.create_default,
         &x.serialize_json,
         &x.deserialize_json,
@@ -783,17 +770,13 @@ fn component_registration_fields(
         &x.formerly,
         &x.column_to_record,
         &x.stage,
-        &x.schema,
-        &x.schema_complete,
+        &x.traced,
         &x.column_to_snapshot,
         &x.stage_snapshot,
         &x.create_default,
         &x.to_json,
         &x.from_json,
         &x.remove,
-        &x.names_assets,
-        &x.unsupported_shape,
-        &x.schema_stopped_at,
     );
 }
 

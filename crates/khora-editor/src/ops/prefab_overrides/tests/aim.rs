@@ -80,20 +80,7 @@ inventory::submit! {
                 report,
             })
         },
-        schema: || schema::traced_once::<Aim>(&SCHEMA, "Aim", &[]).fingerprint,
-        schema_complete: || schema::traced_once::<Aim>(&SCHEMA, "Aim", &[]).complete,
-        names_assets: || schema::traced_once::<Aim>(&SCHEMA, "Aim", &[]).names_assets,
-        asset_paths: || &[],
-        unsupported_shape: || {
-            schema::traced_once::<Aim>(&SCHEMA, "Aim", &[])
-                .unsupported
-                .as_deref()
-        },
-        schema_stopped_at: || {
-            schema::traced_once::<Aim>(&SCHEMA, "Aim", &[])
-                .stopped_at
-                .as_deref()
-        },
+        traced: || schema::traced_once::<Aim>(&SCHEMA, "Aim", &[]),
         column_to_snapshot: |column, row, out, references| {
             positional::to_positional(
                 &<Aim as Component>::clone_from_column(column, row),

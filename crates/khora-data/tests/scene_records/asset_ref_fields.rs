@@ -187,7 +187,7 @@ fn reference_fields_round_trip_through_each_encoding() {
 fn reference_fields_round_trip_through_a_snapshot() {
     let outfit = registration_of("Outfit").expect("`Outfit` is registered");
     assert!(
-        (outfit.schema_complete)(),
+        (outfit.traced)().summary.complete,
         "`Outfit` has an incomplete snapshot schema"
     );
 

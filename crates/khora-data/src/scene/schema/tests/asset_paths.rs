@@ -38,7 +38,7 @@ struct Signpost {
 /// The paths the registration of the component `name` lists.
 fn paths_of(name: &str) -> &'static [AssetPath] {
     let registration = registration_of(name).unwrap_or_else(|| panic!("`{name}` is registered"));
-    (registration.asset_paths)()
+    (registration.traced)().asset_paths.as_slice()
 }
 
 /// The path `steps`, naming an asset of `kind`.

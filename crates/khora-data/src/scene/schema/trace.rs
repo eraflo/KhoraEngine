@@ -162,9 +162,10 @@ fn named_asset(
     };
     let kind = AssetKind::named(key.0)?;
     let local = match enums.get(key)?.variants.get(LOCAL_FORM) {
-        Some(variant) => {
-            LocalSourceRegistration::named(kind, variant).map(|local| (local.schema)())
-        }
+        Some(variant) => LocalSourceRegistration::named(kind, variant).map(|local| {
+            let summary = (local.traced)();
+            (summary.fingerprint, summary.complete)
+        }),
         None => Some((0, true)),
     };
     Some((kind, local))

@@ -15,7 +15,8 @@ snapshot, atomic loads, game saves and prefab links.
 - Components: `crates/khora-data/src/ecs/components/` (self-registered through `inventory`).
 - Provenance: `ComponentProvenance` in `crates/khora-data/src/ecs/component_registry.rs`.
 - Registration: `ComponentRegistration` (`provenance`, `formerly`, `resumable`, `column_to_record`, `stage`,
-  `schema`/`schema_complete`, snapshot fns, inspector `to_json`/`from_json`) in
+  `traced` — its mirror's schema trace, once: `Traced { summary: TraceSummary, names_assets, asset_paths }` —,
+  snapshot fns, inspector `to_json`/`from_json`) in
   `crates/khora-data/src/scene/component_registration/mod.rs`.
 - Flows / DataSystems: `crates/khora-data/src/flow/`, `crates/khora-data/src/ecs/systems/`.
 - Residencies: the trait in `crates/khora-core/src/residency/mod.rs` (`Residency`,
@@ -165,19 +166,19 @@ form (`serde_json::Value`, then `reference_from_json`). No thread-local, no glob
 form (a component, a material, a local source), are read by `deserialize_any`: serde
 buffers them as `Content`, whose private serializers claim human-readable and drop newtype names, and
 a positional snapshot cannot answer them. The schema tracer writes the first one down
-(`Traced::unsupported`, `Schema::unsupported_shape`; detected by the visitor's `expecting`: an
+(`TraceSummary::unsupported`, `Schema::unsupported_shape`; detected by the visitor's `expecting`: an
 internally tagged enum, a struct read as a map, any other `deserialize_any`), and such a trace is
-incomplete. `ComponentRegistration::unsupported_shape`, `MaterialRegistration::unsupported_shape` and
-`LocalSourceRegistration::unsupported_shape` (from `SavedLocalSource::unsupported_shape`; an inline
-material's covers every registered material) carry it. The rule is wider: **every saved value
+incomplete. The three registrations carry one `TraceSummary` each, traced once (`ComponentRegistration::traced`
+through `Traced::summary`, `MaterialRegistration::traced`, `LocalSourceRegistration::traced` from
+`SavedLocalSource::traced`; an inline material's covers every registered material). The rule is wider: **every saved value
 must trace complete**, or the SDK boot refuses it (`check_component_shapes`, `check_material_shapes`,
 `check_local_source_shapes`, in `EngineBootstrap::finish` beside `check_local_sources`). A value whose
 trace is incomplete has no fingerprint to guard a snapshot, so a snapshot could never keep it. A trace
 also stops at a field whose type refuses every placeholder (a validating `Deserialize`), and never
-sees a shape past it; the tracer names that field (`Schema::stopped_at`, `Traced::stopped_at`, the
-registrations' `schema_stopped_at`, recorded where the placeholders ran out). The refusal names the
+sees a shape past it; the tracer names that field (`Schema::stopped_at`, `TraceSummary::stopped_at`,
+recorded where the placeholders ran out). The refusal names the
 value and the shape, or else says its saved form could not be traced in full and names the field
-where it stopped when known (`schema::trace_refusal`, the one home of both sentences); the gates in
+where it stopped when known (`TraceSummary::refusal`, the one home of both sentences); the gates in
 sdk `tests/it/saved_shapes.rs` check every linked registration traces complete. A struct reading a
 field under older names (`formerly`) lists them beside the current ones, so a field named past one
 with older names is named by its position in that list.
@@ -219,9 +220,9 @@ resource registers `AssetReferenceRegistration::resource::<T>` (`EnvironmentMap`
 Declared components: `declared_references`. Gate check: `tests/scene_records/reference_holders.rs` —
 every component whose `names_assets()` is true is among the holders.
 
-**Snapshot.** Positional, no names; every component listed with its schema fingerprint (`schema()`, the
+**Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
 traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose
-`schema_complete()` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.
+`traced().summary.complete` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.
 A game save asking for `FastestLoad` is written compact. The snapshot is a same-build cache (editor
 Play/Stop, `khora-editor/src/scene_io/mod.rs`) — never a project's only copy.
 

@@ -37,7 +37,7 @@ fn a_reference_in_any_saved_container_is_listed() {
         .collect(),
     };
     let names_assets = crate::scene::registration_of("Wardrobe")
-        .map(|reg| (reg.names_assets)())
+        .map(|reg| (reg.traced)().names_assets)
         .expect("`Wardrobe` is registered");
     assert!(names_assets, "the saved form of `Wardrobe` names meshes");
 
@@ -92,7 +92,7 @@ fn a_component_holding_a_recursive_struct_lists_its_whole_tree() {
         "`Dialogue` names assets but is no registered holder"
     );
     let names_assets = crate::scene::registration_of("Dialogue")
-        .map(|reg| (reg.names_assets)())
+        .map(|reg| (reg.traced)().names_assets)
         .expect("`Dialogue` is registered");
     assert!(names_assets, "the saved form of `Dialogue` names meshes");
 }

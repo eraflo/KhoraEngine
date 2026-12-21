@@ -33,6 +33,7 @@ use crate::ecs::AssetRef;
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
+use crate::scene::schema::TraceSummary;
 use crate::scene::{check_component_shapes, registration_of};
 
 /// A hum: a sound whose local source is costly to write by position.
@@ -87,16 +88,14 @@ impl SavedLocalSource<Hum> for Pitch {
         Ok(Self)
     }
 
-    fn schema() -> (u64, bool) {
-        (0, true)
-    }
-
-    fn unsupported_shape() -> Option<String> {
-        None
-    }
-
-    fn schema_stopped_at() -> Option<String> {
-        None
+    fn traced() -> &'static TraceSummary {
+        static TRACED: TraceSummary = TraceSummary {
+            fingerprint: 0,
+            complete: true,
+            unsupported: None,
+            stopped_at: None,
+        };
+        &TRACED
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {

@@ -14,6 +14,8 @@
 
 //! The saved forms of a [`ProceduralMesh`]: its primitive and its parameters.
 
+use std::sync::OnceLock;
+
 use khora_core::asset::{ProceduralMesh, ProceduralMeshKind};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ use crate::scene::record::{
     resolve, to_record, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry,
     VariantPayload,
 };
-use crate::scene::schema::schema_of;
+use crate::scene::schema::{schema_of, TraceSummary};
 
 /// A procedural mesh as a file holds it: its uuid is derived again on load.
 #[derive(Serialize, Deserialize)]
@@ -87,21 +89,9 @@ impl SavedLocalSource<Mesh> for ProceduralMesh {
         from_positional::<SavedProcedural>(bytes, references).map(SavedProcedural::into_source)
     }
 
-    fn schema() -> (u64, bool) {
-        let schema = schema_of::<SavedProcedural>();
-        (schema.fingerprint(), schema.is_complete())
-    }
-
-    fn unsupported_shape() -> Option<String> {
-        schema_of::<SavedProcedural>()
-            .unsupported_shape()
-            .map(str::to_owned)
-    }
-
-    fn schema_stopped_at() -> Option<String> {
-        schema_of::<SavedProcedural>()
-            .stopped_at()
-            .map(str::to_owned)
+    fn traced() -> &'static TraceSummary {
+        static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+        TRACED.get_or_init(|| TraceSummary::of(&schema_of::<SavedProcedural>()))
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {
@@ -112,5 +102,19 @@ impl SavedLocalSource<Mesh> for ProceduralMesh {
         serde_json::from_value::<SavedProcedural>(value.clone())
             .map(SavedProcedural::into_source)
             .map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A procedural mesh's summary is that of its saved form's schema.
+    #[test]
+    fn a_procedural_mesh_summary_is_that_of_its_saved_form() {
+        assert_eq!(
+            <ProceduralMesh as SavedLocalSource<Mesh>>::traced(),
+            &TraceSummary::of(&schema_of::<SavedProcedural>())
+        );
     }
 }

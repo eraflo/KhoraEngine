@@ -96,44 +96,15 @@ pub struct ComponentRegistration {
     /// Touches no world: returns what the load would add, and what reading adapted.
     pub stage: fn(&Record, &mut dyn ReferenceReader) -> Result<StagedComponent, RecordError>,
 
-    /// Returns the fingerprint of the schema a snapshot writes this component in.
+    /// Returns what the trace of the saved form says, traced once.
     ///
-    /// A snapshot is read only by the schema that wrote it.
-    pub schema: fn() -> u64,
-
-    /// Whether the schema was traced in full.
-    ///
-    /// A component whose schema was not is never written to, nor read from, a
-    /// snapshot: no fingerprint tells its versions apart.
-    pub schema_complete: fn() -> bool,
-
-    /// Whether a value of the component can name an asset, at any depth, as
-    /// its traced schema says.
-    ///
-    /// A component that can is a holder of asset references: it has an
-    /// [`AssetReferenceRegistration`](crate::assets::AssetReferenceRegistration).
-    pub names_assets: fn() -> bool,
-
-    /// Where the component's saved form holds asset references, each with the
-    /// kind it names, as its traced schema says.
-    ///
-    /// A component that is itself a reference has one path, of no step.
-    pub asset_paths: fn() -> &'static [crate::scene::schema::AssetPath],
-
-    /// The first serde shape of the saved form that only a self-describing
-    /// input can read, described for a person; `None` when there is none.
-    ///
-    /// Such a shape is an internally tagged enum (`#[serde(tag = …)]`), an
-    /// untagged enum (`#[serde(untagged)]`) or a flattened field
-    /// (`#[serde(flatten)]`), at any depth. The boot refuses a component that
-    /// saves one ([`check_component_shapes`]).
-    pub unsupported_shape: fn() -> Option<&'static str>,
-
-    /// The first field of the saved form whose value refused every value the
-    /// trace answered, described for a person; `None` when there is none.
-    ///
-    /// The trace stops there, so the schema is not complete.
-    pub schema_stopped_at: fn() -> Option<&'static str>,
+    /// A snapshot is read only by the schema that wrote it, and a component
+    /// whose schema was not traced in full is never written to, nor read from,
+    /// a snapshot. A component whose value can name an asset is a holder of
+    /// asset references ([`AssetReferenceRegistration`](crate::assets::AssetReferenceRegistration)).
+    /// The boot refuses a component whose saved form holds a shape only a
+    /// self-describing input reads ([`check_component_shapes`]).
+    pub traced: fn() -> &'static crate::scene::schema::Traced,
 
     /// Writes row `row` of a page column of this component positionally —
     /// no names, its references through `references` — appending to `out`.

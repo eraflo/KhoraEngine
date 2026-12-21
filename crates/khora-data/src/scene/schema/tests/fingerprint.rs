@@ -52,12 +52,14 @@ fn traced_once_traces_into_its_cell_and_keeps_it() {
     let cell = std::sync::OnceLock::new();
     let schema = schema_of::<Pinned>();
     let expected = Traced {
-        fingerprint: schema.fingerprint(),
-        complete: schema.is_complete(),
+        summary: TraceSummary {
+            fingerprint: schema.fingerprint(),
+            complete: schema.is_complete(),
+            unsupported: None,
+            stopped_at: None,
+        },
         names_assets: false,
         asset_paths: Vec::new(),
-        unsupported: None,
-        stopped_at: None,
     };
 
     assert_eq!(traced_once::<Pinned>(&cell, "Pinned", &[]), &expected);

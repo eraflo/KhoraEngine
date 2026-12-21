@@ -162,7 +162,9 @@ fn a_damaged_snapshot_leaves_the_world_unchanged() {
 
     let fingerprint = (registration_of("Transform")
         .expect("Transform is registered")
-        .schema)()
+        .traced)()
+    .summary
+    .fingerprint
     .to_le_bytes();
     let at = file
         .payload

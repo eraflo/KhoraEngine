@@ -28,7 +28,7 @@ use crate::scene::record::{
     EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ASSET_VARIANT,
     MADE_VARIANT,
 };
-use crate::scene::schema::trace_refusal;
+use crate::scene::schema::TraceSummary;
 
 /// Reads a local source's record: returns its positional form and what the read adapted.
 pub type ReadLocalFn =
@@ -53,14 +53,11 @@ pub struct LocalSourceRegistration {
     pub variant: &'static str,
     /// Reads the source's record.
     pub read: ReadLocalFn,
-    /// Returns the fingerprint of the source's positional form, and whether it is complete.
-    pub schema: fn() -> (u64, bool),
-    /// Returns the first shape the source saves that only a self-describing input reads.
+    /// Returns what the trace of the source's saved forms says, traced once.
     ///
-    /// The boot refuses such a source ([`check_local_source_shapes`]).
-    pub unsupported_shape: fn() -> Option<String>,
-    /// Returns the first field of the source's saved forms where their trace stopped.
-    pub schema_stopped_at: fn() -> Option<String>,
+    /// The boot refuses a source whose saved forms do not trace in full
+    /// ([`check_local_source_shapes`]).
+    pub traced: fn() -> &'static TraceSummary,
     /// Builds the source written by position in `bytes` into a store, under
     /// the uuid of its content, unless the store holds that uuid.
     ///
@@ -75,9 +72,7 @@ impl LocalSourceRegistration {
             kind: A::KIND,
             variant: <S as LocalSource<A>>::VARIANT,
             read: read_local::<A, S>,
-            schema: <S as SavedLocalSource<A>>::schema,
-            unsupported_shape: <S as SavedLocalSource<A>>::unsupported_shape,
-            schema_stopped_at: <S as SavedLocalSource<A>>::schema_stopped_at,
+            traced: <S as SavedLocalSource<A>>::traced,
             publish: publish_local::<A, S>,
         }
     }
@@ -136,15 +131,10 @@ pub fn check_local_source_shapes<'a>(
     registrations: impl IntoIterator<Item = &'a LocalSourceRegistration>,
 ) -> Result<(), String> {
     for registration in registrations {
-        let refusal = trace_refusal(
-            &format!(
-                "the `{}` local source of `{}` assets",
-                registration.variant, registration.kind
-            ),
-            (registration.unsupported_shape)().as_deref(),
-            (registration.schema)().1,
-            (registration.schema_stopped_at)().as_deref(),
-        );
+        let refusal = (registration.traced)().refusal(&format!(
+            "the `{}` local source of `{}` assets",
+            registration.variant, registration.kind
+        ));
         if let Some(refusal) = refusal {
             return Err(refusal);
         }
@@ -214,7 +204,9 @@ impl ReferenceReader for NoEntities {
 
 #[cfg(test)]
 mod tests {
-    use khora_core::asset::{kinds, ProceduralMesh};
+    use std::sync::LazyLock;
+
+    use khora_core::asset::{kinds, InlineMaterial, Material, ProceduralMesh};
     use khora_core::ecs::entity::EntityId;
     use khora_core::renderer::api::gpu_scene::Mesh;
 
@@ -231,15 +223,21 @@ mod tests {
         }
     }
 
+    /// The summary of a saved form traced in full.
+    static COMPLETE: TraceSummary = TraceSummary {
+        fingerprint: 0,
+        complete: true,
+        unsupported: None,
+        stopped_at: None,
+    };
+
     /// A registration of `kind` under `variant`, reading nothing.
     fn under(kind: AssetKind, variant: &'static str) -> LocalSourceRegistration {
         LocalSourceRegistration {
             kind,
             variant,
             read: |_, _| Ok((Vec::new(), Vec::new())),
-            schema: || (0, true),
-            unsupported_shape: || None,
-            schema_stopped_at: || None,
+            traced: || &COMPLETE,
             publish: |_, _| Ok(()),
         }
     }
@@ -302,8 +300,14 @@ mod tests {
     /// saving a shape read by its shape, naming its variant, its kind and the shape.
     #[test]
     fn check_local_source_shapes_refuses_a_source_saving_a_shape_read_by_its_shape() {
+        static FLATTENED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
+            fingerprint: 0,
+            complete: false,
+            unsupported: Some("a flattened field".to_owned()),
+            stopped_at: None,
+        });
         let flattened = LocalSourceRegistration {
-            unsupported_shape: || Some("a flattened field".to_owned()),
+            traced: || &*FLATTENED,
             ..under(kinds::MESH, "Sculpted")
         };
 
@@ -317,6 +321,42 @@ mod tests {
             }),
             "{refusal:?}"
         );
+    }
+
+    /// A local source's trace is made once and kept: every call returns the same summary.
+    ///
+    /// The registration and the type return the one summary, and reading
+    /// every material's schema traces an inline material nothing more.
+    #[test]
+    fn a_local_source_is_traced_once() {
+        let procedural =
+            LocalSourceRegistration::named(kinds::MESH, "Procedural").expect("registered");
+        let first = (procedural.traced)();
+        assert!(
+            std::ptr::eq(first, (procedural.traced)()),
+            "a second call traced the procedural source again"
+        );
+        assert!(std::ptr::eq(
+            first,
+            <ProceduralMesh as SavedLocalSource<Mesh>>::traced()
+        ));
+        assert!(first.complete, "{first:?}");
+
+        let inline = LocalSourceRegistration::named(kinds::MATERIAL, "Inline").expect("registered");
+        let first = (inline.traced)();
+        assert!(
+            std::ptr::eq(first, (inline.traced)()),
+            "a second call traced the inline source again"
+        );
+        let _ = crate::scene::materials_schema();
+        assert!(
+            std::ptr::eq(
+                first,
+                <InlineMaterial as SavedLocalSource<Box<dyn Material>>>::traced()
+            ),
+            "reading every material's schema traced the inline source again"
+        );
+        assert!(first.complete, "{first:?}");
     }
 
     /// A local source written by position is built into the store once, under

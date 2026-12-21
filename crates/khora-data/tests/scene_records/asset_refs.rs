@@ -576,7 +576,7 @@ fn a_made_material_in_a_file_is_dropped() {
 fn asset_refs_round_trip_through_a_snapshot() {
     for name in [MESH_REF, MATERIAL_REF] {
         assert!(
-            (registration(name).schema_complete)(),
+            (registration(name).traced)().summary.complete,
             "`{name}` has an incomplete snapshot schema"
         );
     }

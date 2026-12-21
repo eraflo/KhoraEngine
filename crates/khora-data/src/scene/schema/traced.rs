@@ -18,25 +18,17 @@ use std::sync::OnceLock;
 
 use serde::de::DeserializeOwned;
 
-use super::{schema_of, AssetPath};
+use super::{schema_of, AssetPath, TraceSummary};
 
 /// What a type's trace says, kept once traced: see [`traced_once`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Traced {
-    /// The fingerprint of the type's schema.
-    pub fingerprint: u64,
-    /// Whether every value of the type was traced.
-    pub complete: bool,
+    /// What the trace says of the type's shape.
+    pub summary: TraceSummary,
     /// Whether a value of the type can name an asset, at any depth.
     pub names_assets: bool,
     /// Where a value of the type holds asset references, each with the kind it names.
     pub asset_paths: Vec<AssetPath>,
-    /// The first shape the type holds that only a self-describing input can
-    /// read, described for a person: see [`Schema::unsupported_shape`](super::Schema::unsupported_shape).
-    pub unsupported: Option<String>,
-    /// The first field whose value refused every value the trace answered,
-    /// described for a person: see [`Schema::stopped_at`](super::Schema::stopped_at).
-    pub stopped_at: Option<String>,
 }
 
 /// Returns what `T`'s trace says, traced once into `cell`.
@@ -62,12 +54,9 @@ pub fn traced_once<'c, T: DeserializeOwned>(
             );
         }
         Traced {
-            fingerprint: schema.fingerprint(),
-            complete: schema.is_complete(),
+            summary: TraceSummary::of(&schema),
             names_assets: schema.names_assets(),
             asset_paths: schema.asset_paths(root_fields),
-            unsupported: schema.unsupported_shape().map(str::to_owned),
-            stopped_at: schema.stopped_at().map(str::to_owned),
         }
     })
 }

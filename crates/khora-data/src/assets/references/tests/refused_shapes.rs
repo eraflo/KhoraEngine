@@ -96,12 +96,13 @@ fn a_tagged_newtype_variant_is_the_shape_its_component_is_refused_for() {
         summon: Summon::Mesh(AssetRef::Asset(AssetUUID::new_v5("meshes/idol.gltf"))),
     };
     let registration = registered("Charm");
-    let shape = (registration.unsupported_shape)();
+    let summary = &(registration.traced)().summary;
+    let shape = summary.unsupported.as_deref();
 
     assert!(
-        shape.is_some_and(|shape| shape.contains("`Summon`")) && !(registration.schema_complete)(),
+        shape.is_some_and(|shape| shape.contains("`Summon`")) && !summary.complete,
         "a charm holding {:?} names the shape {shape:?}; complete: {}",
         charm.summon,
-        (registration.schema_complete)()
+        summary.complete
     );
 }

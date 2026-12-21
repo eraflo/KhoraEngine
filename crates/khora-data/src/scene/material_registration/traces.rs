@@ -15,7 +15,6 @@
 //! What the traces of the registered materials say, and the boot's check of them.
 
 use super::MaterialRegistration;
-use crate::scene::schema::trace_refusal;
 
 /// Checks that the saved form of every material of `registrations` traces in full.
 ///
@@ -31,12 +30,8 @@ pub fn check_material_shapes<'a>(
     registrations: impl IntoIterator<Item = &'a MaterialRegistration>,
 ) -> Result<(), String> {
     for registration in registrations {
-        let refusal = trace_refusal(
-            &format!("the material `{}`", registration.type_name),
-            (registration.unsupported_shape)().as_deref(),
-            (registration.schema_complete)(),
-            (registration.schema_stopped_at)().as_deref(),
-        );
+        let refusal =
+            (registration.traced)().refusal(&format!("the material `{}`", registration.type_name));
         if let Some(refusal) = refusal {
             return Err(refusal);
         }
@@ -49,7 +44,10 @@ pub fn check_material_shapes<'a>(
 pub(crate) fn materials_schema() -> (String, bool) {
     let mut materials: Vec<(&str, u64, bool)> = inventory::iter::<MaterialRegistration>
         .into_iter()
-        .map(|reg| (reg.type_name, (reg.schema)(), (reg.schema_complete)()))
+        .map(|reg| {
+            let traced = (reg.traced)();
+            (reg.type_name, traced.fingerprint, traced.complete)
+        })
         .collect();
     materials.sort_unstable();
     let complete = materials.iter().all(|(_, _, complete)| *complete);
@@ -67,7 +65,9 @@ pub(crate) fn materials_unsupported_shape() -> Option<String> {
     inventory::iter::<MaterialRegistration>
         .into_iter()
         .find_map(|registration| {
-            (registration.unsupported_shape)()
+            (registration.traced)()
+                .unsupported
+                .as_deref()
                 .map(|shape| format!("{shape}, in the material `{}`", registration.type_name))
         })
 }
@@ -78,14 +78,21 @@ pub(crate) fn materials_stopped_at() -> Option<String> {
     inventory::iter::<MaterialRegistration>
         .into_iter()
         .find_map(|registration| {
-            (registration.schema_stopped_at)()
+            (registration.traced)()
+                .stopped_at
+                .as_deref()
                 .map(|field| format!("{field}, in the material `{}`", registration.type_name))
         })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
+    use khora_core::asset::StandardMaterial;
+
     use super::*;
+    use crate::scene::schema::{schema_of, TraceSummary};
 
     /// The registered material named `type_name`.
     fn registered(type_name: &str) -> &'static MaterialRegistration {
@@ -99,10 +106,16 @@ mod tests {
     /// saving a shape read by its shape, naming it and the shape.
     #[test]
     fn check_material_shapes_refuses_a_material_saving_a_shape_read_by_its_shape() {
+        static UNTAGGED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
+            fingerprint: 0,
+            complete: false,
+            unsupported: Some("an untagged enum".to_owned()),
+            stopped_at: None,
+        });
         let standard = registered("StandardMaterial");
         let glass = MaterialRegistration {
             type_name: "Glass",
-            unsupported_shape: || Some("an untagged enum".to_owned()),
+            traced: || &*UNTAGGED,
             ..*standard
         };
 
@@ -113,6 +126,28 @@ mod tests {
                 .contains("the material `Glass` saves an untagged enum")
                 && !refusal.contains("  ")),
             "{refusal:?}"
+        );
+    }
+
+    /// A material's trace is made once and kept: every call returns the same summary.
+    ///
+    /// The summary is that of the material's schema, and reading every
+    /// material's schema traces nothing again.
+    #[test]
+    fn a_material_is_traced_once() {
+        let standard = registered("StandardMaterial");
+        let first = (standard.traced)();
+        assert!(
+            std::ptr::eq(first, (standard.traced)()),
+            "a second call traced the material again"
+        );
+        assert_eq!(first, &TraceSummary::of(&schema_of::<StandardMaterial>()));
+
+        let schema = materials_schema();
+        assert_eq!(materials_schema(), schema);
+        assert!(
+            std::ptr::eq(first, (standard.traced)()),
+            "reading every material's schema traced the material again"
         );
     }
 

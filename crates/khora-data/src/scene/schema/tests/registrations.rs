@@ -22,8 +22,13 @@ fn every_registration_has_its_own_fingerprint() {
     let mut seen: HashMap<u64, &'static str> = HashMap::new();
     let mut count = 0;
     for reg in inventory::iter::<ComponentRegistration> {
-        let first = (reg.schema)();
-        assert_eq!(first, (reg.schema)(), "{}: not stable", reg.type_name);
+        let first = (reg.traced)().summary.fingerprint;
+        assert_eq!(
+            first,
+            (reg.traced)().summary.fingerprint,
+            "{}: not stable",
+            reg.type_name
+        );
         if let Some(other) = seen.insert(first, reg.type_name) {
             panic!(
                 "`{}` and `{other}` share the fingerprint {first:#x}",
@@ -43,7 +48,36 @@ fn a_registration_fingerprints_its_mirror() {
     use crate::scene::registration_of;
 
     let transform = registration_of("Transform").expect("Transform is registered");
-    assert_eq!((transform.schema)(), fingerprint::<SerializableTransform>());
+    assert_eq!(
+        (transform.traced)().summary.fingerprint,
+        fingerprint::<SerializableTransform>()
+    );
     let name = registration_of("Name").expect("Name is registered");
-    assert_eq!((name.schema)(), fingerprint::<SerializableName>());
+    assert_eq!(
+        (name.traced)().summary.fingerprint,
+        fingerprint::<SerializableName>()
+    );
+}
+
+/// A registration's trace is made once and kept: every call returns the same
+/// summary, whose fingerprint is that of the mirror a snapshot writes.
+#[test]
+fn a_component_is_traced_once() {
+    use crate::ecs::SerializableTransform;
+    use crate::scene::registration_of;
+
+    let transform = registration_of("Transform").expect("Transform is registered");
+    let first = (transform.traced)();
+    assert!(
+        std::ptr::eq(first, (transform.traced)()),
+        "a second call traced the component again"
+    );
+    assert_eq!(
+        first.summary.fingerprint,
+        fingerprint::<SerializableTransform>()
+    );
+    assert_eq!(
+        first.summary,
+        TraceSummary::of(&schema_of::<SerializableTransform>())
+    );
 }

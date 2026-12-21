@@ -32,12 +32,9 @@ pub fn check_component_shapes<'a>(
     registrations: impl IntoIterator<Item = &'a ComponentRegistration>,
 ) -> Result<(), String> {
     for registration in registrations {
-        let refusal = crate::scene::schema::trace_refusal(
-            &format!("the component `{}`", registration.type_name),
-            (registration.unsupported_shape)(),
-            (registration.schema_complete)(),
-            (registration.schema_stopped_at)(),
-        );
+        let refusal = (registration.traced)()
+            .summary
+            .refusal(&format!("the component `{}`", registration.type_name));
         if let Some(refusal) = refusal {
             return Err(refusal);
         }
@@ -148,7 +145,8 @@ mod tests {
     #[test]
     fn check_component_shapes_refuses_a_component_whose_trace_stops_at_a_field() {
         let tinted = registration_of("Tinted").expect("registered");
-        assert!(!(tinted.schema_complete)() && (tinted.unsupported_shape)().is_none());
+        let summary = &(tinted.traced)().summary;
+        assert!(!summary.complete && summary.unsupported.is_none());
 
         let refusal = check_component_shapes([tinted]).expect_err("a tinted entity is refused");
         assert!(

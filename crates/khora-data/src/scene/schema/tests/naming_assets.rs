@@ -75,10 +75,12 @@ fn a_reference_names_its_kind_and_local_source_in_its_schema() {
     use crate::ecs::AssetRef;
 
     let schema = schema_of::<AssetRef<Mesh>>();
-    let (local, local_complete) = <ProceduralMesh as SavedLocalSource<Mesh>>::schema();
-    assert!(schema.is_complete() && local_complete, "{schema}");
+    let local = <ProceduralMesh as SavedLocalSource<Mesh>>::traced();
+    assert!(schema.is_complete() && local.complete, "{schema}");
     assert!(
-        schema.to_string().contains(&format!("<mesh#{local:016x}>")),
+        schema
+            .to_string()
+            .contains(&format!("<mesh#{:016x}>", local.fingerprint)),
         "{schema}"
     );
     assert!(schema.names_assets());

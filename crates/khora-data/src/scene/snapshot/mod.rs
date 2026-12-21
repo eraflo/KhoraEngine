@@ -98,7 +98,7 @@ pub fn write_snapshot(world: &World) -> Result<SceneFile, SaveError> {
         for saved in &page.components {
             if let std::collections::hash_map::Entry::Vacant(slot) = index_of.entry(saved.key()) {
                 if let Saved::Rust(reg) = saved {
-                    if !(reg.schema_complete)() {
+                    if !(reg.traced)().summary.complete {
                         return Err(SaveError::Unguarded(reg.type_name.to_owned()));
                     }
                 }
@@ -117,7 +117,7 @@ pub fn write_snapshot(world: &World) -> Result<SceneFile, SaveError> {
         match saved {
             Saved::Rust(reg) => {
                 payload.push(RUST_ENTRY);
-                payload.extend_from_slice(&(reg.schema)().to_le_bytes());
+                payload.extend_from_slice(&(reg.traced)().summary.fingerprint.to_le_bytes());
             }
             Saved::Declared(vtable) => {
                 payload.push(DECLARED_ENTRY);
@@ -496,12 +496,12 @@ fn registration_for(
             "component `{name}` is derived or runtime state; a snapshot does not hold it"
         ));
     }
-    if !(reg.schema_complete)() {
+    if !(reg.traced)().summary.complete {
         return Err(format!(
             "component `{name}` has a schema no fingerprint can guard; a snapshot does not hold it"
         ));
     }
-    let current = (reg.schema)();
+    let current = (reg.traced)().summary.fingerprint;
     if current != fingerprint {
         return Err(format!(
             "component `{name}` was written by another schema \

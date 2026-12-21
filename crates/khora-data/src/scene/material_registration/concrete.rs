@@ -14,6 +14,8 @@
 
 //! The functions a registration of a concrete material type is made of.
 
+use std::sync::OnceLock;
+
 use khora_core::asset::Material;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -21,7 +23,7 @@ use serde::Serialize;
 use crate::scene::record::{
     resolve, to_record, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry,
 };
-use crate::scene::schema::Schema;
+use crate::scene::schema::TraceSummary;
 
 /// Implements `to_record` for a concrete material type.
 pub(super) fn concrete_to_record<M: Material + Serialize + 'static>(
@@ -55,10 +57,14 @@ pub(super) fn concrete_from_positional<M: Material + DeserializeOwned + 'static>
         .map(|material| Box::new(material) as Box<dyn Material>)
 }
 
-/// Implements `schema`, `schema_complete`, `unsupported_shape` and
-/// `schema_stopped_at` for a concrete material type.
-pub(super) fn concrete_schema<M: DeserializeOwned>() -> Schema {
-    crate::scene::schema::schema_of::<M>()
+/// Implements `traced` for a concrete material type: its schema, traced once into `cell`.
+///
+/// Each material holds a cell of its own: a static in a generic function
+/// would be shared by every type.
+pub(super) fn concrete_traced<M: DeserializeOwned>(
+    cell: &'static OnceLock<TraceSummary>,
+) -> &'static TraceSummary {
+    cell.get_or_init(|| TraceSummary::of(&crate::scene::schema::schema_of::<M>()))
 }
 
 /// Implements `stage` for a concrete material type.

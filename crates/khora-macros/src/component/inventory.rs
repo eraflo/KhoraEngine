@@ -85,29 +85,7 @@ pub(super) fn component_registration(
                         report,
                     })
                 },
-                schema: || {
-                    #traced_of()
-                    .fingerprint
-                },
-                schema_complete: || {
-                    #traced_of()
-                    .complete
-                },
-                names_assets: || {
-                    #traced_of()
-                    .names_assets
-                },
-                asset_paths: || #traced_of().asset_paths.as_slice(),
-                unsupported_shape: || {
-                    #traced_of()
-                    .unsupported
-                    .as_deref()
-                },
-                schema_stopped_at: || {
-                    #traced_of()
-                    .stopped_at
-                    .as_deref()
-                },
+                traced: #traced_of,
                 column_to_snapshot: |column, row, out, references| {
                     let value = <#name as crate::ecs::component::Component>::clone_from_column(
                         column, row,

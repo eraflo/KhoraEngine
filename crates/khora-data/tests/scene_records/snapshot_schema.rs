@@ -397,7 +397,7 @@ fn one_component_through_two_table_entries_is_refused() {
     for _ in 0..2 {
         varint(&mut payload, 4);
         payload.extend_from_slice(b"Name");
-        payload.extend_from_slice(&(reg.schema)().to_le_bytes());
+        payload.extend_from_slice(&(reg.traced)().summary.fingerprint.to_le_bytes());
     }
     varint(&mut payload, 1);
     payload.extend_from_slice(&id.to_bits().to_le_bytes());
@@ -554,7 +554,7 @@ fn no_registration_is_fingerprinted_by_its_name_alone() {
     use khora_data::scene::schema::fingerprint_of;
     let blind: Vec<&str> = saved_registrations()
         .filter(|reg| {
-            let fingerprint = (reg.schema)();
+            let fingerprint = (reg.traced)().summary.fingerprint;
             fingerprint == fingerprint_of(&format!("Serializable{}", reg.type_name))
                 || fingerprint == fingerprint_of(reg.type_name)
         })

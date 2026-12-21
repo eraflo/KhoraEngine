@@ -14,12 +14,14 @@
 
 //! [`SavedLocalSource`], the saved forms of a value a reference carries itself.
 
+use std::sync::OnceLock;
+
 use khora_core::asset::{LocalSource, NoLocalSource};
 
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
-use crate::scene::schema::fingerprint_of;
+use crate::scene::schema::{fingerprint_of, TraceSummary};
 
 /// The forms a local source is saved in: a record, a snapshot's bytes, the inspector's JSON.
 ///
@@ -70,18 +72,11 @@ pub trait SavedLocalSource<A>: LocalSource<A> {
         references: &mut dyn ReferenceReader,
     ) -> Result<Self, RecordError>;
 
-    /// Returns the fingerprint of the positional form, and whether it is complete.
-    fn schema() -> (u64, bool);
-
-    /// Returns the first shape the saved forms hold that only a self-describing input reads.
+    /// Returns what the trace of the saved forms says, traced once.
     ///
-    /// Described for a person; the boot refuses such a source
+    /// The boot refuses a source whose saved forms do not trace in full
     /// ([`check_local_source_shapes`](super::check_local_source_shapes)).
-    fn unsupported_shape() -> Option<String>;
-
-    /// Returns the first field of the saved forms whose value refused every
-    /// value their trace answered, described for a person: where it stopped.
-    fn schema_stopped_at() -> Option<String>;
+    fn traced() -> &'static TraceSummary;
 
     /// Returns the inspector's JSON form, `None` when the source has none.
     fn to_json(&self) -> Option<serde_json::Value>;
@@ -120,16 +115,14 @@ impl<A> SavedLocalSource<A> for NoLocalSource {
         Err(no_local_form())
     }
 
-    fn schema() -> (u64, bool) {
-        (fingerprint_of("NoLocalSource"), true)
-    }
-
-    fn unsupported_shape() -> Option<String> {
-        None
-    }
-
-    fn schema_stopped_at() -> Option<String> {
-        None
+    fn traced() -> &'static TraceSummary {
+        static TRACED: OnceLock<TraceSummary> = OnceLock::new();
+        TRACED.get_or_init(|| TraceSummary {
+            fingerprint: fingerprint_of("NoLocalSource"),
+            complete: true,
+            unsupported: None,
+            stopped_at: None,
+        })
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {

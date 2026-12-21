@@ -65,17 +65,11 @@ pub struct MaterialRegistration {
     pub to_positional: MaterialToPositionalFn,
     /// Reads a material back from its positional bytes, consumed exactly.
     pub from_positional: MaterialFromPositionalFn,
-    /// The fingerprint of the concrete type's schema.
-    pub schema: fn() -> u64,
-    /// Whether that schema was traced in full.
-    pub schema_complete: fn() -> bool,
-    /// The first shape the concrete type saves that only a self-describing input reads.
+    /// Returns what the trace of the concrete type says, traced once.
     ///
-    /// Described for a person; the boot refuses such a material ([`check_material_shapes`]).
-    pub unsupported_shape: fn() -> Option<String>,
-    /// The first field of the concrete type whose value refused every value
-    /// the trace answered, described for a person: where its trace stopped.
-    pub schema_stopped_at: fn() -> Option<String>,
+    /// The boot refuses a material whose saved form does not trace in full
+    /// ([`check_material_shapes`]).
+    pub traced: fn() -> &'static crate::scene::schema::TraceSummary,
     /// Creates a default instance of this material type (for placeholder handles).
     pub create_default: fn() -> Box<dyn Material>,
     /// Writes a `dyn Material` as editable JSON, `None` if it is not this registration's type.

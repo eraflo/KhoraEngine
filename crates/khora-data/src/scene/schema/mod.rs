@@ -33,6 +33,7 @@ mod progress;
 mod shape_refusal;
 mod state;
 mod trace;
+mod trace_summary;
 mod traced;
 mod tracer;
 
@@ -49,7 +50,7 @@ pub(crate) use fields::Fields;
 pub(crate) use format::Format;
 use path_walk::PathWalk;
 pub(crate) use payload::Payload;
-pub(crate) use shape_refusal::trace_refusal;
+pub use trace_summary::TraceSummary;
 pub use traced::{traced_once, Traced};
 
 /// A container's identity within one trace: its serde name and its visitor's type.

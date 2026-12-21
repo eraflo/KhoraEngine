@@ -38,7 +38,7 @@ fn every_component_that_names_assets_is_a_holder() {
     let holders = holders();
     let naming: Vec<&ComponentRegistration> = inventory::iter::<ComponentRegistration>
         .into_iter()
-        .filter(|reg| (reg.names_assets)())
+        .filter(|reg| (reg.traced)().names_assets)
         .collect();
 
     let missing: Vec<&str> = naming

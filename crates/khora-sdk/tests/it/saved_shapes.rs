@@ -25,7 +25,7 @@ use khora_data::scene::{
 fn every_linked_component_traces_its_saved_form_in_full() {
     let untraced: Vec<&str> = inventory::iter::<ComponentRegistration>
         .into_iter()
-        .filter(|registration| !(registration.schema_complete)())
+        .filter(|registration| !(registration.traced)().summary.complete)
         .map(|registration| registration.type_name)
         .collect();
     let refused: Vec<String> = inventory::iter::<ComponentRegistration>
@@ -44,10 +44,10 @@ fn every_linked_component_traces_its_saved_form_in_full() {
 fn every_linked_material_and_local_source_traces_its_saved_form_in_full() {
     let untraced_materials = inventory::iter::<MaterialRegistration>
         .into_iter()
-        .filter(|registration| !(registration.schema_complete)())
+        .filter(|registration| !(registration.traced)().complete)
         .map(|registration| registration.type_name.to_owned());
     let untraced_sources = LocalSourceRegistration::all()
-        .filter(|registration| !(registration.schema)().1)
+        .filter(|registration| !(registration.traced)().complete)
         .map(|registration| format!("{} {}", registration.kind, registration.variant));
     let untraced: Vec<String> = untraced_materials.chain(untraced_sources).collect();
     let materials = inventory::iter::<MaterialRegistration>

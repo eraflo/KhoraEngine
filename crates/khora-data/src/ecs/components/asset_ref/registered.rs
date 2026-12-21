@@ -69,12 +69,7 @@ macro_rules! register_asset_ref {
                         )
                     },
                     stage: $crate::ecs::__asset_ref_forms::stage::<$asset>,
-                    schema: || schema().fingerprint,
-                    schema_complete: || schema().complete,
-                    names_assets: || schema().names_assets,
-                    asset_paths: || schema().asset_paths.as_slice(),
-                    unsupported_shape: || schema().unsupported.as_deref(),
-                    schema_stopped_at: || schema().stopped_at.as_deref(),
+                    traced: schema,
                     column_to_snapshot: $crate::ecs::__asset_ref_forms::to_snapshot::<$asset>,
                     stage_snapshot: $crate::ecs::__asset_ref_forms::stage_snapshot::<$asset>,
                     create_default: |world, entity| {

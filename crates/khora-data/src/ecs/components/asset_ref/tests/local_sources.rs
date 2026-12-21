@@ -14,7 +14,10 @@
 
 //! A field whose reference carries a local source, registered or not.
 
+use std::sync::LazyLock;
+
 use super::*;
+use crate::scene::schema::TraceSummary;
 
 /// A chime: a sound made from its pitch, a kind whose local source is linked
 /// in with no `LocalSourceRegistration` beside it.
@@ -80,16 +83,14 @@ impl SavedLocalSource<Chime> for Pitch {
         from_positional::<f32>(bytes, references).map(Self)
     }
 
-    fn schema() -> (u64, bool) {
-        (crate::scene::schema::fingerprint_of("Pitch"), true)
-    }
-
-    fn unsupported_shape() -> Option<String> {
-        None
-    }
-
-    fn schema_stopped_at() -> Option<String> {
-        None
+    fn traced() -> &'static TraceSummary {
+        static TRACED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
+            fingerprint: crate::scene::schema::fingerprint_of("Pitch"),
+            complete: true,
+            unsupported: None,
+            stopped_at: None,
+        });
+        &TRACED
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {
@@ -160,16 +161,8 @@ impl SavedLocalSource<Gong> for Pitch {
         <Self as SavedLocalSource<Chime>>::from_positional(bytes, references)
     }
 
-    fn schema() -> (u64, bool) {
-        <Self as SavedLocalSource<Chime>>::schema()
-    }
-
-    fn unsupported_shape() -> Option<String> {
-        <Self as SavedLocalSource<Chime>>::unsupported_shape()
-    }
-
-    fn schema_stopped_at() -> Option<String> {
-        <Self as SavedLocalSource<Chime>>::schema_stopped_at()
+    fn traced() -> &'static TraceSummary {
+        <Self as SavedLocalSource<Chime>>::traced()
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {
@@ -261,16 +254,14 @@ impl SavedLocalSource<Drum> for Beat {
         from_positional::<f32>(bytes, references).map(Self)
     }
 
-    fn schema() -> (u64, bool) {
-        (crate::scene::schema::fingerprint_of("Beat"), true)
-    }
-
-    fn unsupported_shape() -> Option<String> {
-        None
-    }
-
-    fn schema_stopped_at() -> Option<String> {
-        None
+    fn traced() -> &'static TraceSummary {
+        static TRACED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
+            fingerprint: crate::scene::schema::fingerprint_of("Beat"),
+            complete: true,
+            unsupported: None,
+            stopped_at: None,
+        });
+        &TRACED
     }
 
     fn to_json(&self) -> Option<serde_json::Value> {
