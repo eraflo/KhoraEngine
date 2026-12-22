@@ -16,6 +16,7 @@
 
 use crate::budget_channel::BudgetChannel;
 use crate::dcc_context::DccContext;
+use crate::frame_target::FrameTarget;
 use crossbeam_channel::{Receiver, Sender};
 use khora_core::agent::Agent;
 use khora_core::platform::HardwareMonitor;
@@ -36,6 +37,7 @@ mod config;
 mod decision_loop;
 mod epochs;
 mod forecast;
+mod governing;
 mod inbox;
 
 pub use config::DccConfig;
@@ -257,6 +259,26 @@ impl DccService {
     /// after, so a slow sensor never lands in a frame.
     pub fn set_hardware_monitor(&self, monitor: Arc<dyn HardwareMonitor>) {
         *self.hardware_monitor.write_recovered() = Some(monitor);
+    }
+
+    /// Sets the refresh rate of the display the window is on, from any thread.
+    ///
+    /// A rate that changes the frame time aimed for opens a round. `None` is an
+    /// unknown display, taken as 60 Hz.
+    pub fn set_display_hz(&self, hz: Option<f32>) {
+        self.context.write_recovered().hardware.display_hz = hz;
+    }
+
+    /// Sets the frame rate the application aims for, from any thread.
+    ///
+    /// A target that changes the frame time aimed for opens a round.
+    pub fn set_frame_target(&self, target: FrameTarget) {
+        if let FrameTarget::Rate(rate) = target {
+            if !(rate.is_finite() && rate > 0.0) {
+                log::warn!("DCC: {rate} frames a second is no frame rate; following the display");
+            }
+        }
+        self.context.write_recovered().frame_target = target;
     }
 
     /// Hands the DCC what a profile learnt of this machine, for its cost book.

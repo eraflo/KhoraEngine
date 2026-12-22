@@ -33,7 +33,7 @@ impl Default for AnalysisReport {
     fn default() -> Self {
         Self {
             needs_negotiation: false,
-            suggested_latency_ms: 16.66,
+            suggested_latency_ms: 1_000.0 / 60.0,
             death_spiral_detected: false,
             alerts: Vec::new(),
         }

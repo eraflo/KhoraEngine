@@ -30,6 +30,43 @@ fn ms(ms: f64) -> Duration {
     Duration::from_secs_f64(ms / 1_000.0)
 }
 
+/// `host_ms` on the host and `gpu_ms` on the graphics processor.
+fn busy(host_ms: f64, gpu_ms: f64) -> PerDevice<Duration> {
+    PerDevice {
+        cpu: ms(host_ms),
+        gpu: ms(gpu_ms),
+        ..PerDevice::default()
+    }
+}
+
+/// A frame of `host_ms` on the host and `gpu_ms` on the graphics processor, no
+/// other device measured.
+fn frame_of(host_ms: f64, gpu_ms: f64) -> PerDevice<Option<Duration>> {
+    PerDevice {
+        cpu: Some(ms(host_ms)),
+        gpu: Some(ms(gpu_ms)),
+        ..PerDevice::default()
+    }
+}
+
+/// A frame of `host_ms` on the host, whose GPU time was not read.
+fn unread(host_ms: f64) -> PerDevice<Option<Duration>> {
+    PerDevice {
+        gpu: None,
+        ..frame_of(host_ms, 0.0)
+    }
+}
+
+/// Whether `settled` is `expected` on every device, to a microsecond.
+fn settles_at(settled: Option<PerDevice<Duration>>, expected: PerDevice<Duration>) -> bool {
+    settled.is_some_and(|settled| {
+        (Device::ALL.into_iter()).all(|device| {
+            let off = device.get(&settled).abs_diff(device.get(&expected));
+            off < Duration::from_micros(1)
+        })
+    })
+}
+
 /// A governor of the default tuning.
 fn governor() -> FrameGovernor {
     FrameGovernor::new(GovernorConfig::default())
@@ -695,4 +732,222 @@ fn a_stall_right_after_one_frame_over_the_setpoint_lowers_the_multiplier() {
         changes.first().is_some_and(|&lowered| lowered < 1.0),
         "the stall after a late frame lowers the multiplier: {changes:?}"
     );
+}
+
+/// **The settled estimate waits for what a decision waits for.**
+///
+/// Frames of 10 ms: unknown before any, and after ten, a tenth of a second of
+/// frame time where the filter spans a quarter. After forty it is their 10 ms.
+/// Once an epoch lends a change, or the governor starts again, it is unknown.
+#[test]
+fn the_settled_estimate_waits_for_what_a_decision_waits_for() {
+    let mut governor = governor();
+    assert_eq!(governor.settled_estimate(), None, "before any frame");
+    observe(&mut governor, 10, ms(10.0));
+    assert_eq!(governor.settled_estimate(), None, "0.1 s of frame time");
+
+    observe(&mut governor, 30, ms(10.0));
+    let settled = governor.settled_estimate().expect("0.4 s of frame time");
+    assert!(
+        settled.abs_diff(ms(10.0)) < Duration::from_micros(1),
+        "{settled:?}"
+    );
+
+    governor.lent();
+    assert_eq!(governor.settled_estimate(), None, "a change was lent");
+    observe(&mut governor, 40, ms(10.0));
+    assert!(governor.settled_estimate().is_some());
+    governor.restart();
+    assert_eq!(governor.settled_estimate(), None, "started again");
+}
+
+/// **A frame is estimated on each device and on its critical path.**
+///
+/// Frames of 10 ms of the host and 14 of the GPU: each device settles at its
+/// own time, the frame at the longest, 14 ms, and a device not measured at
+/// zero. Frames held by one device then the other, 14 ms each, are 14 ms long
+/// though neither device is busy as long.
+#[test]
+fn a_frame_is_estimated_on_each_device_and_on_its_critical_path() {
+    let mut governor = governor();
+    assert_eq!(governor.settled_busy(), None, "before any frame");
+    for _ in 0..40 {
+        let kept = governor.observe_busy(&frame_of(10.0, 14.0), setpoint());
+        assert!(keeps(kept, ms(14.0)), "kept at its longest: {kept:?}");
+    }
+    let settled = governor.settled_busy();
+    assert!(settles_at(settled, busy(10.0, 14.0)), "{settled:?}");
+    assert!(keeps(governor.settled_estimate(), ms(14.0)));
+
+    for frame in 0..200 {
+        let frame = if frame % 2 == 0 {
+            frame_of(14.0, 6.0)
+        } else {
+            frame_of(6.0, 14.0)
+        };
+        governor.observe_busy(&frame, setpoint());
+    }
+    assert!(keeps(governor.settled_estimate(), ms(14.0)));
+    let settled = governor.settled_busy().expect("settled");
+    assert!(
+        settled.cpu.max(settled.gpu) < ms(11.0),
+        "about 10 ms each: {settled:?}"
+    );
+}
+
+/// **A hitch is left out on every device, and a load bounded on each.**
+///
+/// Among frames of 10 and 8 ms, one of 100 and 60 ms leaves both estimates where
+/// they were. Frames of 100 and 20 ms that go on are load: the host's enters at
+/// twice the setpoint, the GPU's as it is.
+#[test]
+fn a_hitch_is_left_out_and_a_load_bounded_on_every_device() {
+    let mut hitched = governor();
+    for _ in 0..40 {
+        hitched.observe_busy(&frame_of(10.0, 8.0), setpoint());
+    }
+    let hitch = hitched.observe_busy(&frame_of(100.0, 60.0), setpoint());
+    assert_eq!(hitch, None);
+    let settled = hitched.settled_busy();
+    assert!(settles_at(settled, busy(10.0, 8.0)), "{settled:?}");
+
+    let mut loaded = governor();
+    for _ in 0..40 {
+        loaded.observe_busy(&frame_of(100.0, 20.0), setpoint());
+    }
+    let settled = loaded.settled_busy();
+    let bounded = PerDevice {
+        cpu: 2 * setpoint(),
+        ..busy(0.0, 20.0)
+    };
+    assert!(settles_at(settled, bounded), "{settled:?}");
+}
+
+/// **The time of each device is forgotten once a change is lent.** It is unknown
+/// until frames have settled again, and is then theirs alone.
+#[test]
+fn the_time_of_each_device_is_forgotten_once_a_change_is_lent() {
+    let mut governor = governor();
+    for _ in 0..40 {
+        governor.observe_busy(&frame_of(10.0, 14.0), setpoint());
+    }
+
+    governor.lent();
+    assert_eq!(governor.settled_busy(), None, "a change was lent");
+    governor.observe_busy(&frame_of(12.0, 3.0), setpoint());
+    assert_eq!(governor.settled_busy(), None, "one frame since");
+
+    for _ in 0..40 {
+        governor.observe_busy(&frame_of(12.0, 3.0), setpoint());
+    }
+    let settled = governor.settled_busy();
+    assert!(settles_at(settled, busy(12.0, 3.0)), "{settled:?}");
+}
+
+/// **A device a frame did not measure keeps its estimate, for a while.**
+///
+/// The GPU settled at 14 ms: nine frames in a row that do not read it leave it
+/// there, and at the tenth nothing is known of it, which reads zero. A reading
+/// is then taken as it is, 6 ms.
+#[test]
+fn a_device_not_measured_keeps_its_estimate_for_a_while() {
+    let mut governor = governor();
+    for _ in 0..40 {
+        governor.observe_busy(&frame_of(10.0, 14.0), setpoint());
+    }
+
+    for _ in 0..9 {
+        governor.observe_busy(&unread(10.0), setpoint());
+    }
+    let settled = governor.settled_busy();
+    assert!(settles_at(settled, busy(10.0, 14.0)), "nine: {settled:?}");
+
+    governor.observe_busy(&unread(10.0), setpoint());
+    let settled = governor.settled_busy();
+    assert!(settles_at(settled, busy(10.0, 0.0)), "ten: {settled:?}");
+
+    governor.observe_busy(&frame_of(10.0, 6.0), setpoint());
+    let settled = governor.settled_busy();
+    assert!(settles_at(settled, busy(10.0, 6.0)), "read: {settled:?}");
+}
+
+/// **A device read now and then settles at what is read of it.** The GPU's 14 ms
+/// come with one frame in nine: neither forgotten nor averaged with nothing.
+#[test]
+fn a_device_read_now_and_then_settles_at_what_is_read() {
+    let mut governor = governor();
+    for number in 0..200 {
+        let frame = if number % 9 == 0 {
+            frame_of(10.0, 14.0)
+        } else {
+            unread(10.0)
+        };
+        governor.observe_busy(&frame, setpoint());
+        // A quarter second of frames: settled from there on.
+        if number >= 30 {
+            let settled = governor.settled_busy();
+            let known = settles_at(settled, busy(10.0, 14.0));
+            assert!(known, "after frame {number}: {settled:?}");
+        }
+    }
+}
+
+/// **A frame observed whole counts as the host's.**
+#[test]
+fn a_frame_observed_whole_counts_as_the_hosts() {
+    let mut governor = governor();
+    observe(&mut governor, 40, ms(10.0));
+    let settled = governor.settled_busy();
+    assert!(settles_at(settled, busy(10.0, 0.0)), "{settled:?}");
+}
+
+/// **The governor can lower until a decision would change nothing.**
+///
+/// Frames of 30 ms take the multiplier to 0.7, 0.49, 0.343, where it can still
+/// be lowered, then to its lowest, 0.3, where it cannot. One a hundredth above
+/// its lowest cannot either: the step is too small to make. Raised
+/// again, once the last cut is forgotten, it can.
+#[test]
+fn the_governor_can_lower_until_a_decision_would_change_nothing() {
+    let mut governor = governor();
+    assert!(governor.can_lower(), "at 1.0");
+    for (left, can_lower) in [(0.7, true), (0.49, true), (0.343, true), (0.3, false)] {
+        observe(&mut governor, 3, ms(30.0));
+        governor.decide(setpoint(), false);
+        assert!((governor.multiplier() - left).abs() < 1e-3);
+        assert_eq!(governor.can_lower(), can_lower, "at {left}");
+    }
+    let raised = observe_deciding(&mut governor, 1_200, ms(5.0));
+    assert!(!raised.is_empty() && governor.can_lower(), "{raised:?}");
+
+    let mut near = FrameGovernor::new(GovernorConfig {
+        output_max: 0.31,
+        ..GovernorConfig::default()
+    });
+    assert!(!near.can_lower(), "at 0.31, 0.3 the lowest");
+    observe(&mut near, 40, ms(30.0));
+    assert_eq!(near.decide(setpoint(), false), None);
+}
+
+/// **The least of a frame is its lowest multiplier's share.**
+///
+/// Three tenths of a 60 Hz frame by default, 5 ms, whatever the multiplier in
+/// force; half of it when tuned so, and nothing for a lowest under zero.
+#[test]
+fn the_least_of_a_frame_is_its_lowest_multipliers_share() {
+    let is =
+        |least: Duration, expected: f64| least.abs_diff(ms(expected)) < Duration::from_micros(1);
+    let of = |output_min| {
+        FrameGovernor::new(GovernorConfig {
+            output_min,
+            ..GovernorConfig::default()
+        })
+        .least_of(setpoint())
+    };
+
+    assert!(is(governor().least_of(setpoint()), 5.0));
+    assert!(is(governor().least_of(2 * setpoint()), 10.0));
+    assert!(is(lowered_to_three_quarters().least_of(setpoint()), 5.0));
+    assert!(is(of(0.5), 1_000.0 / 120.0));
+    assert_eq!(of(-0.5), Duration::ZERO);
 }

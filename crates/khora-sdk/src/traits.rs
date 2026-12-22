@@ -135,7 +135,8 @@ pub trait EngineApp: PhaseProvider + Send + Sync + 'static {
     ///
     /// Called once, after [`setup`](Self::setup) and before the engine's families
     /// are built, so every family boots with it. It never registers an agent.
-    /// Default: install nothing.
+    /// A [`FrameTarget`](crate::FrameTarget) resource sets the frame rate aimed
+    /// for; without one, the engine follows the display. Default: install nothing.
     fn provide(&self, _runtime: &mut khora_core::Runtime) {}
 
     /// Runs the game logic, once per frame, with the frame's input events.

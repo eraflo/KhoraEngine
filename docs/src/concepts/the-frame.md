@@ -184,10 +184,9 @@ declares them. Within a phase, each family's installed **layer** runs at its pla
 - **Fixed steps first.** A family whose place holds a fixed step (physics) runs
   its sub-steps first, round by round, each a full run of its layer; then the
   phases run once more for every other family.
-- **Optional work gives way.** A family registered `Optional` (the grid, the
-  wireframe, the gizmos) is skipped for the frame when, by its turn, the
-  scheduler's frame has already run for more than 16 ms. `Critical` and
-  `Important` work is never skipped for time.
+- **No work is skipped for time.** The scheduler keeps no clock of its own: how much
+  time a family gets is the DCC's decision, lent as an envelope. A late frame lowers
+  the envelopes, and the families run cheaper rows, the `Optional` ones first.
 
 No agent is called in this loop. Before the first phase, the **event pass** has
 woken each agent whose place gathered a wake — a new envelope, a price that stopped

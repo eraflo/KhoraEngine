@@ -21,6 +21,8 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
   policy), `mod.rs` (`Decision`: the best plan the shield kept).
 - Frame governor: `crates/khora-control/src/governor/mod.rs`; the frame time is the host's `FrameReport`,
   measured by `khora-sdk`'s frame clock.
+- Frame time aimed for: `crates/khora-control/src/frame_target/` — `Cadence` (whole periods of the display:
+  the slowest of the app's `FrameTarget`, heat, battery, the machine), `MachinePace` (the machine's part).
 - Scheduler: `crates/khora-control/src/scheduler/` — `lending.rs` (`lend_allocation` at the frame start),
   `layers.rs` (`swap_layers`, `wake_agents`), `known.rs` (each agent's place cached: a quiet frame locks no
   agent), `execution.rs` + `waves.rs` (waves split on contention), `background.rs` (the `BACKGROUND` pool).
@@ -51,9 +53,16 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
   row with no GPU time it is a monitor's `HardwareReport.gpu_load`, or `None` — never 0.
 - **A `FrameReport` names its epoch**; the governor reads only frames of the epoch that lent its
   last change or later (or naming none), so a late GPU reading never counts after a lend.
+- **The setpoint is `DccContext::setpoint`**, set each tick from the `Cadence`; nothing else holds a frame time
+  (never write 16.66 ms: a threshold is a share of the setpoint). The SDK's window runner pushes the display's
+  rate (`DccService::set_display_hz`); a changed cadence raises `Trigger::FrameTarget` and restarts the governor.
+- **`MachinePace` gives a period back on the least path** (per device: `GornaArbitrator::least_path`,
+  the round planned again at the lowest multiplier of a frame one period shorter, + the busy time less
+  `planned_path`), never on the frames' margin: the governor fills whatever frame it is given.
 - An `OfferRequest` carries no pressure: the heuristics reach the agent through its `target`.
 
 ## Hard rules
+- The scheduler has no budget clock and skips no family for time; an `Optional` family that can give way offers a cheap row.
 - The DCC lends envelopes and observes; it never chooses an agent's row (a developer pin aside) nor a data layout.
 - A new planning strategy is a `Proposer` behind the `Shield`, never a path around it.
 - A swap happens only at a frame start, at the family's place; no frame runs without a layer. Lock order:

@@ -27,7 +27,7 @@ use khora_core::agent::gorna::{
     StrategyId,
 };
 use khora_core::agent::{Agent, AgentImportance};
-use khora_core::lane::cost::{PerDevice, PerLink};
+use khora_core::lane::cost::{Cost, PerDevice, PerLink};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -40,6 +40,7 @@ pub(crate) mod in_quotes;
 mod plan;
 pub mod planning;
 mod round;
+mod round_paths;
 mod share;
 mod units;
 
@@ -47,6 +48,7 @@ use arbiter::Arbiter;
 use cost_book::CostBook;
 pub use decide::{decide, Bid, Round};
 use planning::{Planner, PlanningConfig};
+use round_paths::{kept_cost, path_of, RoundPaths};
 
 const MAX_STALLED_AGENTS: usize = 2;
 
@@ -130,6 +132,10 @@ pub struct GornaArbitrator {
     offers: Vec<Offer>,
     /// The last round's target time for the frame.
     target: Duration,
+    /// The last live round's critical paths; a replayed epoch has none.
+    paths: Option<RoundPaths>,
+    /// The target each round is also planned at, for its path alone.
+    least_target: Option<Duration>,
     /// Each agent's importance, as the last round read it, by agent.
     importance: Vec<(AgentId, AgentImportance)>,
     /// The bytes the last round let the agents hold on each device.
@@ -162,6 +168,8 @@ impl GornaArbitrator {
             runs: Vec::new(),
             offers: Vec::new(),
             target: Duration::ZERO,
+            paths: None,
+            least_target: None,
             importance: Vec::new(),
             memory: PerDevice::default(),
             known: Vec::new(),
@@ -211,6 +219,26 @@ impl GornaArbitrator {
     /// Returns the target time for the frame the last round shared.
     pub fn target(&self) -> Duration {
         self.target
+    }
+
+    /// Sets the `target` the next rounds are also planned at, for
+    /// [`least_path`](Self::least_path) alone: what is lent does not change.
+    pub fn set_least_target(&mut self, target: Option<Duration>) {
+        self.least_target = target;
+    }
+
+    /// Returns the critical path on each device of the rows the last round would
+    /// have planned at the [least target](Self::set_least_target).
+    ///
+    /// The floors' when nothing else fits it. `None` when none was asked.
+    pub fn least_path(&self) -> Option<PerDevice<Duration>> {
+        self.paths.and_then(|paths| paths.least)
+    }
+
+    /// Returns the last round's critical path on each device with the rows it
+    /// planned, `None` before any round.
+    pub fn planned_path(&self) -> Option<PerDevice<Duration>> {
+        self.paths.map(|paths| paths.planned)
     }
 
     /// Returns each agent's importance as the last round read it, by agent.
@@ -410,7 +438,7 @@ impl GornaArbitrator {
         for bid in &mut bids {
             cost_book::correct_bid(bid, &corrections, planning.caution);
         }
-        let mut decision = self.arbiter.decide(&Round {
+        let round = Round {
             epoch,
             trigger,
             target,
@@ -420,6 +448,26 @@ impl GornaArbitrator {
             background: &background,
             bids: &bids,
             planning: planning.clone(),
+        };
+        let mut decision = self.arbiter.decide(&round);
+        self.planned = planned_rows(&decision, &bids);
+        // An agent that offered nothing counts for nothing among the rows
+        // planned, and for its whole envelope in the least path: what a frame
+        // takes beyond the agents is then read too long, never too short.
+        let least = self.least_target.map(|target| {
+            let round = Round {
+                trigger: Trigger::Refresh,
+                target,
+                ..round.clone()
+            };
+            let planned = planned_rows(&self.arbiter.decide(&round), &bids);
+            path_of(&round, &self.offers, &corrections, &planned, kept_cost)
+        });
+        self.paths = Some(RoundPaths {
+            least,
+            planned: path_of(&round, &self.offers, &corrections, &self.planned, |_| {
+                Cost::default()
+            }),
         });
         // Each agent chooses its row by its own quotes: the envelopes are lent
         // in those units, and held to the plan at them.
@@ -435,7 +483,6 @@ impl GornaArbitrator {
                 caution: planning.caution,
             },
         );
-        self.planned = planned_rows(&decision, &bids);
         self.corrections = corrections;
         self.planning = planning;
         self.background = background;
@@ -463,6 +510,7 @@ impl GornaArbitrator {
         self.corrections = record.corrections.clone();
         self.planned = record.planned.clone();
         self.target = record.target;
+        self.paths = None;
     }
 
     /// Returns the envelope `agent` holds from the allocation in force.

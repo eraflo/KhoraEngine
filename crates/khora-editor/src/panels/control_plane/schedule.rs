@@ -23,11 +23,14 @@ use crate::widgets::panel_header::{paint_panel_header, panel_tab};
 use khora_tool_ui::widgets::with_alpha;
 
 impl ControlPlanePanel {
+    /// Paints over `rect` each phase with its `agents`, under the frame time
+    /// aimed for, `target_ms`.
     pub(super) fn paint_schedule_panel(
         &self,
         ui: &mut dyn UiBuilder,
         rect: [f32; 4],
         agents: &[AgentSnapshot],
+        target_ms: f32,
         theme: &UiTheme,
     ) {
         let [x, y, w, h] = rect;
@@ -52,7 +55,7 @@ impl ControlPlanePanel {
         );
         ui.paint_text_styled(
             [x + w - 14.0, y + 13.0],
-            "16.67ms target · per-phase timing WIP",
+            &format!("{target_ms:.2}ms target · per-phase timing WIP"),
             10.5,
             theme.text_muted,
             FontFamilyHint::Monospace,

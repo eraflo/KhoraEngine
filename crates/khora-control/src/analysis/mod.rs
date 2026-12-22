@@ -16,29 +16,25 @@
 //!
 //! See the book: concepts/gorna.md, "The heuristics".
 
-use crate::dcc_context::{DccContext, HardwareState};
+use crate::dcc_context::DccContext;
 use crate::metrics::MetricStore;
 use khora_core::platform::{BatteryLevel, ThermalStatus};
 use khora_core::telemetry::MetricId;
+use std::time::Duration;
 
 mod report;
 
 pub use report::AnalysisReport;
 
-/// The frame time aimed for by default (ms): 60 frames a second.
-const BASELINE_SETPOINT_MS: f32 = 16.66;
-/// The frame time aimed for under throttling heat or a low battery (ms).
-const RELAXED_SETPOINT_MS: f32 = 33.33;
-/// The frame time aimed for under critical heat or battery (ms).
-const CRITICAL_SETPOINT_MS: f32 = 50.0;
-/// Threshold (ms) above which frame time is considered problematic.
-const FRAME_TIME_WARN_THRESHOLD_MS: f32 = 18.0;
-/// Threshold (ms) above which frame time is critically high.
-const FRAME_TIME_CRITICAL_THRESHOLD_MS: f32 = 25.0;
-/// Threshold for frame time variance indicating stutter.
-const FRAME_TIME_VARIANCE_THRESHOLD: f32 = 4.0;
-/// Rising trend threshold (ms per sample window) triggering preemptive action.
-const FRAME_TIME_TREND_THRESHOLD: f32 = 2.0;
+/// The share of the setpoint above which the frame time is long.
+const FRAME_TIME_WARN_SHARE: f32 = 1.08;
+/// The share of the setpoint above which the frame time is critical.
+const FRAME_TIME_CRITICAL_SHARE: f32 = 1.5;
+/// The share of the setpoint the frame time deviates by when the engine stutters.
+const FRAME_TIME_DEVIATION_SHARE: f32 = 0.12;
+/// The share of the setpoint the frame time rises by, a sample window, when it
+/// is worth acting before it is long.
+const FRAME_TIME_TREND_SHARE: f32 = 0.12;
 /// CPU load threshold for triggering negotiation.
 const CPU_LOAD_CRITICAL: f32 = 0.95;
 /// GPU load threshold for triggering negotiation.
@@ -60,14 +56,15 @@ pub struct HeuristicEngine;
 impl HeuristicEngine {
     /// Runs every heuristic on the context and the metrics, and reports what they conclude.
     pub fn analyze(&self, context: &DccContext, store: &MetricStore) -> AnalysisReport {
+        let setpoint_ms = context.setpoint.as_secs_f32() * 1_000.0;
         let mut report = AnalysisReport {
-            suggested_latency_ms: setpoint_ms(&context.hardware),
+            suggested_latency_ms: setpoint_ms,
             ..AnalysisReport::default()
         };
 
         let mut pressure_count = analyze_thermal(context, &mut report);
         pressure_count += analyze_battery(context, &mut report);
-        pressure_count += analyze_frame_time(store, &mut report);
+        pressure_count += analyze_frame_time(store, setpoint_ms, &mut report);
         pressure_count += analyze_cpu(context, &mut report);
         pressure_count += analyze_gpu(context, &mut report);
         pressure_count += analyze_memory(context, &mut report);
@@ -78,35 +75,22 @@ impl HeuristicEngine {
     }
 }
 
-/// Returns the frame time the heuristics aim for, in ms: 60 frames a second,
-/// relaxed by heat or a low battery.
-///
-/// See the book: concepts/gorna.md, "The heuristics".
-pub fn setpoint_ms(hardware: &HardwareState) -> f32 {
-    let heat = match hardware.thermal {
-        ThermalStatus::Critical => CRITICAL_SETPOINT_MS,
-        ThermalStatus::Throttling => RELAXED_SETPOINT_MS,
-        ThermalStatus::Warm | ThermalStatus::Cool => BASELINE_SETPOINT_MS,
-    };
-    let battery = match hardware.battery {
-        BatteryLevel::Critical => CRITICAL_SETPOINT_MS,
-        BatteryLevel::Low => RELAXED_SETPOINT_MS,
-        BatteryLevel::High | BatteryLevel::Mains => BASELINE_SETPOINT_MS,
-    };
-    heat.max(battery)
+/// Returns the frames a second `context` aims for.
+fn rate(context: &DccContext) -> f32 {
+    1.0 / context.setpoint.as_secs_f32().max(f32::EPSILON)
 }
 
-/// Returns the GPU's load: the frames' mean GPU time over [`setpoint_ms`], at most 1.
+/// Returns the GPU's load: the frames' mean GPU time over `setpoint`, at most 1.
 ///
 /// `None` while no frame was timed on the GPU (a backend without timestamp
 /// queries): unknown, never 0. See the book: concepts/telemetry.md, "The
 /// graphics card".
-pub fn gpu_load(store: &MetricStore, hardware: &HardwareState) -> Option<f32> {
+pub fn gpu_load(store: &MetricStore, setpoint: Duration) -> Option<f32> {
     let gpu_ms = MetricId::new("frame", "gpu_ms");
     if store.get_sample_count(&gpu_ms) == 0 {
         return None;
     }
-    Some((store.get_average(&gpu_ms) / setpoint_ms(hardware)).clamp(0.0, 1.0))
+    Some((store.get_average(&gpu_ms) / (setpoint.as_secs_f32() * 1_000.0)).clamp(0.0, 1.0))
 }
 
 /// Reports the thermal state; returns the pressure sources it counted.
@@ -123,9 +107,10 @@ fn analyze_thermal(context: &DccContext, report: &mut AnalysisReport) -> u32 {
         ThermalStatus::Throttling => {
             log::warn!("Heuristic: Device is throttling. Recommending load reduction.");
             report.needs_negotiation = true;
-            report
-                .alerts
-                .push("Thermal: Throttling — capping to 30 FPS.".into());
+            report.alerts.push(format!(
+                "Thermal: Throttling — aiming for {:.0} FPS.",
+                rate(context)
+            ));
             1
         }
         ThermalStatus::Warm => {
@@ -148,11 +133,12 @@ fn analyze_battery(context: &DccContext, report: &mut AnalysisReport) -> u32 {
             1
         }
         BatteryLevel::Low => {
-            log::info!("Heuristic: Battery low — reducing target to 30 FPS.");
+            log::info!("Heuristic: Battery low.");
             report.needs_negotiation = true;
-            report
-                .alerts
-                .push("Battery: Low — capping to 30 FPS.".into());
+            report.alerts.push(format!(
+                "Battery: Low — aiming for {:.0} FPS.",
+                rate(context)
+            ));
             0
         }
         BatteryLevel::High | BatteryLevel::Mains => 0,
@@ -161,7 +147,7 @@ fn analyze_battery(context: &DccContext, report: &mut AnalysisReport) -> u32 {
 
 /// Reports the frame time, its stutter and its trend; returns the pressure
 /// sources it counted.
-fn analyze_frame_time(store: &MetricStore, report: &mut AnalysisReport) -> u32 {
+fn analyze_frame_time(store: &MetricStore, setpoint_ms: f32, report: &mut AnalysisReport) -> u32 {
     // The frame's critical path, from the frame reports.
     let frame_time_id = MetricId::new("frame", "critical_ms");
     let avg_frame_time = store.get_average(&frame_time_id);
@@ -170,33 +156,36 @@ fn analyze_frame_time(store: &MetricStore, report: &mut AnalysisReport) -> u32 {
         return 0;
     }
     let mut pressure_count = 0;
+    let critical_ms = FRAME_TIME_CRITICAL_SHARE * setpoint_ms;
+    let warn_ms = FRAME_TIME_WARN_SHARE * setpoint_ms;
 
-    if avg_frame_time > FRAME_TIME_CRITICAL_THRESHOLD_MS {
+    if avg_frame_time > critical_ms {
         log::warn!(
             "Heuristic: Frame time critically high ({:.2}ms). Forcing negotiation.",
             avg_frame_time
         );
         report.needs_negotiation = true;
         report.alerts.push(format!(
-            "FrameTime: CRITICAL — avg {:.2}ms exceeds {:.0}ms.",
-            avg_frame_time, FRAME_TIME_CRITICAL_THRESHOLD_MS
+            "FrameTime: CRITICAL — avg {:.2}ms exceeds {:.1}ms.",
+            avg_frame_time, critical_ms
         ));
         pressure_count += 1;
-    } else if avg_frame_time > FRAME_TIME_WARN_THRESHOLD_MS {
+    } else if avg_frame_time > warn_ms {
         log::debug!(
             "Heuristic: Frame time elevated ({:.2}ms). Triggering negotiation.",
             avg_frame_time
         );
         report.needs_negotiation = true;
         report.alerts.push(format!(
-            "FrameTime: Elevated — avg {:.2}ms above {:.0}ms threshold.",
-            avg_frame_time, FRAME_TIME_WARN_THRESHOLD_MS
+            "FrameTime: Elevated — avg {:.2}ms above {:.1}ms threshold.",
+            avg_frame_time, warn_ms
         ));
     }
 
     // ── Stutter Detection (variance) ─────────────────────────
     let variance = store.get_variance(&frame_time_id);
-    if variance > FRAME_TIME_VARIANCE_THRESHOLD {
+    let variance_threshold = (FRAME_TIME_DEVIATION_SHARE * setpoint_ms).powi(2);
+    if variance > variance_threshold {
         log::info!(
             "Heuristic: High frame time variance ({:.2}). Stutter detected.",
             variance
@@ -204,13 +193,13 @@ fn analyze_frame_time(store: &MetricStore, report: &mut AnalysisReport) -> u32 {
         report.needs_negotiation = true;
         report.alerts.push(format!(
             "Stutter: Variance {:.2} exceeds threshold {:.1}.",
-            variance, FRAME_TIME_VARIANCE_THRESHOLD
+            variance, variance_threshold
         ));
     }
 
     // ── Trend Analysis (preemptive) ──────────────────────────
     let trend = store.get_trend(&frame_time_id);
-    if trend > FRAME_TIME_TREND_THRESHOLD {
+    if trend > FRAME_TIME_TREND_SHARE * setpoint_ms {
         log::info!(
             "Heuristic: Frame time rising ({:+.2}ms trend). Preemptive negotiation.",
             trend

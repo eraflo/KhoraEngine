@@ -30,6 +30,10 @@ pub trait KhoraWindow: HasWindowHandle + HasDisplayHandle + Send + Sync {
     /// Returns the display's scale factor, used for HiDPI rendering.
     fn scale_factor(&self) -> f64;
 
+    /// Returns the refresh rate, in Hz, of the display the window is on; `None`
+    /// when the platform does not say.
+    fn refresh_rate_hz(&self) -> Option<f32>;
+
     /// Requests that the operating system schedule a redraw for the window.
     fn request_redraw(&self);
 

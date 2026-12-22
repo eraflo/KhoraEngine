@@ -22,7 +22,8 @@ use crate::agent_registry::AgentRegistry;
 use crate::analysis::{gpu_load, AnalysisReport, HeuristicEngine};
 use crate::budget_channel::BudgetChannel;
 use crate::cost_model::CostModel;
-use crate::dcc_context::{safety_ceiling, DccContext};
+use crate::dcc_context::DccContext;
+use crate::frame_target::{display, Cadence, MachinePace};
 use crate::gorna::GornaArbitrator;
 use crate::governor::FrameGovernor;
 use crate::metrics::MetricStore;
@@ -146,10 +147,17 @@ pub(super) struct DecisionLoop {
     pub(super) layout_advisor: LayoutAdvisor,
     /// Drives the global budget multiplier from the frames' critical paths,
     /// so the frame settles under its setpoint.
-    governor: FrameGovernor,
-    /// Whether the governor's last change still waits for an epoch to lend
-    /// it: it does not decide again on frames that never saw it.
-    change_unlent: bool,
+    pub(super) governor: FrameGovernor,
+    /// The periods of the display the machine needs for one frame.
+    pub(super) pace: MachinePace,
+    /// The cadence in force; `None` before the first tick.
+    pub(super) cadence: Option<Cadence>,
+    /// Whether the last change of the multiplier or the cadence still waits for an epoch.
+    ///
+    /// Nothing is decided again on frames that never saw it.
+    pub(super) change_unlent: bool,
+    /// Whether the last tick ran under a replay.
+    pub(super) replayed: bool,
     /// The epoch that lent the governor's last change: the governor reads
     /// only frames run under it or after it, or naming no epoch.
     pub(super) governed_from: Epoch,
@@ -202,6 +210,11 @@ impl DecisionLoop {
             *learnt = arbitrator.cost_book().export();
         }
         let governor = FrameGovernor::new(config.frame_governor);
+        let pace = MachinePace::new(
+            config.frame_governor.headroom,
+            Duration::try_from_secs_f32(config.frame_governor.memory_seconds.max(0.0))
+                .unwrap_or(Duration::MAX),
+        );
         Self {
             shared,
             config,
@@ -221,7 +234,10 @@ impl DecisionLoop {
             latest_wave_plan: Vec::new(),
             layout_advisor: LayoutAdvisor::default(),
             governor,
+            pace,
+            cadence: None,
             change_unlent: false,
+            replayed: false,
             governed_from: Epoch::default(),
             last_issued_multiplier: None,
             published_on: None,
@@ -251,11 +267,10 @@ impl DecisionLoop {
         let frames = self.ingest(event_rx);
         let (mut report, mut ctx_copy) = self.analyze();
 
-        // The governor's setpoint is the heuristics' target, before the
-        // forecast below tightens it: the forecast acts on what GORNA
-        // shares, and counting it in the governor's target as well
-        // would cut the same overrun twice.
-        let setpoint_ms = report.suggested_latency_ms;
+        // The governor aims for the cadence's setpoint, never the target the
+        // forecast below tightens: the forecast acts on what GORNA shares,
+        // and counting it in the governor's target as well would cut the
+        // same overrun twice.
         self.tighten_to_forecast(&mut report);
         if report.death_spiral_detected {
             self.epochs.raise(Trigger::Safety);
@@ -263,7 +278,7 @@ impl DecisionLoop {
             self.epochs.raise(Trigger::Pressure);
         }
 
-        let multiplier = self.govern(&frames, setpoint_ms, &mut report, &mut ctx_copy);
+        let multiplier = self.govern(&frames, &mut report, &mut ctx_copy);
 
         // A multiplier moved either way re-arbitrates: pressure drives
         // downgrades, this drives recovery once the frames have room.
@@ -300,13 +315,7 @@ impl DecisionLoop {
 
         // A replay publishes the recorded allocations, one a tick, in
         // order, until the trace is exhausted.
-        let replayed = self
-            .shared
-            .replay
-            .read()
-            .ok()
-            .and_then(|r| r.as_ref().and_then(|(t, c)| t.epochs.get(*c).cloned()));
-        if let Some(record) = replayed {
+        if let Some(record) = self.next_replayed() {
             self.replay(record, &agents, multiplier);
         } else {
             // A round stays open until a frame start lends its allocation:
@@ -366,6 +375,19 @@ impl DecisionLoop {
     /// the context they read.
     fn analyze(&mut self) -> (AnalysisReport, DccContext) {
         let mut ctx = self.shared.context.write_recovered();
+        let machine = self.pace.periods_of(display(&ctx.hardware).1);
+        let cadence = Cadence::of(&ctx.hardware, ctx.frame_target, machine);
+        if self.cadence.is_some_and(|before| before != cadence) {
+            log::info!(
+                "DCC: aiming for {:.2} ms a frame, {} period(s) of the display",
+                cadence.setpoint().as_secs_f64() * 1_000.0,
+                cadence.periods
+            );
+            self.epochs.raise(Trigger::FrameTarget);
+            self.change_unlent = true;
+        }
+        self.cadence = Some(cadence);
+        ctx.setpoint = cadence.setpoint();
         // The tracking allocator's figures give the memory pressure
         // the heuristics read.
         let mem_bytes = (self.store).get_average(&MetricId::new("memory", "current_bytes"));
@@ -375,7 +397,7 @@ impl DecisionLoop {
         // The frames' GPU time is the GPU's load while the renderer times
         // them; a monitor's reading stands in only while it does not.
         let frames_load = (self.frames_untimed_on_gpu < FRAME_TIME_MIN_SAMPLES)
-            .then(|| gpu_load(&self.store, &ctx.hardware))
+            .then(|| gpu_load(&self.store, cadence.setpoint()))
             .flatten();
         ctx.hardware.gpu_load = frames_load.or(self.monitor_gpu_load);
         let report = self.heuristic_engine.analyze(&ctx, &self.store);
@@ -408,59 +430,11 @@ impl DecisionLoop {
         }
     }
 
-    /// Feeds the tick's frames to the governor, lets it decide, and publishes
-    /// the budget multiplier; returns the multiplier.
-    ///
-    /// The governor decides only on frames its last change reached, and never
-    /// lowers with every agent at its floor; the safety ceiling caps what is
-    /// published. See the book: concepts/arbiter.md, "The cost model and the
-    /// frame governor".
-    fn govern(
-        &mut self,
-        frames: &[Duration],
-        setpoint_ms: f32,
-        report: &mut AnalysisReport,
-        ctx_copy: &mut DccContext,
-    ) -> f32 {
-        let setpoint = Duration::from_secs_f64(f64::from(setpoint_ms.max(0.0)) / 1_000.0);
-        // The planner reads its margin from the samples the governor
-        // keeps: no hitch, a load frame bounded.
-        for frame in frames {
-            if let Some(kept) = self.governor.observe(*frame, setpoint) {
-                self.arbitrator.planner_mut().observe_frame(kept, setpoint);
-            }
-        }
-        let frame_time_id = MetricId::new("frame", "critical_ms");
-        // A replay lends what was recorded, whatever the multiplier:
-        // the governor decides nothing on frames run under it.
-        let replaying = self.shared.replay.read().ok().is_some_and(|r| r.is_some());
-        if !self.change_unlent
-            && !replaying
-            && self.store.get_sample_count(&frame_time_id) >= FRAME_TIME_MIN_SAMPLES
-        {
-            let no_lever = (self.arbitrator)
-                .in_force()
-                .is_some_and(|allocation| !allocation.lever);
-            if let Some(next) = self.governor.decide(setpoint, no_lever) {
-                self.change_unlent = true;
-                report.alerts.push(format!(
-                    "Governor: budget multiplier → {next:.2} ({} frames this tick)",
-                    frames.len()
-                ));
-            }
-        }
-        let multiplier = self.governor.multiplier().min(safety_ceiling(ctx_copy));
-        ctx_copy.global_budget_multiplier = multiplier;
-        if let Ok(mut ctx) = self.shared.context.write() {
-            ctx.global_budget_multiplier = multiplier;
-        }
-        log::debug!(
-            "DCC governor: multiplier={:.3} (setpoint={:.2}ms, {} frames this tick)",
-            multiplier,
-            setpoint_ms,
-            frames.len()
-        );
-        multiplier
+    /// Returns the epoch a replay lends next, `None` when none is left or none runs.
+    pub(super) fn next_replayed(&self) -> Option<EpochRecord> {
+        let replay = self.shared.replay.read().ok()?;
+        let (trace, cursor) = replay.as_ref()?;
+        trace.epochs.get(*cursor).cloned()
     }
 
     /// Hands the allocation in force to a channel connected since the last tick.
@@ -485,21 +459,17 @@ impl DecisionLoop {
         if let Some(channel) = connected(&self.shared.budget_channel) {
             channel.publish_in_turn(allocation.clone());
         }
-        let exhausted = (self.shared.replay.write().ok()).is_some_and(|mut r| match r.as_mut() {
-            Some((trace, cursor)) => {
+        // Named here too: a replay filed in the middle of a tick came after
+        // the governor looked for one.
+        self.replayed = true;
+        if let Ok(mut replay) = self.shared.replay.write() {
+            if let Some((_, cursor)) = replay.as_mut() {
                 *cursor += 1;
-                *cursor >= trace.epochs.len()
             }
-            None => false,
-        });
+        }
         self.epochs.replayed(agents);
         self.epoch_frames.clear();
         self.epochs.set_in_force(allocation.epoch);
-        // Once the trace runs out, a live epoch opens for the
-        // engine as it is now, whatever the trace lent last.
-        if exhausted {
-            self.epochs.raise(Trigger::Refresh);
-        }
         // A replayed allocation was decided before the
         // governor's change: it does not lend it.
         self.last_issued_multiplier = Some(multiplier);
@@ -543,6 +513,10 @@ impl DecisionLoop {
         let in_force = (self.arbitrator.in_force())
             .map(|allocation| allocation.envelopes.clone())
             .unwrap_or_default();
+        // What the pace weighs a shorter frame by: read by the round itself.
+        let shorter = self.pace.shorter_frame(display(&ctx_copy.hardware).1);
+        self.arbitrator
+            .set_least_target(shorter.map(|frame| self.governor.least_of(frame)));
         let allocation = (self.arbitrator).allocate(ctx_copy, report, trigger, agents, &tick_hints);
         if let Some(view) = self.arbitrator.view(false) {
             self.shared.decision_watch.publish(view);

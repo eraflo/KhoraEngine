@@ -103,7 +103,7 @@ fn the_arbitrator_keeps_the_rows_it_planned() {
 /// 4 ms switch of `ash` to `Balanced`; `ash`'s `Balanced` learnt at
 /// 1.5 ± 0.25; `ash` planned at `Balanced` and `elm` at its floor; `ash` lent
 /// 7 ms and `elm` 2.5 ms.
-fn a_recorded_epoch() -> EpochRecord {
+pub(super) fn a_recorded_epoch() -> EpochRecord {
     let lent = |micros| Envelope {
         time: PerDevice {
             cpu: us(micros),

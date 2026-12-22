@@ -309,9 +309,10 @@ cargo run --release -p khora-sdk --example arbiter_eval [journal.json]
 Two pieces set the **target** a round shares, and the split between them is the heart
 of the control loop.
 
-The **heuristics** ([GORNA: the heuristics](./gorna.md#the-heuristics)) set a
-**setpoint**: the frame time to aim for, 16.66 ms by default, relaxed to 33.33 ms or
-50 ms by heat or a low battery. The **frame governor** (`khora_control::governor`)
+The **cadence** ([GORNA: the setpoint](./gorna.md#the-setpoint-whole-periods-of-the-display))
+gives a **setpoint**: the frame time to aim for, one period of the user's display, or
+several under heat, on a low battery, at the application's request or when the machine
+cannot hold one. The **frame governor** (`khora_control::governor`)
 then scales the share by a **budget multiplier**, from 0.3 to 1.0, so the frames'
 measured critical path settles under the setpoint. The round shares *setpoint ×
 multiplier*.
@@ -358,6 +359,39 @@ emergencies. Every move of the published multiplier, either way, opens an epoch
 (`Trigger::FrameGovernor`): pressure drives the downgrades, and this drives
 **recovery** — once frames have room, the multiplier climbs, envelopes grow, and agents
 upgrade again.
+
+### The machine's pace
+
+Some machines cannot hold the display's rate even with every agent at its floor. The
+governor has nothing left to lower, and frames that miss the beat by a little show for
+one period, then two. The **machine's pace** (`MachinePace`) then gives each frame one
+more period: a steady 72 frames a second reads better than an uneven 100.
+
+- **Slower:** the governor's settled estimate is over the setpoint and it has nothing left
+  to lower: every agent is at its floor, or the multiplier is at its lowest. One period
+  at a time, and never past 50 ms.
+- **Faster:** the frames cannot say when a shorter one would do, because the governor
+  raises quality until they fill the longer one. The pace asks the round instead: which
+  rows would it plan **in a frame one period shorter, with the governor at its lowest**?
+  Each round of a slowed machine is planned a second time at that target, for its path
+  alone; nothing of it is lent. When that path has fitted the shorter frame, less the 10 %
+  headroom, for 5 seconds of frame time without a break, the period is given back.
+
+What the frame would take is counted on each device apart, and every device must fit. The
+processor and the graphics card work at the same time: counted together, a long row on one
+would hide what the other does. On each device it is the sum of three times:
+
+1. this least path;
+2. what a frame takes **beyond the agents**: the device's measured time less the path of the
+   rows the round planned, read again at each settled estimate, whatever rows run;
+3. what frames held **in turn**, now by one device, now by another, take over the busiest
+   device's own mean.
+
+The paths count each row at the time it is learnt to take, without the margins a round adds
+to be safe. A heavy load therefore slows the pace while it lasts, and no longer. A replay
+moves no pace, and neither do the frames that ran under one.
+
+### The forecast
 
 The **cost model** forecasts. For each agent the DCC fits a `CostModel`,
 *c* · *f*(*n*) over *f* ∈ {1, *n*, *n* log *n*, *n*²}, on its reports: *n* is the
@@ -521,6 +555,27 @@ learnt rows; the spread likewise.
 > if *ê* > *τ* and a lever exists: *m*′ = max(*m* · max(*τ*/*ê*, 0.7), 0.3);
 > if *ê* < 0.85 *τ*: goal = min(*m τ*/*ê*, 1, ceiling − 0.06), *m*′ = *m* + max(0.25 (goal − *m*), 0.02), or goal when less than 0.02 would remain;
 > otherwise *m*′ = *m*.
+
+**The machine's pace.** With *P* the display's period, *k* the machine's periods and, on
+each device *d*: *L*<sub>d</sub> the path of the rows planned (each row at its quote times
+its learnt factor, nothing added), *M*<sub>d</sub> the path of the rows the same round
+would plan at the target 0.3 (*k* − 1) *P*, *t̂*<sub>d</sub> the estimate of the device's
+busy time over the frames that measured it, *b*<sub>d</sub> = max(0, *t̂*<sub>d</sub> −
+*L*<sub>d</sub>), and *u* = max(0, *ê* − max<sub>d</sub> *t̂*<sub>d</sub>):
+
+> if *ê* > *S* and (no lever exists or *m* = 0.3): *k*′ = min(max(*k*, *S*/*P*) + 1, *k*<sub>max</sub>), *k*<sub>max</sub> = max(1, ⌊51 ms / *P*⌋);
+> if *M*<sub>d</sub> + *b*<sub>d</sub> + *u* ≤ 0.9 (*k* − 1) *P* on every *d* throughout 5 s of frame time: *k*′ = *k* − 1;
+> otherwise *k*′ = *k*.
+
+The 51 ms are 50 with room for a 60 Hz display that reports 59.
+
+It does not cycle on a steady load. When a period is added to *k* − 1, the rows running are
+those planned at the lowest multiplier, or the floors: *L*<sub>d</sub> =
+*M*<sub>d</sub>. On the busiest device, *M*<sub>d</sub> + *b*<sub>d</sub> + *u* ≥
+*t̂*<sub>d</sub> + *u* ≥ *ê*, and the frame was late: *ê* > (*k* − 1) *P* > 0.9 (*k* − 1) *P*.
+In the longer frame *M* does not depend on the rows that run, and *b* and *u* measure the
+same work: the period is kept until the load, or the rows offered, change. Nothing is
+remembered of a load once it has passed.
 
 The round shares *S*′ · min(*m*′, safety ceiling), *S*′ being *S* tightened by the
 forecast ratio, at least 0.5.

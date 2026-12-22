@@ -44,39 +44,25 @@ impl Default for ExecutionTiming {
     }
 }
 
-/// How critical an agent is to the frame, so whether it may be skipped under pressure.
+/// How critical an agent is to the frame: what its quality weighs when the DCC shares the time.
 ///
-/// Only `Optional` is negotiable; the scheduler never drops `Critical` or
-/// `Important` work to save frame time.
+/// No agent is skipped to save frame time: under pressure each runs a cheaper
+/// row, down to its floor, and the least important give way first.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub enum AgentImportance {
-    /// Must execute — non-negotiable, never skipped. Skipping causes errors or corruption.
+    /// The frame is wrong without it.
     Critical,
-    /// Should execute — non-negotiable, never skipped.
+    /// The frame is poorer without it.
     Important,
-    /// Nice to have — negotiable: the only work the scheduler skips under pressure.
+    /// Nice to have: the first to give way.
     Optional,
-}
-
-impl AgentImportance {
-    /// Returns whether GORNA may skip this work under budget pressure: only `Optional`.
-    pub fn is_negotiable(self) -> bool {
-        matches!(self, AgentImportance::Optional)
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentImportance, ExecutionPhase, ExecutionTiming};
-
-    #[test]
-    fn only_optional_is_negotiable() {
-        assert!(!AgentImportance::Critical.is_negotiable());
-        assert!(!AgentImportance::Important.is_negotiable());
-        assert!(AgentImportance::Optional.is_negotiable());
-    }
+    use super::{ExecutionPhase, ExecutionTiming};
 
     /// **An agent runs in one phase, `OUTPUT` unless it says otherwise.**
     #[test]

@@ -23,6 +23,7 @@ mod decision;
 mod exact;
 mod importance;
 mod planning;
+mod round_paths;
 mod stalls;
 mod unpriced;
 
@@ -33,7 +34,7 @@ use khora_core::agent::gorna::protocol::{
     CostBasis, Envelope, Epoch, Offer, OfferRequest, OfferRow, Report,
 };
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::{Agent, AgentImportance, ExecutionTiming, Place};
+use khora_core::agent::{Agent, AgentImportance, ExecutionPhase, ExecutionTiming, Place};
 use khora_core::lane::cost::{Cost, PerDevice};
 use std::time::Instant;
 
@@ -255,6 +256,7 @@ struct Lent {
 struct Bidder {
     id: AgentId,
     importance: AgentImportance,
+    phase: ExecutionPhase,
     rows: Vec<OfferRow>,
     floor: StrategyId,
     health: f32,
@@ -272,6 +274,7 @@ impl Bidder {
         Self {
             id: AgentId::new(name),
             importance: AgentImportance::Important,
+            phase: ExecutionPhase::OUTPUT,
             rows,
             floor,
             health: 1.0,
@@ -294,6 +297,12 @@ impl Bidder {
 
     fn weighing(mut self, importance: AgentImportance) -> Self {
         self.importance = importance;
+        self
+    }
+
+    /// The same agent, run off the frame.
+    fn in_the_background(mut self) -> Self {
+        self.phase = ExecutionPhase::BACKGROUND;
         self
     }
 
@@ -367,6 +376,7 @@ impl Agent for Bidder {
 
     fn execution_timing(&self) -> ExecutionTiming {
         ExecutionTiming {
+            phase: self.phase,
             importance: self.importance,
             ..Default::default()
         }

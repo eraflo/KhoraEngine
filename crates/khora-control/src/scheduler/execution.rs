@@ -23,7 +23,6 @@ use super::{are_hard_dependencies_completed, AgentSelection, ExecutionScheduler}
 use khora_core::agent::completion::{AgentCompletionMap, CompletionOutcome};
 use khora_core::agent::gorna::protocol::Report;
 use khora_core::agent::gorna::AgentId;
-use khora_core::agent::timing::AgentImportance;
 use khora_core::agent::{AgentDependency, ExecutionPhase};
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::sync::LockExt;
@@ -84,13 +83,9 @@ impl ExecutionScheduler {
         // Read each agent's id and contention once.
         let metas = build_wave_metas(agents);
 
-        // Returns true if the agent should run (not budget-skipped, hard deps
-        // satisfied); marks the skip otherwise.
-        let gate = |id: AgentId, importance: AgentImportance, deps: &[AgentDependency]| -> bool {
-            if importance.is_negotiable() && self.is_under_budget_pressure() {
-                completion_map.mark(id, CompletionOutcome::Skipped);
-                return false;
-            }
+        // Returns true if the agent should run (hard deps satisfied); marks
+        // the skip otherwise.
+        let gate = |id: AgentId, deps: &[AgentDependency]| -> bool {
             if !are_hard_dependencies_completed(deps, completion_map) {
                 completion_map.mark(id, CompletionOutcome::Skipped);
                 return false;
@@ -105,7 +100,7 @@ impl ExecutionScheduler {
                 let id = metas[idx].id;
                 let known = agents[idx];
                 let place = &known.place;
-                if !gate(id, known.timing.importance, &known.timing.dependencies) {
+                if !gate(id, &known.timing.dependencies) {
                     continue;
                 }
                 let permit = metas[idx].contention.clone();
@@ -147,7 +142,7 @@ impl ExecutionScheduler {
                 .into_iter()
                 .filter(|&idx| {
                     let timing = &agents[idx].timing;
-                    gate(metas[idx].id, timing.importance, &timing.dependencies)
+                    gate(metas[idx].id, &timing.dependencies)
                 })
                 .collect();
             if runnable.is_empty() {
@@ -264,9 +259,5 @@ impl ExecutionScheduler {
         let host = Duration::from_secs_f64(ms.max(0.0) / 1_000.0);
         report.measured.cpu = report.measured.cpu.max(host);
         let _ = tx.try_send(TelemetryEvent::AgentReport(report));
-    }
-
-    fn is_under_budget_pressure(&self) -> bool {
-        self.frame_start.elapsed() > self.frame_budget
     }
 }

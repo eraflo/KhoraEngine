@@ -15,8 +15,10 @@
 //! The DCC service: its thread, what it ingests, its forecast, its frame
 //! governor, and the order it initializes agents in. The protocol it speaks
 //! to the agents is in `protocol.rs`; when it opens an epoch, in `epochs.rs`;
-//! how the governor drives the multiplier in `frame_governor.rs`, and the
-//! hardware monitor its thread reads in `hardware_monitor.rs`; what it learns
+//! how the governor drives the multiplier in `frame_governor.rs`, the frame
+//! time it aims for in `frame_target.rs`, how the machine's pace follows the
+//! frames in `pace_in_the_loop.rs`, and the hardware monitor its thread
+//! reads in `hardware_monitor.rs`; what it learns
 //! of the machine, seeded and published, in `learnt_costs.rs`; what it tells
 //! a tool of its last decision, in `decision_watch.rs`. The loop the
 //! governor closes through GORNA, simulated, is pinned by the evaluation's
@@ -25,9 +27,11 @@
 mod decision_watch;
 mod epochs;
 mod frame_governor;
+mod frame_target;
 mod gpu_load;
 mod hardware_monitor;
 mod learnt_costs;
+mod pace_in_the_loop;
 mod protocol;
 
 use super::forecast::forecast_frame_ms;

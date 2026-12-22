@@ -1412,6 +1412,7 @@ mod trait_items {
     fn khora_window_trait_items<T: khora_core::platform::window::KhoraWindow>() {
         let _ = <T as khora_core::platform::window::KhoraWindow>::inner_size;
         let _ = <T as khora_core::platform::window::KhoraWindow>::scale_factor;
+        let _ = <T as khora_core::platform::window::KhoraWindow>::refresh_rate_hz;
         let _ = <T as khora_core::platform::window::KhoraWindow>::request_redraw;
         let _ = <T as khora_core::platform::window::KhoraWindow>::clone_handle_arc;
         let _ = <T as khora_core::platform::window::KhoraWindow>::id;
@@ -1602,7 +1603,6 @@ fn module_agent_paths_still_resolve() {
         PhantomData::<khora_core::agent::timing::AgentImportance>,
     );
     let _ = agent_importance_variants as fn(&khora_core::agent::timing::AgentImportance);
-    let _ = khora_core::agent::timing::AgentImportance::is_negotiable;
     is_debug::<khora_core::agent::timing::AgentImportance>();
     is_clone::<khora_core::agent::timing::AgentImportance>();
     is_copy::<khora_core::agent::timing::AgentImportance>();

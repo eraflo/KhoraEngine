@@ -16,7 +16,7 @@
 //! before the first frame.
 
 use khora_agents::lane_agent::LaneAgent;
-use khora_control::{DccConfig, DccService};
+use khora_control::{DccConfig, DccService, FrameTarget};
 use khora_core::agent::ExecutionPhase;
 use khora_core::event::Channel;
 use khora_core::telemetry::TelemetryEvent;
@@ -137,6 +137,9 @@ impl<A: EngineApp> EngineBootstrap<A> {
             return;
         };
         self.app.provide(&mut runtime);
+        if let Some(target) = runtime.resources.get::<FrameTarget>() {
+            self.dcc.set_frame_target(*target);
+        }
         let shared = Arc::new(runtime);
         self.lane_agents = register_lane_agents(&self.dcc, &shared, &self.phase_order);
         refuse_stranded_agents(&self.dcc, &self.phase_order);

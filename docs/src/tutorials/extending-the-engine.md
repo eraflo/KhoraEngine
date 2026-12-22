@@ -195,7 +195,7 @@ pub const HEARTBEAT: AgentRegistration = khora_core::register_agent! {
     family: HeartbeatFamily,
     // TRANSFORM is the per-frame logic phase.
     phase: ExecutionPhase::TRANSFORM,
-    // Optional: the first work skipped under budget pressure.
+    // Optional: the first work to run a cheaper row under budget pressure.
     importance: AgentImportance::Optional,
     after: [],
     fixed_step: None,

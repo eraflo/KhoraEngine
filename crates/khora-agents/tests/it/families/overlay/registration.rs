@@ -107,7 +107,7 @@ fn each_overlay_is_its_own_family() {
 
 /// **The overlay agents are optional and run after the renderer.** Each
 /// registration is `OUTPUT`, after `Renderer`, `Optional` — debug and editor
-/// viz is what budget pressure drops first — in every mode, every frame; the
+/// viz weighs least when the frame is shared — in every mode, every frame; the
 /// agent built from it says so to the scheduler as one hard dependency.
 #[test]
 fn the_overlay_agents_are_optional_and_run_after_the_renderer() {

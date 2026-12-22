@@ -44,6 +44,17 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// Returns a plan that asks for `cost` and nothing else.
+    pub(super) fn at(cost: Cost) -> Self {
+        Self {
+            floor: cost,
+            row: None,
+            fixed: None,
+            ceiling: None,
+            out: Vec::new(),
+        }
+    }
+
     pub(super) fn of(bid: &Bid) -> Self {
         let rows = &bid.offer.rows;
         let floor_row = rows.iter().position(|row| row.id == bid.offer.floor);

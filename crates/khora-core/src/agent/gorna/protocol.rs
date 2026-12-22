@@ -46,6 +46,9 @@ pub enum Trigger {
     ForecastBreach,
     /// The frame governor changed the budget multiplier.
     FrameGovernor,
+    /// The frame time aimed for changed: another display, the application's
+    /// rate, heat, the battery, or what the machine can hold.
+    FrameTarget,
     /// An agent was registered or unregistered.
     AgentsChanged,
     /// The developer's modes or hints differ from those the last round read.

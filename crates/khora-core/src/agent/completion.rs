@@ -25,7 +25,7 @@ use crate::sync::LockExt;
 pub enum CompletionOutcome {
     /// The agent's run went to completion.
     Completed,
-    /// The agent was skipped (budget pressure, missing dep, etc.).
+    /// The agent was skipped (a dependency that did not complete, a family off).
     Skipped,
     /// The agent's run panicked. The scheduler caught it: the frame goes on, and
     /// whatever the agent wrote is dropped.

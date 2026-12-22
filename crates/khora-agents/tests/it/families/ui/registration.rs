@@ -62,7 +62,7 @@ fn the_ui_family_is_registered_once() {
 }
 
 /// **The UI registration runs in OUTPUT**, important — the interface is not
-/// debug viz, so it survives the budget pressure the overlays give way to —
+/// debug viz, so it weighs more than the overlays when the frame is shared —
 /// and after no agent: its pass loads the colour, and the pass order, not
 /// the agents' order, puts it after the scene. The agent built from it says
 /// so to the scheduler.

@@ -17,12 +17,18 @@
 use khora_sdk::editor_ui::*;
 use khora_sdk::DccContext;
 
-use super::{ControlPlanePanel, FrameSnapshot, Painter, FRAME_TARGET_MS};
+use super::{ControlPlanePanel, FrameSnapshot, Painter};
 use khora_tool_ui::widgets::paint;
 use khora_tool_ui::widgets::with_alpha;
 
 /// What the summary bar shows for a value nobody measured.
 pub(super) const UNKNOWN: &str = "—";
+
+/// Returns the frame time the DCC aims for, in ms: its default without a context.
+pub(super) fn frame_target_ms(dcc: Option<&DccContext>) -> f32 {
+    let setpoint = dcc.map_or(DccContext::default().setpoint, |context| context.setpoint);
+    setpoint.as_secs_f32() * 1_000.0
+}
 
 impl ControlPlanePanel {
     /// Paints the summary bar over `rect`: the DCC's state, `snap`, and the frame time's trend.
@@ -61,6 +67,7 @@ impl ControlPlanePanel {
             .unwrap_or_else(|| UNKNOWN.to_owned());
         let mult = dcc.map(|c| c.global_budget_multiplier).unwrap_or(1.0);
         // Two short lines, so the text does not run into the stats.
+        let target_ms = frame_target_ms(dcc);
         let sub_line1 = format!("khora-control · {} · budget×{:.2}", mode_str, mult,);
         let sub_line2 = format!(
             "{} agent{} · {:.0} fps · {:.2}/{:.2}ms",
@@ -68,7 +75,7 @@ impl ControlPlanePanel {
             if agent_count == 1 { "" } else { "s" },
             snap.fps,
             snap.frame_time_ms,
-            FRAME_TARGET_MS,
+            target_ms,
         );
         ui.paint_text_styled(
             [x + 40.0, y + 32.0],
@@ -96,7 +103,7 @@ impl ControlPlanePanel {
         let stats_x = x + brand_w.max(220.0);
         let stats_w = (w - brand_w.max(220.0) - 16.0).max(120.0);
         let cell_w = stats_w / 5.0;
-        let frame_frac = (snap.frame_time_ms / FRAME_TARGET_MS).clamp(0.0, 1.0);
+        let frame_frac = (snap.frame_time_ms / target_ms).clamp(0.0, 1.0);
         let frame_color = if frame_frac > 0.85 {
             theme.error
         } else if frame_frac > 0.6 {
@@ -111,7 +118,7 @@ impl ControlPlanePanel {
         let stats: [(&str, String, f32, [f32; 4]); 5] = [
             (
                 "FRAME BUDGET",
-                format!("{:.2} / {:.2}ms", snap.frame_time_ms, FRAME_TARGET_MS),
+                format!("{:.2} / {:.2}ms", snap.frame_time_ms, target_ms),
                 frame_frac,
                 frame_color,
             ),

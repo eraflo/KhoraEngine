@@ -53,6 +53,7 @@ mod every_pub_mod {
     use khora_control::cost_model as _;
     use khora_control::dcc_context as _;
     use khora_control::dcc_service as _;
+    use khora_control::frame_target as _;
     use khora_control::gorna as _;
     use khora_control::governor as _;
     use khora_control::metrics as _;
@@ -85,6 +86,7 @@ fn hardware_state_fields(h: &khora_control::dcc_context::HardwareState) {
         &h.total_vram,
         &h.current_ram_bytes,
         &h.memory_budget_bytes,
+        &h.display_hz,
     );
 }
 
@@ -94,7 +96,20 @@ fn context_fields(c: &khora_control::dcc_context::DccContext) {
         &c.inactive,
         &c.global_budget_multiplier,
         &c.memory_pressure,
+        &c.setpoint,
     );
+}
+
+fn cadence_fields(c: &khora_control::frame_target::Cadence) {
+    let _ = (&c.period, &c.periods);
+}
+
+/// Compiles only while `FrameTarget` has these variants and no other.
+fn frame_target_variants(t: &khora_control::frame_target::FrameTarget) {
+    match t {
+        khora_control::frame_target::FrameTarget::Display => {}
+        khora_control::frame_target::FrameTarget::Rate(_) => {}
+    }
 }
 
 fn cost_sample_fields(s: &khora_control::cost_model::CostSample) {
@@ -182,6 +197,8 @@ fn every_public_path_of_khora_control_still_resolves() {
     let _ = type_name::<khora_control::ExecutionScheduler>();
     let _ = type_name::<khora_control::DccConfig>();
     let _ = type_name::<khora_control::DccService>();
+    let _ = type_name::<khora_control::FrameTarget>();
+    let _ = type_name::<khora_control::Cadence>();
     same_type(
         PhantomData::<khora_control::AnalysisReport>,
         PhantomData::<khora_control::analysis::AnalysisReport>,
@@ -232,7 +249,6 @@ fn every_public_path_of_khora_control_still_resolves() {
     is_debug::<khora_control::analysis::AnalysisReport>();
     let _ = khora_control::analysis::HeuristicEngine::analyze;
     let _ = khora_control::analysis::gpu_load;
-    let _ = khora_control::analysis::setpoint_ms;
 
     // --- module `budget_channel`
     let _ = type_name::<khora_control::budget_channel::BudgetChannel>();
@@ -296,6 +312,29 @@ fn every_public_path_of_khora_control_still_resolves() {
     let _ = khora_control::cost_model::CostModel::predict_ms;
     let _ = khora_control::cost_model::CostModel::latest_ms;
 
+    // --- module `frame_target`
+    let _ = type_name::<khora_control::frame_target::FrameTarget>();
+    let _ = type_name::<khora_control::frame_target::Cadence>();
+    let _ = cadence_fields as fn(&khora_control::frame_target::Cadence);
+    let _ = frame_target_variants as fn(&khora_control::frame_target::FrameTarget);
+    same_type(
+        PhantomData::<khora_control::FrameTarget>,
+        PhantomData::<khora_control::frame_target::FrameTarget>,
+    );
+    same_type(
+        PhantomData::<khora_control::Cadence>,
+        PhantomData::<khora_control::frame_target::Cadence>,
+    );
+    is_default::<khora_control::frame_target::FrameTarget>();
+    is_copy::<khora_control::frame_target::FrameTarget>();
+    is_debug::<khora_control::frame_target::FrameTarget>();
+    is_partial_eq::<khora_control::frame_target::FrameTarget>();
+    is_copy::<khora_control::frame_target::Cadence>();
+    is_debug::<khora_control::frame_target::Cadence>();
+    is_eq::<khora_control::frame_target::Cadence>();
+    let _ = khora_control::frame_target::Cadence::of;
+    let _ = khora_control::frame_target::Cadence::setpoint;
+
     // --- module `gorna`
     let _ = type_name::<khora_control::gorna::GornaArbitrator>();
     let _ = khora_control::gorna::GornaArbitrator::new;
@@ -307,6 +346,9 @@ fn every_public_path_of_khora_control_still_resolves() {
     let _ = khora_control::gorna::GornaArbitrator::offers;
     let _ = khora_control::gorna::GornaArbitrator::background;
     let _ = khora_control::gorna::GornaArbitrator::target;
+    let _ = khora_control::gorna::GornaArbitrator::set_least_target;
+    let _ = khora_control::gorna::GornaArbitrator::least_path;
+    let _ = khora_control::gorna::GornaArbitrator::planned_path;
     let _ = khora_control::gorna::GornaArbitrator::allocate;
     let _ = khora_control::gorna::GornaArbitrator::reissue;
     let _ = khora_control::gorna::GornaArbitrator::cost_book_mut;
@@ -375,8 +417,13 @@ fn every_public_path_of_khora_control_still_resolves() {
     let _ = type_name::<khora_control::governor::FrameGovernor>();
     let _ = khora_control::governor::FrameGovernor::new;
     let _ = khora_control::governor::FrameGovernor::observe;
+    let _ = khora_control::governor::FrameGovernor::observe_busy;
     let _ = khora_control::governor::FrameGovernor::decide;
     let _ = khora_control::governor::FrameGovernor::multiplier;
+    let _ = khora_control::governor::FrameGovernor::settled_estimate;
+    let _ = khora_control::governor::FrameGovernor::settled_busy;
+    let _ = khora_control::governor::FrameGovernor::can_lower;
+    let _ = khora_control::governor::FrameGovernor::least_of;
     is_debug::<khora_control::governor::FrameGovernor>();
     is_clone::<khora_control::governor::FrameGovernor>();
 
@@ -432,6 +479,8 @@ fn every_public_path_of_khora_control_still_resolves() {
     let _ = khora_control::dcc_service::DccService::connect_budget_channel;
     let _ = khora_control::dcc_service::DccService::set_hardware_monitor;
     let _ = khora_control::dcc_service::DccService::hardware_monitor;
+    let _ = khora_control::dcc_service::DccService::set_display_hz;
+    let _ = khora_control::dcc_service::DccService::set_frame_target;
     let _ = khora_control::dcc_service::DccService::register_agent;
     let _ = khora_control::dcc_service::DccService::start;
     let _ = khora_control::dcc_service::DccService::stop;

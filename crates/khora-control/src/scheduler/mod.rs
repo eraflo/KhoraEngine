@@ -31,7 +31,7 @@ use lending::Ledger;
 use roster::Roster;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use waves::{build_wave_metas, partition_waves};
 
 mod background;
@@ -83,7 +83,6 @@ pub struct ExecutionScheduler {
     ledger: Ledger,
     phase_order: Vec<ExecutionPhase>,
     frame_start: Instant,
-    frame_budget: Duration,
     /// The last frame's output deck, kept for the engine's I/O boundary to drain.
     last_deck: OutputDeck,
     /// The deck before it, emptied: the one the next frame writes into.
@@ -142,7 +141,6 @@ impl ExecutionScheduler {
             ledger: Ledger::default(),
             phase_order: ExecutionPhase::DEFAULT_ORDER.to_vec(),
             frame_start: Instant::now(),
-            frame_budget: Duration::from_millis(16),
             last_deck: OutputDeck::new(),
             spare_deck: OutputDeck::new(),
             spare_bus: None,

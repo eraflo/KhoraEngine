@@ -42,8 +42,6 @@ const INSPECTOR_PANEL_WIDTH: f32 = 360.0;
 
 const AGENT_ROW_HEIGHT: f32 = 60.0;
 
-const FRAME_TARGET_MS: f32 = 16.67;
-
 /// How many recent frame-time samples the summary sparkline keeps.
 const FRAME_HISTORY: usize = 48;
 
@@ -238,6 +236,7 @@ impl EditorPanel for ControlPlanePanel {
             ui,
             [timeline_x, body_y, timeline_w, body_h],
             &agents,
+            summary::frame_target_ms(dcc_snap.as_ref()),
             &theme,
         );
         let decision = self.decision.as_ref().and_then(DecisionWatch::latest);

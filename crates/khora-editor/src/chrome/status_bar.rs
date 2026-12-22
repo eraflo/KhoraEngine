@@ -168,6 +168,8 @@ fn vsep_left(ui: &mut dyn UiBuilder, t: &UiTheme, x: f32, r: [f32; 4]) -> f32 {
 struct Snapshot {
     fps: f32,
     frame_time_ms: f32,
+    /// The frame time the DCC aims for, in ms.
+    frame_target_ms: f32,
     memory_used_mb: f32,
     cpu_load: f32,
     vram_mb: f32,
@@ -181,12 +183,12 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    /// Returns how healthy the frame loop is, as a `0..=1` ratio.
+    /// Returns how healthy the frame loop is: the frame rate over the one aimed for, `0..=1`.
     ///
     /// It drives the liveness dot through the thresholds every other health
     /// indicator uses.
     fn health(&self) -> f32 {
-        (self.fps / 60.0).clamp(0.0, 1.0)
+        (self.fps * self.frame_target_ms / 1_000.0).clamp(0.0, 1.0)
     }
 }
 
@@ -195,6 +197,7 @@ impl From<&EditorState> for Snapshot {
         Self {
             fps: s.status.fps,
             frame_time_ms: s.status.frame_time_ms,
+            frame_target_ms: s.status.frame_target_ms,
             memory_used_mb: s.status.memory_used_mb,
             cpu_load: s.status.cpu_load,
             vram_mb: s.status.vram_mb,

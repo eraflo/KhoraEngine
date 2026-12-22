@@ -13,8 +13,8 @@
 // limitations under the License.
 
 use super::*;
-use crate::dcc_context::HardwareState;
 use crate::metrics::MetricStore;
+use std::time::Duration;
 
 fn default_context() -> DccContext {
     DccContext::default()
@@ -22,6 +22,14 @@ fn default_context() -> DccContext {
 
 fn simulation_context() -> DccContext {
     DccContext::default()
+}
+
+/// A context aiming for frames of `ms` milliseconds.
+fn aiming_for(ms: f64) -> DccContext {
+    DccContext {
+        setpoint: Duration::from_secs_f64(ms / 1_000.0),
+        ..DccContext::default()
+    }
 }
 
 // ── Phase Heuristics ─────────────────────────────────────────────
@@ -53,7 +61,7 @@ fn test_default_latency_target() {
 #[test]
 fn test_thermal_throttling_triggers_negotiation() {
     let engine = HeuristicEngine;
-    let mut ctx = simulation_context();
+    let mut ctx = aiming_for(1_000.0 / 30.0);
     ctx.hardware.thermal = ThermalStatus::Throttling;
     let store = MetricStore::new();
 
@@ -65,7 +73,7 @@ fn test_thermal_throttling_triggers_negotiation() {
 #[test]
 fn test_thermal_critical_emergency() {
     let engine = HeuristicEngine;
-    let mut ctx = simulation_context();
+    let mut ctx = aiming_for(50.0);
     ctx.hardware.thermal = ThermalStatus::Critical;
     let store = MetricStore::new();
 
@@ -79,7 +87,7 @@ fn test_thermal_critical_emergency() {
 #[test]
 fn test_battery_low_caps_fps() {
     let engine = HeuristicEngine;
-    let mut ctx = simulation_context();
+    let mut ctx = aiming_for(1_000.0 / 30.0);
     ctx.hardware.battery = BatteryLevel::Low;
     let store = MetricStore::new();
 
@@ -91,13 +99,31 @@ fn test_battery_low_caps_fps() {
 #[test]
 fn test_battery_critical_aggressive_cap() {
     let engine = HeuristicEngine;
-    let mut ctx = simulation_context();
+    let mut ctx = aiming_for(50.0);
     ctx.hardware.battery = BatteryLevel::Critical;
     let store = MetricStore::new();
 
     let report = engine.analyze(&ctx, &store);
     assert!(report.needs_negotiation);
     assert!(report.suggested_latency_ms >= 50.0);
+}
+
+/// **An alert on heat or battery names the rate in force.** Aiming for 40 ms,
+/// two periods of a 50 Hz display, both say 25 frames a second, not 30.
+#[test]
+fn heat_and_battery_alerts_name_the_rate_in_force() {
+    let mut ctx = aiming_for(40.0);
+    ctx.hardware.thermal = ThermalStatus::Throttling;
+    ctx.hardware.battery = BatteryLevel::Low;
+
+    let report = HeuristicEngine.analyze(&ctx, &MetricStore::new());
+
+    for source in ["Thermal", "Battery"] {
+        let alert = (report.alerts.iter())
+            .find(|alert| alert.starts_with(source))
+            .unwrap_or_else(|| panic!("no {source} alert: {:?}", report.alerts));
+        assert!(alert.contains("25") && !alert.contains("30"), "{alert}");
+    }
 }
 
 // ── Frame Time Heuristics ────────────────────────────────────────
@@ -178,6 +204,82 @@ fn the_renderer_frame_time_metric_raises_nothing() {
     assert!(report.alerts.is_empty(), "{:?}", report.alerts);
 }
 
+/// Frames of `critical_ms`, one after the other, as the DCC files their reports.
+fn critical_frames(critical_ms: impl IntoIterator<Item = f32>) -> MetricStore {
+    let mut store = MetricStore::new();
+    for ms in critical_ms {
+        store.push(MetricId::new("frame", "critical_ms"), ms);
+    }
+    store
+}
+
+/// **The frame-time heuristics follow the setpoint.**
+///
+/// Frames of 30 ms are on time at 33.33 ms and ask for nothing; at 6.94 ms they
+/// are over half as long again as the setpoint, and critical.
+#[test]
+fn frame_time_heuristics_follow_the_setpoint() {
+    let store = critical_frames([30.0; 20]);
+
+    let relaxed = HeuristicEngine.analyze(&aiming_for(1_000.0 / 30.0), &store);
+    assert!(
+        !relaxed.needs_negotiation && relaxed.alerts.is_empty(),
+        "30 ms is on time at 33.33 ms: {:?}",
+        relaxed.alerts
+    );
+
+    let fast = HeuristicEngine.analyze(&aiming_for(1_000.0 / 144.0), &store);
+    assert!((fast.suggested_latency_ms - 6.944).abs() < 0.01);
+    assert!(fast.needs_negotiation);
+    assert!(
+        fast.alerts.iter().any(|alert| alert.contains("CRITICAL")),
+        "30 ms is critical at 6.94 ms: {:?}",
+        fast.alerts
+    );
+}
+
+/// **What counts as a long frame, a stutter or a rise is a share of the setpoint.**
+///
+/// At 33.33 ms a frame is long over 36 ms, frames stutter past 4 ms of standard
+/// deviation and rise past 4 ms a window: 35 ms frames, frames varying by 3 ms
+/// and frames rising by 3 ms raise nothing. At 6.94 ms the shares are 7.5, 0.83
+/// and 0.83 ms: 8 ms frames, frames varying by 1 ms and frames rising by 1 ms
+/// each ask for a negotiation.
+#[test]
+fn long_frames_stutter_and_trend_are_shares_of_the_setpoint() {
+    let varying = |around: f32, by: f32| {
+        critical_frames((0..20).map(move |i| if i % 2 == 0 { around - by } else { around + by }))
+    };
+    let rising = |from: f32, by: f32| {
+        critical_frames((0..20).map(move |i| if i < 10 { from } else { from + by }))
+    };
+
+    let relaxed = aiming_for(1_000.0 / 30.0);
+    for (what, store) in [
+        ("long", critical_frames([35.0; 20])),
+        ("varying", varying(30.0, 3.0)),
+        ("rising", rising(28.0, 3.0)),
+    ] {
+        let report = HeuristicEngine.analyze(&relaxed, &store);
+        assert!(report.alerts.is_empty(), "{what}: {:?}", report.alerts);
+    }
+
+    let fast = aiming_for(1_000.0 / 144.0);
+    for (alert, store) in [
+        ("FrameTime", critical_frames([8.0; 20])),
+        ("Variance", varying(6.0, 1.0)),
+        ("Trend", rising(5.5, 1.0)),
+    ] {
+        let report = HeuristicEngine.analyze(&fast, &store);
+        assert!(report.needs_negotiation, "{alert}");
+        assert!(
+            report.alerts.iter().any(|raised| raised.contains(alert)),
+            "{alert}: {:?}",
+            report.alerts
+        );
+    }
+}
+
 // ── Stutter Detection ────────────────────────────────────────────
 
 #[test]
@@ -241,19 +343,18 @@ fn gpu_frames(count: usize, gpu_ms: f32) -> MetricStore {
 
 /// **The GPU load is the frames' GPU time over the frame time aimed for.**
 ///
-/// 16 ms of GPU work against the 16.66 ms setpoint is a load of 0.96; the
-/// same work under a throttled device, aiming for 33.33 ms, is 0.48.
+/// 16 ms of GPU work against a 16.67 ms setpoint is a load of 0.96; the same
+/// work against 33.33 ms is 0.48.
 #[test]
 fn the_gpu_load_is_the_frames_gpu_time_over_the_setpoint() {
     let store = gpu_frames(10, 16.0);
-    let mut hardware = HardwareState::default();
+    let period = Duration::from_secs_f64(1.0 / 60.0);
 
-    let full = gpu_load(&store, &hardware).expect("the frames were timed on the GPU");
-    hardware.thermal = ThermalStatus::Throttling;
-    let throttled = gpu_load(&store, &hardware).expect("the frames were timed on the GPU");
+    let full = gpu_load(&store, period).expect("the frames were timed on the GPU");
+    let relaxed = gpu_load(&store, 2 * period).expect("the frames were timed on the GPU");
 
     assert!((full - 16.0 / 16.66).abs() < 0.01, "{full}");
-    assert!((throttled - 16.0 / 33.33).abs() < 0.01, "{throttled}");
+    assert!((relaxed - 16.0 / 33.33).abs() < 0.01, "{relaxed}");
 }
 
 /// **A GPU over the frame time aimed for is loaded fully, not more.**
@@ -261,29 +362,16 @@ fn the_gpu_load_is_the_frames_gpu_time_over_the_setpoint() {
 fn a_gpu_over_the_setpoint_is_loaded_fully() {
     let store = gpu_frames(10, 40.0);
 
-    assert_eq!(gpu_load(&store, &HardwareState::default()), Some(1.0));
+    assert_eq!(gpu_load(&store, Duration::from_millis(16)), Some(1.0));
 }
 
 /// **No frame timed on the GPU leaves its load unknown, not idle.**
 #[test]
 fn no_frame_timed_on_the_gpu_leaves_its_load_unknown() {
     assert_eq!(
-        gpu_load(&MetricStore::new(), &HardwareState::default()),
+        gpu_load(&MetricStore::new(), Duration::from_millis(16)),
         None
     );
-}
-
-/// **The setpoint is 60 frames a second, relaxed by heat or a low battery.**
-#[test]
-fn the_setpoint_is_relaxed_by_heat_or_a_low_battery() {
-    let mut hardware = HardwareState::default();
-    assert!((setpoint_ms(&hardware) - 16.66).abs() < 0.01);
-
-    hardware.battery = BatteryLevel::Low;
-    assert!((setpoint_ms(&hardware) - 33.33).abs() < 0.01);
-
-    hardware.thermal = ThermalStatus::Critical;
-    assert!((setpoint_ms(&hardware) - 50.0).abs() < 0.01);
 }
 
 // ── Memory Heuristics ────────────────────────────────────────────

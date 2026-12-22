@@ -339,6 +339,7 @@ impl EditorApp {
         if let Some(context) = &self.dcc_context {
             if let Ok(context) = context.read() {
                 state.status.cpu_load = context.hardware.cpu_load;
+                state.status.frame_target_ms = context.setpoint.as_secs_f32() * 1_000.0;
                 // The DCC is the authority: an unknown load reads unknown.
                 state.status.gpu_load = context.hardware.gpu_load;
             }

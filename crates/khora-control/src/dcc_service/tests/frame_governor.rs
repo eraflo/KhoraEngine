@@ -334,17 +334,14 @@ fn a_stable_agent_on_its_floor_leaves_the_multiplier_where_it_is() {
     );
 }
 
-/// **The governor does not move again on frames under a replayed allocation.**
+/// **The governor does not move on frames under a replayed allocation.**
 ///
 /// A replay of twenty recorded epochs, one a tick, each leaving a lever: their
 /// envelopes were decided when they were recorded, whatever the multiplier is
-/// now. Frames of 30 ms, over the target, pull the multiplier down from 1.0 to
-/// 0.7 — and no frame of the replay runs under that change: the replayed epochs
-/// do not carry it. The governor waits for an epoch that lends its move before
-/// it moves again, so the multiplier never goes under 0.7 while the replay
-/// lasts.
+/// now, and no frame of the replay would run under a change. Frames of 30 ms,
+/// over the target, leave the multiplier at 1.0 while the replay lasts.
 #[test]
-fn the_governor_does_not_move_again_on_frames_under_a_replayed_allocation() {
+fn the_governor_does_not_move_on_frames_under_a_replayed_allocation() {
     let (mut dcc, rx) = DccService::new(DccConfig {
         tick_rate: 20,
         ..Default::default()
@@ -366,21 +363,72 @@ fn the_governor_does_not_move_again_on_frames_under_a_replayed_allocation() {
     let tx = dcc.event_sender();
     dcc.start(rx);
 
-    let mut lowest = dcc.get_context().global_budget_multiplier;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while dcc.is_replaying() && std::time::Instant::now() < deadline {
+    let mut lowest = 1.0_f32;
+    let replay_over = wait_for(3, || {
         frames(&tx, 3, 30.0);
-        thread::sleep(Duration::from_millis(5));
-        lowest = lowest.min(dcc.get_context().global_budget_multiplier);
-    }
-    let replay_over = !dcc.is_replaying();
+        // Read before the replay is: one that runs out in between is live.
+        let multiplier = dcc.get_context().global_budget_multiplier;
+        let replaying = dcc.is_replaying();
+        if replaying {
+            lowest = lowest.min(multiplier);
+        }
+        !replaying
+    });
     dcc.stop();
 
     assert!(replay_over, "the replay runs out");
-    assert!(
-        lowest >= 0.7 - 1e-3,
-        "the multiplier moved again on frames no epoch lent its last move to: lowest {lowest}"
+    assert_eq!(lowest, 1.0, "the multiplier moved under the replay");
+}
+
+/// **The governor decides again once a replay runs out.**
+///
+/// The trace is left in place when its last epoch is lent, and `stop_replay` is
+/// never called. While its twenty epochs are replayed, frames of 17 ms, over
+/// the governor's target, leave the multiplier at 1.0; the live round after them
+/// lends the renderer its upgrade, and the same frames pull it down.
+#[test]
+fn the_governor_decides_again_once_a_replay_runs_out() {
+    let (mut dcc, rx) = recording(DccConfig::default());
+    let (agent, _ear) = Speaker::with_upgrade(
+        "renderer",
+        Duration::from_millis(2),
+        Duration::from_millis(8),
     );
+    dcc.register_agent(agent, 1.0);
+    let replayed: Vec<EpochRecord> = (1..=20)
+        .map(|epoch| {
+            let mut recorded = allocation(
+                epoch,
+                Trigger::Refresh,
+                vec![(AgentId::new("renderer"), cpu_envelope(8_000))],
+            );
+            recorded.lever = true;
+            record(recorded)
+        })
+        .collect();
+    dcc.replay_decisions(DecisionTrace { epochs: replayed });
+    let tx = dcc.event_sender();
+    dcc.start(rx);
+
+    let mut during = 1.0_f32;
+    let replay_over = wait_for(3, || {
+        frames(&tx, 3, 17.0);
+        let multiplier = dcc.get_context().global_budget_multiplier;
+        let replaying = dcc.is_replaying();
+        if replaying {
+            during = during.min(multiplier);
+        }
+        !replaying
+    });
+    let lowered = wait_for(3, || {
+        frames(&tx, 3, 17.0);
+        dcc.get_context().global_budget_multiplier < 1.0
+    });
+    dcc.stop();
+
+    assert!(replay_over, "the replay runs out");
+    assert_eq!(during, 1.0, "nothing is decided under the replay");
+    assert!(lowered, "live again, 17 ms frames pull the multiplier down");
 }
 
 /// **The DCC plans its rounds on the frames its governor keeps.**

@@ -48,6 +48,9 @@ pub struct WinitAppRunner<W: WindowProvider, A: EngineApp> {
     bootstrap: Option<BootstrapFn>,
     /// The engine's frame context, fetched from the runtime once.
     frame_context: Option<Arc<FrameContext>>,
+    /// The display's refresh rate the DCC was last told, in Hz; `None` before
+    /// the first reading, `Some(None)` for a display that gives none.
+    display_hz: Option<Option<f32>>,
 }
 
 impl<W: WindowProvider, A: EngineApp> WinitAppRunner<W, A> {
@@ -61,7 +64,25 @@ impl<W: WindowProvider, A: EngineApp> WinitAppRunner<W, A> {
             renderer: None,
             bootstrap: Some(Box::new(bootstrap)),
             frame_context: None,
+            display_hz: None,
         }
+    }
+
+    /// Tells the DCC the refresh rate of the display the window is on, when it changed.
+    fn follow_display(&mut self) {
+        let (Some(window), Some(dcc)) = (&self.window, self.engine.dcc()) else {
+            return;
+        };
+        let hz = window.as_khora_window().refresh_rate_hz();
+        if self.display_hz == Some(hz) {
+            return;
+        }
+        match hz {
+            Some(hz) => log::info!("Display: {hz:.2} Hz"),
+            None => log::warn!("Display: refresh rate unknown, aiming for 60 Hz"),
+        }
+        dcc.set_display_hz(hz);
+        self.display_hz = Some(hz);
     }
 
     /// Runs one frame: the engine's stages, with the app's hooks between them.
@@ -158,6 +179,7 @@ impl<W: WindowProvider, A: EngineApp> ApplicationHandler for WinitAppRunner<W, A
 
         let raw_window = window.clone_raw_window_arc();
         self.window = Some(window);
+        self.follow_display();
 
         // The first frame is painted while the window is still hidden, then
         // the window is shown: what appears is that frame — a tool's loading
@@ -182,6 +204,17 @@ impl<W: WindowProvider, A: EngineApp> ApplicationHandler for WinitAppRunner<W, A
         } else {
             false
         };
+
+        // The display may differ after a move, a change of scale, or a trip to
+        // the system's settings, which gives the focus back.
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Focused(true)
+        ) {
+            self.follow_display();
+        }
 
         match event {
             WindowEvent::CloseRequested => {

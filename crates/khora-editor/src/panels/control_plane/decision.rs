@@ -520,6 +520,7 @@ fn trigger_name(trigger: Trigger) -> &'static str {
         Trigger::Pressure => "Pressure",
         Trigger::ForecastBreach => "Forecast breach",
         Trigger::FrameGovernor => "Frame governor",
+        Trigger::FrameTarget => "Frame target",
         Trigger::AgentsChanged => "Agents changed",
         Trigger::PolicyChanged => "Policy changed",
         Trigger::AgentStalled => "Agent stalled",

@@ -119,7 +119,7 @@ pub mod tool_ui;
 // ─────────────────────────────────────────────────────────────────────
 
 // Control / DCC
-pub use khora_control::{DccConfig, DccService};
+pub use khora_control::{DccConfig, DccService, FrameTarget};
 // Which families run: the application switches them, the frame boundary
 // settles the switch.
 pub use khora_core::agent::Activation;

@@ -90,6 +90,7 @@ An epoch opens on a **trigger** (`Trigger`). Each one names who raises it:
 |---|---|
 | `Initial` | the DCC's first round, as soon as an agent is registered |
 | `Pressure` | a [heuristic](./gorna.md#the-heuristics) asks for a round: heat, battery, frame time, stutter, a rising trend, a loaded processor or graphics card, memory |
+| `FrameTarget` | the frame time aimed for changed: another display, the application's rate, heat, the battery, or the machine's pace |
 | `ForecastBreach` | the cost models forecast the frame over its target; the target the round shares is tightened to match, by at most half |
 | `FrameGovernor` | the [frame governor](./arbiter.md#the-cost-model-and-the-frame-governor) moved the budget multiplier, either way |
 | `AgentsChanged` | an agent came or went: a family switched on or off (`TelemetryEvent::ActivationChanged`), an agent registered or dropped |

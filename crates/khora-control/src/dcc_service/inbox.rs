@@ -20,6 +20,7 @@ use super::COST_MODEL_CAPACITY;
 use crate::cost_model::CostModel;
 use crossbeam_channel::Receiver;
 use khora_core::agent::gorna::protocol::{Epoch, FrameReport, Report, Trigger};
+use khora_core::lane::cost::PerDevice;
 use khora_core::sync::RwLockExt;
 use khora_core::telemetry::monitoring::{MonitoredResourceType, ResourceUsageReport};
 use khora_core::telemetry::{MetricId, TelemetryEvent};
@@ -32,12 +33,15 @@ use std::time::{Duration, Instant};
 const VRAM_HEADROOM: f64 = 0.1;
 
 impl DecisionLoop {
-    /// Drains the inbox; returns the critical paths of the frames reported
-    /// during this tick, in order.
+    /// Drains the inbox; returns the time each frame reported during this tick
+    /// kept each device busy, in order; `None` where it was not measured.
     ///
     /// They are what the governor observes once the tick's setpoint is known.
-    pub(super) fn ingest(&mut self, event_rx: &Receiver<TelemetryEvent>) -> Vec<Duration> {
-        let mut frames: Vec<Duration> = Vec::new();
+    pub(super) fn ingest(
+        &mut self,
+        event_rx: &Receiver<TelemetryEvent>,
+    ) -> Vec<PerDevice<Option<Duration>>> {
+        let mut frames: Vec<PerDevice<Option<Duration>>> = Vec::new();
         let journal = recording_since(&self.shared.decision_recording);
         if journal != self.frames_of {
             self.epoch_frames.clear();
@@ -52,7 +56,7 @@ impl DecisionLoop {
     fn ingest_event(
         &mut self,
         event: TelemetryEvent,
-        frames: &mut Vec<Duration>,
+        frames: &mut Vec<PerDevice<Option<Duration>>>,
         journal: Option<Instant>,
     ) {
         match event {
@@ -185,7 +189,7 @@ impl DecisionLoop {
     fn ingest_frame_report(
         &mut self,
         frame: &FrameReport,
-        frames: &mut Vec<Duration>,
+        frames: &mut Vec<PerDevice<Option<Duration>>>,
         journal: Option<Instant>,
     ) {
         let busy = &frame.busy;
@@ -210,7 +214,7 @@ impl DecisionLoop {
             // A frame run before the allocation that lent the governor's
             // last change measures nothing of it.
             if frame.epoch == Epoch::default() || frame.epoch >= self.governed_from {
-                frames.push(critical);
+                frames.push(*busy);
             }
             if journal.is_some() {
                 self.epoch_frames.push(critical);

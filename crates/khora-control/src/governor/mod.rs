@@ -16,6 +16,10 @@
 //! critical paths. Every time it counts is frame time — the sum of the frames
 //! it observed — never the wall clock.
 
+mod low_pass;
+
+use khora_core::lane::cost::{Device, PerDevice};
+use low_pass::LowPass;
 use std::time::Duration;
 
 /// The smallest change a decision makes: below it, the multiplier holds.
@@ -91,18 +95,14 @@ pub struct FrameGovernor {
     cfg: GovernorConfig,
     /// The multiplier in force.
     multiplier: f32,
-    /// The estimate of the frame, in seconds; `None` until a frame since the
-    /// last change was observed.
-    estimate: Option<f64>,
+    /// The estimate of the frame since the last change.
+    frame: LowPass,
+    /// The estimate of each device's busy time, over the frames that measured it.
+    busy: PerDevice<LowPass>,
     /// Frame time observed so far, in seconds: the governor's clock.
     clock: f64,
     /// Frames observed since the last change was lent.
     since_change: u32,
-    /// Frame time, in seconds, the estimate has measured since it started again.
-    ///
-    /// Until it spans `filter_seconds`, the estimate is a plain
-    /// duration-weighted mean, so no one frame weighs more than its share.
-    measured: f64,
     /// Consecutive frames over the setpoint since the last change.
     over: u32,
     /// Whether the last frame was over the setpoint.
@@ -118,10 +118,10 @@ impl FrameGovernor {
         Self {
             cfg,
             multiplier: cfg.output_max,
-            estimate: None,
+            frame: LowPass::default(),
+            busy: PerDevice::default(),
             clock: 0.0,
             since_change: 0,
-            measured: 0.0,
             over: 0,
             last_over: false,
             ceiling: None,
@@ -137,7 +137,30 @@ impl FrameGovernor {
     /// one after a long frame is load, and enters bounded. A frame that took
     /// no time is left out too. The planner reads its margin from the returned
     /// samples.
+    ///
+    /// The frame counts as the host's; [`observe_busy`](Self::observe_busy)
+    /// reads one measured on several devices.
     pub fn observe(&mut self, frame: Duration, setpoint: Duration) -> Option<Duration> {
+        let busy = PerDevice {
+            cpu: Some(frame),
+            ..PerDevice::default()
+        };
+        self.observe_busy(&busy, setpoint)
+    }
+
+    /// Observes one frame by the time it kept each device `busy`, as
+    /// [`observe`](Self::observe) does: its critical path is the longest.
+    ///
+    /// A device the frame did not measure keeps the estimate it had.
+    pub fn observe_busy(
+        &mut self,
+        busy: &PerDevice<Option<Duration>>,
+        setpoint: Duration,
+    ) -> Option<Duration> {
+        let frame = (Device::ALL.into_iter())
+            .filter_map(|device| device.get(busy))
+            .max()
+            .unwrap_or_default();
         let seconds = frame.as_secs_f64();
         // A frame that took no time measured nothing.
         if seconds <= 0.0 {
@@ -159,18 +182,14 @@ impl FrameGovernor {
         }
         let sample = seconds.min(bound.max(f64::MIN_POSITIVE));
         let filter = f64::from(self.cfg.filter_seconds).max(f64::MIN_POSITIVE);
-        // A mean weighted by each frame's length until the estimate spans
-        // the filter's time, then the low-pass over that time.
-        let alpha = if self.measured < filter {
-            seconds / (self.measured + seconds)
-        } else {
-            1.0 - (-seconds / filter).exp()
-        };
-        self.measured += seconds;
-        self.estimate = Some(match self.estimate {
-            Some(estimate) => estimate + alpha * (sample - estimate),
-            None => sample,
-        });
+        self.frame.take(sample, seconds, filter);
+        for device in Device::ALL {
+            let estimate = device.get_mut(&mut self.busy);
+            match device.get(busy) {
+                Some(time) => estimate.take(time.as_secs_f64().min(sample), seconds, filter),
+                None => estimate.miss(),
+            }
+        }
         Some(Duration::from_secs_f64(sample))
     }
 
@@ -184,11 +203,9 @@ impl FrameGovernor {
     /// [`lent`]: Self::lent
     pub fn decide(&mut self, setpoint: Duration, no_lever: bool) -> Option<f32> {
         let cfg = self.cfg;
-        let estimate = self.estimate?;
-        let settled = self.since_change >= cfg.settle_frames
-            && self.measured >= f64::from(cfg.filter_seconds);
+        let estimate = self.frame.estimate()?;
         let panic = self.over >= cfg.panic_frames;
-        if !(settled || panic) {
+        if !(self.has_settled() || panic) {
             return None;
         }
         let target = setpoint.as_secs_f64() * f64::from(1.0 - cfg.headroom);
@@ -246,10 +263,51 @@ impl FrameGovernor {
     /// Forgets what was measured: the estimate, and the counts toward
     /// settling and panic.
     fn restart(&mut self) {
-        self.estimate = None;
-        self.measured = 0.0;
+        self.frame = LowPass::default();
+        self.busy = PerDevice::default();
         self.since_change = 0;
         self.over = 0;
+    }
+
+    /// Returns the estimate of the frame, `None` until it has settled since the
+    /// last change.
+    ///
+    /// It has settled once `settle_frames` frames and `filter_seconds` were
+    /// measured.
+    pub fn settled_estimate(&self) -> Option<Duration> {
+        (self.frame.estimate())
+            .filter(|_| self.has_settled())
+            .map(Duration::from_secs_f64)
+    }
+
+    /// Returns the estimate of the time a frame keeps each device busy, once
+    /// [`settled_estimate`](Self::settled_estimate) has settled.
+    ///
+    /// A device the frames did not measure reads zero.
+    pub fn settled_busy(&self) -> Option<PerDevice<Duration>> {
+        self.settled_estimate()?;
+        let mut busy = PerDevice::default();
+        for device in Device::ALL {
+            let seconds = device.get(&self.busy).estimate().unwrap_or_default();
+            *device.get_mut(&mut busy) = Duration::from_secs_f64(seconds);
+        }
+        Some(busy)
+    }
+
+    /// Returns the least of a frame of `setpoint` the governor may lend.
+    pub fn least_of(&self, setpoint: Duration) -> Duration {
+        setpoint.mul_f64(f64::from(self.cfg.output_min.max(0.0)))
+    }
+
+    /// Returns whether the multiplier is above the lowest one it may take.
+    pub fn can_lower(&self) -> bool {
+        self.multiplier - self.cfg.output_min >= MIN_STEP - STEP_TOLERANCE
+    }
+
+    /// Returns whether enough was measured since the last change to decide on.
+    fn has_settled(&self) -> bool {
+        self.since_change >= self.cfg.settle_frames
+            && self.frame.measured() >= f64::from(self.cfg.filter_seconds)
     }
 
     /// Returns the multiplier in force.

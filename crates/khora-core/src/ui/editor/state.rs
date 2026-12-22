@@ -429,12 +429,15 @@ pub enum LogLevel {
 
 /// Status bar data displayed at the bottom of the editor.
 ///
-/// Refreshed each frame by the editor app; a field nothing reports stays at 0.
+/// Refreshed each frame by the editor app; a field nothing reports stays at 0,
+/// but the frame time aimed for: 60 frames a second.
 #[derive(Debug, Clone)]
 #[allow(missing_docs)]
 pub struct StatusBarData {
     pub fps: f32,
     pub frame_time_ms: f32,
+    /// The frame time the DCC aims for, in ms.
+    pub frame_target_ms: f32,
     pub entity_count: usize,
     pub memory_used_mb: f32,
     /// GPU draw calls last frame.
@@ -456,6 +459,7 @@ impl Default for StatusBarData {
         Self {
             fps: 0.0,
             frame_time_ms: 0.0,
+            frame_target_ms: 1_000.0 / 60.0,
             entity_count: 0,
             memory_used_mb: 0.0,
             draw_calls: 0,

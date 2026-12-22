@@ -73,6 +73,18 @@ impl KhoraWindow for WinitWindow {
         self.inner.scale_factor()
     }
 
+    /// Returns the refresh rate, in Hz, of the monitor the window is on.
+    ///
+    /// Windows answers 0 or 1 Hz for a display at its hardware's default rate:
+    /// neither names a rate.
+    fn refresh_rate_hz(&self) -> Option<f32> {
+        self.inner
+            .current_monitor()?
+            .refresh_rate_millihertz()
+            .filter(|millihertz| *millihertz > 1_000)
+            .map(|millihertz| millihertz as f32 / 1_000.0)
+    }
+
     /// Requests that the window be redrawn.
     fn request_redraw(&self) {
         self.inner.request_redraw();

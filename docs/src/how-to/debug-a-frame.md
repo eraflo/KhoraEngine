@@ -62,7 +62,10 @@ the editor.
 
 ### Step B — the target the round shared
 
-The heuristics set a setpoint (16.66 ms by default, relaxed by heat or a low battery);
+The setpoint is a whole number of the display's periods: one by default, more under heat,
+on a low battery, at the application's rate, or when the machine is late with every agent
+at its floor. The DCC logs each change (`DCC: aiming for … ms a frame, N period(s) of the
+display`) and opens a round as `FrameTarget`;
 the **frame governor** scales it by the **budget multiplier** shown in the summary bar
 (`budget×`). The DCC logs `DCC governor: multiplier=… (setpoint=…ms, N frames this
 tick)` at `debug`, and each change as the alert `Governor: budget multiplier → x`.
@@ -181,16 +184,13 @@ lane, was skipped. Check, in order:
 
 1. **Is it on?** A family switched off (`Activation`) runs nothing and is lent
    nothing; the summary bar lists the families off.
-2. **Is it `Optional`?** An `Optional` family (the grid, the wireframe, the gizmos)
-   is skipped on a frame whose scheduler has already run for more than 16 ms when
-   its turn comes. Lighten the frame, or register it `Important`.
-3. **Did what it follows run?** A family runs only if every family named in its
+2. **Did what it follows run?** A family runs only if every family named in its
    registration's `after` completed earlier in the same frame. One off, skipped or
    failed skips it too — and the families after it. A name that could never have
    run first (no family, the family itself, a later phase, a once-per-frame family
    named by a fixed-step one, a family at the background) or a cycle of names does
    not reach a frame: boot refuses it with a `BootError` naming both families.
-4. **A panic?** `agent … panicked; its work for this frame is dropped` at `error`:
+3. **A panic?** `agent … panicked; its work for this frame is dropped` at `error`:
    its run failed, its deck writes were dropped, and its agent falls back to a
    cheaper row.
 

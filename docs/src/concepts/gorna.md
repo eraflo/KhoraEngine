@@ -110,18 +110,17 @@ serialises a wave that could have run concurrently, and no test reddens.
 ## The heuristics
 
 Each tick, the heuristic engine (`HeuristicEngine::analyze`) runs a battery of
-independent heuristics, each a near-pure function of the telemetry it reads. Together
-they set the **setpoint** — the frame time to aim for, 16.66 ms (60 frames a second)
-by default — and say whether a round should open. A new heuristic adds to the others
-without touching them.
+independent heuristics, each a near-pure function of the telemetry it reads. They
+judge the frames against the **setpoint** — the frame time to aim for, below — and say
+whether a round should open. A new heuristic adds to the others without touching them.
 
 | Heuristic | Reads | Effect |
 |---|---|---|
-| **Thermal** | the heat state | throttling: 30 frames a second at most (33.33 ms); critical: 20 (50 ms). Both a pressure |
-| **Battery** | the battery level | low: 30 frames a second at most; critical: 20, and a pressure |
-| **Frame time** | the frames' critical path, from 10 frames on | above 18 ms: a round opens; above 25 ms: a pressure too |
-| **Stutter** | its variance | above 4 ms²: a round opens |
-| **Trend** | its slope | rising faster than 2 ms a window: a round opens before it stutters |
+| **Thermal** | the heat state | throttling and critical: a round opens, and a pressure; both also slow the cadence, below |
+| **Battery** | the battery level | low and critical: a round opens; critical is a pressure too; both also slow the cadence, below |
+| **Frame time** | the frames' critical path, from 10 frames on | above 1.08 × the setpoint: a round opens; above 1.5 ×: a pressure too |
+| **Stutter** | its variance | a deviation above 12 % of the setpoint: a round opens |
+| **Trend** | its slope | rising by more than 12 % of the setpoint a window: a round opens before it stutters |
 | **CPU load** | the processor's load | above 95 %: a round opens, and a pressure |
 | **GPU load** | the frames' GPU time over the setpoint | above 90 %: a round opens; above 95 %: a pressure too |
 | **Memory** | memory used against its budget | above 85 %: a round opens; above 95 %: a pressure too |
@@ -135,7 +134,42 @@ Without a GPU-timed frame among the last 10 (a backend without timestamp queries
 window that presents nothing) the load is a hardware monitor's, or unknown, not 0:
 on an unknown load the heuristic raises nothing, and counts no pressure.
 
-A setpoint the heuristics relax is a ceiling on the frame rate a round plans for; the
+### The setpoint: whole periods of the display
+
+A screen shows a new image at a fixed beat: 60 times a second for many, 144 or 240 for
+others. A frame faster than the beat is not seen, and one that falls between two beats
+waits for the next, so frames that last 4.8 beats show for 4, then 5, and motion
+stutters. The engine therefore aims for a **whole number of the display's periods**: its
+**cadence** (`khora_control::frame_target::Cadence`). It is one period unless something
+asks for more, and the slowest request wins:
+
+| What asks | How many periods |
+|---|---|
+| The application | the fewest that stay at or under its rate; one by default |
+| Heat | throttling: at most 30 frames a second; critical: at most 20 |
+| The battery | low: at most 30 frames a second; critical: at most 20 |
+| The machine | one more when it is late and nothing is left to lower ([the machine's pace](./arbiter.md#the-machines-pace)) |
+
+| Display | One period | At most 30 | At most 20 |
+|---|---|---|---|
+| 60 Hz | 16.67 ms | 2 periods, 30 a second | 3 periods, 20 a second |
+| 144 Hz | 6.94 ms | 5 periods, 28.8 a second | 8 periods, 18 a second |
+| 240 Hz | 4.17 ms | 8 periods, 30 a second | 12 periods, 20 a second |
+
+The window reads the display's rate when it opens, when it moves, when its scale changes
+and when it gets the focus back. A display that gives none is taken as 60 Hz, with a
+warning. A cadence that changes opens a round (`Trigger::FrameTarget`).
+
+An application that wants its own rate provides it; nothing provided follows the display:
+
+```rust
+fn provide(&self, runtime: &mut Runtime) {
+    // At most 30 frames a second, on any display.
+    runtime.resources.insert(FrameTarget::Rate(30.0));
+}
+```
+
+The setpoint bounds the frame a round plans for; the
 [frame governor](./arbiter.md#the-cost-model-and-the-frame-governor) then sets how
 much of it the agents are lent.
 
@@ -178,12 +212,19 @@ is a capability of the DCC service, not a mode: see
 *This part is for readers who want the loop stated precisely; the protocol's and the
 arbiter's guarantees are in their own pages.*
 
-**The setpoint.** With *θ*<sub>heat</sub> and *θ*<sub>battery</sub> each 0, 33.33 or
-50 ms as the table says, the setpoint is
-*S* = max(16.66, *θ*<sub>heat</sub>, *θ*<sub>battery</sub>) ms.
+**The setpoint.** Let *H* be the display's rate (60 when unknown) and
+*k*(*r*) = max(1, ⌈*H*/*r* − 0.01⌉) the periods that keep to at most *r* frames a
+second, the 0.01 forgiving a display that reports 59.94 for 60. With *r*<sub>app</sub>,
+*r*<sub>heat</sub> and *r*<sub>battery</sub> the rates asked for (*k* = 1 where none is)
+and *k*<sub>machine</sub> the machine's pace,
+
+> *k* = max(*k*(*r*<sub>app</sub>), *k*(*r*<sub>heat</sub>), *k*(*r*<sub>battery</sub>), *k*<sub>machine</sub>), *S* = *k* / *H*.
+
+*S* is a multiple of 1/*H* by construction, so under vertical sync each image shows for
+the same *k* periods.
 
 **The emergency.** Let *p* count the pressures raised in a tick (critical or
-throttling heat, critical battery, frames averaging over 25 ms, a processor over 95 %, a
+throttling heat, critical battery, frames averaging over 1.5 *S*, a processor over 95 %, a
 graphics card whose known load is over 95 %, memory over 95 %). The GPU's load is
 *g* = min(1, *t̄*<sub>gpu</sub> / *S*), *t̄*<sub>gpu</sub> the frames' mean GPU time,
 while one of the last 10 frames was timed on the GPU; otherwise a monitor's

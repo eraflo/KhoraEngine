@@ -20,6 +20,7 @@ use khora_sdk::khora_core::agent::gorna::protocol::{Envelope, Epoch, Offer, Offe
 use khora_sdk::khora_core::agent::{Agent, Place};
 use khora_sdk::khora_core::lane::cost::PerDevice;
 
+mod frame_target;
 mod inspector;
 
 /// **An agent is listed under the crate it was registered in.** The

@@ -14,6 +14,9 @@
 
 //! Context for the Dynamic Context Core.
 
+use crate::frame_target::FrameTarget;
+use std::time::Duration;
+
 pub use khora_core::platform::{BatteryLevel, ThermalStatus};
 
 /// Memory pressure at or above which the DCC clamps the budget multiplier to a
@@ -48,6 +51,8 @@ pub struct HardwareState {
     /// With `current_ram_bytes`, it gives
     /// [`memory_pressure`](DccContext::memory_pressure).
     pub memory_budget_bytes: Option<u64>,
+    /// The refresh rate of the display the window is on, in Hz; `None` while unknown.
+    pub display_hz: Option<f32>,
 }
 
 /// The complete context model used for strategic decision making.
@@ -71,6 +76,12 @@ pub struct DccContext {
     /// `0.0` when the budget is unset. Read by the heuristics and by
     /// [`safety_ceiling`].
     pub memory_pressure: f32,
+    /// The frame rate the application aims for.
+    pub frame_target: FrameTarget,
+    /// The frame time the DCC aims for, before the budget multiplier.
+    ///
+    /// Whole periods of the display, as [`Cadence`](crate::frame_target::Cadence) counts them.
+    pub setpoint: Duration,
 }
 
 impl Default for DccContext {
@@ -80,6 +91,8 @@ impl Default for DccContext {
             inactive: std::collections::BTreeSet::new(),
             global_budget_multiplier: 1.0,
             memory_pressure: 0.0,
+            frame_target: FrameTarget::Display,
+            setpoint: Duration::from_secs_f64(1.0 / 60.0),
         }
     }
 }

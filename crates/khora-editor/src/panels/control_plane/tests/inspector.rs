@@ -1133,6 +1133,7 @@ fn every_trigger_decider_and_constraint_is_named_in_words() {
         (Trigger::Pressure, "Pressure"),
         (Trigger::ForecastBreach, "Forecast breach"),
         (Trigger::FrameGovernor, "Frame governor"),
+        (Trigger::FrameTarget, "Frame target"),
         (Trigger::AgentsChanged, "Agents changed"),
         (Trigger::PolicyChanged, "Policy changed"),
         (Trigger::AgentStalled, "Agent stalled"),

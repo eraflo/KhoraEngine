@@ -32,6 +32,7 @@ mod editor_shader_sources;
 mod engine_names;
 mod frame_boundary;
 mod frame_report;
+mod frame_target;
 mod frame_target_reaches_lanes;
 mod game_and_machine_identity;
 mod game_saves;
