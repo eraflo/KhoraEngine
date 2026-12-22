@@ -140,8 +140,8 @@ fn assert_vec_close(actual: Vec3, expected: Vec3, what: &str) {
 /// The scales the scaled-camera tests run over: uniform, non-uniform.
 const SCALES: [Vec3; 2] = [Vec3::new(2.0, 2.0, 2.0), Vec3::new(0.5, 3.0, 1.5)];
 
-/// The view the renderer is handed and the view the lit pass is built around
-/// agree for a scaled camera.
+/// The active camera's view and the frame's primary view agree for a scaled
+/// camera.
 ///
 /// `extract_active_camera_view` and `primary_view` give the same
 /// view-projection at the same aspect, and the same position.
@@ -282,8 +282,8 @@ fn a_mirrored_camera_gives_the_same_view_proj_on_both_paths() {
     );
 }
 
-/// `camera_view_matrix` is the view `extract_active_camera_view` hands the
-/// renderer, so the two cannot drift apart.
+/// `camera_view_matrix` is the view `extract_active_camera_view` gives, so the
+/// two cannot drift apart.
 #[test]
 fn the_extracted_view_is_the_camera_view_matrix() {
     for scale in SCALES {
@@ -406,8 +406,8 @@ fn both_paths_pick_the_first_active_camera_past_an_inactive_one() {
     );
 }
 
-/// With no active camera, the renderer is handed no scene view, and the
-/// flows fall back to the editor's override view, unchanged.
+/// With no active camera, the scene gives no view, and the flows fall back to
+/// the editor's override view, unchanged.
 #[test]
 fn with_no_active_camera_the_primary_view_is_the_editor_override() {
     let mut world = World::new();
@@ -530,10 +530,10 @@ fn primary_view_of_a_broken_camera_ignores_the_editor_override() {
 
 // --- A camera set on the editor override ---------------------------------
 
-/// A camera set on the override gives the view built from it, and is kept
-/// whole; a view set alone carries no camera, and `None` clears both.
+/// A camera set on the override gives the view built from it, and `None`
+/// clears it.
 #[test]
-fn a_camera_set_on_the_override_gives_its_view_and_is_kept() {
+fn a_camera_set_on_the_override_gives_its_view_until_cleared() {
     let camera = khora_core::renderer::api::resource::ViewInfo::new(
         Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)),
         Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0)),
@@ -545,15 +545,7 @@ fn a_camera_set_on_the_override_gives_its_view_and_is_kept() {
     let view = editor.get().expect("a camera sets a view");
     assert_mat_close(view.view_proj, camera.view_projection_matrix(), "view_proj");
     assert_eq!(view.position, camera.camera_position);
-    let kept = editor.camera().expect("the camera is kept");
-    assert_eq!(kept.camera_position, camera.camera_position);
-
-    editor.set(Some(view));
-    assert!(
-        editor.camera().is_none(),
-        "a view set alone carries no camera"
-    );
 
     editor.set_camera(None);
-    assert!(editor.get().is_none() && editor.camera().is_none());
+    assert!(editor.get().is_none(), "no camera, no view");
 }

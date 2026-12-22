@@ -24,7 +24,7 @@ use khora_core::agent::completion::AgentCompletionMap;
 use khora_core::agent::completion::CompletionOutcome;
 use khora_core::agent::gorna::AgentId;
 use khora_core::agent::{Activation, ExecutionPhase};
-use khora_core::lane::{HostViews, LaneBus};
+use khora_core::lane::HostViews;
 use khora_core::sync::LockExt;
 use khora_core::telemetry::TelemetryEvent;
 use khora_core::Runtime;
@@ -77,20 +77,6 @@ impl ExecutionScheduler {
     /// fixed sub-step is a run of its own, with its own report. See the book:
     /// concepts/the-frame.md, "Fixed-timestep simulation and render interpolation".
     pub fn run_frame(&mut self, world: &mut World, runtime: Arc<Runtime>) {
-        self.run_frame_with(world, runtime, |_| {});
-    }
-
-    /// Runs one frame as [`run_frame`](Self::run_frame) does, handing `before_agents` the
-    /// frame's bus before any agent runs.
-    ///
-    /// The bus then holds the Flows' and the host's Views: the SDK prepares the renderer
-    /// from the camera View there, whatever agents run.
-    pub fn run_frame_with(
-        &mut self,
-        world: &mut World,
-        runtime: Arc<Runtime>,
-        before_agents: impl FnOnce(&LaneBus),
-    ) {
         // The frame start, unless the host began the frame itself.
         if !std::mem::take(&mut self.begun) {
             self.begin_frame(&runtime);
@@ -127,7 +113,6 @@ impl ExecutionScheduler {
         if let Some(host_views) = runtime.resources.get::<Arc<HostViews>>() {
             host_views.publish_into(&mut bus);
         }
-        before_agents(&bus);
 
         // The event pass: every agent whose place gathered a wake is woken
         // for it, once the bus is built and before any layer runs. A quiet

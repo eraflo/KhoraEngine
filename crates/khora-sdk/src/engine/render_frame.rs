@@ -98,22 +98,13 @@ impl<A: EngineApp> EngineCore<A> {
 
     /// Runs the scheduler's frame: the Substrate Pass, then every phase's layers.
     ///
-    /// The fourth stage. The renderer is prepared with the frame's camera before
-    /// any lane records a pass.
-    /// See the book: concepts/the-frame.md, "The six-stage descent".
+    /// The fourth stage. See the book: concepts/the-frame.md, "The six-stage descent".
     pub fn run_scheduler(&mut self, frame_runtime_arc: &Arc<Runtime>) {
         let Some(gw) = self.game_world.as_mut() else {
             return;
         };
-        let render_system = self
-            .runtime
-            .backends
-            .get::<Arc<Mutex<Box<dyn RenderSystem>>>>()
-            .cloned();
         if let Some(s) = self.scheduler.as_mut() {
-            s.run_frame_with(gw.inner_world_mut(), frame_runtime_arc.clone(), |bus| {
-                prepare_frame(render_system.as_ref(), bus)
-            });
+            s.run_frame(gw.inner_world_mut(), frame_runtime_arc.clone());
         }
     }
 
@@ -228,31 +219,6 @@ impl<A: EngineApp> EngineCore<A> {
             .backends
             .get::<Arc<Mutex<Box<dyn RenderSystem>>>>()
             .map(|arc| (*arc).clone())
-    }
-}
-
-/// Prepares the renderer with the frame's camera, before any lane records a pass.
-///
-/// Reads the [`CameraView`] the camera flow put on the bus; an active camera
-/// whose values make no image prepares nothing.
-///
-/// [`CameraView`]: khora_data::flow::CameraView
-fn prepare_frame(
-    render_system: Option<&Arc<Mutex<Box<dyn RenderSystem>>>>,
-    bus: &khora_core::lane::LaneBus,
-) {
-    let Some(render_system) = render_system else {
-        return;
-    };
-    let Some(Some(Ok(view))) = bus
-        .get::<khora_data::flow::CameraView>()
-        .map(|camera| camera.view.as_ref())
-    else {
-        return;
-    };
-    match render_system.lock() {
-        Ok(mut render_system) => render_system.prepare_frame(view),
-        Err(_) => log::error!("prepare_frame: RenderSystem mutex poisoned, frame not prepared"),
     }
 }
 

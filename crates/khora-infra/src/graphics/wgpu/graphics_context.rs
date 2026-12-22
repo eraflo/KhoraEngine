@@ -216,16 +216,6 @@ impl WgpuGraphicsContext {
         &self.queue
     }
 
-    /// Returns the colour the screen is cleared to before a frame.
-    pub(crate) fn get_clear_color(&self) -> wgpu::Color {
-        wgpu::Color {
-            r: 0.01,
-            g: 0.02,
-            b: 0.03,
-            a: 1.0,
-        }
-    }
-
     /// Returns the swapchain's size in pixels, as `(width, height)`.
     pub(crate) fn get_size(&self) -> (u32, u32) {
         (self.surface_config.width, self.surface_config.height)

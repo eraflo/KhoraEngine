@@ -25,7 +25,7 @@ mod assets_decoded_off_the_frame;
 mod assets_kept_by_pins;
 mod assets_made_in_code;
 mod camera_aspect_follows_target;
-mod camera_view_prepares_the_frame;
+mod camera_view_reaches_lanes;
 mod decision_watch_in_the_runtime;
 mod declared_components;
 mod editor_shader_sources;

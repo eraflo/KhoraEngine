@@ -27,9 +27,7 @@ pub struct Correction {
     /// How many runs of the row itself it was learnt from; 0 if never measured.
     ///
     /// At 0, `factor` and `spread` are borrowed from the agent's other rows, or
-    /// the default. A round plans with those two alone; a journal written
-    /// without `runs` reads 0.
-    #[serde(default)]
+    /// the default. A round plans with those two alone.
     pub runs: u32,
 }
 

@@ -16,6 +16,7 @@
 
 pub mod buffer;
 mod buffer_id;
+mod camera_uniform_data;
 mod index_format;
 mod sampler_descriptor;
 mod sampler_id;
@@ -27,6 +28,7 @@ mod texture_view_id;
 pub mod view;
 
 pub use self::buffer::*;
+pub use self::camera_uniform_data::CameraUniformData;
 pub use self::texture::*;
 pub use self::texture_format::{TextureColorSpace, TextureFormat};
 pub use self::view::*;

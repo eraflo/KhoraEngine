@@ -32,8 +32,8 @@ the input to every adaptive decision. See [Telemetry](../concepts/telemetry.md).
   (`crates/khora-infra/src/graphics/wgpu/profiler.rs`) that measures the **main pass** and the **frame
   total** on the graphics card, smoothed. Timestamps written in frame N are read at frame N + 2. The
   results land in the render system's `RenderStats` (`gpu_main_pass_time_ms`,
-  `gpu_frame_total_time_ms`, with `draw_calls` and `triangles_rendered`), read through
-  `RenderSystem::get_last_frame_stats`; no report carries them to the DCC.
+  `gpu_frame_total_time_ms`), read through `RenderSystem::get_last_frame_stats`; no report carries
+  them to the DCC.
 - **Memory.** `SaaTrackingAllocator`, the global allocator of every binary, counts every heap
   allocation; the `MemoryMonitor` publishes `memory:current_bytes`,
   `memory:bytes_allocated_lifetime` and `memory:net_allocations`. The renderer's device reports the

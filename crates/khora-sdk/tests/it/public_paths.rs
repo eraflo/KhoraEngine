@@ -1534,7 +1534,6 @@ mod glob_reexports {
     use khora_sdk::prelude::math::vector as _; // module
     use khora_sdk::renderer::gpu_scene::mesh as _; // module
     use khora_sdk::renderer::gpu_scene::model_uniforms as _; // module
-    use khora_sdk::renderer::gpu_scene::render_object as _; // module
     use khora_sdk::renderer::light::forward_plus as _; // module
     use khora_sdk::renderer::light::uniforms as _; // module
     use khora_sdk::renderer::resource::buffer as _; // module
@@ -1904,10 +1903,6 @@ fn glob_reexports_still_name_the_same_items() {
     same_type(
         PhantomData::<khora_sdk::renderer::gpu_scene::ModelUniforms>,
         PhantomData::<khora_core::renderer::api::gpu_scene::ModelUniforms>,
-    );
-    same_type(
-        PhantomData::<khora_sdk::renderer::gpu_scene::RenderObject>,
-        PhantomData::<khora_core::renderer::api::gpu_scene::RenderObject>,
     );
     // `khora_sdk::renderer::light` is `khora_core::renderer::light`: every item in it
     same_type(

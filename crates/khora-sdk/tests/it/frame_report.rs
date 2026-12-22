@@ -29,10 +29,9 @@ use khora_sdk::khora_core::lane::cost::{Cost, PerDevice};
 use khora_sdk::khora_core::math::Extent2D;
 use khora_sdk::khora_core::platform::window::KhoraWindow;
 use khora_sdk::khora_core::renderer::api::device::{
-    GpuFrameTime, GraphicsAdapterInfo, RenderSettings, RenderStats,
+    GpuFrameTime, GraphicsAdapterInfo, RenderStats,
 };
-use khora_sdk::khora_core::renderer::api::gpu_scene::RenderObject;
-use khora_sdk::khora_core::renderer::api::resource::{TextureFormat, TextureViewId, ViewInfo};
+use khora_sdk::khora_core::renderer::api::resource::{TextureFormat, TextureViewId};
 use khora_sdk::khora_core::renderer::error::RenderError;
 use khora_sdk::khora_core::renderer::traits::FrameTargets;
 use khora_sdk::khora_core::renderer::GraphicsDevice;
@@ -166,15 +165,6 @@ impl khora_sdk::RenderSystem for WaitingDisplay {
         Ok(Vec::new())
     }
     fn resize(&mut self, _width: u32, _height: u32) {}
-    fn prepare_frame(&mut self, _view_info: &ViewInfo) {}
-    fn render(
-        &mut self,
-        _renderables: &[RenderObject],
-        _view_info: &ViewInfo,
-        _settings: &RenderSettings,
-    ) -> Result<RenderStats, RenderError> {
-        Ok(RenderStats::default())
-    }
     fn get_last_frame_stats(&self) -> &RenderStats {
         &self.stats
     }
@@ -329,15 +319,6 @@ impl khora_sdk::RenderSystem for WaitingPresent {
         Ok(Vec::new())
     }
     fn resize(&mut self, _width: u32, _height: u32) {}
-    fn prepare_frame(&mut self, _view_info: &ViewInfo) {}
-    fn render(
-        &mut self,
-        _renderables: &[RenderObject],
-        _view_info: &ViewInfo,
-        _settings: &RenderSettings,
-    ) -> Result<RenderStats, RenderError> {
-        Ok(RenderStats::default())
-    }
     fn get_last_frame_stats(&self) -> &RenderStats {
         &self.stats
     }
@@ -542,15 +523,6 @@ impl khora_sdk::RenderSystem for TimedGpu {
         Ok(Vec::new())
     }
     fn resize(&mut self, _width: u32, _height: u32) {}
-    fn prepare_frame(&mut self, _view_info: &ViewInfo) {}
-    fn render(
-        &mut self,
-        _renderables: &[RenderObject],
-        _view_info: &ViewInfo,
-        _settings: &RenderSettings,
-    ) -> Result<RenderStats, RenderError> {
-        Ok(self.stats.clone())
-    }
     fn get_last_frame_stats(&self) -> &RenderStats {
         &self.stats
     }

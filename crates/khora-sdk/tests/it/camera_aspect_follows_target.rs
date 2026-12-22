@@ -264,22 +264,6 @@ impl khora_sdk::RenderSystem for TargetOfSize {
     fn resize(&mut self, width: u32, height: u32) {
         self.0 = Extent2D { width, height };
     }
-    fn prepare_frame(
-        &mut self,
-        _view_info: &khora_sdk::khora_core::renderer::api::resource::ViewInfo,
-    ) {
-    }
-    fn render(
-        &mut self,
-        _renderables: &[khora_sdk::khora_core::renderer::api::gpu_scene::RenderObject],
-        _view_info: &khora_sdk::khora_core::renderer::api::resource::ViewInfo,
-        _settings: &khora_sdk::khora_core::renderer::api::device::RenderSettings,
-    ) -> Result<
-        khora_sdk::khora_core::renderer::api::device::RenderStats,
-        khora_sdk::khora_core::renderer::error::RenderError,
-    > {
-        unimplemented!("not drawn")
-    }
     fn get_last_frame_stats(&self) -> &khora_sdk::khora_core::renderer::api::device::RenderStats {
         unimplemented!("not drawn")
     }

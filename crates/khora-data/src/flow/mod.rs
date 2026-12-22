@@ -19,7 +19,6 @@
 pub mod audio;
 mod audio_playback_writeback;
 mod behaviors;
-pub mod camera;
 pub mod companion;
 mod flow_context;
 pub mod physics;
@@ -36,7 +35,6 @@ pub mod ui;
 pub use audio::{
     AudioFlow, AudioPlaybackUpdate, AudioPlaybackWriteback, AudioSourceSnapshot, AudioView,
 };
-pub use camera::{CameraFlow, CameraView};
 pub use flow_context::FlowContext;
 pub use physics::{PhysicsFlow, PhysicsStepResult, PhysicsView};
 pub use prefab_catalog::{PrefabCatalogFlow, PrefabCatalogView};

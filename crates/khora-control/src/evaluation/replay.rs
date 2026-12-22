@@ -41,11 +41,8 @@ pub fn replay(trace: &DecisionTrace, arbiters: Arbiters) -> Replay {
     let mut same_as_recorded = 0;
     let mut previous: Option<&EpochRecord> = None;
     for record in &trace.epochs {
-        // A journal written before the envelopes in force were kept holds
-        // none: its epochs follow on from one another.
-        let continued = previous.is_some_and(|previous| {
-            record.in_force.is_empty() || previous.allocation.envelopes == record.in_force
-        });
+        let continued =
+            previous.is_some_and(|previous| previous.allocation.envelopes == record.in_force);
         let held = if continued {
             lent.as_ref()
                 .map(|allocation| allocation.envelopes.as_slice())
@@ -153,8 +150,7 @@ fn bids(record: &EpochRecord, held: Option<&[(AgentId, Envelope)]>) -> Vec<Bid> 
             .map(|(_, hints)| *hints)
             .unwrap_or_default()
     };
-    // A journal written before importance was kept weighs every agent as
-    // `Important`.
+    // An agent the round names no importance for weighs as `Important`.
     let importance = |agent: AgentId| {
         (record.importance.iter())
             .find(|(id, _)| *id == agent)

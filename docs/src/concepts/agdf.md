@@ -135,7 +135,7 @@ world's `instance_id` in the key is what keeps two worlds apart.
 
 Which Flows cache is an audit of their inputs. `AudioFlow`, `RenderFlow` and
 `ShadowFlow` cache. The others project every frame: `PhysicsFlow` (the simulation
-writes every frame), `UiFlow` (the target's size is not in its View), `CameraFlow`,
+writes every frame), `UiFlow` (the target's size is not in its View),
 `ScriptFlow`, `PrefabCatalogFlow` and `ReservationFlow`. `ScriptFlow` is the read
 half of the bridge between scripts and the world (`script_commands` is the write
 half): everything a behavior may read of the world this frame is in its View —

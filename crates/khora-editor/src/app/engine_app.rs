@@ -529,8 +529,7 @@ impl EngineApp for EditorApp {
         }
 
         // The flows fall back to this camera when no scene Camera is active
-        // (Editing forces them all inactive); the engine prepares the renderer
-        // with it, as with a scene camera.
+        // (Editing forces them all inactive).
         self.viewport_override.set_camera(Some(view_info.clone()));
 
         // Toggle the editor ground grid per-frame: it is editor chrome,

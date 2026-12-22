@@ -22,14 +22,12 @@ use crate::graphics::wgpu::resilience::{
     classify_acquire, surface_is_renderable, AcquireAction, SurfaceAcquireStatus,
 };
 use khora_core::platform::window::KhoraWindowHandle;
-use khora_core::renderer::api::command::{BindGroupId, BindGroupLayoutId};
 use khora_core::renderer::api::device::{BackendSelectionConfig, RenderStats};
 use khora_core::renderer::api::resource::{
-    BufferId, ImageAspect, TextureDescriptor, TextureDimension, TextureId, TextureUsage,
-    TextureViewDescriptor, TextureViewId, ViewInfo,
+    ImageAspect, TextureDescriptor, TextureDimension, TextureId, TextureUsage,
+    TextureViewDescriptor, TextureViewId,
 };
 use khora_core::renderer::api::resource::{SampleCount, TextureFormat};
-use khora_core::renderer::api::util::ShaderStageFlags;
 use khora_core::renderer::traits::{GpuProfiler, GraphicsBackendSelector};
 use khora_core::renderer::{GraphicsDevice, RenderError};
 use khora_core::telemetry::ResourceMonitor;
@@ -59,11 +57,6 @@ pub struct WgpuRenderSystem {
     last_frame_stats: RenderStats,
     gpu_profiler: Option<Box<dyn GpuProfiler>>,
     current_frame_view_id: Option<TextureViewId>,
-
-    // --- Camera Uniform Resources ---
-    camera_uniform_buffer: Option<BufferId>,
-    camera_bind_group: Option<BindGroupId>,
-    camera_bind_group_layout: Option<BindGroupLayoutId>,
 
     // --- Depth Buffer Resources ---
     depth_texture: Option<TextureId>,
@@ -113,21 +106,6 @@ impl fmt::Debug for WgpuRenderSystem {
                 &self.gpu_profiler.as_ref().map(|_| "GpuProfiler(...)"),
             )
             .field("current_frame_view_id", &self.current_frame_view_id)
-            .field(
-                "camera_uniform_buffer",
-                &self.camera_uniform_buffer.as_ref().map(|_| "Buffer(...)"),
-            )
-            .field(
-                "camera_bind_group",
-                &self.camera_bind_group.as_ref().map(|_| "BindGroup(...)"),
-            )
-            .field(
-                "camera_bind_group_layout",
-                &self
-                    .camera_bind_group_layout
-                    .as_ref()
-                    .map(|_| "BindGroupLayout(...)"),
-            )
             .finish()
     }
 }
@@ -153,9 +131,6 @@ impl WgpuRenderSystem {
             last_frame_stats: RenderStats::default(),
             gpu_profiler: None,
             current_frame_view_id: None,
-            camera_uniform_buffer: None,
-            camera_bind_group: None,
-            camera_bind_group_layout: None,
             depth_texture: None,
             depth_texture_view: None,
             active_frame_texture: None,
@@ -254,114 +229,9 @@ impl WgpuRenderSystem {
         let vram_monitor = device_arc as Arc<dyn ResourceMonitor>;
         let created_monitors: Vec<Arc<dyn ResourceMonitor>> = vec![vram_monitor];
 
-        self.initialize_camera_uniforms()?;
-
         self.create_depth_texture()?;
 
         Ok(created_monitors)
-    }
-
-    /// Creates the camera's uniform buffer, its layout and its bind group (group 0, binding 0).
-    fn initialize_camera_uniforms(&mut self) -> Result<(), RenderError> {
-        use khora_core::renderer::api::command::{
-            BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-            BindingResource, BindingType, BufferBinding, BufferBindingType,
-        };
-        use khora_core::renderer::api::resource::{
-            BufferDescriptor, BufferUsage, CameraUniformData,
-        };
-
-        let device = self.wgpu_device.as_ref().ok_or_else(|| {
-            RenderError::InitializationFailed("WGPU device not initialized".to_string())
-        })?;
-
-        let buffer_size = std::mem::size_of::<CameraUniformData>() as u64;
-
-        let buffer_descriptor = BufferDescriptor {
-            label: Some(std::borrow::Cow::Borrowed("Camera Uniform Buffer")),
-            size: buffer_size,
-            usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-            mapped_at_creation: false,
-        };
-
-        let uniform_buffer = device.create_buffer(&buffer_descriptor).map_err(|e| {
-            RenderError::InitializationFailed(format!(
-                "Failed to create camera uniform buffer: {:?}",
-                e
-            ))
-        })?;
-
-        let layout_entry = BindGroupLayoutEntry {
-            binding: 0,
-            visibility: ShaderStageFlags::VERTEX | ShaderStageFlags::FRAGMENT,
-            ty: BindingType::Buffer {
-                ty: BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-        };
-
-        let layout_descriptor = BindGroupLayoutDescriptor {
-            label: Some("Camera Bind Group Layout"),
-            entries: &[layout_entry],
-        };
-
-        let bind_group_layout = device
-            .create_bind_group_layout(&layout_descriptor)
-            .map_err(|e| {
-                RenderError::InitializationFailed(format!(
-                    "Failed to create camera bind group layout: {:?}",
-                    e
-                ))
-            })?;
-
-        let bind_group_entry = BindGroupEntry {
-            binding: 0,
-            resource: BindingResource::Buffer(BufferBinding {
-                buffer: uniform_buffer,
-                offset: 0,
-                size: None,
-            }),
-            _phantom: std::marker::PhantomData,
-        };
-
-        let bind_group_descriptor = BindGroupDescriptor {
-            label: Some("Camera Bind Group"),
-            layout: bind_group_layout,
-            entries: &[bind_group_entry],
-        };
-
-        let bind_group = device
-            .create_bind_group(&bind_group_descriptor)
-            .map_err(|e| {
-                RenderError::InitializationFailed(format!(
-                    "Failed to create camera bind group: {:?}",
-                    e
-                ))
-            })?;
-
-        self.camera_uniform_buffer = Some(uniform_buffer);
-        self.camera_bind_group_layout = Some(bind_group_layout);
-        self.camera_bind_group = Some(bind_group);
-
-        log::info!("Camera uniform resources initialized with abstract API");
-
-        Ok(())
-    }
-
-    /// Uploads the camera matrices of `view_info` to the uniform buffer, every frame.
-    fn update_camera_uniforms(&mut self, view_info: &ViewInfo) {
-        use khora_core::renderer::api::resource::CameraUniformData;
-
-        let uniform_data = CameraUniformData::from_view_info(view_info);
-
-        if let (Some(device), Some(buffer_id)) = (&self.wgpu_device, &self.camera_uniform_buffer) {
-            if let Err(e) =
-                device.write_buffer(*buffer_id, 0, bytemuck::cast_slice(&[uniform_data]))
-            {
-                log::warn!("Failed to write camera uniform data: {:?}", e);
-            }
-        }
     }
 
     /// Reconfigures the surface and its depth texture once the window's size has settled.

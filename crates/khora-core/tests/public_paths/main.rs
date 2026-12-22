@@ -3782,7 +3782,6 @@ mod paths_used_by_other_crates {
     use khora_core::renderer::api::device::GpuHook as _; // khora-infra
     use khora_core::renderer::api::device::GraphicsAdapterInfo as _; // khora-infra
     use khora_core::renderer::api::device::GraphicsBackendType as _; // khora-infra
-    use khora_core::renderer::api::device::RenderSettings as _; // khora-infra
     use khora_core::renderer::api::device::RenderStats as _; // khora-infra
     use khora_core::renderer::api::device::RendererDeviceType as _; // khora-infra
     use khora_core::renderer::api::frame::FrameContext as _; // khora-agents, khora-sdk
@@ -3793,7 +3792,6 @@ mod paths_used_by_other_crates {
     use khora_core::renderer::api::gpu_scene::GpuMesh as _; // khora-agents, khora-data, khora-io, khora-lanes
     use khora_core::renderer::api::gpu_scene::Mesh as _; // khora-data, khora-editor (as khora_sdk::khora_core::…), khora-io, khora-sdk
     use khora_core::renderer::api::gpu_scene::ModelUniforms as _; // khora-lanes
-    use khora_core::renderer::api::gpu_scene::RenderObject as _; // khora-infra
     use khora_core::renderer::api::ibl::fill_ibl_bind_group_entries as _; // khora-lanes
     use khora_core::renderer::api::ibl::ibl_bind_group_layout_entries as _; // khora-lanes
     use khora_core::renderer::api::ibl::IblGpuBindings as _; // khora-data, khora-lanes

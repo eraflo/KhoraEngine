@@ -286,8 +286,7 @@ fn a_journal_keeps_a_free_upgrades_price() {
     );
 }
 
-/// **A journal keeps whether an epoch left a lever**, and one written before
-/// the lever was recorded reads back as leaving none. A replay puts the
+/// **A journal keeps whether an epoch left a lever.** A replay puts the
 /// recorded allocation in force, and the frame governor reads its lever: an
 /// epoch that left one must not read back as all floors, nor the reverse.
 #[test]
@@ -299,20 +298,6 @@ fn a_journal_keeps_whether_an_epoch_left_a_lever() {
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
     assert!(read.epochs[0].allocation.lever, "written as {written}");
     assert!(!read.epochs[1].allocation.lever, "written as {written}");
-
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        epoch["allocation"]
-            .as_object_mut()
-            .expect("an allocation")
-            .remove("lever")
-            .expect("the lever is written");
-    }
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-    assert!(
-        read.epochs.iter().all(|epoch| !epoch.allocation.lever),
-        "a journal without levers leaves none"
-    );
 }
 
 /// **A journal naming an agent its table does not hold is refused**, with the
@@ -381,10 +366,9 @@ fn a_greedy_why() -> Why {
 }
 
 /// **A journal keeps why each epoch was decided, and what a switch of row
-/// cost**, and one written before it kept them reads back decided by the
-/// floors, nothing binding, nothing rejected, no switch measured. A replay
-/// or an evaluation reads the reasons and the switch costs back from the
-/// journal: an epoch that recorded them must not read back without them.
+/// cost.** A replay or an evaluation reads the reasons and the switch costs
+/// back from the journal: an epoch that recorded them must not read back
+/// without them.
 #[test]
 fn the_journal_keeps_the_why_and_the_switch() {
     let mut trace = journal(2);
@@ -400,33 +384,6 @@ fn the_journal_keeps_the_why_and_the_switch() {
         "written as {written}"
     );
     assert_eq!(read, trace, "every epoch reads back as written");
-
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        epoch
-            .as_object_mut()
-            .expect("an epoch")
-            .remove("why")
-            .expect("the why is written");
-        for report in epoch["reports"].as_array_mut().expect("the reports") {
-            report
-                .as_object_mut()
-                .expect("a report")
-                .remove("switch")
-                .expect("the switch is written");
-        }
-    }
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-    for epoch in &read.epochs {
-        assert_eq!(epoch.why.by, DecidedBy::Floors, "{:?}", epoch.why);
-        assert_eq!(epoch.why.binding, None, "{:?}", epoch.why);
-        assert!(epoch.why.rejected.is_empty(), "{:?}", epoch.why);
-        assert!(
-            epoch.reports.iter().all(|report| report.switch.is_none()),
-            "no switch measured: {:?}",
-            epoch.reports
-        );
-    }
 }
 
 /// **A journal names a refused upgrade's agent through its table.** Two
@@ -446,33 +403,6 @@ fn a_journal_names_a_refused_upgrades_agent_once() {
     assert_eq!(read, trace, "the reasons read back as written");
     assert_eq!(written.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
     assert_eq!(written.matches(BETA.name()).count(), 1, "{BETA} once");
-}
-
-/// **A journal written before the reasons reads each epoch's own trigger.**
-/// Its epochs were opened by `Initial`, then by `Overruns`: an epoch read
-/// back without a written `why` says it was opened by what its allocation
-/// says, not by `Initial`.
-#[test]
-fn an_older_journal_reads_each_epochs_own_trigger() {
-    let written = serde_json::to_string(&journal(3)).expect("a journal serialises");
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        epoch
-            .as_object_mut()
-            .expect("an epoch")
-            .remove("why")
-            .expect("the why is written");
-    }
-
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-
-    for epoch in &read.epochs {
-        assert_eq!(
-            epoch.why.trigger, epoch.allocation.trigger,
-            "epoch {:?}: {:?}",
-            epoch.allocation.epoch, epoch.why
-        );
-    }
 }
 
 /// `record` holding what its round read besides the offers and the
@@ -602,48 +532,6 @@ fn the_journal_keeps_the_rounds_inputs_and_the_frames() {
         serde_json::to_string(&journal_with_the_rounds_inputs(200)).expect("a journal serialises");
     assert_eq!(long.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
     assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
-}
-
-/// **A journal written before the rounds' inputs were kept reads without
-/// them.** Its epochs carry no importance, memory limits,
-/// background, time, frames nor envelopes in force: they read back empty,
-/// unknown and zero, and everything else as written.
-#[test]
-fn an_older_journal_reads_without_the_rounds_inputs() {
-    let trace = journal_with_the_rounds_inputs(2);
-    let written = serde_json::to_string(&trace).expect("a journal serialises");
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        let epoch = epoch.as_object_mut().expect("an epoch");
-        for field in [
-            "importance",
-            "memory",
-            "background",
-            "at",
-            "frames",
-            "in_force",
-        ] {
-            epoch
-                .remove(field)
-                .unwrap_or_else(|| panic!("the {field} is written: {written}"));
-        }
-    }
-
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-
-    assert_eq!(read.epochs.len(), 2);
-    for (read, written) in read.epochs.iter().zip(&trace.epochs) {
-        assert!(read.importance.is_empty(), "{:?}", read.importance);
-        assert_eq!(read.memory, PerDevice::default(), "no limit known");
-        assert!(read.background.is_empty(), "{:?}", read.background);
-        assert_eq!(read.at, Duration::ZERO);
-        assert_eq!(read.frames, FrameSummary::default());
-        assert!(read.in_force.is_empty(), "{:?}", read.in_force);
-        assert_eq!(read.allocation, written.allocation);
-        assert_eq!(read.offers, written.offers);
-        assert_eq!(read.reports, written.reports);
-        assert_eq!(read.why, written.why);
-    }
 }
 
 // ── What a round planned for ──────────────────────────────────────
@@ -781,37 +669,6 @@ fn the_journal_keeps_each_growth_to_the_bit() {
     }
 }
 
-/// **A journal written before the planning was kept reads no planning.** Its
-/// epochs carry no `planning`: they read back planning nothing beyond the
-/// frame, and everything else as written.
-#[test]
-fn an_older_journal_reads_no_planning() {
-    let mut trace = journal(2);
-    for epoch in &mut trace.epochs {
-        epoch.planning = a_planning();
-    }
-    let written = serde_json::to_string(&trace).expect("a journal serialises");
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        epoch
-            .as_object_mut()
-            .expect("an epoch")
-            .remove("planning")
-            .expect("the planning is written");
-    }
-
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-
-    assert_eq!(read.epochs.len(), 2);
-    for (read, written) in read.epochs.iter().zip(&trace.epochs) {
-        assert_eq!(read.planning, Planning::default());
-        assert_eq!(read.allocation, written.allocation);
-        assert_eq!(read.offers, written.offers);
-        assert_eq!(read.reports, written.reports);
-        assert_eq!(read.why, written.why);
-    }
-}
-
 // ── What each row's host time was corrected by ────────────────────
 
 /// **A correction is planned `caution` spreads above its factor.** A row
@@ -898,51 +755,6 @@ fn the_journal_keeps_each_corrections_runs() {
     assert_eq!(runs, vec![40, 0, 7], "written as {written}");
 }
 
-/// **A journal written before corrections counted their runs reads 0 runs.**
-/// Its corrections carry a factor and a spread only: each reads back with
-/// them as written and 0 runs, so nothing in it reads as measured.
-#[test]
-fn an_older_journal_reads_its_corrections_as_never_run() {
-    let mut trace = journal(2);
-    for epoch in &mut trace.epochs {
-        epoch.corrections = some_corrections();
-    }
-    let written = serde_json::to_string(&trace).expect("a journal serialises");
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    let mut removed = 0;
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        let corrections = epoch["corrections"]
-            .as_array_mut()
-            .unwrap_or_else(|| panic!("the corrections are written: {written}"));
-        for entry in corrections {
-            let correction = entry
-                .as_array_mut()
-                .and_then(|entry| entry.last_mut())
-                .and_then(|correction| correction.as_object_mut())
-                .unwrap_or_else(|| panic!("a correction is an object: {written}"));
-            correction
-                .remove("runs")
-                .unwrap_or_else(|| panic!("the runs are written: {written}"));
-            removed += 1;
-        }
-    }
-    assert_eq!(removed, 6, "every correction of both epochs");
-
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-
-    for (read, written) in read.epochs.iter().zip(&trace.epochs) {
-        assert_eq!(read.corrections.len(), written.corrections.len());
-        for ((agent, row, read), (named, id, recorded)) in
-            (read.corrections.iter()).zip(&written.corrections)
-        {
-            assert_eq!((agent, row), (named, id));
-            assert_eq!(read.factor.to_bits(), recorded.factor.to_bits());
-            assert_eq!(read.spread.to_bits(), recorded.spread.to_bits());
-            assert_eq!(read.runs, 0, "{agent}'s {row:?} reads no run");
-        }
-    }
-}
-
 /// **The journal keeps each row's correction.** The epoch whose round read
 /// them reads back every (agent, row, factor, spread) as written, each
 /// factor and spread to the bit — a replay decides again on them — and the
@@ -981,39 +793,6 @@ fn the_journal_keeps_each_rows_correction() {
     let long = serde_json::to_string(&long).expect("a journal serialises");
     assert_eq!(long.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
     assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
-}
-
-/// **A journal written with a per-agent calibration still reads.** Before
-/// each row was corrected, an epoch held one measured time per agent under
-/// `calibration`, and no `corrections`. Such a journal reads back with no
-/// correction, and everything else as written.
-#[test]
-fn an_older_journal_reads_its_calibration() {
-    let mut trace = journal(2);
-    for epoch in &mut trace.epochs {
-        epoch.corrections = some_corrections();
-    }
-    let written = serde_json::to_string(&trace).expect("a journal serialises");
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        let epoch = epoch.as_object_mut().expect("an epoch");
-        epoch
-            .remove("corrections")
-            .unwrap_or_else(|| panic!("the corrections are written: {written}"));
-        epoch.insert("calibration".to_owned(), serde_json::json!([[0, 2.5]]));
-    }
-
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-
-    assert_eq!(read.epochs.len(), 2);
-    for (read, written) in read.epochs.iter().zip(&trace.epochs) {
-        assert!(read.corrections.is_empty(), "{:?}", read.corrections);
-        assert_eq!(read.allocation, written.allocation);
-        assert_eq!(read.offers, written.offers);
-        assert_eq!(read.reports, written.reports);
-        assert_eq!(read.why, written.why);
-        assert_eq!(read.planning, written.planning);
-    }
 }
 
 // ── The rows each round planned ───────────────────────────────────
@@ -1058,39 +837,6 @@ fn the_journal_keeps_the_rows_planned() {
     assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
 }
 
-/// **A journal written before the rows planned were kept reads none.** Its
-/// epochs carry no `planned`: they read back planning no row, and everything
-/// else as written.
-#[test]
-fn an_older_journal_reads_none() {
-    let mut trace = journal(2);
-    for epoch in &mut trace.epochs {
-        epoch.planned = some_rows_planned();
-    }
-    let written = serde_json::to_string(&trace).expect("a journal serialises");
-    let mut older: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    for epoch in older["epochs"].as_array_mut().expect("the epochs") {
-        epoch
-            .as_object_mut()
-            .expect("an epoch")
-            .remove("planned")
-            .unwrap_or_else(|| panic!("the rows planned are written: {written}"));
-    }
-
-    let read = serde_json::from_value::<DecisionTrace>(older).expect("an older journal reads");
-
-    assert_eq!(read.epochs.len(), 2);
-    for (read, written) in read.epochs.iter().zip(&trace.epochs) {
-        assert!(read.planned.is_empty(), "{:?}", read.planned);
-        assert_eq!(read.allocation, written.allocation);
-        assert_eq!(read.offers, written.offers);
-        assert_eq!(read.reports, written.reports);
-        assert_eq!(read.why, written.why);
-        assert_eq!(read.planning, written.planning);
-        assert_eq!(read.corrections, written.corrections);
-    }
-}
-
 /// **A row planned for an agent named nowhere else reads back.** An epoch
 /// plans a row for an agent its allocation, offers and reports never name
 /// (an agent that offered a row and was then lent nothing): the journal's
@@ -1110,6 +856,107 @@ fn a_row_planned_for_an_agent_named_nowhere_else_reads_back() {
         vec![(OMEGA, StrategyId::HighPerformance)]
     );
     assert_eq!(read, trace, "every epoch reads back as written");
+}
+
+// ── A journal missing a field ─────────────────────────────────────
+
+/// **A journal missing a field is refused, and the error names the field.**
+///
+/// A journal of two epochs holding every input reads back; without any one of
+/// its fields in the second epoch — in the epoch itself, its allocation, its
+/// planning or a correction — it does not read at all. An absent field is
+/// never taken for an empty, null or zero one.
+#[test]
+fn a_journal_missing_a_field_is_refused() {
+    let mut trace = journal_with_the_rounds_inputs(2);
+    for epoch in &mut trace.epochs {
+        epoch.why = a_greedy_why();
+        epoch.planning = a_planning();
+        epoch.corrections = some_corrections();
+        epoch.planned = some_rows_planned();
+    }
+    let whole = serde_json::to_value(&trace).expect("a journal serialises");
+    let read = serde_json::from_value::<DecisionTrace>(whole.clone());
+    assert_eq!(read.expect("the whole journal reads back"), trace);
+
+    let epoch = "/epochs/1";
+    let mut wrong = Vec::new();
+    for (holder, field) in [
+        (epoch, "why"),
+        (epoch, "importance"),
+        (epoch, "memory"),
+        (epoch, "background"),
+        (epoch, "at"),
+        (epoch, "frames"),
+        (epoch, "in_force"),
+        (epoch, "planning"),
+        (epoch, "corrections"),
+        (epoch, "planned"),
+        ("/epochs/1/allocation", "lever"),
+        ("/epochs/1/planning", "caution"),
+        ("/epochs/1/corrections/0/2", "runs"),
+    ] {
+        let mut lacking = whole.clone();
+        lacking
+            .pointer_mut(holder)
+            .and_then(|holder| holder.as_object_mut())
+            .unwrap_or_else(|| panic!("{holder} is an object: {whole}"))
+            .remove(field)
+            .unwrap_or_else(|| panic!("{holder} holds `{field}`: {whole}"));
+
+        match serde_json::from_value::<DecisionTrace>(lacking) {
+            Ok(_) => wrong.push(format!("without `{field}`, it reads")),
+            Err(error) if !error.to_string().contains(&format!("`{field}`")) => {
+                wrong.push(format!("without `{field}`, the error is: {error}"));
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// **A journal missing a field that may hold nothing is refused as well.**
+///
+/// A price, a binding constraint, a run's quoted workload and a measured switch
+/// may each be `null`: written so, the journal reads back. Without the field,
+/// it does not read, and the error names it: an absent field is never taken for
+/// a `null` one.
+#[test]
+fn a_journal_missing_a_field_that_may_be_null_is_refused() {
+    let mut trace = journal(2);
+    let epoch = &mut trace.epochs[1];
+    epoch.allocation.price = None;
+    epoch.why.binding = None;
+    epoch.reports[0].workload = None;
+    epoch.reports[0].switch = None;
+    let whole = serde_json::to_value(&trace).expect("a journal serialises");
+    let read = serde_json::from_value::<DecisionTrace>(whole.clone());
+    assert_eq!(read.expect("the nulls read back"), trace);
+
+    let mut wrong = Vec::new();
+    for (holder, field) in [
+        ("/epochs/1/allocation", "price"),
+        ("/epochs/1/why", "binding"),
+        ("/epochs/1/reports/0", "workload"),
+        ("/epochs/1/reports/0", "switch"),
+    ] {
+        let mut lacking = whole.clone();
+        lacking
+            .pointer_mut(holder)
+            .and_then(|holder| holder.as_object_mut())
+            .unwrap_or_else(|| panic!("{holder} is an object: {whole}"))
+            .remove(field)
+            .unwrap_or_else(|| panic!("{holder} holds `{field}`: {whole}"));
+
+        match serde_json::from_value::<DecisionTrace>(lacking) {
+            Ok(_) => wrong.push(format!("without `{field}`, it reads")),
+            Err(error) if !error.to_string().contains(&format!("`{field}`")) => {
+                wrong.push(format!("without `{field}`, the error is: {error}"));
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 // ── The last decision, as a tool reads it ─────────────────────────

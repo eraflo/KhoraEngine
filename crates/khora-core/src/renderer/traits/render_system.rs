@@ -16,9 +16,8 @@ use std::sync::Arc;
 
 use crate::math::Extent2D;
 use crate::platform::window::KhoraWindow;
-use crate::renderer::api::device::{GraphicsAdapterInfo, RenderSettings, RenderStats};
-use crate::renderer::api::gpu_scene::RenderObject;
-use crate::renderer::api::resource::{TextureFormat, TextureViewId, ViewInfo};
+use crate::renderer::api::device::{GraphicsAdapterInfo, RenderStats};
+use crate::renderer::api::resource::{TextureFormat, TextureViewId};
 use crate::renderer::error::RenderError;
 use crate::renderer::GraphicsDevice;
 use crate::telemetry::ResourceMonitor;
@@ -71,27 +70,6 @@ pub trait RenderSystem: std::fmt::Debug + Send + Sync {
 
     /// Notifies the rendering system that the output window has been resized.
     fn resize(&mut self, new_width: u32, new_height: u32);
-
-    /// Prepares for a new frame.
-    ///
-    /// Updates per-frame uniforms (camera view-projection, etc.) before any
-    /// pass is recorded.
-    fn prepare_frame(&mut self, view_info: &ViewInfo);
-
-    /// Renders a single frame from a flat list of render objects.
-    ///
-    /// Serves code outside the agents (tests, demos); the engine's frames go
-    /// through the frame graph.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the frame cannot be acquired, recorded or submitted.
-    fn render(
-        &mut self,
-        renderables: &[RenderObject],
-        view_info: &ViewInfo,
-        settings: &RenderSettings,
-    ) -> Result<RenderStats, RenderError>;
 
     /// Returns a reference to the statistics of the last successfully rendered frame.
     fn get_last_frame_stats(&self) -> &RenderStats;

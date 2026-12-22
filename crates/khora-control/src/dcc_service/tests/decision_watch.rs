@@ -222,18 +222,18 @@ fn the_journal_records_the_rows_planned() {
 
 /// **A live round after a replay publishes its own decision.**
 ///
-/// A journal of one epoch, written before the rows planned were kept, is
-/// replayed to a recording DCC of `renderer` and `audio`; once it runs out, a
+/// A journal of one epoch, whose round planned no row, is replayed to a
+/// recording DCC of `renderer` and `audio`; once it runs out, a
 /// live round opens. The decision watch then holds that live round, as the
 /// journal recorded it — its epoch, past the replayed one, its target, its
 /// `why` and the rows it planned — and says it was decided live, not replayed.
 #[test]
 fn a_live_round_after_a_replay_publishes_its_own_decision() {
     let (mut dcc, rx) = a_recording_dcc_of_two_agents();
-    let mut older = a_recorded_epoch(41, 3_000);
-    older.planned = Vec::new();
+    let mut recorded = a_recorded_epoch(41, 3_000);
+    recorded.planned = Vec::new();
     dcc.replay_decisions(DecisionTrace {
-        epochs: vec![older],
+        epochs: vec![recorded],
     });
     dcc.start(rx);
 

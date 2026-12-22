@@ -39,8 +39,6 @@ pub struct Why {
 
 impl Default for Why {
     /// Decided by the floors, the first round, nothing binding or rejected.
-    ///
-    /// What a journal without reasons reads back as.
     fn default() -> Self {
         Self {
             by: DecidedBy::Floors,

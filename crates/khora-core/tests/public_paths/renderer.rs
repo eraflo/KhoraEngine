@@ -88,7 +88,6 @@ mod every_pub_mod {
     use khora_core::renderer::api::device::adapter as _;
     use khora_core::renderer::api::device::backend as _;
     use khora_core::renderer::api::device::gpu_hook as _;
-    use khora_core::renderer::api::device::settings as _;
     use khora_core::renderer::api::device::stats as _;
     use khora_core::renderer::api::frame as _;
     use khora_core::renderer::api::frame::frame_context as _;
@@ -96,7 +95,6 @@ mod every_pub_mod {
     use khora_core::renderer::api::gpu_scene as _;
     use khora_core::renderer::api::gpu_scene::mesh as _;
     use khora_core::renderer::api::gpu_scene::model_uniforms as _;
-    use khora_core::renderer::api::gpu_scene::render_object as _;
     use khora_core::renderer::api::ibl as _;
     use khora_core::renderer::api::ibl::bindings as _;
     use khora_core::renderer::api::ibl::bindings::offset as _;
@@ -353,15 +351,6 @@ fn gpu_hook_variants(x: &khora_core::renderer::api::device::gpu_hook::GpuHook) {
     }
 }
 
-fn render_settings_fields(x: &khora_core::renderer::api::device::settings::RenderSettings) {
-    let _ = (
-        &x.strategy,
-        &x.quality_level,
-        &x.show_wireframe,
-        &x.enable_gpu_timestamps,
-    );
-}
-
 fn shader_module_descriptor_fields(
     x: &khora_core::renderer::api::shader::module::ShaderModuleDescriptor<'static>,
 ) {
@@ -387,14 +376,9 @@ fn gpu_frame_time_fields(x: &khora_core::renderer::api::device::GpuFrameTime) {
 fn render_stats_fields(x: &khora_core::renderer::api::device::stats::RenderStats) {
     let _ = (
         &x.frame_number,
-        &x.cpu_preparation_time_ms,
-        &x.cpu_render_submission_time_ms,
         &x.gpu_main_pass_time_ms,
         &x.gpu_frame_total_time_ms,
         &x.gpu_frame,
-        &x.draw_calls,
-        &x.triangles_rendered,
-        &x.vram_usage_estimate_mb,
     );
 }
 
@@ -874,7 +858,7 @@ fn texture_view_id_fields(x: &khora_core::renderer::api::resource::texture::Text
     let _ = (&x.0,);
 }
 
-fn camera_uniform_data_fields(x: &khora_core::renderer::api::resource::view::CameraUniformData) {
+fn camera_uniform_data_fields(x: &khora_core::renderer::api::resource::CameraUniformData) {
     let _ = (&x.view_projection, &x.camera_position);
 }
 
@@ -987,15 +971,6 @@ fn mesh_fields(x: &khora_core::renderer::api::gpu_scene::mesh::Mesh) {
     );
 }
 
-fn render_object_fields(x: &khora_core::renderer::api::gpu_scene::render_object::RenderObject) {
-    let _ = (
-        &x.pipeline,
-        &x.vertex_buffer,
-        &x.index_buffer,
-        &x.index_count,
-    );
-}
-
 fn shadow_entries_fields(x: &khora_core::renderer::api::shadow::ShadowEntries) {
     let _ = (&x.0,);
 }
@@ -1035,14 +1010,6 @@ fn index_format_variants(x: &khora_core::renderer::api::resource::IndexFormat) {
     match x {
         khora_core::renderer::api::resource::IndexFormat::Uint16 => {}
         khora_core::renderer::api::resource::IndexFormat::Uint32 => {}
-    }
-}
-
-fn render_strategy_variants(x: &khora_core::renderer::api::device::RenderStrategy) {
-    match x {
-        khora_core::renderer::api::device::RenderStrategy::Forward => {}
-        khora_core::renderer::api::device::RenderStrategy::Deferred => {}
-        khora_core::renderer::api::device::RenderStrategy::Custom(..) => {}
     }
 }
 
@@ -1306,8 +1273,6 @@ mod trait_items {
     fn render_system_trait_items<T: khora_core::renderer::RenderSystem>() {
         let _ = <T as khora_core::renderer::RenderSystem>::init;
         let _ = <T as khora_core::renderer::RenderSystem>::resize;
-        let _ = <T as khora_core::renderer::RenderSystem>::prepare_frame;
-        let _ = <T as khora_core::renderer::RenderSystem>::render;
         let _ = <T as khora_core::renderer::RenderSystem>::get_last_frame_stats;
         let _ = <T as khora_core::renderer::RenderSystem>::supports_feature;
         let _ = <T as khora_core::renderer::RenderSystem>::get_adapter_info;
@@ -1759,17 +1724,6 @@ fn module_renderer_paths_still_resolve() {
     is_partial_eq::<khora_core::renderer::api::device::gpu_hook::GpuHook>();
     is_eq::<khora_core::renderer::api::device::gpu_hook::GpuHook>();
     is_hash::<khora_core::renderer::api::device::gpu_hook::GpuHook>();
-    let _ = type_name::<khora_core::renderer::api::device::settings::RenderSettings>();
-    let _ = type_name::<khora_core::renderer::api::device::RenderSettings>();
-    same_type(
-        PhantomData::<khora_core::renderer::api::device::RenderSettings>,
-        PhantomData::<khora_core::renderer::api::device::settings::RenderSettings>,
-    );
-    let _ =
-        render_settings_fields as fn(&khora_core::renderer::api::device::settings::RenderSettings);
-    is_debug::<khora_core::renderer::api::device::settings::RenderSettings>();
-    is_clone::<khora_core::renderer::api::device::settings::RenderSettings>();
-    is_default::<khora_core::renderer::api::device::settings::RenderSettings>();
     let _ =
         type_name::<khora_core::renderer::api::shader::module::ShaderModuleDescriptor<'static>>();
     let _ = type_name::<khora_core::renderer::api::shader::ShaderModuleDescriptor<'static>>();
@@ -2684,21 +2638,15 @@ fn module_renderer_paths_still_resolve() {
     is_partial_eq::<khora_core::renderer::api::resource::texture::TextureViewId>();
     is_eq::<khora_core::renderer::api::resource::texture::TextureViewId>();
     is_hash::<khora_core::renderer::api::resource::texture::TextureViewId>();
-    let _ = type_name::<khora_core::renderer::api::resource::view::CameraUniformData>();
     let _ = type_name::<khora_core::renderer::api::resource::CameraUniformData>();
-    same_type(
-        PhantomData::<khora_core::renderer::api::resource::CameraUniformData>,
-        PhantomData::<khora_core::renderer::api::resource::view::CameraUniformData>,
-    );
-    let _ = camera_uniform_data_fields
-        as fn(&khora_core::renderer::api::resource::view::CameraUniformData);
-    let _ = khora_core::renderer::api::resource::view::CameraUniformData::from_view_info;
-    let _ = khora_core::renderer::api::resource::view::CameraUniformData::as_bytes;
-    is_debug::<khora_core::renderer::api::resource::view::CameraUniformData>();
-    is_clone::<khora_core::renderer::api::resource::view::CameraUniformData>();
-    is_copy::<khora_core::renderer::api::resource::view::CameraUniformData>();
-    is_pod::<khora_core::renderer::api::resource::view::CameraUniformData>();
-    is_zeroable::<khora_core::renderer::api::resource::view::CameraUniformData>();
+    let _ =
+        camera_uniform_data_fields as fn(&khora_core::renderer::api::resource::CameraUniformData);
+    let _ = khora_core::renderer::api::resource::CameraUniformData::as_bytes;
+    is_debug::<khora_core::renderer::api::resource::CameraUniformData>();
+    is_clone::<khora_core::renderer::api::resource::CameraUniformData>();
+    is_copy::<khora_core::renderer::api::resource::CameraUniformData>();
+    is_pod::<khora_core::renderer::api::resource::CameraUniformData>();
+    is_zeroable::<khora_core::renderer::api::resource::CameraUniformData>();
     let _ = type_name::<khora_core::renderer::api::resource::view::ViewInfo>();
     let _ = type_name::<khora_core::renderer::api::resource::ViewInfo>();
     same_type(
@@ -2859,16 +2807,6 @@ fn module_renderer_paths_still_resolve() {
     let _ = khora_core::renderer::api::gpu_scene::create_sphere;
     is_debug::<khora_core::renderer::api::gpu_scene::mesh::Mesh>();
     is_stored::<khora_core::renderer::api::gpu_scene::mesh::Mesh>();
-    let _ = type_name::<khora_core::renderer::api::gpu_scene::render_object::RenderObject>();
-    let _ = type_name::<khora_core::renderer::api::gpu_scene::RenderObject>();
-    same_type(
-        PhantomData::<khora_core::renderer::api::gpu_scene::RenderObject>,
-        PhantomData::<khora_core::renderer::api::gpu_scene::render_object::RenderObject>,
-    );
-    let _ = render_object_fields
-        as fn(&khora_core::renderer::api::gpu_scene::render_object::RenderObject);
-    is_debug::<khora_core::renderer::api::gpu_scene::render_object::RenderObject>();
-    is_clone::<khora_core::renderer::api::gpu_scene::render_object::RenderObject>();
     let _ = type_name::<khora_core::renderer::api::shader::defs::ShaderDefs>();
     let _ = type_name::<khora_core::renderer::api::ShaderDefs>();
     same_type(
@@ -2968,18 +2906,6 @@ fn module_renderer_paths_still_resolve() {
     is_partial_eq::<khora_core::renderer::api::resource::IndexFormat>();
     is_eq::<khora_core::renderer::api::resource::IndexFormat>();
     is_hash::<khora_core::renderer::api::resource::IndexFormat>();
-    let _ = type_name::<khora_core::renderer::api::device::RenderStrategy>();
-    let _ = type_name::<khora_core::renderer::api::device::RenderStrategy>();
-    same_type(
-        PhantomData::<khora_core::renderer::api::device::RenderStrategy>,
-        PhantomData::<khora_core::renderer::api::device::RenderStrategy>,
-    );
-    let _ = render_strategy_variants as fn(&khora_core::renderer::api::device::RenderStrategy);
-    is_debug::<khora_core::renderer::api::device::RenderStrategy>();
-    is_clone::<khora_core::renderer::api::device::RenderStrategy>();
-    is_copy::<khora_core::renderer::api::device::RenderStrategy>();
-    is_partial_eq::<khora_core::renderer::api::device::RenderStrategy>();
-    is_eq::<khora_core::renderer::api::device::RenderStrategy>();
     let _ = type_name::<khora_core::renderer::api::device::RendererDeviceType>();
     let _ = type_name::<khora_core::renderer::api::device::RendererDeviceType>();
     same_type(

@@ -654,6 +654,35 @@ mod tests {
         );
     }
 
+    /// With no active camera, the view is the editor's override, unchanged; with
+    /// no override either, there is none.
+    #[test]
+    fn render_flow_publishes_the_editor_override_when_no_camera_is_active() {
+        let mut inactive = Camera::new_perspective(std::f32::consts::FRAC_PI_3, 0.1, 50.0);
+        inactive.is_active = false;
+        let mut world = World::new();
+        world.spawn((
+            GlobalTransform::at_position(Vec3::new(0.0, 1.0, 5.0)),
+            inactive,
+        ));
+
+        let without = RenderFlow.project(&world, &Selection::new(), &Runtime::default());
+        assert!(without.views.is_empty(), "{:?}", without.views);
+
+        let set = ExtractedView {
+            view_proj: Mat4::from_translation(Vec3::new(4.0, 5.0, 6.0)),
+            position: Vec3::new(-4.0, -5.0, -6.0),
+        };
+        let editor = EditorViewportOverride::new();
+        editor.set(Some(set.clone()));
+        let mut runtime = Runtime::default();
+        runtime.resources.insert(editor);
+        let with = RenderFlow.project(&world, &Selection::new(), &runtime);
+        assert_eq!(with.views.len(), 1, "{:?}", with.views);
+        assert_eq!(with.views[0].view_proj, set.view_proj);
+        assert_eq!(with.views[0].position, set.position);
+    }
+
     // --- Only the lights that shine are extracted ---------------------------
 
     use khora_core::math::LinearRgba;

@@ -146,7 +146,7 @@ impl khora_sdk::EngineApp for Reversed {
 fn overlay_passes_submit_after_the_ui_in_compositing_order() {
     let device = Arc::new(QueueLog::default());
     let mut runtime = Runtime::new();
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends

@@ -16,8 +16,6 @@
 
 pub mod mesh;
 pub mod model_uniforms;
-pub mod render_object;
 
 pub use self::mesh::*;
 pub use self::model_uniforms::ModelUniforms;
-pub use self::render_object::*;

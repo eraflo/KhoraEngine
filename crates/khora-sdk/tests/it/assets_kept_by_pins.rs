@@ -245,7 +245,7 @@ fn a_level_transition_keeps_the_shared_assets() {
     let levels: Arc<Mutex<Option<Levels>>> = Arc::default();
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends

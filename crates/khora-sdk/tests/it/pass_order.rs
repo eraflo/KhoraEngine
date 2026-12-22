@@ -109,7 +109,7 @@ impl khora_sdk::EngineApp for Recorder {
 fn passes_submit_in_declared_order() {
     let device = Arc::new(QueueLog::default());
     let mut runtime = Runtime::new();
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends
@@ -241,7 +241,7 @@ impl khora_sdk::EngineApp for ResourceRecorder {
 fn passes_with_their_resources_submit_in_declared_order() {
     let device = Arc::new(QueueLog::default());
     let mut runtime = Runtime::new();
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends

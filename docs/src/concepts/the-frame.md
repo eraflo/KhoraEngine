@@ -83,7 +83,7 @@ between them:
 <li><strong><code>drain_inputs</code>.</strong> The frame's clock opens, telemetry ticks, and the input events queued since the last frame are read (not taken: other readers see the same events). Then the app's <code>before_frame</code>: the place to switch families on or off for this frame.</li>
 <li><strong><code>run_app_update</code>.</strong> The frame boundary (below), then the data systems around the app's <code>update</code>: <code>PreSimulation</code> before it, <code>PostSimulation</code> and <code>PreExtract</code> after it.</li>
 <li><strong><code>begin_render_frame</code>.</strong> The renderer acquires the frame's image and publishes its target and clear colour. Then the app's <code>before_agents</code>: the place to point the renderer at an offscreen viewport.</li>
-<li><strong><code>run_scheduler</code>.</strong> The clocks advance, the Flows publish the frame's Views, the renderer is prepared from the camera, the agents with an event are woken, and the phases run their layers in waves.</li>
+<li><strong><code>run_scheduler</code>.</strong> The clocks advance, the Flows publish the frame's Views, the agents with an event are woken, and the phases run their layers in waves.</li>
 <li><strong><code>end_render_frame</code>.</strong> The recorded passes are submitted in their registered order; the driver runs the app's <code>after_agents</code> (an overlay drawn there paints over the scene); the image is presented.</li>
 <li><strong><code>run_maintenance</code>.</strong> The <code>Maintenance</code> data systems drain the deck into the World — physics and audio write-backs — and compact storage. Then <code>close_frame</code> reports the frame's busy time to the DCC.</li>
 </ol>

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The graphics device as the engine sees it: the adapter it runs on, the
-//! backend chosen for it, its settings, its statistics, and the profiling hook.
+//! backend chosen for it, its statistics, and the profiling hook.
 
 pub mod adapter;
 mod adapter_identity;
@@ -21,12 +21,10 @@ pub mod backend;
 mod backend_selection_result;
 mod gpu_frame_time;
 pub mod gpu_hook;
-pub mod settings;
 pub mod stats;
 
 pub use self::adapter::*;
 pub use self::backend::*;
 pub use self::gpu_frame_time::GpuFrameTime;
 pub use self::gpu_hook::*;
-pub use self::settings::*;
 pub use self::stats::*;

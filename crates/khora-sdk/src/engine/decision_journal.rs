@@ -206,8 +206,10 @@ mod tests {
             planning: khora_core::agent::gorna::Planning::default(),
             planned: Vec::new(),
         };
+        let (first, mut second) = (epoch(1), epoch(2));
+        second.in_force = first.allocation.envelopes.clone();
         DecisionTrace {
-            epochs: vec![epoch(1), epoch(2)],
+            epochs: vec![first, second],
         }
     }
 

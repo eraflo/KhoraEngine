@@ -82,7 +82,7 @@ The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, 
 | `Asset` (kind), `LocalSource` | `asset/mod.rs`, `asset/local_source.rs` (`NoLocalSource`: `asset/no_local_source.rs`) | `Mesh`, `Box<dyn Material>`, `CpuTexture`, `Font`, `SoundData`, `PrefabAsset`; local sources `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
 | `SavedLocalSource<A>` | `khora-data/src/assets/saved_local_source.rs` | `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
 | `Component` | `khora-data/src/ecs/component.rs` | `#[derive(Component)]` |
-| `Flow` | `khora-data/src/flow/mod.rs` | `RenderFlow`, `ShadowFlow`, `CameraFlow`, `PhysicsFlow`, `AudioFlow`, `UiFlow`, `ScriptFlow`, `ReservationFlow`, `PrefabCatalogFlow` |
+| `Flow` | `khora-data/src/flow/mod.rs` | `RenderFlow`, `ShadowFlow`, `PhysicsFlow`, `AudioFlow`, `UiFlow`, `ScriptFlow`, `ReservationFlow`, `PrefabCatalogFlow` |
 | `AssetDecoder<A>` | `khora-io/src/asset/decoder.rs` | one per format in `khora-io/src/asset/decoders/` |
 
 ## 4 — Standard components

@@ -279,7 +279,7 @@ fn published_target(runtime: &Runtime) -> Target {
 /// colour attachment's size, its key carrying both formats and one sample.
 #[test]
 fn beginning_a_frame_publishes_the_target_with_the_backend_formats() {
-    let (renderer, _) = RecordingRenderer::into_target(1024, 768);
+    let renderer = RecordingRenderer::into_target(1024, 768);
     let renderer = renderer.with_formats(
         TextureFormat::Rgba16Float,
         Some((TextureViewId(2), TextureFormat::Depth24Plus)),
@@ -317,7 +317,7 @@ fn beginning_a_frame_publishes_the_target_with_the_backend_formats() {
 /// key naming no depth format.
 #[test]
 fn a_frame_without_depth_publishes_a_target_without_depth() {
-    let (renderer, _) = RecordingRenderer::into_target(640, 480);
+    let renderer = RecordingRenderer::into_target(640, 480);
     let mut engine = engine_over(renderer);
     let runtime = Arc::clone(engine.runtime());
 
@@ -346,7 +346,7 @@ fn a_frame_without_depth_publishes_a_target_without_depth() {
 /// frame published: its views, its size and its key.
 #[test]
 fn the_frame_target_reaches_a_lane_that_declares_it() {
-    let (renderer, _) = RecordingRenderer::into_target(1280, 720);
+    let renderer = RecordingRenderer::into_target(1280, 720);
     let renderer = renderer.with_formats(
         TextureFormat::Bgra8UnormSrgb,
         Some((TextureViewId(5), TextureFormat::Depth32Float)),
@@ -411,7 +411,7 @@ fn the_lane_agent_lends_the_clear_colour() {
 /// after one run is the one the next run lends, never the first one kept.
 #[test]
 fn each_run_lends_the_target_of_its_frame() {
-    let (renderer, _) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     let renderer = renderer.with_formats(
         TextureFormat::Rgba8UnormSrgb,
         Some((TextureViewId(5), TextureFormat::Depth32Float)),
@@ -468,22 +468,6 @@ impl khora_sdk::RenderSystem for AcquiresOnce {
         Ok(Vec::new())
     }
     fn resize(&mut self, _width: u32, _height: u32) {}
-    fn prepare_frame(
-        &mut self,
-        _view_info: &khora_sdk::khora_core::renderer::api::resource::ViewInfo,
-    ) {
-    }
-    fn render(
-        &mut self,
-        _renderables: &[khora_sdk::khora_core::renderer::api::gpu_scene::RenderObject],
-        _view_info: &khora_sdk::khora_core::renderer::api::resource::ViewInfo,
-        _settings: &khora_sdk::khora_core::renderer::api::device::RenderSettings,
-    ) -> Result<
-        khora_sdk::khora_core::renderer::api::device::RenderStats,
-        khora_sdk::khora_core::renderer::error::RenderError,
-    > {
-        Ok(Default::default())
-    }
     fn get_last_frame_stats(&self) -> &khora_sdk::khora_core::renderer::api::device::RenderStats {
         &self.stats
     }

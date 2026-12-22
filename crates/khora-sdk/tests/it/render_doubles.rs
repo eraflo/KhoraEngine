@@ -13,8 +13,7 @@
 // limitations under the License.
 
 //! A renderer and a device that run a frame headless and record what the
-//! engine asked of them: the views it prepared the frame with, and the
-//! command buffers it submitted, in order.
+//! engine asked of them: the command buffers it submitted, in order.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,10 +27,7 @@ use khora_sdk::khora_core::renderer::api::command::{
     BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
     BindGroupLayoutId, CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
 };
-use khora_sdk::khora_core::renderer::api::device::{
-    GraphicsAdapterInfo, RenderSettings, RenderStats,
-};
-use khora_sdk::khora_core::renderer::api::gpu_scene::RenderObject;
+use khora_sdk::khora_core::renderer::api::device::{GraphicsAdapterInfo, RenderStats};
 use khora_sdk::khora_core::renderer::api::pipeline::{
     ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, LayoutKey,
     PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec, RenderPipelineDescriptor,
@@ -39,7 +35,7 @@ use khora_sdk::khora_core::renderer::api::pipeline::{
 };
 use khora_sdk::khora_core::renderer::api::resource::{
     BufferDescriptor, BufferId, IndexFormat, SamplerDescriptor, SamplerId, TextureDescriptor,
-    TextureFormat, TextureId, TextureViewDescriptor, TextureViewId, ViewInfo,
+    TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
 };
 use khora_sdk::khora_core::renderer::api::shader::{
     ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey,
@@ -53,8 +49,7 @@ use khora_sdk::khora_core::renderer::GraphicsDevice;
 use khora_sdk::khora_core::telemetry::ResourceMonitor;
 use khora_sdk::khora_core::Runtime;
 
-/// A renderer drawing into a `size` colour target, recording every view the
-/// engine prepares a frame with.
+/// A renderer drawing into a `size` colour target.
 #[derive(Debug)]
 pub struct RecordingRenderer {
     size: Extent2D,
@@ -62,25 +57,18 @@ pub struct RecordingRenderer {
     color_format: TextureFormat,
     /// The depth attachment and its format, when the target has one.
     depth: Option<(TextureViewId, TextureFormat)>,
-    prepared: Arc<Mutex<Vec<ViewInfo>>>,
     stats: RenderStats,
 }
 
 impl RecordingRenderer {
-    /// A renderer into a `width`×`height` target, and the views it will be
-    /// prepared with.
-    pub fn into_target(width: u32, height: u32) -> (Self, Arc<Mutex<Vec<ViewInfo>>>) {
-        let prepared = Arc::new(Mutex::new(Vec::new()));
-        (
-            Self {
-                size: Extent2D { width, height },
-                color_format: TextureFormat::Rgba8UnormSrgb,
-                depth: None,
-                prepared: Arc::clone(&prepared),
-                stats: RenderStats::default(),
-            },
-            prepared,
-        )
+    /// A renderer into a `width`×`height` target.
+    pub fn into_target(width: u32, height: u32) -> Self {
+        Self {
+            size: Extent2D { width, height },
+            color_format: TextureFormat::Rgba8UnormSrgb,
+            depth: None,
+            stats: RenderStats::default(),
+        }
     }
 
     /// The same renderer, its colour attachment in `color_format` and its
@@ -105,20 +93,6 @@ impl khora_sdk::RenderSystem for RecordingRenderer {
     }
     fn resize(&mut self, width: u32, height: u32) {
         self.size = Extent2D { width, height };
-    }
-    fn prepare_frame(&mut self, view_info: &ViewInfo) {
-        self.prepared
-            .lock()
-            .expect("the prepared views")
-            .push(view_info.clone());
-    }
-    fn render(
-        &mut self,
-        _renderables: &[RenderObject],
-        _view_info: &ViewInfo,
-        _settings: &RenderSettings,
-    ) -> Result<RenderStats, RenderError> {
-        Ok(RenderStats::default())
     }
     fn get_last_frame_stats(&self) -> &RenderStats {
         &self.stats

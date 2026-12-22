@@ -79,8 +79,9 @@ fn offer(name: &'static str, epoch: u64, rows: Vec<OfferRow>, current: StrategyI
 /// among `offers` weighed by `importance`.
 ///
 /// No policy, hint, wave, memory limit, background agent nor correction. Its
-/// allocation is a stand-in: these tests read what the epoch is decided again
-/// into, not what it was.
+/// allocation is a stand-in that lends nothing, so nothing is in force at the
+/// epoch after it: these tests read what the epoch is decided again into, not
+/// what it was.
 fn epoch(
     epoch: u64,
     at: Duration,
@@ -1011,6 +1012,7 @@ fn a_journals_safety_rounds_decide_again_as_recorded() {
         ],
     };
     let arbiter = Arbiters::GreedyExact.arbiter();
+    let mut lent = Vec::new();
     for (record, trigger) in trace
         .epochs
         .iter_mut()
@@ -1041,6 +1043,7 @@ fn a_journals_safety_rounds_decide_again_as_recorded() {
             bids: &bids,
             planning: Planning::default(),
         });
+        record.in_force = std::mem::replace(&mut lent, decision.allocation.envelopes.clone());
         record.allocation = decision.allocation;
         record.why = decision.why;
     }
@@ -1118,6 +1121,55 @@ fn a_journal_with_a_replay_between_its_epochs_decides_what_it_recorded() {
             recorded.allocation.epoch
         );
     }
+}
+
+/// **An epoch opened with nothing in force does not follow on from the one
+/// before it.**
+///
+/// `ash`, `Stable`, is lent its 1 ms floor's envelope under a 2 ms target,
+/// then the target rises to 10 ms:
+/// - the second epoch recorded with nothing in force, `ash` keeps nothing of
+///   the first: it is decided as a journal of that epoch alone, and `ash` is
+///   planned its 3 ms upgrade;
+/// - recorded with the first epoch's envelopes in force, `ash` keeps the one
+///   it was lent.
+#[test]
+fn an_epoch_opened_with_nothing_in_force_does_not_follow_on() {
+    let ash = AgentId::new("ash");
+    let mut trace = ash_journal(&[1, 2], &[2_000, 10_000]);
+    for record in &mut trace.epochs {
+        record.policies = vec![(ash, AdaptationMode::Stable)];
+    }
+    let decided_alone = |record: &EpochRecord| {
+        let alone = DecisionTrace {
+            epochs: vec![record.clone()],
+        };
+        replay(&alone, Arbiters::GreedyExact).epochs.remove(0)
+    };
+    trace.epochs[0].allocation = decided_alone(&trace.epochs[0]).allocation;
+    let lent = trace.epochs[0].allocation.envelopes.clone();
+    assert_eq!(lent.len(), 1, "the first epoch lends ash: {lent:?}");
+    let afresh = decided_alone(&trace.epochs[1]);
+    assert_eq!(rows_of(&afresh), vec![("ash", HighPerformance)]);
+    assert_ne!(afresh.allocation.envelopes, lent);
+
+    let mut following = trace.clone();
+    following.epochs[1].in_force = lent.clone();
+    let following = replay(&following, Arbiters::GreedyExact);
+    assert_eq!(
+        following.epochs[1].allocation.envelopes, lent,
+        "opened with the first epoch's envelopes in force, ash keeps its own"
+    );
+
+    let opened_with_nothing = replay(&trace, Arbiters::GreedyExact);
+    assert_eq!(
+        opened_with_nothing.epochs[1].allocation, afresh.allocation,
+        "opened with nothing in force, ash keeps nothing of the first epoch"
+    );
+    assert_eq!(
+        rows_of(&opened_with_nothing.epochs[1]),
+        vec![("ash", HighPerformance)]
+    );
 }
 
 // ── A journal the DCC planned ────────────────────────────────────

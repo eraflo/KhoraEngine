@@ -117,7 +117,7 @@ fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
     let made: MadeInSetup = Arc::default();
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends
@@ -242,7 +242,7 @@ fn a_mesh_made_in_code_during_play_is_drawn_once_its_copy_lands() {
     let made: MadeInSetup = Arc::default();
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends
@@ -352,7 +352,7 @@ fn without_a_pipeline_system_a_mesh_is_made_on_the_frame() {
     let made: MadeInSetup = Arc::default();
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
-    let (renderer, _prepared) = RecordingRenderer::into_target(800, 600);
+    let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends

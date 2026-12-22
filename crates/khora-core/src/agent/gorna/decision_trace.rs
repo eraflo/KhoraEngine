@@ -184,31 +184,15 @@ struct WrittenEpoch {
     policies: Vec<(Named, AdaptationMode)>,
     hints: Vec<(Named, AgentHints)>,
     reasons: Vec<String>,
-    /// Absent from a journal, it reads as decided by the floors, nothing rejected.
-    #[serde(default)]
-    why: Option<WrittenWhy>,
-    /// Absent from a journal, the round's inputs read as none: no importance,
-    /// memory limit or background agent, opened at zero, no frame.
-    #[serde(default)]
+    why: WrittenWhy,
     importance: Vec<(Named, AgentImportance)>,
-    #[serde(default)]
     memory: PerDevice<Option<u64>>,
-    #[serde(default)]
     background: Vec<Named>,
-    #[serde(default)]
     at: Duration,
-    #[serde(default)]
     frames: FrameSummary,
-    #[serde(default)]
     in_force: Vec<(Named, Envelope)>,
-    /// Absent from a journal, it reads as a planning for nothing.
-    #[serde(default)]
     planning: WrittenPlanning,
-    /// Absent from a journal, it reads as none: rows plan at their quotes.
-    #[serde(default)]
     corrections: Vec<(Named, StrategyId, Correction)>,
-    /// Absent from a journal, it reads as none.
-    #[serde(default)]
     planned: Vec<(Named, StrategyId)>,
 }
 
@@ -220,8 +204,6 @@ struct WrittenPlanning {
     margin: Duration,
     growth: Vec<(Named, f64)>,
     switch: Vec<(Named, StrategyId, Duration)>,
-    /// Absent from a journal, it reads as no caution.
-    #[serde(default)]
     caution: f64,
 }
 
@@ -230,6 +212,7 @@ struct WrittenPlanning {
 struct WrittenWhy {
     by: DecidedBy,
     trigger: Trigger,
+    #[serde(deserialize_with = "present")]
     binding: Option<BindingConstraint>,
     rejected: Vec<(Named, StrategyId, BindingConstraint)>,
 }
@@ -241,9 +224,8 @@ struct WrittenAllocation {
     envelopes: Vec<(Named, Envelope)>,
     pins: Vec<(Named, StrategyId)>,
     allowed: Vec<(Named, Vec<StrategyId>)>,
+    #[serde(deserialize_with = "present")]
     price: Option<WrittenPrice>,
-    /// Absent from a journal, it reads as no lever lent.
-    #[serde(default)]
     lever: bool,
     late: Vec<Named>,
 }
@@ -303,10 +285,22 @@ struct WrittenReport {
     health: f32,
     over_budget: bool,
     stalled: bool,
+    #[serde(deserialize_with = "present")]
     workload: Option<f64>,
-    /// Absent from a journal, it reads as none.
-    #[serde(default)]
+    #[serde(deserialize_with = "present")]
     switch: Option<Duration>,
+}
+
+/// Reads a field that may be null and must be written.
+///
+/// Serde reads an absent `Option` as `None`; a field read through this one is
+/// refused when absent, as any other field of the journal is.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
 }
 
 /// Writes `record` with its agents named by their place in `table`.
@@ -368,14 +362,14 @@ fn written_epoch(record: &EpochRecord, table: &mut Table) -> WrittenEpoch {
             .map(|(agent, hints)| (table.of(*agent), *hints))
             .collect(),
         reasons: record.reasons.clone(),
-        why: Some(WrittenWhy {
+        why: WrittenWhy {
             by: record.why.by,
             trigger: record.why.trigger,
             binding: record.why.binding,
             rejected: (record.why.rejected.iter())
                 .map(|rejected| (table.of(rejected.agent), rejected.row, rejected.over))
                 .collect(),
-        }),
+        },
         importance: (record.importance.iter())
             .map(|(agent, importance)| (table.of(*agent), *importance))
             .collect(),
@@ -474,27 +468,19 @@ fn read_epoch<E>(
             .map(|(agent, hints)| Ok((named(agent)?, hints)))
             .collect::<Result<_, E>>()?,
         reasons: written.reasons,
-        why: match written.why {
-            // A journal without reasons: what is known is the trigger the
-            // allocation itself records.
-            None => Why {
-                trigger: allocation.trigger,
-                ..Why::default()
-            },
-            Some(why) => Why {
-                by: why.by,
-                trigger: why.trigger,
-                binding: why.binding,
-                rejected: (why.rejected.into_iter())
-                    .map(|(agent, row, over)| {
-                        Ok(Rejected {
-                            agent: named(agent)?,
-                            row,
-                            over,
-                        })
+        why: Why {
+            by: written.why.by,
+            trigger: written.why.trigger,
+            binding: written.why.binding,
+            rejected: (written.why.rejected.into_iter())
+                .map(|(agent, row, over)| {
+                    Ok(Rejected {
+                        agent: named(agent)?,
+                        row,
+                        over,
                     })
-                    .collect::<Result<_, E>>()?,
-            },
+                })
+                .collect::<Result<_, E>>()?,
         },
         importance: (written.importance.into_iter())
             .map(|(agent, importance)| Ok((named(agent)?, importance)))
