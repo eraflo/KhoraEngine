@@ -87,7 +87,7 @@ impl ScriptRuntime {
             .collect();
         let (mut all, mut critical) = (0.0_f64, 0.0_f64);
         for ((entity, behavior), instance) in &self.instances {
-            if instance.disabled {
+            if instance.is_disabled() {
                 continue;
             }
             let Some(program) = self.program(&instance.module) else {
@@ -136,7 +136,7 @@ impl ScriptRuntime {
     pub fn critical_share(&self, frame: f32) -> f32 {
         let (mut all, mut critical) = (0.0_f32, 0.0_f32);
         for ((_, behavior), instance) in &self.instances {
-            if instance.disabled {
+            if instance.is_disabled() {
                 continue;
             }
             let schedule = self
@@ -165,7 +165,9 @@ impl ScriptRuntime {
         let known = self.known_turns();
         self.instances
             .iter()
-            .filter(|(_, instance)| !instance.disabled && self.program(&instance.module).is_some())
+            .filter(|(_, instance)| {
+                !instance.is_disabled() && self.program(&instance.module).is_some()
+            })
             .all(|((_, behavior), instance)| {
                 instance.full_turn.is_some()
                     || known.contains_key(&(instance.module.as_str(), behavior.as_str()))
@@ -177,7 +179,7 @@ impl ScriptRuntime {
     pub(super) fn known_turns(&self) -> HashMap<(&str, &str), f64> {
         let mut sums: HashMap<(&str, &str), (f64, u32)> = HashMap::new();
         for ((_, behavior), instance) in &self.instances {
-            if let (false, Some(cost)) = (instance.disabled, instance.full_turn) {
+            if let (false, Some(cost)) = (instance.is_disabled(), instance.full_turn) {
                 let sum = sums
                     .entry((instance.module.as_str(), behavior.as_str()))
                     .or_default();

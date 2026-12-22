@@ -21,6 +21,7 @@
 mod arrival;
 mod event;
 mod fresh_instances;
+mod instance;
 mod lifecycle;
 mod on_load;
 mod reload;

@@ -168,6 +168,52 @@ fn a_prefab_the_catalog_does_not_hold_faults() {
     assert!(ran.commands.is_empty(), "{:?}", ran.commands);
 }
 
+/// A prefab that is not a name and the catalog does not hold is "this prefab".
+#[test]
+fn a_prefab_that_is_not_a_name_and_is_not_in_the_catalog_is_this_prefab() {
+    let program = build(
+        "fn Prefab Pick(Prefab bullet) { return bullet; }
+         fn Entity Fire(Prefab bullet) {
+             return Spawn(Pick(bullet), at: Vec3(0.0, 0.0, 0.0));
+         }",
+    );
+    let catalog = Arc::new(BTreeSet::from([other()]));
+
+    let ran = run_on(
+        &program,
+        "Fire",
+        &[Value::Asset(as_prefab(bullet()))],
+        host().with_prefabs(catalog),
+    );
+
+    let fault = fault_of(&ran);
+    assert!(fault.contains("this prefab names no prefab"), "{fault}");
+    assert!(ran.commands.is_empty(), "{:?}", ran.commands);
+}
+
+/// **A fault names the prefab of the spawn that faulted**, not another one's:
+/// after a spawn at a position and one of `bullet`, it names `shell`.
+#[test]
+fn a_null_prefab_among_several_spawns_is_named_by_its_own() {
+    let program = build(
+        "fn void Fire(Prefab bullet, Prefab? shell) {
+             Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 1 });
+             Spawn(bullet, at: Vec3(0.0, 0.0, 0.0));
+             Spawn(shell, at: Vec3(0.0, 0.0, 0.0));
+         }",
+    );
+
+    let ran = run_on(
+        &program,
+        "Fire",
+        &[Value::Asset(as_prefab(bullet())), Value::Null],
+        host(),
+    );
+
+    let fault = fault_of(&ran);
+    assert!(fault.contains("`shell` is `null`"), "{fault}");
+}
+
 /// A prefab the catalog holds spawns.
 #[test]
 fn a_prefab_the_catalog_holds_spawns() {

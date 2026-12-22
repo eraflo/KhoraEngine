@@ -90,8 +90,7 @@ impl ScriptRuntime {
                 ),
             ));
         }
-        if instance.disabled {
-            let fault = instance.fault.as_ref()?;
+        if let Some(fault) = &instance.fault {
             return Some(problem(
                 ProblemSeverity::Error,
                 format!("`{behavior}` faulted and was disabled: {}", fault.reason),

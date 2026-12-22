@@ -208,11 +208,11 @@ impl Checker {
                     // of it is recorded at the place it compiles from; its
                     // mistakes were already reported where it is declared.
                     if is_data_constant(&default) {
-                        let reported = self.diagnostics.len();
+                        let reported = self.checked.diagnostics.len();
                         let outer = std::mem::replace(&mut self.in_default, true);
                         self.check_expr(&default, context);
                         self.in_default = outer;
-                        self.diagnostics.truncate(reported);
+                        self.checked.diagnostics.truncate(reported);
                     }
                     bound.push(Bound::Default(default));
                 }

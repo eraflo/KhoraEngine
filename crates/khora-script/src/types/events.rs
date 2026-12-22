@@ -207,7 +207,8 @@ impl Checker {
                 defaults: &defaults,
             };
             if let Some(bound) = self.bind_arguments(&callee, arguments, labels, span, context) {
-                self.bindings
+                self.checked
+                    .bindings
                     .insert(std::ptr::from_ref(call) as usize, bound.into());
             }
             return Ty::Void;

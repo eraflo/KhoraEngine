@@ -428,7 +428,7 @@ fn a_state_handler_may_share_a_name_with_the_behaviors_own() {
 /// no local resolves until they are revealed again.
 #[test]
 fn a_bound_local_resolves_until_hidden_or_its_scope_closes() {
-    let mut compiler = super::Compiler::new();
+    let mut compiler = super::Compiler::new(crate::types::Checked::default());
     let mark = compiler.open_scope();
     compiler.bind_local("hp", 3, super::Shape::Int, "int".to_owned());
     assert_eq!(compiler.lookup_local("hp"), Some((3, super::Shape::Int)));

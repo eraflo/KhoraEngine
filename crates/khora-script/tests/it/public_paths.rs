@@ -363,6 +363,7 @@ fn compiled_fields(x: &khora_script::bytecode::Compiled) {
 fn compiler_fields(x: &khora_script::bytecode::Compiler) {
     let _ = (
         &x.program,
+        &x.checked,
         &x.diagnostics,
         &x.signatures,
         &x.returns,
@@ -606,7 +607,7 @@ fn script_reload_fields(x: &khora_script::reload::ScriptReload) {
 }
 
 fn checked_fields(x: &khora_script::types::Checked) {
-    let _ = (&x.diagnostics,);
+    let _ = (&x.diagnostics, &x.inferred, &x.types, &x.bindings);
 }
 
 fn checker_fields(x: &khora_script::types::Checker) {
@@ -615,7 +616,7 @@ fn checker_fields(x: &khora_script::types::Checker) {
         &x.functions,
         &x.natives,
         &x.behaviors,
-        &x.diagnostics,
+        &x.checked,
         &x.scopes,
     );
 }
@@ -780,7 +781,11 @@ fn function_fields(x: &khora_script::vm::program::Function) {
 }
 
 fn program_fields(x: &khora_script::vm::program::Program) {
-    let _ = (&x.functions, &x.behaviors, &x.strings);
+    let _ = (&x.functions, &x.behaviors, &x.strings, &x.spawns);
+}
+
+fn spawn_plan_fields(x: &khora_script::vm::program::SpawnPlan) {
+    let _ = (&x.patches, &x.prefab);
 }
 
 fn state_layout_fields(x: &khora_script::vm::program::StateLayout) {
@@ -1845,6 +1850,7 @@ fn module_types_paths_still_resolve() {
     let _ = khora_script::types::Checked::has_errors;
     is_debug::<khora_script::types::Checked>();
     is_clone::<khora_script::types::Checked>();
+    is_default::<khora_script::types::Checked>();
     let _ = type_name::<khora_script::types::Checker>();
     let _ = checker_fields as fn(&khora_script::types::Checker);
     let _ = khora_script::types::Checker::check_expr;
@@ -2064,6 +2070,18 @@ fn module_vm_paths_still_resolve() {
     is_default::<khora_script::vm::program::Program>();
     is_serialize::<khora_script::vm::program::Program>();
     is_deserialize_owned::<khora_script::vm::program::Program>();
+    let _ = type_name::<khora_script::vm::program::SpawnPlan>();
+    let _ = type_name::<khora_script::vm::SpawnPlan>();
+    same_type(
+        PhantomData::<khora_script::vm::SpawnPlan>,
+        PhantomData::<khora_script::vm::program::SpawnPlan>,
+    );
+    let _ = spawn_plan_fields as fn(&khora_script::vm::program::SpawnPlan);
+    is_debug::<khora_script::vm::program::SpawnPlan>();
+    is_clone::<khora_script::vm::program::SpawnPlan>();
+    is_partial_eq::<khora_script::vm::program::SpawnPlan>();
+    is_serialize::<khora_script::vm::program::SpawnPlan>();
+    is_deserialize_owned::<khora_script::vm::program::SpawnPlan>();
     let _ = type_name::<khora_script::vm::program::StateLayout>();
     let _ = type_name::<khora_script::vm::StateLayout>();
     same_type(

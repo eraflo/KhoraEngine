@@ -62,6 +62,7 @@ impl Checker {
         // Some places can be read and not written.
         if let Expr::Field { object, name, span } = target {
             let receiver = self
+                .checked
                 .types
                 .get(&(std::ptr::from_ref(&**object) as usize))
                 .cloned()

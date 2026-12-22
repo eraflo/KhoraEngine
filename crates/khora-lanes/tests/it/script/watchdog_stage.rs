@@ -190,7 +190,7 @@ impl Stage {
     pub fn disabled(&self, entity: EntityId, behavior: &str) -> bool {
         self.runtime
             .peek(entity, behavior)
-            .is_some_and(|instance| instance.disabled)
+            .is_some_and(|instance| instance.is_disabled())
     }
 
     /// The game seconds the body `behavior` on `entity` has part-way has

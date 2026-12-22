@@ -70,21 +70,18 @@ pub struct Instance {
     /// the entity is still there to read; the sweep that notices it left the view
     /// happens a frame later and must not repeat it.
     pub farewelled: bool,
-    /// Whether the instance has faulted and stopped being called.
-    ///
-    /// A faulty script must not take the frame down, and must not be retried
-    /// forever either — a behavior that faults every frame would fill the log
-    /// and spend the budget doing it.
-    pub disabled: bool,
-
     /// A body stopped part-way, by an `await` or by fuel, and when to resume it.
     ///
     /// One per instance: a behavior is part-way through one sequence at a time,
     /// whatever body it is. [`Pending::body`] says what finishing it completes.
     pub pending: Option<Pending>,
 
-    /// The fault that disabled the instance, stamped with the code it faulted
-    /// in: a save keeps the instance disabled until that code changes.
+    /// The fault that disabled the instance, which is not called while it holds one.
+    ///
+    /// A faulty script must not take the frame down, and must not be retried
+    /// forever either — a behavior that faults every frame would fill the log
+    /// and spend the budget doing it. Stamped with the code it faulted in, so a
+    /// save keeps the instance disabled until that code changes.
     pub fault: Option<khora_core::script::RecordedFault>,
 
     /// Whether `OnLoad` is owed or part-way: the instance was restored from a
@@ -141,6 +138,13 @@ pub struct Instance {
     /// The events it was sent with a payload its handler could not take, each
     /// with the last such delivery's reason: one line per event, for a tool.
     pub dropped: std::collections::BTreeMap<String, String>,
+}
+
+impl Instance {
+    /// Returns whether the instance has faulted and stopped being called.
+    pub fn is_disabled(&self) -> bool {
+        self.fault.is_some()
+    }
 }
 
 /// A suspended member and how long is left of its wait.

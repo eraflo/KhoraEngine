@@ -500,8 +500,7 @@ impl Hash {
                 let patches = program
                     .spawns
                     .get(*spawn as usize)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
+                    .map_or(&[][..], |plan| &plan.patches);
                 self.number(patches.len() as u64);
                 for patch in patches {
                     self.patch(program, *patch);
@@ -519,8 +518,7 @@ impl Hash {
                 let patches = program
                     .spawns
                     .get(*spawn as usize)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
+                    .map_or(&[][..], |plan| &plan.patches);
                 self.number(patches.len() as u64);
                 for patch in patches {
                     self.patch(program, *patch);

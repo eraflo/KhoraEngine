@@ -468,7 +468,7 @@ fn a_fault_survives_a_save_until_the_code_changes() {
     );
     assert!(
         same.peek(entity(0), "Guard")
-            .is_some_and(|held| held.disabled),
+            .is_some_and(|held| held.is_disabled()),
         "it is disabled"
     );
 
@@ -491,7 +491,7 @@ fn a_fault_survives_a_save_until_the_code_changes() {
     assert!(
         fixed
             .peek(entity(0), "Guard")
-            .is_some_and(|held| !held.disabled && held.fault.is_none()),
+            .is_some_and(|held| !held.is_disabled() && held.fault.is_none()),
         "and holds no fault"
     );
 }

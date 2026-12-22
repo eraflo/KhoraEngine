@@ -15,12 +15,12 @@
 //! An instance's weight in a frame: the share of frames it takes a turn in,
 //! and how much of the frame's turns are `[Critical]`.
 
-use khora_core::script::EventQueue;
+use khora_core::script::{EventQueue, RecordedFault};
 use khora_data::flow::{ScriptProgram, ScriptView};
 use khora_script::native::Host;
 
-use super::{runtime_of, view_of, MODULE};
-use crate::script::{run_behaviors, ScriptRuntime};
+use super::{entity, runtime_of, view_of, MODULE};
+use crate::script::{levels, run_behaviors, ScriptRuntime};
 
 /// A 60 Hz frame, in seconds.
 const FRAME: f32 = 1.0 / 60.0;
@@ -31,9 +31,10 @@ behavior Vital { int n = 0; void Update(float dt) { n += 1; } }
 [Rate(10hz)]
 behavior Slow { int n = 0; void Update(float dt) { n += 1; } }";
 
-/// A runtime that has seen one `Vital` and six `Slow`s for a frame.
-fn crew() -> ScriptRuntime {
+/// A 60 Hz frame of one `Vital`, entity 0, and six `Slow`s.
+fn crew_view() -> ScriptView {
     let mut view: ScriptView = view_of(7);
+    view.delta_seconds = FRAME;
     view.programs = ["Vital", "Slow"]
         .into_iter()
         .map(|behavior| ScriptProgram {
@@ -44,9 +45,14 @@ fn crew() -> ScriptRuntime {
     for (index, instance) in view.instances.iter_mut().enumerate() {
         instance.program = u32::from(index > 0);
     }
+    view
+}
+
+/// A runtime that has seen one `Vital` and six `Slow`s for a frame.
+fn crew() -> ScriptRuntime {
     let mut runtime = runtime_of(CREW);
     run_behaviors(
-        &view,
+        &crew_view(),
         &EventQueue::new(),
         &mut runtime,
         &mut Host::new(),
@@ -76,4 +82,62 @@ fn critical_share_is_the_critical_part_of_the_weighted_instances() {
         "one critical of two, got {share}"
     );
     assert_eq!(ScriptRuntime::new().critical_share(FRAME), 0.0);
+}
+
+/// **An instance its fault disabled weighs nothing**: it takes no turn, so no
+/// fuel is asked for it and the critical share is not its, whether its turn
+/// was measured before it faulted or not.
+#[test]
+fn a_faulted_instance_asks_for_no_fuel_and_has_no_critical_share() {
+    let mut runtime = crew();
+    let before = levels::need(&runtime, &crew_view());
+    assert!(before.critical > 0, "set-up: `Vital` was priced");
+    assert!(before.critical_share > 0.0, "set-up: and weighed");
+
+    runtime.instance(entity(0), "Vital").fault = Some(RecordedFault {
+        fingerprint: 7,
+        reason: "divided by zero".to_owned(),
+    });
+
+    let demand = runtime.demand(FRAME);
+    assert_eq!(demand.critical, 0, "the one critical instance faulted");
+    assert_eq!(runtime.critical_share(FRAME), 0.0);
+    let need = levels::need(&runtime, &crew_view());
+    assert_eq!(need.critical, 0, "nor does the view price it");
+    assert_eq!(need.critical_share, 0.0, "nor weigh it");
+}
+
+/// **A faulted instance prices no other**, and leaves no price unmeasured:
+/// the turn it finished before its fault is not its behavior's mean, and a
+/// turn it never finished is not awaited.
+#[test]
+fn a_faulted_instance_neither_measures_its_behavior_nor_is_waited_for() {
+    let fault = || {
+        Some(RecordedFault {
+            fingerprint: 7,
+            reason: "divided by zero".to_owned(),
+        })
+    };
+    let mut runtime = runtime_of("behavior Guard { }");
+    for (index, full_turn) in [(0, Some(40)), (1, None)] {
+        let instance = runtime.instance(entity(index), "Guard");
+        instance.module = MODULE.to_owned();
+        instance.full_turn = full_turn;
+    }
+    assert!(
+        runtime.demand_is_measured(),
+        "set-up: the second is priced at what the first measured"
+    );
+
+    runtime.instance(entity(0), "Guard").fault = fault();
+    assert!(
+        !runtime.demand_is_measured(),
+        "the faulted one's turn measures nothing for the second"
+    );
+
+    runtime.instance(entity(1), "Guard").fault = fault();
+    assert!(
+        runtime.demand_is_measured(),
+        "with both faulted, no price is awaited"
+    );
 }

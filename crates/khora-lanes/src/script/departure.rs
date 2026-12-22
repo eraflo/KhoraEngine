@@ -60,7 +60,7 @@ impl ScriptRuntime {
             // not a disabled one: a behavior that faulted is not called again.
             .filter(|((entity, behavior), instance)| {
                 instance.spawned
-                    && !instance.disabled
+                    && !instance.is_disabled()
                     && !instance.farewelled
                     && !alive(*entity, behavior)
             })

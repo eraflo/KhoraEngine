@@ -165,7 +165,7 @@ impl Checker {
         } else if !callee.plain(args, call.labels) {
             if let Some(bound) = self.bind_arguments(&callee, args, call.labels, call.span, context)
             {
-                self.bindings.insert(call.at, bound.into());
+                self.checked.bindings.insert(call.at, bound.into());
             }
             return Some(info.result);
         }
@@ -337,7 +337,8 @@ impl Checker {
             );
             return None;
         };
-        self.types
+        self.checked
+            .types
             .insert(std::ptr::from_ref(expr) as usize, Ty::Void);
         let Some(info) = self.components.get(name).cloned() else {
             for (_, _, value) in fields {
@@ -454,6 +455,7 @@ impl Checker {
         let mut place = target;
         while let Expr::Field { object, .. } | Expr::Index { object, .. } = place {
             let held = self
+                .checked
                 .types
                 .get(&(std::ptr::from_ref(&**object) as usize))
                 .cloned();

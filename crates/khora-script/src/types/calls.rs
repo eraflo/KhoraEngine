@@ -90,7 +90,7 @@ impl Checker {
                     if let Some(bound) =
                         self.bind_arguments(&callee, args, call.labels, span, context)
                     {
-                        self.bindings.insert(call.at, bound.into());
+                        self.checked.bindings.insert(call.at, bound.into());
                     }
                     return info.result;
                 }

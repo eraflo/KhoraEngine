@@ -411,7 +411,7 @@ pub(super) fn behaviors<'v>(
 /// for `program`: carried into another, an edit's answer to the fault, it runs.
 pub(super) fn idle(instance: Option<&Instance>, program: Option<&Arc<Program>>) -> bool {
     matches!(instance, Some(state)
-    if state.disabled
+    if state.is_disabled()
         && state.arriving.is_none()
         && match (&state.built_for, program) {
             (Some(built), Some(program)) => Arc::ptr_eq(built, program),

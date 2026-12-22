@@ -308,10 +308,10 @@ impl Machine {
     ) -> Result<AssetUUID, Fault> {
         let what = || {
             program
-                .spawn_names
+                .spawns
                 .get(spawn as usize)
-                .filter(|name| !name.is_empty())
-                .map_or_else(|| "this prefab".to_owned(), String::clone)
+                .and_then(|plan| plan.prefab.as_deref())
+                .unwrap_or("this prefab")
         };
         let prefab = match self.read(prefab)? {
             Value::Asset(prefab) if prefab.kind() == kinds::PREFAB => prefab,
@@ -344,7 +344,8 @@ impl Machine {
         spawn: u32,
         base: Reg,
     ) -> Result<Vec<(ComponentName, ScriptValue)>, Fault> {
-        let patches = program.spawns.get(spawn as usize).ok_or(Fault::BadString)?;
+        let plan = program.spawns.get(spawn as usize).ok_or(Fault::BadString)?;
+        let patches = &plan.patches;
         let mut components = Vec::with_capacity(patches.len());
         let mut next = base;
         for &patch in patches {

@@ -142,7 +142,7 @@ pub(super) fn ready_instance(
             }
         }
     }
-    if state.disabled {
+    if state.is_disabled() {
         return None;
     }
     Some(Ready {
@@ -367,7 +367,6 @@ fn count_outcome(
                 instance.entity.generation
             );
             let state = runtime.instance(instance.entity, &program.behavior);
-            state.disabled = true;
             // Recorded with the code it faulted in, so a save keeps it
             // disabled until that code changes.
             state.fault = Some(RecordedFault {

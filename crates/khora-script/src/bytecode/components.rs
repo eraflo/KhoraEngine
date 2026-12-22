@@ -23,7 +23,7 @@
 use super::{Compiler, Shape};
 use crate::ast::Expr;
 use crate::types::Ty;
-use crate::vm::{Instruction, Patch, Reg, Value, WriteMode};
+use crate::vm::{Instruction, Patch, Reg, SpawnPlan, Value, WriteMode};
 
 /// A component literal's parts: its name and its written fields.
 type Literal<'e> = (&'e str, &'e [(String, crate::diagnostics::Span, Expr)]);
@@ -134,7 +134,7 @@ impl Compiler {
             .iter()
             .map(|&(component, fields)| self.component_patch(component, fields))
             .collect();
-        let spawn = self.push_spawn(patches, String::new());
+        let spawn = self.push_spawn(patches, None);
         self.emit(Instruction::SpawnEntity {
             dst,
             position: at,
@@ -231,11 +231,11 @@ impl Compiler {
             .iter()
             .map(|&(component, fields)| self.component_patch(component, fields))
             .collect();
-        let what = match prefab {
-            Expr::Ident { name, .. } => format!("`{name}`"),
-            _ => "this prefab".to_owned(),
+        let named = match prefab {
+            Expr::Ident { name, .. } => Some(format!("`{name}`")),
+            _ => None,
         };
-        let spawn = self.push_spawn(patches, what);
+        let spawn = self.push_spawn(patches, named);
         self.emit(Instruction::SpawnPrefab {
             dst,
             prefab: held,
@@ -251,9 +251,8 @@ impl Compiler {
 
     /// Records a spawn's patches — and what a fault calls its prefab — and
     /// returns its index.
-    fn push_spawn(&mut self, patches: Vec<u32>, what: String) -> u32 {
-        self.program.spawns.push(patches);
-        self.program.spawn_names.push(what);
+    fn push_spawn(&mut self, patches: Vec<u32>, prefab: Option<String>) -> u32 {
+        self.program.spawns.push(SpawnPlan { patches, prefab });
         (self.program.spawns.len() - 1) as u32
     }
 

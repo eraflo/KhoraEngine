@@ -233,7 +233,8 @@ impl Checker {
                 // the local is live at: its shape alone cannot tell `int` from
                 // `int?`, or a `bool` from an `Entity`.
                 if let Some(expr) = value {
-                    self.inferred
+                    self.checked
+                        .inferred
                         .insert(std::ptr::from_ref(expr) as usize, actual.name());
                 }
                 if actual == Ty::Void {
@@ -304,7 +305,7 @@ impl Checker {
         let value_ty = self.check_expr(value, context);
         // The present type, for the compiler to record at the sites the bound
         // local is live at.
-        self.inferred.insert(
+        self.checked.inferred.insert(
             std::ptr::from_ref(&**value) as usize,
             value_ty.unwrapped().name(),
         );
@@ -378,7 +379,7 @@ impl Checker {
                 } else if let Some(bound) =
                     self.bind_arguments(&callee, args, call.labels, span, context)
                 {
-                    self.bindings.insert(call.at, bound.into());
+                    self.checked.bindings.insert(call.at, bound.into());
                 }
             }
             None => {
@@ -439,7 +440,8 @@ impl Checker {
                     "a `null` arm takes an optional's absent case; this subject always has a value",
                 );
             } else if (!null || took_null) && (!present || took_present) {
-                self.diagnostics
+                self.checked
+                    .diagnostics
                     .push(crate::diagnostics::Diagnostic::warning(
                     "this arm is unreachable: an arm above already takes every value it matches",
                     arm.pattern.span(),

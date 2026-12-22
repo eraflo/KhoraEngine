@@ -30,6 +30,7 @@ mod checks;
 mod commands;
 mod costs;
 mod materials;
+mod plans;
 
 use std::collections::HashMap;
 use std::sync::Arc;

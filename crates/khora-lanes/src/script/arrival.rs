@@ -83,7 +83,6 @@ pub(super) fn arrive(
     state.resume_failed = arriving.lifecycle.resume_failed.clone();
     match arriving.lifecycle.fault {
         Some(fault) if fault.fingerprint == fingerprint => {
-            state.disabled = true;
             state.fault = Some(fault);
         }
         Some(fault) => log::info!(

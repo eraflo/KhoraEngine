@@ -56,7 +56,7 @@ use crate::ast::{
 use crate::diagnostics::{Diagnostic, Span};
 
 /// What a check produced.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Checked {
     /// Problems found. Empty means the module type-checks.
     pub diagnostics: Vec<Diagnostic>,
@@ -97,12 +97,7 @@ pub fn check_with(module: &Module, natives: &crate::native::NativeRegistry) -> C
     checker.collect(module);
     checker.check_bodies(module);
     checker.report_subject_calls();
-    Checked {
-        diagnostics: checker.diagnostics,
-        inferred: checker.inferred,
-        types: checker.types,
-        bindings: checker.bindings,
-    }
+    checker.checked
 }
 
 /// What a struct declares, gathered in the first pass.
@@ -189,16 +184,10 @@ pub struct Checker {
     pub natives: HashMap<String, FnInfo>,
     /// Behavior names, so `this` and `become` can be validated.
     pub behaviors: Vec<String>,
-    /// Accumulated problems.
-    pub diagnostics: Vec<Diagnostic>,
+    /// What the check produced so far.
+    pub checked: Checked,
     /// Lexical scopes for the body being checked.
     pub scopes: Scopes,
-    /// What each `var` inferred — see [`Checked::inferred`].
-    pub inferred: HashMap<usize, String>,
-    /// Every expression's type — see [`Checked::types`].
-    pub types: HashMap<usize, Ty>,
-    /// How each call naming an argument or leaving one out binds.
-    pub bindings: HashMap<usize, std::rc::Rc<[Bound]>>,
     /// The states of the behavior being checked: what `become` fills.
     pub state_signatures: HashMap<String, FnInfo>,
     /// The states declaring each state method of the behavior being checked.
@@ -254,11 +243,8 @@ impl Checker {
             events: HashMap::new(),
             natives: HashMap::new(),
             behaviors: Vec::new(),
-            diagnostics: Vec::new(),
+            checked: Checked::default(),
             scopes: Scopes::new(),
-            inferred: HashMap::new(),
-            types: HashMap::new(),
-            bindings: HashMap::new(),
             state_signatures: HashMap::new(),
             in_default: false,
             state_methods: HashMap::new(),
@@ -276,12 +262,15 @@ impl Checker {
 
     /// Records an error.
     pub fn error(&mut self, message: impl Into<String>, span: Span) {
-        self.diagnostics.push(Diagnostic::error(message, span));
+        self.checked
+            .diagnostics
+            .push(Diagnostic::error(message, span));
     }
 
     /// Records an error carrying the reasoning behind the rule.
     pub fn error_note(&mut self, message: impl Into<String>, span: Span, note: impl Into<String>) {
-        self.diagnostics
+        self.checked
+            .diagnostics
             .push(Diagnostic::error(message, span).with_note(note));
     }
 

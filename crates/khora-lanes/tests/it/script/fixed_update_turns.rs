@@ -326,7 +326,7 @@ fn a_faulting_fixed_update_disables_the_instance() {
     assert!(
         runtime
             .peek(entity(0), "Fragile")
-            .is_some_and(|held| held.disabled),
+            .is_some_and(|held| held.is_disabled()),
         "and disabled the instance"
     );
     for _ in 0..3 {

@@ -354,6 +354,37 @@ fn an_entity_removed_from_outside_still_gets_its_farewell() {
     assert_eq!(runtime.instance_count(), 0, "and then it was released");
 }
 
+/// **A behavior that faulted says no goodbye**: the fault stopped its calls,
+/// its `OnDespawn` included, and its instance is still released.
+#[test]
+fn a_faulted_instance_leaves_with_no_farewell() {
+    let mut runtime = runtime_of(
+        r#"
+        behavior Guard {
+            int zero = 0;
+            void Update(float dt) { zero = 1 / zero; }
+            void OnDespawn() { Log("gone"); }
+        }
+        "#,
+    );
+    let mut host = Host::new();
+    tick(&mut runtime, &mut host, 0.016);
+    let held = runtime.peek(entity(0), "Guard").expect("it was met");
+    assert!(
+        held.spawned && held.is_disabled(),
+        "set-up: it began, then faulted"
+    );
+
+    let gone = ScriptView {
+        instances: Vec::new(),
+        ..frame(0.016)
+    };
+    let report = run_behaviors(&gone, &EventQueue::new(), &mut runtime, &mut host, u64::MAX);
+
+    assert_eq!(report.spent, 0, "its farewell did not run");
+    assert_eq!(runtime.instance_count(), 0, "and it was released");
+}
+
 /// A behavior with no `OnDespawn` costs nothing on its way out — the common
 /// case must not pay for the feature.
 #[test]

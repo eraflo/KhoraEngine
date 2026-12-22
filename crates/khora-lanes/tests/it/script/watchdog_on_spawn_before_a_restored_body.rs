@@ -81,7 +81,7 @@ fn the_body_a_save_restored_resumes_after_its_on_spawn_was_stopped_and_fixed() {
     stage.runtime.reload(MODULE, build(GUARD_FIXED));
     stage.frames(10, 1.0, PLENTY);
     let instance = stage.instance(subject, "Guard");
-    assert!(!instance.disabled, "the edit started it again");
+    assert!(!instance.is_disabled(), "the edit started it again");
     assert_eq!(
         stage.int(subject, "Guard", "done"),
         Some(1),

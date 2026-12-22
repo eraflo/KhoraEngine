@@ -194,7 +194,8 @@ impl Checker {
         };
 
         if !hook.called {
-            self.diagnostics
+            self.checked
+                .diagnostics
                 .push(crate::diagnostics::Diagnostic::warning(
                     format!(
                         "`{}` is reserved but the engine does not call it yet",

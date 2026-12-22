@@ -126,6 +126,7 @@ impl Compiler {
                 target: usize::MAX,
             });
             let ty = self
+                .checked
                 .inferred
                 .get(&(std::ptr::from_ref(&**value) as usize))
                 .cloned()

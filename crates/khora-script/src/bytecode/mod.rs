@@ -48,6 +48,7 @@ use std::collections::HashMap;
 
 use crate::ast::{BehaviorMember, Item, Module, TypeRef};
 use crate::diagnostics::{Diagnostic, Span};
+use crate::types::Checked;
 use crate::vm::{Function, Instruction, Program, Reg};
 
 /// What a compilation produced.
@@ -82,13 +83,9 @@ pub fn compile(module: &Module) -> Compiled {
 /// [`Host`](crate::native::Host) that runs the program — a registry assembled
 /// differently would resolve a call to whatever now sits at that slot.
 pub fn compile_with(module: &Module, natives: &crate::native::NativeRegistry) -> Compiled {
-    let mut compiler = Compiler::new();
     // The types `var` declarations inferred: a site records each local's
     // type, and a resumed frame trusts it to tell `int?` from `int`.
-    let checked = crate::types::check_with(module, natives);
-    compiler.inferred = checked.inferred;
-    compiler.types = checked.types;
-    compiler.bindings = checked.bindings;
+    let mut compiler = Compiler::new(crate::types::check_with(module, natives));
     compiler.collect_natives(natives);
     compiler.collect_structs(module);
     compiler.collect_events(module);
@@ -198,14 +195,8 @@ pub struct Compiler {
     locals: Vec<Local>,
     /// The sites of the function being compiled, and where the compiler is.
     pub naming: sites::Naming,
-    /// What each `var` declaration inferred, from the checker.
-    pub inferred: HashMap<usize, String>,
-    /// Every expression's type, from the checker — see
-    /// [`Checked::types`](crate::types::Checked::types).
-    pub types: HashMap<usize, crate::types::Ty>,
-    /// How each call naming an argument or leaving one out binds, as the
-    /// checker found — keyed by the call's address.
-    pub bindings: HashMap<usize, std::rc::Rc<[crate::types::Bound]>>,
+    /// What the checker found: the types and the bindings the code follows.
+    pub checked: Checked,
     /// Whether a parameter's default is being compiled: an engine
     /// constructor in it is loaded as the value it names.
     pub in_default: bool,
@@ -221,7 +212,7 @@ pub struct Compiler {
 }
 
 impl Compiler {
-    fn new() -> Self {
+    fn new(checked: Checked) -> Self {
         Self {
             program: Program::default(),
             diagnostics: Vec::new(),
@@ -240,9 +231,7 @@ impl Compiler {
             registers: Registers::new(0),
             locals: Vec::new(),
             naming: sites::Naming::default(),
-            inferred: HashMap::new(),
-            types: HashMap::new(),
-            bindings: HashMap::new(),
+            checked,
             in_default: false,
             struct_decls: HashMap::new(),
             component_decls: HashMap::new(),

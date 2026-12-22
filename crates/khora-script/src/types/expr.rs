@@ -27,7 +27,8 @@ impl Checker {
     /// is compatible with everything, so one mistake produces one message.
     pub fn check_expr(&mut self, expr: &Expr, context: &Context) -> Ty {
         let ty = self.check_expr_kind(expr, context);
-        self.types
+        self.checked
+            .types
             .insert(std::ptr::from_ref(expr) as usize, ty.clone());
         ty
     }

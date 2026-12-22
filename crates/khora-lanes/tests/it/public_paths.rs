@@ -137,7 +137,6 @@ fn instance_fields(x: &khora_lanes::script::runtime::Instance) {
         &x.fields,
         &x.spawned,
         &x.farewelled,
-        &x.disabled,
         &x.pending,
         &x.fault,
         &x.loading,
@@ -370,6 +369,7 @@ fn module_script_lane_paths_still_resolve() {
         PhantomData::<khora_lanes::script::runtime::Instance>,
     );
     let _ = instance_fields as fn(&khora_lanes::script::runtime::Instance);
+    let _ = khora_lanes::script::runtime::Instance::is_disabled;
     is_debug::<khora_lanes::script::runtime::Instance>();
     is_default::<khora_lanes::script::runtime::Instance>();
     let _ = type_name::<khora_lanes::script::runtime::Pending>();

@@ -110,6 +110,28 @@ fn a_prefab_spawns_fingerprint_names_what_it_writes() {
     );
 }
 
+/// A spawn at a position, and one of a prefab, each writing two components.
+const PINNED_SPAWNS: &str = "fn void Place() {
+    Spawn(Vec3(0.0, 1.0, 0.0), Health { current: 3 }, Collider { friction: 0.5 });
+}
+fn void Fire(Prefab bullet) {
+    Spawn(bullet, Health { current: 7, max: 10 }, Collider { is_sensor: true },
+        at: Vec3(0.0, 1.0, 0.0));
+}";
+
+/// **Both spawns fingerprint the same in every build**: a save holding a body
+/// stopped in one compares these values after a load.
+#[test]
+fn a_spawns_fingerprint_is_a_pinned_value() {
+    let found = ["Place", "Fire"].map(|name| fingerprint(PINNED_SPAWNS, name));
+
+    assert_eq!(
+        found,
+        [0x6dfc_de9a_079d_0b6f, 0xe03e_b726_cb69_26d1],
+        "they moved: {found:#018x?}"
+    );
+}
+
 /// **Renaming the material's local is no change of code**: locals are
 /// registers, so `e.SetMaterial(m)` and `e.SetMaterial(paint)` fingerprint
 /// the same, and a turn suspended in one resumes exactly in the other.

@@ -111,7 +111,7 @@ fn field(runtime: &ScriptRuntime, behavior: &str, slot: usize) -> Option<i64> {
 fn disabled(runtime: &ScriptRuntime, subject: EntityId, behavior: &str) -> bool {
     runtime
         .peek(subject, behavior)
-        .is_some_and(|instance| instance.disabled)
+        .is_some_and(|instance| instance.is_disabled())
 }
 
 // ─── The round trip ─────────────────────────────────────────────────────────

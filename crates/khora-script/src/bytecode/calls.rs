@@ -28,7 +28,7 @@ impl Compiler {
     /// Returns how the checker bound the call at `at`, when it names an argument or
     /// leaves one out.
     pub(super) fn binding_of(&self, at: usize) -> Option<std::rc::Rc<[Bound]>> {
-        self.bindings.get(&at).cloned()
+        self.checked.bindings.get(&at).cloned()
     }
 
     /// Emits a bound call, its arguments evaluated **in the order written**.

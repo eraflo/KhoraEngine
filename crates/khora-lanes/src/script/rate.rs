@@ -46,7 +46,7 @@ pub(super) fn skips(
     }
     // A faulted instance is not sitting anything out: an edit that runs it
     // again hands it the frame's time, not the time it lay disabled.
-    if held.disabled {
+    if held.is_disabled() {
         // What it was owed before its fault is not the edit's to replay.
         held.fixed_owed.clear();
     } else {
@@ -139,7 +139,7 @@ pub(super) fn note_sat_out(
     // The time it sat out is owed to its next turn: its record says so, as a
     // frame its rate skips does, or a save taken now would hand the load none
     // of it.
-    if owes_steps || (!held.disabled && held.owed > 0.0) {
+    if owes_steps || (!held.is_disabled() && held.owed > 0.0) {
         held.rewritten = true;
     }
 }

@@ -282,7 +282,7 @@ fn spin(runtime: &mut ScriptRuntime, frames: usize) -> Vec<khora_lanes::script::
 fn spinner_disabled(runtime: &ScriptRuntime) -> bool {
     runtime
         .peek(entity(0), "Spinner")
-        .is_some_and(|held| held.disabled)
+        .is_some_and(|held| held.is_disabled())
 }
 
 /// **The watchdog counts a `FixedUpdate` like any body**: cut by fuel frame

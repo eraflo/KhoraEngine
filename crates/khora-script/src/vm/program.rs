@@ -299,14 +299,9 @@ pub struct Program {
     /// of its fields, in the order written — addressed by index.
     #[serde(default)]
     pub patches: Vec<Patch>,
-    /// Every `Spawn`'s components, as patch indices in the order written.
+    /// Every `Spawn`'s plan, addressed by index.
     #[serde(default)]
-    pub spawns: Vec<Vec<u32>>,
-    /// What each prefab `Spawn` calls its prefab in a fault, by the spawn's index.
-    ///
-    /// `` `bullet` ``, or "this prefab"; empty for a spawn at a position.
-    #[serde(default)]
-    pub spawn_names: Vec<String>,
+    pub spawns: Vec<SpawnPlan>,
     /// Every `$"…"`'s plan: its text and how each hole is shown.
     #[serde(default)]
     pub formats: Vec<super::display::FormatPlan>,
@@ -484,6 +479,17 @@ pub struct Patch {
     pub component: String,
     /// The fields written, in the order written.
     pub fields: Vec<String>,
+}
+
+/// One `Spawn`: what it writes on the entity it makes, and its prefab's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpawnPlan {
+    /// The components written, as indices in [`Program::patches`], in the order written.
+    pub patches: Vec<u32>,
+    /// What a fault calls the prefab, `` `bullet` ``, when a variable names it.
+    ///
+    /// `None` for a prefab any other expression gives, and for a spawn at a position.
+    pub prefab: Option<String>,
 }
 
 /// A struct as the running program knows it.

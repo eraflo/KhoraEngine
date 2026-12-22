@@ -169,7 +169,6 @@ pub(super) fn sat_out(
                 instance.entity.index,
                 instance.entity.generation
             );
-            held.disabled = true;
             held.fault = Some(RecordedFault {
                 fingerprint: compiled.fingerprint(),
                 reason,

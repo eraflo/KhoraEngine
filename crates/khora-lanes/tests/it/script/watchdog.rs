@@ -222,7 +222,7 @@ fn an_edit_re_enables_a_body_the_watchdog_faulted_and_counts_from_zero() {
     let n = stage.int(subject, "Spinner", "n").expect("n");
     stage.frames(9, 1.0, SLICE);
     let instance = stage.instance(subject, "Spinner");
-    assert!(!instance.disabled, "the edit re-enabled it");
+    assert!(!instance.is_disabled(), "the edit re-enabled it");
     assert!(instance.fault.is_none(), "and cleared its fault");
     assert!(
         stage.int(subject, "Spinner", "n").expect("n") > n,

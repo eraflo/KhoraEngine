@@ -84,7 +84,6 @@ pub(super) fn carry_instance(
     }
     // An edit is the author's answer to whatever faulted. Refusing to try
     // again would make a script unfixable without a restart.
-    instance.disabled = false;
     instance.fault = None;
     instance.built_for = Some(Arc::clone(program));
     // What the World holds of it is the old program's until it is written

@@ -87,6 +87,7 @@ impl Compiler {
                     (None, Some(expr)) => {
                         let (source, shape) = self.compile_value(expr);
                         let ty = self
+                            .checked
                             .inferred
                             .get(&(std::ptr::from_ref(expr) as usize))
                             .cloned()

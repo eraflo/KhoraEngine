@@ -110,7 +110,7 @@ pub(super) fn need(runtime: &ScriptRuntime, view: &ScriptView) -> Need {
         let met = runtime
             .instances
             .get(&(instance.entity, program.behavior.clone()));
-        if met.is_some_and(|held| held.disabled) {
+        if met.is_some_and(|held| held.is_disabled()) {
             continue;
         }
         weighted += share;

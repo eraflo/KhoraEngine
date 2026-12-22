@@ -463,7 +463,10 @@ fn a_faulted_behavior_moved_to_another_module_runs_again_once_fixed_there() {
         stage.int("ai/b.erg", guard, "health"),
         Some(70),
         "the fixed code ran: {:?}",
-        stage.runtime.peek(guard, "Guard").map(|held| held.disabled)
+        stage
+            .runtime
+            .peek(guard, "Guard")
+            .map(|held| held.is_disabled())
     );
 }
 

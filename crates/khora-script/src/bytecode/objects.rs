@@ -74,7 +74,7 @@ fn fresh(expr: &Expr) -> bool {
 impl Compiler {
     /// Returns what the checker found `expr` to be.
     pub(super) fn type_of(&self, expr: &Expr) -> Option<&Ty> {
-        self.types.get(&(std::ptr::from_ref(expr) as usize))
+        self.checked.types.get(&(std::ptr::from_ref(expr) as usize))
     }
 
     /// Names the place a sized operation stands at, with what is live there.

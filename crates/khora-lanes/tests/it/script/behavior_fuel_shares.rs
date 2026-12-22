@@ -166,7 +166,7 @@ fn a_faulted_behavior_does_not_withhold_fuel_from_the_one_before() {
     assert!(
         runtime
             .peek(entity(10), "Broken")
-            .is_some_and(|instance| instance.disabled),
+            .is_some_and(|instance| instance.is_disabled()),
         "`Broken` faulted and is disabled"
     );
 
@@ -437,7 +437,7 @@ fn a_behavior_re_enabled_by_an_arrival_spends_within_the_frame_s_fuel() {
     assert!(
         runtime
             .peek(entity(0), "Flaky")
-            .is_some_and(|instance| instance.disabled),
+            .is_some_and(|instance| instance.is_disabled()),
         "`Flaky` faulted and is disabled"
     );
 
