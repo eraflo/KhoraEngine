@@ -146,6 +146,14 @@ mod tests {
     use super::*;
     use khora_core::agent::gorna::protocol::{Epoch, Trigger};
 
+    impl BudgetChannel {
+        /// Runs `during` while nothing can be published, withdrawn nor taken.
+        pub(crate) fn held<R>(&self, during: impl FnOnce() -> R) -> R {
+            let _waiting = self.inner.waiting.lock_recovered();
+            during()
+        }
+    }
+
     fn allocation(epoch: u64) -> Allocation {
         Allocation {
             epoch: Epoch(epoch),

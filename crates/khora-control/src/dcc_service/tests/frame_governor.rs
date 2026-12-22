@@ -382,10 +382,10 @@ fn the_governor_does_not_move_on_frames_under_a_replayed_allocation() {
 
 /// **The governor decides again once a replay runs out.**
 ///
-/// The trace is left in place when its last epoch is lent, and `stop_replay` is
-/// never called. While its twenty epochs are replayed, frames of 17 ms, over
-/// the governor's target, leave the multiplier at 1.0; the live round after them
-/// lends the renderer its upgrade, and the same frames pull it down.
+/// `stop_replay` is never called. While the trace's twenty epochs are replayed,
+/// frames of 17 ms, over the governor's target, leave the multiplier at 1.0; the
+/// live round after them lends the renderer its upgrade, and the same frames pull
+/// it down.
 #[test]
 fn the_governor_decides_again_once_a_replay_runs_out() {
     let (mut dcc, rx) = recording(DccConfig::default());

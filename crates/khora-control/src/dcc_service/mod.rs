@@ -150,16 +150,19 @@ impl DccService {
 
     /// Begins replaying `trace`, one recorded allocation a tick, asking for no offer.
     ///
-    /// Live rounds resume once the trace is exhausted.
+    /// Live rounds resume once the trace is exhausted. Filed while another replay
+    /// runs, it takes the place of what that one had left.
     pub fn replay_decisions(&self, trace: DecisionTrace) {
-        *self.shared.replay.write_recovered() = Some((trace, 0));
+        *self.shared.replay.lock_recovered() = trace.epochs.into();
     }
 
     /// Stops any replay in progress, returning to live arbitration.
     ///
     /// The replayed epochs the scheduler has not taken yet are withdrawn.
     pub fn stop_replay(&self) {
-        *self.shared.replay.write_recovered() = None;
+        let mut replay = self.shared.replay.lock_recovered();
+        replay.clear();
+        // Withdrawn under the replay's lock: a trace filed next keeps its epochs.
         if let Some(channel) = self.shared.channel() {
             channel.withdraw_in_turn();
         }
@@ -167,9 +170,7 @@ impl DccService {
 
     /// Returns whether a replay is currently in progress (trace not yet exhausted).
     pub fn is_replaying(&self) -> bool {
-        (self.shared.replay.read_recovered())
-            .as_ref()
-            .is_some_and(|(trace, cursor)| *cursor < trace.epochs.len())
+        self.shared.is_replaying()
     }
 
     /// Connects the DCC to the scheduler's channel, where it publishes each allocation.

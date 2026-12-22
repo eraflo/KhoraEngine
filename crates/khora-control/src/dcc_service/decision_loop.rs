@@ -262,9 +262,7 @@ impl DecisionLoop {
 
         // A replay publishes the recorded allocations, one a tick, in
         // order, until the trace is exhausted.
-        if let Some(record) = self.next_replayed() {
-            self.replay(record, &agents, multiplier);
-        } else {
+        if !self.replay_next(&agents, multiplier) {
             // A round stays open until a frame start lends its allocation:
             // none refreshes before.
             let lending = self.shared.channel().is_some_and(|c| c.waiting());
@@ -375,13 +373,6 @@ impl DecisionLoop {
         }
     }
 
-    /// Returns the epoch a replay lends next, `None` when none is left or none runs.
-    pub(super) fn next_replayed(&self) -> Option<EpochRecord> {
-        let replay = self.shared.replay.read_recovered();
-        let (trace, cursor) = replay.as_ref()?;
-        trace.epochs.get(*cursor).cloned()
-    }
-
     /// Hands the allocation in force to a channel connected since the last tick.
     fn hand_in_force_to_new_channel(&mut self) {
         if let Some(channel) = self.shared.channel() {
@@ -394,28 +385,37 @@ impl DecisionLoop {
         }
     }
 
-    /// Publishes a recorded allocation, and moves the replay's cursor past it.
-    fn replay(&mut self, record: EpochRecord, agents: &[Arc<Mutex<dyn Agent>>], multiplier: f32) {
+    /// Publishes the epoch a replay lends next; returns whether one was left.
+    ///
+    /// Taken and published under the replay's lock: a trace filed meanwhile starts
+    /// at its first epoch, and once a stop returned nothing more is published.
+    fn replay_next(&mut self, agents: &[Arc<Mutex<dyn Agent>>], multiplier: f32) -> bool {
+        let shared = Arc::clone(&self.shared);
+        let mut replay = shared.replay.lock_recovered();
+        let Some(record) = replay.pop_front() else {
+            return false;
+        };
         self.arbitrator.reissue(&record);
         if let Some(view) = self.arbitrator.view(true) {
-            self.shared.decision_watch.publish(view);
+            shared.decision_watch.publish(view);
         }
-        let allocation = record.allocation;
-        if let Some(channel) = self.shared.channel() {
-            channel.publish_in_turn(allocation.clone());
+        let epoch = record.allocation.epoch;
+        // Read under the lock: a trace filed after a channel was connected is
+        // lent whole on that one.
+        if let Some(channel) = shared.channel() {
+            channel.publish_in_turn(record.allocation);
         }
+        drop(replay);
         // Named here too: a replay filed in the middle of a tick came after
         // the governor looked for one.
         self.replayed = true;
-        if let Some((_, cursor)) = self.shared.replay.write_recovered().as_mut() {
-            *cursor += 1;
-        }
         self.epochs.replayed(agents);
         self.epoch_frames.clear();
-        self.epochs.set_in_force(allocation.epoch);
+        self.epochs.set_in_force(epoch);
         // A replayed allocation was decided before the
         // governor's change: it does not lend it.
         self.last_issued_multiplier = Some(multiplier);
+        true
     }
 
     /// Runs a GORNA round, journals it while decisions are recorded, and

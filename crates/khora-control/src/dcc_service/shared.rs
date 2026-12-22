@@ -19,11 +19,11 @@ use crate::agent_registry::AgentRegistry;
 use crate::budget_channel::BudgetChannel;
 use crate::dcc_context::DccContext;
 use crate::gorna::Policies;
-use khora_core::agent::gorna::{DecisionTrace, DecisionWatch, ProfileRow};
+use khora_core::agent::gorna::{DecisionWatch, EpochRecord, ProfileRow};
 use khora_core::platform::HardwareMonitor;
-use khora_core::sync::RwLockExt;
+use khora_core::sync::{LockExt, RwLockExt};
 use khora_data::ecs::layout::LayoutRecommendation;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -52,9 +52,13 @@ pub(super) struct Shared {
     pub(super) learnt_costs: RwLock<Vec<ProfileRow>>,
     /// The last decision, published after each live round and each replayed epoch.
     pub(super) decision_watch: DecisionWatch,
-    /// When `Some((trace, cursor))`, the DCC lends the trace's allocations,
-    /// one a tick, instead of asking for offers.
-    pub(super) replay: RwLock<Option<(DecisionTrace, usize)>>,
+    /// The recorded epochs a replay still lends, oldest first; none while none runs.
+    ///
+    /// While some are left, the DCC lends one a tick instead of asking for offers.
+    /// The lock is held from taking an epoch to publishing it, so one filed or
+    /// stopped meanwhile waits. Only the locks of the decision watch, of
+    /// [`budget_channel`](Self::budget_channel) and of the channel in it are taken under it.
+    pub(super) replay: Mutex<VecDeque<EpochRecord>>,
     /// The monitor the thread reads the hardware from.
     pub(super) hardware_monitor: RwLock<Option<Arc<dyn HardwareMonitor>>>,
 }
@@ -63,5 +67,10 @@ impl Shared {
     /// Returns the scheduler's channel, if one is connected.
     pub(super) fn channel(&self) -> Option<BudgetChannel> {
         self.budget_channel.read_recovered().clone()
+    }
+
+    /// Returns whether a replay still has an epoch to lend.
+    pub(super) fn is_replaying(&self) -> bool {
+        !self.replay.lock_recovered().is_empty()
     }
 }

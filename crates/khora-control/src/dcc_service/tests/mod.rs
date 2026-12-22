@@ -21,7 +21,8 @@
 //! reads in `hardware_monitor.rs`; what it learns
 //! of the machine, seeded and published, in `learnt_costs.rs`; what it tells
 //! a tool of its last decision, in `decision_watch.rs`; the journal it keeps
-//! while its decisions are recorded, in `recording.rs`. The loop the
+//! while its decisions are recorded, in `recording.rs`; how a replay is
+//! replaced or stopped while it runs, in `replay_handover.rs`. The loop the
 //! governor closes through GORNA, simulated, is pinned by the evaluation's
 //! own tests.
 
@@ -35,6 +36,7 @@ mod learnt_costs;
 mod pace_in_the_loop;
 mod protocol;
 mod recording;
+mod replay_handover;
 
 use super::forecast::forecast_frame_ms;
 use super::*;

@@ -52,7 +52,7 @@ impl DecisionLoop {
         let frame_time_id = MetricId::new("frame", "critical_ms");
         // A replay lends what was recorded, whatever the multiplier:
         // the governor decides nothing on frames run under it.
-        let replaying = self.next_replayed().is_some();
+        let replaying = self.shared.is_replaying();
         if self.replayed && !replaying {
             // Run out or stopped: the frames run under the trace say nothing
             // of the engine as it is now, and a live epoch opens for it,
