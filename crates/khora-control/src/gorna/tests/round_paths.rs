@@ -27,11 +27,26 @@ fn on_host(n: u64) -> PerDevice<Duration> {
     cpu_cost(1_000 * n).time
 }
 
-/// An arbitrator asked for a least path no floor fits: the floors' path.
-fn at_the_floors() -> GornaArbitrator {
-    let mut arbitrator = arbitrator();
-    arbitrator.set_least_target(Some(us(1)));
-    arbitrator
+/// A frame that holds every upgrade of these tests, in ms.
+const WIDE: f32 = 40.0;
+
+/// A round for a frame of `target_ms`, asked for no least path.
+fn frame(target_ms: f32) -> Ask {
+    Ask::of(target_ms, Trigger::Refresh)
+}
+
+/// The round of [`frame`], also planned at `least`.
+fn with_least(target_ms: f32, least: Duration) -> Ask {
+    Ask {
+        least_target: Some(least),
+        ..frame(target_ms)
+    }
+}
+
+/// The round of [`frame`], asked for a least path no floor fits: the floors'
+/// path.
+fn at_the_floors(target_ms: f32) -> Ask {
+    with_least(target_ms, us(1))
 }
 
 /// `name`, offering a `floor_us` floor and an 8 ms upgrade.
@@ -46,20 +61,14 @@ fn upgradable(name: &'static str, floor_us: u64) -> Bidder {
     )
 }
 
-/// One round over `ash`, a 1 ms floor, and `elm`, a 2 ms floor, each with an 8
-/// ms upgrade, in a frame of `target_ms`.
-fn round_of_two(arbitrator: &mut GornaArbitrator, target_ms: f32) -> Allocation {
+/// The round `ask` over `ash`, a 1 ms floor, and `elm`, a 2 ms floor, each with
+/// an 8 ms upgrade.
+fn round_of_two(arbitrator: &mut GornaArbitrator, ask: &Ask) -> Allocation {
     let agents = [
         shared(upgradable("ash", 1_000)).1,
         shared(upgradable("elm", 2_000)).1,
     ];
-    arbitrator.allocate(
-        &playing(),
-        &frame_of(target_ms),
-        Trigger::Refresh,
-        &agents,
-        &nothing(),
-    )
+    ask.run(arbitrator, &agents)
 }
 
 /// A [`Bidder`] whose offers say it runs `current`.
@@ -127,17 +136,6 @@ fn both_on_their_upgrades() -> Upgraded {
     }
 }
 
-/// One round over `agents` in a 40 ms frame, which holds every upgrade.
-fn wide_round(arbitrator: &mut GornaArbitrator, agents: &[Arc<Mutex<dyn Agent>>]) -> Allocation {
-    arbitrator.allocate(
-        &playing(),
-        &frame_of(40.0),
-        Trigger::Refresh,
-        agents,
-        &nothing(),
-    )
-}
-
 /// The row the last round planned for `name`, `None` when it kept its envelope.
 fn planned_row(arbitrator: &GornaArbitrator, name: &'static str) -> Option<StrategyId> {
     (arbitrator.planned().iter())
@@ -155,11 +153,10 @@ fn planned_row(arbitrator: &GornaArbitrator, name: &'static str) -> Option<Strat
 fn the_least_path_is_the_last_rounds() {
     let mut arbitrator = arbitrator();
     assert_eq!(arbitrator.least_path(), None, "before any round");
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &frame(WIDE));
     assert_eq!(arbitrator.least_path(), None, "none was asked");
 
-    arbitrator.set_least_target(Some(us(1)));
-    let wide = round_of_two(&mut arbitrator, 40.0);
+    let wide = round_of_two(&mut arbitrator, &at_the_floors(WIDE));
     assert!(
         lent_to(&wide, "ash").time.cpu >= ms(8),
         "ash is lent its upgrade: {wide:?}"
@@ -170,7 +167,7 @@ fn the_least_path_is_the_last_rounds() {
         "every upgrade lent"
     );
 
-    let tight = round_of_two(&mut arbitrator, 3.5);
+    let tight = round_of_two(&mut arbitrator, &at_the_floors(3.5));
     assert!(
         lent_to(&tight, "ash").time.cpu < ms(8),
         "ash is lent its floor: {tight:?}"
@@ -181,12 +178,31 @@ fn the_least_path_is_the_last_rounds() {
         "the floors alone lent"
     );
 
-    wide_round(&mut arbitrator, &[shared(upgradable("elm", 2_000)).1]);
+    at_the_floors(WIDE).run(&mut arbitrator, &[shared(upgradable("elm", 2_000)).1]);
     assert_eq!(arbitrator.least_path(), Some(on_host(2)), "elm alone");
 
-    arbitrator.set_least_target(None);
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &frame(WIDE));
     assert_eq!(arbitrator.least_path(), None, "none is asked any more");
+}
+
+/// **A round asked for no least path has none.**
+///
+/// The same arbitrator plans `ash` and `elm` at a least target, 1 + 2 ms at the
+/// floors, then without one: the target of the first round is not planned again.
+#[test]
+fn without_a_least_target_a_round_has_no_least_path() {
+    let mut arbitrator = arbitrator();
+
+    round_of_two(&mut arbitrator, &at_the_floors(WIDE));
+    assert_eq!(arbitrator.least_path(), Some(on_host(3)));
+
+    round_of_two(&mut arbitrator, &frame(WIDE));
+    assert_eq!(arbitrator.least_path(), None);
+    assert_eq!(
+        arbitrator.planned_path(),
+        Some(on_host(16)),
+        "the rows planned still have theirs"
+    );
 }
 
 /// **The least path holds the best rows its target still lends.**
@@ -209,8 +225,7 @@ fn the_least_path_holds_the_best_rows_its_target_still_lends() {
     let mut arbitrator = arbitrator();
 
     for (target, least) in [(ms(5), 3), (ms(12), 9), (us(2_500), 2)] {
-        arbitrator.set_least_target(Some(target));
-        wide_round(&mut arbitrator, &agents);
+        with_least(WIDE, target).run(&mut arbitrator, &agents);
 
         assert_eq!(arbitrator.least_path(), Some(on_host(least)), "{target:?}");
         assert_eq!(arbitrator.planned_path(), Some(on_host(9)), "{target:?}");
@@ -233,9 +248,8 @@ fn a_least_target_changes_nothing_of_what_is_lent() {
     for (round, target_ms) in [40.0, 12.0, 3.5, 2.0, 40.0].into_iter().enumerate() {
         // Under the floors, between the rows, and over all of them.
         for least in [us(1), ms(12), ms(100)] {
-            asked.set_least_target(Some(least));
-            let with = round_of_two(&mut asked, target_ms);
-            let without = round_of_two(&mut plain, target_ms);
+            let with = round_of_two(&mut asked, &with_least(target_ms, least));
+            let without = round_of_two(&mut plain, &frame(target_ms));
 
             let what = format!("round {round} of {target_ms} ms, {least:?} asked");
             assert!(asked.least_path().is_some(), "{what}");
@@ -259,7 +273,7 @@ fn the_planned_path_is_the_last_rounds() {
     let mut arbitrator = arbitrator();
     assert_eq!(arbitrator.planned_path(), None, "before any round");
 
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &frame(WIDE));
     assert_eq!(
         arbitrator.planned_path(),
         Some(on_host(16)),
@@ -267,15 +281,15 @@ fn the_planned_path_is_the_last_rounds() {
         arbitrator.planned()
     );
 
-    round_of_two(&mut arbitrator, 3.5);
+    round_of_two(&mut arbitrator, &frame(3.5));
     assert_eq!(
         arbitrator.planned_path(),
         Some(on_host(3)),
         "the floors planned"
     );
 
-    round_of_two(&mut arbitrator, 40.0);
-    let safety = round_of_two(&mut arbitrator, 2.0);
+    round_of_two(&mut arbitrator, &frame(WIDE));
+    let safety = round_of_two(&mut arbitrator, &frame(2.0));
     assert_eq!(safety.trigger, Trigger::Safety);
     assert_eq!(
         arbitrator.planned_path(),
@@ -288,14 +302,14 @@ fn the_planned_path_is_the_last_rounds() {
 /// recorded: both paths are unknown until the next live round.
 #[test]
 fn a_replayed_epoch_leaves_no_path() {
-    let mut arbitrator = at_the_floors();
-    round_of_two(&mut arbitrator, 40.0);
+    let mut arbitrator = arbitrator();
+    round_of_two(&mut arbitrator, &at_the_floors(WIDE));
 
     arbitrator.reissue(&a_recorded_epoch());
     assert_eq!(arbitrator.least_path(), None);
     assert_eq!(arbitrator.planned_path(), None);
 
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &at_the_floors(WIDE));
     assert_eq!(arbitrator.least_path(), Some(on_host(3)));
     assert_eq!(arbitrator.planned_path(), Some(on_host(16)));
 }
@@ -304,9 +318,9 @@ fn a_replayed_epoch_leaves_no_path() {
 /// frame opens a `Safety` round, whose least path is 3 ms.
 #[test]
 fn floors_over_the_target_still_have_a_path() {
-    let mut arbitrator = at_the_floors();
+    let mut arbitrator = arbitrator();
 
-    let allocation = round_of_two(&mut arbitrator, 2.0);
+    let allocation = round_of_two(&mut arbitrator, &at_the_floors(2.0));
 
     assert_eq!(allocation.trigger, Trigger::Safety);
     assert_eq!(arbitrator.least_path(), Some(on_host(3)));
@@ -316,10 +330,13 @@ fn floors_over_the_target_still_have_a_path() {
 /// `elm`'s 2 ms.
 #[test]
 fn the_least_path_counts_a_wave_by_its_slowest_floor() {
-    let mut arbitrator = at_the_floors();
-    arbitrator.set_wave_plan(&[vec![AgentId::new("ash"), AgentId::new("elm")]]);
+    let mut arbitrator = arbitrator();
+    let side_by_side = Ask {
+        waves: vec![vec![AgentId::new("ash"), AgentId::new("elm")]],
+        ..at_the_floors(WIDE)
+    };
 
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &side_by_side);
 
     assert_eq!(arbitrator.least_path(), Some(on_host(2)));
 }
@@ -332,15 +349,9 @@ fn the_least_path_leaves_the_background_out() {
         shared(upgradable("ash", 1_000).in_the_background()).1,
         shared(upgradable("elm", 2_000)).1,
     ];
-    let mut arbitrator = at_the_floors();
+    let mut arbitrator = arbitrator();
 
-    arbitrator.allocate(
-        &playing(),
-        &frame_of(40.0),
-        Trigger::Refresh,
-        &agents,
-        &nothing(),
-    );
+    at_the_floors(WIDE).run(&mut arbitrator, &agents);
 
     assert_eq!(arbitrator.least_path(), Some(on_host(2)));
 }
@@ -365,15 +376,9 @@ fn the_paths_are_read_on_each_device_apart() {
         shared(Bidder::new("ash", ash_rows, LowPower)).1,
         shared(Bidder::single("elm", 2_000)).1,
     ];
-    let mut arbitrator = at_the_floors();
+    let mut arbitrator = arbitrator();
 
-    arbitrator.allocate(
-        &playing(),
-        &frame_of(40.0),
-        Trigger::Refresh,
-        &agents,
-        &nothing(),
-    );
+    at_the_floors(WIDE).run(&mut arbitrator, &agents);
 
     let path = |cpu, gpu| {
         Some(PerDevice {
@@ -389,10 +394,10 @@ fn the_paths_are_read_on_each_device_apart() {
 /// ran three times its quote: with `ash`'s 1 ms, the path is 7 ms.
 #[test]
 fn the_least_path_counts_its_rows_as_learnt() {
-    let mut arbitrator = at_the_floors();
+    let mut arbitrator = arbitrator();
     teach(&mut arbitrator, "elm", LowPower, 2_000, 3.0);
 
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &at_the_floors(WIDE));
 
     let path = arbitrator.least_path().expect("a round ran").cpu;
     assert!(
@@ -415,7 +420,7 @@ fn a_noisy_row_counts_at_its_mean_in_the_planned_path() {
         arbitrator.cost_book_mut().observe_report(&report);
     }
 
-    round_of_two(&mut arbitrator, 40.0);
+    round_of_two(&mut arbitrator, &frame(WIDE));
 
     assert_eq!(planned_row(&arbitrator, "elm"), Some(HighPerformance));
     let learnt = (arbitrator.corrections().iter())
@@ -439,10 +444,10 @@ fn a_noisy_row_counts_at_its_mean_in_the_planned_path() {
 #[test]
 fn a_stable_agent_counts_for_the_row_it_runs() {
     let Upgraded { ash, agents } = both_on_their_upgrades();
-    let mut arbitrator = at_the_floors();
-    arbitrator.set_adaptation_mode(AgentId::new("ash"), AdaptationMode::Stable);
+    let mut arbitrator = arbitrator();
+    let round = at_the_floors(WIDE).under(under_mode("ash", AdaptationMode::Stable));
 
-    let first = wide_round(&mut arbitrator, &agents);
+    let first = round.run(&mut arbitrator, &agents);
     assert_eq!(
         arbitrator.planned_path(),
         Some(on_host(16)),
@@ -451,7 +456,7 @@ fn a_stable_agent_counts_for_the_row_it_runs() {
     let held = lent_to(&first, "ash");
     assert!(held.time.cpu > ms(10), "lent slack: {held:?}");
 
-    let second = wide_round(&mut arbitrator, &agents);
+    let second = round.run(&mut arbitrator, &agents);
     assert_eq!(lent_to(&second, "ash"), held, "`ash` keeps its envelope");
     assert_eq!(planned_row(&arbitrator, "ash"), None);
     assert_eq!(
@@ -462,7 +467,7 @@ fn a_stable_agent_counts_for_the_row_it_runs() {
     assert_eq!(arbitrator.least_path(), Some(on_host(3)));
 
     ash.lock().expect("the agent lock").current = LowPower;
-    let third = wide_round(&mut arbitrator, &agents);
+    let third = round.run(&mut arbitrator, &agents);
     assert_eq!(lent_to(&third, "ash"), held, "`ash` keeps its envelope");
     assert_eq!(
         arbitrator.planned_path(),
@@ -479,13 +484,13 @@ fn a_stable_agent_counts_for_the_row_it_runs() {
 #[test]
 fn a_late_agent_counts_for_the_row_it_runs() {
     let Upgraded { ash, agents } = both_on_their_upgrades();
-    let mut arbitrator = at_the_floors();
-    let first = wide_round(&mut arbitrator, &agents);
+    let mut arbitrator = arbitrator();
+    let first = at_the_floors(WIDE).run(&mut arbitrator, &agents);
     let held = lent_to(&first, "ash");
     assert!(held.time.cpu > ms(10), "lent slack: {held:?}");
 
     ash.lock().expect("the agent lock").bidder.late = true;
-    let second = wide_round(&mut arbitrator, &agents);
+    let second = at_the_floors(WIDE).run(&mut arbitrator, &agents);
 
     assert_eq!(second.late, vec![AgentId::new("ash")]);
     assert_eq!(lent_to(&second, "ash"), held, "`ash` keeps its envelope");
@@ -502,7 +507,7 @@ fn a_late_agent_counts_for_the_row_it_runs() {
 fn the_growth_expected_is_left_out_of_the_planned_path() {
     let ash = AgentId::new("ash");
     let Upgraded { agents, .. } = both_on_their_upgrades();
-    let mut arbitrator = at_the_floors();
+    let mut arbitrator = arbitrator();
     arbitrator.planner = Planner::new(PlanningConfig {
         follow_trends: true,
         ..PlanningConfig::default()
@@ -514,7 +519,7 @@ fn the_growth_expected_is_left_out_of_the_planned_path() {
         planner.observe_report(&report, Duration::from_secs(second));
     }
 
-    let grown = wide_round(&mut arbitrator, &agents);
+    let grown = at_the_floors(WIDE).run(&mut arbitrator, &agents);
 
     assert!(
         arbitrator.planning().growth_of(ash) > 1.4,
@@ -539,12 +544,11 @@ fn the_growth_expected_is_left_out_of_the_planned_path() {
 fn an_agent_that_offered_nothing_counts_in_the_least_path_alone() {
     let Upgraded { ash, agents } = both_on_their_upgrades();
     let mut arbitrator = GornaArbitrator::new(ms(5));
-    arbitrator.set_least_target(Some(us(1)));
-    let first = wide_round(&mut arbitrator, &agents);
+    let first = at_the_floors(WIDE).run(&mut arbitrator, &agents);
     let held = lent_to(&first, "ash");
 
     let busy = ash.lock().expect("the agent lock");
-    let second = wide_round(&mut arbitrator, &agents);
+    let second = at_the_floors(WIDE).run(&mut arbitrator, &agents);
     drop(busy);
 
     assert_eq!(arbitrator.offers().len(), 1, "`elm` alone offered");

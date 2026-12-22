@@ -38,8 +38,10 @@ fn upgraded(allocation: &Allocation, name: &'static str) -> bool {
 }
 
 /// One round of 10.5 ms: both 2 ms floors fit, and one upgrade to 8 ms.
-fn share(agents: &[Arc<Mutex<dyn Agent>>], hints: &HashMap<AgentId, AgentHints>) -> Allocation {
-    arbitrator().allocate(&playing(), &frame_of(10.5), Trigger::Refresh, agents, hints)
+fn share(agents: &[Arc<Mutex<dyn Agent>>], policies: Policies) -> Allocation {
+    Ask::of(10.5, Trigger::Refresh)
+        .under(policies)
+        .run(&mut arbitrator(), agents)
 }
 
 /// **Priority comes from importance, not from a table of names.**
@@ -72,7 +74,7 @@ fn priority_comes_from_importance_not_from_a_table() {
                     agents.reverse();
                 }
 
-                let allocation = share(&agents, &nothing());
+                let allocation = share(&agents, Policies::default());
 
                 assert!(upgraded(&allocation, higher_name), "{case}: {allocation:?}");
                 assert!(!upgraded(&allocation, lower_name), "{case}: {allocation:?}");
@@ -97,16 +99,13 @@ fn a_prioritize_hint_outweighs_importance() {
             shared(contender("hinted", hinted)).1,
             shared(contender("unhinted", other)).1,
         ];
-        let hints: HashMap<AgentId, AgentHints> = [(
-            AgentId::new("hinted"),
-            AgentHints {
-                cap_ms: None,
-                priority: Some(hint),
-            },
-        )]
-        .into();
+        let mut policies = Policies::default();
+        policies.hint(EngineHint::Prioritize {
+            agent: AgentId::new("hinted"),
+            weight: hint,
+        });
 
-        let allocation = share(&agents, &hints);
+        let allocation = share(&agents, policies);
 
         let (winner, loser) = if hinted_wins {
             ("hinted", "unhinted")

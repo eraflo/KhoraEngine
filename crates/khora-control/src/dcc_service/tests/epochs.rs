@@ -757,6 +757,28 @@ fn setting_the_default_mode_opens_no_epoch() {
     );
 }
 
+/// **The default mode set before the first round opens no other.**
+///
+/// The first round reads `Learning` as a rule given to the renderer. It is the
+/// one the renderer runs without being given any, so nothing differs from what
+/// that round read.
+#[test]
+fn the_default_mode_set_before_the_first_round_opens_no_other() {
+    let (mut dcc, rx) = upgradable();
+    dcc.set_adaptation_mode(AgentId::new("renderer"), AdaptationMode::Learning);
+    dcc.start(rx);
+    assert!(wait_for(3, || opened_by(&dcc, Trigger::Initial)));
+
+    thread::sleep(Duration::from_millis(300));
+    let recorded = epochs(&dcc);
+    dcc.stop();
+
+    assert!(
+        (recorded.iter()).all(|epoch| epoch.trigger != Trigger::PolicyChanged),
+        "the rule the first round read: {recorded:?}"
+    );
+}
+
 /// **A hint set and cleared before its epoch opens opens none.**
 ///
 /// Under a minimum of 30 ticks (300 ms at 100 Hz), a cap is set on the

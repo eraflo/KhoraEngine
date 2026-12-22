@@ -328,13 +328,7 @@ fn an_envelope_is_held_to_the_plan_at_the_costs_the_agent_quoted() {
             teach(&mut arbitrator, "oak", LowPower, 1_000, factor);
         }
 
-        let allocation = arbitrator.allocate(
-            &playing(),
-            &frame_of(10.0),
-            Trigger::Refresh,
-            &[agent],
-            &nothing(),
-        );
+        let allocation = Ask::of(10.0, Trigger::Refresh).run(&mut arbitrator, &[agent]);
 
         let lent = lent_to(&allocation, "oak");
         assert!(

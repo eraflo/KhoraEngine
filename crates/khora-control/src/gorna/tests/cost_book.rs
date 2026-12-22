@@ -610,13 +610,7 @@ fn only_the_host_time_is_corrected() {
             let quoted_us = 2_000;
             teach(&mut arbitrator, "ash", LowPower, quoted_us, 2.0);
         }
-        arbitrator.allocate(
-            &playing(),
-            &frame_of(10.0),
-            Trigger::Refresh,
-            &[agent],
-            &nothing(),
-        )
+        Ask::of(10.0, Trigger::Refresh).run(&mut arbitrator, &[agent])
     };
     let busy_host = || vec![row_on_both(LowPower, 6_000, 2_000, 0.4)];
     let busy_gpu = || vec![row_on_both(LowPower, 2_000, 6_000, 0.4)];
@@ -684,13 +678,7 @@ fn an_uncertain_row_is_planned_with_caution() {
     let rows = vec![row(LowPower, 2_000, 0.4), row(HighPerformance, 6_000, 1.0)];
     let round = |arbitrator: &mut GornaArbitrator, rows: &[OfferRow]| {
         let (_, agent) = shared(Bidder::new("ash", rows.to_vec(), LowPower));
-        arbitrator.allocate(
-            &playing(),
-            &frame_of(9.0),
-            Trigger::Refresh,
-            &[agent],
-            &nothing(),
-        )
+        Ask::of(9.0, Trigger::Refresh).run(arbitrator, &[agent])
     };
     let spread_of = |arbitrator: &GornaArbitrator, row: StrategyId| {
         (arbitrator.corrections().iter())
@@ -779,13 +767,7 @@ fn an_envelope_is_lent_in_the_agents_quoted_units() {
         );
     }
 
-    let allocation = arbitrator.allocate(
-        &playing(),
-        &frame_of(12.0),
-        Trigger::Refresh,
-        &[agent],
-        &nothing(),
-    );
+    let allocation = Ask::of(12.0, Trigger::Refresh).run(&mut arbitrator, &[agent]);
 
     let caution = arbitrator.planning().caution;
     let corrections = arbitrator.corrections().to_vec();
@@ -874,15 +856,10 @@ fn a_safety_round_lends_the_floor_at_its_quote_whatever_row_is_pinned() {
     let mut arbitrator = arbitrator();
     teach(&mut arbitrator, "ash", LowPower, 2_000, 1.0);
     teach(&mut arbitrator, "ash", HighPerformance, 3_000, 2.0);
-    arbitrator.set_adaptation_mode(ASH, AdaptationMode::Manual(HighPerformance));
 
-    let allocation = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Safety,
-        &[agent],
-        &nothing(),
-    );
+    let allocation = Ask::of(16.0, Trigger::Safety)
+        .under(under_mode("ash", AdaptationMode::Manual(HighPerformance)))
+        .run(&mut arbitrator, &[agent]);
 
     assert_eq!(allocation.trigger, Trigger::Safety, "{allocation:?}");
     let lent = lent_to(&allocation, "ash");
@@ -986,13 +963,7 @@ fn a_bad_first_measure_does_not_hold_a_row_back_for_ever() {
     let rows = vec![row(LowPower, 100, 0.4), row(Balanced, 400, 0.9)];
     let round = |arbitrator: &mut GornaArbitrator| {
         let (_, agent) = shared(Bidder::new("ash", rows.clone(), LowPower));
-        arbitrator.allocate(
-            &playing(),
-            &frame_of(16.0),
-            Trigger::Refresh,
-            &[agent],
-            &nothing(),
-        )
+        Ask::of(16.0, Trigger::Refresh).run(arbitrator, &[agent])
     };
     let mut arbitrator = arbitrator();
     (arbitrator.cost_book_mut()).observe_report(&run_quoting("ash", Balanced, 400, 300.0));
@@ -1037,19 +1008,14 @@ fn a_stable_agent_keeps_its_envelope_as_it_holds_it_under_a_correction() {
     let mut arbitrator = arbitrator();
     teach(&mut arbitrator, "ash", LowPower, 3_333, 0.77);
     teach(&mut arbitrator, "ash", HighPerformance, 9_999, 0.77);
-    let round = |arbitrator: &mut GornaArbitrator| {
-        arbitrator.allocate(
-            &playing(),
-            &frame_of(16.0),
-            Trigger::Refresh,
-            &[Arc::clone(&agent)],
-            &nothing(),
-        )
-    };
+    let agents = [agent];
 
-    let held = lent_to(&round(&mut arbitrator), "ash");
-    arbitrator.set_adaptation_mode(ASH, AdaptationMode::Stable);
-    let kept = lent_to(&round(&mut arbitrator), "ash");
+    let first = Ask::of(16.0, Trigger::Refresh).run(&mut arbitrator, &agents);
+    let held = lent_to(&first, "ash");
+    let second = Ask::of(16.0, Trigger::Refresh)
+        .under(under_mode("ash", AdaptationMode::Stable))
+        .run(&mut arbitrator, &agents);
+    let kept = lent_to(&second, "ash");
 
     assert_eq!(kept, held, "the envelope it held, kept");
 }

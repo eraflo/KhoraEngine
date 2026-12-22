@@ -11,10 +11,12 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
 ## Key files
 - Protocol types: `crates/khora-core/src/agent/gorna/` — `offer_request.rs`, `offer.rs`, `protocol.rs`
   (`Allocation`, `Envelope`, `Epoch`, `Trigger`, `Why`), `report.rs`, `frame_report.rs`, `decision_trace.rs`.
-- DCC: `crates/khora-control/src/dcc_service/` (the decision thread `decision_loop.rs`, epochs and triggers
-  `epochs.rs`); situational `DccContext` `crates/khora-control/src/dcc_context.rs`.
+- DCC: `crates/khora-control/src/dcc_service/` (the decision thread `decision_loop.rs`, what it shares with
+  the service `shared.rs`, epochs and triggers `epochs.rs`); situational `DccContext`
+  `crates/khora-control/src/dcc_context.rs`.
 - GORNA round: `crates/khora-control/src/gorna/` — `mod.rs` (`GornaArbitrator::allocate`, `reissue` for
-  replay), `decide.rs`, `admission.rs` (the floors), `plan.rs`, `share.rs` (the slack, policies as envelope
+  replay), `round_request.rs` (all a round is asked: nothing of it stays for the next), `policies.rs` (the
+  developer's modes and hints), `decide.rs`, `admission.rs` (the floors), `plan.rs`, `share.rs` (the slack, policies as envelope
   shapes), `units.rs`, `in_quotes.rs`, `cost_book.rs` (learnt corrections, profiles across runs).
 - Arbiter: `crates/khora-control/src/gorna/arbiter/` — `Proposer`s (`greedy.rs` the Q-RAM pass, `exact.rs`
   a branch-and-bound under a node budget), `shield.rs` (refuses a plan that breaks a frame constraint or a

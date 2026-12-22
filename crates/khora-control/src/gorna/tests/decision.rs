@@ -58,13 +58,7 @@ fn best_fitting(rows: &[OfferRow], envelope: &Envelope) -> StrategyId {
 fn a_live_round(arbitrator: &mut GornaArbitrator) -> Allocation {
     let (_, ash) = shared(ash());
     let (_, elm) = shared(elm());
-    arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Initial,
-        &[ash, elm],
-        &nothing(),
-    )
+    Ask::of(16.0, Trigger::Initial).run(arbitrator, &[ash, elm])
 }
 
 /// **The arbitrator keeps the rows it planned.**
@@ -226,16 +220,11 @@ fn each_planned_row_is_run(
 #[test]
 fn a_safety_round_plans_the_floors_it_lends() {
     let mut arbitrator = arbitrator();
-    arbitrator.set_adaptation_mode(ASH, AdaptationMode::Manual(HighPerformance));
     let (_, agent) = shared(ash());
 
-    let allocation = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Safety,
-        &[agent],
-        &nothing(),
-    );
+    let allocation = Ask::of(16.0, Trigger::Safety)
+        .under(under_mode("ash", AdaptationMode::Manual(HighPerformance)))
+        .run(&mut arbitrator, &[agent]);
 
     assert_eq!(allocation.trigger, Trigger::Safety);
     assert!(allocation.pins.is_empty(), "{allocation:?}");
@@ -264,27 +253,16 @@ fn a_stable_agent_keeping_its_envelope_is_planned_the_row_it_runs() {
     let mut arbitrator = arbitrator();
     let (_, agent) = shared(ash());
     let agents = [agent];
-    let first = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Initial,
-        &agents,
-        &nothing(),
-    );
+    let first = Ask::of(16.0, Trigger::Initial).run(&mut arbitrator, &agents);
     assert_eq!(
         best_fitting(&ash().rows, &lent_to(&first, "ash")),
         HighPerformance,
         "{first:?}"
     );
 
-    arbitrator.set_adaptation_mode(ASH, AdaptationMode::Stable);
-    let kept = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Pressure,
-        &agents,
-        &nothing(),
-    );
+    let kept = Ask::of(16.0, Trigger::Pressure)
+        .under(under_mode("ash", AdaptationMode::Stable))
+        .run(&mut arbitrator, &agents);
 
     assert_eq!(
         best_fitting(&ash().rows, &lent_to(&kept, "ash")),
@@ -309,13 +287,7 @@ fn an_agent_answering_late_is_planned_the_row_it_runs() {
     let mut arbitrator = GornaArbitrator::new(Duration::from_millis(20));
     let (typed, agent) = shared(ash());
     let agents = [agent];
-    let first = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Initial,
-        &agents,
-        &nothing(),
-    );
+    let first = Ask::of(16.0, Trigger::Initial).run(&mut arbitrator, &agents);
     assert_eq!(
         best_fitting(&ash().rows, &lent_to(&first, "ash")),
         HighPerformance,
@@ -323,13 +295,7 @@ fn an_agent_answering_late_is_planned_the_row_it_runs() {
     );
 
     typed.lock().expect("the agent lock").late = true;
-    let kept = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Pressure,
-        &agents,
-        &nothing(),
-    );
+    let kept = Ask::of(16.0, Trigger::Pressure).run(&mut arbitrator, &agents);
 
     assert_eq!(kept.late, vec![ASH], "{kept:?}");
     assert_eq!(

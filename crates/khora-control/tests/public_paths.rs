@@ -151,6 +151,18 @@ fn bid_fields(b: &khora_control::gorna::Bid) {
     let _ = (&b.offer, &b.importance, &b.mode, &b.hints, &b.kept, &b.late);
 }
 
+fn round_request_fields(r: &khora_control::gorna::RoundRequest<'_>) {
+    let _ = (
+        &r.context,
+        &r.report,
+        &r.trigger,
+        &r.agents,
+        &r.policies,
+        &r.waves,
+        &r.least_target,
+    );
+}
+
 fn governor_config_fields(x: &khora_control::governor::GovernorConfig) {
     let _ = (
         &x.headroom,
@@ -338,15 +350,11 @@ fn every_public_path_of_khora_control_still_resolves() {
     // --- module `gorna`
     let _ = type_name::<khora_control::gorna::GornaArbitrator>();
     let _ = khora_control::gorna::GornaArbitrator::new;
-    let _ = khora_control::gorna::GornaArbitrator::set_wave_plan;
-    let _ = khora_control::gorna::GornaArbitrator::set_adaptation_mode;
-    let _ = khora_control::gorna::GornaArbitrator::adaptation_mode;
     let _ = khora_control::gorna::GornaArbitrator::in_force;
     let _ = khora_control::gorna::GornaArbitrator::why;
     let _ = khora_control::gorna::GornaArbitrator::offers;
     let _ = khora_control::gorna::GornaArbitrator::background;
     let _ = khora_control::gorna::GornaArbitrator::target;
-    let _ = khora_control::gorna::GornaArbitrator::set_least_target;
     let _ = khora_control::gorna::GornaArbitrator::least_path;
     let _ = khora_control::gorna::GornaArbitrator::planned_path;
     let _ = khora_control::gorna::GornaArbitrator::allocate;
@@ -354,6 +362,23 @@ fn every_public_path_of_khora_control_still_resolves() {
     let _ = khora_control::gorna::GornaArbitrator::cost_book_mut;
     let _ = khora_control::gorna::GornaArbitrator::corrections;
     let _ = khora_control::gorna::GornaArbitrator::planned;
+    let _ = type_name::<khora_control::gorna::RoundRequest<'static>>();
+    let _ = round_request_fields as fn(&khora_control::gorna::RoundRequest<'_>);
+    is_clone::<khora_control::gorna::RoundRequest<'static>>();
+    is_copy::<khora_control::gorna::RoundRequest<'static>>();
+    let _ = type_name::<khora_control::gorna::Policies>();
+    is_clone::<khora_control::gorna::Policies>();
+    is_debug::<khora_control::gorna::Policies>();
+    is_default::<khora_control::gorna::Policies>();
+    is_partial_eq::<khora_control::gorna::Policies>();
+    let _ = khora_control::gorna::Policies::mode;
+    let _ = khora_control::gorna::Policies::hints;
+    let _ = khora_control::gorna::Policies::set_mode;
+    let _ = khora_control::gorna::Policies::hint;
+    let _ = khora_control::gorna::Policies::clear_hints;
+    let _ = khora_control::gorna::Policies::all_hints;
+    let _ = khora_control::gorna::Policies::effective;
+    let _ = khora_control::gorna::Policies::by_agent;
 
     // --- module `gorna::cost_book`
     let _ = type_name::<khora_control::gorna::cost_book::CostBook>();

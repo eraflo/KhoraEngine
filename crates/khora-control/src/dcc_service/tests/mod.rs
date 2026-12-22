@@ -20,7 +20,8 @@
 //! frames in `pace_in_the_loop.rs`, and the hardware monitor its thread
 //! reads in `hardware_monitor.rs`; what it learns
 //! of the machine, seeded and published, in `learnt_costs.rs`; what it tells
-//! a tool of its last decision, in `decision_watch.rs`. The loop the
+//! a tool of its last decision, in `decision_watch.rs`; the journal it keeps
+//! while its decisions are recorded, in `recording.rs`. The loop the
 //! governor closes through GORNA, simulated, is pinned by the evaluation's
 //! own tests.
 
@@ -33,6 +34,7 @@ mod hardware_monitor;
 mod learnt_costs;
 mod pace_in_the_loop;
 mod protocol;
+mod recording;
 
 use super::forecast::forecast_frame_ms;
 use super::*;
@@ -400,9 +402,55 @@ impl Agent for Speaker {
 fn test_dcc_service_lifecycle() {
     let (mut dcc, rx) = DccService::new(DccConfig::default());
     dcc.start(rx);
-    assert!(dcc.running.load(Ordering::SeqCst));
+    assert!(dcc.shared.running.load(Ordering::SeqCst));
     dcc.stop();
-    assert!(!dcc.running.load(Ordering::SeqCst));
+    assert!(!dcc.shared.running.load(Ordering::SeqCst));
+}
+
+/// **Starting a DCC that runs does nothing.**
+///
+/// The inbox it is given again is dropped at once: no second thread reads it.
+#[test]
+fn starting_a_running_dcc_leaves_its_one_thread() {
+    let (mut dcc, rx) = DccService::new(DccConfig::default());
+    dcc.start(rx);
+
+    let (second, second_rx) = crossbeam_channel::unbounded();
+    dcc.start(second_rx);
+    let dropped = (second.send(TelemetryEvent::WavePlan { waves: Vec::new() })).is_err();
+    dcc.stop();
+
+    assert!(dropped, "another thread holds the second inbox");
+}
+
+/// **A DCC started again reads the rules set while it was stopped.**
+///
+/// The renderer is pinned between a stop and a start: the first round of the
+/// new thread lends the pin, and the recording begun before holds that round.
+#[test]
+fn a_dcc_started_again_reads_the_rules_set_while_it_was_stopped() {
+    let (mut dcc, rx) = recording(DccConfig::default());
+    let renderer = AgentId::new("renderer");
+    let (agent, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
+    dcc.register_agent(agent, 1.0);
+    dcc.start(rx);
+    assert!(wait_for(3, || !records(&dcc).is_empty()));
+    dcc.stop();
+    let before = epochs(&dcc).len();
+
+    dcc.set_adaptation_mode(renderer, AdaptationMode::Manual(StrategyId::LowPower));
+    let (_tx, rx) = crossbeam_channel::unbounded();
+    dcc.start(rx);
+    let opened = wait_for(3, || epochs(&dcc).len() > before);
+    let recorded = epochs(&dcc);
+    dcc.stop();
+
+    assert!(opened, "the new thread opened a round: {recorded:?}");
+    assert_eq!(recorded[before].trigger, Trigger::Initial);
+    assert_eq!(
+        recorded[before].pins,
+        vec![(renderer, StrategyId::LowPower)]
+    );
 }
 
 /// **The DCC's context holds the families off**, as the frame boundary
@@ -638,7 +686,7 @@ fn test_dcc_ingests_agent_reports_and_component_access() {
     .unwrap();
 
     thread::sleep(Duration::from_millis(50));
-    assert!(dcc.running.load(Ordering::SeqCst));
+    assert!(dcc.shared.running.load(Ordering::SeqCst));
     dcc.stop();
 }
 

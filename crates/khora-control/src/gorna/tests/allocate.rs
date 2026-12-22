@@ -26,7 +26,8 @@ use khora_core::agent::gorna::protocol::Trigger;
 
 use StrategyId::{Balanced, Custom, HighPerformance, LowPower};
 
-/// One live round in `context`, for a frame of `latency_ms`.
+/// One live round in `context`, for a frame of `latency_ms`, under the default
+/// policies.
 fn allocate(
     arbitrator: &mut GornaArbitrator,
     context: &DccContext,
@@ -34,7 +35,11 @@ fn allocate(
     trigger: Trigger,
     agents: &[Arc<Mutex<dyn Agent>>],
 ) -> Allocation {
-    arbitrator.allocate(context, &frame_of(latency_ms), trigger, agents, &nothing())
+    Ask {
+        context: context.clone(),
+        ..Ask::of(latency_ms, trigger)
+    }
+    .run(arbitrator, agents)
 }
 
 fn lock<A>(agent: &Arc<Mutex<A>>) -> std::sync::MutexGuard<'_, A> {
@@ -206,10 +211,36 @@ fn concurrent_agents_share_the_frame_by_their_slowest_member() {
     );
     assert_eq!(serial.trigger, Trigger::Safety, "6 + 6 ms exceed 10 ms");
 
-    let mut concurrent = arbitrator();
-    concurrent.set_wave_plan(&[vec![AgentId::new("renderer"), AgentId::new("physics")]]);
-    let waved = allocate(&mut concurrent, &playing(), 10.0, Trigger::Refresh, &two());
+    let waved = Ask {
+        waves: vec![vec![AgentId::new("renderer"), AgentId::new("physics")]],
+        ..Ask::of(10.0, Trigger::Refresh)
+    }
+    .run(&mut arbitrator(), &two());
     assert_eq!(waved.trigger, Trigger::Refresh, "max(6, 6) ms fit 10 ms");
+}
+
+/// **A round shares the frame by the waves it is asked with.**
+///
+/// Two floors of 6 ms fit a 10 ms frame side by side only. The same arbitrator,
+/// asked with both in one wave and then serially, finds them to fit the first
+/// time and opens a `Safety` round the second.
+#[test]
+fn a_round_shares_the_frame_by_the_waves_it_is_asked_with() {
+    let agents = [
+        shared(Bidder::single("renderer", 6_000)).1,
+        shared(Bidder::single("physics", 6_000)).1,
+    ];
+    let mut arbitrator = arbitrator();
+
+    let waved = Ask {
+        waves: vec![vec![AgentId::new("renderer"), AgentId::new("physics")]],
+        ..Ask::of(10.0, Trigger::Refresh)
+    }
+    .run(&mut arbitrator, &agents);
+    assert_eq!(waved.trigger, Trigger::Refresh, "max(6, 6) ms fit 10 ms");
+
+    let serial = Ask::of(10.0, Trigger::Refresh).run(&mut arbitrator, &agents);
+    assert_eq!(serial.trigger, Trigger::Safety, "6 + 6 ms exceed 10 ms");
 }
 
 // ── The cost book ─────────────────────────────────────────────────
@@ -231,13 +262,7 @@ fn the_cost_book_corrects_the_offers() {
         if let Some(factor) = taught {
             teach(&mut arbitrator, "renderer", LowPower, 2_000, factor);
         }
-        arbitrator.allocate(
-            &playing(),
-            &frame_of(7.0),
-            Trigger::Refresh,
-            &agents,
-            &nothing(),
-        )
+        Ask::of(7.0, Trigger::Refresh).run(&mut arbitrator, &agents)
     };
     assert_eq!(round(None).trigger, Trigger::Refresh, "2 + 2 ms fit 7 ms");
     let corrected = round(Some(3.0));
@@ -256,13 +281,7 @@ fn a_round_keeps_the_offers_as_answered_for_its_epoch() {
     let mut arbitrator = arbitrator();
     teach(&mut arbitrator, "renderer", LowPower, 2_000, 3.0);
     let agents = [shared(three_rows("renderer")).1];
-    let allocation = arbitrator.allocate(
-        &playing(),
-        &frame_of(40.0),
-        Trigger::Refresh,
-        &agents,
-        &nothing(),
-    );
+    let allocation = Ask::of(40.0, Trigger::Refresh).run(&mut arbitrator, &agents);
 
     let offers = arbitrator.offers();
     assert_eq!(offers.len(), 1, "{offers:?}");
@@ -290,13 +309,38 @@ fn a_round_keeps_the_offers_as_answered_for_its_epoch() {
 #[test]
 fn a_manual_mode_pins_the_row_against_the_budget() {
     let (bidder, agent) = shared(three_rows("renderer"));
-    let mut arbitrator = arbitrator();
-    arbitrator.set_adaptation_mode(AgentId::new("renderer"), AdaptationMode::Manual(LowPower));
     let agents = [agent];
-    let allocation = allocate(&mut arbitrator, &playing(), 20.0, Trigger::Initial, &agents);
+    let allocation = Ask::of(20.0, Trigger::Initial)
+        .under(under_mode("renderer", AdaptationMode::Manual(LowPower)))
+        .run(&mut arbitrator(), &agents);
     lend(&allocation, &agents);
     assert_eq!(allocation.pins, vec![(AgentId::new("renderer"), LowPower)]);
     assert_eq!(lock(&bidder).last_lent().pin, Some(LowPower));
+}
+
+/// **A round runs under the policies it is asked with, and those alone.**
+///
+/// The frame holds `renderer`'s `HighPerformance`. The same arbitrator, asked
+/// with `renderer` pinned to `LowPower` and then without any rule, pins it in
+/// the first round only, and lends it `HighPerformance` in the second.
+#[test]
+fn a_round_runs_under_the_policies_it_is_asked_with() {
+    let (bidder, agent) = shared(three_rows("renderer"));
+    let agents = [agent];
+    let mut arbitrator = arbitrator();
+
+    let pinned = Ask::of(20.0, Trigger::PolicyChanged)
+        .under(under_mode("renderer", AdaptationMode::Manual(LowPower)))
+        .run(&mut arbitrator, &agents);
+    assert_eq!(pinned.pins, vec![(AgentId::new("renderer"), LowPower)]);
+
+    let free = Ask::of(20.0, Trigger::PolicyChanged).run(&mut arbitrator, &agents);
+    assert!(free.pins.is_empty(), "the pin stayed: {free:?}");
+    let best = cost_of(&lock(&bidder), HighPerformance);
+    assert!(
+        fits(&best, &lent_to(&free, "renderer")),
+        "20 ms hold the 14 ms row: {free:?}"
+    );
 }
 
 /// **A `Bounded` agent runs within its range.**
@@ -307,16 +351,14 @@ fn a_manual_mode_pins_the_row_against_the_budget() {
 #[test]
 fn a_bounded_agent_runs_within_its_range() {
     let (bidder, agent) = shared(three_rows("renderer"));
-    let mut arbitrator = arbitrator();
-    arbitrator.set_adaptation_mode(
-        AgentId::new("renderer"),
-        AdaptationMode::Bounded {
-            min: LowPower,
-            max: Balanced,
-        },
-    );
+    let range = AdaptationMode::Bounded {
+        min: LowPower,
+        max: Balanced,
+    };
     let agents = [agent];
-    let allocation = allocate(&mut arbitrator, &playing(), 20.0, Trigger::Initial, &agents);
+    let allocation = Ask::of(20.0, Trigger::Initial)
+        .under(under_mode("renderer", range))
+        .run(&mut arbitrator(), &agents);
     lend(&allocation, &agents);
     let allowed = allocation
         .allowed
@@ -344,28 +386,18 @@ fn a_bounded_agent_runs_within_its_range() {
 fn a_stable_agent_is_not_upgraded_on_recovery() {
     let (_bidder, agent) = shared(Bidder::single("renderer", 2_000));
     let mut arbitrator = arbitrator();
-    arbitrator.set_adaptation_mode(AgentId::new("renderer"), AdaptationMode::Stable);
     let agents = [agent];
+    let mut lent = |latency_ms, trigger| {
+        let allocation = Ask::of(latency_ms, trigger)
+            .under(under_mode("renderer", AdaptationMode::Stable))
+            .run(&mut arbitrator, &agents);
+        lent_to(&allocation, "renderer")
+    };
 
-    let held = lent_to(
-        &allocate(&mut arbitrator, &playing(), 10.0, Trigger::Initial, &agents),
-        "renderer",
-    );
-    let recovered = lent_to(
-        &allocate(
-            &mut arbitrator,
-            &playing(),
-            20.0,
-            Trigger::FrameGovernor,
-            &agents,
-        ),
-        "renderer",
-    );
+    let held = lent(10.0, Trigger::Initial);
+    let recovered = lent(20.0, Trigger::FrameGovernor);
     assert_eq!(recovered, held, "no opportunistic upgrade");
-    let pressed = lent_to(
-        &allocate(&mut arbitrator, &playing(), 6.0, Trigger::Pressure, &agents),
-        "renderer",
-    );
+    let pressed = lent(6.0, Trigger::Pressure);
     assert!(pressed.time.cpu < held.time.cpu, "{pressed:?} vs {held:?}");
     assert!(pressed.time.cpu <= ms(6));
 }
@@ -380,22 +412,10 @@ fn a_cap_hint_bounds_the_envelope() {
     for (cap_ms, expected, beyond) in [(10.0, Balanced, HighPerformance), (5.0, LowPower, Balanced)]
     {
         let (bidder, agent) = shared(three_rows("renderer"));
-        let hints: HashMap<AgentId, AgentHints> = [(
-            AgentId::new("renderer"),
-            AgentHints {
-                cap_ms: Some(cap_ms),
-                priority: None,
-            },
-        )]
-        .into();
         let agents = [agent];
-        let allocation = arbitrator().allocate(
-            &playing(),
-            &frame_of(20.0),
-            Trigger::Refresh,
-            &agents,
-            &hints,
-        );
+        let allocation = Ask::of(20.0, Trigger::Refresh)
+            .under(capped("renderer", cap_ms))
+            .run(&mut arbitrator(), &agents);
         lend(&allocation, &agents);
         let lent = lent_to(&allocation, "renderer");
         assert!(
@@ -422,27 +442,15 @@ fn a_cap_hint_bounds_the_envelope() {
 #[test]
 fn a_cap_hint_bounds_the_envelope_of_a_pinned_row() {
     let (_, agent) = shared(three_rows("renderer"));
-    let hints: HashMap<AgentId, AgentHints> = [(
-        AgentId::new("renderer"),
-        AgentHints {
-            cap_ms: Some(5.0),
-            priority: None,
-        },
-    )]
-    .into();
-    let mut arbitrator = arbitrator();
-    arbitrator.set_adaptation_mode(
+    let mut policies = capped("renderer", 5.0);
+    policies.set_mode(
         AgentId::new("renderer"),
         AdaptationMode::Manual(HighPerformance),
     );
 
-    let allocation = arbitrator.allocate(
-        &playing(),
-        &frame_of(20.0),
-        Trigger::Refresh,
-        &[agent],
-        &hints,
-    );
+    let allocation = Ask::of(20.0, Trigger::Refresh)
+        .under(policies)
+        .run(&mut arbitrator(), &[agent]);
 
     assert_eq!(
         allocation.pins,
@@ -456,25 +464,14 @@ fn a_cap_hint_bounds_the_envelope_of_a_pinned_row() {
 /// `renderer`'s envelope as it is without any hint.
 #[test]
 fn a_cap_on_another_agent_changes_nothing() {
-    let round = |hints: &HashMap<AgentId, AgentHints>| {
+    let round = |policies: Policies| {
         let (_, agent) = shared(three_rows("renderer"));
-        arbitrator().allocate(
-            &playing(),
-            &frame_of(20.0),
-            Trigger::Refresh,
-            &[agent],
-            hints,
-        )
+        Ask::of(20.0, Trigger::Refresh)
+            .under(policies)
+            .run(&mut arbitrator(), &[agent])
     };
-    let elsewhere: HashMap<AgentId, AgentHints> = [(
-        AgentId::new("audio"),
-        AgentHints {
-            cap_ms: Some(1.0),
-            priority: None,
-        },
-    )]
-    .into();
-    assert_eq!(round(&elsewhere).envelopes, round(&nothing()).envelopes);
+    let elsewhere = round(capped("audio", 1.0));
+    assert_eq!(elsewhere.envelopes, round(Policies::default()).envelopes);
 }
 
 /// **The VRAM the context knows bounds the envelopes.**
@@ -578,12 +575,11 @@ fn the_emergency_gives_every_agent_its_floor() {
         ],
         Balanced,
     ));
-    let mut spiral = frame_of(16.66);
-    spiral.death_spiral_detected = true;
+    let mut spiral = Ask::of(16.66, Trigger::Pressure);
+    spiral.report.death_spiral_detected = true;
 
     let agents = [first, second];
-    let allocation =
-        arbitrator().allocate(&playing(), &spiral, Trigger::Pressure, &agents, &nothing());
+    let allocation = spiral.run(&mut arbitrator(), &agents);
     lend(&allocation, &agents);
 
     assert_eq!(allocation.trigger, Trigger::Safety);
@@ -645,17 +641,15 @@ fn stable_agents_keep_their_envelopes_when_the_memory_is_unknown() {
     let (_birch, second) = shared(Bidder::single("birch", 3_000));
     let agents = [first, second];
     let mut arbitrator = arbitrator();
-    arbitrator.set_adaptation_mode(AgentId::new("ash"), AdaptationMode::Stable);
-    arbitrator.set_adaptation_mode(AgentId::new("birch"), AdaptationMode::Stable);
+    let mut both_stable = under_mode("ash", AdaptationMode::Stable);
+    both_stable.set_mode(AgentId::new("birch"), AdaptationMode::Stable);
 
-    let held = allocate(&mut arbitrator, &playing(), 10.0, Trigger::Initial, &agents);
-    let kept = allocate(
-        &mut arbitrator,
-        &playing(),
-        20.0,
-        Trigger::FrameGovernor,
-        &agents,
-    );
+    let held = Ask::of(10.0, Trigger::Initial)
+        .under(both_stable.clone())
+        .run(&mut arbitrator, &agents);
+    let kept = Ask::of(20.0, Trigger::FrameGovernor)
+        .under(both_stable)
+        .run(&mut arbitrator, &agents);
     assert_eq!(lent_to(&kept, "ash"), lent_to(&held, "ash"));
     assert_eq!(lent_to(&kept, "birch"), lent_to(&held, "birch"));
 }

@@ -101,15 +101,8 @@ fn the_arbitrator_names_no_envelope_for_an_agent_with_no_priced_row() {
         vec![assumed(LowPower, 0.4)],
         LowPower,
     ));
-    let mut arbitrator = arbitrator();
 
-    let allocation = arbitrator.allocate(
-        &playing(),
-        &frame_of(16.0),
-        Trigger::Initial,
-        &[ash, script],
-        &nothing(),
-    );
+    let allocation = Ask::of(16.0, Trigger::Initial).run(&mut arbitrator(), &[ash, script]);
 
     assert!(
         !names(&allocation, "script"),

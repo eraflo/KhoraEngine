@@ -23,6 +23,7 @@ mod decision;
 mod exact;
 mod importance;
 mod planning;
+mod policies;
 mod round_paths;
 mod stalls;
 mod unpriced;
@@ -31,9 +32,9 @@ use super::*;
 use crate::analysis::AnalysisReport;
 use crate::dcc_context::DccContext;
 use khora_core::agent::gorna::protocol::{
-    CostBasis, Envelope, Epoch, Offer, OfferRequest, OfferRow, Report,
+    CostBasis, Envelope, Epoch, Offer, OfferRequest, OfferRow, Report, Trigger,
 };
-use khora_core::agent::gorna::StrategyId;
+use khora_core::agent::gorna::{AdaptationMode, AgentHints, EngineHint, StrategyId};
 use khora_core::agent::{Agent, AgentImportance, ExecutionPhase, ExecutionTiming, Place};
 use khora_core::lane::cost::{Cost, PerDevice};
 use std::time::Instant;
@@ -167,9 +168,68 @@ fn arbitrator() -> GornaArbitrator {
     GornaArbitrator::new(Duration::from_millis(100))
 }
 
-/// No hint.
-fn nothing<T>() -> HashMap<AgentId, T> {
-    HashMap::new()
+/// `name` running under `mode`, every other agent under the defaults.
+fn under_mode(name: &'static str, mode: AdaptationMode) -> Policies {
+    let mut policies = Policies::default();
+    policies.set_mode(AgentId::new(name), mode);
+    policies
+}
+
+/// `name` capped at `max_ms`, every other agent under the defaults.
+fn capped(name: &'static str, max_ms: f32) -> Policies {
+    let mut policies = Policies::default();
+    policies.hint(EngineHint::Cap {
+        agent: AgentId::new(name),
+        max_ms,
+    });
+    policies
+}
+
+/// What a test asks of a round, for the [`RoundRequest`] to borrow.
+struct Ask {
+    context: DccContext,
+    report: AnalysisReport,
+    trigger: Trigger,
+    policies: Policies,
+    waves: Vec<Vec<AgentId>>,
+    least_target: Option<Duration>,
+}
+
+impl Ask {
+    /// A round opened by `trigger` for a frame of `latency_ms`, [`playing`]: the
+    /// default policies, serial, no least path.
+    fn of(latency_ms: f32, trigger: Trigger) -> Self {
+        Self {
+            context: playing(),
+            report: frame_of(latency_ms),
+            trigger,
+            policies: Policies::default(),
+            waves: Vec::new(),
+            least_target: None,
+        }
+    }
+
+    /// The same round under `policies`.
+    fn under(self, policies: Policies) -> Self {
+        Self { policies, ..self }
+    }
+
+    /// Runs the round over `agents`.
+    fn run(
+        &self,
+        arbitrator: &mut GornaArbitrator,
+        agents: &[Arc<Mutex<dyn Agent>>],
+    ) -> Allocation {
+        arbitrator.allocate(&RoundRequest {
+            context: &self.context,
+            report: &self.report,
+            trigger: self.trigger,
+            agents,
+            policies: &self.policies,
+            waves: &self.waves,
+            least_target: self.least_target,
+        })
+    }
 }
 
 /// How many runs [`teach`] reports.

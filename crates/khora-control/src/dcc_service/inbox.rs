@@ -15,7 +15,7 @@
 //! How the DCC's decision thread reads its inbox: telemetry into the metric
 //! store, the context and the epochs.
 
-use super::decision_loop::{recording_since, DecisionLoop};
+use super::decision_loop::DecisionLoop;
 use super::COST_MODEL_CAPACITY;
 use crate::cost_model::CostModel;
 use crossbeam_channel::Receiver;
@@ -42,7 +42,7 @@ impl DecisionLoop {
         event_rx: &Receiver<TelemetryEvent>,
     ) -> Vec<PerDevice<Option<Duration>>> {
         let mut frames: Vec<PerDevice<Option<Duration>>> = Vec::new();
-        let journal = recording_since(&self.shared.decision_recording);
+        let journal = self.shared.recording.read_recovered().since();
         if journal != self.frames_of {
             self.epoch_frames.clear();
             self.frames_of = journal;
@@ -118,9 +118,8 @@ impl DecisionLoop {
                 // layout.
                 let recommendation =
                     (self.layout_advisor).recommend(size_bytes, query_count, rows_scanned);
-                if let Ok(mut recs) = self.shared.layout_recommendations.write() {
-                    recs.insert(type_name.clone(), recommendation);
-                }
+                (self.shared.layout_recommendations.write_recovered())
+                    .insert(type_name.clone(), recommendation);
                 self.store.push(
                     khora_core::telemetry::MetricId::new("ecs_access", type_name),
                     rows_scanned as f32,

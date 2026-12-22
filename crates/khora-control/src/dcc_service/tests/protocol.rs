@@ -874,6 +874,33 @@ fn the_journal_records_each_epochs_inputs() {
     );
 }
 
+/// **The waves the scheduler published share the frame.**
+///
+/// Two floors of 10 ms fit the 16.67 ms frame of an unknown display side by
+/// side only. The scheduler said the agents run in one wave: the first round
+/// lends both, where serially it would be `Safety`.
+#[test]
+fn the_waves_the_scheduler_published_share_the_frame() {
+    let first_round = |waves: Vec<Vec<AgentId>>| {
+        let (mut dcc, rx) = recording(DccConfig::default());
+        for name in ["renderer", "physics"] {
+            let (agent, _ear) = Speaker::with_ear(name, Duration::from_millis(10));
+            dcc.register_agent(agent, 1.0);
+        }
+        (dcc.event_sender())
+            .send(TelemetryEvent::WavePlan { waves })
+            .expect("the DCC listens");
+        dcc.start(rx);
+        assert!(wait_for(3, || !records(&dcc).is_empty()));
+        dcc.stop();
+        epochs(&dcc)[0].trigger
+    };
+
+    let one_wave = vec![vec![AgentId::new("renderer"), AgentId::new("physics")]];
+    assert_eq!(first_round(one_wave), Trigger::Initial);
+    assert_eq!(first_round(Vec::new()), Trigger::Safety, "10 + 10 ms");
+}
+
 /// An agent of one 1 ms floor row, of a set importance, run at a set phase:
 /// what a round reads of it beside its offer.
 struct Ranked {
@@ -1304,4 +1331,66 @@ fn a_journal_begun_while_a_round_is_open_sums_up_no_earlier_frame() {
         "every frame ran before the journal began: {:?}",
         first.frames
     );
+}
+
+/// **A rule set while a round is open is the next round's.**
+///
+/// The first round asks the renderer for its offer, and the renderer is pinned
+/// and capped meanwhile. That round read the rules before it asked: it lends no
+/// pin and its journal entry names no rule. The change is not lost: a
+/// `PolicyChanged` round follows, which lends the pin and names both.
+#[test]
+fn a_rule_set_while_a_round_is_open_is_the_next_rounds() {
+    use khora_core::agent::AgentImportance::Critical;
+    use khora_core::agent::ExecutionPhase;
+
+    let renderer = AgentId::new("renderer");
+    let (asked_tx, asked) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel();
+    let (mut dcc, rx) = recording(DccConfig {
+        min_epoch_ticks: 1,
+        refresh_every_ticks: 0,
+        ..DccConfig::default()
+    });
+    dcc.register_agent(
+        Arc::new(Mutex::new(Gated {
+            inner: Ranked {
+                id: renderer,
+                importance: Critical,
+                phase: ExecutionPhase::OUTPUT,
+                place: Arc::new(Mutex::new(Place::new(renderer))),
+            },
+            armed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            asked: asked_tx,
+            go: Mutex::new(go_rx),
+        })),
+        1.0,
+    );
+    dcc.start(rx);
+    asked
+        .recv_timeout(Duration::from_secs(3))
+        .expect("the first round asks the renderer");
+
+    let pin = AdaptationMode::Manual(StrategyId::LowPower);
+    dcc.set_adaptation_mode(renderer, pin);
+    dcc.set_hint(EngineHint::Cap {
+        agent: renderer,
+        max_ms: 12.0,
+    });
+    go.send(()).expect("the renderer waits");
+    let followed = wait_for(3, || opened_by(&dcc, Trigger::PolicyChanged));
+    let recorded = records(&dcc);
+    dcc.stop();
+
+    let first = &recorded[0];
+    assert!(first.allocation.pins.is_empty(), "{:?}", first.allocation);
+    assert!(first.policies.is_empty(), "{:?}", first.policies);
+    assert!(first.hints.is_empty(), "{:?}", first.hints);
+    assert!(followed, "the change opened no round: {recorded:?}");
+    let next = &recorded[1];
+    assert_eq!(next.allocation.trigger, Trigger::PolicyChanged);
+    assert_eq!(next.allocation.pins, vec![(renderer, StrategyId::LowPower)]);
+    assert_eq!(next.policies, vec![(renderer, pin)]);
+    assert_eq!(next.hints.len(), 1, "{:?}", next.hints);
+    assert_eq!(next.hints[0].1.cap_ms, Some(12.0));
 }

@@ -91,13 +91,7 @@ fn a_stalled_agent_is_logged_from_its_report() {
         })
         .collect();
 
-    let allocation = arbitrator().allocate(
-        &playing(),
-        &frame_of(16.66),
-        Trigger::Refresh,
-        &agents,
-        &nothing(),
-    );
+    let allocation = Ask::of(16.66, Trigger::Refresh).run(&mut arbitrator(), &agents);
 
     assert_eq!(
         allocation.trigger,

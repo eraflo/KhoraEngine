@@ -17,30 +17,26 @@
 
 use super::epochs::Epochs;
 use super::forecast::forecast_frame_ms;
-use super::{connected, DccConfig, DccService, FRAME_TIME_MIN_SAMPLES, MULTIPLIER_EPSILON};
-use crate::agent_registry::AgentRegistry;
+use super::shared::Shared;
+use super::{DccConfig, DccService, FRAME_TIME_MIN_SAMPLES, MULTIPLIER_EPSILON};
 use crate::analysis::{gpu_load, AnalysisReport, HeuristicEngine};
 use crate::budget_channel::BudgetChannel;
 use crate::cost_model::CostModel;
 use crate::dcc_context::DccContext;
 use crate::frame_target::{display, Cadence, MachinePace};
-use crate::gorna::GornaArbitrator;
+use crate::gorna::{GornaArbitrator, Policies, RoundRequest};
 use crate::governor::FrameGovernor;
 use crate::metrics::MetricStore;
 use crossbeam_channel::Receiver;
 use khora_core::agent::gorna::protocol::{Allocation, Envelope, Epoch, Report, Trigger};
-use khora_core::agent::gorna::{
-    AdaptationMode, AgentHints, AgentId, DecisionTrace, DecisionWatch, EpochRecord, FrameSummary,
-    ProfileRow,
-};
+use khora_core::agent::gorna::{AgentId, EpochRecord, FrameSummary};
 use khora_core::agent::Agent;
-use khora_core::platform::HardwareMonitor;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::telemetry::{MetricId, TelemetryEvent};
-use khora_data::ecs::layout::{LayoutAdvisor, LayoutRecommendation};
+use khora_data::ecs::layout::LayoutAdvisor;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -52,27 +48,10 @@ impl DccService {
     ///
     /// See the book: concepts/the-frame.md, "Two clocks, one channel".
     pub fn start(&mut self, event_rx: Receiver<TelemetryEvent>) {
-        if self.running.load(Ordering::SeqCst) {
+        if self.shared.running.swap(true, Ordering::SeqCst) {
             return;
         }
-
-        self.running.store(true, Ordering::SeqCst);
-        let shared = Shared {
-            running: Arc::clone(&self.running),
-            context: Arc::clone(&self.context),
-            registry: Arc::clone(&self.registry),
-            budget_channel: Arc::clone(&self.budget_channel),
-            adaptation_modes: Arc::clone(&self.adaptation_modes),
-            hints: Arc::clone(&self.hints),
-            layout_recommendations: Arc::clone(&self.layout_recommendations),
-            decision_recording: Arc::clone(&self.decision_recording),
-            recorded_trace: Arc::clone(&self.recorded_trace),
-            seeded_costs: Arc::clone(&self.seeded_costs),
-            learnt_costs: Arc::clone(&self.learnt_costs),
-            decision_watch: self.decision_watch.clone(),
-            replay: Arc::clone(&self.replay),
-            hardware_monitor: Arc::clone(&self.hardware_monitor),
-        };
+        let shared = Arc::clone(&self.shared);
         let config = self.config.clone();
         #[expect(
             clippy::disallowed_methods,
@@ -85,49 +64,27 @@ impl DccService {
 
     /// Stops the DCC background thread.
     pub fn stop(&mut self) {
-        self.running.store(false, Ordering::SeqCst);
+        self.shared.running.store(false, Ordering::SeqCst);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
     }
 }
 
-/// What the decision thread shares with its [`DccService`].
-pub(super) struct Shared {
-    running: Arc<AtomicBool>,
-    pub(super) context: Arc<RwLock<DccContext>>,
-    registry: Arc<Mutex<AgentRegistry>>,
-    budget_channel: Arc<RwLock<Option<BudgetChannel>>>,
-    adaptation_modes: Arc<RwLock<HashMap<AgentId, AdaptationMode>>>,
-    hints: Arc<RwLock<HashMap<AgentId, AgentHints>>>,
-    pub(super) layout_recommendations: Arc<RwLock<HashMap<String, LayoutRecommendation>>>,
-    pub(super) decision_recording: Arc<RwLock<Option<Instant>>>,
-    recorded_trace: Arc<RwLock<DecisionTrace>>,
-    seeded_costs: Arc<RwLock<Vec<ProfileRow>>>,
-    learnt_costs: Arc<RwLock<Vec<ProfileRow>>>,
-    decision_watch: DecisionWatch,
-    replay: Arc<RwLock<Option<(DecisionTrace, usize)>>>,
-    hardware_monitor: Arc<RwLock<Option<Arc<dyn HardwareMonitor>>>>,
-}
-
 /// The decision thread's state, carried from one tick to the next.
 pub(super) struct DecisionLoop {
-    pub(super) shared: Shared,
+    /// What the service reads and writes too.
+    pub(super) shared: Arc<Shared>,
     pub(super) config: DccConfig,
-    tick_duration: Duration,
     pub(super) store: MetricStore,
-    heuristic_engine: HeuristicEngine,
     pub(super) arbitrator: GornaArbitrator,
     /// When the DCC started: the planner reads workload trends in it.
     pub(super) started: Instant,
     /// When the next epoch opens, and what waits to open it.
     pub(super) epochs: Epochs,
-    /// The developer's effective modes the last round read (the defaults
-    /// left out); others raise `PolicyChanged`.
-    modes_read: HashMap<AgentId, AdaptationMode>,
-    /// The developer's effective hints the last round read (the defaults
-    /// left out); others raise `PolicyChanged`.
-    hints_read: HashMap<AgentId, AgentHints>,
+    /// The developer's effective policies the last round read; others raise
+    /// `PolicyChanged`.
+    policies_read: Policies,
     /// Frames in a row whose report carried no GPU time: from
     /// [`FRAME_TIME_MIN_SAMPLES`] on, the frames say nothing of the GPU.
     pub(super) frames_untimed_on_gpu: usize,
@@ -183,21 +140,15 @@ pub(super) struct DecisionLoop {
 impl DecisionLoop {
     /// Builds the thread's state, seeding the cost book with what a profile
     /// learnt on an earlier run.
-    fn new(shared: Shared, config: DccConfig) -> Self {
-        let tick_duration = Duration::from_secs_f32(1.0 / config.tick_rate as f32);
+    fn new(shared: Arc<Shared>, config: DccConfig) -> Self {
         let store = MetricStore::new();
-        let heuristic_engine = HeuristicEngine;
         let mut arbitrator =
             GornaArbitrator::new(Duration::from_millis(config.agent_lock_timeout_ms));
         *arbitrator.planner_mut() = crate::gorna::planning::Planner::new(config.planning);
         *arbitrator.cost_book_mut() = crate::gorna::cost_book::CostBook::new(config.cost_book);
         // What a profile learnt on an earlier run seeds the book, for the
         // agents registered now.
-        let seeded = shared
-            .seeded_costs
-            .write()
-            .map(|mut seeded| std::mem::take(&mut *seeded))
-            .unwrap_or_default();
+        let seeded = std::mem::take(&mut *shared.seeded_costs.write_recovered());
         if !seeded.is_empty() {
             let agents = shared
                 .registry
@@ -206,9 +157,7 @@ impl DecisionLoop {
                 .unwrap_or_default();
             arbitrator.cost_book_mut().seed(&seeded, &agents);
         }
-        if let Ok(mut learnt) = shared.learnt_costs.write() {
-            *learnt = arbitrator.cost_book().export();
-        }
+        *shared.learnt_costs.write_recovered() = arbitrator.cost_book().export();
         let governor = FrameGovernor::new(config.frame_governor);
         let pace = MachinePace::new(
             config.frame_governor.headroom,
@@ -218,14 +167,11 @@ impl DecisionLoop {
         Self {
             shared,
             config,
-            tick_duration,
             store,
-            heuristic_engine,
             arbitrator,
             started: Instant::now(),
             epochs: Epochs::default(),
-            modes_read: HashMap::new(),
-            hints_read: HashMap::new(),
+            policies_read: Policies::default(),
             frames_untimed_on_gpu: 0,
             monitor_gpu_load: None,
             cost_models: HashMap::new(),
@@ -250,13 +196,14 @@ impl DecisionLoop {
     /// Ticks at the configured rate until the service stops.
     fn run(mut self, event_rx: &Receiver<TelemetryEvent>) {
         log::info!("DCC Service thread started.");
+        let tick_duration = Duration::from_secs_f32(1.0 / self.config.tick_rate as f32);
 
         while self.shared.running.load(Ordering::Relaxed) {
             let start_time = Instant::now();
             self.tick(event_rx);
             let elapsed = start_time.elapsed();
-            if elapsed < self.tick_duration {
-                thread::sleep(self.tick_duration - elapsed);
+            if elapsed < tick_duration {
+                thread::sleep(tick_duration - elapsed);
             }
         }
         log::info!("DCC Service thread stopped.");
@@ -320,7 +267,7 @@ impl DecisionLoop {
         } else {
             // A round stays open until a frame start lends its allocation:
             // none refreshes before.
-            let lending = connected(&self.shared.budget_channel).is_some_and(|c| c.waiting());
+            let lending = self.shared.channel().is_some_and(|c| c.waiting());
             if !agents.is_empty() && !lending {
                 self.epochs.refresh(self.config.refresh_every_ticks);
             }
@@ -338,9 +285,7 @@ impl DecisionLoop {
         }
 
         // What the book has learnt, for the host to keep across runs.
-        if let Ok(mut learnt) = self.shared.learnt_costs.write() {
-            *learnt = self.arbitrator.cost_book().export();
-        }
+        *self.shared.learnt_costs.write_recovered() = self.arbitrator.cost_book().export();
     }
 
     /// Reads the hardware monitor into the context, at most once a
@@ -400,7 +345,7 @@ impl DecisionLoop {
             .then(|| gpu_load(&self.store, cadence.setpoint()))
             .flatten();
         ctx.hardware.gpu_load = frames_load.or(self.monitor_gpu_load);
-        let report = self.heuristic_engine.analyze(&ctx, &self.store);
+        let report = HeuristicEngine.analyze(&ctx, &self.store);
         (report, ctx.clone())
     }
 
@@ -432,14 +377,14 @@ impl DecisionLoop {
 
     /// Returns the epoch a replay lends next, `None` when none is left or none runs.
     pub(super) fn next_replayed(&self) -> Option<EpochRecord> {
-        let replay = self.shared.replay.read().ok()?;
+        let replay = self.shared.replay.read_recovered();
         let (trace, cursor) = replay.as_ref()?;
         trace.epochs.get(*cursor).cloned()
     }
 
     /// Hands the allocation in force to a channel connected since the last tick.
     fn hand_in_force_to_new_channel(&mut self) {
-        if let Some(channel) = connected(&self.shared.budget_channel) {
+        if let Some(channel) = self.shared.channel() {
             if !self.published_on.as_ref().is_some_and(|on| on.is(&channel)) {
                 if let Some(allocation) = self.arbitrator.in_force() {
                     channel.publish(allocation.clone());
@@ -456,16 +401,14 @@ impl DecisionLoop {
             self.shared.decision_watch.publish(view);
         }
         let allocation = record.allocation;
-        if let Some(channel) = connected(&self.shared.budget_channel) {
+        if let Some(channel) = self.shared.channel() {
             channel.publish_in_turn(allocation.clone());
         }
         // Named here too: a replay filed in the middle of a tick came after
         // the governor looked for one.
         self.replayed = true;
-        if let Ok(mut replay) = self.shared.replay.write() {
-            if let Some((_, cursor)) = replay.as_mut() {
-                *cursor += 1;
-            }
+        if let Some((_, cursor)) = self.shared.replay.write_recovered().as_mut() {
+            *cursor += 1;
         }
         self.epochs.replayed(agents);
         self.epoch_frames.clear();
@@ -485,21 +428,7 @@ impl DecisionLoop {
         report: &AnalysisReport,
         multiplier: f32,
     ) {
-        // Sync developer-control modes into the arbitrator (the
-        // host may have changed them) and snapshot the hints.
-        let policies = (self.shared.adaptation_modes.read())
-            .map(|m| m.clone())
-            .unwrap_or_default();
-        for (id, mode) in &policies {
-            self.arbitrator.set_adaptation_mode(*id, *mode);
-        }
-        let tick_hints: HashMap<AgentId, AgentHints> = self
-            .shared
-            .hints
-            .read()
-            .map(|h| h.clone())
-            .unwrap_or_default();
-        self.arbitrator.set_wave_plan(&self.latest_wave_plan);
+        let policies = self.shared.policies.read_recovered().clone();
         // Each cost model's class reads its agent's workload
         // trend into a growth over the horizon.
         for (id, model) in &self.cost_models {
@@ -515,9 +444,15 @@ impl DecisionLoop {
             .unwrap_or_default();
         // What the pace weighs a shorter frame by: read by the round itself.
         let shorter = self.pace.shorter_frame(display(&ctx_copy.hardware).1);
-        self.arbitrator
-            .set_least_target(shorter.map(|frame| self.governor.least_of(frame)));
-        let allocation = (self.arbitrator).allocate(ctx_copy, report, trigger, agents, &tick_hints);
+        let allocation = self.arbitrator.allocate(&RoundRequest {
+            context: ctx_copy,
+            report,
+            trigger,
+            agents,
+            policies: &policies,
+            waves: &self.latest_wave_plan,
+            least_target: shorter.map(|frame| self.governor.least_of(frame)),
+        });
         if let Some(view) = self.arbitrator.view(false) {
             self.shared.decision_watch.publish(view);
         }
@@ -530,22 +465,21 @@ impl DecisionLoop {
             self.governed_from = allocation.epoch;
         }
         let ran = std::mem::take(&mut self.epoch_frames);
-        if let Some(since) = recording_since(&self.shared.decision_recording) {
+        let recorded_since = self.shared.recording.read_recovered().since();
+        if let Some(since) = recorded_since {
             let journal = Journal {
                 since,
                 ran,
                 ran_under,
                 in_force,
                 policies: &policies,
-                hints: &tick_hints,
             };
             self.record_epoch(&allocation, report, journal);
         }
-        if let Some(channel) = connected(&self.shared.budget_channel) {
+        if let Some(channel) = self.shared.channel() {
             channel.publish(allocation);
         }
-        self.modes_read = effective(&policies);
-        self.hints_read = effective(&tick_hints);
+        self.policies_read = policies.effective();
     }
 
     /// Returns whether the developer's effective modes or hints differ from
@@ -555,9 +489,7 @@ impl DecisionLoop {
     /// default hints: setting either to its default changes nothing. See the
     /// book: concepts/gorna-protocol.md, "Epochs and triggers".
     fn policies_changed(&self) -> bool {
-        let modes = effective(&self.shared.adaptation_modes.read_recovered());
-        let hints = effective(&self.shared.hints.read_recovered());
-        modes != self.modes_read || hints != self.hints_read
+        self.shared.policies.read_recovered().effective() != self.policies_read
     }
 
     /// Appends the round just run to the recorded trace.
@@ -568,7 +500,6 @@ impl DecisionLoop {
             ran_under,
             in_force,
             policies,
-            hints,
         } = journal;
         // A journal begun while the round was open holds
         // none of the frames buffered for the one before.
@@ -586,8 +517,11 @@ impl DecisionLoop {
             ran_under
         };
         let arbitrator = &self.arbitrator;
-        if let Ok(mut trace) = self.shared.recorded_trace.write() {
-            trace.epochs.push(EpochRecord {
+        let (policies, hints) = policies.by_agent();
+        // A recording stopped or started again since keeps nothing of this round.
+        self.shared.recording.write_recovered().push(
+            since,
+            EpochRecord {
                 allocation: allocation.clone(),
                 target: arbitrator.target(),
                 offers: arbitrator.offers().to_vec(),
@@ -596,8 +530,8 @@ impl DecisionLoop {
                     .map(|(_, run)| run)
                     .collect(),
                 waves: self.latest_wave_plan.clone(),
-                policies: by_agent(policies),
-                hints: by_agent(hints),
+                policies,
+                hints,
                 reasons: report.alerts.clone(),
                 why: arbitrator.why().clone(),
                 importance: arbitrator.importance().to_vec(),
@@ -609,8 +543,8 @@ impl DecisionLoop {
                 in_force,
                 planning: arbitrator.planning().clone(),
                 planned: arbitrator.planned().to_vec(),
-            });
-        }
+            },
+        );
     }
 }
 
@@ -624,13 +558,8 @@ struct Journal<'a> {
     ran_under: Duration,
     /// The envelopes the round opened with.
     in_force: Vec<(AgentId, Envelope)>,
-    policies: &'a HashMap<AgentId, AdaptationMode>,
-    hints: &'a HashMap<AgentId, AgentHints>,
-}
-
-/// Returns when the decisions started being recorded, if they are.
-pub(super) fn recording_since(recording: &std::sync::RwLock<Option<Instant>>) -> Option<Instant> {
-    recording.read().ok().and_then(|since| *since)
+    /// The developer's rules the round read.
+    policies: &'a Policies,
 }
 
 /// Sums up `frames`, counting those over `target`.
@@ -655,13 +584,4 @@ fn by_agent<T: Clone>(map: &HashMap<AgentId, T>) -> Vec<(AgentId, T)> {
         map.iter().map(|(id, value)| (*id, value.clone())).collect();
     entries.sort_by_key(|(id, _)| *id);
     entries
-}
-
-/// Returns the entries of `rules` other than the default: the rules each agent
-/// runs, an agent left out running the default.
-fn effective<T: Copy + Default + PartialEq>(rules: &HashMap<AgentId, T>) -> HashMap<AgentId, T> {
-    (rules.iter())
-        .filter(|(_, rule)| **rule != T::default())
-        .map(|(id, rule)| (*id, *rule))
-        .collect()
 }

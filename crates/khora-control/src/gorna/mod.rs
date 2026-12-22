@@ -17,18 +17,14 @@
 //!
 //! See the book: concepts/arbiter.md, "How the DCC shares the time".
 
-use crate::analysis::AnalysisReport;
-use crate::dcc_context::DccContext;
 use khora_core::agent::gorna::protocol::{
     Allocation, Envelope, Epoch, Offer, OfferRequest, Trigger, Why,
 };
 use khora_core::agent::gorna::{
-    AdaptationMode, AgentHints, AgentId, Correction, DecisionView, EpochRecord, Planning,
-    StrategyId,
+    AgentId, Correction, DecisionView, EpochRecord, Planning, StrategyId,
 };
 use khora_core::agent::{Agent, AgentImportance};
 use khora_core::lane::cost::{Cost, PerDevice, PerLink};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -39,8 +35,10 @@ mod decide;
 pub(crate) mod in_quotes;
 mod plan;
 pub mod planning;
+mod policies;
 mod round;
 mod round_paths;
+mod round_request;
 mod share;
 mod units;
 
@@ -48,7 +46,9 @@ use arbiter::Arbiter;
 use cost_book::CostBook;
 pub use decide::{decide, Bid, Round};
 use planning::{Planner, PlanningConfig};
+pub use policies::Policies;
 use round_paths::{kept_cost, path_of, RoundPaths};
+pub use round_request::RoundRequest;
 
 const MAX_STALLED_AGENTS: usize = 2;
 
@@ -100,11 +100,6 @@ fn try_lock_agent_with_timeout<T: ?Sized>(
 pub struct GornaArbitrator {
     /// How long a round waits for an agent's lock, and for its offer.
     lock_timeout: Duration,
-    /// Per-agent developer-control mode (default `Learning`).
-    modes: HashMap<AgentId, AdaptationMode>,
-    /// The scheduler's latest waves of agents run side by side; empty means
-    /// serial execution.
-    wave_plan: Vec<Vec<AgentId>>,
     /// The agents the last round found at the background, off the frame.
     background: Vec<AgentId>,
     /// The last epoch opened.
@@ -134,8 +129,6 @@ pub struct GornaArbitrator {
     target: Duration,
     /// The last live round's critical paths; a replayed epoch has none.
     paths: Option<RoundPaths>,
-    /// The target each round is also planned at, for its path alone.
-    least_target: Option<Duration>,
     /// Each agent's importance, as the last round read it, by agent.
     importance: Vec<(AgentId, AgentImportance)>,
     /// The bytes the last round let the agents hold on each device.
@@ -153,8 +146,6 @@ impl GornaArbitrator {
     pub fn new(lock_timeout: Duration) -> Self {
         Self {
             lock_timeout,
-            modes: HashMap::new(),
-            wave_plan: Vec::new(),
             background: Vec::new(),
             epoch: Epoch::default(),
             in_force: None,
@@ -169,27 +160,10 @@ impl GornaArbitrator {
             offers: Vec::new(),
             target: Duration::ZERO,
             paths: None,
-            least_target: None,
             importance: Vec::new(),
             memory: PerDevice::default(),
             known: Vec::new(),
         }
-    }
-
-    /// Sets the scheduler's latest wave plan: the agents of one wave run side
-    /// by side, so a wave costs its slowest member on the critical path.
-    pub fn set_wave_plan(&mut self, waves: &[Vec<AgentId>]) {
-        self.wave_plan = waves.to_vec();
-    }
-
-    /// Sets the [`AdaptationMode`] for an agent — the developer-control surface.
-    pub fn set_adaptation_mode(&mut self, agent_id: AgentId, mode: AdaptationMode) {
-        self.modes.insert(agent_id, mode);
-    }
-
-    /// Returns the [`AdaptationMode`] configured for an agent (default `Learning`).
-    pub fn adaptation_mode(&self, agent_id: AgentId) -> AdaptationMode {
-        self.modes.get(&agent_id).copied().unwrap_or_default()
     }
 
     /// Returns the allocation in force, if a round ran.
@@ -221,14 +195,8 @@ impl GornaArbitrator {
         self.target
     }
 
-    /// Sets the `target` the next rounds are also planned at, for
-    /// [`least_path`](Self::least_path) alone: what is lent does not change.
-    pub fn set_least_target(&mut self, target: Option<Duration>) {
-        self.least_target = target;
-    }
-
     /// Returns the critical path on each device of the rows the last round would
-    /// have planned at the [least target](Self::set_least_target).
+    /// have planned at the [least target](RoundRequest::least_target).
     ///
     /// The floors' when nothing else fits it. `None` when none was asked.
     pub fn least_path(&self) -> Option<PerDevice<Duration>> {
@@ -303,22 +271,24 @@ impl GornaArbitrator {
         })
     }
 
-    /// Runs one round of the protocol and returns the allocation it decides.
+    /// Runs the round `request` asks and returns the allocation it decides.
     ///
     /// The allocation stays in force until the next round; the scheduler, not
     /// the round, lends it at a frame start. The round is `Trigger::Safety`
-    /// instead of `trigger` when `report` detects a death spiral, too many
-    /// agents are stalled, or the floors do not fit.
+    /// instead of the trigger asked when the report detects a death spiral, too
+    /// many agents are stalled, or the floors do not fit.
     ///
     /// See the book: concepts/arbiter.md, "How the DCC shares the time".
-    pub fn allocate(
-        &mut self,
-        context: &DccContext,
-        report: &AnalysisReport,
-        trigger: Trigger,
-        agents: &[Arc<Mutex<dyn Agent>>],
-        hints: &HashMap<AgentId, AgentHints>,
-    ) -> Allocation {
+    pub fn allocate(&mut self, request: &RoundRequest<'_>) -> Allocation {
+        let &RoundRequest {
+            context,
+            report,
+            trigger,
+            agents,
+            policies,
+            waves,
+            least_target,
+        } = request;
         self.epoch = Epoch(self.epoch.0 + 1);
         let epoch = self.epoch;
         let target_ms = f64::from(report.suggested_latency_ms * context.global_budget_multiplier);
@@ -364,8 +334,8 @@ impl GornaArbitrator {
                                 health: 1.0,
                             },
                             importance: AgentImportance::Optional,
-                            mode: self.adaptation_mode(id),
-                            hints: hints.get(&id).copied().unwrap_or_default(),
+                            mode: policies.mode(id),
+                            hints: policies.hints(id),
                             kept: Some(kept),
                             late: true,
                         });
@@ -396,8 +366,8 @@ impl GornaArbitrator {
                 kept: self.kept(id),
                 late,
                 importance,
-                mode: self.adaptation_mode(id),
-                hints: hints.get(&id).copied().unwrap_or_default(),
+                mode: policies.mode(id),
+                hints: policies.hints(id),
                 offer,
             });
         }
@@ -444,7 +414,7 @@ impl GornaArbitrator {
             target,
             memory,
             link_rate: PerLink::default(),
-            waves: &self.wave_plan,
+            waves,
             background: &background,
             bids: &bids,
             planning: planning.clone(),
@@ -454,7 +424,7 @@ impl GornaArbitrator {
         // An agent that offered nothing counts for nothing among the rows
         // planned, and for its whole envelope in the least path: what a frame
         // takes beyond the agents is then read too long, never too short.
-        let least = self.least_target.map(|target| {
+        let least = least_target.map(|target| {
             let round = Round {
                 trigger: Trigger::Refresh,
                 target,

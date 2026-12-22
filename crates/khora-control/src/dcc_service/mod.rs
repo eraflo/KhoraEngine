@@ -23,13 +23,13 @@ use khora_core::platform::HardwareMonitor;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::telemetry::TelemetryEvent;
 use khora_data::ecs::layout::LayoutRecommendation;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
 use crate::agent_registry::AgentRegistry;
 use khora_core::agent::gorna::{AdaptationMode, AgentHints, AgentId, DecisionTrace, EngineHint};
+use shared::Shared;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -39,6 +39,8 @@ mod epochs;
 mod forecast;
 mod governing;
 mod inbox;
+mod recording;
+mod shared;
 
 pub use config::DccConfig;
 
@@ -59,43 +61,10 @@ const MULTIPLIER_EPSILON: f32 = 1e-4;
 /// Manages the cold-path analysis loop, GORNA arbitration, and agent coordination.
 pub struct DccService {
     config: DccConfig,
-    context: Arc<std::sync::RwLock<DccContext>>,
-    registry: Arc<std::sync::Mutex<AgentRegistry>>,
-    /// The scheduler's channel, shared with the decision thread.
-    ///
-    /// Connected before or after the thread starts, it carries the next allocation.
-    budget_channel: Arc<std::sync::RwLock<Option<BudgetChannel>>>,
-    running: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
     event_tx: Sender<TelemetryEvent>,
-    /// Per-agent developer-control modes, written from any thread, read each tick.
-    adaptation_modes: Arc<std::sync::RwLock<HashMap<AgentId, AdaptationMode>>>,
-    /// Per-agent developer hints, written from any thread via
-    /// [`set_hint`](Self::set_hint), read each tick.
-    hints: Arc<std::sync::RwLock<HashMap<AgentId, AgentHints>>>,
-    /// The latest layout recommendation per component, from access telemetry.
-    ///
-    /// Advice only: the DCC never repacks.
-    layout_recommendations: Arc<std::sync::RwLock<HashMap<String, LayoutRecommendation>>>,
-    /// When the DCC started recording GORNA decisions; `None` while it
-    /// records none.
-    decision_recording: Arc<std::sync::RwLock<Option<Instant>>>,
-    /// The accumulating recorded decision trace (one allocation per epoch).
-    recorded_trace: Arc<std::sync::RwLock<DecisionTrace>>,
-    /// The rows a profile seeds the cost book with, taken by the DCC's
-    /// thread when it starts.
-    seeded_costs: Arc<std::sync::RwLock<Vec<khora_core::agent::gorna::ProfileRow>>>,
-    /// What the cost book has learnt, published by the DCC's thread each
-    /// tick.
-    learnt_costs: Arc<std::sync::RwLock<Vec<khora_core::agent::gorna::ProfileRow>>>,
-    /// The last decision, published by the DCC's thread after each live
-    /// round and each replayed epoch.
-    decision_watch: khora_core::agent::gorna::DecisionWatch,
-    /// When `Some((trace, cursor))`, the DCC lends the trace's allocations,
-    /// one a tick, instead of asking for offers.
-    replay: Arc<std::sync::RwLock<Option<(DecisionTrace, usize)>>>,
-    /// The monitor the DCC's thread reads the hardware from.
-    hardware_monitor: Arc<std::sync::RwLock<Option<Arc<dyn HardwareMonitor>>>>,
+    /// What the decision thread reads and writes too.
+    shared: Arc<Shared>,
 }
 
 impl DccService {
@@ -104,22 +73,9 @@ impl DccService {
         let (tx, rx) = crossbeam_channel::bounded(config.telemetry_buffer_size);
         let service = Self {
             config,
-            context: Arc::new(std::sync::RwLock::new(DccContext::default())),
-            registry: Arc::new(std::sync::Mutex::new(AgentRegistry::new())),
-            budget_channel: Arc::new(std::sync::RwLock::new(None)),
-            running: Arc::new(AtomicBool::new(false)),
             handle: None,
             event_tx: tx,
-            adaptation_modes: Arc::new(std::sync::RwLock::new(HashMap::new())),
-            hints: Arc::new(std::sync::RwLock::new(HashMap::new())),
-            layout_recommendations: Arc::new(std::sync::RwLock::new(HashMap::new())),
-            decision_recording: Arc::new(std::sync::RwLock::new(None)),
-            recorded_trace: Arc::new(std::sync::RwLock::new(DecisionTrace::default())),
-            seeded_costs: Arc::new(std::sync::RwLock::new(Vec::new())),
-            learnt_costs: Arc::new(std::sync::RwLock::new(Vec::new())),
-            decision_watch: khora_core::agent::gorna::DecisionWatch::default(),
-            replay: Arc::new(std::sync::RwLock::new(None)),
-            hardware_monitor: Arc::new(std::sync::RwLock::new(None)),
+            shared: Arc::default(),
         };
         (service, rx)
     }
@@ -130,18 +86,12 @@ impl DccService {
     /// (`Trigger::PolicyChanged`) once the epoch has lasted its minimum. See the
     /// book: concepts/gorna.md, "`AdaptationMode` — the developer-control surface".
     pub fn set_adaptation_mode(&self, agent_id: AgentId, mode: AdaptationMode) {
-        if let Ok(mut modes) = self.adaptation_modes.write() {
-            modes.insert(agent_id, mode);
-        }
+        (self.shared.policies.write_recovered()).set_mode(agent_id, mode);
     }
 
     /// Returns the [`AdaptationMode`] configured for an agent (default `Learning`).
     pub fn adaptation_mode(&self, agent_id: AgentId) -> AdaptationMode {
-        self.adaptation_modes
-            .read()
-            .ok()
-            .and_then(|m| m.get(&agent_id).copied())
-            .unwrap_or_default()
+        self.shared.policies.read_recovered().mode(agent_id)
     }
 
     /// Applies a developer [`EngineHint`] biasing GORNA arbitration, from any thread.
@@ -161,96 +111,72 @@ impl DccService {
             log::warn!("DCC: hint {hint:?} refused: its value is not a usable number");
             return;
         }
-        if let Ok(mut hints) = self.hints.write() {
-            hints.entry(hint.agent()).or_default().apply(hint);
-        }
+        self.shared.policies.write_recovered().hint(hint);
     }
 
     /// Clears all developer hints for an agent; a round opens (`Trigger::PolicyChanged`) if it had any.
     pub fn clear_agent_hints(&self, agent_id: AgentId) {
-        if let Ok(mut hints) = self.hints.write() {
-            hints.remove(&agent_id);
-        }
+        (self.shared.policies.write_recovered()).clear_hints(agent_id);
     }
 
     /// Returns a snapshot of the accumulated per-agent hints.
     pub fn hints(&self) -> HashMap<AgentId, AgentHints> {
-        self.hints.read().map(|h| h.clone()).unwrap_or_default()
+        self.shared.policies.read_recovered().all_hints().clone()
     }
 
     /// Returns a snapshot of the layout recommendation per component.
     ///
     /// Advice only: the DCC never repacks.
     pub fn layout_recommendations(&self) -> HashMap<String, LayoutRecommendation> {
-        self.layout_recommendations
-            .read()
-            .map(|m| m.clone())
-            .unwrap_or_default()
+        (self.shared.layout_recommendations.read_recovered()).clone()
     }
 
     /// Starts recording each epoch's allocation into a fresh trace, from the next tick.
     ///
     /// The trace replays bit for bit with [`replay_decisions`](Self::replay_decisions).
     pub fn start_decision_recording(&self) {
-        if let Ok(mut rec) = self.decision_recording.write() {
-            *rec = Some(Instant::now());
-        }
-        if let Ok(mut trace) = self.recorded_trace.write() {
-            *trace = DecisionTrace::default();
-        }
+        (self.shared.recording.write_recovered()).start(Instant::now());
     }
 
     /// Stops recording and returns the captured [`DecisionTrace`].
     pub fn stop_decision_recording(&self) -> DecisionTrace {
-        if let Ok(mut rec) = self.decision_recording.write() {
-            *rec = None;
-        }
-        self.recorded_decisions()
+        self.shared.recording.write_recovered().stop()
     }
 
     /// Returns a snapshot of the decisions recorded so far (glass-box; safe any time).
     pub fn recorded_decisions(&self) -> DecisionTrace {
-        self.recorded_trace
-            .read()
-            .map(|t| t.clone())
-            .unwrap_or_default()
+        self.shared.recording.read_recovered().trace().clone()
     }
 
     /// Begins replaying `trace`, one recorded allocation a tick, asking for no offer.
     ///
     /// Live rounds resume once the trace is exhausted.
     pub fn replay_decisions(&self, trace: DecisionTrace) {
-        if let Ok(mut replay) = self.replay.write() {
-            *replay = Some((trace, 0));
-        }
+        *self.shared.replay.write_recovered() = Some((trace, 0));
     }
 
     /// Stops any replay in progress, returning to live arbitration.
     ///
     /// The replayed epochs the scheduler has not taken yet are withdrawn.
     pub fn stop_replay(&self) {
-        if let Ok(mut replay) = self.replay.write() {
-            *replay = None;
-        }
-        if let Some(channel) = self.connected_channel() {
+        *self.shared.replay.write_recovered() = None;
+        if let Some(channel) = self.shared.channel() {
             channel.withdraw_in_turn();
         }
     }
 
     /// Returns whether a replay is currently in progress (trace not yet exhausted).
     pub fn is_replaying(&self) -> bool {
-        self.replay
-            .read()
-            .ok()
-            .and_then(|r| r.as_ref().map(|(t, c)| *c < t.epochs.len()))
-            .unwrap_or(false)
+        (self.shared.replay.read_recovered())
+            .as_ref()
+            .is_some_and(|(trace, cursor)| *cursor < trace.epochs.len())
     }
 
     /// Connects the DCC to the scheduler's channel, where it publishes each allocation.
     ///
     /// Connected before or after [`start`](Self::start), it carries the next one.
     pub fn connect_budget_channel(&mut self, channel: BudgetChannel) {
-        *self.budget_channel.write_recovered() = Some(channel);
+        *self.shared.budget_channel.write_recovered() = Some(channel);
     }
 
     /// Gives the DCC the monitor it reads heat, battery and CPU load from.
@@ -258,7 +184,7 @@ impl DccService {
     /// The DCC's thread reads it on its first tick and about once a second
     /// after, so a slow sensor never lands in a frame.
     pub fn set_hardware_monitor(&self, monitor: Arc<dyn HardwareMonitor>) {
-        *self.hardware_monitor.write_recovered() = Some(monitor);
+        *self.shared.hardware_monitor.write_recovered() = Some(monitor);
     }
 
     /// Sets the refresh rate of the display the window is on, from any thread.
@@ -266,7 +192,7 @@ impl DccService {
     /// A rate that changes the frame time aimed for opens a round. `None` is an
     /// unknown display, taken as 60 Hz.
     pub fn set_display_hz(&self, hz: Option<f32>) {
-        self.context.write_recovered().hardware.display_hz = hz;
+        self.shared.context.write_recovered().hardware.display_hz = hz;
     }
 
     /// Sets the frame rate the application aims for, from any thread.
@@ -278,7 +204,7 @@ impl DccService {
                 log::warn!("DCC: {rate} frames a second is no frame rate; following the display");
             }
         }
-        self.context.write_recovered().frame_target = target;
+        self.shared.context.write_recovered().frame_target = target;
     }
 
     /// Hands the DCC what a profile learnt of this machine, for its cost book.
@@ -287,36 +213,26 @@ impl DccService {
     /// it starts, matching them by agent name to the agents registered then; a
     /// row naming none is ignored, and a call after `start` does nothing.
     pub fn seed_cost_book(&self, rows: Vec<khora_core::agent::gorna::ProfileRow>) {
-        if let Ok(mut seeded) = self.seeded_costs.write() {
-            *seeded = rows;
-        }
+        *self.shared.seeded_costs.write_recovered() = rows;
     }
 
     /// Returns every row the cost book has learnt, by agent name.
     ///
     /// The DCC's thread publishes it at least once an epoch.
     pub fn learnt_costs(&self) -> Vec<khora_core::agent::gorna::ProfileRow> {
-        self.learnt_costs
-            .read()
-            .map(|learnt| learnt.clone())
-            .unwrap_or_default()
+        self.shared.learnt_costs.read_recovered().clone()
     }
 
     /// Returns the handle on the DCC's last decision, readable from any thread.
     ///
     /// Published after each live round and each replayed epoch.
     pub fn decision_watch(&self) -> khora_core::agent::gorna::DecisionWatch {
-        self.decision_watch.clone()
+        self.shared.decision_watch.clone()
     }
 
     /// Returns the monitor the DCC reads the hardware from, if it was given one.
     pub fn hardware_monitor(&self) -> Option<Arc<dyn HardwareMonitor>> {
-        self.hardware_monitor.read_recovered().clone()
-    }
-
-    /// Returns the scheduler's channel, if one is connected.
-    fn connected_channel(&self) -> Option<BudgetChannel> {
-        connected(&self.budget_channel)
+        self.shared.hardware_monitor.read_recovered().clone()
     }
 
     /// Registers a family's agent with a priority; higher runs first in a frame.
@@ -324,13 +240,13 @@ impl DccService {
     /// The boot calls it for each family (`register_agent!`). The agent runs
     /// while its family is on ([`Activation`](khora_core::agent::Activation)).
     pub fn register_agent(&self, agent: Arc<std::sync::Mutex<dyn Agent>>, priority: f32) {
-        let mut registry = self.registry.lock_recovered();
+        let mut registry = self.shared.registry.lock_recovered();
         registry.register(agent, priority);
     }
 
     /// Returns the agent registry for use by the Scheduler.
     pub fn agent_registry(&self) -> &Arc<Mutex<AgentRegistry>> {
-        &self.registry
+        &self.shared.registry
     }
 
     /// Returns a sender handle to submit events to the DCC.
@@ -340,17 +256,17 @@ impl DccService {
 
     /// Returns the current context.
     pub fn get_context(&self) -> DccContext {
-        self.context.read_recovered().clone()
+        self.shared.context.read_recovered().clone()
     }
 
     /// Returns a shared handle to the live context, read without a clone.
     pub fn context_handle(&self) -> Arc<std::sync::RwLock<DccContext>> {
-        Arc::clone(&self.context)
+        Arc::clone(&self.shared.context)
     }
 
     /// Returns the number of registered agents.
     pub fn agent_count(&self) -> usize {
-        self.registry.lock().map(|r| r.len()).unwrap_or(0)
+        self.shared.registry.lock().map(|r| r.len()).unwrap_or(0)
     }
 }
 
@@ -358,11 +274,6 @@ impl Drop for DccService {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-/// Returns the channel in `slot`, if one is connected.
-fn connected(slot: &std::sync::RwLock<Option<BudgetChannel>>) -> Option<BudgetChannel> {
-    slot.read_recovered().clone()
 }
 
 #[cfg(test)]
