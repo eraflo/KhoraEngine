@@ -424,6 +424,37 @@ fn planning_switches_less_without_overrunning_more() {
     );
 }
 
+/// **An agent that costs nothing never stops the engine.** `free` quotes 1 ms and always takes
+/// none, so what the book learns of it falls toward zero; `render`'s load then triples, and
+/// the governor's rounds still lend both agents an envelope.
+#[test]
+fn an_agent_that_costs_nothing_still_lets_a_change_of_load_be_decided() {
+    let mut free = SimAgent::new("free", vec![(LowPower, 1_000, 1.0)]);
+    free.bias = vec![0.0];
+    let render = SimAgent::new(
+        "render",
+        vec![(LowPower, 2_000, 0.4), (HighPerformance, 6_000, 1.0)],
+    );
+    let mut sim = Simulation::new(
+        GovernorConfig::default(),
+        vec![free, render],
+        ms(2.0),
+        Arbiters::Planned,
+        0,
+    );
+    sim.run_for(15.0);
+    let before = sim.decisions().len();
+
+    sim.set_load(1, 3.0);
+    sim.run_for(5.0);
+
+    assert!(
+        sim.decisions().len() > before,
+        "the governor answers the load: {:?}",
+        sim.decisions()
+    );
+}
+
 /// **A decision's rows run from the second frame after it, and only then count as a
 /// change.** `render`'s best row, 6 ms, takes half as much again as it quotes; with a
 /// steady 1 ms and a 2 ms host part, every frame lasts 12 ms from the first one, and

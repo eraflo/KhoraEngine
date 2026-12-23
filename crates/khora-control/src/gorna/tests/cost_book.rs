@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::gorna::arbiter::Arbiter;
-use crate::gorna::cost_book::{CostBook, CostBookConfig};
+use crate::gorna::cost_book::{planned_factor, CostBook, CostBookConfig};
 use crate::gorna::planning::{z_of, PlanningConfig};
 use khora_core::agent::gorna::protocol::Trigger;
 use khora_core::agent::gorna::Correction;
@@ -840,6 +840,63 @@ fn an_envelope_is_lent_in_the_agents_quoted_units() {
         Balanced,
         "the agent runs the row planned: {lent:?}"
     );
+}
+
+/// **A row measured at no time is planned at a thousandth of its quote, however long it ran.**
+///
+/// `ash`'s only row quotes 1 ms and every run of it takes none, so its learnt
+/// factor falls toward zero without end. In a 12 ms frame, the round lends
+/// `ash` the same bounded envelope after a hundred runs, after a thousand, and
+/// once the factor is too small for a number: at least its quote, and at most
+/// a thousand frames.
+#[test]
+fn a_row_measured_at_no_time_is_planned_at_a_thousandth_of_its_quote() {
+    let lent_after = |runs: usize| {
+        let (_, agent) = shared(Bidder::new(
+            "ash",
+            vec![row(LowPower, 1_000, 1.0)],
+            LowPower,
+        ));
+        let mut arbitrator = arbitrator();
+        for _ in 0..runs {
+            (arbitrator.cost_book_mut()).observe(ASH, LowPower, ms(1), Duration::ZERO);
+        }
+        let allocation = Ask::of(12.0, Trigger::Refresh).run(&mut arbitrator, &[agent]);
+        lent_to(&allocation, "ash").time.cpu
+    };
+
+    let lent = lent_after(100);
+
+    assert!(
+        (ms(1)..=ms(12_000)).contains(&lent),
+        "its quote at least, a thousand frames at most: {lent:?}"
+    );
+    assert_eq!(lent_after(1_000), lent, "after a thousand runs");
+    assert_eq!(lent_after(20_000), lent, "after twenty thousand");
+}
+
+/// **A row is planned between a thousandth of its quote and a thousand times it.**
+///
+/// The upper bound grows with the caution for a row above the floor. A caution
+/// under -1, which only a journal could hold, still plans the lower bound.
+#[test]
+fn a_planned_factor_stays_within_a_thousand_either_way() {
+    let of = |factor: f64, caution: f64| {
+        let correction = Correction {
+            factor,
+            spread: 0.0,
+            runs: 1,
+        };
+        planned_factor(Some(&correction), LowPower, Balanced, caution)
+    };
+
+    assert_eq!(of(0.0, 1.0), 1e-3, "measured at no time");
+    assert_eq!(of(1e-21, 1.0), 1e-3);
+    assert_eq!(of(0.5, 1.0), 0.5, "within the bounds, its own factor");
+    assert_eq!(of(1e9, 0.0), 1e3);
+    assert_eq!(of(1e9, 1.0), 2e3, "above the floor, by its caution");
+    assert_eq!(of(1.0, -5.0), 1e-3, "a caution no round plans with");
+    assert_eq!(of(f64::NAN, 1.0), 1.0, "no number at all: its quote");
 }
 
 /// **A `Safety` round lends the floor at its quote, whatever row is pinned.**

@@ -76,6 +76,9 @@ machine that warms up or a scene that changes. Rules it keeps:
   is lent, so it is admitted at the time it is learnt to take; the caution of
   *z* spreads applies to the rows above it. *z* comes from the round's risk: 1.645
   for 5 %.
+- **The correction is bounded.** A row is planned at a thousandth of its quote at
+  least, and at a thousand times it at most (more for a row above the floor, by its
+  caution): a row measured at no time still has a time an envelope can be divided by.
 - **The prior fades.** A row starts from a spread of 0.5 (`prior_spread`), which
   weighs less with every run of the row, so a row run often stops being held back by
   it.

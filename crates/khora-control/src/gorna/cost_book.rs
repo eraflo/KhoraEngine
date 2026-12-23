@@ -28,10 +28,11 @@ use super::decide::Bid;
 /// runs then takes over from what another run learnt.
 const MAX_SEEDED_RUNS: u32 = 20;
 
-/// The largest correction, or spread, a row is planned with.
+/// The largest correction, or spread, a row is planned with; its inverse is
+/// the smallest correction.
 ///
-/// Past it a measure says nothing a frame could use, and a time so scaled
-/// would overflow.
+/// Past either a measure says nothing a frame could use, and a time so scaled,
+/// or an envelope divided back by it, would overflow.
 const MAX_FACTOR: f64 = 1e3;
 
 /// What a row's fit starts from: an information so small the first run sets
@@ -386,7 +387,7 @@ fn correction_of(
 
 /// Returns the factor a row is planned with at `correction`; 1 for a row with none.
 ///
-/// A row above `floor` is planned `caution` spreads above its own factor. The
+/// It is never under a thousandth, whatever `caution`. A row above `floor` is planned `caution` spreads above its own factor. The
 /// floor is not: the agent runs it whatever is lent, so it is admitted at the
 /// time it is learnt to take.
 pub(super) fn planned_factor(
@@ -397,9 +398,13 @@ pub(super) fn planned_factor(
 ) -> f64 {
     let caution = if row == floor { 0.0 } else { caution };
     let factor = correction.map_or(1.0, |correction| correction.planned(caution));
-    if factor.is_finite() && factor > 0.0 {
-        // A spread however large plans a bounded time.
-        factor.min(MAX_FACTOR * (1.0 + caution))
+    if factor.is_finite() {
+        // A spread however large plans a bounded time, and a row measured at
+        // no time one an envelope can be divided by. Not `clamp`, which panics
+        // on a caution under -1, as a journal could hold.
+        factor
+            .min(MAX_FACTOR * (1.0 + caution))
+            .max(1.0 / MAX_FACTOR)
     } else {
         1.0
     }
