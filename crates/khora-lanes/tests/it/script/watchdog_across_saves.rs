@@ -16,8 +16,7 @@
 //! taken part-way through a body that has run forty seconds loads with those
 //! forty seconds — it faults about twenty seconds of running later, not
 //! sixty — whichever encoding carried it, and a hot reload carrying the body
-//! into edited code keeps the count too. A save written before bodies kept
-//! a count loads counting from zero.
+//! into edited code keeps the count too.
 
 use khora_core::script::ScriptSnapshot;
 
@@ -84,27 +83,6 @@ fn a_save_taken_at_forty_seconds_faults_about_twenty_seconds_after_loading() {
         );
         faults_about_twenty_seconds_on(stage, encoding);
     }
-}
-
-/// **A save written before bodies kept a count loads counting from zero**:
-/// its pending body has no count, so it runs a full minute before it faults.
-#[test]
-fn a_save_without_a_count_loads_counting_from_zero() {
-    let (_, saved) = forty_seconds_in();
-    let mut json = serde_json::to_value(&saved).expect("a snapshot serialises");
-    if let Some(pending) = json.get_mut("pending").and_then(|p| p.as_object_mut()) {
-        pending.remove("running");
-    }
-    let older: ScriptSnapshot = serde_json::from_value(json).expect("and parses without a count");
-
-    let subject = entity(0);
-    let mut stage = Stage::loaded(SPINNER, "Spinner", older);
-    let more = stage.frames_until_disabled(subject, "Spinner", 1.0, SLICE, 70);
-    let more = more.expect("the loaded spinner faults in time");
-    assert!(
-        (55..=65).contains(&more),
-        "no count saved, so a full minute of running: {more}"
-    );
 }
 
 /// **A hot reload carrying the body keeps its count**: an edit leaving the

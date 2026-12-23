@@ -577,6 +577,40 @@ mod awaiting {
         assert_eq!(revived, pending, "the round trip is lossless");
     }
 
+    /// **A suspended sequence missing a field is refused**, naming the field.
+    #[test]
+    fn a_pending_sequence_missing_a_field_is_refused() {
+        let mut runtime = ScriptRuntime::new();
+        runtime.add_program(MODULE, compile(RIPOSTE));
+        let mut host = Host::new();
+        run_behaviors(
+            &view_at(0.0),
+            &hurt_once(),
+            &mut runtime,
+            &mut host,
+            u64::MAX,
+        );
+        let pending = runtime
+            .peek(entity(0), "Guard")
+            .and_then(|i| i.pending.clone())
+            .expect("a suspended sequence");
+        let whole = serde_json::to_value(&pending).expect("serialises");
+
+        for field in ["machine", "remaining", "body", "fingerprint", "running"] {
+            let mut partial = whole.clone();
+            partial
+                .as_object_mut()
+                .and_then(|record| record.remove(field))
+                .unwrap_or_else(|| panic!("a sequence writes `{field}`"));
+            let read = serde_json::from_value::<crate::script::Pending>(partial);
+            assert!(
+                read.as_ref()
+                    .is_err_and(|refused| refused.to_string().contains(&format!("`{field}`"))),
+                "without `{field}`: {read:?}"
+            );
+        }
+    }
+
     /// It does not resume early, and it does not resume twice.
     #[test]
     fn a_wait_elapses_once() {

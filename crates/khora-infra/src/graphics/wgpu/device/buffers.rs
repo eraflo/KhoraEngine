@@ -21,7 +21,6 @@ use khora_core::renderer::ResourceError;
 use crate::graphics::wgpu::conversions::IntoWgpu;
 
 use std::future::Future;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use wgpu;
 use wgpu::util::DeviceExt;
@@ -39,15 +38,9 @@ impl WgpuDevice {
     ) -> Result<api_buf::BufferId, ResourceError> {
         let wgpu_buffer_descriptor = buffer_descriptor(descriptor);
         let wgpu_buffer = self.wgpu_device().create_buffer(&wgpu_buffer_descriptor);
-        let id = self.generate_buffer_id();
+        let id = self.internal.ids.next_buffer();
 
-        self.internal
-            .vram_allocated_bytes
-            .fetch_add(descriptor.size as usize, Ordering::Relaxed);
-        let current_vram = self.internal.vram_allocated_bytes.load(Ordering::Relaxed) as u64;
-        self.internal
-            .vram_peak_bytes
-            .fetch_max(current_vram, Ordering::Relaxed);
+        self.internal.vram.allocated(descriptor.size);
 
         self.with_registry(|r| {
             r.buffers.insert(
@@ -87,16 +80,10 @@ impl WgpuDevice {
                     usage: descriptor.usage.into_wgpu(),
                 });
 
-        let id = self.generate_buffer_id();
+        let id = self.internal.ids.next_buffer();
         let buffer_size = data.len() as u64;
 
-        self.internal
-            .vram_allocated_bytes
-            .fetch_add(buffer_size as usize, Ordering::Relaxed);
-        let current_vram = self.internal.vram_allocated_bytes.load(Ordering::Relaxed) as u64;
-        self.internal
-            .vram_peak_bytes
-            .fetch_max(current_vram, Ordering::Relaxed);
+        self.internal.vram.allocated(buffer_size);
 
         self.with_registry(|r| {
             r.buffers.insert(
@@ -121,9 +108,7 @@ impl WgpuDevice {
     /// VRAM count.
     pub(super) fn release_buffer(&self, id: api_buf::BufferId) -> Result<(), ResourceError> {
         if let Some(entry) = self.with_registry(|r| r.buffers.remove(&id))? {
-            self.internal
-                .vram_allocated_bytes
-                .fetch_sub(entry.size as usize, Ordering::Relaxed);
+            self.internal.vram.freed(entry.size);
             log::debug!("WgpuDevice: Destroyed buffer with ID: {id:?}");
             Ok(())
         } else {

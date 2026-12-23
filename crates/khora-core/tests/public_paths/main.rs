@@ -508,26 +508,13 @@ fn device_variants(x: &khora_core::lane::cost::Device) {
     }
 }
 
-fn extended_memory_stats_fields(x: &khora_core::memory::ExtendedMemoryStats) {
+fn memory_stats_fields(x: &khora_core::memory::MemoryStats) {
     let _ = (
         &x.current_allocated_bytes,
         &x.peak_allocated_bytes,
         &x.total_allocations,
         &x.total_deallocations,
-        &x.total_reallocations,
-        &x.net_allocations,
         &x.bytes_allocated_lifetime,
-        &x.bytes_deallocated_lifetime,
-        &x.bytes_net_lifetime,
-        &x.large_allocations,
-        &x.large_allocation_bytes,
-        &x.small_allocations,
-        &x.small_allocation_bytes,
-        &x.medium_allocations,
-        &x.medium_allocation_bytes,
-        &x.average_allocation_size,
-        &x.fragmentation_ratio,
-        &x.allocation_efficiency,
     );
 }
 
@@ -1198,27 +1185,6 @@ fn host_monitors_fields(x: &khora_core::telemetry::monitoring::HostMonitors) {
     let _: &Vec<std::sync::Arc<dyn khora_core::telemetry::monitoring::ResourceMonitor>> = &x.0;
 }
 
-fn memory_report_fields(x: &khora_core::telemetry::monitoring::MemoryReport) {
-    let _ = (
-        &x.current_usage_bytes,
-        &x.peak_usage_bytes,
-        &x.allocation_delta_bytes,
-        &x.sample_count,
-        &x.total_allocations,
-        &x.total_deallocations,
-        &x.total_reallocations,
-        &x.bytes_allocated_lifetime,
-        &x.bytes_deallocated_lifetime,
-        &x.large_allocations,
-        &x.large_allocation_bytes,
-        &x.small_allocations,
-        &x.small_allocation_bytes,
-        &x.fragmentation_ratio,
-        &x.allocation_efficiency,
-        &x.average_allocation_size,
-    );
-}
-
 fn monitored_resource_type_variants(x: &khora_core::telemetry::monitoring::MonitoredResourceType) {
     match x {
         khora_core::telemetry::monitoring::MonitoredResourceType::Vram => {}
@@ -1467,20 +1433,6 @@ mod trait_items {
         T: khora_core::telemetry::monitoring::ResourceMonitor,
     >() {
         resource_monitor_trait_identity::<T>();
-    }
-
-    fn vram_provider_trait_items<T: khora_core::telemetry::monitoring::VramProvider>() {
-        let _ = <T as khora_core::telemetry::monitoring::VramProvider>::get_vram_usage_mb;
-        let _ = <T as khora_core::telemetry::monitoring::VramProvider>::get_vram_peak_mb;
-        let _ = <T as khora_core::telemetry::monitoring::VramProvider>::get_vram_capacity_mb;
-    }
-
-    fn vram_provider_trait_identity<T: khora_core::telemetry::VramProvider>() {
-        vram_provider_trait_items::<T>();
-    }
-
-    fn vram_provider_trait_identity_rev<T: khora_core::telemetry::monitoring::VramProvider>() {
-        vram_provider_trait_identity::<T>();
     }
 }
 
@@ -2447,25 +2399,20 @@ fn agent_registration_collection_is_in_core() {
 #[test]
 fn module_memory_paths_still_resolve() {
     let _ = &khora_core::memory::BYTES_ALLOCATED_LIFETIME;
-    let _ = &khora_core::memory::BYTES_DEALLOCATED_LIFETIME;
     let _ = &khora_core::memory::CURRENTLY_ALLOCATED_BYTES;
-    let _ = type_name::<khora_core::memory::ExtendedMemoryStats>();
-    let _ = extended_memory_stats_fields as fn(&khora_core::memory::ExtendedMemoryStats);
-    let _ = khora_core::memory::ExtendedMemoryStats::calculate_derived_metrics;
-    is_debug::<khora_core::memory::ExtendedMemoryStats>();
-    is_clone::<khora_core::memory::ExtendedMemoryStats>();
-    is_copy::<khora_core::memory::ExtendedMemoryStats>();
-    is_default::<khora_core::memory::ExtendedMemoryStats>();
-    let _ = &khora_core::memory::LARGE_ALLOCATIONS;
-    let _ = &khora_core::memory::LARGE_ALLOCATION_BYTES;
+    let _ = type_name::<khora_core::memory::MemoryStats>();
+    let _ = memory_stats_fields as fn(&khora_core::memory::MemoryStats);
+    let _ = khora_core::memory::MemoryStats::net_allocations;
+    is_debug::<khora_core::memory::MemoryStats>();
+    is_clone::<khora_core::memory::MemoryStats>();
+    is_copy::<khora_core::memory::MemoryStats>();
+    is_default::<khora_core::memory::MemoryStats>();
+    is_partial_eq::<khora_core::memory::MemoryStats>();
+    is_eq::<khora_core::memory::MemoryStats>();
+    let _ = khora_core::memory::memory_stats;
     let _ = &khora_core::memory::PEAK_ALLOCATED_BYTES;
-    let _ = &khora_core::memory::SMALL_ALLOCATIONS;
-    let _ = &khora_core::memory::SMALL_ALLOCATION_BYTES;
     let _ = &khora_core::memory::TOTAL_ALLOCATIONS;
     let _ = &khora_core::memory::TOTAL_DEALLOCATIONS;
-    let _ = &khora_core::memory::TOTAL_REALLOCATIONS;
-    let _ = khora_core::memory::get_currently_allocated_bytes;
-    let _ = khora_core::memory::get_extended_memory_stats;
 }
 
 #[test]
@@ -3351,26 +3298,7 @@ fn module_telemetry_paths_still_resolve() {
     is_clone::<khora_core::telemetry::monitoring::HardwareReport>();
     is_copy::<khora_core::telemetry::monitoring::HardwareReport>();
     is_default::<khora_core::telemetry::monitoring::HardwareReport>();
-    let _ = type_name::<khora_core::telemetry::monitoring::MemoryReport>();
-    let _ = type_name::<khora_core::telemetry::MemoryReport>();
-    same_type(
-        PhantomData::<khora_core::telemetry::MemoryReport>,
-        PhantomData::<khora_core::telemetry::monitoring::MemoryReport>,
-    );
     let _ = host_monitors_fields as fn(&khora_core::telemetry::monitoring::HostMonitors);
-    let _ = memory_report_fields as fn(&khora_core::telemetry::monitoring::MemoryReport);
-    let _ = khora_core::telemetry::monitoring::MemoryReport::current_usage_mb;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::peak_usage_mb;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::allocation_delta_kb;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::memory_turnover_rate;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::large_allocation_percentage;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::memory_utilization_efficiency;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::average_allocation_size_mb;
-    let _ = khora_core::telemetry::monitoring::MemoryReport::fragmentation_status;
-    is_debug::<khora_core::telemetry::monitoring::MemoryReport>();
-    is_clone::<khora_core::telemetry::monitoring::MemoryReport>();
-    is_copy::<khora_core::telemetry::monitoring::MemoryReport>();
-    is_default::<khora_core::telemetry::monitoring::MemoryReport>();
     let _ = type_name::<khora_core::telemetry::monitoring::MonitoredResourceType>();
     let _ = type_name::<khora_core::telemetry::MonitoredResourceType>();
     same_type(
@@ -3399,8 +3327,6 @@ fn module_telemetry_paths_still_resolve() {
     is_clone::<khora_core::telemetry::monitoring::ResourceUsageReport>();
     is_copy::<khora_core::telemetry::monitoring::ResourceUsageReport>();
     is_default::<khora_core::telemetry::monitoring::ResourceUsageReport>();
-    // trait `khora_core::telemetry::monitoring::VramProvider`: see `vram_provider_trait_items`
-    // trait `khora_core::telemetry::VramProvider`: see `vram_provider_trait_items`
     let _ = type_name::<khora_core::telemetry::monitoring::VramReport>();
     let _ = type_name::<khora_core::telemetry::VramReport>();
     same_type(
@@ -3707,8 +3633,7 @@ mod paths_used_by_other_crates {
     use khora_core::math::Vec3 as _; // khora-agents, khora-data, khora-editor (as khora_sdk::khora_core::…, khora_sdk::prelude::math::…), khora-infra, khora-io, khora-lanes, khora-script, khora-sdk, sandbox (as khora_sdk::prelude::math::…)
     use khora_core::math::Vec4 as _; // khora-data, khora-infra, khora-io, khora-lanes, khora-script
     use khora_core::math::EPSILON as _; // khora-data
-    use khora_core::memory::get_currently_allocated_bytes as _; // khora-infra
-    use khora_core::memory::get_extended_memory_stats as _; // khora-infra
+    use khora_core::memory::memory_stats as _; // khora-infra
     use khora_core::physics::collision_channel as _; // khora-agents, khora-data, khora-sdk
     use khora_core::physics::BodyType as _; // khora-agents, khora-data, khora-infra, khora-sdk
     use khora_core::physics::CharacterControllerOptions as _; // khora-data, khora-infra
@@ -3979,11 +3904,9 @@ mod paths_used_by_other_crates {
     use khora_core::telemetry::metrics::MetricsError as _; // khora-telemetry
     use khora_core::telemetry::metrics::MetricsResult as _; // khora-telemetry
     use khora_core::telemetry::monitoring::HardwareReport as _; // khora-control
-    use khora_core::telemetry::monitoring::MemoryReport as _; // khora-infra
     use khora_core::telemetry::monitoring::MonitoredResourceType as _; // khora-infra
     use khora_core::telemetry::monitoring::ResourceMonitor as _; // khora-infra
     use khora_core::telemetry::monitoring::ResourceUsageReport as _; // khora-infra
-    use khora_core::telemetry::monitoring::VramProvider as _; // khora-infra
     use khora_core::telemetry::Metric as _; // khora-telemetry
     use khora_core::telemetry::MetricId as _; // khora-control, khora-telemetry
     use khora_core::telemetry::MetricValue as _; // khora-control, khora-telemetry
@@ -3995,7 +3918,6 @@ mod paths_used_by_other_crates {
     use khora_core::telemetry::ResourceUsageReport as _; // khora-infra
     use khora_core::telemetry::TelemetryEvent as _; // khora-control, khora-sdk
     use khora_core::telemetry::TelemetryEvent::ActivationChanged as _; // khora-sdk
-    use khora_core::telemetry::VramProvider as _; // khora-infra
     use khora_core::time::SharedTime as _; // khora-agents, khora-control, khora-data, khora-sdk
     use khora_core::time::Time as _; // khora-control, khora-sdk
     use khora_core::time::DEFAULT_FIXED_DELTA_SECONDS as _; // khora-control

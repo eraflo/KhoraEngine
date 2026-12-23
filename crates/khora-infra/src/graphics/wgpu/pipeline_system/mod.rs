@@ -16,17 +16,15 @@
 //! and caches layouts, shader modules and pipelines.
 //! See the book: how-to/add-a-shader.md, "Add a shader".
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use khora_core::renderer::api::command::{
     BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindGroupLayoutId,
 };
-use khora_core::renderer::api::pipeline::{ComputePipelineDescriptor, ComputePipelineId};
 use khora_core::renderer::api::pipeline::{
-    ComputePipelineKey, ComputePipelineSpec, LayoutCacheKey, LayoutKey, PipelineKey,
-    PipelineLayoutDescriptor, PipelineSpec, RenderPipelineDescriptor, RenderPipelineId,
+    ComputePipelineId, ComputePipelineKey, ComputePipelineSpec, LayoutCacheKey, LayoutKey,
+    PipelineKey, PipelineLayoutId, PipelineSpec, RenderPipelineId,
 };
 use khora_core::renderer::api::shader::defs::ShaderDefs;
 use khora_core::renderer::api::shader::ShaderModuleId;
@@ -37,12 +35,15 @@ use khora_core::renderer::traits::{GraphicsDevice, PipelineSystem};
 use dependencies::{affected_compute_pipelines, affected_render_pipelines};
 use libs::{compose_libs, engine_lib_sources, recompose_lib};
 use naga_oil::compose::{Composer, ShaderDefValue};
+use overlays::Overlays;
 use rebuild::{
-    layout_label, make_module, rebuild_compute_pipeline, rebuild_render_pipeline, resolve_layout,
+    build_compute_pipeline, build_render_pipeline, drop_modules, layout_label,
+    rebuild_compute_pipeline, rebuild_render_pipeline,
 };
 
 mod dependencies;
 mod libs;
+mod overlays;
 mod rebuild;
 
 /// (logical import path, source) for each composable lib module.
@@ -169,33 +170,30 @@ const PIPELINE_MODULES: &[(&str, &str)] = &[
     ),
 ];
 
+/// A pipeline built on the device, with the spec it is built from.
+struct Cached<Id, Spec> {
+    id: Id,
+    spec: Spec,
+}
+
 /// Mutable interior state behind the system's `Mutex`.
 struct Inner {
     composer: Composer,
     /// The source the composer holds each registered lib from, by import path.
     composed_libs: HashMap<&'static str, String>,
-    pipelines: HashMap<&'static str, &'static str>,
     base_defs: HashMap<String, ShaderDefValue>,
     layouts: HashMap<LayoutCacheKey, BindGroupLayoutId>,
+    /// Every pipeline layout, by the bind group layouts it holds in order: the
+    /// device has no way to destroy one, so a rebuild takes it again.
+    pipeline_layouts: HashMap<Vec<BindGroupLayoutId>, PipelineLayoutId>,
     modules: HashMap<(String, ShaderVariantKey), ShaderModuleId>,
-    pipeline_cache: HashMap<PipelineKey, RenderPipelineId>,
-    compute_pipeline_cache: HashMap<ComputePipelineKey, ComputePipelineId>,
-    /// Full specs of cached pipelines, retained so a hot-reload can rebuild
-    /// each pipeline in place under the same key.
-    pipeline_specs: HashMap<PipelineKey, PipelineSpec>,
-    compute_pipeline_specs: HashMap<ComputePipelineKey, ComputePipelineSpec>,
-    /// Hot-reload overrides: logical path (lib import path or pipeline name)
-    /// → new source. Consulted before the embedded `include_str!` source.
-    overlays: HashMap<String, String>,
-    /// Every path overlaid since the last clear, failed ones included, as the
-    /// composer may still hold them: what a clear gives back to the engine.
-    overlaid: HashSet<String>,
-    /// Logical module names whose source changed and whose dependent
-    /// pipelines must recompose on the next [`PipelineSystem::recompose_dirty`].
-    dirty: HashSet<String>,
-    /// The composer was rebuilt from the engine's sources: every cached
-    /// pipeline recomposes on the next [`PipelineSystem::recompose_dirty`].
-    rebuilt: bool,
+    /// Every render pipeline built, with its spec: a hot reload rebuilds it in
+    /// place under its key.
+    render_pipelines: HashMap<PipelineKey, Cached<RenderPipelineId, PipelineSpec>>,
+    /// Every compute pipeline built, with its spec, as the render ones.
+    compute_pipelines: HashMap<ComputePipelineKey, Cached<ComputePipelineId, ComputePipelineSpec>>,
+    /// The hot-reload sources laid over the engine's.
+    overlays: Overlays,
 }
 
 /// Builds a composer holding the engine's lib modules from their own sources, with `base_defs`.
@@ -249,18 +247,13 @@ impl WgpuPipelineSystem {
             inner: Mutex::new(Inner {
                 composer,
                 composed_libs: engine_lib_sources(),
-                pipelines: PIPELINE_MODULES.iter().copied().collect(),
                 base_defs,
                 layouts: HashMap::new(),
+                pipeline_layouts: HashMap::new(),
                 modules: HashMap::new(),
-                pipeline_cache: HashMap::new(),
-                compute_pipeline_cache: HashMap::new(),
-                pipeline_specs: HashMap::new(),
-                compute_pipeline_specs: HashMap::new(),
-                overlays: HashMap::new(),
-                overlaid: HashSet::new(),
-                dirty: HashSet::new(),
-                rebuilt: false,
+                render_pipelines: HashMap::new(),
+                compute_pipelines: HashMap::new(),
+                overlays: Overlays::default(),
             }),
         })
     }
@@ -316,45 +309,13 @@ impl PipelineSystem for WgpuPipelineSystem {
         spec: &PipelineSpec,
     ) -> Result<RenderPipelineId, RenderError> {
         let mut inner = lock(&self.inner)?;
-        let pkey = spec.key();
-        if let Some(id) = inner.pipeline_cache.get(&pkey) {
-            return Ok(*id);
+        let key = spec.key();
+        if let Some(cached) = inner.render_pipelines.get(&key) {
+            return Ok(cached.id);
         }
-
-        let mut layout_ids: Vec<BindGroupLayoutId> =
-            Vec::with_capacity(spec.bind_group_layouts.len());
-        for ls in &spec.bind_group_layouts {
-            let id = resolve_layout(&mut inner, device, ls, &spec.variant)?;
-            layout_ids.push(id);
-        }
-
-        let pipeline_layout = device
-            .create_pipeline_layout(&PipelineLayoutDescriptor {
-                label: Some(Cow::Borrowed(spec.label)),
-                bind_group_layouts: &layout_ids,
-            })
-            .map_err(RenderError::ResourceError)?;
-
-        let module = make_module(&mut inner, device, spec.shader, &spec.variant)?;
-
-        let desc = RenderPipelineDescriptor {
-            label: Some(Cow::Borrowed(spec.label)),
-            vertex_shader_module: module,
-            vertex_entry_point: Cow::Borrowed(spec.vs_entry),
-            fragment_shader_module: spec.fs_entry.map(|_| module),
-            fragment_entry_point: spec.fs_entry.map(Cow::Borrowed),
-            vertex_buffers_layout: Cow::Owned(spec.vertex_buffers.clone()),
-            layout: Some(pipeline_layout),
-            primitive_state: spec.primitive,
-            depth_stencil_state: spec.depth_stencil.clone(),
-            color_target_states: Cow::Owned(spec.color_targets.clone()),
-            multisample_state: spec.multisample,
-        };
-        let id = device
-            .create_render_pipeline(&desc)
-            .map_err(RenderError::ResourceError)?;
-        inner.pipeline_cache.insert(pkey.clone(), id);
-        inner.pipeline_specs.insert(pkey, spec.clone());
+        let id = build_render_pipeline(&mut inner, device, spec)?;
+        let spec = spec.clone();
+        inner.render_pipelines.insert(key, Cached { id, spec });
         Ok(id)
     }
 
@@ -364,37 +325,13 @@ impl PipelineSystem for WgpuPipelineSystem {
         spec: &ComputePipelineSpec,
     ) -> Result<ComputePipelineId, RenderError> {
         let mut inner = lock(&self.inner)?;
-        let ckey = spec.key();
-        if let Some(id) = inner.compute_pipeline_cache.get(&ckey) {
-            return Ok(*id);
+        let key = spec.key();
+        if let Some(cached) = inner.compute_pipelines.get(&key) {
+            return Ok(cached.id);
         }
-
-        let mut layout_ids: Vec<BindGroupLayoutId> =
-            Vec::with_capacity(spec.bind_group_layouts.len());
-        for ls in &spec.bind_group_layouts {
-            let id = resolve_layout(&mut inner, device, ls, &spec.variant)?;
-            layout_ids.push(id);
-        }
-
-        let pipeline_layout = device
-            .create_pipeline_layout(&PipelineLayoutDescriptor {
-                label: Some(Cow::Borrowed(spec.label)),
-                bind_group_layouts: &layout_ids,
-            })
-            .map_err(RenderError::ResourceError)?;
-
-        let module = make_module(&mut inner, device, spec.shader, &spec.variant)?;
-
-        let id = device
-            .create_compute_pipeline(&ComputePipelineDescriptor {
-                label: Some(Cow::Borrowed(spec.label)),
-                layout: Some(pipeline_layout),
-                shader_module: module,
-                entry_point: Cow::Borrowed(spec.entry_point),
-            })
-            .map_err(RenderError::ResourceError)?;
-        inner.compute_pipeline_cache.insert(ckey.clone(), id);
-        inner.compute_pipeline_specs.insert(ckey, spec.clone());
+        let id = build_compute_pipeline(&mut inner, device, spec)?;
+        let spec = spec.clone();
+        inner.compute_pipelines.insert(key, Cached { id, spec });
         Ok(id)
     }
 
@@ -410,9 +347,7 @@ impl PipelineSystem for WgpuPipelineSystem {
                 return;
             }
         };
-        inner.overlays.insert(logical_path.to_string(), source);
-        inner.overlaid.insert(logical_path.to_string());
-        inner.dirty.insert(logical_path.to_string());
+        inner.overlays.set(logical_path, source);
         log::info!("shader hot-reload: overlay source set for `{logical_path}`");
     }
 
@@ -424,8 +359,7 @@ impl PipelineSystem for WgpuPipelineSystem {
                 return;
             }
         };
-        inner.overlays.clear();
-        let overlaid = std::mem::take(&mut inner.overlaid);
+        let overlaid = inner.overlays.clear();
         if overlaid.is_empty() {
             return;
         }
@@ -435,10 +369,7 @@ impl PipelineSystem for WgpuPipelineSystem {
             Ok(composer) => {
                 inner.composer = composer;
                 inner.composed_libs = engine_lib_sources();
-                inner.rebuilt = true;
-                for path in &overlaid {
-                    inner.dirty.remove(path);
-                }
+                inner.overlays.composer_rebuilt(&overlaid);
                 log::info!(
                     "shader hot-reload: {} overlays dropped: the engine's modules are used",
                     overlaid.len()
@@ -452,11 +383,9 @@ impl PipelineSystem for WgpuPipelineSystem {
 
     fn recompose_dirty(&self, device: &dyn GraphicsDevice) -> Result<(), RenderError> {
         let mut inner = lock(&self.inner)?;
-        if inner.dirty.is_empty() && !inner.rebuilt {
+        let Some((dirty, rebuilt)) = inner.overlays.take_dirty() else {
             return Ok(());
-        }
-        let dirty: Vec<String> = inner.dirty.drain().collect();
-        let rebuilt = std::mem::take(&mut inner.rebuilt);
+        };
 
         // Each dirty lib recomposes in the engine's lib order, all or nothing:
         // one that fails leaves every other lib composed. A dirty name that is
@@ -473,17 +402,17 @@ impl PipelineSystem for WgpuPipelineSystem {
                 );
                 // The bad overlay is dropped, so the next edit can recover
                 // and no recompose fails on it again.
-                inner.overlays.remove(*path);
+                inner.overlays.sources.remove(*path);
             }
         }
 
         // Each affected pipeline is rebuilt in place under its key. A rebuilt
         // composer affects every cached pipeline.
         let (affected_render, affected_compute) = if rebuilt {
-            inner.modules.clear();
+            drop_modules(&mut inner, device, |_| true);
             (
-                inner.pipeline_specs.keys().cloned().collect(),
-                inner.compute_pipeline_specs.keys().cloned().collect(),
+                inner.render_pipelines.keys().cloned().collect(),
+                inner.compute_pipelines.keys().cloned().collect(),
             )
         } else {
             (
@@ -492,20 +421,15 @@ impl PipelineSystem for WgpuPipelineSystem {
             )
         };
 
-        // Every variant of a dirty module recomposes on its next build.
-        for path in &dirty {
-            inner.modules.retain(|(name, _), _| name != path);
-        }
-        // A lib change forces every affected pipeline's module to recompose
-        // too — drop their module-cache entries by pipeline name.
-        let affected_names: HashSet<&'static str> = affected_render
+        // Every variant of a dirty module recomposes on its next build, and so
+        // does the module of every pipeline a changed lib affects.
+        let stale: HashSet<&str> = affected_render
             .iter()
-            .map(|k| k.shader)
-            .chain(affected_compute.iter().map(|k| k.shader))
+            .map(|key| key.shader)
+            .chain(affected_compute.iter().map(|key| key.shader))
+            .chain(dirty.iter().map(String::as_str))
             .collect();
-        inner
-            .modules
-            .retain(|(name, _), _| !affected_names.contains(name.as_str()));
+        drop_modules(&mut inner, device, |name| stale.contains(name));
 
         for key in affected_render {
             rebuild_render_pipeline(&mut inner, device, &key);

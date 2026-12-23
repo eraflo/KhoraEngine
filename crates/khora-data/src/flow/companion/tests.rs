@@ -343,62 +343,97 @@ fn a_companion_row_is_stored_and_read_back_by_the_world() {
     assert_eq!(companion_snapshot(&read).expect("reads back"), busy());
 }
 
-/// **A companion holds no `initialised` flag.**
-///
-/// An instance's defaults are its layout's data, seeded the moment it exists,
-/// so nothing records whether an initialiser ran — and a companion row without
-/// one reads back.
+/// **A field the companion does not declare is ignored**: the row reads back
+/// to the same snapshot, whatever the field holds.
 #[test]
-fn a_companion_row_without_an_initialised_flag_reads_back() {
-    let row = vec![
-        ("state".to_owned(), ScriptValue::Null),
-        ("state_fields".to_owned(), ScriptValue::Struct(Vec::new())),
-        ("timers".to_owned(), ScriptValue::Array(Vec::new())),
-        ("pending".to_owned(), ScriptValue::Null),
-        ("spawned".to_owned(), ScriptValue::Bool(true)),
-        ("fault".to_owned(), ScriptValue::Null),
-        ("resume_failed".to_owned(), ScriptValue::Array(Vec::new())),
-    ];
-    let read = companion_snapshot(&row);
-    assert!(
-        read.is_ok(),
-        "a companion of seven fields reads back: {:?}",
-        read.err()
-    );
-}
-
-/// **A companion row holding an undeclared `initialised` flag still reads back.**
-///
-/// The field is ignored: whichever way it was set, the snapshot is the same.
-#[test]
-fn a_companion_row_still_holding_an_initialised_flag_reads_back() {
-    let without = vec![
-        ("state".to_owned(), ScriptValue::Null),
-        ("state_fields".to_owned(), ScriptValue::Struct(Vec::new())),
-        ("timers".to_owned(), ScriptValue::Array(Vec::new())),
-        ("pending".to_owned(), ScriptValue::Null),
-        ("spawned".to_owned(), ScriptValue::Bool(true)),
-        ("fault".to_owned(), ScriptValue::Null),
-        ("resume_failed".to_owned(), ScriptValue::Array(Vec::new())),
-    ];
-    let expected = companion_snapshot(&without).expect("the current row reads back");
-    for flag in [false, true] {
-        let mut older = without.clone();
-        older.insert(4, ("initialised".to_owned(), ScriptValue::Bool(flag)));
+fn a_field_the_companion_does_not_declare_is_ignored() {
+    let row = companion_row(&busy()).expect("a row");
+    for value in [ScriptValue::Bool(true), ScriptValue::Null] {
+        let mut with_more = row.clone();
+        with_more.insert(4, ("initialised".to_owned(), value.clone()));
         assert_eq!(
-            companion_snapshot(&older).expect("an older row reads back"),
-            expected,
-            "`initialised: {flag}`"
+            companion_snapshot(&with_more).expect("reads back"),
+            busy(),
+            "`initialised: {value:?}`"
         );
     }
+}
+
+/// **A companion missing an owed time is refused**, naming it, and so is one
+/// whose owed time is of another type — never read as owing nothing.
+#[test]
+fn a_companion_missing_an_owed_time_is_refused() {
+    let row = companion_row(&busy()).expect("a row");
+    let refusal = |row: &[(String, ScriptValue)], name: &str, what: &str| {
+        let refused = match companion_snapshot(row) {
+            Ok(read) => panic!("`{name}` {what}: read as {:?}", read.lifecycle),
+            Err(refused) => refused.to_string(),
+        };
+        assert!(
+            refused.contains(&format!("`{name}`")),
+            "`{name}` {what}: refused, but not for it: {refused}"
+        );
+    };
+
+    let step = ScriptValue::Float(0.5);
+    for (name, others) in [
+        (
+            "owed",
+            [
+                ScriptValue::Null,
+                ScriptValue::Int(1),
+                ScriptValue::Array(vec![step.clone()]),
+            ],
+        ),
+        (
+            "update_owed",
+            [
+                ScriptValue::Null,
+                ScriptValue::Int(1),
+                ScriptValue::Array(vec![step.clone()]),
+            ],
+        ),
+        ("fixed_owed", [ScriptValue::Null, ScriptValue::Int(3), step]),
+    ] {
+        let mut missing = row.clone();
+        missing.retain(|(field, _)| field != name);
+        refusal(&missing, name, "missing");
+
+        for other in others {
+            let mut of_another_type = row.clone();
+            for (field, value) in &mut of_another_type {
+                if field == name {
+                    *value = other.clone();
+                }
+            }
+            refusal(&of_another_type, name, &format!("as {other:?}"));
+        }
+    }
+}
+
+/// **A fixed step owed that is no number is refused**: a list of steps holds
+/// `float`s only.
+#[test]
+fn a_fixed_step_owed_of_another_type_is_refused() {
+    let mut row = companion_row(&busy()).expect("a row");
+    for (name, value) in &mut row {
+        if name == "fixed_owed" {
+            *value = ScriptValue::Array(vec![ScriptValue::Float(0.5), ScriptValue::Int(2)]);
+        }
+    }
+    let read = companion_snapshot(&row);
+    assert!(
+        read.as_ref()
+            .is_err_and(|refused| refused.to_string().contains("`fixed_owed`")),
+        "{read:?}"
+    );
 }
 
 /// **The fixed steps an instance is owed round trip through its companion.**
 ///
 /// Each its own step, oldest first, as a `float[]`: a game saved owing two
-/// steps of 1/120 s and one of 1/30 s loads owing exactly those. A row whose
-/// entries are not steps — zero, negative, not a number, not a float — owes
-/// none of them, and one whose field is not an array owes nothing.
+/// steps of 1/120 s and one of 1/30 s loads owing exactly those. An entry that
+/// is no step — zero, negative, not a number — is left out.
 #[test]
 fn a_companion_row_round_trips_the_fixed_steps_owed() {
     let owed = vec![1.0 / 120.0, 1.0 / 120.0, 1.0 / 30.0];
@@ -413,33 +448,24 @@ fn a_companion_row_round_trips_the_fixed_steps_owed() {
     let back = companion_snapshot(&row).expect("reads back");
     assert_eq!(back.lifecycle.fixed_owed, owed, "the three steps, in order");
 
-    let with = |value: ScriptValue| -> Vec<(String, ScriptValue)> {
-        row.iter()
-            .cloned()
-            .map(|(name, held)| match name.as_str() {
-                "fixed_owed" => (name, value.clone()),
-                _ => (name, held),
-            })
-            .collect()
-    };
-    let invalid = with(ScriptValue::Array(vec![
+    let entries = ScriptValue::Array(vec![
         ScriptValue::Float(0.0),
         ScriptValue::Float(-0.5),
         ScriptValue::Float(f32::NAN),
-        ScriptValue::Int(2),
         ScriptValue::Float(1.0 / 60.0),
-    ]));
+    ]);
+    let invalid: Vec<(String, ScriptValue)> = row
+        .into_iter()
+        .map(|(name, held)| match name.as_str() {
+            "fixed_owed" => (name, entries.clone()),
+            _ => (name, held),
+        })
+        .collect();
     let back = companion_snapshot(&invalid).expect("reads back");
     assert_eq!(
         back.lifecycle.fixed_owed,
         vec![1.0 / 60.0],
         "only the one valid step is owed"
-    );
-    let not_an_array = with(ScriptValue::Int(3));
-    let back = companion_snapshot(&not_an_array).expect("reads back");
-    assert!(
-        back.lifecycle.fixed_owed.is_empty(),
-        "a count from an older row owes nothing"
     );
 }
 
@@ -447,8 +473,7 @@ fn a_companion_row_round_trips_the_fixed_steps_owed() {
 /// companion.**
 ///
 /// As a `float`: a game saved while a turn had counted its countdowns but
-/// stopped before its `Update` loads owing that `Update` the same seconds. A
-/// row without the field owes it nothing.
+/// stopped before its `Update` loads owing that `Update` the same seconds.
 #[test]
 fn a_companion_row_round_trips_the_time_update_is_owed() {
     let mut snapshot = busy();
@@ -460,16 +485,5 @@ fn a_companion_row_round_trips_the_time_update_is_owed() {
     assert_eq!(
         back.lifecycle.update_owed, 0.375,
         "the seconds `Update` is owed"
-    );
-
-    let older: Vec<(String, ScriptValue)> = row
-        .iter()
-        .filter(|(name, _)| name != "update_owed")
-        .cloned()
-        .collect();
-    let back = companion_snapshot(&older).expect("an older row reads back");
-    assert_eq!(
-        back.lifecycle.update_owed, 0.0,
-        "a row without the field owes `Update` nothing"
     );
 }

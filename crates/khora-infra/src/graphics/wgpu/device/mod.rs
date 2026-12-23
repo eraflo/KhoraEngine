@@ -12,12 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use khora_core::telemetry::{
-    MonitoredResourceType, ResourceMonitor, ResourceUsageReport, VramProvider,
-};
+use khora_core::telemetry::{MonitoredResourceType, ResourceMonitor, ResourceUsageReport};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use wgpu;
 
@@ -35,13 +32,18 @@ use khora_core::renderer::api::resource::buffer::{self as api_buf};
 use khora_core::renderer::api::resource::texture::{self as api_tex};
 use khora_core::renderer::api::shader::ShaderModuleId;
 
+use id_counters::IdCounters;
+use vram_counters::VramCounters;
+
 mod bind_groups;
 mod buffers;
 mod entries;
 mod graphics_device;
+mod id_counters;
 mod map_async;
 mod pipelines;
 mod textures;
+mod vram_counters;
 pub mod vram_probe;
 mod wgpu_bind_group_entry;
 mod wgpu_bind_group_layout_entry;
@@ -121,26 +123,10 @@ pub struct WgpuDeviceInternal {
     /// budget through; given once by the render system.
     adapter_handle: OnceLock<wgpu::Adapter>,
 
-    next_shader_id: AtomicUsize,
-    next_pipeline_id: AtomicUsize,
-    next_compute_pipeline_id: AtomicU64,
-    next_pipeline_layout_id: AtomicUsize,
-    next_buffer_id: AtomicUsize,
-    next_texture_id: AtomicUsize,
-    next_texture_view_id: AtomicUsize,
-    next_sampler_id: AtomicUsize,
-    next_bind_group_layout_id: AtomicUsize,
-    next_bind_group_id: AtomicUsize,
-
-    // VRAM Tracking
-    vram_allocated_bytes: AtomicUsize,
-    vram_peak_bytes: AtomicU64,
-    /// The most video memory a report has said in use: the platform's count
-    /// included, which sees more than Khora allocates.
-    reported_peak_bytes: AtomicU64,
-
-    /// A thread-safe counter to generate unique command buffer IDs.
-    command_buffer_id_counter: AtomicU64,
+    /// What the next id of each kind of resource is taken from.
+    ids: IdCounters,
+    /// The video memory the device holds, and the most it held.
+    vram: VramCounters,
 
     /// Device-health flags shared with the graphics context, raised by the
     /// wgpu error callbacks.
@@ -169,20 +155,8 @@ impl WgpuDevice {
                 adapter: OnceLock::new(),
                 adapter_handle: OnceLock::new(),
                 health,
-                next_shader_id: AtomicUsize::new(0),
-                next_pipeline_id: AtomicUsize::new(0),
-                next_compute_pipeline_id: AtomicU64::new(0),
-                next_pipeline_layout_id: AtomicUsize::new(0),
-                next_buffer_id: AtomicUsize::new(0),
-                next_texture_id: AtomicUsize::new(0),
-                next_texture_view_id: AtomicUsize::new(0),
-                next_sampler_id: AtomicUsize::new(0),
-                next_bind_group_layout_id: AtomicUsize::new(0),
-                next_bind_group_id: AtomicUsize::new(0),
-                vram_allocated_bytes: AtomicUsize::new(0),
-                vram_peak_bytes: AtomicU64::new(0),
-                reported_peak_bytes: AtomicU64::new(0),
-                command_buffer_id_counter: AtomicU64::new(0),
+                ids: IdCounters::default(),
+                vram: VramCounters::default(),
             }),
         }
     }
@@ -238,64 +212,6 @@ impl WgpuDevice {
             ResourceError::BackendError("the device registry's mutex is poisoned".to_owned())
         })?;
         Ok(operation(&mut registry))
-    }
-
-    // --- ID Generation Helpers ---
-
-    fn generate_shader_id(&self) -> ShaderModuleId {
-        ShaderModuleId(self.internal.next_shader_id.fetch_add(1, Ordering::Relaxed))
-    }
-
-    fn generate_pipeline_id(&self) -> RenderPipelineId {
-        RenderPipelineId(
-            self.internal
-                .next_pipeline_id
-                .fetch_add(1, Ordering::Relaxed),
-        )
-    }
-
-    fn generate_buffer_id(&self) -> api_buf::BufferId {
-        api_buf::BufferId(self.internal.next_buffer_id.fetch_add(1, Ordering::Relaxed))
-    }
-
-    fn generate_texture_id(&self) -> api_tex::TextureId {
-        api_tex::TextureId(
-            self.internal
-                .next_texture_id
-                .fetch_add(1, Ordering::Relaxed),
-        )
-    }
-
-    fn generate_texture_view_id(&self) -> api_tex::TextureViewId {
-        api_tex::TextureViewId(
-            self.internal
-                .next_texture_view_id
-                .fetch_add(1, Ordering::Relaxed),
-        )
-    }
-
-    fn generate_sampler_id(&self) -> api_tex::SamplerId {
-        api_tex::SamplerId(
-            self.internal
-                .next_sampler_id
-                .fetch_add(1, Ordering::Relaxed),
-        )
-    }
-
-    fn generate_bind_group_layout_id(&self) -> BindGroupLayoutId {
-        BindGroupLayoutId(
-            self.internal
-                .next_bind_group_layout_id
-                .fetch_add(1, Ordering::Relaxed),
-        )
-    }
-
-    fn generate_bind_group_id(&self) -> BindGroupId {
-        BindGroupId(
-            self.internal
-                .next_bind_group_id
-                .fetch_add(1, Ordering::Relaxed),
-        )
     }
 
     /// Returns the wgpu device: thread-safe, called without any lock.
@@ -444,7 +360,7 @@ impl WgpuDevice {
             label,
             ..Default::default()
         }));
-        let id = self.generate_texture_view_id();
+        let id = self.internal.ids.next_texture_view();
         self.with_registry(|r| {
             r.texture_views.insert(
                 id,
@@ -464,11 +380,7 @@ impl WgpuDevice {
         &self,
         buffer: wgpu::CommandBuffer,
     ) -> Option<api_cmd::CommandBufferId> {
-        let new_id_raw = self
-            .internal
-            .command_buffer_id_counter
-            .fetch_add(1, Ordering::SeqCst);
-        let new_id = api_cmd::CommandBufferId(new_id_raw);
+        let new_id = self.internal.ids.next_command_buffer();
 
         match self.with_registry(|r| r.pending_command_buffers.insert(new_id, buffer)) {
             Ok(_) => Some(new_id),
@@ -512,21 +424,14 @@ impl ResourceMonitor for WgpuDevice {
     /// allocate (the swapchain, the driver).
     /// See the book: concepts/telemetry.md, "Video memory".
     fn get_usage_report(&self) -> ResourceUsageReport {
-        let own = self.internal.vram_allocated_bytes.load(Ordering::Relaxed) as u64;
+        let own = self.internal.vram.held();
         let reading = self
             .internal
             .adapter_handle
             .get()
             .and_then(|adapter| vram_probe::probe(Some(adapter), &self.internal.device));
         let current = reading.and_then(|reading| reading.usage).unwrap_or(own);
-        // The peak of what was reported, never below what is reported now:
-        // the platform's count runs above Khora's own peak.
-        let reported = self
-            .internal
-            .reported_peak_bytes
-            .fetch_max(current, Ordering::Relaxed)
-            .max(current);
-        let peak = reported.max(self.internal.vram_peak_bytes.load(Ordering::Relaxed));
+        let peak = self.internal.vram.reported_peak(current);
         ResourceUsageReport {
             current_bytes: current,
             peak_bytes: Some(peak),
@@ -536,29 +441,6 @@ impl ResourceMonitor for WgpuDevice {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
-    }
-}
-
-impl VramProvider for WgpuDevice {
-    fn get_vram_usage_mb(&self) -> f32 {
-        let bytes = self
-            .internal
-            .vram_allocated_bytes
-            .load(std::sync::atomic::Ordering::SeqCst);
-        bytes as f32 / (1024.0 * 1024.0)
-    }
-
-    fn get_vram_peak_mb(&self) -> f32 {
-        let bytes = self
-            .internal
-            .vram_peak_bytes
-            .load(std::sync::atomic::Ordering::SeqCst);
-        bytes as f32 / (1024.0 * 1024.0)
-    }
-
-    fn get_vram_capacity_mb(&self) -> Option<f32> {
-        // The platform's budget reaches telemetry through `get_usage_report`.
-        None
     }
 }
 

@@ -23,7 +23,6 @@ use khora_core::renderer::ResourceError;
 
 use crate::graphics::wgpu::conversions::IntoWgpu;
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use wgpu;
 
@@ -77,16 +76,10 @@ impl WgpuDevice {
         };
 
         let wgpu_texture = self.wgpu_device().create_texture(&wgpu_texture_descriptor);
-        let id = self.generate_texture_id();
+        let id = self.internal.ids.next_texture();
         let size_in_bytes = Self::calculate_texture_size_in_bytes(descriptor);
 
-        self.internal
-            .vram_allocated_bytes
-            .fetch_add(size_in_bytes as usize, Ordering::Relaxed);
-        let current_vram = self.internal.vram_allocated_bytes.load(Ordering::Relaxed) as u64;
-        self.internal
-            .vram_peak_bytes
-            .fetch_max(current_vram, Ordering::Relaxed);
+        self.internal.vram.allocated(size_in_bytes);
 
         self.with_registry(|r| {
             r.textures.insert(
@@ -115,9 +108,7 @@ impl WgpuDevice {
     /// VRAM count.
     pub(super) fn release_texture(&self, id: api_tex::TextureId) -> Result<(), ResourceError> {
         if let Some(entry) = self.with_registry(|r| r.textures.remove(&id))? {
-            self.internal
-                .vram_allocated_bytes
-                .fetch_sub(entry.size as usize, Ordering::Relaxed);
+            self.internal.vram.freed(entry.size);
             log::debug!("WgpuDevice: Destroyed texture with ID: {id:?}");
             Ok(())
         } else {
@@ -196,7 +187,7 @@ impl WgpuDevice {
         };
 
         let wgpu_view = Arc::new(wgpu_texture.create_view(&wgpu_view_descriptor));
-        let id = self.generate_texture_view_id();
+        let id = self.internal.ids.next_texture_view();
         self.with_registry(|r| {
             r.texture_views.insert(
                 id,
@@ -258,7 +249,7 @@ impl WgpuDevice {
         };
 
         let wgpu_sampler = Arc::new(self.wgpu_device().create_sampler(&wgpu_sampler_descriptor));
-        let id = self.generate_sampler_id();
+        let id = self.internal.ids.next_sampler();
         self.with_registry(|r| r.samplers.insert(id, WgpuSamplerEntry { wgpu_sampler }))?;
         log::debug!(
             "WgpuDevice: Created sampler '{:?}' with ID: {:?}",

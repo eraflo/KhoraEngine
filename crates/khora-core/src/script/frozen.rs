@@ -38,9 +38,7 @@ pub struct FrozenMachine {
     /// The body's arguments as it was started.
     ///
     /// A parameter is a local the body may reassign, so its frame alone
-    /// cannot say what the body was called with. Empty when the save holds
-    /// none.
-    #[serde(default)]
+    /// cannot say what the body was called with.
     pub arguments: Vec<FrozenValue>,
 }
 
@@ -55,22 +53,19 @@ pub struct FrozenFrame {
     pub return_pc: u64,
     /// The register its result goes to, in the caller's register file.
     pub result: u64,
-    /// The named site the frame resumes at; empty when the save holds none.
-    #[serde(default)]
+    /// The named site the frame resumes at; empty when it stands at none, as in
+    /// a function built by hand.
     pub site: String,
-    /// The fingerprint of the function it runs; zero when the save holds none.
-    #[serde(default)]
+    /// The fingerprint of the function it runs; zero for one built by hand.
     pub fingerprint: u64,
     /// The locals in scope at its site, and where each sits in its window.
     ///
     /// The program that placed them is gone when an edited one reads the save:
     /// rebuilding the frame at the same site moves each local to its new
     /// register by name.
-    #[serde(default)]
     pub locals: Vec<FrozenLocal>,
     /// The temporaries live across its site, in allocation order, relative to
     /// its window.
-    #[serde(default)]
     pub temporaries: Vec<u64>,
 }
 
@@ -83,7 +78,6 @@ pub struct FrozenLocal {
     pub ty: String,
     /// The block that declares it — what tells it apart from a local of the
     /// same name it shadows or that shadows it.
-    #[serde(default)]
     pub scope: String,
     /// Its register, relative to the frame's window.
     pub register: u64,
@@ -103,7 +97,6 @@ pub enum PendingBody {
     Timer {
         /// The schedule, by the name of the function its body compiled to —
         /// the `member` of its timer layout.
-        #[serde(default)]
         timer: String,
         /// The countdown it rearms to.
         rearm: FrozenValue,
@@ -167,8 +160,67 @@ pub enum FrozenValue {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::Value as Json;
+
     use super::*;
-    use crate::script::{PendingSequence, ScriptSnapshot, ScriptValue};
+    use crate::script::{
+        InstanceLifecycle, PendingSequence, RecordedFault, ScriptSnapshot, ScriptValue,
+        TimerRemaining,
+    };
+
+    /// Places holding an `Option`, which serde reads as `None` when absent.
+    const OPTIONAL: &[&str] = &[
+        "state",
+        "timers.state",
+        "timers.remaining",
+        "pending",
+        "lifecycle.fault",
+    ];
+
+    /// Every other field of the forms a [`ScriptSnapshot`] is made of.
+    const REQUIRED: &[&str] = &[
+        "fields",
+        "state_fields",
+        "timers",
+        "timers.repeating",
+        "timers.interval",
+        "timers.ordinal",
+        "pending.fingerprint",
+        "pending.remaining",
+        "pending.running",
+        "pending.machine",
+        "pending.machine.body",
+        "pending.machine.body.Timer.timer",
+        "pending.machine.body.Timer.rearm",
+        "pending.machine.registers",
+        "pending.machine.registers.Struct.name",
+        "pending.machine.registers.Struct.fields",
+        "pending.machine.frames",
+        "pending.machine.frames.function",
+        "pending.machine.frames.base",
+        "pending.machine.frames.return_pc",
+        "pending.machine.frames.result",
+        "pending.machine.frames.site",
+        "pending.machine.frames.fingerprint",
+        "pending.machine.frames.locals",
+        "pending.machine.frames.locals.name",
+        "pending.machine.frames.locals.ty",
+        "pending.machine.frames.locals.scope",
+        "pending.machine.frames.locals.register",
+        "pending.machine.frames.temporaries",
+        "pending.machine.program_counter",
+        "pending.machine.arguments",
+        "lifecycle",
+        "lifecycle.spawned",
+        "lifecycle.fault.fingerprint",
+        "lifecycle.fault.reason",
+        "lifecycle.resume_failed",
+        "lifecycle.owed",
+        "lifecycle.update_owed",
+        "lifecycle.fixed_owed",
+    ];
 
     /// A machine two calls deep, holding one register of every kind.
     fn frozen(body: PendingBody) -> FrozenMachine {
@@ -252,6 +304,90 @@ mod tests {
     {
         let json = serde_json::to_string(value).expect("serialises");
         serde_json::from_str(&json).expect("parses")
+    }
+
+    /// A snapshot holding every form, no list of it empty.
+    fn full_snapshot() -> ScriptSnapshot {
+        let mut machine = frozen(PendingBody::Timer {
+            timer: "Guard.__every(0.25)".to_owned(),
+            rearm: FrozenValue::Float(0.25),
+        });
+        machine.registers.push(FrozenValue::Struct {
+            name: "Loot".to_owned(),
+            fields: vec![("value".to_owned(), FrozenValue::Int(3))],
+        });
+        for frame in &mut machine.frames {
+            frame.locals = vec![FrozenLocal {
+                name: "blow".to_owned(),
+                ty: "int".to_owned(),
+                scope: "body".to_owned(),
+                register: 1,
+            }];
+            frame.temporaries = vec![2];
+        }
+        ScriptSnapshot {
+            fields: vec![("fired".to_owned(), ScriptValue::Int(2))],
+            state: Some("Alert".to_owned()),
+            state_fields: vec![("level".to_owned(), ScriptValue::Int(5))],
+            timers: vec![TimerRemaining {
+                repeating: true,
+                interval: 0.25,
+                state: Some("Alert".to_owned()),
+                ordinal: 1,
+                remaining: Some(0.125),
+            }],
+            pending: Some(sequence(machine)),
+            lifecycle: InstanceLifecycle {
+                spawned: true,
+                fault: Some(RecordedFault {
+                    fingerprint: 7,
+                    reason: "out of bounds".to_owned(),
+                }),
+                resume_failed: vec!["Patrol.OnHit".to_owned()],
+                owed: 0.5,
+                update_owed: 0.25,
+                fixed_owed: vec![0.125],
+            },
+        }
+    }
+
+    /// Lists every field under `json`: its place (the names on the way to it,
+    /// an enum's variant included) and a pointer to the first one found there.
+    fn fields(json: &Json, place: &str, pointer: &str, found: &mut Vec<(String, String)>) {
+        match json {
+            Json::Object(entries) => {
+                for (key, value) in entries {
+                    let place = match place {
+                        "" => key.clone(),
+                        place => format!("{place}.{key}"),
+                    };
+                    let pointer = format!("{pointer}/{key}");
+                    // A capitalised key is an enum's variant, not a field.
+                    let variant = key.starts_with(char::is_uppercase);
+                    if !variant && found.iter().all(|(known, _)| *known != place) {
+                        found.push((place.clone(), pointer.clone()));
+                    }
+                    fields(value, &place, &pointer, found);
+                }
+            }
+            Json::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    fields(item, place, &format!("{pointer}/{index}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Returns `json` with the field at `pointer` taken out, and that field's name.
+    fn without(json: &Json, pointer: &str) -> (Json, String) {
+        let mut json = json.clone();
+        let (parent, key) = pointer.rsplit_once('/').expect("a pointer names a field");
+        json.pointer_mut(parent)
+            .and_then(Json::as_object_mut)
+            .and_then(|record| record.remove(key))
+            .expect("the field was there");
+        (json, key.to_owned())
     }
 
     // ─── Definition saves ───────────────────────────────────────────────────
@@ -353,6 +489,43 @@ mod tests {
             held["machine"], value,
             "a pending sequence holds the machine as it is"
         );
+    }
+
+    /// **A frozen form missing a field is refused**, naming the field.
+    ///
+    /// Whole, the snapshot reads back equal. Then each field of each form it
+    /// is made of is taken out, one at a time; only an `Option` may be absent.
+    #[test]
+    fn a_frozen_form_missing_a_field_is_refused() {
+        let written = full_snapshot();
+        assert_eq!(through_json(&written), written);
+
+        let whole = serde_json::to_value(&written).expect("serialises");
+        let mut found = Vec::new();
+        fields(&whole, "", "", &mut found);
+        let places: BTreeSet<&str> = found.iter().map(|(place, _)| place.as_str()).collect();
+        for expected in REQUIRED.iter().chain(OPTIONAL) {
+            assert!(
+                places.contains(expected),
+                "the snapshot writes no `{expected}`"
+            );
+        }
+
+        let mut accepted = Vec::new();
+        for (place, pointer) in &found {
+            if OPTIONAL.contains(&place.as_str()) {
+                continue;
+            }
+            let (partial, key) = without(&whole, pointer);
+            match serde_json::from_value::<ScriptSnapshot>(partial) {
+                Ok(_) => accepted.push(place),
+                Err(refusal) => assert!(
+                    refusal.to_string().contains(&format!("`{key}`")),
+                    "refused without `{place}`, but not for it: {refusal}"
+                ),
+            }
+        }
+        assert!(accepted.is_empty(), "read back without: {accepted:#?}");
     }
 
     /// A machine written as a list of bytes is not a machine: it is refused,

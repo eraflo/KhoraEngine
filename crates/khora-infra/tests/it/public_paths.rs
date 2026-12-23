@@ -93,7 +93,6 @@ mod every_pub_mod {
     use khora_infra::platform::winit::window as _;
     use khora_infra::telemetry as _;
     use khora_infra::telemetry::memory_monitor as _;
-    use khora_infra::telemetry::vram_monitor as _;
     use khora_infra::ui as _;
     use khora_infra::ui::egui as _;
     use khora_infra::ui::egui::app as _;
@@ -357,19 +356,8 @@ fn module_telemetry_paths_still_resolve() {
         PhantomData::<khora_infra::telemetry::memory_monitor::MemoryMonitor>,
     );
     let _ = khora_infra::telemetry::memory_monitor::MemoryMonitor::new;
-    let _ = khora_infra::telemetry::memory_monitor::MemoryMonitor::get_memory_report;
-    let _ = khora_infra::telemetry::memory_monitor::MemoryMonitor::reset_peak_usage;
     is_debug::<khora_infra::telemetry::memory_monitor::MemoryMonitor>();
     is_resource_monitor::<khora_infra::telemetry::memory_monitor::MemoryMonitor>();
-    let _ = type_name::<khora_infra::telemetry::vram_monitor::VramMonitor>();
-    let _ = type_name::<khora_infra::VramMonitor>();
-    same_type(
-        PhantomData::<khora_infra::VramMonitor>,
-        PhantomData::<khora_infra::telemetry::vram_monitor::VramMonitor>,
-    );
-    let _ = khora_infra::telemetry::vram_monitor::VramMonitor::new;
-    is_debug::<khora_infra::telemetry::vram_monitor::VramMonitor>();
-    is_resource_monitor::<khora_infra::telemetry::vram_monitor::VramMonitor>();
 }
 
 #[test]

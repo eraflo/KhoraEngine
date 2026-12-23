@@ -24,8 +24,6 @@ use std::fmt::Debug;
 use crate::platform::{BatteryLevel, ThermalStatus};
 
 pub use super::host_monitors::HostMonitors;
-pub use super::memory_report::MemoryReport;
-pub use super::vram_provider::VramProvider;
 pub use super::vram_report::VramReport;
 
 /// The core trait for a resource monitor.

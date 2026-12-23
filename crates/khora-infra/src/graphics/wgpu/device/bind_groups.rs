@@ -90,7 +90,7 @@ impl WgpuDevice {
             Ok(Arc::new(device.create_bind_group_layout(&wgpu_descriptor)))
         })?;
 
-        let id = self.generate_bind_group_layout_id();
+        let id = self.internal.ids.next_bind_group_layout();
         self.with_registry(|r| {
             r.bind_group_layouts
                 .insert(id, WgpuBindGroupLayoutEntry { wgpu_layout })
@@ -189,7 +189,7 @@ impl WgpuDevice {
             Ok(Arc::new(device.create_bind_group(&wgpu_descriptor)))
         })?;
 
-        let id = self.generate_bind_group_id();
+        let id = self.internal.ids.next_bind_group();
         self.with_registry(|r| {
             r.bind_groups
                 .insert(id, WgpuBindGroupEntry { wgpu_bind_group })

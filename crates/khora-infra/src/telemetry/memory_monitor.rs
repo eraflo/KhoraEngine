@@ -15,12 +15,10 @@
 //! The system-memory [`ResourceMonitor`], reading the tracking allocator's counters.
 
 use std::borrow::Cow;
-use std::sync::Mutex;
 
-use khora_core::memory::{get_currently_allocated_bytes, get_extended_memory_stats};
-use khora_core::sync::LockExt;
+use khora_core::memory::memory_stats;
 use khora_core::telemetry::monitoring::{
-    MemoryReport, MonitoredResourceType, ResourceMonitor, ResourceUsageReport,
+    MonitoredResourceType, ResourceMonitor, ResourceUsageReport,
 };
 
 /// A heap-memory monitor fed by the counters of `SaaTrackingAllocator`.
@@ -29,77 +27,12 @@ use khora_core::telemetry::monitoring::{
 #[derive(Debug)]
 pub struct MemoryMonitor {
     id: String,
-    last_report: Mutex<Option<MemoryReport>>,
-    peak_usage_bytes: Mutex<usize>,
-    last_allocation_bytes: Mutex<usize>,
-    sample_count: Mutex<u64>,
 }
 
 impl MemoryMonitor {
     /// Creates a new memory monitor with the given identifier.
     pub fn new(id: String) -> Self {
-        let current_usage = get_currently_allocated_bytes();
-        Self {
-            id,
-            last_report: Mutex::new(None),
-            peak_usage_bytes: Mutex::new(current_usage),
-            last_allocation_bytes: Mutex::new(current_usage),
-            sample_count: Mutex::new(0),
-        }
-    }
-
-    /// Returns the latest detailed memory report.
-    pub fn get_memory_report(&self) -> Option<MemoryReport> {
-        let last_report = self.last_report.lock_recovered();
-        *last_report
-    }
-
-    /// Resets the peak usage counter to the current memory usage.
-    pub fn reset_peak_usage(&self) {
-        let current_usage = get_currently_allocated_bytes();
-        let mut peak = self.peak_usage_bytes.lock_recovered();
-        *peak = current_usage;
-    }
-
-    /// Updates the monitor's internal state by querying the global allocator stats.
-    fn update_internal_stats(&self) {
-        let current_usage = get_currently_allocated_bytes();
-        let extended_stats = get_extended_memory_stats();
-
-        let mut peak = self.peak_usage_bytes.lock_recovered();
-        if current_usage > *peak {
-            *peak = current_usage;
-        }
-
-        let mut last_alloc = self.last_allocation_bytes.lock_recovered();
-        let allocation_delta = current_usage.saturating_sub(*last_alloc);
-        *last_alloc = current_usage;
-
-        let mut count = self.sample_count.lock_recovered();
-        *count += 1;
-
-        let report = MemoryReport {
-            current_usage_bytes: current_usage,
-            peak_usage_bytes: *peak,
-            allocation_delta_bytes: allocation_delta,
-            sample_count: *count,
-
-            total_allocations: extended_stats.total_allocations,
-            total_deallocations: extended_stats.total_deallocations,
-            total_reallocations: extended_stats.total_reallocations,
-            bytes_allocated_lifetime: extended_stats.bytes_allocated_lifetime,
-            bytes_deallocated_lifetime: extended_stats.bytes_deallocated_lifetime,
-            large_allocations: extended_stats.large_allocations,
-            large_allocation_bytes: extended_stats.large_allocation_bytes,
-            small_allocations: extended_stats.small_allocations,
-            small_allocation_bytes: extended_stats.small_allocation_bytes,
-            fragmentation_ratio: extended_stats.fragmentation_ratio,
-            allocation_efficiency: extended_stats.allocation_efficiency,
-            average_allocation_size: extended_stats.average_allocation_size,
-        };
-
-        let mut last_report = self.last_report.lock_recovered();
-        *last_report = Some(report);
+        Self { id }
     }
 }
 
@@ -113,12 +46,10 @@ impl ResourceMonitor for MemoryMonitor {
     }
 
     fn get_usage_report(&self) -> ResourceUsageReport {
-        let current_usage = get_currently_allocated_bytes();
-        let peak_usage = *self.peak_usage_bytes.lock_recovered();
-
+        let stats = memory_stats();
         ResourceUsageReport {
-            current_bytes: current_usage as u64,
-            peak_bytes: Some(peak_usage as u64),
+            current_bytes: stats.current_allocated_bytes as u64,
+            peak_bytes: Some(stats.peak_allocated_bytes),
             total_capacity_bytes: None, // System memory limit not easily available
         }
     }
@@ -130,7 +61,7 @@ impl ResourceMonitor for MemoryMonitor {
         khora_core::telemetry::metrics::MetricValue,
     )> {
         use khora_core::telemetry::metrics::{MetricId, MetricValue};
-        let stats = get_extended_memory_stats();
+        let stats = memory_stats();
         // The DCC's heuristics read `memory.current_bytes` from its metric store
         // for pressure and allocation-churn signals.
         vec![
@@ -148,7 +79,7 @@ impl ResourceMonitor for MemoryMonitor {
             ),
             (
                 MetricId::new("memory", "net_allocations"),
-                MetricValue::Gauge(stats.net_allocations as f64),
+                MetricValue::Gauge(stats.net_allocations() as f64),
             ),
         ]
     }
@@ -156,14 +87,19 @@ impl ResourceMonitor for MemoryMonitor {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
-    fn update(&self) {
-        self.update_internal_stats();
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::Ordering;
+
+    use khora_core::memory::{
+        BYTES_ALLOCATED_LIFETIME, CURRENTLY_ALLOCATED_BYTES, PEAK_ALLOCATED_BYTES,
+        TOTAL_ALLOCATIONS, TOTAL_DEALLOCATIONS,
+    };
+    use khora_core::telemetry::metrics::MetricValue;
+
     use super::*;
 
     #[test]
@@ -171,54 +107,6 @@ mod tests {
         let monitor = MemoryMonitor::new("TestMemory".to_string());
         assert_eq!(monitor.monitor_id(), "TestMemory");
         assert_eq!(monitor.resource_type(), MonitoredResourceType::SystemRam);
-    }
-
-    #[test]
-    fn memory_monitor_update_stats() {
-        let monitor = MemoryMonitor::new("TestMemory".to_string());
-
-        // Initially no report available until update is called
-        assert!(monitor.get_memory_report().is_none());
-
-        // Update stats
-        monitor.update_internal_stats();
-
-        // After update, report should be available
-        let report = monitor.get_memory_report().unwrap();
-        // In test environment, memory usage might be 0, so we just check report exists
-        assert_eq!(report.sample_count, 1);
-    }
-
-    #[test]
-    fn memory_monitor_peak_tracking() {
-        let monitor = MemoryMonitor::new("TestMemory".to_string());
-
-        monitor.update_internal_stats();
-        let _initial_report = monitor.get_memory_report().unwrap();
-        let _initial_peak = _initial_report.peak_usage_bytes;
-
-        // Reset peak and update again
-        monitor.reset_peak_usage();
-        monitor.update_internal_stats();
-
-        let after_reset_report = monitor.get_memory_report().unwrap();
-        // Peak should be reset to current usage
-        assert_eq!(after_reset_report.sample_count, 2);
-    }
-
-    #[test]
-    fn memory_monitor_reset_peak() {
-        let monitor = MemoryMonitor::new("TestMemory".to_string());
-
-        monitor.update_internal_stats();
-        let before_reset = monitor.get_memory_report().unwrap();
-
-        monitor.reset_peak_usage();
-        monitor.update_internal_stats();
-        let after_reset = monitor.get_memory_report().unwrap();
-
-        // Sample count should increment
-        assert_eq!(after_reset.sample_count, before_reset.sample_count + 1);
     }
 
     #[test]
@@ -230,11 +118,54 @@ mod tests {
         assert_eq!(monitor.resource_type(), MonitoredResourceType::SystemRam);
 
         // Test memory tracking over time
-        monitor.update_internal_stats();
+        monitor.update();
         let updated_report = monitor.get_usage_report();
         assert!(updated_report.peak_bytes.is_some());
+    }
 
-        // Test specific report methods
-        assert!(monitor.get_memory_report().is_some());
+    /// The monitor publishes the allocator's own counters, its peak included.
+    ///
+    /// The peak was reached before the monitor existed, and is reported still.
+    /// The counters are process-wide: this test writes them, and relies on
+    /// nextest running it in a process of its own.
+    #[test]
+    fn the_memory_monitor_publishes_the_allocators_counters() {
+        CURRENTLY_ALLOCATED_BYTES.store(4096, Ordering::Relaxed);
+        PEAK_ALLOCATED_BYTES.store(1 << 20, Ordering::Relaxed);
+        TOTAL_ALLOCATIONS.store(10, Ordering::Relaxed);
+        TOTAL_DEALLOCATIONS.store(7, Ordering::Relaxed);
+        BYTES_ALLOCATED_LIFETIME.store(3 << 20, Ordering::Relaxed);
+
+        let monitor = MemoryMonitor::new("Memory".to_owned());
+        monitor.update();
+
+        let published: BTreeMap<String, f64> = monitor
+            .get_metrics()
+            .into_iter()
+            .map(|(id, value)| match value {
+                MetricValue::Gauge(value) => (format!("{}.{}", id.namespace, id.name), value),
+                other => panic!("`{}` is a gauge, not {other:?}", id.name),
+            })
+            .collect();
+        assert_eq!(
+            published,
+            BTreeMap::from([
+                (
+                    "memory.bytes_allocated_lifetime".to_owned(),
+                    f64::from(3 << 20)
+                ),
+                ("memory.current_bytes".to_owned(), 4096.0),
+                ("memory.net_allocations".to_owned(), 3.0),
+                ("memory.peak_bytes".to_owned(), f64::from(1 << 20)),
+            ])
+        );
+
+        let report = monitor.get_usage_report();
+        assert_eq!(report.current_bytes, 4096);
+        assert_eq!(
+            report.peak_bytes,
+            Some(1 << 20),
+            "the allocator's peak, not the most this monitor saw"
+        );
     }
 }

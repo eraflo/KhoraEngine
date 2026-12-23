@@ -18,11 +18,6 @@ use khora_core::memory::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The size, in bytes, above which an allocation is considered "large".
-const LARGE_ALLOCATION_THRESHOLD: usize = 1024 * 1024; // 1MB
-/// The size, in bytes, below which an allocation is considered "small".
-const SMALL_ALLOCATION_THRESHOLD: usize = 1024; // 1KB
-
 /// Moves `counter` to what `update` makes of it, as `AtomicUsize::fetch_update`
 /// does with relaxed orderings.
 ///
@@ -41,6 +36,24 @@ fn checked_update(
         }
     }
     Err(current)
+}
+
+/// Counts `size` more bytes held, in the lifetime's sum and the peak too.
+///
+/// Returns `false`, counting nothing, when the count of bytes held would overflow.
+fn count_held(size: usize) -> bool {
+    let Ok(before) = checked_update(&CURRENTLY_ALLOCATED_BYTES, |held| held.checked_add(size))
+    else {
+        return false;
+    };
+    PEAK_ALLOCATED_BYTES.fetch_max((before + size) as u64, Ordering::Relaxed);
+    BYTES_ALLOCATED_LIFETIME.fetch_add(size as u64, Ordering::Relaxed);
+    true
+}
+
+/// Counts `size` fewer bytes held; returns `false`, counting nothing, when fewer were.
+fn count_released(size: usize) -> bool {
+    checked_update(&CURRENTLY_ALLOCATED_BYTES, |held| held.checked_sub(size)).is_ok()
 }
 
 /// A [`GlobalAlloc`] wrapper that counts every allocation in the counters of
@@ -83,23 +96,8 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for SaaTrackingAllocator<A> {
         let ptr = unsafe { self.inner.alloc(layout) };
         if !ptr.is_null() {
             let size = layout.size();
-            let result = checked_update(&CURRENTLY_ALLOCATED_BYTES, |current| {
-                current.checked_add(size)
-            });
-
-            if let Ok(current_total) = result {
-                let new_total = current_total + size;
-                PEAK_ALLOCATED_BYTES.fetch_max(new_total as u64, Ordering::Relaxed);
+            if count_held(size) {
                 TOTAL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-                BYTES_ALLOCATED_LIFETIME.fetch_add(size as u64, Ordering::Relaxed);
-
-                if size >= LARGE_ALLOCATION_THRESHOLD {
-                    LARGE_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-                    LARGE_ALLOCATION_BYTES.fetch_add(size as u64, Ordering::Relaxed);
-                } else if size < SMALL_ALLOCATION_THRESHOLD {
-                    SMALL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-                    SMALL_ALLOCATION_BYTES.fetch_add(size as u64, Ordering::Relaxed);
-                }
             } else {
                 log::error!("Memory tracking counter overflowed during alloc! Size: {size}");
             }
@@ -114,15 +112,10 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for SaaTrackingAllocator<A> {
     /// As [`GlobalAlloc::dealloc`]: `ptr` was allocated by this allocator with `layout`.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         let size = layout.size();
-        let result = checked_update(&CURRENTLY_ALLOCATED_BYTES, |current| {
-            current.checked_sub(size)
-        });
-
-        if result.is_err() {
-            log::error!("Memory tracking counter underflowed during dealloc! Size: {size}");
-        } else {
+        if count_released(size) {
             TOTAL_DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            BYTES_DEALLOCATED_LIFETIME.fetch_add(size as u64, Ordering::Relaxed);
+        } else {
+            log::error!("Memory tracking counter underflowed during dealloc! Size: {size}");
         }
 
         // SAFETY: the caller passes a block this allocator gave out, so `inner`
@@ -140,23 +133,8 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for SaaTrackingAllocator<A> {
         let ptr = unsafe { self.inner.alloc_zeroed(layout) };
         if !ptr.is_null() {
             let size = layout.size();
-            let result = checked_update(&CURRENTLY_ALLOCATED_BYTES, |current| {
-                current.checked_add(size)
-            });
-
-            if let Ok(current_total) = result {
-                let new_total = current_total + size;
-                PEAK_ALLOCATED_BYTES.fetch_max(new_total as u64, Ordering::Relaxed);
+            if count_held(size) {
                 TOTAL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-                BYTES_ALLOCATED_LIFETIME.fetch_add(size as u64, Ordering::Relaxed);
-
-                if size >= LARGE_ALLOCATION_THRESHOLD {
-                    LARGE_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-                    LARGE_ALLOCATION_BYTES.fetch_add(size as u64, Ordering::Relaxed);
-                } else if size < SMALL_ALLOCATION_THRESHOLD {
-                    SMALL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-                    SMALL_ALLOCATION_BYTES.fetch_add(size as u64, Ordering::Relaxed);
-                }
             } else {
                 log::error!("Memory tracking counter overflowed during alloc_zeroed! Size: {size}");
             }
@@ -175,35 +153,14 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for SaaTrackingAllocator<A> {
         // `inner` allocated `ptr` with `layout`.
         let new_ptr = unsafe { self.inner.realloc(ptr, layout, new_size) };
         if !new_ptr.is_null() {
-            TOTAL_REALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            let size_diff = new_size as isize - old_size as isize;
-            let fetch_result = match size_diff.cmp(&0) {
-                std::cmp::Ordering::Greater => {
-                    let additional_bytes = size_diff as usize;
-                    BYTES_ALLOCATED_LIFETIME.fetch_add(additional_bytes as u64, Ordering::Relaxed);
-                    checked_update(&CURRENTLY_ALLOCATED_BYTES, |current| {
-                        current.checked_add(additional_bytes)
-                    })
-                }
-                std::cmp::Ordering::Less => {
-                    let freed_bytes = (-size_diff) as usize;
-                    BYTES_DEALLOCATED_LIFETIME.fetch_add(freed_bytes as u64, Ordering::Relaxed);
-                    checked_update(&CURRENTLY_ALLOCATED_BYTES, |current| {
-                        current.checked_sub(freed_bytes)
-                    })
-                }
-                std::cmp::Ordering::Equal => Ok(CURRENTLY_ALLOCATED_BYTES.load(Ordering::Relaxed)),
+            let counted = match new_size.checked_sub(old_size) {
+                Some(growth) => count_held(growth),
+                None => count_released(old_size - new_size),
             };
-
-            if size_diff > 0 {
-                if let Ok(new_total) = fetch_result {
-                    PEAK_ALLOCATED_BYTES.fetch_max(new_total as u64, Ordering::Relaxed);
-                }
-            }
-
-            if fetch_result.is_err() {
+            if !counted {
                 log::error!(
-                    "Memory tracking counter overflow/underflow during realloc! Diff: {size_diff}"
+                    "Memory tracking counter overflow/underflow during realloc! \
+                     From {old_size} to {new_size}"
                 );
             }
         }
@@ -221,11 +178,7 @@ mod tests {
         current: usize,
         allocations: u64,
         deallocations: u64,
-        reallocations: u64,
         allocated_lifetime: u64,
-        deallocated_lifetime: u64,
-        small: u64,
-        large: u64,
     }
 
     fn counters() -> Counters {
@@ -233,25 +186,20 @@ mod tests {
             current: CURRENTLY_ALLOCATED_BYTES.load(Ordering::Relaxed),
             allocations: TOTAL_ALLOCATIONS.load(Ordering::Relaxed),
             deallocations: TOTAL_DEALLOCATIONS.load(Ordering::Relaxed),
-            reallocations: TOTAL_REALLOCATIONS.load(Ordering::Relaxed),
             allocated_lifetime: BYTES_ALLOCATED_LIFETIME.load(Ordering::Relaxed),
-            deallocated_lifetime: BYTES_DEALLOCATED_LIFETIME.load(Ordering::Relaxed),
-            small: SMALL_ALLOCATIONS.load(Ordering::Relaxed),
-            large: LARGE_ALLOCATIONS.load(Ordering::Relaxed),
         }
     }
 
-    /// Every allocation through the allocator is counted, sized into its class,
-    /// and given back on release.
+    /// Every allocation through the allocator is counted, and given back on
+    /// release.
     ///
-    /// The counters are process-wide and this test binary does not install the
-    /// allocator globally, so this is the one test that moves them.
+    /// The counters are process-wide: this test binary does not install the
+    /// allocator globally, and nextest runs each test in its own process.
     #[test]
     fn allocations_through_the_allocator_are_counted_and_released() {
         let allocator = SaaTrackingAllocator::new(System);
         let before = counters();
 
-        // A medium block: neither small nor large.
         let medium = Layout::from_size_align(4096, 8).expect("valid layout");
         // SAFETY: `medium` has a non-zero size.
         let ptr = unsafe { allocator.alloc(medium) };
@@ -263,8 +211,6 @@ mod tests {
             after_alloc.allocated_lifetime,
             before.allocated_lifetime + 4096
         );
-        assert_eq!(after_alloc.small, before.small);
-        assert_eq!(after_alloc.large, before.large);
         assert!(PEAK_ALLOCATED_BYTES.load(Ordering::Relaxed) >= after_alloc.current as u64);
 
         // Growing it counts the difference, not a second allocation.
@@ -274,7 +220,6 @@ mod tests {
         assert!(!ptr.is_null());
         let after_grow = counters();
         assert_eq!(after_grow.current, before.current + 8192);
-        assert_eq!(after_grow.reallocations, before.reallocations + 1);
         assert_eq!(after_grow.allocations, before.allocations + 1);
 
         // Freeing it gives every byte back.
@@ -284,25 +229,16 @@ mod tests {
         let after_free = counters();
         assert_eq!(after_free.current, before.current);
         assert_eq!(after_free.deallocations, before.deallocations + 1);
-        assert_eq!(
-            after_free.deallocated_lifetime,
-            before.deallocated_lifetime + 8192
-        );
 
-        // A small block and a large one land in their classes.
+        // Blocks of any size are counted, those allocated zeroed included.
         let small = Layout::from_size_align(16, 8).expect("valid layout");
-        let large = Layout::from_size_align(LARGE_ALLOCATION_THRESHOLD, 8).expect("valid layout");
+        let large = Layout::from_size_align(1024 * 1024, 8).expect("valid layout");
         // SAFETY: both layouts have a non-zero size.
         let (small_ptr, large_ptr) =
             unsafe { (allocator.alloc(small), allocator.alloc_zeroed(large)) };
         assert!(!small_ptr.is_null() && !large_ptr.is_null());
-        let after_classes = counters();
-        assert_eq!(after_classes.small, before.small + 1);
-        assert_eq!(after_classes.large, before.large + 1);
-        assert_eq!(
-            after_classes.current,
-            before.current + 16 + LARGE_ALLOCATION_THRESHOLD
-        );
+        let after_both = counters();
+        assert_eq!(after_both.current, before.current + 16 + large.size());
         // SAFETY: `large_ptr` points at `large.size()` bytes, all zeroed by
         // `alloc_zeroed` and not yet freed.
         let zeroed = unsafe { std::slice::from_raw_parts(large_ptr, large.size()) };
@@ -314,6 +250,69 @@ mod tests {
             allocator.dealloc(large_ptr, large);
         }
         assert_eq!(counters().current, before.current);
+    }
+
+    /// A block that grows raises the peak to the total held once it has grown.
+    ///
+    /// Shrinking it lowers what is held, never the peak. The counters are
+    /// process-wide: this test binary does not install the allocator globally,
+    /// and nextest runs each test in its own process.
+    #[test]
+    fn growing_a_block_raises_the_peak_to_the_new_total() {
+        let allocator = SaaTrackingAllocator::new(System);
+        let peak = || PEAK_ALLOCATED_BYTES.load(Ordering::Relaxed);
+        let before = counters().current as u64;
+
+        let mut layout = Layout::from_size_align(4096, 8).expect("valid layout");
+        // SAFETY: `layout` has a non-zero size.
+        let mut ptr = unsafe { allocator.alloc(layout) };
+        assert!(!ptr.is_null());
+        assert_eq!(peak(), before + 4096);
+
+        for (size, expected) in [(8192, 8192), (65536, 65536), (1024, 65536), (2048, 65536)] {
+            // SAFETY: `ptr` was allocated by `allocator` with `layout`, and the
+            // new size is non-zero.
+            ptr = unsafe { allocator.realloc(ptr, layout, size) };
+            assert!(!ptr.is_null());
+            layout = Layout::from_size_align(size, 8).expect("valid layout");
+            assert_eq!(counters().current as u64, before + size as u64);
+            assert_eq!(
+                peak(),
+                before + expected,
+                "the peak once the block is {size} bytes"
+            );
+        }
+
+        // SAFETY: `ptr` was (re)allocated by `allocator` to the size of `layout`.
+        unsafe { allocator.dealloc(ptr, layout) };
+    }
+
+    /// A growth the count of bytes held cannot take moves no figure, and the
+    /// block still grows.
+    ///
+    /// The counters are process-wide: nextest runs each test in its own process.
+    #[test]
+    fn a_growth_that_overflows_the_count_is_not_counted() {
+        let allocator = SaaTrackingAllocator::new(System);
+        let small = Layout::from_size_align(16, 8).expect("valid layout");
+        // SAFETY: `small` has a non-zero size.
+        let ptr = unsafe { allocator.alloc(small) };
+        assert!(!ptr.is_null());
+
+        CURRENTLY_ALLOCATED_BYTES.store(usize::MAX - 8, Ordering::Relaxed);
+        let peak = PEAK_ALLOCATED_BYTES.load(Ordering::Relaxed);
+        let lifetime = counters().allocated_lifetime;
+        // SAFETY: `ptr` was allocated by `allocator` with `small`, and the new
+        // size is non-zero.
+        let ptr = unsafe { allocator.realloc(ptr, small, 4096) };
+        assert!(!ptr.is_null());
+        assert_eq!(counters().current, usize::MAX - 8);
+        assert_eq!(counters().allocated_lifetime, lifetime);
+        assert_eq!(PEAK_ALLOCATED_BYTES.load(Ordering::Relaxed), peak);
+
+        let grown = Layout::from_size_align(4096, 8).expect("valid layout");
+        // SAFETY: `ptr` was reallocated by `allocator` to the size of `grown`.
+        unsafe { allocator.dealloc(ptr, grown) };
     }
 
     /// The update lands when it gives a value, and reports what was there.

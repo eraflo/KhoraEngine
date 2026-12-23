@@ -17,9 +17,27 @@ use super::dependencies::{
 };
 use super::rebuild::inject_float_defs;
 use super::*;
-use khora_core::renderer::api::shader::ShaderDefScalar;
+use khora_core::renderer::api::command::{BindGroupLayoutDescriptor, BindGroupLayoutId};
+use khora_core::renderer::api::pipeline::{
+    ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, LayoutSpec,
+    PipelineLayoutDescriptor, PipelineLayoutId, RenderPipelineDescriptor, RenderPipelineId,
+};
+use khora_core::renderer::api::shader::{ShaderDefScalar, ShaderModuleId, ShaderVariantKey};
+use khora_core::renderer::error::ResourceError;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use naga_oil::compose::{NagaModuleDescriptor, ShaderType};
+use naga_oil::compose::{NagaModuleDescriptor, ShaderDefValue, ShaderType};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+/// Returns the embedded source of the pipeline module `name`.
+fn pipeline_source(name: &str) -> &'static str {
+    PIPELINE_MODULES
+        .iter()
+        .find(|(module, _)| *module == name)
+        .map(|(_, source)| *source)
+        .unwrap_or_else(|| panic!("`{name}` is a registered pipeline"))
+}
 
 /// Every registered pipeline composes, validates and emits WGSL at the empty variant.
 ///
@@ -28,10 +46,8 @@ use naga_oil::compose::{NagaModuleDescriptor, ShaderType};
 fn composes_every_pipeline() {
     let sys = WgpuPipelineSystem::new().expect("system init");
     let mut inner = sys.inner.lock().unwrap();
-    let pipelines: Vec<(&'static str, &'static str)> =
-        inner.pipelines.iter().map(|(n, s)| (*n, *s)).collect();
     let defs = inner.base_defs.clone();
-    for (name, source) in pipelines {
+    for &(name, source) in PIPELINE_MODULES {
         let patched = inject_float_defs(source);
         let module = inner
             .composer
@@ -89,7 +105,7 @@ fn composes_lit_pipelines_for_texture_variants() {
             }
         }
         for name in lit_pipelines {
-            let source = *inner.pipelines.get(name).expect("pipeline registered");
+            let source = pipeline_source(name);
             let patched = inject_float_defs(source);
             let module = inner
                 .composer
@@ -123,7 +139,7 @@ fn composes_ibl_bake_pipelines() {
         "khora::pipelines::ibl_equirect",
     ] {
         let defs = inner.base_defs.clone();
-        let source = *inner.pipelines.get(name).expect("ibl bake registered");
+        let source = pipeline_source(name);
         let patched = inject_float_defs(source);
         let module = inner
             .composer
@@ -207,7 +223,6 @@ fn overlay_lib_recomposes_and_dependent_pipeline_still_composes() {
     sys.set_overlay_source("khora::std::camera", overlaid.clone());
     {
         let inner = sys.inner.lock().unwrap();
-        assert!(inner.dirty.contains("khora::std::camera"));
         assert_eq!(
             resolve_lib_source(&inner, "khora::std::camera").as_deref(),
             Some(overlaid.as_str())
@@ -219,6 +234,11 @@ fn overlay_lib_recomposes_and_dependent_pipeline_still_composes() {
     sys.recompose_dirty(&NoDevice)
         .expect("the overlaid lib recomposes");
     let mut inner = sys.inner.lock().unwrap();
+    assert_eq!(
+        inner.composed_libs.get("khora::std::camera"),
+        Some(&overlaid),
+        "the composer holds the overlaid lib"
+    );
     let defs = inner.base_defs.clone();
     let lit = resolve_pipeline_source(&inner, "khora::pipelines::lit_forward").expect("lit source");
     let patched = inject_float_defs(&lit);
@@ -315,16 +335,15 @@ fn clear_overlays_restores_the_engines_module() {
             Some(original.as_str()),
             "the camera lib's source is the engine's again"
         );
-        assert!(
-            inner.rebuilt || inner.dirty.contains("khora::std::camera"),
-            "the cleared module is recomposed at the next recompose_dirty: rebuilt {}, dirty {:?}",
-            inner.rebuilt,
-            inner.dirty
-        );
     }
     sys.recompose_dirty(&NoDevice)
         .expect("the cleared overlays recompose");
     let mut inner = sys.inner.lock().unwrap();
+    assert_eq!(
+        inner.composed_libs.get("khora::std::camera"),
+        Some(&original),
+        "the composer holds the engine's camera lib again"
+    );
     compose_lit_forward(&mut inner)
         .expect("lit_forward composes from the engine's camera lib again");
 }
@@ -344,7 +363,7 @@ fn clear_overlays_restores_a_module_whose_last_overlay_failed_to_compose() {
     // name it.
     let broken = "fn khora_overlay_marker() -> f32 { return 2.0; }\n".to_owned();
 
-    sys.set_overlay_source("khora::std::camera", no_camera);
+    sys.set_overlay_source("khora::std::camera", no_camera.clone());
     sys.recompose_dirty(&NoDevice)
         .expect("the first overlay recomposes");
     sys.set_overlay_source("khora::std::camera", broken);
@@ -352,8 +371,9 @@ fn clear_overlays_restores_a_module_whose_last_overlay_failed_to_compose() {
         .expect("a lib that fails to compose is logged, not returned");
     {
         let mut inner = sys.inner.lock().unwrap();
-        assert!(
-            !inner.overlays.contains_key("khora::std::camera"),
+        assert_eq!(
+            resolve_lib_source(&inner, "khora::std::camera"),
+            Some(no_camera),
             "the premise: the broken overlay is dropped"
         );
         assert!(
@@ -419,8 +439,9 @@ fn an_overlay_declaring_another_modules_import_path_is_refused() {
 
     assert_every_lib_composed(&sys, "after the refused overlay");
     let mut inner = sys.inner.lock().unwrap();
-    assert!(
-        !inner.overlays.contains_key("khora::std::model"),
+    assert_eq!(
+        resolve_lib_source(&inner, "khora::std::model"),
+        Some(lib_source("khora::std::model")),
         "the refused overlay is dropped"
     );
     compose_lit_forward(&mut inner)
@@ -492,8 +513,9 @@ fn a_lib_whose_overlay_fails_to_compose_leaves_every_module_composed() {
 
         assert_every_lib_composed(&sys, &format!("run {run}"));
         let mut inner = sys.inner.lock().unwrap();
-        assert!(
-            !inner.overlays.contains_key("khora::lighting::structs"),
+        assert_eq!(
+            resolve_lib_source(&inner, "khora::lighting::structs"),
+            Some(lib_source("khora::lighting::structs")),
             "run {run}: the broken overlay is dropped"
         );
         compose_lit_forward(&mut inner)
@@ -738,6 +760,376 @@ impl GraphicsDevice for NoDevice {
     }
 }
 
+/// A device numbering what it makes, and keeping which compute pipelines it was
+/// told to destroy, which shader modules it holds and what each layout binds.
+///
+/// A compute pipeline of a module it does not hold fails the test, and so does
+/// destroying a module twice.
+#[derive(Debug, Default)]
+struct PipelineLedger {
+    made: AtomicUsize,
+    modules: Mutex<HashSet<ShaderModuleId>>,
+    /// The bind group layouts of each pipeline layout made, in order.
+    layouts: Mutex<HashMap<PipelineLayoutId, Vec<BindGroupLayoutId>>>,
+    /// The pipeline layout of each compute pipeline made.
+    laid_out: Mutex<HashMap<ComputePipelineId, PipelineLayoutId>>,
+    destroyed: Mutex<Vec<ComputePipelineId>>,
+    refuse_pipelines: AtomicBool,
+}
+
+impl PipelineLedger {
+    /// Returns an id no resource of this device has yet.
+    fn next(&self) -> usize {
+        self.made.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Returns the compute pipelines destroyed so far, in order.
+    fn destroyed(&self) -> Vec<ComputePipelineId> {
+        self.destroyed.lock().unwrap().clone()
+    }
+
+    /// Returns how many shader modules it holds.
+    fn modules_held(&self) -> usize {
+        self.modules.lock().unwrap().len()
+    }
+
+    /// Returns how many pipeline layouts it has made.
+    fn layouts_made(&self) -> usize {
+        self.layouts.lock().unwrap().len()
+    }
+
+    /// Returns the bind group layouts the compute pipeline `id` was built with.
+    fn groups_of(&self, id: ComputePipelineId) -> Vec<BindGroupLayoutId> {
+        let layout = self.laid_out.lock().unwrap()[&id];
+        self.layouts.lock().unwrap()[&layout].clone()
+    }
+}
+
+impl GraphicsDevice for PipelineLedger {
+    fn create_shader_module(
+        &self,
+        _d: &khora_core::renderer::api::shader::ShaderModuleDescriptor,
+    ) -> Result<ShaderModuleId, ResourceError> {
+        let id = ShaderModuleId(self.next());
+        self.modules.lock().unwrap().insert(id);
+        Ok(id)
+    }
+    fn destroy_shader_module(&self, id: ShaderModuleId) -> Result<(), ResourceError> {
+        assert!(self.modules.lock().unwrap().remove(&id), "{id:?} not held");
+        Ok(())
+    }
+    fn create_render_pipeline(
+        &self,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<RenderPipelineId, ResourceError> {
+        Ok(RenderPipelineId(self.next()))
+    }
+    fn create_pipeline_layout(
+        &self,
+        d: &PipelineLayoutDescriptor,
+    ) -> Result<PipelineLayoutId, ResourceError> {
+        let id = PipelineLayoutId(self.next());
+        let groups = d.bind_group_layouts.to_vec();
+        self.layouts.lock().unwrap().insert(id, groups);
+        Ok(id)
+    }
+    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_compute_pipeline(
+        &self,
+        d: &ComputePipelineDescriptor,
+    ) -> Result<ComputePipelineId, ResourceError> {
+        assert!(
+            self.modules.lock().unwrap().contains(&d.shader_module),
+            "`{:?}` is built from a module the device does not hold",
+            d.label
+        );
+        if self.refuse_pipelines.load(Ordering::Relaxed) {
+            return Err(ResourceError::BackendError("refused".to_owned()));
+        }
+        let id = ComputePipelineId(self.next() as u64);
+        let layout = d.layout.expect("a pipeline system names every layout");
+        self.laid_out.lock().unwrap().insert(id, layout);
+        Ok(id)
+    }
+    fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {
+        self.destroyed.lock().unwrap().push(id);
+        Ok(())
+    }
+    fn create_bind_group_layout(
+        &self,
+        _d: &BindGroupLayoutDescriptor,
+    ) -> Result<BindGroupLayoutId, ResourceError> {
+        Ok(BindGroupLayoutId(self.next()))
+    }
+    fn create_bind_group(
+        &self,
+        _d: &khora_core::renderer::api::command::BindGroupDescriptor,
+    ) -> Result<khora_core::renderer::api::command::BindGroupId, ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn destroy_bind_group(
+        &self,
+        _id: khora_core::renderer::api::command::BindGroupId,
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_buffer(
+        &self,
+        _d: &khora_core::renderer::api::resource::BufferDescriptor,
+    ) -> Result<khora_core::renderer::api::resource::BufferId, ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_buffer_with_data(
+        &self,
+        _d: &khora_core::renderer::api::resource::BufferDescriptor,
+        _data: &[u8],
+    ) -> Result<khora_core::renderer::api::resource::BufferId, ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn destroy_buffer(
+        &self,
+        _id: khora_core::renderer::api::resource::BufferId,
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn write_buffer(
+        &self,
+        _id: khora_core::renderer::api::resource::BufferId,
+        _offset: u64,
+        _data: &[u8],
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn write_buffer_async<'a>(
+        &'a self,
+        _id: khora_core::renderer::api::resource::BufferId,
+        _offset: u64,
+        _data: &'a [u8],
+    ) -> Box<dyn std::future::Future<Output = Result<(), ResourceError>> + Send + 'static> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_texture(
+        &self,
+        _d: &khora_core::renderer::api::resource::TextureDescriptor,
+    ) -> Result<khora_core::renderer::api::resource::TextureId, ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn destroy_texture(
+        &self,
+        _id: khora_core::renderer::api::resource::TextureId,
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn write_texture(
+        &self,
+        _id: khora_core::renderer::api::resource::TextureId,
+        _data: &[u8],
+        _bytes_per_row: Option<u32>,
+        _offset: khora_core::math::dimension::Origin3D,
+        _size: khora_core::math::dimension::Extent3D,
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_texture_view(
+        &self,
+        _id: khora_core::renderer::api::resource::TextureId,
+        _d: &khora_core::renderer::api::resource::TextureViewDescriptor,
+    ) -> Result<khora_core::renderer::api::resource::TextureViewId, ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn destroy_texture_view(
+        &self,
+        _id: khora_core::renderer::api::resource::TextureViewId,
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_sampler(
+        &self,
+        _d: &khora_core::renderer::api::resource::SamplerDescriptor,
+    ) -> Result<khora_core::renderer::api::resource::SamplerId, ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn destroy_sampler(
+        &self,
+        _id: khora_core::renderer::api::resource::SamplerId,
+    ) -> Result<(), ResourceError> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn create_command_encoder(
+        &self,
+        _label: Option<&str>,
+    ) -> Box<dyn khora_core::renderer::traits::CommandEncoder> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn submit_command_buffer(
+        &self,
+        _command_buffer: khora_core::renderer::api::command::CommandBufferId,
+    ) {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn get_surface_format(&self) -> Option<khora_core::renderer::api::resource::TextureFormat> {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn get_surface_size(&self) -> (u32, u32) {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn get_adapter_info(&self) -> khora_core::renderer::api::device::GraphicsAdapterInfo {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+    fn supports_feature(&self, _feature_name: &str) -> bool {
+        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    }
+}
+
+const CULLING: &str = "khora::pipelines::light_culling";
+
+/// Returns the light culling pipeline's spec at `entry_point`, binding `layouts`.
+fn culling(entry_point: &'static str, layouts: &[LayoutKey]) -> ComputePipelineSpec {
+    ComputePipelineSpec {
+        label: "light culling",
+        shader: CULLING,
+        variant: ShaderVariantKey::empty(),
+        bind_group_layouts: layouts.iter().copied().map(LayoutSpec::Named).collect(),
+        entry_point,
+    }
+}
+
+/// Returns the light culling source with a comment that tells `edition` apart.
+fn culling_edition(edition: &str) -> String {
+    format!("{}\n// {edition}\n", pipeline_source(CULLING))
+}
+
+/// Lays `source` over the light culling shader and rebuilds what it changed.
+fn edit_culling(sys: &WgpuPipelineSystem, device: &PipelineLedger, source: String) {
+    sys.set_overlay_source(CULLING, source);
+    sys.recompose_dirty(device)
+        .expect("a rebuild that fails is logged, not returned");
+}
+
+/// Rebuilding a compute pipeline leaves the one it replaces on the device: a
+/// lane may still hold its id and dispatch with it.
+///
+/// An edit that does not compose, or whose pipeline the device refuses, keeps
+/// serving the last one built, until an edit builds again.
+#[test]
+fn a_rebuilt_compute_pipeline_leaves_the_one_it_replaces_on_the_device() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let served = || {
+        sys.compute_pipeline(&device, &culling("cs_main", &[]))
+            .expect("the culling pipeline builds")
+    };
+
+    let mut handed_out = vec![served()];
+    for edition in ["first", "second", "third"] {
+        edit_culling(&sys, &device, culling_edition(edition));
+        let rebuilt = served();
+        assert!(
+            !handed_out.contains(&rebuilt),
+            "the {edition} edit is served from its own pipeline"
+        );
+        handed_out.push(rebuilt);
+    }
+    assert_eq!(device.destroyed(), [], "every id handed out still draws");
+
+    let last = served();
+    edit_culling(&sys, &device, "fn half_typed(".to_owned());
+    assert_eq!(served(), last, "an edit that does not compose");
+
+    device.refuse_pipelines.store(true, Ordering::Relaxed);
+    edit_culling(&sys, &device, culling_edition("refused"));
+    assert_eq!(served(), last, "a pipeline the device refuses");
+
+    device.refuse_pipelines.store(false, Ordering::Relaxed);
+    edit_culling(&sys, &device, culling_edition("fixed"));
+    assert!(
+        !handed_out.contains(&served()),
+        "the edit that builds again"
+    );
+    assert_eq!(device.destroyed(), [], "nor does a failed rebuild destroy");
+}
+
+/// A shader edited again and again holds one module on the device: the one it
+/// last composed.
+///
+/// An edit that does not compose holds none, and one whose pipeline the device
+/// refused holds its own until the next edit, which destroys it.
+#[test]
+fn an_edited_shader_holds_only_its_newest_module() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    // Two pipelines of the shader share its module.
+    let specs = [culling("cs_main", &[]), culling("cs_other", &[])];
+    let serve_all = || {
+        for spec in &specs {
+            sys.compute_pipeline(&device, spec)
+                .expect("the culling pipeline is served");
+        }
+    };
+    serve_all();
+    assert_eq!(device.modules_held(), 1, "the engine's own");
+
+    let refuse = |refused: bool| device.refuse_pipelines.store(refused, Ordering::Relaxed);
+    let half_typed = || "fn half_typed(".to_owned();
+    for (edition, source, refused, held) in [
+        ("first", culling_edition("first"), false, 1),
+        ("half typed", half_typed(), false, 0),
+        ("refused", culling_edition("refused"), true, 1),
+        ("refused again", culling_edition("refused again"), true, 1),
+        ("fixed", culling_edition("fixed"), false, 1),
+    ] {
+        refuse(refused);
+        edit_culling(&sys, &device, source);
+        serve_all();
+        assert_eq!(device.modules_held(), held, "after the {edition} edit");
+    }
+
+    sys.clear_overlays();
+    sys.recompose_dirty(&device).expect("the engine's again");
+    assert_eq!(device.modules_held(), 1, "once the overlays are dropped");
+}
+
+/// Pipelines share a pipeline layout only when they bind the same layouts in
+/// the same order, and a rebuild makes no other.
+#[test]
+fn a_pipeline_layout_is_shared_by_the_same_bind_groups_in_the_same_order() {
+    use LayoutKey::{Camera, Model};
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let specs: [(&str, &[LayoutKey]); 5] = [
+        ("camera", &[Camera]),
+        ("camera_again", &[Camera]),
+        ("camera_model", &[Camera, Model]),
+        ("model_camera", &[Model, Camera]),
+        ("unbound", &[]),
+    ];
+    let assert_bound = |when: &str| {
+        for (entry_point, layouts) in specs {
+            let id = sys
+                .compute_pipeline(&device, &culling(entry_point, layouts))
+                .expect("the pipeline is served");
+            let expected: Vec<BindGroupLayoutId> = layouts
+                .iter()
+                .map(|key| {
+                    sys.layout(&device, *key, &ShaderVariantKey::empty())
+                        .expect("the layout is served")
+                })
+                .collect();
+            assert_eq!(device.groups_of(id), expected, "`{entry_point}`, {when}");
+        }
+        assert_eq!(device.layouts_made(), 4, "one for each list, {when}");
+    };
+
+    assert_bound("first built");
+    edit_culling(&sys, &device, culling_edition("edited"));
+    assert_bound("rebuilt");
+}
+
 /// Every watched pipeline file is a registered pipeline, or lives elsewhere.
 ///
 /// The watcher names a file of `pipelines/` `khora::pipelines::<stem>`, and
@@ -746,8 +1138,6 @@ impl GraphicsDevice for NoDevice {
 fn every_watched_pipeline_file_is_a_registered_pipeline() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/graphics/shader/shaders/pipelines");
-    let sys = WgpuPipelineSystem::new().expect("system init");
-    let inner = sys.inner.lock().unwrap();
     let mut unregistered: Vec<String> = std::fs::read_dir(&dir)
         .expect("pipelines dir")
         .filter_map(|e| e.ok())
@@ -756,7 +1146,7 @@ fn every_watched_pipeline_file_is_a_registered_pipeline() {
             (path.extension()? == "wgsl").then(|| path.file_stem()?.to_str().map(str::to_owned))?
         })
         .map(|stem| format!("khora::pipelines::{stem}"))
-        .filter(|name| !inner.pipelines.contains_key(name.as_str()))
+        .filter(|name| PIPELINE_MODULES.iter().all(|(module, _)| module != name))
         .collect();
     unregistered.sort();
     assert!(
@@ -848,7 +1238,7 @@ fn compose_pipeline(name: &str) -> naga::Module {
     let sys = WgpuPipelineSystem::new().expect("system init");
     let mut inner = sys.inner.lock().unwrap();
     let defs = inner.base_defs.clone();
-    let source = *inner.pipelines.get(name).expect("pipeline registered");
+    let source = pipeline_source(name);
     let patched = inject_float_defs(source);
     inner
         .composer
@@ -966,7 +1356,7 @@ fn compose_with_flags(
             defs.insert((*k).to_string(), ShaderDefValue::Bool(*b));
         }
     }
-    let source = *inner.pipelines.get(name).expect("pipeline registered");
+    let source = pipeline_source(name);
     let patched = inject_float_defs(source);
     let module = inner
         .composer

@@ -691,22 +691,6 @@ fn a_cut_timer_body_survives_a_save() {
     );
 }
 
-/// A `ScriptSnapshot` mid-`await` as a Definition save held it before the
-/// machine had a structure: the machine a list of bytes only the VM could read.
-const OLD_SAVE_JSON: &str = r#"{"fields":[["fired",{"Int":0}]],"state":null,"state_fields":[],"timers":[],"pending":{"fingerprint":14594608129314069874,"remaining":1.0,"machine":[4,1,2,0,0,0,2,2,0,0,0,1,1,1,2,2,0]}}"#;
-
-/// **A save whose machine is a list of bytes is refused, not guessed at.**
-/// Nothing reads that form any more: the snapshot does not parse, so no
-/// runtime is ever handed a machine it would have to make sense of.
-#[test]
-fn an_old_save_with_a_byte_list_machine_is_refused() {
-    let parsed: Result<ScriptSnapshot, _> = serde_json::from_str(OLD_SAVE_JSON);
-    assert!(
-        parsed.is_err(),
-        "a byte-list machine was read as {parsed:?}"
-    );
-}
-
 /// **A reload that changes nothing keeps the sequence.** The same program
 /// recompiled has the same fingerprint, so the handler cut by fuel finishes —
 /// abandoning it would lose a `Damaged` the turn already counted as delivered.

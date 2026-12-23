@@ -481,6 +481,70 @@ fn state_survives_as_columns() {
     assert_eq!(saved(&session.world, back, "pending"), ScriptValue::Null);
 }
 
+const WATCHER: Project = &[(
+    "ai/watcher.erg",
+    "behavior Watcher {
+         int spawns = 0;
+         int seen = 0;
+         void OnSpawn() { spawns += 1; }
+         state Calm { }
+         state Alert { void Update(float dt) { seen += 1; } }
+     }",
+)];
+
+/// **A behavior whose saved state cannot be read starts afresh.**
+///
+/// Two watchers hold a companion saying they spawned and stand in `Alert`; one's
+/// suspended body is a number. That one starts as a new instance does, its
+/// `OnSpawn` run and in its first state, keeping its own fields, and its
+/// companion records that; the other goes on where it stood.
+#[test]
+fn a_behavior_whose_saved_state_cannot_be_read_starts_afresh() {
+    let mut session = Session::new(World::new(), WATCHER);
+    let mut watcher = |pending: ScriptValue| {
+        let world = &mut session.world;
+        let entity = world.spawn(Transform::identity());
+        attach(world, entity, "Watcher", &[("seen", ScriptValue::Int(40))]);
+        attach(
+            world,
+            entity,
+            "Watcher#state",
+            &[
+                ("state", ScriptValue::Str("Alert".to_owned())),
+                ("spawned", ScriptValue::Bool(true)),
+                ("pending", pending),
+            ],
+        );
+        entity
+    };
+    let readable = watcher(ScriptValue::Null);
+    let unreadable = watcher(ScriptValue::Int(3));
+
+    session.frame(0.016);
+    session.frame(0.016);
+
+    let world = &session.world;
+    let stands = |entity| {
+        (
+            int(world, entity, "Watcher", "spawns"),
+            int(world, entity, "Watcher", "seen"),
+            field(world, entity, "Watcher#state", "state"),
+            field(world, entity, "Watcher#state", "pending"),
+        )
+    };
+    let state = |name: &str| Some(ScriptValue::Str(name.to_owned()));
+    assert_eq!(
+        stands(readable),
+        (Some(0), Some(42), state("Alert"), Some(ScriptValue::Null)),
+        "the state that reads goes on: two more turns in `Alert`"
+    );
+    assert_eq!(
+        stands(unreadable),
+        (Some(1), Some(40), state("Calm"), Some(ScriptValue::Null)),
+        "spawned again, in its first state, its own fields kept"
+    );
+}
+
 // ─── The budget ─────────────────────────────────────────────────────────────
 
 const TICK: Project = &[(

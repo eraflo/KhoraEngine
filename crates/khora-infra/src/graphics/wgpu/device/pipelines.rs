@@ -26,7 +26,6 @@ use khora_core::renderer::{PipelineError, ResourceError, ShaderError};
 
 use crate::graphics::wgpu::conversions::IntoWgpu;
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use wgpu;
 
@@ -62,7 +61,7 @@ impl WgpuDevice {
             Ok(Arc::new(device.create_shader_module(wgpu_descriptor)))
         })?;
 
-        let id = self.generate_shader_id();
+        let id = self.internal.ids.next_shader_module();
         self.with_registry(|r| {
             r.shader_modules.insert(
                 id,
@@ -181,7 +180,7 @@ impl WgpuDevice {
             };
 
             let pipeline = device.create_render_pipeline(&wgpu_pipeline_descriptor);
-            let new_id = self.generate_pipeline_id();
+            let new_id = self.internal.ids.next_render_pipeline();
             Ok((Arc::new(pipeline), new_id))
         })?;
 
@@ -238,11 +237,7 @@ impl WgpuDevice {
             Ok(Arc::new(device.create_pipeline_layout(&wgpu_desc)))
         })?;
 
-        let id = PipelineLayoutId(
-            self.internal
-                .next_pipeline_layout_id
-                .fetch_add(1, Ordering::Relaxed),
-        );
+        let id = self.internal.ids.next_pipeline_layout();
 
         self.with_registry(|r| {
             r.pipeline_layouts
@@ -301,11 +296,7 @@ impl WgpuDevice {
                     cache: None,
                 });
 
-        let id = ComputePipelineId(
-            self.internal
-                .next_compute_pipeline_id
-                .fetch_add(1, Ordering::Relaxed),
-        );
+        let id = self.internal.ids.next_compute_pipeline();
         self.with_registry(|r| {
             r.compute_pipelines.insert(
                 id,

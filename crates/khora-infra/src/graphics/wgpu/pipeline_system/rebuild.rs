@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Composing a pipeline and building it on the device.
+//! Composing a pipeline, building it on the device, and rebuilding it in place.
 
 use std::borrow::Cow;
 
 use khora_core::renderer::api::command::{BindGroupLayoutDescriptor, BindGroupLayoutId};
-use khora_core::renderer::api::pipeline::ComputePipelineDescriptor;
 use khora_core::renderer::api::pipeline::{
-    ComputePipelineKey, LayoutKey, LayoutSpec, PipelineKey, PipelineLayoutDescriptor,
-    RenderPipelineDescriptor,
+    ComputePipelineDescriptor, ComputePipelineId, ComputePipelineKey, ComputePipelineSpec,
+    LayoutKey, LayoutSpec, PipelineKey, PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec,
+    RenderPipelineDescriptor, RenderPipelineId,
 };
 use khora_core::renderer::api::shader::defs::ShaderDefs;
 use khora_core::renderer::api::shader::{ShaderDefScalar, ShaderVariantKey};
@@ -33,7 +33,71 @@ use super::{backend_err, compose_err, Inner};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga_oil::compose::{NagaModuleDescriptor, ShaderDefValue, ShaderType};
 
-/// Rebuilds one cached render pipeline in place under `key`.
+/// Builds the render pipeline of `spec` on `device`, with its layouts and module.
+///
+/// # Errors
+///
+/// When a layout, the shader module or the pipeline cannot be built.
+pub(super) fn build_render_pipeline(
+    inner: &mut Inner,
+    device: &dyn GraphicsDevice,
+    spec: &PipelineSpec,
+) -> Result<RenderPipelineId, RenderError> {
+    let layout = pipeline_layout(
+        inner,
+        device,
+        spec.label,
+        &spec.bind_group_layouts,
+        &spec.variant,
+    )?;
+    let module = make_module(inner, device, spec.shader, &spec.variant)?;
+    device
+        .create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some(Cow::Borrowed(spec.label)),
+            vertex_shader_module: module,
+            vertex_entry_point: Cow::Borrowed(spec.vs_entry),
+            fragment_shader_module: spec.fs_entry.map(|_| module),
+            fragment_entry_point: spec.fs_entry.map(Cow::Borrowed),
+            vertex_buffers_layout: Cow::Owned(spec.vertex_buffers.clone()),
+            layout: Some(layout),
+            primitive_state: spec.primitive,
+            depth_stencil_state: spec.depth_stencil.clone(),
+            color_target_states: Cow::Owned(spec.color_targets.clone()),
+            multisample_state: spec.multisample,
+        })
+        .map_err(RenderError::ResourceError)
+}
+
+/// Builds the compute pipeline of `spec` on `device`, with its layouts and module.
+///
+/// # Errors
+///
+/// When a layout, the shader module or the pipeline cannot be built.
+pub(super) fn build_compute_pipeline(
+    inner: &mut Inner,
+    device: &dyn GraphicsDevice,
+    spec: &ComputePipelineSpec,
+) -> Result<ComputePipelineId, RenderError> {
+    let layout = pipeline_layout(
+        inner,
+        device,
+        spec.label,
+        &spec.bind_group_layouts,
+        &spec.variant,
+    )?;
+    let module = make_module(inner, device, spec.shader, &spec.variant)?;
+    device
+        .create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some(Cow::Borrowed(spec.label)),
+            layout: Some(layout),
+            shader_module: module,
+            entry_point: Cow::Borrowed(spec.entry_point),
+        })
+        .map_err(RenderError::ResourceError)
+}
+
+/// Rebuilds one cached render pipeline in place under `key`, and destroys the
+/// one it replaces.
 ///
 /// On any failure (WGSL half typed, say) it logs and keeps the last working
 /// pipeline: the cache is never poisoned.
@@ -42,160 +106,101 @@ pub(super) fn rebuild_render_pipeline(
     device: &dyn GraphicsDevice,
     key: &PipelineKey,
 ) {
-    let Some(spec) = inner.pipeline_specs.get(key).cloned() else {
+    let Some(spec) = (inner.render_pipelines.get(key)).map(|cached| cached.spec.clone()) else {
         return;
     };
-
-    let mut layout_ids: Vec<BindGroupLayoutId> = Vec::with_capacity(spec.bind_group_layouts.len());
-    for ls in &spec.bind_group_layouts {
-        match resolve_layout(inner, device, ls, &spec.variant) {
-            Ok(id) => layout_ids.push(id),
-            Err(e) => {
-                log::error!(
-                    "shader hot-reload: layout resolve failed for `{}`: {e}",
+    match build_render_pipeline(inner, device, &spec) {
+        Ok(id) => {
+            let Some(cached) = inner.render_pipelines.get_mut(key) else {
+                return;
+            };
+            let old = std::mem::replace(&mut cached.id, id);
+            if let Err(error) = device.destroy_render_pipeline(old) {
+                log::warn!(
+                    "shader hot-reload: failed to destroy old pipeline `{}`: {error}",
                     spec.label
                 );
-                return;
             }
+            log::info!("shader hot-reload: rebuilt pipeline `{}`", spec.label);
         }
+        Err(error) => kept(spec.label, spec.shader, &error),
     }
-
-    let pipeline_layout = match device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some(Cow::Borrowed(spec.label)),
-        bind_group_layouts: &layout_ids,
-    }) {
-        Ok(l) => l,
-        Err(e) => {
-            log::error!(
-                "shader hot-reload: pipeline layout failed for `{}`: {e}",
-                spec.label
-            );
-            return;
-        }
-    };
-
-    let module = match make_module(inner, device, spec.shader, &spec.variant) {
-        Ok(m) => m,
-        Err(e) => {
-            log::error!(
-                "shader hot-reload: recompose failed for `{}` — keeping previous \
-                 pipeline: {e}",
-                spec.shader
-            );
-            return;
-        }
-    };
-
-    let desc = RenderPipelineDescriptor {
-        label: Some(Cow::Borrowed(spec.label)),
-        vertex_shader_module: module,
-        vertex_entry_point: Cow::Borrowed(spec.vs_entry),
-        fragment_shader_module: spec.fs_entry.map(|_| module),
-        fragment_entry_point: spec.fs_entry.map(Cow::Borrowed),
-        vertex_buffers_layout: Cow::Owned(spec.vertex_buffers.clone()),
-        layout: Some(pipeline_layout),
-        primitive_state: spec.primitive,
-        depth_stencil_state: spec.depth_stencil.clone(),
-        color_target_states: Cow::Owned(spec.color_targets.clone()),
-        multisample_state: spec.multisample,
-    };
-    let new_id = match device.create_render_pipeline(&desc) {
-        Ok(id) => id,
-        Err(e) => {
-            log::error!(
-                "shader hot-reload: pipeline build failed for `{}` — keeping \
-                 previous pipeline: {e}",
-                spec.label
-            );
-            return;
-        }
-    };
-
-    let old_id = inner.pipeline_cache.insert(key.clone(), new_id);
-    if let Some(old_id) = old_id {
-        if let Err(e) = device.destroy_render_pipeline(old_id) {
-            log::warn!(
-                "shader hot-reload: failed to destroy old pipeline `{}`: {e}",
-                spec.label
-            );
-        }
-    }
-    log::info!("shader hot-reload: rebuilt pipeline `{}`", spec.label);
 }
 
-/// Rebuilds one cached compute pipeline in place under `key`, keeping the
-/// last working one on failure.
+/// Rebuilds one cached compute pipeline in place under `key`, as
+/// [`rebuild_render_pipeline`] does a render one.
+///
+/// The one it replaces stays on the device: a lane keeps the id it was given
+/// from frame to frame, and dispatches with it.
 pub(super) fn rebuild_compute_pipeline(
     inner: &mut Inner,
     device: &dyn GraphicsDevice,
     key: &ComputePipelineKey,
 ) {
-    let Some(spec) = inner.compute_pipeline_specs.get(key).cloned() else {
+    let Some(spec) = (inner.compute_pipelines.get(key)).map(|cached| cached.spec.clone()) else {
         return;
     };
-
-    let mut layout_ids: Vec<BindGroupLayoutId> = Vec::with_capacity(spec.bind_group_layouts.len());
-    for ls in &spec.bind_group_layouts {
-        match resolve_layout(inner, device, ls, &spec.variant) {
-            Ok(id) => layout_ids.push(id),
-            Err(e) => {
-                log::error!(
-                    "shader hot-reload: layout resolve failed for `{}`: {e}",
-                    spec.label
-                );
-                return;
+    match build_compute_pipeline(inner, device, &spec) {
+        Ok(id) => {
+            if let Some(cached) = inner.compute_pipelines.get_mut(key) {
+                cached.id = id;
             }
+            log::info!("shader hot-reload: rebuilt pipeline `{}`", spec.label);
         }
+        Err(error) => kept(spec.label, spec.shader, &error),
     }
+}
 
-    let pipeline_layout = match device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some(Cow::Borrowed(spec.label)),
-        bind_group_layouts: &layout_ids,
-    }) {
-        Ok(l) => l,
-        Err(e) => {
-            log::error!(
-                "shader hot-reload: pipeline layout failed for `{}`: {e}",
-                spec.label
-            );
-            return;
-        }
-    };
-
-    let module = match make_module(inner, device, spec.shader, &spec.variant) {
-        Ok(m) => m,
-        Err(e) => {
-            log::error!(
-                "shader hot-reload: recompose failed for `{}` — keeping previous \
-                 compute pipeline: {e}",
-                spec.shader
-            );
-            return;
-        }
-    };
-
-    let new_id = match device.create_compute_pipeline(&ComputePipelineDescriptor {
-        label: Some(Cow::Borrowed(spec.label)),
-        layout: Some(pipeline_layout),
-        shader_module: module,
-        entry_point: Cow::Borrowed(spec.entry_point),
-    }) {
-        Ok(id) => id,
-        Err(e) => {
-            log::error!(
-                "shader hot-reload: compute pipeline build failed for `{}` — keeping \
-                 previous: {e}",
-                spec.label
-            );
-            return;
-        }
-    };
-
-    inner.compute_pipeline_cache.insert(key.clone(), new_id);
-    log::info!(
-        "shader hot-reload: rebuilt compute pipeline `{}`",
-        spec.label
+/// Logs that the pipeline `label` could not be rebuilt from `shader` and stays as it was.
+fn kept(label: &str, shader: &str, error: &RenderError) {
+    log::error!(
+        "shader hot-reload: could not rebuild `{label}` from `{shader}` — keeping previous \
+         pipeline: {error}"
     );
+}
+
+/// Returns the pipeline layout holding `layouts`, in order, under `variant`: one
+/// for every pipeline of the same layouts, labelled by the first.
+fn pipeline_layout(
+    inner: &mut Inner,
+    device: &dyn GraphicsDevice,
+    label: &'static str,
+    layouts: &[LayoutSpec],
+    variant: &ShaderVariantKey,
+) -> Result<PipelineLayoutId, RenderError> {
+    let ids = layouts
+        .iter()
+        .map(|layout| resolve_layout(inner, device, layout, variant))
+        .collect::<Result<Vec<BindGroupLayoutId>, RenderError>>()?;
+    if let Some(id) = inner.pipeline_layouts.get(&ids) {
+        return Ok(*id);
+    }
+    let id = device
+        .create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some(Cow::Borrowed(label)),
+            bind_group_layouts: &ids,
+        })
+        .map_err(RenderError::ResourceError)?;
+    inner.pipeline_layouts.insert(ids, id);
+    Ok(id)
+}
+
+/// Destroys the cached shader modules whose name `stale` holds for: each is
+/// composed again on its next use.
+pub(super) fn drop_modules(
+    inner: &mut Inner,
+    device: &dyn GraphicsDevice,
+    stale: impl Fn(&str) -> bool,
+) {
+    inner.modules.retain(|(name, _), id| {
+        if !stale(name) {
+            return true;
+        }
+        if let Err(error) = device.destroy_shader_module(*id) {
+            log::warn!("shader hot-reload: failed to destroy the module of `{name}`: {error}");
+        }
+        false
+    });
 }
 
 /// Resolves a single [`LayoutSpec`] to a cached [`BindGroupLayoutId`].

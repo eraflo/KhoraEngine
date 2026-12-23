@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 use khora_core::renderer::api::pipeline::{ComputePipelineKey, PipelineKey};
 
-use super::{Inner, LIB_MODULES};
+use super::{Inner, LIB_MODULES, PIPELINE_MODULES};
 
 /// Returns the current source for a lib import path, or `None` for an unknown one.
 ///
@@ -26,18 +26,22 @@ use super::{Inner, LIB_MODULES};
 pub(super) fn resolve_lib_source(inner: &Inner, path: &str) -> Option<String> {
     inner
         .overlays
+        .sources
         .get(path)
         .or_else(|| inner.composed_libs.get(path))
         .cloned()
 }
 
 /// Returns the current source for a pipeline module name: overlay first, then
-/// the embedded source from the `pipelines` map.
+/// the engine's own.
 pub(super) fn resolve_pipeline_source(inner: &Inner, name: &str) -> Option<String> {
-    if let Some(src) = inner.overlays.get(name) {
+    if let Some(src) = inner.overlays.sources.get(name) {
         return Some(src.clone());
     }
-    inner.pipelines.get(name).map(|s| (*s).to_string())
+    PIPELINE_MODULES
+        .iter()
+        .find(|(module, _)| *module == name)
+        .map(|(_, source)| (*source).to_owned())
 }
 
 /// Returns the cached render-pipeline keys whose module graph transitively
@@ -45,7 +49,7 @@ pub(super) fn resolve_pipeline_source(inner: &Inner, name: &str) -> Option<Strin
 pub(super) fn affected_render_pipelines(inner: &Inner, dirty: &[String]) -> Vec<PipelineKey> {
     let dirty_set: HashSet<&str> = dirty.iter().map(String::as_str).collect();
     inner
-        .pipeline_specs
+        .render_pipelines
         .keys()
         .filter(|key| pipeline_depends_on(inner, key.shader, &dirty_set))
         .cloned()
@@ -59,7 +63,7 @@ pub(super) fn affected_compute_pipelines(
 ) -> Vec<ComputePipelineKey> {
     let dirty_set: HashSet<&str> = dirty.iter().map(String::as_str).collect();
     inner
-        .compute_pipeline_specs
+        .compute_pipelines
         .keys()
         .filter(|key| pipeline_depends_on(inner, key.shader, &dirty_set))
         .cloned()

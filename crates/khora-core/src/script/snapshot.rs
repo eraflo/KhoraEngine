@@ -66,7 +66,6 @@ pub struct PendingSequence {
     pub remaining: f32,
     /// Game seconds the body had run since it started or last came back from
     /// an `await`: what the watchdog counts on from.
-    #[serde(default)]
     pub running: f32,
     /// The frozen machine, in the engine's terms — see [`super::frozen`].
     pub machine: FrozenMachine,
@@ -85,21 +84,17 @@ pub struct InstanceLifecycle {
     pub fault: Option<RecordedFault>,
     /// The members of bodies an edit left nothing of, each still owed its
     /// `OnResumeFailed`, oldest first.
-    #[serde(default)]
     pub resume_failed: Vec<String>,
     /// Game seconds since its last turn (frames a rate skipped or the fuel
     /// could not reach), handed to its next turn.
-    #[serde(default)]
     pub owed: f32,
     /// Game seconds its `Update` is owed past `owed`: time a turn counted its
     /// countdowns with but stopped before its `Update` ran.
-    #[serde(default)]
     pub update_owed: f32,
     /// The fixed steps its `FixedUpdate` is still owed, oldest first.
     ///
     /// Each is the step it was taken at; at most the engine's step cap. They
     /// run first, on its next turn.
-    #[serde(default)]
     pub fixed_owed: Vec<f32>,
 }
 
@@ -134,7 +129,6 @@ pub struct ScriptSnapshot {
     /// A sequence stopped at an `await`, if there is one.
     pub pending: Option<PendingSequence>,
     /// Whether it has spawned, and the fault that disabled it, if any.
-    #[serde(default)]
     pub lifecycle: InstanceLifecycle,
 }
 

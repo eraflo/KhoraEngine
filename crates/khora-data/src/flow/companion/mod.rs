@@ -93,6 +93,13 @@ pub fn companion_snapshot(
             other.type_name()
         ))),
     };
+    let seconds = |name: &str, value: &ScriptValue| match value {
+        ScriptValue::Float(seconds) => Ok(*seconds),
+        other => Err(ValueSerdeError(format!(
+            "`{name}` is in seconds, not {}",
+            other.type_name()
+        ))),
+    };
     let state = match field("state")? {
         ScriptValue::Null => None,
         ScriptValue::Str(name) => Some(name.clone()),
@@ -122,25 +129,21 @@ pub fn companion_snapshot(
             spawned: flag("spawned")?,
             fault: from_value(field("fault")?)?,
             resume_failed: from_value(field("resume_failed")?)?,
-            // The owed times are optional: a companion saved without them
-            // owes none.
-            owed: match row.iter().find(|(known, _)| known == "owed") {
-                Some((_, ScriptValue::Float(owed))) => *owed,
-                _ => 0.0,
-            },
-            update_owed: match row.iter().find(|(known, _)| known == "update_owed") {
-                Some((_, ScriptValue::Float(owed))) => *owed,
-                _ => 0.0,
-            },
-            fixed_owed: match row.iter().find(|(known, _)| known == "fixed_owed") {
-                Some((_, ScriptValue::Array(steps))) => steps
+            owed: seconds("owed", field("owed")?)?,
+            update_owed: seconds("update_owed", field("update_owed")?)?,
+            fixed_owed: match field("fixed_owed")? {
+                ScriptValue::Array(steps) => steps
                     .iter()
-                    .filter_map(|step| match step {
-                        ScriptValue::Float(step) if *step > 0.0 => Some(*step),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
+                    .map(|step| seconds("fixed_owed", step))
+                    // A step lasts longer than zero: one that does not is no step.
+                    .filter(|step| step.as_ref().map_or(true, |step| *step > 0.0))
+                    .collect::<Result<_, _>>()?,
+                other => {
+                    return Err(ValueSerdeError(format!(
+                        "`fixed_owed` is a list of steps, not {}",
+                        other.type_name()
+                    )))
+                }
             },
         },
         ..ScriptSnapshot::default()

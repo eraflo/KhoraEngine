@@ -168,7 +168,6 @@ pub struct Pending {
     pub fingerprint: u64,
     /// Game seconds the body has run without finishing since it started or
     /// last resumed from an `await`.
-    #[serde(default)]
     pub running: f32,
 }
 

@@ -24,15 +24,12 @@
 
 pub mod event;
 mod host_monitors;
-mod memory_report;
 pub mod metrics;
 pub mod monitoring;
-mod vram_provider;
 mod vram_report;
 
 pub use self::event::TelemetryEvent;
 pub use self::metrics::{Metric, MetricId, MetricValue, MetricsError, MetricsResult};
 pub use self::monitoring::{
-    MemoryReport, MonitoredResourceType, ResourceMonitor, ResourceUsageReport, VramProvider,
-    VramReport,
+    MonitoredResourceType, ResourceMonitor, ResourceUsageReport, VramReport,
 };

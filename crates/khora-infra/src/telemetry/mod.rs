@@ -15,4 +15,3 @@
 //! Telemetry monitoring for system resources.
 
 pub mod memory_monitor;
-pub mod vram_monitor;

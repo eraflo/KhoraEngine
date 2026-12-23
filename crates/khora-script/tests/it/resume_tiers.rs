@@ -484,42 +484,46 @@ fn a_member_whose_parameters_changed_is_abandoned() {
     }
 }
 
-// ─── A save from before sites ───────────────────────────────────────────────
+// ─── Frames that name no site ───────────────────────────────────────────────
 
-/// What a save written before frames named their sites reads as: no site, no
-/// function fingerprint, no arguments, and a program fingerprint no program
-/// now has.
-fn from_before_sites(stopped: &Stopped) -> (FrozenMachine, u64) {
-    let mut frozen = stopped.frozen.clone();
-    for frame in &mut frozen.frames {
+/// `stopped` with frames that name no site and no function fingerprint, as a
+/// function built by hand, not compiled, gives them.
+fn without_sites(mut stopped: Stopped) -> Stopped {
+    for frame in &mut stopped.frozen.frames {
         frame.site = String::new();
         frame.fingerprint = 0;
     }
-    frozen.arguments = Vec::new();
-    (frozen, 14_594_608_129_314_069_874)
+    stopped
 }
 
-/// **Tier 4 at best.** Without sites a frame cannot be found again, even in
-/// the very program it was frozen in; a member of no parameters restarts, one
-/// that took arguments the save did not keep is abandoned.
+/// **A frame that names no site restarts its body**, in any other program.
+///
+/// Its function reads the same, but nothing says so: a zero fingerprint is
+/// the same code as none, another zero included. The body starts again with
+/// the arguments it was given.
 #[test]
-fn a_frozen_machine_from_before_sites_restarts_at_best() {
-    let program = guard(&format!("{ATTACK}\n{IDLE}"));
-    let (frozen, fingerprint) = from_before_sites(&stopped(&program, "Attack", &[]));
-    let resumed = resume(&frozen, fingerprint, &program).map(|(_, tier)| tier);
-    assert_eq!(resumed, Ok(ResumeTier::Restarted), "no parameters to miss");
+fn a_frame_naming_no_site_restarts_its_body() {
+    let edited = guard(&format!("{ATTACK}\nvoid Idle() {{ extra += 1; }}"));
+    let (tier, fields) = resumed_in(&without_sites(attack_stopped()), &edited);
+    assert_eq!(tier, ResumeTier::Restarted);
+    assert_eq!(fields.all(), [Some(2), Some(2), Some(1), Some(0), Some(42)]);
 
-    let aimer = guard(
-        "async void Aim(int by) {
-             int seen = by;
-             await 1.0s;
-             landed = seen;
-         }",
-    );
-    let (frozen, fingerprint) = from_before_sites(&stopped(&aimer, "Aim", &[Value::Int(7)]));
-    let resumed = resume(&frozen, fingerprint, &aimer).map(|(_, tier)| tier);
-    assert!(
-        matches!(resumed, Err(Abandoned { .. })),
-        "the arguments it took were never saved: {resumed:?}"
-    );
+    let mut by_hand = edited;
+    for function in &mut by_hand.functions {
+        function.fingerprint = 0;
+        function.sites.clear();
+    }
+    let (tier, _) = resumed_in(&without_sites(attack_stopped()), &by_hand);
+    assert_eq!(tier, ResumeTier::Restarted, "a function of no fingerprint");
+
+    let aim = "async void Aim(int by) {
+                   int seen = by;
+                   await 1.0s;
+                   landed = seen;
+               }";
+    let aiming = stopped(&guard(aim), "Aim", &[Value::Int(7)]);
+    let edited = guard(&format!("{aim}\n{IDLE}"));
+    let (tier, fields) = resumed_in(&without_sites(aiming), &edited);
+    assert_eq!(tier, ResumeTier::Restarted);
+    assert_eq!(fields.get("landed"), Some(7), "its argument travelled");
 }
