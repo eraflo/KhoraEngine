@@ -105,7 +105,7 @@ impl Checker {
                         self.error_note(
                             format!("`{name}` is a function"),
                             *span,
-                            "call it: `{name}(…)`",
+                            format!("call it: `{name}(…)`"),
                         );
                     } else {
                         self.error(format!("`{name}` is not declared"), *span);

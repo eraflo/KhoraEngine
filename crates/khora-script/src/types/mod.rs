@@ -201,7 +201,7 @@ pub struct Checker {
     unready: Vec<String>,
     /// What is in scope in the behavior or system being checked; empty outside one.
     behavior: BehaviorScope,
-    /// Whether a parameter's default is being checked: data, where an engine
+    /// Whether a default is being checked: data, where an engine
     /// constructor is the value it names, whatever a scope calls by its name.
     in_default: bool,
     /// Who calls what among the free functions, and which read the subject.
@@ -495,7 +495,7 @@ impl Checker {
     fn check_struct_bodies(&mut self, decl: &StructDecl) {
         for operator in &decl.operators {
             self.scopes = Scopes::new();
-            self.check_param_defaults(&operator.params, binding::ParamRole::Operator);
+            self.check_params(&operator.params, binding::ParamRole::Operator);
             for param in &operator.params {
                 let ty = self.resolve(&param.ty);
                 self.scopes.declare(&param.name, ty, param.span);
@@ -523,7 +523,7 @@ impl Checker {
                 .cloned()
                 .unwrap_or(Ty::Error);
             let context = Context::sync(format!("a default of `{}`", decl.name), Ty::Void);
-            let actual = self.check_expr(default, &context);
+            let actual = self.check_default(default, &context);
             self.expect_assignable(&declared, &actual, default.span());
             self.expect_constant_default(default);
             self.expect_finite_default(&decl.name, &field.name, default);
@@ -533,7 +533,7 @@ impl Checker {
     fn check_function(&mut self, decl: &FunctionDecl) {
         self.scopes = Scopes::new();
         // Its defaults first, in an empty scope: a default sees no parameter.
-        self.check_param_defaults(&decl.params, binding::ParamRole::Callable);
+        self.check_params(&decl.params, binding::ParamRole::Callable);
         for param in &decl.params {
             let ty = self.resolve(&param.ty);
             self.scopes.declare(&param.name, ty, param.span);

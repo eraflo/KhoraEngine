@@ -117,6 +117,34 @@ fn a_struct_field_with_no_default_starts_at_a_struct_its_code_can_read() {
     }
 }
 
+/// **A field's default `Vec3(1.0, 2.0, 3.0)` is that value where a method is named `Vec3` too**,
+/// and a call in a body is the method's.
+#[test]
+fn a_default_engine_value_is_kept_beside_a_method_of_its_name() {
+    let program = build(
+        "behavior Guard {
+             Vec3 at = Vec3(1.0, 2.0, 3.0);
+             int got = 0;
+             int Vec3(int a) { return a + 1; }
+             void Read() { got = Vec3(4); }
+         }",
+    );
+
+    let (runs, host) = run_members(&program, &["Read"]);
+
+    assert_eq!(runs[0].0, Run::Completed);
+    assert_eq!(
+        slot(&program, &host, "at"),
+        Some(Persisted::Scalar(Value::Vec3(khora_core::math::Vec3::new(
+            1.0, 2.0, 3.0
+        ))))
+    );
+    assert_eq!(
+        slot(&program, &host, "got"),
+        Some(Persisted::Scalar(Value::Int(5)))
+    );
+}
+
 /// **A state datum of struct type written with no default holds a struct
 /// once the state is entered** — the first state, on a fresh instance — or
 /// is refused.

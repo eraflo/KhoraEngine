@@ -209,9 +209,7 @@ impl Checker {
                     // mistakes were already reported where it is declared.
                     if is_data_constant(&default) {
                         let reported = self.checked.diagnostics.len();
-                        let outer = std::mem::replace(&mut self.in_default, true);
-                        self.check_expr(&default, context);
-                        self.in_default = outer;
+                        self.check_default(&default, context);
                         self.checked.diagnostics.truncate(reported);
                     }
                     bound.push(Bound::Default(default));
@@ -263,12 +261,21 @@ impl Checker {
         }
     }
 
-    /// Checks the defaults of `params` as `role` allows them.
+    /// Checks a default, which is data: an engine constructor in it is the value it
+    /// names, whatever a scope calls by its name.
+    pub(super) fn check_default(&mut self, default: &Expr, context: &Context) -> Ty {
+        let outer = std::mem::replace(&mut self.in_default, true);
+        let ty = self.check_expr(default, context);
+        self.in_default = outer;
+        ty
+    }
+
+    /// Checks the names of `params`, and their defaults as `role` allows them.
     ///
-    /// A default is a constant of the parameter's type, and every parameter
+    /// Each has its own name. A default is a constant of the parameter's type, and every parameter
     /// after the first default has one. A lifecycle member, handler, event,
     /// state or operator takes none: the engine or a raise gives every value.
-    pub(super) fn check_param_defaults(&mut self, params: &[Param], role: ParamRole) {
+    pub(super) fn check_params(&mut self, params: &[Param], role: ParamRole) {
         let refused = match role {
             ParamRole::Callable => None,
             ParamRole::Lifecycle => Some((
@@ -293,7 +300,17 @@ impl Checker {
             )),
         };
         let mut first_default: Option<&str> = None;
-        for param in params {
+        for (at, param) in params.iter().enumerate() {
+            if params[..at]
+                .iter()
+                .any(|earlier| earlier.name == param.name)
+            {
+                self.error_note(
+                    format!("parameter `{}` is declared twice", param.name),
+                    param.span,
+                    "only one of them could be read: rename the other",
+                );
+            }
             let Some(default) = &param.default else {
                 if let Some(earlier) = first_default {
                     if refused.is_none() {
@@ -323,9 +340,7 @@ impl Checker {
                 continue;
             }
             let expected = self.resolve(&param.ty);
-            let outer = std::mem::replace(&mut self.in_default, true);
-            let actual = self.check_expr(default, &Context::sync("a default", Ty::Void));
-            self.in_default = outer;
+            let actual = self.check_default(default, &Context::sync("a default", Ty::Void));
             self.expect_assignable(&expected, &actual, default.span());
         }
     }

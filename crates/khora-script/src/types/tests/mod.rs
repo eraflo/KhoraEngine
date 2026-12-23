@@ -21,6 +21,7 @@
 
 mod behavior_scope;
 mod fixed_update_waits;
+mod refused_declarations;
 mod scopes_between_declarations;
 mod subject_calls;
 

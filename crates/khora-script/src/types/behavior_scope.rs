@@ -113,6 +113,11 @@ impl BehaviorScope {
         });
     }
 
+    /// Returns the name of the state entered last, `None` outside one.
+    pub(super) fn entered(&self) -> Option<&str> {
+        self.within.last().map(|state| state.name.as_str())
+    }
+
     /// Leaves the state entered last, its fields and methods with it.
     pub(super) fn leave(&mut self) {
         self.within.pop();

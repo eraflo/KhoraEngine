@@ -50,13 +50,22 @@ impl Checker {
 
     /// Records what each state takes, for `become` to be checked against.
     ///
-    /// A state's parameters take no default: `become` gives them all.
+    /// A state's parameters take no default: `become` gives them all. Of two states
+    /// of one name the first counts, and the other is refused.
     fn collect_state_signatures(&mut self, members: &[BehaviorMember]) {
         for member in members {
             if let BehaviorMember::State(state) = member {
-                self.check_param_defaults(&state.params, super::binding::ParamRole::State);
+                self.check_params(&state.params, super::binding::ParamRole::State);
                 let params = state.params.iter().map(|p| self.resolve(&p.ty)).collect();
                 let takes = FnInfo::of_params(params, Ty::Void, &state.params);
+                if self.behavior.state(&state.name).is_some() {
+                    self.error_note(
+                        format!("state `{}` is declared twice", state.name),
+                        state.name_span,
+                        "a behavior's states are told apart by name: rename one of them",
+                    );
+                    continue;
+                }
                 self.behavior.declare_state(&state.name, takes);
             }
         }
@@ -139,7 +148,7 @@ impl Checker {
                     } else {
                         super::binding::ParamRole::Callable
                     };
-                    self.check_param_defaults(&method.params, role);
+                    self.check_params(&method.params, role);
                     let params = method.params.iter().map(|p| self.resolve(&p.ty)).collect();
                     let result = self.resolve(&method.return_ty);
                     let info = FnInfo::of_params(params, result, &method.params);
@@ -280,7 +289,7 @@ impl Checker {
                             })
                             .collect();
                         let ready = std::mem::replace(&mut self.unready, unready);
-                        let actual = self.check_expr(default, &context);
+                        let actual = self.check_default(default, &context);
                         self.unready = ready;
                         self.expect_assignable(&declared, &actual, default.span());
                     }
@@ -306,7 +315,7 @@ impl Checker {
                     self.scopes.pop();
                 }
                 BehaviorMember::Handler(handler) => {
-                    self.check_param_defaults(&handler.params, super::binding::ParamRole::Handler);
+                    self.check_params(&handler.params, super::binding::ParamRole::Handler);
                     self.check_handler_signature(handler);
                     self.scopes.push();
                     for param in &handler.params {
@@ -351,6 +360,14 @@ impl Checker {
                     self.check_block(&after.body, &context);
                 }
                 BehaviorMember::State(state) => {
+                    if let Some(outer) = self.behavior.entered().map(str::to_owned) {
+                        // Nothing enters it, so nothing in it would run.
+                        self.error_note(
+                            format!("state `{}` is declared inside state `{outer}`", state.name),
+                            state.name_span,
+                            format!("a behavior is in one state at a time: declare it beside `{outer}`, and enter it with `become`"),
+                        );
+                    }
                     // A state's own fields and parameters are visible only
                     // inside it — that containment is the point of `state`.
                     self.scopes.push();

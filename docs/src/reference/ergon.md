@@ -261,6 +261,8 @@ behavior Guard {
 
 - An instance starts in the **first declared** state, entered with no
   arguments — so the first state takes no parameters.
+- States are declared side by side, each under its own name. Two states of one
+  name, and a state inside a state, are refused.
 - A state's parameters and fields exist only inside it; entering it — by
   `become` or at the start — writes its defaults and re-arms its schedules.
 - A state's member wins over the behavior's member of the same name — for the
@@ -381,6 +383,7 @@ and `facing:` (see [Writing components](#writing-components)).
 | `F(turns: 2)` | `F` needs `distance` |
 | `fn F(int x = Base())` | a parameter's default must be a constant |
 | `fn F(int x = 1, int y)` | `y` needs a default: it follows `x`, which has one |
+| `fn F(int a, int a)` | parameter `a` is declared twice, in any list of parameters |
 | a default on `Update`, a handler, an event, a state or an operator | the engine, a raise or `become` gives every value |
 | `become Chase(1, 2)` to `state Chase(int prey)` | `become` is checked against the state's parameters |
 

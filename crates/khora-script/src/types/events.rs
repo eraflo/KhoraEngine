@@ -135,17 +135,9 @@ impl Checker {
             );
         }
 
-        self.check_param_defaults(&decl.params, super::binding::ParamRole::Event);
+        self.check_params(&decl.params, super::binding::ParamRole::Event);
         let mut params = Vec::new();
-        let mut seen: Vec<&str> = Vec::new();
         for param in &decl.params {
-            if seen.contains(&param.name.as_str()) {
-                self.error(
-                    format!("`{}` names two parameters of `{name}`", param.name),
-                    param.span,
-                );
-            }
-            seen.push(&param.name);
             let ty = self.resolve(&param.ty);
             if let Some(why) = uncarried(&ty) {
                 self.error_note(

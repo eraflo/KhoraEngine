@@ -380,7 +380,7 @@ fn a_state_method_of_the_previous_behavior_is_unknown_in_the_next() {
 }
 
 #[test]
-fn a_nested_state_sees_outward_and_leaves_its_own_names_behind() {
+fn a_nested_state_is_refused_and_still_checked_in_its_own_scope() {
     assert_eq!(
         errors(
             "behavior A {
@@ -399,6 +399,7 @@ fn a_nested_state_sees_outward_and_leaves_its_own_names_behind() {
              }"
         ),
         [
+            "state `Inner` is declared inside state `Outer`",
             "expected `bool`, found `int`",
             "`route` is a field of `A`: name it directly",
             "expected `string`, found `bool`",
@@ -430,6 +431,7 @@ fn a_nested_state_is_known_from_its_outer_state_on_and_never_to_become() {
             "`Look` is not declared",
             "`Look` belongs to state `Inner`",
             "no state named `Inner`",
+            "state `Inner` is declared inside state `Outer`",
             "`Look` belongs to state `Inner`",
         ]
     );

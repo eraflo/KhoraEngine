@@ -64,7 +64,7 @@ impl Checker {
                 .cloned()
                 .unwrap_or(Ty::Error);
             let context = Context::sync(format!("a default of `{}`", decl.name), Ty::Void);
-            let actual = self.check_expr(default, &context);
+            let actual = self.check_default(default, &context);
             self.expect_assignable(&declared, &actual, default.span());
             self.expect_component_constant(default);
             self.expect_finite_default(&decl.name, &field.name, default);
