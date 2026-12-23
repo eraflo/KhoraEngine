@@ -41,6 +41,7 @@ use rebuild::{
     rebuild_compute_pipeline, rebuild_render_pipeline,
 };
 
+mod compose;
 mod dependencies;
 mod libs;
 mod overlays;
@@ -438,10 +439,6 @@ fn lock(m: &Mutex<Inner>) -> Result<std::sync::MutexGuard<'_, Inner>, RenderErro
 
 fn backend_err(msg: &str) -> RenderError {
     RenderError::ResourceError(ResourceError::BackendError(msg.to_owned()))
-}
-
-fn compose_err(path: &str, e: naga_oil::compose::ComposerError) -> RenderError {
-    backend_err(&format!("naga_oil compose error in {path}: {e}"))
 }
 
 #[cfg(test)]

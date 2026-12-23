@@ -19,12 +19,11 @@ use std::collections::HashMap;
 
 use khora_core::renderer::error::RenderError;
 use naga_oil::compose::{
-    ComposableModuleDescriptor, Composer, ImportDefinition, NagaModuleDescriptor, ShaderDefValue,
-    ShaderLanguage, ShaderType,
+    ComposableModuleDescriptor, Composer, ImportDefinition, ShaderDefValue, ShaderLanguage,
 };
 
-use super::rebuild::inject_float_defs;
-use super::{backend_err, compose_err, Inner, LIB_MODULES};
+use super::compose::{compose_err, compose_module, unix_lines};
+use super::{backend_err, Inner, LIB_MODULES};
 
 /// Builds a composer holding every lib of `sources`, each added after the libs it imports.
 ///
@@ -32,9 +31,8 @@ use super::{backend_err, compose_err, Inner, LIB_MODULES};
 ///
 /// # Errors
 ///
-/// Fails when a lib does not compose (no `#define_import_path`, an import
-/// no lib of `sources` declares), or when a lib is missing from the composer
-/// once all are added: a source declares another lib's import path.
+/// Fails when a lib does not compose: no `#define_import_path` or one that is
+/// not its own, an import no lib of `sources` declares.
 pub(super) fn compose_libs(
     sources: &[(&str, &str)],
     base_defs: &HashMap<String, ShaderDefValue>,
@@ -59,14 +57,6 @@ pub(super) fn compose_libs(
             Some(error) if pending.len() == before => return Err(error),
             _ => {}
         }
-    }
-    if let Some((missing, _)) = sources
-        .iter()
-        .find(|(path, _)| !composer.contains_module(path))
-    {
-        return Err(backend_err(&format!(
-            "lib `{missing}` is not composed: a source declares its import path in place of its own"
-        )));
     }
     Ok(composer)
 }
@@ -117,11 +107,17 @@ pub(super) fn take_lib_overlays(inner: &mut Inner) -> Vec<&'static str> {
 /// Fails, leaving the composer and the sources it holds as they were, when
 /// the libs do not compose with `source` (see [`compose_libs`]) or when
 /// `path` does not compile from it.
-fn recompose_lib(inner: &mut Inner, path: &'static str, source: String) -> Result<(), RenderError> {
+pub(super) fn recompose_lib(
+    inner: &mut Inner,
+    path: &'static str,
+    source: String,
+) -> Result<(), RenderError> {
     let mut sources = held_libs(inner);
     if let Some((_, held)) = sources.iter_mut().find(|(lib, _)| *lib == path) {
         *held = &source;
     }
+    // First, for the error to be its own and not that of a lib importing it.
+    sources.sort_by_key(|(lib, _)| *lib != path);
     let composer = catch_panic(path, || {
         let mut composer = compose_libs(&sources, &inner.base_defs)?;
         compile_lib(&mut composer, path, &source, &inner.base_defs)?;
@@ -176,18 +172,11 @@ fn compile_lib(
     source: &str,
     base_defs: &HashMap<String, ShaderDefValue>,
 ) -> Result<(), RenderError> {
-    composer
-        .make_naga_module(NagaModuleDescriptor {
-            source: &inject_float_defs(source),
-            file_path: path,
-            shader_defs: base_defs.clone(),
-            shader_type: ShaderType::Wgsl,
-            additional_imports: &[ImportDefinition {
-                import: path.to_owned(),
-                items: Vec::new(),
-            }],
-        })
-        .map_err(|e| compose_err(path, e))?;
+    let itself = ImportDefinition {
+        import: path.to_owned(),
+        items: Vec::new(),
+    };
+    compose_module(composer, path, source, base_defs.clone(), &[itself])?;
     Ok(())
 }
 
@@ -199,22 +188,32 @@ pub(super) fn engine_lib_sources() -> HashMap<&'static str, String> {
         .collect()
 }
 
-/// Adds the lib `path` to `composer` from `source`, with the float constants and `base_defs`.
+/// Adds the lib `path` to `composer` from `source`, with `base_defs`.
+///
+/// # Errors
+///
+/// Fails when `source` does not compose, or declares another path than `path`.
 fn add_lib(
     composer: &mut Composer,
     path: &str,
     source: &str,
     base_defs: &HashMap<String, ShaderDefValue>,
 ) -> Result<(), RenderError> {
-    let patched = inject_float_defs(source);
-    composer
+    let source = unix_lines(source);
+    let added = composer
         .add_composable_module(ComposableModuleDescriptor {
-            source: &patched,
+            source: &source,
             file_path: path,
             language: ShaderLanguage::Wgsl,
             shader_defs: base_defs.clone(),
             ..Default::default()
         })
-        .map_err(|e| compose_err(path, e))?;
-    Ok(())
+        .map(|lib| lib.name.clone());
+    match added {
+        Ok(declared) if declared == path => Ok(()),
+        Ok(declared) => Err(backend_err(&format!(
+            "lib `{path}` declares `{declared}` as its `#define_import_path`, not its own path"
+        ))),
+        Err(error) => Err(compose_err(composer, path, error)),
+    }
 }

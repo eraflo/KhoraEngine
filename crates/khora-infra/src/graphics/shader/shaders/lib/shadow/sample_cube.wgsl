@@ -3,6 +3,9 @@
 #import khora::lighting::structs::PointLight
 #import khora::shadow::bindings::{shadow_cube_atlas, shadow_sampler}
 
+/// The near plane of a cube shadow face: `ShaderDefs::SHADOW_CUBE_NEAR` in Rust.
+const SHADOW_CUBE_NEAR: f32 = 0.1;
+
 /// Samples the cube shadow atlas with 5-tap PCF (the centre and four around it), from
 /// explicit per-light parameters.
 ///

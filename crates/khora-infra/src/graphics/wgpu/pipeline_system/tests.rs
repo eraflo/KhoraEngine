@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::dependencies::{
-    parse_imports, pipeline_depends_on, resolve_lib_source, resolve_pipeline_source,
-};
-use super::rebuild::inject_float_defs;
+use super::dependencies::{pipeline_depends_on, resolve_lib_source, resolve_pipeline_source};
 use super::*;
 use khora_core::renderer::api::command::{BindGroupLayoutDescriptor, BindGroupLayoutId};
 use khora_core::renderer::api::pipeline::{
@@ -50,11 +47,10 @@ fn composes_every_pipeline() {
     let mut inner = sys.inner.lock().unwrap();
     let defs = inner.base_defs.clone();
     for &(name, source) in PIPELINE_MODULES {
-        let patched = inject_float_defs(source);
         let module = inner
             .composer
             .make_naga_module(NagaModuleDescriptor {
-                source: &patched,
+                source,
                 file_path: name,
                 shader_defs: defs.clone(),
                 shader_type: ShaderType::Wgsl,
@@ -108,11 +104,10 @@ fn composes_lit_pipelines_for_texture_variants() {
         }
         for name in lit_pipelines {
             let source = pipeline_source(name);
-            let patched = inject_float_defs(source);
             let module = inner
                 .composer
                 .make_naga_module(NagaModuleDescriptor {
-                    source: &patched,
+                    source,
                     file_path: name,
                     shader_defs: defs.clone(),
                     shader_type: ShaderType::Wgsl,
@@ -142,11 +137,10 @@ fn composes_ibl_bake_pipelines() {
     ] {
         let defs = inner.base_defs.clone();
         let source = pipeline_source(name);
-        let patched = inject_float_defs(source);
         let module = inner
             .composer
             .make_naga_module(NagaModuleDescriptor {
-                source: &patched,
+                source,
                 file_path: name,
                 shader_defs: defs,
                 shader_type: ShaderType::Wgsl,
@@ -157,25 +151,6 @@ fn composes_ibl_bake_pipelines() {
             .validate(&module)
             .unwrap_or_else(|e| panic!("validate {name}: {e:?}"));
     }
-}
-
-/// `#import` lines collapse to their module path; item / `{...}` selectors
-/// and trailing `::item` are stripped to the registered lib module.
-#[test]
-fn parse_imports_collapses_to_module_paths() {
-    let src = "\
-#import khora::std::camera::camera
-#import khora::std::vertex::{VertexInput, VertexOutput}
-#import khora::std::material_textures::sample_albedo
-#import khora::lighting::structs::DirectionalLight
-// not an import
-let x = 1;";
-    let imports = parse_imports(src);
-    assert!(imports.contains(&"khora::std::camera".to_string()));
-    assert!(imports.contains(&"khora::std::vertex".to_string()));
-    assert!(imports.contains(&"khora::std::material_textures".to_string()));
-    assert!(imports.contains(&"khora::lighting::structs".to_string()));
-    assert_eq!(imports.len(), 4);
 }
 
 /// A dirty lib that `lit_forward` imports marks the lit pipeline as
@@ -236,11 +211,10 @@ fn overlay_lib_recomposes_and_dependent_pipeline_still_composes() {
     );
     let defs = inner.base_defs.clone();
     let lit = resolve_pipeline_source(&inner, "khora::pipelines::lit_forward").expect("lit source");
-    let patched = inject_float_defs(&lit);
     inner
         .composer
         .make_naga_module(NagaModuleDescriptor {
-            source: &patched,
+            source: &lit,
             file_path: "khora::pipelines::lit_forward",
             shader_defs: defs,
             shader_type: ShaderType::Wgsl,
@@ -275,11 +249,10 @@ fn compose_lit_forward(inner: &mut Inner) -> Result<naga::Module, String> {
     let defs = inner.base_defs.clone();
     let lit = resolve_pipeline_source(inner, "khora::pipelines::lit_forward")
         .expect("the lit pipeline has a source");
-    let patched = inject_float_defs(&lit);
     inner
         .composer
         .make_naga_module(NagaModuleDescriptor {
-            source: &patched,
+            source: &lit,
             file_path: "khora::pipelines::lit_forward",
             shader_defs: defs,
             shader_type: ShaderType::Wgsl,
@@ -1674,6 +1647,682 @@ fn a_lib_calling_a_deleted_overlay_is_set_aside_until_it_comes_back() {
     }
 }
 
+/// Returns a shader whose vertex stage returns `position`, after `head`.
+fn shader_reading(head: &str, position: &str) -> String {
+    format!(
+        "{head}
+@vertex fn vs_main() -> @builtin(position) vec4<f32> {{ return {position}; }}
+@fragment fn fs_main() -> @location(0) vec4<f32> {{ return vec4<f32>(); }}
+"
+    )
+}
+
+/// Returns how many times an edit of the lib `lib` replaces the unlit pipeline,
+/// its shader and libs coming from `overlays`.
+///
+/// Fails when the edit does anything else to a pipeline, or is not taken.
+fn replacements_by_edit_of(lib: &str, overlays: &[(&str, &str)], when: &str) -> usize {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    for (name, source) in overlays {
+        edit(&sys, &device, name, (*source).to_owned());
+    }
+    let id = sys
+        .pipeline(&device, &unlit(Some("fs_main")))
+        .unwrap_or_else(|e| panic!("{when}: the shader builds: {e}"));
+
+    let before = device.done().len();
+    let edited = edition_of(&lib_source(lib), "edited");
+    edit(&sys, &device, lib, edited.clone());
+    assert_held(&sys, lib, &edited, when);
+    let done = device.done()[before..].to_vec();
+    let replaced = (Done::Replaced, Pipeline::Render(id));
+    assert!(done.iter().all(|did| *did == replaced), "{when}: {done:?}");
+    done.len()
+}
+
+/// A pipeline is replaced once when a lib it uses is edited, whatever form names
+/// that lib in its shader.
+#[test]
+fn a_pipeline_is_rebuilt_when_a_lib_it_uses_changes_however_it_imports_it() {
+    let forms = [
+        (
+            "one item",
+            "#import khora::std::camera::camera",
+            "camera.camera_position",
+        ),
+        (
+            "an item under another name",
+            "#import khora::std::camera::camera as view",
+            "view.camera_position",
+        ),
+        (
+            "a module",
+            "#import khora::std::camera",
+            "camera::camera.camera_position",
+        ),
+        (
+            "a module under another name",
+            "#import khora::std::camera as view",
+            "view::camera.camera_position",
+        ),
+        (
+            "an item list",
+            "#import khora::std::camera::{CameraUniforms, camera}",
+            "camera.camera_position",
+        ),
+        (
+            "several items on a line",
+            "#import khora::std::model::model, khora::std::camera::camera",
+            "model.model_matrix * camera.camera_position",
+        ),
+        (
+            "a group",
+            "#import khora::std::{model::model, camera::camera}",
+            "model.model_matrix * camera.camera_position",
+        ),
+        (
+            "nested groups",
+            "#import khora::{lighting::structs::PointLight, std::{model::model, camera::{camera}}}",
+            "model.model_matrix * camera.camera_position",
+        ),
+        (
+            "several lines",
+            "#import khora::std::{\n    model::model,\n    camera::camera as view,\n}",
+            "model.model_matrix * view.camera_position",
+        ),
+        (
+            "a group under `#ifdef`, read by its branch",
+            "#ifdef KHORA_ABSENT
+const POSITION = vec4<f32>();
+#else
+#import khora::std::{camera::camera}
+#endif",
+            "camera.camera_position",
+        ),
+        (
+            "a full path in the code",
+            "",
+            "khora::std::camera::camera.camera_position",
+        ),
+    ];
+
+    let wrong: Vec<_> = forms
+        .into_iter()
+        .filter_map(|(form, import, position)| {
+            let shader = shader_reading(import, position);
+            match replacements_by_edit_of(CAMERA, &[(UNLIT, &shader)], form) {
+                1 => None,
+                times => Some((form, times)),
+            }
+        })
+        .collect();
+    assert!(wrong.is_empty(), "not replaced once: {wrong:?}");
+}
+
+/// A pipeline is replaced once when a lib is edited that only another lib it uses
+/// imports, in a group or by a full path in its code.
+#[test]
+fn a_pipeline_is_rebuilt_when_a_lib_changes_that_its_lib_imports() {
+    let forms = [
+        (
+            "a group",
+            "#import khora::std::{model::model, camera::camera}",
+            "model.model_matrix * camera.camera_position",
+        ),
+        (
+            "a full path in the code",
+            "",
+            "khora::std::camera::camera.camera_position",
+        ),
+    ];
+    for (form, import, position) in forms {
+        let lib = format!(
+            "{}\n{import}\nfn khora_position() -> vec4<f32> {{ return {position}; }}\n",
+            lib_source(ATTENUATION)
+        );
+        let shader = shader_reading(
+            "#import khora::lighting::{attenuation::khora_position}",
+            "khora_position()",
+        );
+        let overlays = [(ATTENUATION, lib.as_str()), (UNLIT, shader.as_str())];
+        let times = replacements_by_edit_of(CAMERA, &overlays, form);
+        assert_eq!(times, 1, "{form}");
+    }
+}
+
+/// A pipeline stays as it is when a lib its shader does not use is edited: one it
+/// does not name, one whose path starts another's, one named by a comment, and
+/// one it imports without reading anything of it.
+#[test]
+fn a_pipeline_is_kept_when_a_lib_it_does_not_use_changes() {
+    let textures = "khora::std::material_textures::sample_albedo(vec2<f32>())";
+    let cases = [
+        (
+            "not named",
+            "khora::std::model",
+            "#import khora::std::{camera::camera}",
+            "camera.camera_position",
+        ),
+        (
+            "a path that starts another's",
+            "khora::std::material",
+            "",
+            textures,
+        ),
+        (
+            "named by a comment",
+            CAMERA,
+            "/*\n#import khora::std::camera::camera\n*/",
+            "vec4<f32>()",
+        ),
+        (
+            "imported, not read",
+            CAMERA,
+            "#import khora::std::camera::camera",
+            "vec4<f32>()",
+        ),
+    ];
+    let rebuilt: Vec<_> = cases
+        .into_iter()
+        .filter(|(when, lib, import, position)| {
+            let shader = shader_reading(import, position);
+            replacements_by_edit_of(lib, &[(UNLIT, &shader)], when) != 0
+        })
+        .map(|(when, ..)| when)
+        .collect();
+    assert!(rebuilt.is_empty(), "rebuilt: {rebuilt:?}");
+}
+
+/// Code a source is wrong for, and what its error says of it.
+struct Mistake {
+    what: &'static str,
+    code: &'static str,
+    /// The text of the line the error points to.
+    located: &'static str,
+    /// The text of the wrong line, which the error shows with its number.
+    shown: &'static str,
+    reason: &'static str,
+}
+
+/// A mistake of each kind: naga finds the first while parsing, the second while
+/// resolving names and the third while validating, where it points to the function.
+const MISTAKES: [Mistake; 3] = [
+    Mistake {
+        what: "a syntax error",
+        code: "fn khora_wrong() -> f32 {\n    let half = ;\n    return half;\n}",
+        located: "    let half = ;",
+        shown: "    let half = ;",
+        reason: "expected expression, found \";\"",
+    },
+    Mistake {
+        what: "an unknown function",
+        code: "fn khora_wrong() -> f32 {\n    let half = 0.5;\n    return khora_unknown(half);\n}",
+        located: "    return khora_unknown(half);",
+        shown: "    return khora_unknown(half);",
+        reason: "no definition in scope for identifier: `khora_unknown`",
+    },
+    Mistake {
+        what: "a type mismatch in a body",
+        code: "fn khora_wrong() -> f32 {\n    let half = 0.5;\n    return vec3<f32>(half);\n}",
+        located: "fn khora_wrong() -> f32 {",
+        shown: "    return vec3<f32>(half);",
+        reason: "does not match the declared return type",
+    },
+];
+
+/// Returns the number of the only line of `source` reading `text`, counted from 1.
+fn line_of(source: &str, text: &str) -> usize {
+    let mut found = (1..)
+        .zip(source.lines())
+        .filter(|(_, line)| *line == text)
+        .map(|(number, _)| number);
+    let number = found
+        .next()
+        .unwrap_or_else(|| panic!("`{text}` is a line of the source"));
+    assert_eq!(found.next(), None, "`{text}` is one line of the source");
+    number
+}
+
+/// Asserts that `error` points to the line `located` of `source`, the module
+/// `path`, shows its line `shown` beside its number and gives `reason`.
+fn assert_locates(
+    error: &str,
+    (path, source): (&str, &str),
+    (located, shown): (&str, &str),
+    reason: &str,
+    when: &str,
+) {
+    let place = format!("{path}:{}:", line_of(source, located));
+    assert!(error.contains(&place), "{when}: no `{place}` in\n{error}");
+    let number = format!("{} ", line_of(source, shown));
+    assert!(
+        error
+            .lines()
+            .any(|line| line.trim_start().starts_with(&number) && line.contains(shown.trim())),
+        "{when}: `{shown}` is not shown as line {number}in\n{error}"
+    );
+    assert!(error.contains(reason), "{when}: no `{reason}` in\n{error}");
+}
+
+/// Returns `source` with its lines ending as Unix ends them, then as Windows does.
+fn each_line_ending(source: &str) -> [(&'static str, String); 2] {
+    let unix = source.replace("\r\n", "\n");
+    let windows = unix.replace('\n', "\r\n");
+    [("LF", unix), ("CRLF", windows)]
+}
+
+/// Returns the error `source` gives as the source of the lib `lib`.
+fn lib_error(lib: &'static str, source: &str) -> String {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let mut inner = sys.inner.lock().unwrap();
+    libs::recompose_lib(&mut inner, lib, source.to_owned())
+        .expect_err("the lib is refused")
+        .to_string()
+}
+
+/// Returns the error `source` gives as the source of the unlit shader.
+fn pipeline_error(source: &str) -> String {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    sys.set_overlay_source(UNLIT, source.to_owned());
+    sys.pipeline(&PipelineLedger::default(), &unlit(Some("fs_main")))
+        .expect_err("the shader is refused")
+        .to_string()
+}
+
+/// The error of a lib that does not compile names the lib and the line of its
+/// source, shows that line and gives the reason, whatever ends its lines.
+#[test]
+fn a_libs_error_says_where_it_is() {
+    for mistake in &MISTAKES {
+        let written = format!(
+            "{}\n\n{}\n\nfn khora_after() -> f32 {{ return 1.0; }}\n",
+            lib_source(CAMERA),
+            mistake.code
+        );
+        for (ending, source) in each_line_ending(&written) {
+            assert_locates(
+                &lib_error(CAMERA, &source),
+                (CAMERA, &source),
+                (mistake.located, mistake.shown),
+                mistake.reason,
+                &format!("{}, {ending}", mistake.what),
+            );
+        }
+    }
+}
+
+/// The error of a shader that does not compile names the shader and the line of
+/// its source, shows that line and gives the reason.
+///
+/// So it does below lines the build leaves out, below a multi-line import and
+/// below a directive.
+#[test]
+fn a_pipelines_error_says_where_it_is() {
+    let heads = [
+        ("at the top", ""),
+        (
+            "below a block compiled out",
+            "#ifdef KHORA_ABSENT\nfn khora_absent() -> f32 {\n    return 1.0;\n}\n#endif\n",
+        ),
+        (
+            "below a multi-line import",
+            "#import khora::std::{\n    model::model,\n    camera::camera,\n}\n",
+        ),
+        (
+            "below a directive",
+            "diagnostic(off, derivative_uniformity);\n",
+        ),
+    ];
+    for mistake in &MISTAKES {
+        for (place, head) in heads {
+            let written = shader_reading(&format!("{head}{}", mistake.code), "vec4<f32>()");
+            for (ending, source) in each_line_ending(&written) {
+                assert_locates(
+                    &pipeline_error(&source),
+                    (UNLIT, &source),
+                    (mistake.located, mistake.shown),
+                    mistake.reason,
+                    &format!("{} {place}, {ending}", mistake.what),
+                );
+            }
+        }
+    }
+}
+
+/// The error of a shader whose lib is wrong names the lib and the line of the
+/// lib's source: here a lib still reading a name the lib it imports has changed.
+#[test]
+fn a_pipelines_error_in_a_lib_it_imports_names_the_lib() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let read = "    return uniforms.camera_position;";
+    let lib = format!(
+        "{}
+#import khora::std::camera::camera
+fn khora_position() -> vec4<f32> {{
+    let uniforms = camera;
+{read}
+}}
+",
+        lib_source(ATTENUATION)
+    );
+    let shader = shader_reading(
+        "#import khora::lighting::attenuation::khora_position",
+        "khora_position()",
+    );
+    let renamed = lib_source(CAMERA).replace("camera_position", "camera_place");
+    edit(&sys, &device, ATTENUATION, lib.clone());
+    edit(&sys, &device, CAMERA, renamed);
+    edit(&sys, &device, UNLIT, shader);
+
+    let error = sys
+        .pipeline(&device, &unlit(Some("fs_main")))
+        .expect_err("the shader is refused")
+        .to_string();
+    let reason = "camera_position";
+    assert_locates(&error, (ATTENUATION, &lib), (read, read), reason, "renamed");
+}
+
+/// The error of an import no lib answers names the import and the first line
+/// that uses it, in a lib and in a shader.
+#[test]
+fn a_missing_import_is_named_with_the_line_that_uses_it() {
+    let used = "fn khora_wrong() -> f32 { return khora_absent(); }";
+    let code = format!("#import khora::std::absent::khora_absent\n\n{used}\n");
+    let reason = "required import 'khora::std::absent' not found";
+
+    let lib = format!("{}\n{code}", lib_source(CAMERA));
+    let shader = shader_reading(&code, "vec4<f32>()");
+    for (ending, source) in each_line_ending(&lib) {
+        let error = lib_error(CAMERA, &source);
+        assert_locates(&error, (CAMERA, &source), (used, used), reason, ending);
+    }
+    for (ending, source) in each_line_ending(&shader) {
+        let error = pipeline_error(&source);
+        assert_locates(&error, (UNLIT, &source), (used, used), reason, ending);
+    }
+}
+
+/// An error names what a source imports by the path its author knows, never by
+/// the name the composer gives it.
+#[test]
+fn no_internal_name_shows_in_an_error() {
+    let cases = [
+        (
+            "an item the lib lacks",
+            "#import khora::lighting::attenuation::khora_absent
+fn khora_wrong() -> f32 { return khora_absent(); }",
+            "`khora::lighting::attenuation::khora_absent`",
+        ),
+        (
+            "a call of an imported function",
+            "#import khora::lighting::attenuation::calculate_attenuation
+fn khora_wrong() -> f32 { return calculate_attenuation(); }",
+            "khora::lighting::attenuation::calculate_attenuation",
+        ),
+        (
+            "a value of an imported type",
+            "#import khora::lighting::structs::PointLight
+fn khora_wrong(light: PointLight) -> f32 { return light; }",
+            "khora::lighting::structs::PointLight",
+        ),
+    ];
+    for (what, code, name) in cases {
+        let lib = format!("{}\n{code}\n", lib_source(CAMERA));
+        let shader = shader_reading(code, "vec4<f32>()");
+        for error in [lib_error(CAMERA, &lib), pipeline_error(&shader)] {
+            assert!(!error.contains("X_naga_oil_"), "{what}: {error}");
+            assert!(error.contains(name), "{what}: no `{name}` in\n{error}");
+        }
+    }
+}
+
+/// A path no `#import` reads, its keyword mistyped or another language's, shows
+/// in the error as its author wrote it.
+#[test]
+fn no_internal_name_shows_in_the_error_of_a_mistyped_import() {
+    let path = "khora::lighting::structs::";
+    let leaking: Vec<_> = [
+        format!("#improt {path}{{PointLight, SpotLight}}"),
+        format!("use {path}*;"),
+    ]
+    .into_iter()
+    .map(|line| pipeline_error(&shader_reading(&line, "vec4<f32>()")))
+    .filter(|error| error.contains("X_naga_oil") || !error.contains(path))
+    .collect();
+    assert!(leaking.is_empty(), "{}", leaking.join("\n\n"));
+}
+
+/// The error of a lib with a wrong import, or without its path, names that lib,
+/// even when a lib before it in the engine's order imports it.
+#[test]
+fn a_libs_error_names_it_when_an_earlier_lib_imports_it() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let camera = format!(
+        "{}
+#import khora::lighting::attenuation::calculate_attenuation
+fn khora_fade() -> f32 {{ return calculate_attenuation(1.0, 2.0); }}
+",
+        lib_source(CAMERA)
+    );
+    edit(&sys, &PipelineLedger::default(), CAMERA, camera.clone());
+    assert_held(&sys, CAMERA, &camera, "the premise");
+
+    let engine = lib_source(ATTENUATION);
+    let absent = "fn khora_wrong() -> f32 { return khora::std::absent::khora_absent(); }";
+    let mut inner = sys.inner.lock().unwrap();
+    let mut misnamed = Vec::new();
+    for (wrong, reason) in [
+        (format!("{engine}\n{absent}\n"), "khora::std::absent"),
+        (
+            engine.replace("#define_import_path", "// no path:"),
+            "#define_import_path",
+        ),
+    ] {
+        let error = libs::recompose_lib(&mut inner, ATTENUATION, wrong)
+            .expect_err("the lib is refused")
+            .to_string();
+        if error.contains(CAMERA) || !error.contains(reason) {
+            misnamed.push(error);
+        }
+    }
+    assert!(misnamed.is_empty(), "{}", misnamed.join("\n\n"));
+}
+
+/// The error of a missing import, or of a shader def compared that does not
+/// exist, gives its line below a shader def's value and below a directive.
+#[test]
+fn an_errors_line_holds_below_a_shader_def_and_a_directive() {
+    let heads = [
+        (
+            "a shader def",
+            "const KHORA_ROWS: u32 = #{MAX_POINT_LIGHTS};\nconst KHORA_COLUMNS: u32 = #{MAX_POINT_LIGHTS};\n",
+        ),
+        ("a directive", "diagnostic(off, derivative_uniformity);\n"),
+    ];
+    let mistakes = [
+        "fn khora_wrong() -> f32 { return khora::std::absent::khora_absent(); }",
+        "#if KHORA_ABSENT == 2",
+    ];
+    let mut misplaced = Vec::new();
+    for (above, head) in heads {
+        for mistake in mistakes {
+            let written = format!("{head}fn a() {{}}\nfn b() {{}}\n{mistake}");
+            let source = shader_reading(&written, "vec4<f32>()");
+            let error = pipeline_error(&source);
+            let place = format!("{UNLIT}:{}:", line_of(&source, mistake));
+            if !error.contains(&place) {
+                misplaced.push(format!("below {above}, not at {place}\n{error}"));
+            }
+        }
+    }
+    assert!(misplaced.is_empty(), "{}", misplaced.join("\n\n"));
+}
+
+/// A path without an item in a comment shows as its author wrote it, on the
+/// line of the error: in a shader's comment, and in that of a lib it imports.
+#[test]
+fn no_internal_name_shows_in_the_comment_of_a_wrong_line() {
+    let comment = "// see khora::std::model::{model}";
+    let shader = shader_reading(
+        &format!("fn khora_wrong() -> f32 {{ return khora_unknown(); }} {comment}"),
+        "vec4<f32>()",
+    );
+
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let lib = format!(
+        "{}
+#import khora::std::camera::camera
+fn khora_position() -> vec4<f32> {{ return camera.camera_position; }} {comment}
+",
+        lib_source(ATTENUATION)
+    );
+    let renamed = lib_source(CAMERA).replace("camera_position", "camera_place");
+    let importing = shader_reading(
+        "#import khora::lighting::attenuation::khora_position",
+        "khora_position()",
+    );
+    edit(&sys, &device, ATTENUATION, lib);
+    edit(&sys, &device, CAMERA, renamed);
+    edit(&sys, &device, UNLIT, importing);
+    let in_its_lib = sys
+        .pipeline(&device, &unlit(Some("fs_main")))
+        .expect_err("the shader is refused")
+        .to_string();
+
+    let leaking: Vec<_> = [pipeline_error(&shader), in_its_lib]
+        .into_iter()
+        .filter(|error| error.contains("X_naga_oil") || !error.contains(comment))
+        .collect();
+    assert!(leaking.is_empty(), "{}", leaking.join("\n\n"));
+}
+
+/// The error of a lib declaring a mistyped import path names that lib, not the
+/// one importing it, which finds no lib at the right path any more.
+#[test]
+fn the_error_of_a_mistyped_import_path_names_its_lib() {
+    let structs = "khora::lighting::structs";
+    let declared = format!("#define_import_path {structs}");
+    let mistyped = lib_source(structs).replace(&declared, "#define_import_path khora::struct");
+
+    let error = lib_error("khora::lighting::structs", &mistyped);
+
+    assert!(!error.contains("khora::lighting::uniforms"), "{error}");
+    assert!(error.contains(structs), "{error}");
+}
+
+/// The error of a `#define` in a lib, where none is allowed, gives its line
+/// below a directive.
+#[test]
+fn the_line_of_a_define_in_a_lib_holds_below_a_directive() {
+    let wrong = "#define KHORA_WRONG 3";
+    let source = format!(
+        "diagnostic(off, derivative_uniformity);\n{}\nfn a() {{}}\n{wrong}\n",
+        lib_source(CAMERA)
+    );
+
+    let error = lib_error(CAMERA, &source);
+
+    let place = format!("{CAMERA}:{}:", line_of(&source, wrong));
+    assert!(error.contains(&place), "not at {place}\n{error}");
+}
+
+/// A shader may start with a WGSL directive, which must come before any declaration.
+#[test]
+fn a_shader_starting_with_a_directive_builds() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let source = shader_reading("diagnostic(off, derivative_uniformity);", "vec4<f32>()");
+    sys.set_overlay_source(UNLIT, source);
+    sys.pipeline(&PipelineLedger::default(), &unlit(Some("fs_main")))
+        .expect("the shader builds");
+}
+
+/// The cube shadow lib and the engine read one near plane: the lib samples the
+/// depths the engine's cube face projection writes.
+#[test]
+fn the_cube_shadow_near_plane_is_the_engines() {
+    let lib = lib_source("khora::shadow::sample_cube");
+    let declared = lib
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("const SHADOW_CUBE_NEAR: f32 ="))
+        .and_then(|value| value.split(';').next())
+        .expect("sample_cube.wgsl declares `const SHADOW_CUBE_NEAR: f32`");
+    let near: f32 = declared
+        .trim()
+        .parse()
+        .unwrap_or_else(|e| panic!("sample_cube.wgsl: SHADOW_CUBE_NEAR is `{declared}`: {e}"));
+    assert_eq!(
+        near,
+        ShaderDefs::SHADOW_CUBE_NEAR,
+        "SHADOW_CUBE_NEAR differs between lib/shadow/sample_cube.wgsl and `ShaderDefs` in khora-core"
+    );
+}
+
+/// The error of an `#import` that does not parse points to its line, in a lib
+/// and in a shader, whatever ends their lines.
+///
+/// The lines above it are short and many: an offset wrong by one byte a line
+/// falls on another line.
+#[test]
+fn a_malformed_import_is_shown_at_its_line() {
+    let import = "#import khora::std::model{model}";
+    let code = format!("{}{import}\n", "//\n".repeat(60));
+    let reason = "open brace must follow `::`";
+
+    let lib = format!("{}\n{code}", lib_source(CAMERA));
+    for (ending, source) in each_line_ending(&lib) {
+        let when = format!("a lib, {ending}");
+        let error = lib_error(CAMERA, &source);
+        assert_locates(&error, (CAMERA, &source), (import, import), reason, &when);
+    }
+    let shader = shader_reading(&code, "vec4<f32>()");
+    for (ending, source) in each_line_ending(&shader) {
+        let when = format!("a shader, {ending}");
+        let error = pipeline_error(&source);
+        assert_locates(&error, (UNLIT, &source), (import, import), reason, &when);
+    }
+}
+
+/// Returns the lines of source an error shows, each with its number.
+fn shown_lines(error: &str) -> Vec<(usize, &str)> {
+    error
+        .lines()
+        .filter_map(|line| {
+            let (number, text) = line.split_once('│')?;
+            Some((number.trim().parse().ok()?, text.trim()))
+        })
+        .collect()
+}
+
+/// The error of a source that ends in the middle of a function shows only what
+/// its author wrote: a line of the source, or nothing past its end.
+#[test]
+fn an_unfinished_source_shows_only_its_own_lines() {
+    let unfinished = |source: &str, end: &str| format!("{source}\nfn half({end}");
+    for end in ["", "\n"] {
+        let lib = unfinished(&lib_source(CAMERA), end);
+        let shader = unfinished(&shader_reading("", "vec4<f32>()"), end);
+        let errors = each_line_ending(&lib)
+            .map(|(ending, source)| (CAMERA, ending, lib_error(CAMERA, &source), source))
+            .into_iter()
+            .chain(
+                each_line_ending(&shader)
+                    .map(|(ending, source)| (UNLIT, ending, pipeline_error(&source), source)),
+            );
+        for (path, ending, error, source) in errors {
+            let when = format!("{path}, {ending}, ending with {end:?}");
+            let shown = shown_lines(&error);
+            assert!(!shown.is_empty(), "{when}: no line is shown in\n{error}");
+            for (number, text) in shown {
+                let written = source.lines().nth(number - 1).unwrap_or_default();
+                assert_eq!(text, written.trim(), "{when}: line {number} in\n{error}");
+            }
+        }
+    }
+}
+
 /// A shader edited again and again holds one module on the device: the one it
 /// last composed.
 ///
@@ -1859,11 +2508,10 @@ fn compose_pipeline(name: &str) -> naga::Module {
     let mut inner = sys.inner.lock().unwrap();
     let defs = inner.base_defs.clone();
     let source = pipeline_source(name);
-    let patched = inject_float_defs(source);
     inner
         .composer
         .make_naga_module(NagaModuleDescriptor {
-            source: &patched,
+            source,
             file_path: name,
             shader_defs: defs,
             shader_type: ShaderType::Wgsl,
@@ -1977,11 +2625,10 @@ fn compose_with_flags(
         }
     }
     let source = pipeline_source(name);
-    let patched = inject_float_defs(source);
     let module = inner
         .composer
         .make_naga_module(NagaModuleDescriptor {
-            source: &patched,
+            source,
             file_path: name,
             shader_defs: defs,
             shader_type: ShaderType::Wgsl,

@@ -110,9 +110,9 @@ replace the engine's. It overlays only a module the backend registers
 (`PipelineSystem::composes`): a file of no lib nor pipeline in the tables, such as
 a test probe under `shaders/tests/`, is never handed over. A lib overlay must
 declare the lib's own `#define_import_path` and compile. One that does not is set
-aside: the lib keeps its last source that did, the error is logged, and the overlay is
-tried again whenever another lib is edited, so a function and the lib calling it can be
-saved in either order. In the frame's `PreExtract` phase every cached
+aside: the lib keeps its last source that did, the error is logged with
+its line, and the overlay is tried again whenever another lib is edited, so a function
+and the lib calling it can be saved in either order. In the frame's `PreExtract` phase every cached
 pipeline that uses an overlaid module is rebuilt under its own id
 (`GraphicsDevice::replace_render_pipeline`, `replace_compute_pipeline`): a lane keeps the
 id it was given and draws with the new shader from its next frame. A rebuild that fails,

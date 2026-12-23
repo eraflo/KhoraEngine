@@ -17,8 +17,9 @@
 use std::collections::HashSet;
 
 use khora_core::renderer::api::pipeline::{ComputePipelineKey, PipelineKey};
+use naga_oil::compose::get_preprocessor_data;
 
-use super::{Inner, LIB_MODULES, PIPELINE_MODULES};
+use super::{Inner, PIPELINE_MODULES};
 
 /// Returns the source the composer holds a lib from, or `None` for an unknown one.
 ///
@@ -42,11 +43,9 @@ pub(super) fn resolve_pipeline_source(inner: &Inner, name: &str) -> Option<Strin
 /// Returns the cached render-pipeline keys whose module graph transitively
 /// includes any of the `dirty` logical names (the pipeline's own module or any imported lib).
 pub(super) fn affected_render_pipelines(inner: &Inner, dirty: &[String]) -> Vec<PipelineKey> {
-    let dirty_set: HashSet<&str> = dirty.iter().map(String::as_str).collect();
-    inner
-        .render_pipelines
-        .keys()
-        .filter(|key| pipeline_depends_on(inner, key.shader, &dirty_set))
+    let keys = inner.render_pipelines.keys();
+    let affected = affected_names(inner, keys.clone().map(|key| key.shader), dirty);
+    keys.filter(|key| affected.contains(key.shader))
         .cloned()
         .collect()
 }
@@ -56,11 +55,9 @@ pub(super) fn affected_compute_pipelines(
     inner: &Inner,
     dirty: &[String],
 ) -> Vec<ComputePipelineKey> {
-    let dirty_set: HashSet<&str> = dirty.iter().map(String::as_str).collect();
-    inner
-        .compute_pipelines
-        .keys()
-        .filter(|key| pipeline_depends_on(inner, key.shader, &dirty_set))
+    let keys = inner.compute_pipelines.keys();
+    let affected = affected_names(inner, keys.clone().map(|key| key.shader), dirty);
+    keys.filter(|key| affected.contains(key.shader))
         .cloned()
         .collect()
 }
@@ -68,13 +65,23 @@ pub(super) fn affected_compute_pipelines(
 /// Returns the name of every cached shader module composed from a `dirty` source,
 /// its own or an imported lib's, whether or not a pipeline was built from it.
 pub(super) fn affected_modules(inner: &Inner, dirty: &[String]) -> HashSet<String> {
-    let dirty_set: HashSet<&str> = dirty.iter().map(String::as_str).collect();
-    inner
-        .modules
-        .keys()
-        .filter(|(name, _)| pipeline_depends_on(inner, name, &dirty_set))
-        .map(|(name, _)| name.clone())
-        .collect()
+    let names = inner.modules.keys().map(|(name, _)| name.as_str());
+    let affected = affected_names(inner, names, dirty);
+    affected.into_iter().map(str::to_owned).collect()
+}
+
+/// Returns those of the pipeline modules `names` that depend on any of `dirty`.
+///
+/// A name is looked at once, however many variants are cached under it.
+fn affected_names<'a>(
+    inner: &Inner,
+    names: impl Iterator<Item = &'a str>,
+    dirty: &[String],
+) -> HashSet<&'a str> {
+    let dirty: HashSet<&str> = dirty.iter().map(String::as_str).collect();
+    let mut names: HashSet<&str> = names.collect();
+    names.retain(|name| pipeline_depends_on(inner, name, &dirty));
+    names
 }
 
 /// Returns true if pipeline `name`'s module graph (its own source plus the transitive
@@ -85,7 +92,7 @@ pub(super) fn pipeline_depends_on(inner: &Inner, name: &str, dirty: &HashSet<&st
     }
     let mut visited: HashSet<String> = HashSet::new();
     let mut stack: Vec<String> = match resolve_pipeline_source(inner, name) {
-        Some(src) => parse_imports(&src),
+        Some(src) => imported_modules(&src),
         None => return false,
     };
     while let Some(import) = stack.pop() {
@@ -96,47 +103,18 @@ pub(super) fn pipeline_depends_on(inner: &Inner, name: &str, dirty: &HashSet<&st
             continue;
         }
         if let Some(src) = resolve_lib_source(inner, &import) {
-            stack.extend(parse_imports(&src));
+            stack.extend(imported_modules(&src));
         }
     }
     false
 }
 
-/// Returns the module path of every `#import` in a WGSL source.
+/// Returns the path of every module a WGSL source uses, as `naga_oil` reads it.
 ///
-/// An item import (`khora::std::material_textures::sample_albedo`) collapses to
-/// its module: the longest registered lib path it starts with.
-pub(super) fn parse_imports(source: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in source.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("#import") else {
-            continue;
-        };
-        let rest = rest.trim();
-        // Path token ends at whitespace or the start of a `{...}` item list.
-        let token: String = rest
-            .chars()
-            .take_while(|c| !c.is_whitespace() && *c != '{')
-            .collect();
-        let token = token.trim_end_matches("::");
-        if token.is_empty() {
-            continue;
-        }
-        out.push(longest_lib_prefix(token).unwrap_or_else(|| token.to_string()));
-    }
-    out
-}
-
-/// Returns the longest registered lib import path that is a segment-wise
-/// prefix of `token`, or `None` if none match.
-fn longest_lib_prefix(token: &str) -> Option<String> {
-    let mut best: Option<&str> = None;
-    for (path, _) in LIB_MODULES {
-        let is_prefix = token == *path || token.starts_with(&format!("{path}::"));
-        if is_prefix && best.is_none_or(|b| path.len() > b.len()) {
-            best = Some(path);
-        }
-    }
-    best.map(str::to_string)
+/// Every form counts: an item, a group, an alias, a full path in the code
+/// without `#import`, and one under a shader def that is off. A source whose
+/// imports cannot be read uses none.
+fn imported_modules(source: &str) -> Vec<String> {
+    let (_, imports, _) = get_preprocessor_data(source);
+    imports.into_iter().map(|used| used.import).collect()
 }

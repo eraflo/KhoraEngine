@@ -23,17 +23,17 @@ use khora_core::renderer::api::pipeline::{
     LayoutKey, LayoutSpec, PipelineKey, PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec,
     RenderPipelineDescriptor, RenderPipelineId,
 };
-use khora_core::renderer::api::shader::defs::ShaderDefs;
 use khora_core::renderer::api::shader::{ShaderDefScalar, ShaderVariantKey};
 use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderSourceData};
 use khora_core::renderer::error::RenderError;
 use khora_core::renderer::traits::GraphicsDevice;
 
+use super::compose::compose_module;
 use super::dependencies::resolve_pipeline_source;
 use super::libs::{catch_panic, renew_composer};
-use super::{backend_err, compose_err, Inner};
+use super::{backend_err, Inner};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use naga_oil::compose::{Composer, NagaModuleDescriptor, ShaderDefValue, ShaderType};
+use naga_oil::compose::{Composer, ShaderDefValue};
 
 /// Builds the render pipeline of `spec` on `device`, with its layouts and module.
 ///
@@ -255,7 +255,6 @@ pub(super) fn make_module(
     // Overlay (hot-reload) source wins over the embedded source.
     let source = resolve_pipeline_source(inner, name)
         .ok_or_else(|| backend_err(&format!("pipeline `{name}` not registered")))?;
-    let patched = inject_float_defs(&source);
 
     // Global defs + per-variant overlays.
     let mut defs = inner.base_defs.clone();
@@ -271,7 +270,7 @@ pub(super) fn make_module(
     }
 
     let composer = &mut inner.composer;
-    let wgsl = match catch_panic(name, || compose_wgsl(composer, name, &patched, defs)) {
+    let wgsl = match catch_panic(name, || compose_wgsl(composer, name, &source, defs)) {
         Ok(composed) => composed?,
         Err(panicked) => {
             renew_composer(inner)?;
@@ -297,15 +296,7 @@ fn compose_wgsl(
     source: &str,
     defs: HashMap<String, ShaderDefValue>,
 ) -> Result<String, RenderError> {
-    let module = composer
-        .make_naga_module(NagaModuleDescriptor {
-            source,
-            file_path: name,
-            shader_defs: defs,
-            shader_type: ShaderType::Wgsl,
-            ..Default::default()
-        })
-        .map_err(|e| compose_err(name, e))?;
+    let module = compose_module(composer, name, source, defs, &[])?;
 
     let module_info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
@@ -327,17 +318,4 @@ pub(super) fn layout_label(key: LayoutKey) -> &'static str {
         LayoutKey::Lighting => "khora_lighting_layout",
         LayoutKey::LightingBuffer => "khora_lighting_buffer_layout",
     }
-}
-
-/// Prepends the float shader constants (`SHADOW_CUBE_NEAR`) to a source as `const`s.
-///
-/// A `naga_oil` shader def holds only integers and booleans.
-pub(super) fn inject_float_defs(source: &str) -> String {
-    let mut out = String::with_capacity(source.len() + 64);
-    out.push_str(&format!(
-        "const SHADOW_CUBE_NEAR: f32 = {};\n",
-        ShaderDefs::SHADOW_CUBE_NEAR
-    ));
-    out.push_str(source);
-    out
 }

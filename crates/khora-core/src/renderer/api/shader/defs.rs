@@ -38,7 +38,10 @@ impl ShaderDefs {
     //
     // Independent of the atlas resolution, which each shadow strategy picks.
 
-    /// Near plane of the cubemap shadow projection. Must match
-    /// `Mat4::cube_face_view_proj`'s NEAR constant.
+    /// Near plane of the cubemap shadow projection.
+    ///
+    /// Must match `Mat4::cube_face_view_proj`'s NEAR constant, and the constant of
+    /// this name in the `khora::shadow::sample_cube` shader lib: a shader def holds
+    /// only integers and booleans.
     pub const SHADOW_CUBE_NEAR: f32 = 0.1;
 }
