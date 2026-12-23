@@ -18,7 +18,9 @@
 
 mod replay;
 mod scenarios;
+mod sim_log;
 mod simulation;
+mod truth;
 
 use crate::gorna::arbiter::{Arbiter, Greedy};
 

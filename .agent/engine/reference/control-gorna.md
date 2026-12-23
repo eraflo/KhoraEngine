@@ -26,7 +26,8 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
   measured by `khora-sdk`'s frame clock.
 - Frame time aimed for: `crates/khora-control/src/frame_target/` — `Cadence` (whole periods of the display:
   the slowest of the app's `FrameTarget`, heat, battery, the machine), `MachinePace` (the machine's part).
-- Scheduler: `crates/khora-control/src/scheduler/` — `lending.rs` (`lend_allocation` at the frame start),
+- Scheduler: `crates/khora-control/src/scheduler/` — `clocks.rs` (the real, game and fixed clocks, given the
+  time of each frame), `buffers.rs` (the deck and bus reused between frames), `lending.rs` (`lend_allocation` at the frame start),
   `layers.rs` (`swap_layers`, `wake_agents`), `known.rs` (each agent's place cached: a quiet frame locks no
   agent), `execution.rs` + `waves.rs` (waves split on contention), `background.rs` (the `BACKGROUND` pool).
 - Places and layers: `crates/khora-core/src/agent/layer/` (`Place`, `Layer`, `Wake`, `KEEP_EPOCHS`);

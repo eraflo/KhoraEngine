@@ -19,7 +19,7 @@
 
 use crate::agent_registry::AgentRegistry;
 use crate::scheduler::*;
-use khora_core::time::{SharedTime, Time};
+use khora_core::time::{SharedTime, Time, DEFAULT_FIXED_DELTA_SECONDS};
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use std::sync::{Arc, Mutex, RwLock};
@@ -57,7 +57,7 @@ impl Clocked {
     /// Runs one frame starting at least `seconds` of wall clock after the
     /// previous one; returns the frame's `Time`.
     fn frame_of(&mut self, seconds: f64) -> Time {
-        self.scheduler.last_frame_instant = Some(Instant::now() - Duration::from_secs_f64(seconds));
+        self.scheduler.clocks.last_frame = Some(Instant::now() - Duration::from_secs_f64(seconds));
         self.scheduler
             .run_frame(&mut self.world, Arc::clone(&self.runtime));
         *self.time.read().expect("the clock lock")
@@ -110,4 +110,22 @@ fn real_seconds_are_not_scaled() {
         (0.1..1.1).contains(&advanced),
         "a tenth of a second at quarter speed advances the real clock by a tenth: {advanced} s"
     );
+}
+
+/// **Each frame publishes the game's tick and counts itself.** A host put half a second as
+/// the fixed tick and 41 as the frame: the next frames say the game's tick, and 42 then 43.
+#[test]
+fn each_frame_publishes_the_games_tick_and_counts_itself() {
+    let mut rig = Clocked::new(1.0);
+    {
+        let mut time = rig.time.write().expect("the clock lock");
+        time.fixed_delta_seconds = 0.5;
+        time.frame = 41;
+    }
+
+    for frame in [42, 43] {
+        let time = rig.frame_of(0.01);
+        assert_eq!(time.fixed_delta_seconds, DEFAULT_FIXED_DELTA_SECONDS);
+        assert_eq!(time.frame, frame);
+    }
 }

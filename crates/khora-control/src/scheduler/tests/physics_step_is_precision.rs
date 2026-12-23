@@ -142,7 +142,7 @@ impl Rig {
     /// Runs one frame lasting `seconds` of wall clock; the frame's `Time`.
     fn frame_of(&mut self, seconds: f64) -> Time {
         let length = Duration::from_secs_f64(seconds) + Duration::from_micros(20);
-        self.scheduler.last_frame_instant = Some(Instant::now() - length);
+        self.scheduler.clocks.last_frame = Some(Instant::now() - length);
         self.run()
     }
 

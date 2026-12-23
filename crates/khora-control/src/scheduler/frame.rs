@@ -82,7 +82,7 @@ impl ExecutionScheduler {
             self.begin_frame(&runtime);
             self.begun = false;
         }
-        self.frame_start = Instant::now();
+        let now = Instant::now();
         if let Ok(mut found) = self.undeclared_deck_writes.lock() {
             found.clear();
         }
@@ -95,7 +95,7 @@ impl ExecutionScheduler {
         self.roster.refresh(&self.registry, &self.known, &inactive);
         let met = Arc::clone(self.roster.met());
 
-        let fixed_rounds = self.advance_clocks(&runtime);
+        let fixed_rounds = self.advance_clocks(now, &runtime);
 
         // Kept by the scheduler: agents do not read it through the runtime.
         let completion_map = self.completion_map();
@@ -105,8 +105,7 @@ impl ExecutionScheduler {
         self.emit_wave_plan();
 
         // Both come back empty from an earlier frame, their tables kept.
-        let mut bus = self.spare_bus.take().unwrap_or_default();
-        let mut deck = std::mem::take(&mut self.spare_deck);
+        let (mut bus, mut deck) = self.buffers.start();
 
         substrate::run_flows(world, &mut bus, &runtime);
         // Then the Views no Flow produces: the ones the host application set.
@@ -139,16 +138,7 @@ impl ExecutionScheduler {
         };
         self.run_phases(&mut run, fixed_rounds);
 
-        // Kept for the engine to drain at the I/O boundary; what it left in
-        // the deck before is dropped here, at the end of this frame.
-        let mut previous = std::mem::replace(&mut self.last_deck, deck);
-        previous.clear();
-        self.spare_deck = previous;
-        // A run off the frame may still read this bus: then it is not reused.
-        if let Ok(mut bus) = Arc::try_unwrap(bus) {
-            bus.clear();
-            self.spare_bus = Some(bus);
-        }
+        self.buffers.finish(bus, deck);
 
         self.sample_component_access(world);
     }
@@ -160,10 +150,8 @@ impl ExecutionScheduler {
     fn completion_map(&self) -> Arc<AgentCompletionMap> {
         let agent_ids = self.registry.lock_recovered().all_ids();
         let completion_map = Arc::new(AgentCompletionMap::new(&agent_ids));
-        for (&id, &due) in &self.fixed_due {
-            if due == 0 {
-                completion_map.mark(id, CompletionOutcome::Completed);
-            }
+        for id in self.clocks.owed_nothing() {
+            completion_map.mark(id, CompletionOutcome::Completed);
         }
         completion_map
     }

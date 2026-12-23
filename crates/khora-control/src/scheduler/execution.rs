@@ -59,7 +59,7 @@ impl ExecutionScheduler {
             .refresh(&self.registry, &self.known, run.inactive);
         self.roster.prepare(phase);
         let met = Arc::clone(self.roster.met());
-        let order = self.roster.order(phase, selection, &self.fixed_due);
+        let order = self.roster.order(phase, selection, &self.clocks);
         if order.is_empty() {
             return;
         }

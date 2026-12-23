@@ -13,13 +13,16 @@
 // limitations under the License.
 
 //! The evaluation: a journal decided again (`replay.rs`), the simulated
-//! engine and its scenarios (`simulation.rs`), and the loop the frame
-//! governor closes through GORNA, simulated (`closed_loop.rs`).
+//! engine and its scenarios (`simulation.rs`), what it records (`sim_log.rs`)
+//! and what its work truly takes (`truth.rs`), and the loop the frame governor
+//! closes through GORNA, simulated (`closed_loop.rs`).
 
 mod closed_loop;
 mod margin;
 mod replay;
+mod sim_log;
 mod simulation;
+mod truth;
 
 use std::time::Duration;
 

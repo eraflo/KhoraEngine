@@ -423,3 +423,129 @@ fn planning_switches_less_without_overrunning_more() {
         "fewer row changes over the scenarios: {planned_changes} against {unplanned_changes}"
     );
 }
+
+/// **A decision's rows run from the second frame after it, and only then count as a
+/// change.** `render`'s best row, 6 ms, takes half as much again as it quotes; with a
+/// steady 1 ms and a 2 ms host part, every frame lasts 12 ms from the first one, and
+/// running that row from the start is no change. A 12 ms host part brings the governor to
+/// decide: the frame starting at its last decision still lasts 22 ms, the next one 15 with
+/// `render` at its floor, and that is the one change, of the second agent.
+#[test]
+fn a_decisions_rows_run_from_the_second_frame_after_it() {
+    let mut render = SimAgent::new(
+        "render",
+        vec![(LowPower, 2_000, 0.3), (HighPerformance, 6_000, 1.0)],
+    );
+    render.bias = vec![1.0, 1.5];
+    let mut agents = steady();
+    agents.push(render);
+    let mut sim = engine(GovernorConfig::default(), agents, 2.0);
+
+    sim.run_for(1.0);
+    assert!(
+        sim.frames().iter().all(|frame| frame.time == ms(12.0)),
+        "{:?}",
+        sim.frames()
+    );
+    assert_eq!(sim.switches(), &[], "no row changed");
+
+    sim.set_host(ms(12.0));
+    sim.run_for(3.0);
+
+    let decided = sim.decisions().last().expect("the governor decides").at;
+    assert_eq!(sim.switches(), &[(decided + ms(22.0), 1)]);
+    let after: Vec<Duration> = (sim.frames().iter())
+        .filter(|frame| frame.at >= decided)
+        .map(|frame| frame.time)
+        .collect();
+    assert_eq!(after[0], ms(22.0), "lent at its start, run after it");
+    assert!(after[1..].iter().all(|&time| time == ms(15.0)), "{after:?}");
+}
+
+/// **Only a set planning beyond the frame has margins, one a round.** Twenty noisy
+/// seconds: the planned sets record a margin for the first epoch and one for each
+/// decision after it, some of them wider than nothing; the others record none.
+#[test]
+fn only_a_set_planning_beyond_the_frame_has_margins_one_a_round() {
+    for arbiters in Arbiters::ALL {
+        let mut sim = Simulation::new(
+            GovernorConfig::default(),
+            three_rows_each(),
+            ms(4.0),
+            arbiters,
+            11,
+        )
+        .with_noise(0.2);
+        sim.run_for(10.0);
+        sim.set_load(0, 2.0);
+        sim.run_for(10.0);
+
+        let rounds = sim.decisions().len() + 1;
+        assert!(rounds > 1, "{arbiters:?} decided");
+        assert_eq!(sim.metrics().decisions, rounds, "{arbiters:?}");
+        let margins = sim.margins();
+        if matches!(arbiters, Arbiters::Planned | Arbiters::PlannedOnQuotes) {
+            assert_eq!(margins.len(), rounds, "{arbiters:?}");
+            assert!(
+                margins.iter().any(|&margin| margin > Duration::ZERO),
+                "{arbiters:?}: {margins:?}"
+            );
+        } else {
+            assert_eq!(margins, &[], "{arbiters:?}");
+        }
+    }
+}
+
+/// **A load is never below zero, and one for no agent is ignored.** The steady 1 ms agent
+/// beside a 2 ms host part, its load negative or no number, takes nothing: frames last
+/// the host part. A load set for an agent the simulation does not hold changes nothing.
+#[test]
+fn a_load_is_never_below_zero_and_one_for_no_agent_is_ignored() {
+    for load in [-3.0, f64::NAN] {
+        let mut sim = engine(GovernorConfig::default(), steady(), 2.0);
+        sim.set_load(1, 5.0);
+        sim.run_for(0.05);
+        assert!(
+            sim.frames().iter().all(|frame| frame.time == ms(3.0)),
+            "{:?}",
+            sim.frames()
+        );
+
+        let before = sim.frames().len();
+        sim.set_load(0, load);
+        sim.run_for(0.05);
+        let after = &sim.frames()[before..];
+        assert!(!after.is_empty());
+        assert!(
+            after.iter().all(|frame| frame.time == ms(2.0)),
+            "a load of {load}: {after:?}"
+        );
+    }
+}
+
+/// **A load steps when it moves by more than a tenth at once, up or down.** Once the
+/// governor has decided, a hitch right after `render`'s load moves from ×1 is a steady
+/// overrun when the load moved by a twentieth, and is not when it moved by three twentieths.
+#[test]
+fn a_load_steps_when_it_moves_by_more_than_a_tenth_at_once() {
+    for (load, steady) in [(0.85, 0), (0.95, 1), (1.05, 1), (1.15, 0)] {
+        let mut sim = engine(GovernorConfig::default(), three_rows_each(), 20.0);
+        sim.run_for(3.0);
+        assert!(!sim.decisions().is_empty(), "the governor decided");
+        sim.set_host(ms(2.0));
+        sim.run_for(3.0);
+        let settled = sim.metrics();
+
+        sim.set_load(0, load);
+        sim.hitch(Duration::from_millis(50));
+        sim.run_for(0.3);
+
+        let metrics = sim.metrics();
+        assert_eq!(metrics.frames_over, settled.frames_over + 1, "×{load}");
+        assert_eq!(
+            metrics.frames_over_steady - settled.frames_over_steady,
+            steady,
+            "×{load}"
+        );
+    }
+}

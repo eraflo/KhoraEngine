@@ -104,7 +104,7 @@ fn the_fixed_step_is_read_from_the_place_each_frame() {
     // One frame lasting a tick of wall clock, a hair over so float rounding
     // never drops it.
     let mut one_tick = |scheduler: &mut crate::scheduler::ExecutionScheduler| {
-        scheduler.last_frame_instant = Some(Instant::now() - tick - Duration::from_micros(20));
+        scheduler.clocks.last_frame = Some(Instant::now() - tick - Duration::from_micros(20));
         scheduler.run_frame(&mut world, Arc::clone(&runtime));
         taken(&log).ran.len()
     };

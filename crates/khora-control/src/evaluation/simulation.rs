@@ -25,6 +25,8 @@ use khora_core::agent::gorna::{AdaptationMode, AgentHints, AgentId, StrategyId};
 use khora_core::agent::AgentImportance;
 use khora_core::lane::cost::{Cost, PerDevice, PerLink};
 
+use super::sim_log::SimLog;
+use super::truth::Truth;
 use super::Arbiters;
 use crate::cost_model::ComplexityClass;
 use crate::dcc_service::FRAME_TIME_MIN_SAMPLES;
@@ -37,15 +39,6 @@ use crate::governor::{FrameGovernor, GovernorConfig};
 
 /// How long a switch of row takes to prepare, when the agent does not say.
 const DEFAULT_PREPARE: u64 = 2_000;
-
-/// How long the governor is given to answer a change of load.
-const LOAD_STEP_ANSWER: Duration = Duration::from_millis(500);
-
-/// The shortest frame.
-const MIN_FRAME: Duration = Duration::from_micros(1);
-
-/// The weight of an `Important` agent, as the arbiter weighs it.
-const WEIGHT: f64 = 0.75;
 
 /// The DCC's tick, in frame time: 20 Hz.
 const TICK: Duration = Duration::from_millis(50);
@@ -197,43 +190,21 @@ pub struct Simulation {
     /// What the planned set learns of each row's measured time against its
     /// quote; `None` for a set that plans on the quotes.
     book: Option<CostBook>,
-    /// The epoch of the allocation last lent: the rows run under it.
-    lent: Epoch,
-    agents: Vec<SimAgent>,
-    /// The frame's time outside every agent.
-    host: Duration,
-    /// What multiplies each agent's true cost.
-    loads: Vec<f64>,
-    /// How much a true cost varies from one frame to the next, relative.
-    noise: f64,
-    /// The noise's generator.
-    random: u64,
-    /// The latest allocation decided: the one in force at the DCC.
-    decided: Allocation,
+    agents: Vec<Running>,
+    /// What the work truly takes.
+    truth: Truth,
+    /// The last epoch decided.
+    epoch: Epoch,
+    /// Whether the allocation in force at the DCC leaves some agent above its floor.
+    lever: bool,
     /// An allocation published, lent at the next frame start.
     published: Option<Allocation>,
-    /// The rows chosen at the last lend: they run from the next frame on.
-    chosen: Vec<usize>,
-    /// The rows the frames run.
-    running: Vec<usize>,
-    hitch: Option<Duration>,
+    /// The epoch of the allocation last lent: the rows run under it.
+    lent: Epoch,
+    /// The frame time elapsed.
     clock: Duration,
-    epoch: u64,
-    decisions: Vec<SimDecision>,
-    /// When a load stepped.
-    load_changes: Vec<Duration>,
-    frames: Vec<SimFrame>,
-    switches: Vec<(Duration, usize)>,
-    /// The margin each round was planned with.
-    margins: Vec<Duration>,
-    /// How long each round took to decide, on the wall clock.
-    decision_times: Vec<Duration>,
-    refusals: usize,
-    /// The weighed quality of the rows each frame ran, summed.
-    quality: f64,
-    /// The quotes' relative error against the true costs of the rows run,
-    /// summed, and how many were summed.
-    error: (f64, u64),
+    /// What the run measures.
+    log: SimLog,
 }
 
 impl Simulation {
@@ -249,89 +220,75 @@ impl Simulation {
         arbiters: Arbiters,
         seed: u64,
     ) -> Self {
-        let mut sim = Self {
-            governor: FrameGovernor::new(cfg),
-            arbiter: arbiters.arbiter(),
-            // Each agent's true cost grows with its load, linearly.
-            planner: matches!(arbiters, Arbiters::Planned | Arbiters::PlannedOnQuotes).then(|| {
+        // Each agent's true cost grows with its load, linearly.
+        let planner =
+            matches!(arbiters, Arbiters::Planned | Arbiters::PlannedOnQuotes).then(|| {
                 let mut planner = Planner::new(PlanningConfig::default());
                 for agent in &agents {
                     planner.observe_class(AgentId::new(agent.name), ComplexityClass::Linear);
                 }
                 planner
-            }),
+            });
+        let mut sim = Self {
+            governor: FrameGovernor::new(cfg),
+            arbiter: arbiters.arbiter(),
+            planner,
             book: (arbiters == Arbiters::Planned).then(|| CostBook::new(CostBookConfig::default())),
-            lent: Epoch(0),
-            loads: vec![1.0; agents.len()],
-            agents,
-            host,
-            noise: 0.0,
-            random: scramble(seed),
-            decided: Allocation {
-                epoch: Epoch(0),
-                trigger: Trigger::Initial,
-                envelopes: Vec::new(),
-                pins: Vec::new(),
-                allowed: Vec::new(),
-                price: None,
-                lever: false,
-                late: Vec::new(),
-            },
+            agents: (agents.into_iter())
+                .map(|agent| Running {
+                    agent,
+                    load: 1.0,
+                    chosen: 0,
+                    row: 0,
+                })
+                .collect(),
+            truth: Truth::new(host, seed),
+            epoch: Epoch(0),
+            lever: false,
             published: None,
-            chosen: Vec::new(),
-            running: Vec::new(),
-            hitch: None,
+            lent: Epoch(0),
             clock: Duration::ZERO,
-            epoch: 0,
-            decisions: Vec::new(),
-            load_changes: Vec::new(),
-            frames: Vec::new(),
-            switches: Vec::new(),
-            margins: Vec::new(),
-            decision_times: Vec::new(),
-            refusals: 0,
-            quality: 0.0,
-            error: (0.0, 0),
+            log: SimLog::default(),
         };
         let first = sim.allocate(Trigger::Initial, sim.governor.multiplier());
-        sim.chosen = (sim.agents.iter().zip(&sim.loads))
-            .map(|(agent, &load)| agent.runs(&first, load))
-            .collect();
-        sim.running = sim.chosen.clone();
+        for running in &mut sim.agents {
+            running.chosen = running.agent.runs(&first, running.load);
+            running.row = running.chosen;
+        }
         sim.lent = first.epoch;
-        sim.decided = first;
+        sim.lever = first.lever;
         sim
     }
 
     /// Returns the same engine whose true costs vary by `noise`, relative: each
     /// frame, each cost is drawn within ±`noise` of its mean.
     pub fn with_noise(mut self, noise: f64) -> Self {
-        self.noise = noise.max(0.0);
+        self.truth.set_noise(noise);
         self
     }
 
     /// Sets the frame's time outside every agent, from the next frame on.
     pub fn set_host(&mut self, host: Duration) {
-        self.host = host;
+        self.truth.set_host(host);
     }
 
     /// Multiplies agent `agent`'s true cost by `load`, from the next frame
     /// on. An agent the simulation does not hold is ignored.
     pub fn set_load(&mut self, agent: usize, load: f64) {
-        if let Some(slot) = self.loads.get_mut(agent) {
+        if let Some(running) = self.agents.get_mut(agent) {
             let load = load.max(0.0);
             // A step, not a ramp: the load moves by more than a tenth at
             // once.
-            if (load - *slot).abs() > 0.1 * *slot {
-                self.load_changes.push(self.clock);
+            if (load - running.load).abs() > 0.1 * running.load {
+                self.log.load_steps.push(self.clock);
             }
-            *slot = load;
+            running.load = load;
         }
     }
 
     /// Makes the next frame last `frame`.
     pub fn hitch(&mut self, frame: Duration) {
-        self.hitch = Some(frame);
+        self.truth.hitch(frame);
     }
 
     /// Runs for `secs` seconds of frame time, a DCC tick at a time.
@@ -354,100 +311,44 @@ impl Simulation {
 
     /// Returns every decision of the governor so far.
     pub fn decisions(&self) -> &[SimDecision] {
-        &self.decisions
+        &self.log.decisions
     }
 
     /// Returns every frame so far.
     pub fn frames(&self) -> &[SimFrame] {
-        &self.frames
+        &self.log.frames
     }
 
     /// Returns each row change: when, and which agent.
     pub fn switches(&self) -> &[(Duration, usize)] {
-        &self.switches
+        &self.log.switches
     }
 
     /// Returns the margin each round was planned with, in order, the first epoch's
     /// included; empty for a set that plans nothing beyond the frame.
     pub fn margins(&self) -> &[Duration] {
-        &self.margins
+        &self.log.margins
     }
 
     /// Returns what the run so far measures.
     pub fn metrics(&self) -> SimMetrics {
-        let frames = self.frames.len() as u64;
-        let minutes = self.clock.as_secs_f64() / 60.0;
-        let decided = self.decision_times.len();
-        SimMetrics {
-            frames,
-            frames_over: (self.frames.iter())
-                .filter(|frame| frame.time > setpoint())
-                .count() as u64,
-            frames_over_steady: (self.frames.iter())
-                .filter(|frame| frame.time > setpoint())
-                .filter(|frame| {
-                    self.decisions
-                        .first()
-                        .is_some_and(|first| frame.at >= first.at)
-                })
-                .filter(|frame| {
-                    !(self.load_changes.iter()).any(|changed| {
-                        frame.at >= *changed && frame.at < *changed + LOAD_STEP_ANSWER
-                    })
-                })
-                .count() as u64,
-            worst_frame: (self.frames.iter())
-                .map(|frame| frame.time)
-                .max()
-                .unwrap_or_default(),
-            quality_mean: if frames == 0 {
-                0.0
-            } else {
-                self.quality / frames as f64
-            },
-            row_changes_per_minute: if minutes > 0.0 {
-                self.switches.len() as f64 / minutes
-            } else {
-                0.0
-            },
-            prediction_error: if self.error.1 == 0 {
-                0.0
-            } else {
-                self.error.0 / self.error.1 as f64
-            },
-            decision_time_mean: (self.decision_times.iter())
-                .sum::<Duration>()
-                .checked_div(decided as u32)
-                .unwrap_or_default(),
-            decision_time_max: (self.decision_times.iter())
-                .copied()
-                .max()
-                .unwrap_or_default(),
-            refusals: self.refusals,
-            decisions: decided,
-        }
+        self.log.metrics(self.clock)
     }
 
     /// Returns the allocation the arbiter decides for a target of `multiplier` × the
     /// setpoint.
     fn allocate(&mut self, trigger: Trigger, multiplier: f32) -> Allocation {
-        self.epoch += 1;
-        let epoch = Epoch(self.epoch);
-        let mut bids: Vec<Bid> = (self.agents.iter().enumerate())
-            .map(|(index, agent)| {
-                agent.bid(
-                    epoch,
-                    self.running.get(index).copied().unwrap_or(0),
-                    self.loads[index],
-                )
-            })
+        self.epoch = Epoch(self.epoch.0 + 1);
+        let epoch = self.epoch;
+        let mut bids: Vec<Bid> = (self.agents.iter())
+            .map(|running| (running.agent).bid(epoch, running.row, running.load))
             .collect();
         let offers: Vec<Offer> = bids.iter().map(|bid| bid.offer.clone()).collect();
         let planning = (self.planner.as_ref())
             .map(|planner| planner.planning(&offers, epoch))
             .unwrap_or_default();
         if self.planner.is_some() {
-            self.margins.push(planning.margin);
+            self.log.margins.push(planning.margin);
         }
         // The planned set plans each row at the time the book learnt it
         // takes; the others at its quote.
@@ -484,48 +385,38 @@ impl Simulation {
                 caution,
             },
         );
-        self.decision_times.push(started.elapsed());
-        self.refusals += decision.refused.len();
+        (self.log).round(started.elapsed(), decision.refused.len());
         decision.allocation
     }
 
     /// Runs one frame: the rows chosen at the previous lend run, the allocation
     /// published since is lent, and the governor observes the frame.
     fn frame(&mut self) -> Duration {
-        let mut switched = vec![false; self.agents.len()];
-        for (agent, (&running, &chosen)) in self.running.iter().zip(&self.chosen).enumerate() {
-            if running != chosen {
-                self.switches.push((self.clock, agent));
-                switched[agent] = true;
-            }
-        }
-        self.running = self.chosen.clone();
-        if let Some(allocation) = self.published.take() {
+        let published = self.published.take();
+        if let Some(allocation) = &published {
             self.lent = allocation.epoch;
-            self.chosen = (self.agents.iter().zip(&self.loads))
-                .map(|(agent, &load)| agent.runs(&allocation, load))
-                .collect();
         }
         let mut agents_time = Duration::ZERO;
         let mut reports = Vec::with_capacity(self.agents.len());
-        for (index, switched) in switched.into_iter().enumerate() {
-            let row = self.running[index];
-            let agent = &self.agents[index];
+        for (index, running) in self.agents.iter_mut().enumerate() {
+            let switched = running.row != running.chosen;
+            if switched {
+                self.log.switches.push((self.clock, index));
+            }
+            running.row = running.chosen;
+            if let Some(allocation) = &published {
+                running.chosen = running.agent.runs(allocation, running.load);
+            }
+            let (agent, row) = (&running.agent, running.row);
             // The lane's quote follows its load, as its cost() follows its
             // workload; what it truly takes is that, biased, and drawn.
-            let quote = agent.quote(row).as_secs_f64() * self.loads[index];
-            let mean = quote * agent.bias(row);
-            let drawn = mean * (1.0 + self.noise * uniform(&mut self.random));
-            let truth = Duration::from_secs_f64(drawn.max(0.0));
-            if !truth.is_zero() {
-                let factor = (self.book.as_ref()).map_or(1.0, |book| {
-                    book.correction(AgentId::new(agent.name), agent.rows[row].0)
-                        .factor
-                });
-                self.error.0 += (factor * quote - truth.as_secs_f64()).abs() / truth.as_secs_f64();
-                self.error.1 += 1;
-            }
-            self.quality += WEIGHT * f64::from(agent.rows[row].2);
+            let quote = agent.quote(row).as_secs_f64() * running.load;
+            let truth = self.truth.draw(quote * agent.bias(row));
+            let factor = (self.book.as_ref()).map_or(1.0, |book| {
+                book.correction(AgentId::new(agent.name), agent.rows[row].0)
+                    .factor
+            });
+            self.log.row_ran(agent.rows[row].2, factor * quote, truth);
             agents_time += truth;
             // The quote stands for the workload; a row's preparation is
             // reported on its first run after a switch.
@@ -546,11 +437,7 @@ impl Simulation {
                 message: None,
             });
         }
-        // A frame takes some time, however light it is: a tick of frames
-        // that took none would never end.
-        let time = (self.hitch.take())
-            .unwrap_or(self.host + agents_time)
-            .max(MIN_FRAME);
+        let time = self.truth.frame(agents_time);
         let kept = self.governor.observe(time, setpoint());
         if let Some(book) = self.book.as_mut() {
             for report in &reports {
@@ -566,7 +453,7 @@ impl Simulation {
                 planner.observe_frame(kept, setpoint());
             }
         }
-        self.frames.push(SimFrame {
+        self.log.frames.push(SimFrame {
             at: self.clock,
             time,
         });
@@ -581,42 +468,34 @@ impl Simulation {
         while ticked < TICK {
             ticked += self.frame();
         }
-        if self.frames.len() < FRAME_TIME_MIN_SAMPLES {
+        if self.log.frames.len() < FRAME_TIME_MIN_SAMPLES {
             return;
         }
-        let no_lever = !self.decided.lever;
-        if let Some(multiplier) = self.governor.decide(setpoint(), no_lever) {
+        if let Some(multiplier) = self.governor.decide(setpoint(), !self.lever) {
             let allocation = self.allocate(Trigger::FrameGovernor, multiplier);
-            self.decisions.push(SimDecision {
+            self.log.decisions.push(SimDecision {
                 at: self.clock,
                 multiplier,
                 lever: allocation.lever,
             });
-            self.decided = allocation.clone();
+            self.lever = allocation.lever;
             self.published = Some(allocation);
         }
     }
 }
 
+/// An agent of a running simulation.
+struct Running {
+    agent: SimAgent,
+    /// What multiplies its true cost.
+    load: f64,
+    /// The row it chose at the last lend: it runs from the next frame on.
+    chosen: usize,
+    /// The row the frames run.
+    row: usize,
+}
+
 /// Returns the governor's setpoint: a 60 Hz frame.
-fn setpoint() -> Duration {
+pub(super) fn setpoint() -> Duration {
     Duration::from_secs_f64(1.0 / 60.0)
-}
-
-/// Spreads `seed` over the generator's bits (`SplitMix64`), never zero.
-fn scramble(seed: u64) -> u64 {
-    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    (z ^ (z >> 31)).max(1)
-}
-
-/// Returns the next draw of `state` (`xorshift64`), uniform in [-1, 1].
-fn uniform(state: &mut u64) -> f64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    (x >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
 }

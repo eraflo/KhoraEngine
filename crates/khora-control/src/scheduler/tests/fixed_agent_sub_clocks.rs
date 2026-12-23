@@ -181,7 +181,7 @@ impl Rig {
     /// Runs one frame lasting `seconds` of wall clock.
     fn frame_of(&mut self, seconds: f64) {
         let length = Duration::from_secs_f64(seconds) + Duration::from_micros(20);
-        self.scheduler.last_frame_instant = Some(Instant::now() - length);
+        self.scheduler.clocks.last_frame = Some(Instant::now() - length);
         self.scheduler
             .run_frame(&mut self.world, Arc::clone(&self.runtime));
         let time = *self.time.read().expect("the clock lock");

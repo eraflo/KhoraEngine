@@ -107,7 +107,7 @@ fn frame_of(
     seconds: f64,
 ) -> u32 {
     let length = Duration::from_secs_f64(seconds) + Duration::from_micros(20);
-    scheduler.last_frame_instant = Some(Instant::now() - length);
+    scheduler.clocks.last_frame = Some(Instant::now() - length);
     scheduler.run_frame(world, Arc::clone(runtime));
     time.read().expect("the clock lock").fixed_steps
 }

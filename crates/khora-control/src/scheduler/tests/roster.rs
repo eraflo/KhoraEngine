@@ -92,7 +92,7 @@ fn ran(log: &RunLog) -> Vec<&'static str> {
 fn one_tick(scheduler: &mut ExecutionScheduler, world: &mut World, runtime: &Arc<Runtime>) {
     let tick = Duration::from_secs_f32(DEFAULT_FIXED_DELTA_SECONDS);
     // A hair over a tick, so float rounding never drops it.
-    scheduler.last_frame_instant = Some(Instant::now() - tick - Duration::from_micros(20));
+    scheduler.clocks.last_frame = Some(Instant::now() - tick - Duration::from_micros(20));
     scheduler.run_frame(world, Arc::clone(runtime));
 }
 
@@ -138,7 +138,7 @@ fn ticks(
     ticks: u32,
 ) {
     let length = Duration::from_secs_f32(DEFAULT_FIXED_DELTA_SECONDS) * ticks;
-    scheduler.last_frame_instant = Some(Instant::now() - length - Duration::from_micros(20));
+    scheduler.clocks.last_frame = Some(Instant::now() - length - Duration::from_micros(20));
     scheduler.run_frame(world, Arc::clone(runtime));
 }
 

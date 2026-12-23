@@ -15,6 +15,7 @@
 //! The frame's roster: the agents of the families on, and the order each phase
 //! runs them in, kept from frame to frame until what decides them changes.
 
+use super::clocks::FrameClocks;
 use super::known::{KnownAgents, MetAgent};
 use super::AgentSelection;
 use crate::agent_registry::AgentRegistry;
@@ -122,13 +123,13 @@ impl Roster {
 
     /// Returns the agents of `phase` that `selection` runs, in their order.
     ///
-    /// A fixed round runs the fixed agents still owed more than `round` sub-steps in
-    /// `fixed_due`. Call [`prepare`](Self::prepare) first: an unprepared phase runs none.
+    /// A fixed round runs the fixed agents still owed more than `round` sub-steps by
+    /// `clocks`. Call [`prepare`](Self::prepare) first: an unprepared phase runs none.
     pub(super) fn order(
         &self,
         phase: ExecutionPhase,
         selection: AgentSelection,
-        fixed_due: &HashMap<AgentId, u32>,
+        clocks: &FrameClocks,
     ) -> Cow<'_, [usize]> {
         let Some(order) = self.phases.get(&phase) else {
             return Cow::Borrowed(&[]);
@@ -137,8 +138,7 @@ impl Roster {
             AgentSelection::All => Cow::Borrowed(&order.all),
             AgentSelection::ExcludeFixed => Cow::Borrowed(&order.once),
             AgentSelection::FixedRound(round) => {
-                let owed =
-                    |i: usize| (fixed_due.get(&self.met[i].1.id)).is_some_and(|&due| due > round);
+                let owed = |i: usize| clocks.owes(self.met[i].1.id, round);
                 if order.fixed.iter().all(|&i| owed(i)) {
                     Cow::Borrowed(&order.fixed)
                 } else {

@@ -18,23 +18,24 @@
 use crate::agent_registry::AgentRegistry;
 use crate::budget_channel::BudgetChannel;
 use crate::worker_pool::WorkerPool;
+use buffers::FrameBuffers;
+use clocks::FrameClocks;
 use crossbeam_channel::Sender;
 use khora_core::agent::completion::{AgentCompletionMap, CompletionOutcome};
 use khora_core::agent::dependency::DependencyKind;
 use khora_core::agent::gorna::AgentId;
 use khora_core::agent::{AgentDependency, ExecutionPhase};
-use khora_core::lane::{LaneBus, OutputDeck};
+use khora_core::lane::OutputDeck;
 use khora_core::telemetry::TelemetryEvent;
 use khora_core::Runtime;
 use known::{Known, KnownAgents};
 use lending::Ledger;
 use roster::Roster;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 use waves::{build_wave_metas, partition_waves};
 
 mod background;
+mod buffers;
 mod clocks;
 mod execution;
 mod frame;
@@ -82,32 +83,15 @@ pub struct ExecutionScheduler {
     /// What the frame starts took from the channel, and what each agent was handed of it.
     ledger: Ledger,
     phase_order: Vec<ExecutionPhase>,
-    frame_start: Instant,
-    /// The last frame's output deck, kept for the engine's I/O boundary to drain.
-    last_deck: OutputDeck,
-    /// The deck before it, emptied: the one the next frame writes into.
-    spare_deck: OutputDeck,
-    /// The last frame's bus, emptied, when no work off the frame still held it.
-    spare_bus: Option<LaneBus>,
+    /// The last frame's deck, and what the next frame starts from.
+    buffers: FrameBuffers,
     /// The observation tunnel to the DCC, for run reports and component access
     /// snapshots; `None` when telemetry is off.
     telemetry: Option<Sender<TelemetryEvent>>,
     /// Monotonic frame counter, used to throttle low-rate telemetry sampling.
     frame_counter: u64,
-    /// Wall-clock instant of the previous `run_frame`, used to derive the
-    /// real per-frame delta. `None` on the very first frame.
-    last_frame_instant: Option<Instant>,
-    /// Simulated time, in seconds, carried over on the game's clock: what is left once
-    /// whole ticks are consumed.
-    sim_accumulator: f32,
-    /// Per fixed agent, the ticked time, in seconds, it has not stepped through yet.
-    ///
-    /// Fed only by ticks, so it never holds time the game's clock has not passed. One
-    /// clock per agent: each cuts the same time at its own step.
-    fixed_clocks: HashMap<AgentId, f32>,
-    /// This frame's sub-steps per fixed agent, read by the fixed-update
-    /// sub-loop's [`AgentSelection::FixedRound`].
-    fixed_due: HashMap<AgentId, u32>,
+    /// The real clock, the game's, and each fixed agent's.
+    clocks: FrameClocks,
     /// When `true`, agents whose contentions are disjoint share concurrent
     /// waves; when `false` (default) every agent is a wave of its own.
     parallel_execution: bool,
@@ -140,16 +124,10 @@ impl ExecutionScheduler {
             budget_channel: BudgetChannel::new(),
             ledger: Ledger::default(),
             phase_order: ExecutionPhase::DEFAULT_ORDER.to_vec(),
-            frame_start: Instant::now(),
-            last_deck: OutputDeck::new(),
-            spare_deck: OutputDeck::new(),
-            spare_bus: None,
+            buffers: FrameBuffers::default(),
             telemetry: None,
             frame_counter: 0,
-            last_frame_instant: None,
-            sim_accumulator: 0.0,
-            fixed_clocks: HashMap::new(),
-            fixed_due: HashMap::new(),
+            clocks: FrameClocks::default(),
             parallel_execution: false,
             pool: WorkerPool::new(default_pool_size()),
             undeclared_deck_writes: Mutex::new(Vec::new()),
@@ -261,7 +239,7 @@ impl ExecutionScheduler {
 
     /// Returns the last frame's [`OutputDeck`], for the engine to drain at the I/O boundary.
     pub fn deck_mut(&mut self) -> &mut OutputDeck {
-        &mut self.last_deck
+        self.buffers.deck_mut()
     }
 
     /// Returns a reference to the budget channel for the DCC to send budgets.
