@@ -12,24 +12,29 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The DCC service: its thread, what it ingests, its forecast, its frame
-//! governor, and the order it initializes agents in. The protocol it speaks
-//! to the agents is in `protocol.rs`; when it opens an epoch, in `epochs.rs`;
-//! how the governor drives the multiplier in `frame_governor.rs`, the frame
+//! The DCC service: its thread, what it ingests, its frame governor, and the
+//! order it initializes agents in. The protocol it speaks to the agents is in
+//! `protocol.rs`; when it opens an epoch, in `epochs.rs`; the frame its cost
+//! models forecast, in `forecast.rs`; how the governor drives the multiplier
+//! in `frame_governor.rs`, when it may decide in `governing.rs`, the frame
 //! time it aims for in `frame_target.rs`, how the machine's pace follows the
-//! frames in `pace_in_the_loop.rs`, and the hardware monitor its thread
-//! reads in `hardware_monitor.rs`; what it learns
+//! frames in `pace_in_the_loop.rs`, the GPU's load in `gpu_load.rs`, and the
+//! hardware monitor its thread reads in `hardware_monitor.rs`; what it learns
 //! of the machine, seeded and published, in `learnt_costs.rs`; what it tells
 //! a tool of its last decision, in `decision_watch.rs`; the journal it keeps
-//! while its decisions are recorded, in `recording.rs`; how a replay is
-//! replaced or stopped while it runs, in `replay_handover.rs`. The loop the
+//! while its decisions are recorded, in `recording.rs`, and the frames that
+//! journal sums up, in `epoch_frames.rs`; how a replay is replaced or stopped
+//! while it runs, in `replay_handover.rs`. The loop the
 //! governor closes through GORNA, simulated, is pinned by the evaluation's
 //! own tests.
 
 mod decision_watch;
+mod epoch_frames;
 mod epochs;
+mod forecast;
 mod frame_governor;
 mod frame_target;
+mod governing;
 mod gpu_load;
 mod hardware_monitor;
 mod learnt_costs;
@@ -38,9 +43,7 @@ mod protocol;
 mod recording;
 mod replay_handover;
 
-use super::forecast::forecast_frame_ms;
 use super::*;
-use crate::cost_model::CostModel;
 use khora_core::agent::gorna::protocol::{
     Allocation, CostBasis, Envelope, Epoch, FrameReport, Offer, OfferRequest, OfferRow, Report,
     Trigger,
@@ -494,107 +497,6 @@ fn test_dcc_metric_ingestion_smoke() {
 
     thread::sleep(Duration::from_millis(50));
     dcc.stop();
-}
-
-/// **The forecast sums the agents' models on the critical path**: serial, a
-/// frame costs every model at its workload; in one wave, the slowest.
-#[test]
-fn the_forecast_sums_agent_models_on_the_critical_path() {
-    // No models yet → nothing to anticipate.
-    let mut models: HashMap<AgentId, CostModel> = HashMap::new();
-    let mut workloads: HashMap<AgentId, f64> = HashMap::new();
-    assert!(forecast_frame_ms(&models, &workloads, &[], &[]).is_none());
-
-    // Renderer: linear 3·n; Physics: linear 2·n; both at n = 100.
-    let mut renderer = CostModel::new(16);
-    let mut physics = CostModel::new(16);
-    for n in [10.0, 20.0, 40.0] {
-        renderer.record(n, 3.0 * n);
-        physics.record(n, 2.0 * n);
-    }
-    models.insert(AgentId::new("renderer"), renderer);
-    models.insert(AgentId::new("physics"), physics);
-    workloads.insert(AgentId::new("renderer"), 100.0);
-    workloads.insert(AgentId::new("physics"), 100.0);
-
-    // Serial (empty plan): 300 + 200 = 500ms (within fit tolerance).
-    let total = forecast_frame_ms(&models, &workloads, &[], &[]).expect("a fit is available");
-    assert!((total - 500.0).abs() < 1.0, "serial forecast = {total}");
-
-    // Concurrent wave [Renderer, Physics]: critical path = max(300, 200).
-    let plan = vec![vec![AgentId::new("renderer"), AgentId::new("physics")]];
-    let concurrent =
-        forecast_frame_ms(&models, &workloads, &plan, &[]).expect("a fit is available");
-    assert!(
-        (concurrent - 300.0).abs() < 1.0,
-        "concurrent forecast = {concurrent}"
-    );
-}
-
-/// **The forecast leaves an agent at the background off the frame.**
-///
-/// The renderer costs 3·n and the oven 2·n, both at n = 100: the oven runs off
-/// the frame, so the frame is forecast at the renderer's 300 ms, serial or with
-/// the oven in the wave plan.
-#[test]
-fn the_forecast_leaves_an_agent_at_the_background_off_the_frame() {
-    let mut renderer = CostModel::new(16);
-    let mut oven = CostModel::new(16);
-    for n in [10.0, 20.0, 40.0] {
-        renderer.record(n, 3.0 * n);
-        oven.record(n, 2.0 * n);
-    }
-    let models: HashMap<AgentId, CostModel> = [
-        (AgentId::new("renderer"), renderer),
-        (AgentId::new("oven"), oven),
-    ]
-    .into();
-    let workloads: HashMap<AgentId, f64> = [
-        (AgentId::new("renderer"), 100.0),
-        (AgentId::new("oven"), 100.0),
-    ]
-    .into();
-    let background = [AgentId::new("oven")];
-
-    let serial =
-        forecast_frame_ms(&models, &workloads, &[], &background).expect("a fit is available");
-    assert!((serial - 300.0).abs() < 1.0, "serial forecast = {serial}");
-
-    let planned = vec![vec![AgentId::new("renderer")], vec![AgentId::new("oven")]];
-    let with_a_plan =
-        forecast_frame_ms(&models, &workloads, &planned, &background).expect("a fit is available");
-    assert!(
-        (with_a_plan - 300.0).abs() < 1.0,
-        "forecast with a plan = {with_a_plan}"
-    );
-}
-
-/// **Each agent is forecast at its own workload.**
-///
-/// The renderer last drew 100 items (3·n = 300 ms), physics last stepped 10
-/// bodies (2·n = 20 ms): 320 ms. One workload shared by every agent would
-/// forecast both at whichever agent reported last — 500 ms or 50 ms.
-#[test]
-fn each_agent_is_forecast_at_its_own_workload() {
-    let mut renderer = CostModel::new(16);
-    let mut physics = CostModel::new(16);
-    for n in [10.0, 20.0, 40.0] {
-        renderer.record(n, 3.0 * n);
-        physics.record(n, 2.0 * n);
-    }
-    let models: HashMap<AgentId, CostModel> = [
-        (AgentId::new("renderer"), renderer),
-        (AgentId::new("physics"), physics),
-    ]
-    .into();
-    let workloads: HashMap<AgentId, f64> = [
-        (AgentId::new("renderer"), 100.0),
-        (AgentId::new("physics"), 10.0),
-    ]
-    .into();
-
-    let total = forecast_frame_ms(&models, &workloads, &[], &[]).expect("a fit is available");
-    assert!((total - 320.0).abs() < 1.0, "forecast = {total}");
 }
 
 /// A report of `name`'s run on `epoch`: `cpu_us` on the host at `workload`,

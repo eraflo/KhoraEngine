@@ -15,21 +15,22 @@
 //! Starting and stopping the DCC's decision thread — the cold-path loop that
 //! ingests telemetry, runs the heuristics and re-arbitrates budgets.
 
+use super::epoch_frames::EpochFrames;
 use super::epochs::Epochs;
-use super::forecast::forecast_frame_ms;
+use super::forecast::CostForecast;
+use super::governing::Governing;
+use super::gpu_load::GpuLoad;
 use super::shared::Shared;
-use super::{DccConfig, DccService, FRAME_TIME_MIN_SAMPLES, MULTIPLIER_EPSILON};
-use crate::analysis::{gpu_load, AnalysisReport, HeuristicEngine};
+use super::{DccConfig, DccService};
+use crate::analysis::{AnalysisReport, HeuristicEngine};
 use crate::budget_channel::BudgetChannel;
-use crate::cost_model::CostModel;
 use crate::dcc_context::DccContext;
-use crate::frame_target::{display, Cadence, MachinePace};
+use crate::frame_target::display;
 use crate::gorna::{GornaArbitrator, Policies, RoundRequest};
-use crate::governor::FrameGovernor;
 use crate::metrics::MetricStore;
 use crossbeam_channel::Receiver;
-use khora_core::agent::gorna::protocol::{Allocation, Envelope, Epoch, Report, Trigger};
-use khora_core::agent::gorna::{AgentId, EpochRecord, FrameSummary};
+use khora_core::agent::gorna::protocol::{Allocation, Envelope, Report, Trigger};
+use khora_core::agent::gorna::{AgentId, EpochRecord};
 use khora_core::agent::Agent;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::telemetry::{MetricId, TelemetryEvent};
@@ -85,42 +86,19 @@ pub(super) struct DecisionLoop {
     /// The developer's effective policies the last round read; others raise
     /// `PolicyChanged`.
     policies_read: Policies,
-    /// Frames in a row whose report carried no GPU time: from
-    /// [`FRAME_TIME_MIN_SAMPLES`] on, the frames say nothing of the GPU.
-    pub(super) frames_untimed_on_gpu: usize,
-    /// The GPU load a hardware monitor last reported, read only while no frame
-    /// is timed on the GPU.
-    pub(super) monitor_gpu_load: Option<f32>,
-    /// Per-agent empirical cost models (`c·f(n)`), each read at the workload
-    /// its own agent last reported.
-    pub(super) cost_models: HashMap<AgentId, CostModel>,
-    pub(super) workloads: HashMap<AgentId, f64>,
+    /// How loaded the GPU is.
+    pub(super) gpu_load: GpuLoad,
+    /// What each agent is learnt to cost, read at the workload it last reported.
+    pub(super) forecast: CostForecast,
     /// Each agent's latest report, for the journal.
     pub(super) reports: HashMap<AgentId, Report>,
     /// The latest wave plan from the hot path; empty until the scheduler
     /// publishes one, and under serial execution.
-    pub(super) latest_wave_plan: Vec<Vec<AgentId>>,
+    pub(super) waves: Vec<Vec<AgentId>>,
     /// Turns per-component access telemetry into a layout recommendation.
     pub(super) layout_advisor: LayoutAdvisor,
-    /// Drives the global budget multiplier from the frames' critical paths,
-    /// so the frame settles under its setpoint.
-    pub(super) governor: FrameGovernor,
-    /// The periods of the display the machine needs for one frame.
-    pub(super) pace: MachinePace,
-    /// The cadence in force; `None` before the first tick.
-    pub(super) cadence: Option<Cadence>,
-    /// Whether the last change of the multiplier or the cadence still waits for an epoch.
-    ///
-    /// Nothing is decided again on frames that never saw it.
-    pub(super) change_unlent: bool,
-    /// Whether the last tick ran under a replay.
-    pub(super) replayed: bool,
-    /// The epoch that lent the governor's last change: the governor reads
-    /// only frames run under it or after it, or naming no epoch.
-    pub(super) governed_from: Epoch,
-    /// Multiplier in effect when budgets were last issued; one moved since
-    /// opens an epoch.
-    last_issued_multiplier: Option<f32>,
+    /// How much of the frame is lent, and what waits for an epoch to lend it.
+    pub(super) governing: Governing,
     /// The channel the allocation in force was last published on.
     ///
     /// One connected since is handed it, so an allocation decided before the
@@ -129,12 +107,8 @@ pub(super) struct DecisionLoop {
     /// When the hardware monitor was last read: its sensors are slow to read,
     /// and heat and charge move slowly.
     hardware_read: Option<Instant>,
-    /// The critical paths of the frames run since the last epoch, while
-    /// decisions are recorded: the journal sums them up.
-    pub(super) epoch_frames: Vec<Duration>,
-    /// When the journal those frames belong to began: a journal begun since
-    /// starts from no frame.
-    pub(super) frames_of: Option<Instant>,
+    /// The frames run since the last epoch: the journal sums them up.
+    pub(super) epoch_frames: EpochFrames,
 }
 
 impl DecisionLoop {
@@ -158,12 +132,7 @@ impl DecisionLoop {
             arbitrator.cost_book_mut().seed(&seeded, &agents);
         }
         *shared.learnt_costs.write_recovered() = arbitrator.cost_book().export();
-        let governor = FrameGovernor::new(config.frame_governor);
-        let pace = MachinePace::new(
-            config.frame_governor.headroom,
-            Duration::try_from_secs_f32(config.frame_governor.memory_seconds.max(0.0))
-                .unwrap_or(Duration::MAX),
-        );
+        let governing = Governing::new(config.frame_governor);
         Self {
             shared,
             config,
@@ -172,24 +141,15 @@ impl DecisionLoop {
             started: Instant::now(),
             epochs: Epochs::default(),
             policies_read: Policies::default(),
-            frames_untimed_on_gpu: 0,
-            monitor_gpu_load: None,
-            cost_models: HashMap::new(),
-            workloads: HashMap::new(),
+            gpu_load: GpuLoad::default(),
+            forecast: CostForecast::default(),
             reports: HashMap::new(),
-            latest_wave_plan: Vec::new(),
+            waves: Vec::new(),
             layout_advisor: LayoutAdvisor::default(),
-            governor,
-            pace,
-            cadence: None,
-            change_unlent: false,
-            replayed: false,
-            governed_from: Epoch::default(),
-            last_issued_multiplier: None,
+            governing,
             published_on: None,
             hardware_read: None,
-            epoch_frames: Vec::new(),
-            frames_of: None,
+            epoch_frames: EpochFrames::default(),
         }
     }
 
@@ -229,10 +189,8 @@ impl DecisionLoop {
 
         // A multiplier moved either way re-arbitrates: pressure drives
         // downgrades, this drives recovery once the frames have room.
-        if let Some(last) = self.last_issued_multiplier {
-            if (multiplier - last).abs() > MULTIPLIER_EPSILON {
-                self.epochs.raise(Trigger::FrameGovernor);
-            }
+        if self.governing.moved_from_issued(multiplier) {
+            self.epochs.raise(Trigger::FrameGovernor);
         }
 
         for alert in &report.alerts {
@@ -253,11 +211,8 @@ impl DecisionLoop {
         if self.policies_changed() {
             self.epochs.raise(Trigger::PolicyChanged);
         }
-        // With no agent to lend it to, a change has nothing to wait
-        // for.
-        if agents.is_empty() && self.change_unlent {
-            self.change_unlent = false;
-            self.governor.lent();
+        if agents.is_empty() {
+            self.governing.no_agent();
         }
 
         // A replay publishes the recorded allocations, one a tick, in
@@ -318,18 +273,15 @@ impl DecisionLoop {
     /// the context they read.
     fn analyze(&mut self) -> (AnalysisReport, DccContext) {
         let mut ctx = self.shared.context.write_recovered();
-        let machine = self.pace.periods_of(display(&ctx.hardware).1);
-        let cadence = Cadence::of(&ctx.hardware, ctx.frame_target, machine);
-        if self.cadence.is_some_and(|before| before != cadence) {
+        let (cadence, changed) = (self.governing).aim(&ctx.hardware, ctx.frame_target);
+        if changed {
             log::info!(
                 "DCC: aiming for {:.2} ms a frame, {} period(s) of the display",
                 cadence.setpoint().as_secs_f64() * 1_000.0,
                 cadence.periods
             );
             self.epochs.raise(Trigger::FrameTarget);
-            self.change_unlent = true;
         }
-        self.cadence = Some(cadence);
         ctx.setpoint = cadence.setpoint();
         // The tracking allocator's figures give the memory pressure
         // the heuristics read.
@@ -337,12 +289,7 @@ impl DecisionLoop {
         ctx.hardware.current_ram_bytes = (mem_bytes > 0.0).then_some(mem_bytes as u64);
         ctx.hardware.memory_budget_bytes = self.config.memory_budget_bytes;
         ctx.refresh_memory_pressure();
-        // The frames' GPU time is the GPU's load while the renderer times
-        // them; a monitor's reading stands in only while it does not.
-        let frames_load = (self.frames_untimed_on_gpu < FRAME_TIME_MIN_SAMPLES)
-            .then(|| gpu_load(&self.store, cadence.setpoint()))
-            .flatten();
-        ctx.hardware.gpu_load = frames_load.or(self.monitor_gpu_load);
+        ctx.hardware.gpu_load = self.gpu_load.read(&self.store, cadence.setpoint());
         let report = HeuristicEngine.analyze(&ctx, &self.store);
         (report, ctx.clone())
     }
@@ -352,12 +299,9 @@ impl DecisionLoop {
     ///
     /// See the book: concepts/arbiter.md, "The cost model and the frame governor".
     fn tighten_to_forecast(&mut self, report: &mut AnalysisReport) {
-        if let Some(predicted_ms) = forecast_frame_ms(
-            &self.cost_models,
-            &self.workloads,
-            &self.latest_wave_plan,
-            self.arbitrator.background(),
-        ) {
+        if let Some(predicted_ms) =
+            (self.forecast).frame_ms(&self.waves, self.arbitrator.background())
+        {
             if predicted_ms > report.suggested_latency_ms as f64 {
                 let ratio =
                     (report.suggested_latency_ms as f64 / predicted_ms).clamp(0.5, 1.0) as f32;
@@ -408,13 +352,13 @@ impl DecisionLoop {
         drop(replay);
         // Named here too: a replay filed in the middle of a tick came after
         // the governor looked for one.
-        self.replayed = true;
+        self.governing.follow_replay(true);
         self.epochs.replayed(agents);
         self.epoch_frames.clear();
         self.epochs.set_in_force(epoch);
         // A replayed allocation was decided before the
         // governor's change: it does not lend it.
-        self.last_issued_multiplier = Some(multiplier);
+        self.governing.issued(multiplier);
         true
     }
 
@@ -431,10 +375,8 @@ impl DecisionLoop {
         let policies = self.shared.policies.read_recovered().clone();
         // Each cost model's class reads its agent's workload
         // trend into a growth over the horizon.
-        for (id, model) in &self.cost_models {
-            if let Some((class, _)) = model.best_fit() {
-                self.arbitrator.planner_mut().observe_class(*id, class);
-            }
+        for (id, class) in self.forecast.classes() {
+            self.arbitrator.planner_mut().observe_class(id, class);
         }
         // The target the frames since the last epoch ran under,
         // and the envelopes the round opens with.
@@ -443,33 +385,30 @@ impl DecisionLoop {
             .map(|allocation| allocation.envelopes.clone())
             .unwrap_or_default();
         // What the pace weighs a shorter frame by: read by the round itself.
-        let shorter = self.pace.shorter_frame(display(&ctx_copy.hardware).1);
+        let least_target = (self.governing).least_target(display(&ctx_copy.hardware).1);
         let allocation = self.arbitrator.allocate(&RoundRequest {
             context: ctx_copy,
             report,
             trigger,
             agents,
             policies: &policies,
-            waves: &self.latest_wave_plan,
-            least_target: shorter.map(|frame| self.governor.least_of(frame)),
+            waves: &self.waves,
+            least_target,
         });
         if let Some(view) = self.arbitrator.view(false) {
             self.shared.decision_watch.publish(view);
         }
         self.epochs.opened(agents);
         self.epochs.set_in_force(allocation.epoch);
-        self.last_issued_multiplier = Some(multiplier);
-        if self.change_unlent {
-            self.change_unlent = false;
-            self.governor.lent();
-            self.governed_from = allocation.epoch;
-        }
-        let ran = std::mem::take(&mut self.epoch_frames);
+        self.governing.issued(multiplier);
+        self.governing.lent_by(allocation.epoch);
         let recorded_since = self.shared.recording.read_recovered().since();
+        // A journal begun while the round was open holds none of the frames
+        // kept for the one before.
+        self.epoch_frames.follow(recorded_since);
         if let Some(since) = recorded_since {
             let journal = Journal {
                 since,
-                ran,
                 ran_under,
                 in_force,
                 policies: &policies,
@@ -496,19 +435,10 @@ impl DecisionLoop {
     fn record_epoch(&mut self, allocation: &Allocation, report: &AnalysisReport, journal: Journal) {
         let Journal {
             since,
-            ran,
             ran_under,
             in_force,
             policies,
         } = journal;
-        // A journal begun while the round was open holds
-        // none of the frames buffered for the one before.
-        let ran = if self.frames_of == Some(since) {
-            ran
-        } else {
-            Vec::new()
-        };
-        self.frames_of = Some(since);
         // Before the first round, the frames ran under no
         // target yet: the first one stands for it.
         let ran_under = if ran_under.is_zero() {
@@ -516,6 +446,7 @@ impl DecisionLoop {
         } else {
             ran_under
         };
+        let frames = self.epoch_frames.take(ran_under);
         let arbitrator = &self.arbitrator;
         let (policies, hints) = policies.by_agent();
         // A recording stopped or started again since keeps nothing of this round.
@@ -529,7 +460,7 @@ impl DecisionLoop {
                     .into_iter()
                     .map(|(_, run)| run)
                     .collect(),
-                waves: self.latest_wave_plan.clone(),
+                waves: self.waves.clone(),
                 policies,
                 hints,
                 reasons: report.alerts.clone(),
@@ -539,7 +470,7 @@ impl DecisionLoop {
                 memory: arbitrator.memory(),
                 background: arbitrator.background().to_vec(),
                 at: since.elapsed(),
-                frames: summary(&ran, ran_under),
+                frames,
                 in_force,
                 planning: arbitrator.planning().clone(),
                 planned: arbitrator.planned().to_vec(),
@@ -552,29 +483,12 @@ impl DecisionLoop {
 struct Journal<'a> {
     /// When the journal began.
     since: Instant,
-    /// The critical paths of the frames run since the last epoch.
-    ran: Vec<Duration>,
-    /// The target those frames ran under.
+    /// The target the frames since the last epoch ran under.
     ran_under: Duration,
     /// The envelopes the round opened with.
     in_force: Vec<(AgentId, Envelope)>,
     /// The developer's rules the round read.
     policies: &'a Policies,
-}
-
-/// Sums up `frames`, counting those over `target`.
-fn summary(frames: &[Duration], target: Duration) -> FrameSummary {
-    let count = frames.len() as u32;
-    FrameSummary {
-        count,
-        over_target: frames.iter().filter(|frame| **frame > target).count() as u32,
-        worst: frames.iter().copied().max().unwrap_or_default(),
-        mean: if count == 0 {
-            Duration::ZERO
-        } else {
-            frames.iter().sum::<Duration>() / count
-        },
-    }
 }
 
 /// Returns `map`'s entries in the agents' order, so a journal reads the same from one

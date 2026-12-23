@@ -189,6 +189,130 @@ fn a_reissued_record_puts_its_reasons_in_force() {
     assert_eq!(arbitrator.target(), record.target);
 }
 
+/// A round of `ash`, `elm` and `oak`, off the frame, where 512 MiB of video
+/// memory are left, asking the least path of an 8 ms frame.
+fn a_round_reading_everything(arbitrator: &mut GornaArbitrator) -> Allocation {
+    let agents = [
+        shared(ash()).1,
+        shared(elm()).1,
+        shared(Bidder::single("oak", 1_000).in_the_background()).1,
+    ];
+    let mut ask = Ask {
+        least_target: Some(ms(8)),
+        ..Ask::of(16.0, Trigger::Initial)
+    };
+    ask.context.hardware.available_vram = Some(512 * MIB);
+    ask.run(arbitrator, &agents)
+}
+
+/// **A reissued record leaves nothing of the round before it.**
+///
+/// After a live round that asked for its paths, the record's epoch is the whole
+/// decision a tool reads, and neither path is known: the rows were priced when
+/// the epoch was recorded.
+#[test]
+fn a_reissued_record_leaves_nothing_of_the_round_before_it() {
+    let mut arbitrator = arbitrator();
+    a_round_reading_everything(&mut arbitrator);
+    assert!(arbitrator.least_path().is_some(), "the live round's paths");
+    assert!(arbitrator.planned_path().is_some());
+    let record = a_recorded_epoch();
+
+    arbitrator.reissue(&record);
+
+    assert_eq!(
+        arbitrator.view(true),
+        Some(DecisionView {
+            epoch: record.allocation.epoch,
+            trigger: record.allocation.trigger,
+            target: record.target,
+            why: record.why,
+            envelopes: record.allocation.envelopes,
+            planned: record.planned,
+            corrections: record.corrections,
+            planning: record.planning,
+            replayed: true,
+        })
+    );
+    assert_eq!(arbitrator.least_path(), None);
+    assert_eq!(arbitrator.planned_path(), None);
+}
+
+/// **A reissued record leaves what the last live round read.**
+///
+/// A replay asks no agent: the offers, the importance, the memory and the agents
+/// off the frame stay the live round's, though the record names none.
+#[test]
+fn a_reissued_record_leaves_what_the_last_live_round_read() {
+    let mut arbitrator = arbitrator();
+    a_round_reading_everything(&mut arbitrator);
+    let offers = arbitrator.offers().to_vec();
+    let importance = arbitrator.importance().to_vec();
+    let offering: Vec<AgentId> = offers.iter().map(|offer| offer.agent).collect();
+    let oak = AgentId::new("oak");
+    assert_eq!(offering, vec![ASH, ELM, oak]);
+    assert_eq!(importance.len(), 3, "{importance:?}");
+
+    arbitrator.reissue(&a_recorded_epoch());
+
+    assert_eq!(arbitrator.offers(), offers.as_slice());
+    assert_eq!(arbitrator.importance(), importance.as_slice());
+    assert_eq!(arbitrator.memory().gpu, Some(512 * MIB));
+    assert_eq!(arbitrator.background(), [oak]);
+}
+
+/// **A round's importance is by agent, whatever order they are asked in.**
+#[test]
+fn a_rounds_importance_is_by_agent() {
+    use AgentImportance::{Critical, Optional};
+
+    let agents = [
+        shared(elm().weighing(Critical)).1,
+        shared(ash().weighing(Optional)).1,
+    ];
+    let mut arbitrator = arbitrator();
+
+    Ask::of(16.0, Trigger::Initial).run(&mut arbitrator, &agents);
+
+    assert_eq!(arbitrator.importance(), [(ASH, Optional), (ELM, Critical)]);
+}
+
+/// **A round shares the whole video memory while what is left of it is not
+/// known**, and what is left once it is.
+#[test]
+fn a_round_shares_the_whole_video_memory_until_what_is_left_is_known() {
+    let mut arbitrator = arbitrator();
+    let mut ask = Ask::of(16.0, Trigger::Initial);
+    ask.context.hardware.total_vram = Some(512 * MIB);
+    ask.run(&mut arbitrator, &[]);
+    assert_eq!(arbitrator.memory().gpu, Some(512 * MIB));
+
+    ask.context.hardware.available_vram = Some(100 * MIB);
+    ask.run(&mut arbitrator, &[]);
+    assert_eq!(arbitrator.memory().gpu, Some(100 * MIB));
+}
+
+/// **Before any round, nothing is decided and nothing was read.**
+#[test]
+fn before_any_round_nothing_is_decided_and_nothing_was_read() {
+    let arbitrator = arbitrator();
+
+    assert_eq!(arbitrator.view(false), None);
+    assert_eq!(arbitrator.in_force(), None);
+    assert_eq!(arbitrator.target(), Duration::ZERO);
+    assert_eq!(arbitrator.why(), &Why::default());
+    assert_eq!(arbitrator.planning(), &Planning::default());
+    assert_eq!(arbitrator.corrections(), []);
+    assert_eq!(arbitrator.planned(), []);
+    assert_eq!(arbitrator.least_path(), None);
+    assert_eq!(arbitrator.planned_path(), None);
+
+    assert_eq!(arbitrator.offers(), []);
+    assert_eq!(arbitrator.background(), []);
+    assert_eq!(arbitrator.importance(), []);
+    assert_eq!(arbitrator.memory(), PerDevice::default());
+}
+
 /// Whether every row `planned` names is the row its agent runs on what
 /// `allocation` lends it, by its own quotes `rows_of`.
 fn each_planned_row_is_run(

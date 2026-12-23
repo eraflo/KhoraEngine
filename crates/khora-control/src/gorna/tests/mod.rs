@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! The tests of GORNA as a protocol, one module per concern, around a fake
-//! agent, [`Bidder`], that speaks it (`offer`, `apply`, `report`).
+//! agent, [`Bidder`], that speaks it (`offer`, `apply`, `report`). What the
+//! arbitrator keeps between rounds is in `decision.rs` and `known_agents.rs`.
 
 mod allocate;
 mod arbiter;
@@ -22,6 +23,7 @@ mod decide;
 mod decision;
 mod exact;
 mod importance;
+mod known_agents;
 mod planning;
 mod policies;
 mod round_paths;

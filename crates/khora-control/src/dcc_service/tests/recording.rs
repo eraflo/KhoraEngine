@@ -32,6 +32,37 @@ fn held(trace: &DecisionTrace) -> Vec<u64> {
         .collect()
 }
 
+/// How many ticks an epoch lasts at least here: long enough for a test to act
+/// within one.
+const EPOCH_TICKS: u32 = 40;
+
+/// A started DCC recording its rounds, its first one open; no refresh follows.
+fn after_the_first_round() -> DccService {
+    let (mut dcc, rx) = recording(DccConfig {
+        min_epoch_ticks: EPOCH_TICKS,
+        refresh_every_ticks: 0,
+        ..DccConfig::default()
+    });
+    let (agent, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
+    dcc.register_agent(agent, 1.0);
+    dcc.start(rx);
+    assert!(wait_for(3, || !records(&dcc).is_empty()), "the first round");
+    dcc
+}
+
+/// Reports `count` frames of `ms` milliseconds run under `epoch`.
+fn frames_of(dcc: &DccService, count: usize, ms: f64, epoch: Epoch) {
+    let tx = dcc.event_sender();
+    for _ in 0..count {
+        let frame = FrameReport {
+            epoch,
+            ..frame_report(ms, None)
+        };
+        tx.send(TelemetryEvent::FrameReport(frame))
+            .expect("the DCC listens");
+    }
+}
+
 /// **A recording keeps only the epochs of its own run.**
 ///
 /// A round opened under a recording is journaled once it is decided. The
@@ -133,4 +164,76 @@ fn an_epoch_opened_after_the_recording_stopped_is_not_in_its_trace() {
     assert!(opened, "the mode opened a round");
     assert_eq!(held(&trace).len(), 1, "the first round alone");
     assert_eq!(dcc.recorded_decisions(), trace);
+}
+
+/// **An epoch's entry judges the frames by what they ran under.**
+///
+/// The first round shares 16.7 ms; then the application aims for 33.3. Four
+/// frames of 25 ms run before the round that lends it: its entry counts all four
+/// over the 16.7 ms they ran under, and holds the envelopes that round opened
+/// with, not those it lends.
+#[test]
+fn an_epochs_entry_judges_the_frames_by_what_they_ran_under() {
+    let mut dcc = after_the_first_round();
+    dcc.set_frame_target(FrameTarget::Rate(30.0));
+    frames_of(&dcc, 4, 25.0, Epoch::default());
+
+    let opened = wait_for(3, || records(&dcc).len() >= 2);
+    dcc.stop();
+
+    assert!(opened, "the new target opens a round");
+    let recorded = records(&dcc);
+    let (first, second) = (&recorded[0], &recorded[1]);
+    let targets = [first.target, second.target].map(|target| target.as_millis());
+    assert_eq!(targets, [16, 33]);
+    let frames = second.frames;
+    assert_eq!((frames.count, frames.over_target), (4, 4), "{frames:?}");
+    assert_eq!(second.in_force, first.allocation.envelopes);
+    assert_ne!(second.in_force, second.allocation.envelopes);
+}
+
+/// **A frame of an older epoch is still journaled.**
+///
+/// The second round lends a new cadence: a frame of the first epoch says nothing
+/// of it to the governor. It ran all the same, and the third round's entry counts
+/// it beside those of the second epoch.
+#[test]
+fn a_frame_of_an_older_epoch_is_still_journaled() {
+    let mut dcc = after_the_first_round();
+    dcc.set_frame_target(FrameTarget::Rate(30.0));
+    assert!(wait_for(3, || records(&dcc).len() >= 2), "a second round");
+    let [older, newer] = [0, 1].map(|at| records(&dcc)[at].allocation.epoch);
+
+    frames_of(&dcc, 3, 10.0, older);
+    frames_of(&dcc, 2, 10.0, newer);
+    dcc.set_adaptation_mode(AgentId::new("renderer"), AdaptationMode::Stable);
+    let opened = wait_for(3, || records(&dcc).len() >= 3);
+    dcc.stop();
+
+    assert!(opened, "the mode opens a third round");
+    let third = &records(&dcc)[2];
+    assert_eq!(third.frames.count, 5, "{:?}", third.frames);
+}
+
+/// **The frames of a replay are in no live epoch's entry.**
+///
+/// Twelve frames ran before the only epoch of a trace is lent again, and none
+/// after: the live round that follows the replay sums up no frame.
+#[test]
+fn the_frames_of_a_replay_are_in_no_live_epochs_entry() {
+    let (mut dcc, rx) = recording(DccConfig::default());
+    let (agent, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
+    dcc.register_agent(agent, 1.0);
+    frames_of(&dcc, 12, 10.0, Epoch::default());
+    dcc.replay_decisions(DecisionTrace {
+        epochs: vec![entry(1)],
+    });
+    dcc.start(rx);
+
+    let live = wait_for(3, || !records(&dcc).is_empty());
+    dcc.stop();
+
+    assert!(live, "a live round follows the replay");
+    let first = &records(&dcc)[0];
+    assert_eq!(first.frames.count, 0, "{:?}", first.frames);
 }

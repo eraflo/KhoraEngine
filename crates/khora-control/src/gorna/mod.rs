@@ -25,14 +25,17 @@ use khora_core::agent::gorna::{
 };
 use khora_core::agent::{Agent, AgentImportance};
 use khora_core::lane::cost::{Cost, PerDevice, PerLink};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod admission;
 pub(crate) mod arbiter;
 pub mod cost_book;
 mod decide;
+mod decided;
+mod heard;
 pub(crate) mod in_quotes;
+mod known_agents;
 mod plan;
 pub mod planning;
 mod policies;
@@ -45,6 +48,9 @@ mod units;
 use arbiter::Arbiter;
 use cost_book::CostBook;
 pub use decide::{decide, Bid, Round};
+use decided::Decided;
+use heard::Heard;
+use known_agents::KnownAgents;
 use planning::{Planner, PlanningConfig};
 pub use policies::Policies;
 use round_paths::{kept_cost, path_of, RoundPaths};
@@ -100,44 +106,20 @@ fn try_lock_agent_with_timeout<T: ?Sized>(
 pub struct GornaArbitrator {
     /// How long a round waits for an agent's lock, and for its offer.
     lock_timeout: Duration,
-    /// The agents the last round found at the background, off the frame.
-    background: Vec<AgentId>,
     /// The last epoch opened.
     epoch: Epoch,
-    /// The allocation in force, until the next round.
-    in_force: Option<Allocation>,
-    /// What decided the last round, and why.
-    why: Why,
     /// The proposers behind the shield.
     arbiter: Arbiter,
     /// What the DCC learns between rounds for its planning.
     planner: Planner,
-    /// What the last round planned for beyond its frame.
-    planning: Planning,
     /// What the DCC learnt of each row's measured time against its quote.
     book: CostBook,
-    /// The last round's correction of each offered row.
-    corrections: Vec<(AgentId, StrategyId, Correction)>,
-    /// The row the last round planned for each agent.
-    planned: Vec<(AgentId, StrategyId)>,
-    /// The row each agent last said it runs: what a busy agent's kept
-    /// envelope is corrected by.
-    runs: Vec<(AgentId, StrategyId)>,
-    /// The last round's offers, as the agents answered them.
-    offers: Vec<Offer>,
-    /// The last round's target time for the frame.
-    target: Duration,
-    /// The last live round's critical paths; a replayed epoch has none.
-    paths: Option<RoundPaths>,
-    /// Each agent's importance, as the last round read it, by agent.
-    importance: Vec<(AgentId, AgentImportance)>,
-    /// The bytes the last round let the agents hold on each device.
-    memory: PerDevice<Option<u64>>,
-    /// Each agent seen, by a weak reference to its lock.
-    ///
-    /// Names an agent busy through a round without locking it; the weak
-    /// reference keeps a removed agent's lock address from being reused.
-    known: Vec<(Weak<Mutex<dyn Agent>>, AgentId)>,
+    /// The decision in force.
+    decided: Decided,
+    /// What the last live round read.
+    heard: Heard,
+    /// Each agent the rounds heard.
+    known: KnownAgents,
 }
 
 impl GornaArbitrator {
@@ -146,53 +128,43 @@ impl GornaArbitrator {
     pub fn new(lock_timeout: Duration) -> Self {
         Self {
             lock_timeout,
-            background: Vec::new(),
             epoch: Epoch::default(),
-            in_force: None,
-            why: Why::default(),
             arbiter: Arbiter::default(),
             planner: Planner::new(PlanningConfig::default()),
-            planning: Planning::default(),
             book: CostBook::new(cost_book::CostBookConfig::default()),
-            corrections: Vec::new(),
-            planned: Vec::new(),
-            runs: Vec::new(),
-            offers: Vec::new(),
-            target: Duration::ZERO,
-            paths: None,
-            importance: Vec::new(),
-            memory: PerDevice::default(),
-            known: Vec::new(),
+            decided: Decided::default(),
+            heard: Heard::default(),
+            known: KnownAgents::default(),
         }
     }
 
     /// Returns the allocation in force, if a round ran.
     pub fn in_force(&self) -> Option<&Allocation> {
-        self.in_force.as_ref()
+        self.decided.allocation.as_ref()
     }
 
     /// Returns what decided the last round, and why: the proposer, the trigger,
     /// the constraint that stopped the plan growing, the upgrades refused.
     pub fn why(&self) -> &Why {
-        &self.why
+        &self.decided.why
     }
 
     /// Returns the last round's offers as the agents answered them, before
     /// the cost book corrected them.
     pub fn offers(&self) -> &[Offer] {
-        &self.offers
+        &self.heard.offers
     }
 
     /// Returns the agents the last round found at the background phase.
     ///
     /// They run off the frame, so they add nothing to its critical path.
     pub fn background(&self) -> &[AgentId] {
-        &self.background
+        &self.heard.background
     }
 
     /// Returns the target time for the frame the last round shared.
     pub fn target(&self) -> Duration {
-        self.target
+        self.decided.target
     }
 
     /// Returns the critical path on each device of the rows the last round would
@@ -200,24 +172,24 @@ impl GornaArbitrator {
     ///
     /// The floors' when nothing else fits it. `None` when none was asked.
     pub fn least_path(&self) -> Option<PerDevice<Duration>> {
-        self.paths.and_then(|paths| paths.least)
+        self.decided.paths.and_then(|paths| paths.least)
     }
 
     /// Returns the last round's critical path on each device with the rows it
     /// planned, `None` before any round.
     pub fn planned_path(&self) -> Option<PerDevice<Duration>> {
-        self.paths.map(|paths| paths.planned)
+        self.decided.paths.map(|paths| paths.planned)
     }
 
     /// Returns each agent's importance as the last round read it, by agent.
     pub fn importance(&self) -> &[(AgentId, AgentImportance)] {
-        &self.importance
+        &self.heard.importance
     }
 
     /// Returns the bytes the last round let the agents hold on each device;
     /// `None` where it knew no limit.
     pub fn memory(&self) -> PerDevice<Option<u64>> {
-        self.memory
+        self.heard.memory
     }
 
     /// Returns what the DCC learns between rounds for its planning.
@@ -230,7 +202,7 @@ impl GornaArbitrator {
 
     /// Returns what the last round planned for beyond its frame.
     pub fn planning(&self) -> &Planning {
-        &self.planning
+        &self.decided.planning
     }
 
     /// Returns what the DCC learnt of each (agent, row).
@@ -246,29 +218,18 @@ impl GornaArbitrator {
 
     /// Returns the correction of each row the last round was offered.
     pub fn corrections(&self) -> &[(AgentId, StrategyId, Correction)] {
-        &self.corrections
+        &self.decided.corrections
     }
 
     /// Returns the row the last round planned for each agent.
     pub fn planned(&self) -> &[(AgentId, StrategyId)] {
-        &self.planned
+        &self.decided.planned
     }
 
     /// Returns the decision in force as a tool reads it, `replayed` when it
     /// came from a journal; `None` before any round.
     pub fn view(&self, replayed: bool) -> Option<DecisionView> {
-        let allocation = self.in_force.as_ref()?;
-        Some(DecisionView {
-            epoch: allocation.epoch,
-            trigger: allocation.trigger,
-            target: self.target,
-            why: self.why.clone(),
-            envelopes: allocation.envelopes.clone(),
-            planned: self.planned.clone(),
-            corrections: self.corrections.clone(),
-            planning: self.planning.clone(),
-            replayed,
-        })
+        self.decided.view(replayed)
     }
 
     /// Runs the round `request` asks and returns the allocation it decides.
@@ -285,16 +246,14 @@ impl GornaArbitrator {
             report,
             trigger,
             agents,
-            policies,
             waves,
             least_target,
+            ..
         } = request;
         self.epoch = Epoch(self.epoch.0 + 1);
         let epoch = self.epoch;
         let target_ms = f64::from(report.suggested_latency_ms * context.global_budget_multiplier);
         let target = Duration::from_secs_f64(target_ms.max(0.0) / 1_000.0);
-        self.target = target;
-        self.offers.clear();
         let stalled = self.stalled(agents);
         let trigger = if report.death_spiral_detected || stalled >= MAX_STALLED_AGENTS {
             log::error!(
@@ -305,101 +264,18 @@ impl GornaArbitrator {
             trigger
         };
 
-        // Agents removed since the last round are forgotten.
-        self.known.retain(|(weak, _)| weak.strong_count() > 0);
-        let mut bids = Vec::with_capacity(agents.len());
-        let mut background: Vec<AgentId> = Vec::new();
-        for agent_mutex in agents {
-            let weak = Arc::downgrade(agent_mutex);
-            let Some(mut agent) = try_lock_agent_with_timeout(agent_mutex, self.lock_timeout)
-            else {
-                // Busy through the whole deadline: like a late offer, the
-                // agent keeps the envelope it holds (it runs on it still).
-                let known = self.known.iter().find(|(seen, _)| seen.ptr_eq(&weak));
-                if let Some(id) = known.map(|(_, id)| *id) {
-                    log::warn!(
-                        "GORNA: agent {id} was busy through the round; it keeps its envelope"
-                    );
-                    if let Some(kept) = self.kept(id) {
-                        let current = (self.runs.iter())
-                            .find(|(agent, _)| *agent == id)
-                            .map_or(StrategyId::LowPower, |(_, row)| *row);
-                        bids.push(Bid {
-                            offer: Offer {
-                                agent: id,
-                                epoch,
-                                rows: Vec::new(),
-                                floor: StrategyId::LowPower,
-                                current,
-                                health: 1.0,
-                            },
-                            importance: AgentImportance::Optional,
-                            mode: policies.mode(id),
-                            hints: policies.hints(id),
-                            kept: Some(kept),
-                            late: true,
-                        });
-                    }
-                }
-                continue;
-            };
-            match self.known.iter_mut().find(|(seen, _)| seen.ptr_eq(&weak)) {
-                Some((_, id)) => *id = agent.id(),
-                None => self.known.push((weak, agent.id())),
-            }
-            let request = OfferRequest {
-                epoch,
-                target,
-                reply_by: Instant::now() + self.lock_timeout,
-            };
-            let offer = agent.offer(&request);
-            let late = Instant::now() > request.reply_by;
-            let timing = agent.execution_timing();
-            let importance = timing.importance;
-            let id = agent.id();
-            drop(agent);
-            if timing.phase == khora_core::agent::ExecutionPhase::BACKGROUND {
-                background.push(id);
-            }
-            self.offers.push(offer.clone());
-            bids.push(Bid {
-                kept: self.kept(id),
-                late,
-                importance,
-                mode: policies.mode(id),
-                hints: policies.hints(id),
-                offer,
-            });
-        }
-
-        let memory = PerDevice {
-            gpu: context
-                .hardware
-                .available_vram
-                .or(context.hardware.total_vram),
-            ..PerDevice::default()
-        };
+        let (mut bids, heard) = self.ask(request, target);
         // What the round plans for beyond its frame, from the offers as the
         // agents answered them: which row each one runs.
-        let planning = self.planner.planning(&self.offers, epoch);
+        let planning = self.planner.planning(&heard.offers, epoch);
         // Each row is planned at the time it is measured to take, not the
         // time it quotes: the round decides in measured time.
-        let mut corrections = self.book.corrections(&self.offers);
+        let mut corrections = self.book.corrections(&heard.offers);
         // A busy agent offered nothing: its kept envelope is corrected by the
         // row it last said it runs.
         for bid in bids.iter().filter(|bid| bid.offer.rows.is_empty()) {
             let (agent, row) = (bid.offer.agent, bid.offer.current);
             corrections.push((agent, row, self.book.correction(agent, row)));
-        }
-        for offer in &self.offers {
-            match self
-                .runs
-                .iter_mut()
-                .find(|(agent, _)| *agent == offer.agent)
-            {
-                Some((_, row)) => *row = offer.current,
-                None => self.runs.push((offer.agent, offer.current)),
-            }
         }
         // The envelopes kept, as the agents hold them, in their quoted units.
         let held: Vec<(AgentId, Envelope)> = (bids.iter())
@@ -412,15 +288,15 @@ impl GornaArbitrator {
             epoch,
             trigger,
             target,
-            memory,
+            memory: heard.memory,
             link_rate: PerLink::default(),
             waves,
-            background: &background,
+            background: &heard.background,
             bids: &bids,
             planning: planning.clone(),
         };
         let mut decision = self.arbiter.decide(&round);
-        self.planned = planned_rows(&decision, &bids);
+        let planned = planned_rows(&decision, &bids);
         // An agent that offered nothing counts for nothing among the rows
         // planned, and for its whole envelope in the least path: what a frame
         // takes beyond the agents is then read too long, never too short.
@@ -431,20 +307,20 @@ impl GornaArbitrator {
                 ..round.clone()
             };
             let planned = planned_rows(&self.arbiter.decide(&round), &bids);
-            path_of(&round, &self.offers, &corrections, &planned, kept_cost)
+            path_of(&round, &heard.offers, &corrections, &planned, kept_cost)
         });
-        self.paths = Some(RoundPaths {
+        let paths = RoundPaths {
             least,
-            planned: path_of(&round, &self.offers, &corrections, &self.planned, |_| {
+            planned: path_of(&round, &heard.offers, &corrections, &planned, |_| {
                 Cost::default()
             }),
-        });
+        };
         // Each agent chooses its row by its own quotes: the envelopes are lent
         // in those units, and held to the plan at them.
         in_quotes::lend_in_quotes(
             &mut decision.allocation,
             &in_quotes::Lending {
-                quoted: &self.offers,
+                quoted: &heard.offers,
                 bids: &bids,
                 planned: &decision.rows,
                 kept: &decision.kept,
@@ -453,17 +329,16 @@ impl GornaArbitrator {
                 caution: planning.caution,
             },
         );
-        self.corrections = corrections;
-        self.planning = planning;
-        self.background = background;
-        self.importance = bids
-            .iter()
-            .map(|bid| (bid.offer.agent, bid.importance))
-            .collect();
-        self.importance.sort_by_key(|(agent, _)| *agent);
-        self.memory = memory;
-        self.why = decision.why;
-        self.in_force = Some(decision.allocation.clone());
+        self.heard = heard;
+        self.decided = Decided {
+            allocation: Some(decision.allocation.clone()),
+            target,
+            why: decision.why,
+            planning,
+            corrections,
+            planned,
+            paths: Some(paths),
+        };
         decision.allocation
     }
 
@@ -474,24 +349,81 @@ impl GornaArbitrator {
     /// answer late.
     pub fn reissue(&mut self, record: &EpochRecord) {
         self.epoch = self.epoch.max(record.allocation.epoch);
-        self.in_force = Some(record.allocation.clone());
-        self.why = record.why.clone();
-        self.planning = record.planning.clone();
-        self.corrections = record.corrections.clone();
-        self.planned = record.planned.clone();
-        self.target = record.target;
-        self.paths = None;
+        self.decided = Decided::reissued(record);
     }
 
-    /// Returns the envelope `agent` holds from the allocation in force.
-    fn kept(&self, agent: AgentId) -> Option<Envelope> {
-        self.in_force.as_ref().and_then(|allocation| {
-            allocation
-                .envelopes
-                .iter()
-                .find(|(id, _)| *id == agent)
-                .map(|(_, envelope)| *envelope)
-        })
+    /// Asks every agent of `request` for its offer at `target`; returns their
+    /// bids and what was read of them.
+    ///
+    /// An agent busy through the whole deadline is like a late one: it keeps
+    /// the envelope it holds, which it runs on still. One never heard before
+    /// makes no bid.
+    fn ask(&mut self, request: &RoundRequest<'_>, target: Duration) -> (Vec<Bid>, Heard) {
+        let policies = request.policies;
+        let mut bids = Vec::with_capacity(request.agents.len());
+        let hardware = &request.context.hardware;
+        let mut heard = Heard {
+            memory: PerDevice {
+                gpu: hardware.available_vram.or(hardware.total_vram),
+                ..PerDevice::default()
+            },
+            ..Heard::default()
+        };
+        self.known.forget_gone();
+        for lock in request.agents {
+            let Some(mut agent) = try_lock_agent_with_timeout(lock, self.lock_timeout) else {
+                let Some((id, current)) = self.known.find(lock) else {
+                    continue;
+                };
+                log::warn!("GORNA: agent {id} was busy through the round; it keeps its envelope");
+                if let Some(kept) = self.decided.kept(id) {
+                    bids.push(Bid {
+                        offer: Offer {
+                            agent: id,
+                            epoch: self.epoch,
+                            rows: Vec::new(),
+                            floor: StrategyId::LowPower,
+                            current,
+                            health: 1.0,
+                        },
+                        importance: AgentImportance::Optional,
+                        mode: policies.mode(id),
+                        hints: policies.hints(id),
+                        kept: Some(kept),
+                        late: true,
+                    });
+                }
+                continue;
+            };
+            let asked = OfferRequest {
+                epoch: self.epoch,
+                target,
+                reply_by: Instant::now() + self.lock_timeout,
+            };
+            let offer = agent.offer(&asked);
+            let late = Instant::now() > asked.reply_by;
+            let timing = agent.execution_timing();
+            let id = agent.id();
+            drop(agent);
+            self.known.heard(lock, id, offer.current);
+            if timing.phase == khora_core::agent::ExecutionPhase::BACKGROUND {
+                heard.background.push(id);
+            }
+            heard.offers.push(offer.clone());
+            bids.push(Bid {
+                kept: self.decided.kept(id),
+                late,
+                importance: timing.importance,
+                mode: policies.mode(id),
+                hints: policies.hints(id),
+                offer,
+            });
+        }
+        heard.importance = (bids.iter())
+            .map(|bid| (bid.offer.agent, bid.importance))
+            .collect();
+        heard.importance.sort_by_key(|(agent, _)| *agent);
+        (bids, heard)
     }
 
     /// Counts how many of `agents` report they are stalled.

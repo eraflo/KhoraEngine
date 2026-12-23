@@ -795,6 +795,76 @@ fn the_envelope_a_busy_agent_keeps_is_planned_at_the_time_it_runs() {
     );
 }
 
+/// A [`Bidder`] that runs its row `runs`, not its floor.
+struct Running {
+    bidder: Bidder,
+    runs: StrategyId,
+}
+
+impl Agent for Running {
+    fn id(&self) -> AgentId {
+        self.bidder.id()
+    }
+    fn offer(&mut self, request: &OfferRequest) -> Offer {
+        Offer {
+            current: self.runs,
+            ..self.bidder.offer(request)
+        }
+    }
+    fn apply(
+        &mut self,
+        epoch: Epoch,
+        envelope: Option<&Envelope>,
+        pin: Option<StrategyId>,
+        allowed: Option<&[StrategyId]>,
+    ) {
+        self.bidder.apply(epoch, envelope, pin, allowed);
+    }
+    fn report(&self) -> Report {
+        self.bidder.report()
+    }
+    fn place(&self) -> Arc<Mutex<Place>> {
+        self.bidder.place()
+    }
+}
+
+/// **A busy agent's envelope is corrected by the row it last said it runs**, a
+/// replayed epoch in between or not.
+///
+/// `ash`'s `Balanced` takes twice its quote and its floor, `LowPower`, as long as
+/// quoted. It says it runs `Balanced`, then is busy through the next rounds: each
+/// corrects what it keeps by `Balanced`'s ×2.
+#[test]
+fn a_busy_agents_envelope_is_corrected_by_the_row_it_last_said_it_runs() {
+    let ash_id = AgentId::new("ash");
+    let rows = vec![row(LowPower, 2_000, 0.4), row(Balanced, 6_000, 0.7)];
+    let (ash, agent) = shared(Running {
+        bidder: Bidder::new("ash", rows, LowPower),
+        runs: Balanced,
+    });
+    let agents = [agent];
+    let mut arbitrator = GornaArbitrator::new(Duration::from_millis(5));
+    teach(&mut arbitrator, "ash", LowPower, 2_000, 1.0);
+    teach(&mut arbitrator, "ash", Balanced, 6_000, 2.0);
+    let ask = Ask::of(16.0, Trigger::Refresh);
+    ask.run(&mut arbitrator, &agents);
+
+    let mut replayed = super::decision::a_recorded_epoch();
+    replayed.corrections.clear();
+    for between in [None, Some(replayed)] {
+        if let Some(record) = &between {
+            arbitrator.reissue(record);
+        }
+        while_busy(&ash, || ask.run(&mut arbitrator, &agents));
+
+        let corrections = arbitrator.corrections();
+        assert_eq!(corrections.len(), 1, "{corrections:?}");
+        let (agent, runs, correction) = corrections[0];
+        assert_eq!((agent, runs), (ash_id, Balanced));
+        assert!((correction.factor - 2.0).abs() < 0.05, "{correction:?}");
+    }
+}
+
 /// **An agent busy through a round keeps its memory too.**
 ///
 /// The VRAM is known (512 MiB) and `ash` holds 10 MiB of it; busy through the

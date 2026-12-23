@@ -35,9 +35,11 @@ use std::sync::Mutex;
 
 mod config;
 mod decision_loop;
+mod epoch_frames;
 mod epochs;
 mod forecast;
 mod governing;
+mod gpu_load;
 mod inbox;
 mod recording;
 mod shared;

@@ -12,10 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! How the running DCC reads the GPU's load: the frames' measured GPU time
-//! over the frame time aimed for, unknown while no frame was timed on the GPU.
+//! How the DCC reads the GPU's load: the frames' measured GPU time over the
+//! frame time aimed for, a monitor's reading while no frame is timed on the GPU,
+//! unknown with neither.
 
 use super::*;
+use crate::dcc_service::gpu_load::GpuLoad;
+use crate::metrics::MetricStore;
+
+/// The load a monitor reports in the tests of [`GpuLoad`].
+const MONITORED: f32 = 0.3;
+/// The frame time aimed for in the tests of [`GpuLoad`].
+const SETPOINT: Duration = Duration::from_millis(16);
 
 /// Sends `count` frames, the host busy 4 ms, the GPU `gpu_ms` when timed.
 fn frames(tx: &crossbeam_channel::Sender<TelemetryEvent>, count: usize, gpu_ms: Option<f64>) {
@@ -237,4 +245,98 @@ fn a_gpu_load_no_frame_measured_since_presses_no_round() {
         after, before,
         "no frame was timed on the GPU since, yet the GPU load {load:?} kept pressing"
     );
+}
+
+/// A store whose frames kept the GPU busy 8 ms, half of [`SETPOINT`].
+fn half_loaded_frames() -> MetricStore {
+    let mut store = MetricStore::new();
+    for _ in 0..4 {
+        store.push(MetricId::new("frame", "gpu_ms"), 8.0);
+    }
+    store
+}
+
+/// Asserts `load` is the one [`half_loaded_frames`] give.
+fn assert_half(load: Option<f32>, when: &str) {
+    assert!(
+        load.is_some_and(|load| (load - 0.5).abs() < 1e-3),
+        "{when}: {load:?}"
+    );
+}
+
+/// **The frames' GPU time wins over the monitor's reading**, whichever came last.
+#[test]
+fn the_frames_gpu_time_wins_over_the_monitors_reading() {
+    let store = half_loaded_frames();
+    let mut load = GpuLoad::default();
+
+    load.monitor(MONITORED);
+    load.frame(true);
+    assert_half(load.read(&store, SETPOINT), "a frame after the monitor");
+
+    load.monitor(MONITORED);
+    assert_half(load.read(&store, SETPOINT), "the monitor after a frame");
+}
+
+/// **The monitor stands in once enough frames in a row were untimed.**
+///
+/// [`FRAME_TIME_MIN_SAMPLES`] frames without a GPU time, not one fewer: the
+/// frames' last times still speak until then.
+#[test]
+fn the_monitor_stands_in_once_enough_frames_were_untimed() {
+    let store = half_loaded_frames();
+    let mut load = GpuLoad::default();
+    load.monitor(MONITORED);
+    load.frame(true);
+
+    for _ in 1..FRAME_TIME_MIN_SAMPLES {
+        load.frame(false);
+    }
+    assert_half(load.read(&store, SETPOINT), "one frame too few");
+
+    load.frame(false);
+    assert_eq!(load.read(&store, SETPOINT), Some(MONITORED));
+}
+
+/// **One timed frame gives the load back to the frames**, and the untimed ones
+/// are counted from zero again.
+#[test]
+fn one_timed_frame_gives_the_load_back_to_the_frames() {
+    let store = half_loaded_frames();
+    let mut load = GpuLoad::default();
+    load.monitor(MONITORED);
+    for _ in 0..FRAME_TIME_MIN_SAMPLES {
+        load.frame(false);
+    }
+    assert_eq!(load.read(&store, SETPOINT), Some(MONITORED));
+
+    load.frame(true);
+    assert_half(load.read(&store, SETPOINT), "a timed frame");
+
+    for _ in 1..FRAME_TIME_MIN_SAMPLES {
+        load.frame(false);
+    }
+    assert_half(load.read(&store, SETPOINT), "one frame too few again");
+}
+
+/// **A monitor is read at once while no frame was ever timed.**
+#[test]
+fn a_monitor_is_read_at_once_while_no_frame_was_ever_timed() {
+    let mut load = GpuLoad::default();
+    load.monitor(MONITORED);
+
+    assert_eq!(load.read(&MetricStore::new(), SETPOINT), Some(MONITORED));
+}
+
+/// **With neither the frames nor a monitor, the load is unknown**, not idle:
+/// before any frame, and once the frames' last times are too old to speak.
+#[test]
+fn with_neither_frames_nor_monitor_the_load_is_unknown() {
+    let mut load = GpuLoad::default();
+    assert_eq!(load.read(&MetricStore::new(), SETPOINT), None);
+
+    for _ in 0..FRAME_TIME_MIN_SAMPLES {
+        load.frame(false);
+    }
+    assert_eq!(load.read(&half_loaded_frames(), SETPOINT), None);
 }

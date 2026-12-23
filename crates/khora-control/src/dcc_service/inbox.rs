@@ -16,15 +16,13 @@
 //! store, the context and the epochs.
 
 use super::decision_loop::DecisionLoop;
-use super::COST_MODEL_CAPACITY;
-use crate::cost_model::CostModel;
 use crossbeam_channel::Receiver;
-use khora_core::agent::gorna::protocol::{Epoch, FrameReport, Report, Trigger};
+use khora_core::agent::gorna::protocol::{FrameReport, Report, Trigger};
 use khora_core::lane::cost::PerDevice;
 use khora_core::sync::RwLockExt;
 use khora_core::telemetry::monitoring::{MonitoredResourceType, ResourceUsageReport};
 use khora_core::telemetry::{MetricId, TelemetryEvent};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The share of the platform's video-memory budget kept in reserve.
 ///
@@ -42,13 +40,10 @@ impl DecisionLoop {
         event_rx: &Receiver<TelemetryEvent>,
     ) -> Vec<PerDevice<Option<Duration>>> {
         let mut frames: Vec<PerDevice<Option<Duration>>> = Vec::new();
-        let journal = self.shared.recording.read_recovered().since();
-        if journal != self.frames_of {
-            self.epoch_frames.clear();
-            self.frames_of = journal;
-        }
+        self.epoch_frames
+            .follow(self.shared.recording.read_recovered().since());
         while let Ok(event) = event_rx.try_recv() {
-            self.ingest_event(event, &mut frames, journal);
+            self.ingest_event(event, &mut frames);
         }
         frames
     }
@@ -57,7 +52,6 @@ impl DecisionLoop {
         &mut self,
         event: TelemetryEvent,
         frames: &mut Vec<PerDevice<Option<Duration>>>,
-        journal: Option<Instant>,
     ) {
         match event {
             TelemetryEvent::MetricUpdate { id, value } => {
@@ -77,7 +71,7 @@ impl DecisionLoop {
                 // GPU load says nothing of it: what is known stays. The
                 // analysis reads it only while no frame is GPU-timed.
                 if let Some(load) = report.gpu_load {
-                    self.monitor_gpu_load = Some(load);
+                    self.gpu_load.monitor(load);
                 }
 
                 log::debug!(
@@ -103,10 +97,10 @@ impl DecisionLoop {
                 ctx.inactive = inactive;
             }
             TelemetryEvent::AgentReport(run) => self.ingest_agent_report(run),
-            TelemetryEvent::FrameReport(frame) => self.ingest_frame_report(&frame, frames, journal),
+            TelemetryEvent::FrameReport(frame) => self.ingest_frame_report(&frame, frames),
             TelemetryEvent::WavePlan { waves } => {
                 // Republished each frame: the latest wins.
-                self.latest_wave_plan = waves;
+                self.waves = waves;
             }
             TelemetryEvent::ComponentAccess {
                 type_name,
@@ -165,11 +159,7 @@ impl DecisionLoop {
             .as_secs_f64()
             * 1_000.0;
         if let Some(n) = run.workload {
-            self.workloads.insert(id, n);
-            (self.cost_models)
-                .entry(id)
-                .or_insert_with(|| CostModel::new(COST_MODEL_CAPACITY))
-                .record(n, time_ms);
+            self.forecast.observe(id, n, time_ms);
         }
         self.store.push(
             khora_core::telemetry::MetricId::new("agent", format!("{id}_time_ms")),
@@ -189,13 +179,9 @@ impl DecisionLoop {
         &mut self,
         frame: &FrameReport,
         frames: &mut Vec<PerDevice<Option<Duration>>>,
-        journal: Option<Instant>,
     ) {
         let busy = &frame.busy;
-        self.frames_untimed_on_gpu = match busy.gpu {
-            Some(_) => 0,
-            None => self.frames_untimed_on_gpu.saturating_add(1),
-        };
+        self.gpu_load.frame(busy.gpu.is_some());
         for (device, time) in [
             ("cpu_ms", busy.cpu),
             ("gpu_ms", busy.gpu),
@@ -212,12 +198,10 @@ impl DecisionLoop {
             self.store.push(MetricId::new("frame", "critical_ms"), ms);
             // A frame run before the allocation that lent the governor's
             // last change measures nothing of it.
-            if frame.epoch == Epoch::default() || frame.epoch >= self.governed_from {
+            if self.governing.counts(frame.epoch) {
                 frames.push(*busy);
             }
-            if journal.is_some() {
-                self.epoch_frames.push(critical);
-            }
+            self.epoch_frames.push(critical);
         }
     }
 }

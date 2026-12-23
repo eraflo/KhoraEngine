@@ -17,15 +17,174 @@
 
 use std::time::Duration;
 
-use khora_core::agent::gorna::protocol::Trigger;
+use khora_core::agent::gorna::protocol::{Epoch, Trigger};
 use khora_core::lane::cost::{Device, PerDevice};
 use khora_core::telemetry::MetricId;
 
 use super::decision_loop::DecisionLoop;
-use super::FRAME_TIME_MIN_SAMPLES;
+use super::{FRAME_TIME_MIN_SAMPLES, MULTIPLIER_EPSILON};
 use crate::analysis::AnalysisReport;
-use crate::dcc_context::{safety_ceiling, DccContext};
-use crate::frame_target::PaceReading;
+use crate::dcc_context::{safety_ceiling, DccContext, HardwareState};
+use crate::frame_target::{display, Cadence, FrameTarget, MachinePace, PaceReading};
+use crate::governor::{FrameGovernor, GovernorConfig};
+
+/// How much of the frame is lent: the governor's multiplier and the machine's pace.
+///
+/// Nothing is decided again until an epoch lent the last change.
+pub(super) struct Governing {
+    /// Drives the global budget multiplier from the frames' critical paths, so
+    /// the frame settles under its setpoint.
+    governor: FrameGovernor,
+    /// The periods of the display the machine needs for one frame.
+    pace: MachinePace,
+    /// The cadence in force; `None` before the first tick.
+    cadence: Option<Cadence>,
+    /// Whether the last change of the multiplier or the cadence still waits for an epoch.
+    unlent: bool,
+    /// The epoch that lent the last change.
+    lent_from: Epoch,
+    /// The multiplier in effect when budgets were last issued.
+    issued: Option<f32>,
+    /// Whether the last tick ran under a replay.
+    replaying: bool,
+}
+
+impl Governing {
+    /// Creates the governor of `config` and a pace of one period, nothing waiting for an epoch.
+    pub(super) fn new(config: GovernorConfig) -> Self {
+        let hold = Duration::try_from_secs_f32(config.memory_seconds.max(0.0));
+        Self {
+            governor: FrameGovernor::new(config),
+            pace: MachinePace::new(config.headroom, hold.unwrap_or(Duration::MAX)),
+            cadence: None,
+            unlent: false,
+            lent_from: Epoch::default(),
+            issued: None,
+            replaying: false,
+        }
+    }
+
+    /// Returns the cadence to aim for, and whether it changed (never on the first call).
+    ///
+    /// A change waits for an epoch.
+    pub(super) fn aim(&mut self, hardware: &HardwareState, target: FrameTarget) -> (Cadence, bool) {
+        let machine = self.pace.periods_of(display(hardware).1);
+        let cadence = Cadence::of(hardware, target, machine);
+        let changed = self.cadence.is_some_and(|before| before != cadence);
+        self.cadence = Some(cadence);
+        self.unlent |= changed;
+        (cadence, changed)
+    }
+
+    /// Returns whether a frame of `epoch` ran under the last change, or names no epoch.
+    pub(super) fn counts(&self, epoch: Epoch) -> bool {
+        epoch == Epoch::default() || epoch >= self.lent_from
+    }
+
+    /// Observes the time one `frame` kept each device busy; returns the sample kept of it, if any.
+    pub(super) fn observe(
+        &mut self,
+        frame: &PerDevice<Option<Duration>>,
+        setpoint: Duration,
+    ) -> Option<Duration> {
+        self.governor.observe_busy(frame, setpoint)
+    }
+
+    /// Records whether a replay runs; returns whether one just ended.
+    ///
+    /// The change it hid then waits for an epoch.
+    pub(super) fn follow_replay(&mut self, replaying: bool) -> bool {
+        let ended = self.replaying && !replaying;
+        self.replaying = replaying;
+        self.unlent |= ended;
+        ended
+    }
+
+    /// Decides on the tick's `frames`; returns the new multiplier, `None` when it does not move.
+    ///
+    /// Nothing moves under a replay, before an epoch lent the last change, or
+    /// when the pace changed instead.
+    pub(super) fn decide(
+        &mut self,
+        frames: &[PerDevice<Option<Duration>>],
+        round: &LastPaths,
+        setpoint: Duration,
+    ) -> Option<f32> {
+        if self.unlent || self.replaying || self.keep_pace(frames, round) {
+            return None;
+        }
+        let next = self.governor.decide(setpoint, !round.lever);
+        self.unlent |= next.is_some();
+        next
+    }
+
+    /// Returns the governor's multiplier, before any safety ceiling.
+    pub(super) fn multiplier(&self) -> f32 {
+        self.governor.multiplier()
+    }
+
+    /// Returns whether `multiplier` moved from the one last issued; `false` before any epoch.
+    pub(super) fn moved_from_issued(&self, multiplier: f32) -> bool {
+        self.issued
+            .is_some_and(|issued| (multiplier - issued).abs() > MULTIPLIER_EPSILON)
+    }
+
+    /// Records the `multiplier` budgets were issued at.
+    pub(super) fn issued(&mut self, multiplier: f32) {
+        self.issued = Some(multiplier);
+    }
+
+    /// Records that `epoch` lent the change that waited, if any did.
+    pub(super) fn lent_by(&mut self, epoch: Epoch) {
+        if self.unlent {
+            self.unlent = false;
+            self.governor.lent();
+            self.lent_from = epoch;
+        }
+    }
+
+    /// Records that there is no agent to lend to: a change waits for nothing.
+    pub(super) fn no_agent(&mut self) {
+        if self.unlent {
+            self.unlent = false;
+            self.governor.lent();
+        }
+    }
+
+    /// Returns the least the governor may lend of a frame one `period` shorter; `None` at one period.
+    pub(super) fn least_target(&self, period: Duration) -> Option<Duration> {
+        (self.pace.shorter_frame(period)).map(|frame| self.governor.least_of(frame))
+    }
+
+    /// Lets the machine's pace read the tick's frames; returns whether it changed.
+    ///
+    /// A pace that changes moves the setpoint at the next tick. See the book:
+    /// concepts/arbiter.md, "The machine's pace".
+    fn keep_pace(&mut self, frames: &[PerDevice<Option<Duration>>], round: &LastPaths) -> bool {
+        let Some(cadence) = self.cadence else {
+            return false;
+        };
+        self.pace.observe(PaceReading {
+            cadence,
+            estimate: self.governor.settled_estimate(),
+            busy: self.governor.settled_busy(),
+            lever: round.lever && self.governor.can_lower(),
+            least: round.least,
+            planned: round.planned,
+            elapsed: frames.iter().map(longest).sum(),
+        })
+    }
+}
+
+/// What the last round says of the frame.
+pub(super) struct LastPaths {
+    /// Whether some agent runs above its floor; `true` before any round.
+    pub(super) lever: bool,
+    /// The critical path at the least target, if one was asked.
+    pub(super) least: Option<PerDevice<Duration>>,
+    /// The critical path of the rows planned.
+    pub(super) planned: Option<PerDevice<Duration>>,
+}
 
 impl DecisionLoop {
     /// Feeds the tick's frames to the governor, lets it decide, and publishes
@@ -45,36 +204,25 @@ impl DecisionLoop {
         // The planner reads its margin from the samples the governor
         // keeps: no hitch, a load frame bounded.
         for frame in frames {
-            if let Some(kept) = self.governor.observe_busy(frame, setpoint) {
+            if let Some(kept) = self.governing.observe(frame, setpoint) {
                 self.arbitrator.planner_mut().observe_frame(kept, setpoint);
             }
         }
-        let frame_time_id = MetricId::new("frame", "critical_ms");
-        // A replay lends what was recorded, whatever the multiplier:
-        // the governor decides nothing on frames run under it.
-        let replaying = self.shared.is_replaying();
-        if self.replayed && !replaying {
-            // Run out or stopped: the frames run under the trace say nothing
-            // of the engine as it is now, and a live epoch opens for it,
-            // whatever the trace lent last.
-            self.change_unlent = true;
+        // A replay lends what was recorded, whatever the multiplier. Once it
+        // ran out or was stopped, the frames run under it say nothing of the
+        // engine as it is now: a live epoch opens, whatever the trace lent last.
+        if self.governing.follow_replay(self.shared.is_replaying()) {
             self.epochs.raise(Trigger::Refresh);
         }
-        self.replayed = replaying;
-        if !self.change_unlent
-            && !replaying
-            && self.store.get_sample_count(&frame_time_id) >= FRAME_TIME_MIN_SAMPLES
-        {
-            let no_lever = (self.arbitrator)
-                .in_force()
-                .is_some_and(|allocation| !allocation.lever);
-            // A pace that changes moves the setpoint at the next tick; until
-            // an epoch lends it, the governor decides nothing either.
-            if self.keep_pace(frames, no_lever) {
-                return self.publish_multiplier(ctx_copy, frames.len());
-            }
-            if let Some(next) = self.governor.decide(setpoint, no_lever) {
-                self.change_unlent = true;
+        let frame_time_id = MetricId::new("frame", "critical_ms");
+        if self.store.get_sample_count(&frame_time_id) >= FRAME_TIME_MIN_SAMPLES {
+            let in_force = self.arbitrator.in_force();
+            let round = LastPaths {
+                lever: in_force.is_none_or(|allocation| allocation.lever),
+                least: self.arbitrator.least_path(),
+                planned: self.arbitrator.planned_path(),
+            };
+            if let Some(next) = self.governing.decide(frames, &round, setpoint) {
                 report.alerts.push(format!(
                     "Governor: budget multiplier → {next:.2} ({} frames this tick)",
                     frames.len()
@@ -84,29 +232,11 @@ impl DecisionLoop {
         self.publish_multiplier(ctx_copy, frames.len())
     }
 
-    /// Lets the machine's pace read the tick's frames; returns whether it changed.
-    ///
-    /// See the book: concepts/arbiter.md, "The machine's pace".
-    fn keep_pace(&mut self, frames: &[PerDevice<Option<Duration>>], no_lever: bool) -> bool {
-        let Some(cadence) = self.cadence else {
-            return false;
-        };
-        self.pace.observe(PaceReading {
-            cadence,
-            estimate: self.governor.settled_estimate(),
-            busy: self.governor.settled_busy(),
-            lever: !no_lever && self.governor.can_lower(),
-            least: self.arbitrator.least_path(),
-            planned: self.arbitrator.planned_path(),
-            elapsed: frames.iter().map(longest).sum(),
-        })
-    }
-
     /// Publishes the governor's multiplier under the safety ceiling, and returns it.
     ///
     /// `frames` is how many were reported this tick, for the log.
     fn publish_multiplier(&self, ctx_copy: &mut DccContext, frames: usize) -> f32 {
-        let multiplier = self.governor.multiplier().min(safety_ceiling(ctx_copy));
+        let multiplier = (self.governing.multiplier()).min(safety_ceiling(ctx_copy));
         ctx_copy.global_budget_multiplier = multiplier;
         if let Ok(mut ctx) = self.shared.context.write() {
             ctx.global_budget_multiplier = multiplier;
