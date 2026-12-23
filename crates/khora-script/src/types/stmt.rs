@@ -368,7 +368,7 @@ impl Checker {
     fn check_become(&mut self, state: &str, call: &super::CallSite<'_>, context: &Context) {
         let (args, span) = (call.args, call.span);
         // Its values are the state's parameters, checked as a call's are.
-        match self.state_signatures.get(state).cloned() {
+        match self.behavior.state(state).cloned() {
             Some(info) => {
                 let callee = info.callee(state);
                 if callee.plain(args, call.labels) {
@@ -389,7 +389,7 @@ impl Checker {
             }
         }
 
-        if self.system.is_some() {
+        if self.behavior.is_system() {
             self.error_note(
                 "`become` has nowhere to go in a system: a system has no states",
                 span,

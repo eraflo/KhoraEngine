@@ -19,6 +19,11 @@
 //! forms that must keep working: a rule that also rejects correct code is not
 //! a feature.
 
+mod behavior_scope;
+mod fixed_update_waits;
+mod scopes_between_declarations;
+mod subject_calls;
+
 use super::check;
 use crate::lexer::lex;
 use crate::parser::parse;

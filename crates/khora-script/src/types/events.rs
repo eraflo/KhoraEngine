@@ -334,7 +334,7 @@ impl Checker {
     fn unknown_event(&mut self, event: &str, span: Span) {
         let note = if self.structs.contains_key(event)
             || self.components.contains_key(event)
-            || self.functions.contains_key(event)
+            || self.function(event).is_some()
         {
             format!("`{event}` is declared, but not as an event")
         } else {

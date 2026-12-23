@@ -39,7 +39,7 @@ impl Checker {
         // Free functions and engine functions are callable by name; an engine
         // operation on an entity is called on it, and its free form refused.
         if let Expr::Ident { name, .. } = callee {
-            if name == "Spawn" && !self.functions.contains_key(name) {
+            if name == "Spawn" && self.function(name).is_none() {
                 return self.check_any_spawn(args, call.labels, span, context);
             }
             if self.events.contains_key(name) {
@@ -49,12 +49,12 @@ impl Checker {
                 self.refuse_construction(name, span);
                 return Ty::Error;
             }
-            if name == "Raise" && !self.functions.contains_key(name) {
+            if name == "Raise" && self.function(name).is_none() {
                 return self.refuse_free_raise(args, span, context);
             }
-            if self.system.is_some()
+            if self.behavior.is_system()
                 && crate::native::world::SUBJECT_NATIVES.contains(&name.as_str())
-                && !self.functions.contains_key(name)
+                && self.function(name).is_none()
             {
                 self.error_note(
                     format!("`{name}()` reads the entity a behavior is attached to, and a system has none"),
@@ -66,22 +66,17 @@ impl Checker {
                 }
                 return Ty::Error;
             }
-            self.note_call(name, span);
-            if context.owner.is_some() && self.method_names.contains(name) {
-                let caller = self.qualified(&context.member);
-                let callee = self.qualified(name);
-                self.member_calls.entry(caller).or_default().insert(callee);
+            self.subject_calls.note(name, span, &self.behavior);
+            if context.owner.is_some() && self.behavior.method(name).is_some() {
+                self.behavior.note_call(&context.member, name);
             }
-            if !self.functions.contains_key(name)
-                && self.refuse_free_form(name, args, span, context)
-            {
+            if self.function(name).is_none() && self.refuse_free_form(name, args, span, context) {
                 return Ty::Error;
             }
             // The script's own first, so a host that later exposes a name a
             // script already uses cannot change what that script means.
             let known = self
-                .functions
-                .get(name)
+                .function(name)
                 .or_else(|| self.natives.get(name))
                 .cloned();
             if let Some(info) = known {
@@ -130,7 +125,8 @@ impl Checker {
         // Another state's method: out of scope here, and worth saying where it
         // is rather than that it does not exist.
         if let Expr::Ident { name, .. } = callee {
-            if let Some(owners) = self.state_methods.get(name).cloned() {
+            let owners = self.behavior.states_with(name);
+            if !owners.is_empty() {
                 let named = owners
                     .iter()
                     .map(|state| format!("`{state}`"))
@@ -205,8 +201,7 @@ impl Checker {
             self.check_expr(argument, context);
         }
         if receiver == Ty::Entity {
-            let own =
-                matches!(**object, Expr::This(_)) && self.method_names.contains(name.as_str());
+            let own = matches!(**object, Expr::This(_)) && self.behavior.method(name).is_some();
             match (&context.owner, own) {
                 (Some(owner), true) => self.error(
                     format!("`{name}` is a method of `{owner}`: call it by name — `{name}()`"),
@@ -292,8 +287,7 @@ impl Checker {
         span: Span,
         context: &Context,
     ) -> Ty {
-        let own =
-            matches!(object, Expr::This(_)) && self.field_names.iter().any(|field| field == name);
+        let own = matches!(object, Expr::This(_)) && self.behavior.has_field(name);
         match (&context.owner, own) {
             (Some(owner), true) => self.error(
                 format!("`{name}` is a field of `{owner}`: name it directly"),

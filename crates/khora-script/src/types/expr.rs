@@ -66,7 +66,7 @@ impl Checker {
             // identity apart from it, and so `this.Despawn()` reads as the API
             // is written.
             Expr::This(span) => {
-                if self.system.is_some() {
+                if self.behavior.is_system() {
                     self.error_note(
                         "`this` names the entity a behavior is attached to, and a system has none",
                         *span,
@@ -101,7 +101,7 @@ impl Checker {
                 None => {
                     // A known function used without calling it is a common
                     // slip, and worth naming as such.
-                    if self.functions.contains_key(name) {
+                    if self.function(name).is_some() {
                         self.error_note(
                             format!("`{name}` is a function"),
                             *span,
@@ -461,7 +461,7 @@ impl Checker {
     fn check_await(&mut self, operand: &Expr, span: Span, context: &Context) -> Ty {
         let ty = self.check_expr(operand, context);
 
-        if !context.allows_await && self.system.is_some() {
+        if !context.allows_await && self.behavior.is_system() {
             self.error_note(
                 "`await` is not allowed in a system",
                 span,

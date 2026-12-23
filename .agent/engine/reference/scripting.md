@@ -149,7 +149,7 @@ switches it off while editing.
   the old bytecode/keys/fingerprints unchanged), `Param.default`. Parsed by `parser/args.rs`; bound by
   `types/binding.rs::bind_arguments` (positional then named; twice / unknown / missing refused) against
   `FnInfo.names/defaults` — natives' names are their Rust parameters (`NativeFn.names`, filled by `#[ergon_fn]`
-  and `ergon_type!`), events' their declaration, `become`'s the state's (`state_signatures`). The binding
+  and `ergon_type!`), events' their declaration, `become`'s the state's (`BehaviorScope::state`). The binding
   (`Bound::Written | Default(Box<Expr>)`) is recorded by the call's address (`Checked.bindings`, `Rc<[Bound]>`)
   and lowered by `bytecode/calls.rs::place_bound`: evaluated in source order into held registers, then placed
   in parameter order — resume-safe. A default is data: checked and compiled with `in_default`, an engine
@@ -188,7 +188,7 @@ switches it off while editing.
   (`script/fixed_step.rs::run_steps`) calls it once per owed step, after the timers and before events and
   `Update`, each with the step it was taken at (`fixed_owed: Vec<f32>`); a cut step parks as `Body::Update`;
   a fault drops the owed steps. Never `async`; the checker refuses one reaching an `async` member
-  (`types/members.rs::refuse_waiting_fixed_update`, `Checker.member_calls`, state-qualified names).
+  (`types/members.rs::refuse_waiting_fixed_update`, `BehaviorScope::calls_of` in `types/behavior_scope.rs`, state-qualified names).
 - **Delivery by table.** `dispatch/handlers.rs::HandlerTable` (a `OnceLock` on `Program`, `serde(skip)`,
   `PartialEq` always true) maps event → behavior → handler function indices, from `program.events` and
   the names `Behavior.Event` / `Behavior.State.Event`. `deliver`: table (state's, else behavior's) → the

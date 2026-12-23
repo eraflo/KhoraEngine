@@ -16,54 +16,48 @@
 //! A state's own data and methods are visible only inside it, its methods
 //! ahead of the behavior's; called from elsewhere, one is refused.
 
+use super::behavior_scope::BehaviorScope;
 use super::{collect_state_names, Checker, Context, FnInfo, Scopes, Ty};
 use crate::ast::{BehaviorDecl, BehaviorMember};
 
 impl Checker {
     pub(super) fn check_behavior(&mut self, decl: &BehaviorDecl) {
+        self.check_members_of(decl, BehaviorScope::default());
+    }
+
+    /// Checks the members of a behavior or a system, `scope` being its own, still empty.
+    pub(super) fn check_members_of(&mut self, decl: &BehaviorDecl, scope: BehaviorScope) {
         let states = collect_state_names(&decl.members);
 
         // A behavior's methods are callable from any of its members, including
         // from inside a state, so they are collected before any body is
         // checked — otherwise a method could only call one declared above it.
         // A state's own are in scope only inside it.
-        let saved = self.functions.clone();
-        self.state_methods.clear();
-        self.method_names.clear();
+        self.behavior = scope;
         self.collect_state_signatures(&decl.members);
         self.collect_methods(&decl.members);
 
         // Behavior fields are visible to every member, including inside states.
         self.scopes = Scopes::new();
-        self.field_names.clear();
         self.declare_fields(&decl.members);
         self.check_first_state(&decl.members);
         self.check_members(&decl.members, &decl.name, &states, false);
         self.refuse_waiting_fixed_update(&decl.members);
-        self.member_calls.clear();
 
-        // Methods belong to their behavior; leaving them in scope would let the
-        // next declaration call them.
-        self.functions = saved;
-        self.state_methods.clear();
-        self.field_names.clear();
-        self.method_names.clear();
-        self.state_signatures.clear();
+        // Its members belong to it: the next declaration sees none of them.
+        self.behavior = BehaviorScope::default();
     }
 
     /// Records what each state takes, for `become` to be checked against.
     ///
     /// A state's parameters take no default: `become` gives them all.
     fn collect_state_signatures(&mut self, members: &[BehaviorMember]) {
-        self.state_signatures.clear();
         for member in members {
             if let BehaviorMember::State(state) = member {
                 self.check_param_defaults(&state.params, super::binding::ParamRole::State);
                 let params = state.params.iter().map(|p| self.resolve(&p.ty)).collect();
-                self.state_signatures.insert(
-                    state.name.clone(),
-                    FnInfo::of_params(params, Ty::Void, &state.params),
-                );
+                let takes = FnInfo::of_params(params, Ty::Void, &state.params);
+                self.behavior.declare_state(&state.name, takes);
             }
         }
     }
@@ -99,17 +93,13 @@ impl Checker {
             let mut at = 0;
             let mut waits = None;
             while at < seen.len() {
-                let callees: Vec<String> = self
-                    .member_calls
-                    .get(&seen[at])
-                    .map(|callees| callees.iter().cloned().collect())
-                    .unwrap_or_default();
-                for callee in callees {
-                    if asynchronous.contains(callee.as_str()) {
-                        waits.get_or_insert(callee.clone());
+                let member = seen[at].clone();
+                for callee in self.behavior.calls_of(&member) {
+                    if asynchronous.contains(callee) {
+                        waits.get_or_insert(callee.to_owned());
                     }
-                    if !seen.contains(&callee) {
-                        seen.push(callee);
+                    if !seen.iter().any(|known| known == callee) {
+                        seen.push(callee.to_owned());
                     }
                 }
                 at += 1;
@@ -123,15 +113,6 @@ impl Checker {
                 );
                 return;
             }
-        }
-    }
-
-    /// Returns `name` as [`member_calls`](Self::member_calls) keys it: qualified
-    /// with the state being checked when it is that state's own method.
-    pub(super) fn qualified(&self, name: &str) -> String {
-        match &self.current_state {
-            Some((state, own)) if own.contains(name) => format!("{state}.{name}"),
-            _ => name.to_owned(),
         }
     }
 
@@ -153,7 +134,6 @@ impl Checker {
                             format!("handle the event with `on {}`, or name the method after what it does", method.name),
                         );
                     }
-                    self.method_names.insert(method.name.clone());
                     let role = if crate::lifecycle::of(&method.name).is_some() {
                         super::binding::ParamRole::Lifecycle
                     } else {
@@ -162,18 +142,14 @@ impl Checker {
                     self.check_param_defaults(&method.params, role);
                     let params = method.params.iter().map(|p| self.resolve(&p.ty)).collect();
                     let result = self.resolve(&method.return_ty);
-                    self.functions.insert(
-                        method.name.clone(),
-                        FnInfo::of_params(params, result, &method.params),
-                    );
+                    let info = FnInfo::of_params(params, result, &method.params);
+                    self.behavior.declare_method(&method.name, info);
                 }
                 BehaviorMember::State(state) => {
                     for inner in &state.members {
                         if let BehaviorMember::Method(method) = inner {
-                            self.state_methods
-                                .entry(method.name.clone())
-                                .or_default()
-                                .push(state.name.clone());
+                            self.behavior
+                                .declare_state_method(&state.name, &method.name);
                         }
                     }
                 }
@@ -243,7 +219,7 @@ impl Checker {
     fn declare_fields(&mut self, members: &[BehaviorMember]) {
         for member in members {
             if let BehaviorMember::Field(field) = member {
-                self.field_names.push(field.name.clone());
+                self.behavior.declare_field(&field.name);
                 let ty = self.resolve(&field.ty);
                 if let Some(previous) = self.scopes.declare(&field.name, ty, field.span) {
                     let _ = previous;
@@ -378,32 +354,18 @@ impl Checker {
                     // A state's own fields and parameters are visible only
                     // inside it — that containment is the point of `state`.
                     self.scopes.push();
-                    let fields = self.field_names.len();
+                    self.behavior.enter(&state.name);
                     for param in &state.params {
                         let ty = self.resolve(&param.ty);
                         self.scopes.declare(&param.name, ty, param.span);
-                        self.field_names.push(param.name.clone());
+                        self.behavior.declare_field(&param.name);
                     }
                     self.declare_fields(&state.members);
                     // Its methods too: inside the state they come first, ahead
                     // of the behavior's and the free functions.
-                    let outer = self.functions.clone();
-                    let outer_methods = self.method_names.clone();
                     self.collect_methods(&state.members);
-                    let own = state
-                        .members
-                        .iter()
-                        .filter_map(|member| match member {
-                            BehaviorMember::Method(method) => Some(method.name.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    let outer_state = self.current_state.replace((state.name.clone(), own));
                     self.check_members(&state.members, owner, states, true);
-                    self.current_state = outer_state;
-                    self.functions = outer;
-                    self.method_names = outer_methods;
-                    self.field_names.truncate(fields);
+                    self.behavior.leave();
                     self.scopes.pop();
                 }
             }

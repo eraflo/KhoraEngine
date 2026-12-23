@@ -26,6 +26,7 @@
 mod arithmetic;
 mod asset_names;
 mod assign;
+mod behavior_scope;
 pub mod binding;
 mod call_site;
 mod calls;
@@ -40,12 +41,15 @@ mod returns;
 pub mod scope;
 pub mod stmt;
 mod structs;
+mod subject_calls;
 pub(crate) use structs::engine_constant;
 pub mod ty;
 
+use behavior_scope::BehaviorScope;
 use binding::CallSite;
 pub use binding::{Bound, FnInfo};
 pub use scope::Scopes;
+use subject_calls::SubjectCalls;
 pub use ty::Ty;
 
 use std::collections::HashMap;
@@ -170,7 +174,9 @@ pub struct Checker {
     pub structs: HashMap<String, StructInfo>,
     /// The engine's components a script may write, by name.
     pub components: HashMap<String, components::ComponentInfo>,
-    /// Free functions by name.
+    /// The module's free functions by name.
+    ///
+    /// A behavior's methods are in its scope: `function` looks both up.
     pub functions: HashMap<String, FnInfo>,
     /// Events in scope by name — the program's, its imports' and the
     /// engine's.
@@ -182,56 +188,26 @@ pub struct Checker {
     /// and a script declaring a function that shadows an engine one deserves to
     /// be told which name it collided with rather than "declared twice".
     pub natives: HashMap<String, FnInfo>,
-    /// Behavior names, so `this` and `become` can be validated.
+    /// Behavior names: no `ref` binding writes a behavior's component.
     pub behaviors: Vec<String>,
     /// What the check produced so far.
     pub checked: Checked,
     /// Lexical scopes for the body being checked.
     pub scopes: Scopes,
-    /// The states of the behavior being checked: what `become` fills.
-    pub state_signatures: HashMap<String, FnInfo>,
-    /// The states declaring each state method of the behavior being checked.
-    ///
-    /// Named when a call from outside its state is refused.
-    pub state_methods: HashMap<String, Vec<String>>,
     /// The fields with no value yet while a default is checked.
     ///
     /// That field and those below it at its level: defaults run in declaration
     /// order, so reading one would read a slot not written yet.
-    pub unready: Vec<String>,
-    /// The fields in scope in the behavior being checked, its state's included.
-    ///
-    /// Lets `this.health` be told to name the field directly.
-    pub field_names: Vec<String>,
-    /// The methods in scope in the behavior being checked, its state's included.
-    ///
-    /// Tells them apart from the free functions they share
-    /// [`functions`](Self::functions) with.
-    pub method_names: std::collections::HashSet<String>,
-    /// The behavior's members each of its members calls, by name.
-    ///
-    /// Tells whether a call reaches an `async` member and waits.
-    pub member_calls: HashMap<String, std::collections::HashSet<String>>,
-    /// The state being checked, with its own methods.
-    ///
-    /// Qualifies a member's name in [`member_calls`](Self::member_calls): two
-    /// states' `Act` are two members.
-    pub current_state: Option<(String, std::collections::HashSet<String>)>,
-    /// The system being checked, which has no entity of its own.
-    ///
-    /// Refuses `this`, a native reading the subject, `become` and `await`.
-    pub system: Option<String>,
-    /// The free function being checked.
-    pub free_function: Option<String>,
+    unready: Vec<String>,
+    /// What is in scope in the behavior or system being checked; empty outside one.
+    behavior: BehaviorScope,
     /// Whether a parameter's default is being checked: data, where an engine
     /// constructor is the value it names, whatever a scope calls by its name.
-    pub in_default: bool,
-    /// Every free function the module declares.
-    pub free_functions: std::collections::HashSet<String>,
+    in_default: bool,
     /// Who calls what among the free functions, and which read the subject.
     ///
     /// A system's calls are checked against it once every body is.
-    pub subject_calls: query::SubjectCalls,
+    subject_calls: SubjectCalls,
 }
 
 impl Checker {
@@ -245,19 +221,16 @@ impl Checker {
             behaviors: Vec::new(),
             checked: Checked::default(),
             scopes: Scopes::new(),
-            state_signatures: HashMap::new(),
             in_default: false,
-            state_methods: HashMap::new(),
             unready: Vec::new(),
-            field_names: Vec::new(),
-            method_names: std::collections::HashSet::new(),
-            member_calls: HashMap::new(),
-            current_state: None,
-            system: None,
-            free_function: None,
-            free_functions: std::collections::HashSet::new(),
-            subject_calls: query::SubjectCalls::default(),
+            behavior: BehaviorScope::default(),
+            subject_calls: SubjectCalls::default(),
         }
+    }
+
+    /// Returns the script function `name` calls: a method in scope first, then a free function.
+    fn function(&self, name: &str) -> Option<&FnInfo> {
+        (self.behavior.method(name)).or_else(|| self.functions.get(name))
     }
 
     /// Records an error.
@@ -359,7 +332,7 @@ impl Checker {
                 Item::Struct(decl) => self.collect_struct(decl),
                 Item::Component(decl) => self.collect_component(decl),
                 Item::Function(decl) => {
-                    self.free_functions.insert(decl.name.clone());
+                    self.subject_calls.declare(&decl.name);
                     self.collect_function(decl);
                 }
                 Item::Behavior(decl) => self.collect_component(&decl.as_component()),
@@ -567,9 +540,9 @@ impl Checker {
         }
         let returns = self.resolve(&decl.return_ty);
         let context = Context::sync(decl.name.clone(), returns.clone());
-        self.free_function = Some(decl.name.clone());
+        self.subject_calls.enter(&decl.name);
         self.check_block(&decl.body, &context);
-        self.free_function = None;
+        self.subject_calls.leave();
         self.check_returns(&decl.name, &returns, &decl.body, decl.name_span);
     }
 
