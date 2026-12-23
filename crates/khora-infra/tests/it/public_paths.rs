@@ -173,7 +173,6 @@ fn module_crate_root_paths_still_resolve() {
     );
     let _ = khora_infra::WgpuRenderSystem::new;
     let _ = khora_infra::WgpuRenderSystem::create_viewport_target;
-    let _ = khora_infra::WgpuRenderSystem::render_viewport_clear;
     let _ = khora_infra::WgpuRenderSystem::viewport_size;
     let _ = khora_infra::WgpuRenderSystem::create_editor_overlay;
     let _ = khora_infra::WgpuRenderSystem::create_editor_overlay_and_shell;

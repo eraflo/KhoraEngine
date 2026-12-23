@@ -18,7 +18,7 @@
 //! why and returns.
 
 use std::borrow::Cow;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::mpsc;
 
 use khora_core::math::{Extent3D, Origin3D};
 use khora_core::renderer::api::resource::{
@@ -26,59 +26,14 @@ use khora_core::renderer::api::resource::{
 };
 use khora_core::renderer::GraphicsDevice;
 
-use super::super::WgpuDevice;
-use crate::graphics::wgpu::resilience::GpuHealth;
+use crate::graphics::wgpu::tests::gpu::Gpu;
 
 /// The side of every texture [`Gpu::texture`] makes.
 pub(super) const SIDE: u32 = 8;
 /// A copy's rows are laid out at a multiple of this many bytes.
 const ROW_ALIGNMENT: u32 = 256;
 
-/// The device under test with the errors wgpu reported on it, holding the
-/// process's turn on the GPU; `None` (logged) without any adapter.
-pub(super) struct Gpu {
-    pub(super) device: WgpuDevice,
-    errors: Arc<Mutex<Vec<String>>>,
-    _turn: std::sync::MutexGuard<'static, ()>,
-}
-
 impl Gpu {
-    /// Makes a device of its own for `test`, or `None` (logged) without any adapter.
-    pub(super) fn new(test: &str) -> Option<Self> {
-        let turn = crate::graphics::wgpu::tests::gpu::exclusive_gpu();
-        let Some(adapter) = crate::graphics::wgpu::tests::gpu::test_adapter() else {
-            log::warn!("{test}: no wgpu adapter, skipped");
-            return None;
-        };
-        let (device, queue) =
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some(test),
-                required_features: wgpu::Features::empty(),
-                required_limits: adapter.limits(),
-                experimental_features: wgpu::ExperimentalFeatures::default(),
-                memory_hints: wgpu::MemoryHints::default(),
-                trace: wgpu::Trace::Off,
-            })) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    log::warn!("{test}: no device ({e}), skipped");
-                    return None;
-                }
-            };
-        let errors = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&errors);
-        device.on_uncaptured_error(Arc::new(move |e| {
-            if let Ok(mut errors) = sink.lock() {
-                errors.push(format!("{e:?}"));
-            }
-        }));
-        Some(Self {
-            device: WgpuDevice::new(device, queue, Arc::new(GpuHealth::default())),
-            errors,
-            _turn: turn,
-        })
-    }
-
     /// Makes an RGBA8 texture of [`SIDE`] pixels holding `texel(x, y)` at each texel.
     pub(super) fn texture(
         &self,
@@ -179,14 +134,6 @@ impl Gpu {
         };
         readback.unmap();
         texels
-    }
-
-    /// The validation and internal errors wgpu reported, if any.
-    pub(super) fn reported_errors(&self) -> Vec<String> {
-        self.errors
-            .lock()
-            .map(|errors| errors.clone())
-            .unwrap_or_else(|_| vec!["the error list was poisoned".to_owned()])
     }
 }
 

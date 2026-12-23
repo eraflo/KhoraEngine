@@ -42,8 +42,9 @@ use khora_core::renderer::api::util::ShaderStageFlags;
 use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::{GraphicsDevice, PipelineError, ResourceError};
 
-use super::texture_copy::{Gpu, SIDE};
+use super::texture_copy::SIDE;
 use crate::graphics::wgpu::pipeline_system::WgpuPipelineSystem;
+use crate::graphics::wgpu::tests::gpu::Gpu;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];

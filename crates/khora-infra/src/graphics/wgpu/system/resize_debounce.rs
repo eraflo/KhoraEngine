@@ -39,14 +39,6 @@ impl ResizeDebounce {
     /// A size pending for this many polls is applied, settled or not.
     pub(crate) const MAX_PENDING_POLLS: u32 = 10;
 
-    /// Creates a debounce with nothing pending and nothing applied yet.
-    pub(crate) fn new() -> Self {
-        Self {
-            pending: None,
-            last_applied: None,
-        }
-    }
-
     /// Records the size wanted now; called once per frame by whoever owns the shape.
     pub(crate) fn request(&mut self, size: (u32, u32), _now: Instant) {
         match &mut self.pending {
@@ -125,7 +117,7 @@ mod tests {
     /// leading-edge rule.
     fn just_applied_a() -> (ResizeDebounce, Instant) {
         let start = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
         debounce.request(A, start);
         let applied_at = start + ResizeDebounce::QUIET;
         assert_eq!(
@@ -139,7 +131,7 @@ mod tests {
     #[test]
     fn nothing_requested_applies_nothing() {
         let now = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
         for frame in 0..(ResizeDebounce::MAX_PENDING_POLLS + 2) {
             assert_eq!(
                 debounce.poll(CURRENT, now + ResizeDebounce::QUIET * frame),
@@ -159,7 +151,7 @@ mod tests {
     #[test]
     fn a_request_for_the_current_size_applies_nothing() {
         let now = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
         for frame in 0..(ResizeDebounce::MAX_PENDING_POLLS + 2) {
             debounce.request(CURRENT, now);
             assert_eq!(debounce.poll(CURRENT, now), None, "poll {frame}");
@@ -178,7 +170,7 @@ mod tests {
     #[test]
     fn a_fresh_debounce_applies_its_first_request_at_the_first_poll() {
         let now = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
 
         debounce.request(A, now);
         assert_eq!(debounce.poll(CURRENT, now), Some(A));
@@ -189,7 +181,7 @@ mod tests {
     #[test]
     fn polls_without_an_apply_leave_the_leading_edge_open() {
         let start = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
 
         assert_eq!(debounce.poll(A, start), None, "nothing pending");
         debounce.request(A, start);
@@ -263,7 +255,7 @@ mod tests {
     #[test]
     fn a_drag_at_sixty_hertz_applies_its_first_size_then_one_per_quiet_time() {
         let start = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
         let size_of_frame = |frame: u32| (1000 + frame, 500 + frame);
         let at_frame = |frame: u32| start + ms(16 * u64::from(frame));
 
@@ -404,7 +396,7 @@ mod tests {
     #[test]
     fn an_applied_size_is_applied_once() {
         let start = Instant::now();
-        let mut debounce = ResizeDebounce::new();
+        let mut debounce = ResizeDebounce::default();
 
         debounce.request(A, start);
         assert_eq!(

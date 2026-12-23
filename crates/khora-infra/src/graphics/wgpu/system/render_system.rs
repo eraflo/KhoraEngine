@@ -15,6 +15,8 @@
 //! `RenderSystem` for the wgpu backend: frames, resize, stats.
 //! See the book: concepts/rendering.md, "The frame lifecycle".
 
+use super::resize_debounce::clamp_extent;
+use super::viewport_target::COLOR_FORMAT;
 use super::WgpuRenderSystem;
 use crate::graphics::wgpu::conversions::from_wgpu_texture_format;
 use crate::graphics::wgpu::profiler::WgpuTimestampProfiler;
@@ -27,10 +29,6 @@ use khora_core::renderer::{GraphicsDevice, RenderError};
 use khora_core::telemetry::ResourceMonitor;
 use std::sync::Arc;
 use winit::dpi::PhysicalSize;
-
-/// The editor viewport's colour format: always bindable in shaders, so the
-/// editor can show it in a panel.
-const VIEWPORT_COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 impl RenderSystem for WgpuRenderSystem {
     fn init(
@@ -49,14 +47,9 @@ impl RenderSystem for WgpuRenderSystem {
             // Only the wanted size is recorded: the surface follows it at the
             // start of a frame, once it has settled. A window wider than the
             // device can render is drawn at the largest size it can.
-            let max = self
-                .graphics_context_shared
-                .as_ref()
-                .and_then(|gc| gc.lock().ok())
-                .map(|gc| gc.device.limits().max_texture_dimension_2d)
-                .unwrap_or(wgpu::Limits::downlevel_defaults().max_texture_dimension_2d);
-            (self.current_width, self.current_height) =
-                super::resize_debounce::clamp_extent((new_width, new_height), max);
+            let max = self.max_target_side();
+            self.swapchain
+                .want(clamp_extent((new_width, new_height), max));
         } else {
             log::warn!(
                 "WgpuRenderSystem::resize called with zero size ({new_width}, {new_height}). Ignoring."
@@ -115,41 +108,26 @@ impl RenderSystem for WgpuRenderSystem {
             }
         };
 
-        if let Some(old_id) = self.current_frame_view_id.take() {
-            device.destroy_texture_view(old_id)?;
-        }
-        let target_view_id = device.register_texture_view(
-            &output_surface_texture.texture,
-            Some("Primary Swap Chain View"),
-        )?;
-        self.current_frame_view_id = Some(target_view_id);
-
-        self.active_frame_texture = Some(output_surface_texture);
+        let target_view_id = self.swapchain.hold(&device, output_surface_texture)?;
 
         // The editor viewport takes the size its panel asked for, once that
         // size has settled — before anything is drawn into it this frame.
         self.settle_viewport_size();
 
         let (color, depth, (width, height), color_format) = if self.render_to_viewport {
-            let c = self
-                .viewport_color_view_id
+            let (color, depth) = (self.viewport.view_ids())
                 .ok_or_else(|| RenderError::Internal("viewport color view not created".into()))?;
-            (
-                c,
-                self.viewport_depth_view_id,
-                self.viewport_size(),
-                VIEWPORT_COLOR_FORMAT,
-            )
+            (color, Some(depth), self.viewport_size(), COLOR_FORMAT)
         } else {
             // The configured surface, not the last resize request: while a
             // resize is debounced the swapchain still has its old size.
             let surface = gc
                 .lock()
                 .map(|gc| (gc.surface_config.width, gc.surface_config.height))
-                .unwrap_or((self.current_width, self.current_height));
+                .unwrap_or(self.swapchain.wanted());
             (
                 target_view_id,
-                self.depth_texture_view,
+                self.swapchain.depth_view(),
                 surface,
                 surface_format,
             )
@@ -172,12 +150,11 @@ impl RenderSystem for WgpuRenderSystem {
 
         // `present()` cannot fail: a failure inside it reaches the device error
         // callback, which `check_device_health` reads next frame.
-        if let Some(texture) = self.active_frame_texture.take() {
+        if let Some(texture) = self.swapchain.take_frame() {
             texture.present();
         }
 
-        self.frame_count += 1;
-        self.last_frame_stats.frame_number = self.frame_count;
+        self.last_frame_stats.frame_number += 1;
         if let Some(p) = self.gpu_profiler.as_ref() {
             self.last_frame_stats.gpu_main_pass_time_ms = p.last_main_pass_ms();
             self.last_frame_stats.gpu_frame_total_time_ms = p.last_frame_total_ms();
@@ -200,7 +177,7 @@ impl RenderSystem for WgpuRenderSystem {
             return false;
         };
         // The number `end_frame` gives this frame: its reading is named by it.
-        let frame = self.frame_count + 1;
+        let frame = self.last_frame_stats.frame_number + 1;
         let mut opening = device.create_command_encoder(Some("Khora GPU Timing: open"));
         {
             let _pass = opening.begin_profiler_compute_pass(
@@ -252,10 +229,7 @@ impl RenderSystem for WgpuRenderSystem {
                 .lock()
                 .map_err(|_| RenderError::Internal("Context lock poisoned".into()))?;
 
-            let surface_tex = self
-                .active_frame_texture
-                .as_ref()
-                .ok_or(RenderError::NotInitialized)?;
+            let surface_tex = (self.swapchain.frame()).ok_or(RenderError::NotInitialized)?;
 
             let target_view = surface_tex
                 .texture
@@ -274,7 +248,7 @@ impl RenderSystem for WgpuRenderSystem {
             (encoder, target_view, target_size)
         }; // gc lock released — overlay will re-acquire it
 
-        let viewport_retarget = self.take_viewport_retarget();
+        let viewport_retarget = self.viewport.take_retarget();
         let hands_over_viewport = viewport_retarget.is_some();
         let mut render_state = crate::ui::egui::overlay::EguiFrameRenderState {
             graphics_context: gc_arc.clone(),
@@ -289,7 +263,7 @@ impl RenderSystem for WgpuRenderSystem {
             // The panel would keep showing the old texture: hand the new one
             // over again next frame.
             if hands_over_viewport {
-                self.viewport_rebind_pending = true;
+                self.viewport.retarget_failed();
             }
             return Err(RenderError::RenderingFailed(e.to_string()));
         }
@@ -328,10 +302,8 @@ impl RenderSystem for WgpuRenderSystem {
                 }
             }
         }
-        if let Some(old_id) = self.current_frame_view_id.take() {
-            if let Some(device) = self.wgpu_device.as_ref() {
-                let _ = device.destroy_texture_view(old_id);
-            }
+        if let Some(device) = self.wgpu_device.as_ref() {
+            self.swapchain.forget_view(device);
         }
         self.wgpu_device = None;
         self.graphics_context_shared = None;

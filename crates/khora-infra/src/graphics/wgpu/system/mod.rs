@@ -23,17 +23,14 @@ use crate::graphics::wgpu::resilience::{
 };
 use khora_core::platform::window::KhoraWindowHandle;
 use khora_core::renderer::api::device::{BackendSelectionConfig, RenderStats};
-use khora_core::renderer::api::resource::{
-    ImageAspect, TextureDescriptor, TextureDimension, TextureId, TextureUsage,
-    TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::resource::{SampleCount, TextureFormat};
 use khora_core::renderer::traits::{GpuProfiler, GraphicsBackendSelector};
-use khora_core::renderer::{GraphicsDevice, RenderError};
+use khora_core::renderer::RenderError;
 use khora_core::telemetry::ResourceMonitor;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use swapchain_target::SwapchainTarget;
+use viewport_target::ViewportTarget;
 use winit::dpi::PhysicalSize;
 
 mod viewport;
@@ -44,6 +41,10 @@ mod render_system;
 
 mod resize_debounce;
 
+mod swapchain_target;
+
+mod viewport_target;
+
 /// The wgpu [`RenderSystem`](khora_core::renderer::traits::RenderSystem).
 ///
 /// Owns the graphics context, the device, the GPU profiler, the depth and
@@ -51,42 +52,12 @@ mod resize_debounce;
 pub struct WgpuRenderSystem {
     graphics_context_shared: Option<Arc<Mutex<WgpuGraphicsContext>>>,
     wgpu_device: Option<Arc<WgpuDevice>>,
-    current_width: u32,
-    current_height: u32,
-    frame_count: u64,
     last_frame_stats: RenderStats,
     gpu_profiler: Option<Box<dyn GpuProfiler>>,
-    current_frame_view_id: Option<TextureViewId>,
-
-    // --- Depth Buffer Resources ---
-    depth_texture: Option<TextureId>,
-    depth_texture_view: Option<TextureViewId>,
-
-    // --- Frame lifecycle ---
-    /// Surface texture acquired by `begin_frame()`, consumed by `end_frame()`.
-    active_frame_texture: Option<wgpu::SurfaceTexture>,
-
-    // --- Window resize ---
-    /// The window size the surface should take (`current_width` ×
-    /// `current_height`), until it settles.
-    swapchain_resize: resize_debounce::ResizeDebounce,
-
-    // --- Offscreen Viewport ---
-    viewport_texture: Option<wgpu::Texture>,
-    viewport_view: Option<wgpu::TextureView>,
-    viewport_depth_texture: Option<wgpu::Texture>,
-    viewport_depth_view: Option<wgpu::TextureView>,
-    viewport_width: u32,
-    viewport_height: u32,
-    /// The viewport's views as ids, returned by `begin_frame` when rendering to the viewport.
-    viewport_color_view_id: Option<khora_core::renderer::api::resource::TextureViewId>,
-    viewport_depth_view_id: Option<khora_core::renderer::api::resource::TextureViewId>,
-    /// The size the viewport's panel asks for, until it settles.
-    viewport_resize: resize_debounce::ResizeDebounce,
-    /// The egui texture showing the viewport's colour target.
-    viewport_egui_texture: Option<egui::TextureId>,
-    /// The viewport was rebuilt and egui still shows the old colour view.
-    viewport_rebind_pending: bool,
+    /// The window: its size, its depth and the frame acquired.
+    swapchain: SwapchainTarget,
+    /// The editor viewport, empty until it is created.
+    viewport: ViewportTarget,
     /// When true, `begin_frame` returns viewport targets instead of the swapchain
     /// and the engine skips its own present (caller manages the viewport).
     render_to_viewport: bool,
@@ -97,15 +68,12 @@ impl fmt::Debug for WgpuRenderSystem {
         f.debug_struct("WgpuRenderSystem")
             .field("graphics_context_shared", &self.graphics_context_shared)
             .field("wgpu_device", &self.wgpu_device)
-            .field("current_width", &self.current_width)
-            .field("current_height", &self.current_height)
-            .field("frame_count", &self.frame_count)
+            .field("wanted_size", &self.swapchain.wanted())
             .field("last_frame_stats", &self.last_frame_stats)
             .field(
                 "gpu_profiler",
                 &self.gpu_profiler.as_ref().map(|_| "GpuProfiler(...)"),
             )
-            .field("current_frame_view_id", &self.current_frame_view_id)
             .finish()
     }
 }
@@ -125,27 +93,10 @@ impl WgpuRenderSystem {
         Self {
             graphics_context_shared: None,
             wgpu_device: None,
-            current_width: 0,
-            current_height: 0,
-            frame_count: 0,
             last_frame_stats: RenderStats::default(),
             gpu_profiler: None,
-            current_frame_view_id: None,
-            depth_texture: None,
-            depth_texture_view: None,
-            active_frame_texture: None,
-            swapchain_resize: resize_debounce::ResizeDebounce::new(),
-            viewport_texture: None,
-            viewport_view: None,
-            viewport_depth_texture: None,
-            viewport_depth_view: None,
-            viewport_width: 0,
-            viewport_height: 0,
-            viewport_color_view_id: None,
-            viewport_depth_view_id: None,
-            viewport_resize: resize_debounce::ResizeDebounce::new(),
-            viewport_egui_texture: None,
-            viewport_rebind_pending: false,
+            swapchain: SwapchainTarget::default(),
+            viewport: ViewportTarget::default(),
             render_to_viewport: false,
         }
     }
@@ -184,16 +135,12 @@ impl WgpuRenderSystem {
             .await
             .map_err(|e| RenderError::InitializationFailed(e.to_string()))?;
 
-        self.current_width = context.get_size().0;
-        self.current_height = context.get_size().1;
+        let (width, height) = context.get_size();
+        self.swapchain.want((width, height));
         let context_arc = Arc::new(Mutex::new(context));
         self.graphics_context_shared = Some(context_arc.clone());
 
-        log::info!(
-            "WgpuRenderSystem: GraphicsContext created with size: {}x{}",
-            self.current_width,
-            self.current_height
-        );
+        log::info!("WgpuRenderSystem: GraphicsContext created with size: {width}x{height}");
 
         let graphics_device = match context_arc.lock() {
             Ok(gc) => {
@@ -229,7 +176,7 @@ impl WgpuRenderSystem {
         let vram_monitor = device_arc as Arc<dyn ResourceMonitor>;
         let created_monitors: Vec<Arc<dyn ResourceMonitor>> = vec![vram_monitor];
 
-        self.create_depth_texture()?;
+        self.rebuild_depth()?;
 
         Ok(created_monitors)
     }
@@ -242,10 +189,7 @@ impl WgpuRenderSystem {
             Ok(gc) => (gc.surface_config.width, gc.surface_config.height),
             Err(_) => return,
         };
-        let now = Instant::now();
-        let wanted = (self.current_width, self.current_height);
-        self.swapchain_resize.request(wanted, now);
-        let Some((width, height)) = self.swapchain_resize.poll(configured, now) else {
+        let Some((width, height)) = self.swapchain.settle(configured, Instant::now()) else {
             return;
         };
         match gc.lock() {
@@ -258,82 +202,25 @@ impl WgpuRenderSystem {
             Err(_) => return,
         }
         log::info!("Surface configured to {width}x{height}");
-        if let Err(e) = self.create_depth_texture() {
+        if let Err(e) = self.rebuild_depth() {
             log::warn!("Failed to recreate depth texture after resize: {e:?}");
         }
     }
 
-    /// Creates the depth texture at the window's size, destroying the previous one.
-    ///
-    /// Does nothing at a zero size.
-    fn create_depth_texture(&mut self) -> Result<(), RenderError> {
-        use khora_core::math::Extent3D;
-        use std::borrow::Cow;
-
+    /// Rebuilds the depth texture at the window's size.
+    fn rebuild_depth(&mut self) -> Result<(), RenderError> {
         let device = self.wgpu_device.as_ref().ok_or_else(|| {
             RenderError::InitializationFailed("WGPU device not initialized".to_string())
         })?;
+        self.swapchain.rebuild_depth(device)
+    }
 
-        if self.current_width == 0 || self.current_height == 0 {
-            return Ok(());
-        }
-
-        if let Some(old_view) = self.depth_texture_view.take() {
-            let _ = device.destroy_texture_view(old_view);
-        }
-        if let Some(old_tex) = self.depth_texture.take() {
-            let _ = device.destroy_texture(old_tex);
-        }
-
-        let texture_desc = TextureDescriptor {
-            label: Some(Cow::Borrowed("Depth Texture")),
-            size: Extent3D {
-                width: self.current_width,
-                height: self.current_height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: SampleCount::X1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Depth32Float,
-            usage: TextureUsage::RENDER_ATTACHMENT,
-            view_formats: Cow::Borrowed(&[]),
-        };
-
-        let texture_id = device.create_texture(&texture_desc).map_err(|e| {
-            RenderError::InitializationFailed(format!("Failed to create depth texture: {:?}", e))
-        })?;
-
-        let view_desc = TextureViewDescriptor {
-            label: Some(Cow::Borrowed("Depth Texture View")),
-            format: Some(TextureFormat::Depth32Float),
-            dimension: None,
-            aspect: ImageAspect::DepthOnly,
-            base_mip_level: 0,
-            mip_level_count: None,
-            base_array_layer: 0,
-            array_layer_count: None,
-        };
-
-        let view_id = device
-            .create_texture_view(texture_id, &view_desc)
-            .map_err(|e| {
-                RenderError::InitializationFailed(format!(
-                    "Failed to create depth texture view: {:?}",
-                    e
-                ))
-            })?;
-
-        self.depth_texture = Some(texture_id);
-        self.depth_texture_view = Some(view_id);
-
-        log::info!(
-            "Depth texture created: {}x{} (Depth32Float)",
-            self.current_width,
-            self.current_height
-        );
-
-        Ok(())
+    /// Returns the longest side a render target may have on this device.
+    fn max_target_side(&self) -> u32 {
+        (self.graphics_context_shared.as_ref())
+            .and_then(|gc| gc.lock().ok())
+            .map(|gc| gc.device.limits().max_texture_dimension_2d)
+            .unwrap_or(wgpu::Limits::downlevel_defaults().max_texture_dimension_2d)
     }
 
     /// Returns a fatal, non-panicking error once the device was lost or ran out of memory.
@@ -370,13 +257,12 @@ impl WgpuRenderSystem {
         &mut self,
         gc: &Arc<Mutex<WgpuGraphicsContext>>,
     ) -> Result<Option<wgpu::SurfaceTexture>, RenderError> {
+        let (width, height) = self.swapchain.wanted();
         // A zero-size (minimized) window has no renderable surface. Skip the
         // frame silently rather than churning reconfigure/acquire every tick.
-        if !surface_is_renderable(self.current_width, self.current_height) {
+        if !surface_is_renderable(width, height) {
             log::debug!(
-                "WgpuRenderSystem: surface not renderable ({}x{}); skipping frame.",
-                self.current_width,
-                self.current_height
+                "WgpuRenderSystem: surface not renderable ({width}x{height}); skipping frame."
             );
             return Ok(None);
         }
@@ -405,7 +291,7 @@ impl WgpuRenderSystem {
                 _ => (SurfaceAcquireStatus::Unknown, None),
             };
 
-            let has_valid_size = surface_is_renderable(self.current_width, self.current_height);
+            let has_valid_size = surface_is_renderable(width, height);
             match classify_acquire(status, has_valid_size) {
                 AcquireAction::Proceed => {
                     // `texture` is `Some` exactly for the `Usable` status.
@@ -413,16 +299,14 @@ impl WgpuRenderSystem {
                 }
                 AcquireAction::ReconfigureAndRetry => {
                     log::warn!(
-                        "WgpuRenderSystem: surface lost/outdated; reconfiguring to {}x{} (attempt {}).",
-                        self.current_width,
-                        self.current_height,
+                        "WgpuRenderSystem: surface lost/outdated; reconfiguring to {width}x{height} (attempt {}).",
                         attempt + 1
                     );
                     let size_changes = (
                         gc_guard.surface_config.width,
                         gc_guard.surface_config.height,
-                    ) != (self.current_width, self.current_height);
-                    gc_guard.resize(self.current_width, self.current_height);
+                    ) != (width, height);
+                    gc_guard.resize(width, height);
                     if let Some(device) = &self.wgpu_device {
                         describe_surface(device, &gc_guard);
                     }
@@ -431,7 +315,7 @@ impl WgpuRenderSystem {
                     // with — rebuilt only when the size moved, not on every
                     // reconfigure of a surface that keeps reporting outdated.
                     if size_changes {
-                        if let Err(e) = self.create_depth_texture() {
+                        if let Err(e) = self.rebuild_depth() {
                             log::warn!("Failed to recreate depth texture after reconfigure: {e:?}");
                         }
                     }
