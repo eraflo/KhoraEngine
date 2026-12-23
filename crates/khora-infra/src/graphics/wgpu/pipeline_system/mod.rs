@@ -33,7 +33,7 @@ use khora_core::renderer::error::{RenderError, ResourceError};
 use khora_core::renderer::traits::{GraphicsDevice, PipelineSystem};
 
 use dependencies::{affected_compute_pipelines, affected_modules, affected_render_pipelines};
-use libs::{compose_libs, engine_lib_sources, recompose_lib};
+use libs::{compose_libs, engine_lib_sources, take_lib_overlays};
 use naga_oil::compose::{Composer, ShaderDefValue};
 use overlays::Overlays;
 use rebuild::{
@@ -199,6 +199,11 @@ struct Inner {
 /// Builds a composer holding the engine's lib modules from their own sources, with `base_defs`.
 fn engine_composer(base_defs: &HashMap<String, ShaderDefValue>) -> Result<Composer, RenderError> {
     compose_libs(LIB_MODULES, base_defs)
+}
+
+/// Returns whether `logical_path` is a lib the engine registers.
+fn is_lib(logical_path: &str) -> bool {
+    LIB_MODULES.iter().any(|(path, _)| *path == logical_path)
 }
 
 /// Returns whether `logical_path` is a lib or a pipeline the engine registers.
@@ -387,23 +392,13 @@ impl PipelineSystem for WgpuPipelineSystem {
             return Ok(());
         };
 
-        // Each dirty lib recomposes in the engine's lib order, all or nothing:
-        // one that fails leaves every other lib composed. A dirty name that is
-        // no registered lib adds nothing to the composer: a pipeline overlay
-        // is composed by its name when the pipeline is built.
-        for (path, _) in LIB_MODULES {
-            if !dirty.iter().any(|name| name == path) {
-                continue;
-            }
-            if let Err(e) = recompose_lib(&mut inner, path) {
-                log::error!(
-                    "shader hot-reload: failed to recompose lib `{path}`, \
-                     keeping previous module: {e}"
-                );
-                // The bad overlay is dropped, so the next edit can recover
-                // and no recompose fails on it again.
-                inner.overlays.sources.remove(*path);
-            }
+        // A lib set aside changes nothing the composer holds, and one set aside
+        // before may be taken now that another changed. A dirty name that is no
+        // registered lib adds nothing to the composer: a pipeline overlay is
+        // composed by its name when the pipeline is built.
+        let (dirty_libs, mut dirty): (Vec<_>, Vec<_>) = dirty.into_iter().partition(|p| is_lib(p));
+        if !dirty_libs.is_empty() {
+            dirty.extend(take_lib_overlays(&mut inner).into_iter().map(String::from));
         }
 
         // Each affected pipeline is rebuilt in place under its key. A rebuilt

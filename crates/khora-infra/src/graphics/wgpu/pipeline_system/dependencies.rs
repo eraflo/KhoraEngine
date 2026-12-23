@@ -20,16 +20,11 @@ use khora_core::renderer::api::pipeline::{ComputePipelineKey, PipelineKey};
 
 use super::{Inner, LIB_MODULES, PIPELINE_MODULES};
 
-/// Returns the current source for a lib import path, or `None` for an unknown one.
+/// Returns the source the composer holds a lib from, or `None` for an unknown one.
 ///
-/// The overlay comes first, then the source the composer holds the lib from.
+/// An overlay set aside because it does not compose is not it.
 pub(super) fn resolve_lib_source(inner: &Inner, path: &str) -> Option<String> {
-    inner
-        .overlays
-        .sources
-        .get(path)
-        .or_else(|| inner.composed_libs.get(path))
-        .cloned()
+    inner.composed_libs.get(path).cloned()
 }
 
 /// Returns the current source for a pipeline module name: overlay first, then

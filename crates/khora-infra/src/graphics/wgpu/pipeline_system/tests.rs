@@ -223,13 +223,6 @@ fn overlay_lib_recomposes_and_dependent_pipeline_still_composes() {
     let overlaid = format!("{original}\n// hot-reload overlay marker\n");
 
     sys.set_overlay_source("khora::std::camera", overlaid.clone());
-    {
-        let inner = sys.inner.lock().unwrap();
-        assert_eq!(
-            resolve_lib_source(&inner, "khora::std::camera").as_deref(),
-            Some(overlaid.as_str())
-        );
-    }
 
     // Re-register the overlaid lib (no pipeline is cached, so no device is
     // used) and confirm a dependent pipeline composes against the new module.
@@ -376,7 +369,7 @@ fn clear_overlays_restores_a_module_whose_last_overlay_failed_to_compose() {
         assert_eq!(
             resolve_lib_source(&inner, "khora::std::camera"),
             Some(no_camera),
-            "the premise: the broken overlay is dropped"
+            "the premise: the broken overlay is set aside"
         );
         assert!(
             compose_lit_forward(&mut inner).is_err(),
@@ -444,7 +437,7 @@ fn an_overlay_declaring_another_modules_import_path_is_refused() {
     assert_eq!(
         resolve_lib_source(&inner, "khora::std::model"),
         Some(lib_source("khora::std::model")),
-        "the refused overlay is dropped"
+        "the refused overlay is set aside"
     );
     compose_lit_forward(&mut inner)
         .expect("lit_forward composes from the engine's camera and model libs");
@@ -496,8 +489,8 @@ fn a_recomposed_lib_leaves_the_libs_importing_it_composed() {
 /// A lib whose overlay fails to compose leaves every module composed.
 ///
 /// In one pass, `structs` is overlaid with a source declaring no import path
-/// and `bindings` with its own source. The broken overlay is dropped, the
-/// composer keeps every lib, and `lit_forward` composes.
+/// and `bindings` with its own source. The broken overlay is set aside,
+/// the composer keeps every lib, and `lit_forward` composes.
 #[test]
 fn a_lib_whose_overlay_fails_to_compose_leaves_every_module_composed() {
     for run in 0..20 {
@@ -518,7 +511,7 @@ fn a_lib_whose_overlay_fails_to_compose_leaves_every_module_composed() {
         assert_eq!(
             resolve_lib_source(&inner, "khora::lighting::structs"),
             Some(lib_source("khora::lighting::structs")),
-            "run {run}: the broken overlay is dropped"
+            "run {run}: the broken overlay is set aside"
         );
         compose_lit_forward(&mut inner)
             .unwrap_or_else(|e| panic!("run {run}: lit_forward composes: {e}"));
@@ -1253,6 +1246,431 @@ fn a_rebuild_that_fails_keeps_the_pipeline_until_an_edit_builds() {
         edit(&sys, &device, name, edition("fixed"));
         assert_eq!(served(), ids, "`{name}`: the edit that builds again");
         assert_each_replaced(&device, before, &[pipeline], name);
+    }
+}
+
+const CAMERA: &str = "khora::std::camera";
+const ATTENUATION: &str = "khora::lighting::attenuation";
+const BINDINGS: &str = "khora::shadow::bindings";
+const SAMPLE_2D: &str = "khora::shadow::sample_2d";
+
+/// A lib, another one it can be edited to call, and the source of a shader
+/// importing the first alone.
+struct LibPair {
+    lib: &'static str,
+    needed: &'static str,
+    shader: String,
+}
+
+impl LibPair {
+    /// Returns a pair whose needed lib comes first in the engine's order, then
+    /// one whose needed lib comes after and which its engine source does not import.
+    fn each() -> [Self; 2] {
+        [
+            Self {
+                lib: SAMPLE_2D,
+                needed: BINDINGS,
+                shader: shadowed_source(),
+            },
+            Self {
+                lib: CAMERA,
+                needed: ATTENUATION,
+                shader: pipeline_source(UNLIT).to_owned(),
+            },
+        ]
+    }
+
+    /// Returns the lib's source, calling a function its needed lib lacks.
+    fn calling(&self) -> String {
+        format!(
+            "{}\n#import {}::khora_added\nfn khora_calls() -> f32 {{ return khora_added(); }}\n",
+            lib_source(self.lib),
+            self.needed
+        )
+    }
+
+    /// Returns the needed lib's source with that function.
+    fn providing(&self) -> String {
+        format!(
+            "{}\nfn khora_added() -> f32 {{ return 1.0; }}\n",
+            lib_source(self.needed)
+        )
+    }
+
+    /// Returns a system and its device, serving a pipeline of the pair's shader.
+    fn served(&self) -> (WgpuPipelineSystem, PipelineLedger, Pipeline) {
+        let sys = WgpuPipelineSystem::new().expect("system init");
+        let device = PipelineLedger::default();
+        edit(&sys, &device, UNLIT, self.shader.clone());
+        let id = sys
+            .pipeline(&device, &unlit(Some("fs_main")))
+            .expect("the pair's pipeline is served");
+        (sys, device, Pipeline::Render(id))
+    }
+}
+
+/// Returns a shader that imports the 2D shadow sampling and no other lib.
+fn shadowed_source() -> String {
+    format!(
+        "#import {SAMPLE_2D}::sample_shadow_pcf
+@vertex fn vs_main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(); }}
+@fragment fn fs_main() -> @location(0) vec4<f32> {{
+    return vec4<f32>(sample_shadow_pcf(mat4x4<f32>(), vec3<f32>(), vec3<f32>(), 0, 0.0, 0.0));
+}}"
+    )
+}
+
+/// Asserts that `source` is what the composer holds `lib` from, and the source
+/// the system gives for it; a failure shows their last lines.
+fn assert_held(sys: &WgpuPipelineSystem, lib: &str, source: &str, when: &str) {
+    let inner = sys.inner.lock().unwrap();
+    let held = inner.composed_libs.get(lib).cloned();
+    for (what, got) in [("held", held), ("read", resolve_lib_source(&inner, lib))] {
+        let got = got.unwrap_or_else(|| panic!("{when}: `{lib}` is not {what}"));
+        assert!(
+            got == source,
+            "{when}: `{lib}` is {what} from a source ending with {:?}, not {:?}",
+            got.lines().last(),
+            source.lines().last()
+        );
+    }
+}
+
+/// Asserts that the camera lib, edited to end with `broken`, is set aside.
+///
+/// The last source that composed stays, the engine's then an earlier edit's;
+/// no pipeline is rebuilt, and shaders importing the lib still compose, one
+/// built afterwards and one edited afterwards.
+fn assert_set_aside(broken: &str) {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let id = sys
+        .pipeline(&device, &unlit(Some("fs_main")))
+        .expect("the unlit pipeline is served");
+    let pipeline = Pipeline::Render(id);
+    let engine = lib_source(CAMERA);
+    let mended = edition_of(&engine, "mended");
+    let assert_kept = |source: &str, when: &str| {
+        let when = format!("`{broken}`, {when}");
+        let before = device.done().len();
+        edit(&sys, &device, CAMERA, format!("{source}\n{broken}\n"));
+        assert_held(&sys, CAMERA, source, &when);
+        assert_each_replaced(&device, before, &[], &when);
+        assert_eq!(device.modules_held(), 1, "{when}: no module is dropped");
+        compose_lit_forward(&mut sys.inner.lock().unwrap())
+            .unwrap_or_else(|e| panic!("{when}: lit_forward composes: {e}"));
+    };
+
+    assert_kept(&engine, "over the engine's");
+
+    let before = device.done().len();
+    edit(&sys, &device, CAMERA, mended.clone());
+    assert_held(&sys, CAMERA, &mended, "mended");
+    assert_each_replaced(&device, before, &[pipeline], "mended");
+
+    assert_kept(&mended, "over an earlier edit");
+
+    let before = device.done().len();
+    let edited = edition_of(pipeline_source(UNLIT), "edited");
+    edit(&sys, &device, UNLIT, edited);
+    assert_each_replaced(&device, before, &[pipeline], "a shader edited afterwards");
+}
+
+/// A lib overlay with a syntax error is set aside.
+#[test]
+fn a_lib_overlay_with_a_syntax_error_is_set_aside() {
+    assert_set_aside("fn half_typed(");
+}
+
+/// A lib overlay with an error its syntax does not show is set aside, the error
+/// in a function's body included.
+///
+/// In turn: a call to an unknown function, a value of the wrong type returned,
+/// an operator between types that have none, and a struct member the composer
+/// cannot name, which fails only the shaders importing the lib.
+#[test]
+fn a_lib_overlay_with_an_error_its_syntax_does_not_show_is_set_aside() {
+    for broken in [
+        "fn khora_broken() -> f32 { return khora_unknown(); }",
+        "fn khora_broken() -> f32 { return vec3<f32>(); }",
+        "fn khora_broken(a: i32, b: f32) -> f32 { return b + a; }",
+        "struct KhoraBroken { member1: f32 }\n\
+         fn khora_broken(k: KhoraBroken) -> f32 { return k.member1; }",
+    ] {
+        assert_set_aside(broken);
+    }
+}
+
+/// A lib set aside for want of what another lib lacks is taken once that one
+/// is edited, and the pipelines importing it are rebuilt.
+#[test]
+fn a_lib_set_aside_is_taken_once_the_lib_it_needs_is_edited() {
+    for pair in LibPair::each() {
+        let (sys, device, pipeline) = pair.served();
+
+        let before = device.done().len();
+        edit(&sys, &device, pair.lib, pair.calling());
+        assert_held(&sys, pair.lib, &lib_source(pair.lib), "set aside");
+        assert_each_replaced(&device, before, &[], "set aside");
+
+        edit(&sys, &device, pair.needed, pair.providing());
+        assert_held(&sys, pair.needed, &pair.providing(), "the lib needed");
+        assert_held(&sys, pair.lib, &pair.calling(), "taken");
+        assert_each_replaced(&device, before, &[pipeline], "taken");
+    }
+}
+
+/// Two libs edited together, one calling what the other gains, are both taken
+/// whatever the order they are edited in, and a pipeline is rebuilt once.
+#[test]
+fn two_libs_edited_together_are_taken_whatever_their_order() {
+    for pair in LibPair::each() {
+        let edits = [(pair.lib, pair.calling()), (pair.needed, pair.providing())];
+        for order in [[0, 1], [1, 0]] {
+            let (sys, device, pipeline) = pair.served();
+            let before = device.done().len();
+            for (lib, source) in order.map(|edit| edits[edit].clone()) {
+                sys.set_overlay_source(lib, source);
+            }
+            sys.recompose_dirty(&device).expect("the libs recompose");
+
+            for (lib, source) in &edits {
+                assert_held(&sys, lib, source, &format!("in order {order:?}"));
+            }
+            assert_each_replaced(&device, before, &[pipeline], pair.lib);
+        }
+    }
+}
+
+/// A lib set aside changes nothing its shaders depend on: editing a lib only
+/// its set aside source imports rebuilds no pipeline.
+#[test]
+fn a_lib_set_aside_brings_none_of_its_imports() {
+    let [_, pair] = LibPair::each();
+    let (sys, device, _) = pair.served();
+    let before = device.done().len();
+    edit(&sys, &device, pair.lib, pair.calling());
+
+    let unrelated = edition_of(&lib_source(pair.needed), "without the function");
+    edit(&sys, &device, pair.needed, unrelated.clone());
+
+    assert_held(&sys, pair.needed, &unrelated, "the lib edited");
+    assert_held(&sys, pair.lib, &lib_source(pair.lib), "set aside");
+    assert_each_replaced(&device, before, &[], "no lib it imports was edited");
+}
+
+/// A lib set aside is forgotten once the overlays are cleared: the lib it
+/// needed, edited later, does not bring it back.
+#[test]
+fn a_lib_set_aside_is_forgotten_when_the_overlays_are_cleared() {
+    for pair in LibPair::each() {
+        let (sys, device, _) = pair.served();
+        edit(&sys, &device, pair.lib, pair.calling());
+
+        sys.clear_overlays();
+        edit(&sys, &device, pair.needed, pair.providing());
+
+        assert_held(&sys, pair.needed, &pair.providing(), "the lib needed");
+        assert_held(&sys, pair.lib, &lib_source(pair.lib), "cleared");
+    }
+}
+
+/// A lib set aside is forgotten once it is edited again, to a new source or
+/// back to the one held: the lib it needed, edited later, does not bring it back.
+#[test]
+fn a_lib_set_aside_is_forgotten_when_it_is_edited_again() {
+    for pair in LibPair::each() {
+        let engine = lib_source(pair.lib);
+        for newer in [edition_of(&engine, "newer"), engine] {
+            let (sys, device, _) = pair.served();
+            edit(&sys, &device, pair.lib, pair.calling());
+
+            edit(&sys, &device, pair.lib, newer.clone());
+            assert_held(&sys, pair.lib, &newer, "edited again");
+            edit(&sys, &device, pair.needed, pair.providing());
+
+            assert_held(&sys, pair.needed, &pair.providing(), "the lib needed");
+            assert_held(&sys, pair.lib, &newer, "once the other is edited");
+        }
+    }
+}
+
+/// Every lib of the engine compiles on its own: overlaid with its source and a
+/// comment, it is taken.
+#[test]
+fn every_engine_lib_compiles_on_its_own() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    for (lib, source) in LIB_MODULES {
+        let edited = edition_of(source, "edited");
+        sys.set_overlay_source(lib, edited.clone());
+        sys.recompose_dirty(&NoDevice).expect("the lib recomposes");
+        assert_held(&sys, lib, &edited, "edited");
+    }
+    compose_lit_forward(&mut sys.inner.lock().unwrap()).expect("lit_forward composes");
+}
+
+/// An edit that breaks the libs importing it is taken: only the lib edited is
+/// checked, so a name used by two libs is changed one file at a time.
+///
+/// The pipeline stays as it is until the lib importing the name follows.
+#[test]
+fn an_edit_that_breaks_the_libs_importing_it_is_taken() {
+    let [pair, _] = LibPair::each();
+    let (sys, device, pipeline) = pair.served();
+    let renamed = |lib: &str| lib_source(lib).replace("shadow_sampler", "shadow_compare");
+
+    let before = device.done().len();
+    edit(&sys, &device, pair.needed, renamed(pair.needed));
+    assert_held(&sys, pair.needed, &renamed(pair.needed), "renamed");
+    assert_held(&sys, pair.lib, &lib_source(pair.lib), "yet to follow");
+    assert_each_replaced(&device, before, &[], "yet to follow");
+
+    edit(&sys, &device, pair.lib, renamed(pair.lib));
+    assert_held(&sys, pair.lib, &renamed(pair.lib), "following");
+    assert_each_replaced(&device, before, &[pipeline], "following");
+}
+
+/// A lib giving one binding to two variables is taken: only a shader using both
+/// is wrong, and one using either composes.
+#[test]
+fn a_lib_giving_one_binding_to_two_variables_is_taken() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    // The cube atlas moves onto the 2D one's binding.
+    let shared = lib_source(BINDINGS).replace("@binding(3)", "@binding(1)");
+    assert_eq!(shared.matches("@binding(1)").count(), 2, "the premise");
+
+    edit(&sys, &device, BINDINGS, shared.clone());
+    assert_held(&sys, BINDINGS, &shared, "one binding, two variables");
+
+    edit(&sys, &device, UNLIT, shadowed_source());
+    sys.pipeline(&device, &unlit(Some("fs_main")))
+        .expect("a shader using the 2D atlas alone composes");
+}
+
+/// A lib overlay the composer panics on is set aside like any that does not
+/// compose, and the system still serves pipelines.
+///
+/// `naga_oil` panics on an override constant computed from another, and on one
+/// sizing an array. No pipeline served here imports the lib.
+#[test]
+fn a_lib_overlay_the_composer_panics_on_is_set_aside() {
+    for constants in [
+        "override KHORA_SIDE: u32 = 4u;\noverride KHORA_AREA: u32 = KHORA_SIDE * 4u;",
+        "override KHORA_SIDE: u32 = 4u;\nvar<workgroup> khora_row: array<u32, KHORA_SIDE>;",
+    ] {
+        let sys = WgpuPipelineSystem::new().expect("system init");
+        let device = PipelineLedger::default();
+        let engine = lib_source(SAMPLE_2D);
+
+        edit(&sys, &device, SAMPLE_2D, format!("{engine}\n{constants}\n"));
+
+        assert_held(&sys, SAMPLE_2D, &engine, constants);
+        sys.pipeline(&device, &unlit(Some("fs_main")))
+            .expect("a pipeline is served afterwards");
+    }
+}
+
+/// A pipeline overlay `naga` panics on fails like any that does not compose:
+/// its pipeline stays, and the system goes on.
+///
+/// The panic comes from an override constant computed from another, once the
+/// shader reads it. One sizing an array panics in a lib only: here it is an
+/// ordinary error. Afterwards another pipeline is built, an edited lib is
+/// taken, and the next edit that composes rebuilds the pipeline.
+#[test]
+fn a_pipeline_overlay_the_composer_panics_on_keeps_its_pipeline() {
+    for (constants, read) in [
+        (
+            "override KHORA_SIDE: u32 = 4u;\noverride KHORA_AREA: u32 = KHORA_SIDE * 4u;",
+            "KHORA_AREA",
+        ),
+        (
+            "override KHORA_SIDE: u32 = 4u;\nvar<workgroup> khora_row: array<u32, KHORA_SIDE>;",
+            "khora_row[0]",
+        ),
+    ] {
+        let sys = WgpuPipelineSystem::new().expect("system init");
+        let device = PipelineLedger::default();
+        let served = || {
+            sys.pipeline(&device, &unlit(Some("fs_main")))
+                .expect("the unlit pipeline is served")
+        };
+        let id = served();
+        let before = device.done().len();
+
+        let overlay = format!(
+            "{constants}
+@vertex fn vs_main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(); }}
+@fragment fn fs_main() -> @location(0) vec4<f32> {{ return vec4<f32>(f32({read})); }}"
+        );
+        edit(&sys, &device, UNLIT, overlay);
+        assert_eq!(served(), id, "{constants}");
+        assert_each_replaced(&device, before, &[], constants);
+
+        sys.compute_pipeline(&device, &culling("cs_main", &[]))
+            .expect("another pipeline is built afterwards");
+        let lib = edition_of(&lib_source(SAMPLE_2D), "edited");
+        edit(&sys, &device, SAMPLE_2D, lib.clone());
+        assert_held(&sys, SAMPLE_2D, &lib, constants);
+
+        let before = device.done().len();
+        let mended = edition_of(pipeline_source(UNLIT), "mended");
+        edit(&sys, &device, UNLIT, mended);
+        assert_eq!(served(), id, "{constants}, mended");
+        assert_each_replaced(&device, before, &[Pipeline::Render(id)], "mended");
+    }
+}
+
+/// Libs edited together, each calling the one after it in the engine's order,
+/// are all taken in one recompose, however long the chain.
+#[test]
+fn a_chain_of_libs_edited_together_is_taken_in_one_recompose() {
+    let chain = [CAMERA, "khora::std::model", ATTENUATION, BINDINGS];
+    let edited = |link: usize| {
+        let calls = chain.get(link + 1).map_or(String::new(), |next| {
+            let called = link + 1;
+            format!("#import {next}::link_{called}_\nfn calls() -> f32 {{ return link_{called}_(); }}\n")
+        });
+        let own = format!("fn link_{link}_() -> f32 {{ return 1.0; }}");
+        format!("{}\n{own}\n{calls}", lib_source(chain[link]))
+    };
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    for (link, lib) in chain.iter().enumerate() {
+        sys.set_overlay_source(lib, edited(link));
+    }
+
+    sys.recompose_dirty(&NoDevice).expect("the libs recompose");
+
+    for (link, lib) in chain.iter().enumerate() {
+        assert_held(&sys, lib, &edited(link), "edited together");
+    }
+}
+
+/// A lib whose overlay is deleted from the project goes back to the engine's,
+/// and the one calling what it gained is set aside until it comes back.
+///
+/// A deletion clears the overlays and sets those left again.
+#[test]
+fn a_lib_calling_a_deleted_overlay_is_set_aside_until_it_comes_back() {
+    for pair in LibPair::each() {
+        let (sys, device, pipeline) = pair.served();
+        sys.set_overlay_source(pair.needed, pair.providing());
+        edit(&sys, &device, pair.lib, pair.calling());
+        assert_held(&sys, pair.lib, &pair.calling(), "both edited");
+
+        let before = device.done().len();
+        sys.clear_overlays();
+        sys.set_overlay_source(UNLIT, pair.shader.clone());
+        edit(&sys, &device, pair.lib, pair.calling());
+        assert_held(&sys, pair.needed, &lib_source(pair.needed), "deleted");
+        assert_held(&sys, pair.lib, &lib_source(pair.lib), "set aside");
+        assert_each_replaced(&device, before, &[pipeline], "deleted");
+
+        let before = device.done().len();
+        edit(&sys, &device, pair.needed, pair.providing());
+        assert_held(&sys, pair.lib, &pair.calling(), "back");
+        assert_each_replaced(&device, before, &[pipeline], "back");
     }
 }
 

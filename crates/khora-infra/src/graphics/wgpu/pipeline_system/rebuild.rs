@@ -15,6 +15,7 @@
 //! Composing a pipeline, building it on the device, and rebuilding it in place.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use khora_core::renderer::api::command::{BindGroupLayoutDescriptor, BindGroupLayoutId};
 use khora_core::renderer::api::pipeline::{
@@ -29,9 +30,10 @@ use khora_core::renderer::error::RenderError;
 use khora_core::renderer::traits::GraphicsDevice;
 
 use super::dependencies::resolve_pipeline_source;
+use super::libs::{catch_panic, renew_composer};
 use super::{backend_err, compose_err, Inner};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use naga_oil::compose::{NagaModuleDescriptor, ShaderDefValue, ShaderType};
+use naga_oil::compose::{Composer, NagaModuleDescriptor, ShaderDefValue, ShaderType};
 
 /// Builds the render pipeline of `spec` on `device`, with its layouts and module.
 ///
@@ -268,10 +270,36 @@ pub(super) fn make_module(
         );
     }
 
-    let module = inner
-        .composer
+    let composer = &mut inner.composer;
+    let wgsl = match catch_panic(name, || compose_wgsl(composer, name, &patched, defs)) {
+        Ok(composed) => composed?,
+        Err(panicked) => {
+            renew_composer(inner)?;
+            return Err(panicked);
+        }
+    };
+
+    let id = device
+        .create_shader_module(&ShaderModuleDescriptor {
+            label: Some(name),
+            source: ShaderSourceData::Wgsl(Cow::Owned(wgsl)),
+        })
+        .map_err(RenderError::ResourceError)?;
+    inner.modules.insert(mkey, id);
+    Ok(id)
+}
+
+/// Composes the shader `name` from its `source` with `defs`, and returns it
+/// validated, as plain WGSL.
+fn compose_wgsl(
+    composer: &mut Composer,
+    name: &str,
+    source: &str,
+    defs: HashMap<String, ShaderDefValue>,
+) -> Result<String, RenderError> {
+    let module = composer
         .make_naga_module(NagaModuleDescriptor {
-            source: &patched,
+            source,
             file_path: name,
             shader_defs: defs,
             shader_type: ShaderType::Wgsl,
@@ -283,21 +311,12 @@ pub(super) fn make_module(
         .validate(&module)
         .map_err(|e| backend_err(&format!("naga validation error in {name}: {e:?}")))?;
 
-    let wgsl = naga::back::wgsl::write_string(
+    naga::back::wgsl::write_string(
         &module,
         &module_info,
         naga::back::wgsl::WriterFlags::empty(),
     )
-    .map_err(|e| backend_err(&format!("WGSL emit error in {name}: {e}")))?;
-
-    let id = device
-        .create_shader_module(&ShaderModuleDescriptor {
-            label: Some(name),
-            source: ShaderSourceData::Wgsl(Cow::Owned(wgsl)),
-        })
-        .map_err(RenderError::ResourceError)?;
-    inner.modules.insert(mkey, id);
-    Ok(id)
+    .map_err(|e| backend_err(&format!("WGSL emit error in {name}: {e}")))
 }
 
 pub(super) fn layout_label(key: LayoutKey) -> &'static str {
