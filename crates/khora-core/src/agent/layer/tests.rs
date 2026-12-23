@@ -1136,6 +1136,61 @@ fn a_checked_out_layer_is_out_until_checked_in() {
     assert!(!place.is_out());
 }
 
+/// **A place whose layer is out runs nothing and still names its row**, whatever
+/// is staged meanwhile; checked in, the layer is the one installed until the next
+/// frame start.
+#[test]
+fn a_place_whose_layer_is_out_runs_nothing_and_still_names_its_row() {
+    let log = Log::default();
+    let mut place = installed(Sheet::new("out", StrategyId::Balanced, &log).boxed());
+    let out = place.check_out().expect("the installed layer is home");
+    place.stage(
+        Sheet::new("staged", StrategyId::LowPower, &log).boxed(),
+        Duration::ZERO,
+    );
+
+    assert_eq!(frame(&mut place), None);
+    assert_eq!(place.run_failed("panicked".to_owned()), None);
+    assert_eq!(place.installed_row(), Some(StrategyId::Balanced));
+    assert_eq!(place.staged_row(), Some(StrategyId::LowPower));
+    assert!(taken(&log).is_empty(), "neither layer ran");
+
+    let _ = place.check_in(out, LayerRun::default());
+    assert_eq!(place.installed_row(), Some(StrategyId::Balanced));
+    assert_eq!(
+        frame(&mut place).map(|report| report.row),
+        Some(StrategyId::LowPower)
+    );
+}
+
+/// **A layer out when its place shuts down is neither released nor forgotten**:
+/// the staged one is shut down, the one out stays out, still named.
+/// Checked in, it is the layer installed, and a second shutdown releases it once.
+#[test]
+fn a_layer_out_when_its_place_shuts_down_is_released_once_back() {
+    let log = Log::default();
+    let mut place = installed(Sheet::new("out", StrategyId::Balanced, &log).boxed());
+    let out = place.check_out().expect("the installed layer is home");
+    place.stage(
+        Sheet::new("staged", StrategyId::LowPower, &log).boxed(),
+        Duration::ZERO,
+    );
+
+    place.shutdown(&mut GpuSetup::headless());
+
+    assert_eq!(taken(&log), vec![Event::ShutDown("staged")]);
+    assert!(place.is_out());
+    assert_eq!(place.installed_row(), Some(StrategyId::Balanced));
+    assert!(place.check_out().is_none(), "it is out already");
+
+    let report = place.check_in(out, LayerRun::default());
+    assert_eq!(report.row, StrategyId::Balanced);
+    assert!(!place.is_out());
+    place.shutdown(&mut GpuSetup::headless());
+    assert_eq!(taken(&log), vec![Event::ShutDown("out")]);
+    assert_eq!(place.installed_row(), None);
+}
+
 /// **The last run keeps the report and the costs of the latest run**; a new
 /// place has neither.
 #[test]

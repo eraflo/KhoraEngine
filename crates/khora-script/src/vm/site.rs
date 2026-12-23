@@ -74,7 +74,6 @@ pub struct SiteLocal {
     ///
     /// With the name, it tells a local apart from one it shadows or that
     /// shadows it, since an edit may remove either.
-    #[serde(default)]
     pub scope: String,
     /// The register holding it.
     pub register: Reg,

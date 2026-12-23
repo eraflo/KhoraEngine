@@ -390,6 +390,29 @@ fn a_newer_request_replaces_a_preparation_not_yet_taken() {
     assert!(place.kept().is_empty(), "{:?}", place.kept());
 }
 
+/// **A prepared layer stands for a newer request of its own row.** The row is
+/// asked for again while its preparation is under way: handed back, the layer is
+/// staged, and the newer preparation is dropped without running.
+#[test]
+fn a_prepared_layer_answers_a_newer_request_of_its_own_row() {
+    let log = Ran::default();
+    let began = Arc::new(AtomicBool::new(false));
+    let newer_began = Arc::new(AtomicBool::new(false));
+    let mut place = installed("old", StrategyId::HighPerformance, &log);
+    place.request_preparation(preparing("first", StrategyId::LowPower, &log, &began));
+    let under_way = place.take_preparation().expect("a preparation waits");
+    place.request_preparation(preparing("newer", StrategyId::LowPower, &log, &newer_began));
+
+    place.prepared(run_preparation(under_way));
+
+    assert_eq!(place.staged_row(), Some(StrategyId::LowPower));
+    assert_eq!(place.pending_row(), None);
+    assert!(place.take_preparation().is_none(), "nothing waits any more");
+    assert!(!newer_began.load(Ordering::SeqCst));
+    let _ = frame(&mut place);
+    assert_eq!(ran(&log), vec!["first"]);
+}
+
 // ─── A failure ──────────────────────────────────────────────────────────────
 
 /// **A failed preparation wakes the agent with its row.** The job gives no
@@ -436,6 +459,31 @@ fn a_preparation_handed_back_as_failed_raises_prepare_failed() {
     assert_eq!(place.wakes(), &[Wake::PrepareFailed(StrategyId::LowPower)]);
     assert_eq!(place.installed_row(), Some(StrategyId::HighPerformance));
     assert_eq!(place.staged_row(), None);
+}
+
+/// **A failed preparation stops its row being wanted, a newer request of it
+/// included.** The agent is woken for the failure, and the place waits for
+/// nothing. The newer preparation is still there to take; its layer is then kept
+/// ready, not staged.
+#[test]
+fn a_failed_preparation_leaves_a_newer_one_of_its_row_unwanted() {
+    let log = Ran::default();
+    let began = Arc::new(AtomicBool::new(false));
+    let mut place = installed("old", StrategyId::HighPerformance, &log);
+    place.request_preparation(preparing("first", StrategyId::LowPower, &log, &began));
+    let under_way = place.take_preparation().expect("a preparation waits");
+    place.request_preparation(preparing("newer", StrategyId::LowPower, &log, &began));
+
+    place.prepared(PreparedLayer::failed(under_way.row(), "no device"));
+
+    assert_eq!(place.wakes(), &[Wake::PrepareFailed(StrategyId::LowPower)]);
+    assert_eq!(place.pending_row(), None);
+    let newer = place.take_preparation().expect("the newer one waits");
+    assert_eq!(place.pending_row(), None, "under way, still unwanted");
+    place.prepared(run_preparation(newer));
+    assert_eq!(place.staged_row(), None);
+    assert_eq!(place.kept(), vec![(StrategyId::LowPower, KEEP_EPOCHS)]);
+    assert_eq!(place.wakes(), &[Wake::PrepareFailed(StrategyId::LowPower)]);
 }
 
 // ─── Terms ──────────────────────────────────────────────────────────────────

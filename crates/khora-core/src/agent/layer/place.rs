@@ -17,6 +17,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::preparations::Preparations;
 use super::{Layer, LayerRun, Wake};
 use crate::agent::contention::Contention;
 use crate::agent::gorna::protocol::{Envelope, Epoch, Report};
@@ -77,6 +78,34 @@ struct Held {
     switch: Option<Duration>,
 }
 
+/// Where a place's installed layer is.
+enum Home {
+    /// Nothing is installed.
+    Empty,
+    /// The layer is at the place.
+    In(Held),
+    /// The layer of this row is checked out for a run off the frame.
+    Out(StrategyId),
+}
+
+impl Home {
+    /// Returns the installed layer while it is at the place.
+    fn held(&self) -> Option<&Held> {
+        match self {
+            Self::In(held) => Some(held),
+            Self::Empty | Self::Out(_) => None,
+        }
+    }
+
+    /// Returns the installed layer to run, while it is at the place.
+    fn held_mut(&mut self) -> Option<&mut Held> {
+        match self {
+            Self::In(held) => Some(held),
+            Self::Empty | Self::Out(_) => None,
+        }
+    }
+}
+
 /// A layer swapped out and kept ready, with the epochs it has left.
 struct Kept {
     layer: Box<dyn Layer>,
@@ -101,7 +130,8 @@ pub struct LastRun {
 /// the other way round.
 pub struct Place {
     agent: AgentId,
-    installed: Option<Held>,
+    /// Where the installed layer is.
+    home: Home,
     staged: Option<Held>,
     /// Oldest first.
     kept: Vec<Kept>,
@@ -111,17 +141,8 @@ pub struct Place {
     /// and apply from its swap.
     staged_terms: Option<Terms>,
     last: LastRun,
-    /// The row of the installed layer while it is checked out for a run off
-    /// the frame; `None` while it is home.
-    out: Option<StrategyId>,
-    /// The preparation left for a runner and not taken yet.
-    waiting: Option<super::Preparation>,
-    /// The row of the preparation a runner took and has not handed back.
-    under_way: Option<StrategyId>,
-    /// The row the agent last asked a preparation for, while it still wants it.
-    ///
-    /// A stage or a reinstate since clears it.
-    wanted: Option<StrategyId>,
+    /// The layers being prepared off the frame.
+    preparations: Preparations,
 }
 
 impl Place {
@@ -132,17 +153,14 @@ impl Place {
     pub fn new(agent: AgentId) -> Self {
         Self {
             agent,
-            installed: None,
+            home: Home::Empty,
             staged: None,
             kept: Vec::new(),
             wakes: vec![Wake::FirstFrame],
             terms: Terms::default(),
             staged_terms: None,
             last: LastRun::default(),
-            out: None,
-            waiting: None,
-            under_way: None,
-            wanted: None,
+            preparations: Preparations::default(),
         }
     }
 
@@ -151,11 +169,10 @@ impl Place {
     /// `None` while nothing is installed or it is out already. Until it is
     /// checked in, the place swaps in no staged layer and runs nothing.
     pub fn check_out(&mut self) -> Option<CheckedOut> {
-        if self.out.is_some() {
+        let row = self.home.held()?.layer.row();
+        let Home::In(held) = std::mem::replace(&mut self.home, Home::Out(row)) else {
             return None;
-        }
-        let held = self.installed.take()?;
-        self.out = Some(held.layer.row());
+        };
         Some(CheckedOut {
             held,
             terms: self.terms.clone(),
@@ -167,25 +184,25 @@ impl Place {
     /// A layer staged while it was out waits for the next frame start.
     pub fn check_in(&mut self, out: CheckedOut, run: LayerRun) -> Report {
         let CheckedOut { mut held, terms } = out;
-        self.out = None;
         let row = held.layer.row();
         let level = held.layer.level();
         let switch = held.switch.take();
-        self.installed = Some(held);
+        self.home = Home::In(held);
         self.report(row, level, &terms, switch, run)
     }
 
     /// Returns whether the installed layer is checked out for a run off the frame.
     pub fn is_out(&self) -> bool {
-        self.out.is_some()
+        matches!(self.home, Home::Out(_))
     }
 
     /// Returns the row of the layer installed, if one is.
     pub fn installed_row(&self) -> Option<StrategyId> {
-        self.installed
-            .as_ref()
-            .map(|held| held.layer.row())
-            .or(self.out)
+        match &self.home {
+            Home::Empty => None,
+            Home::In(held) => Some(held.layer.row()),
+            Home::Out(row) => Some(*row),
+        }
     }
 
     /// Returns the row of the layer staged for the next frame start, if one is.
@@ -233,7 +250,7 @@ impl Place {
         if self.refuses_step(terms.fixed_step) {
             terms.fixed_step = self.terms.fixed_step;
         }
-        if self.staged.is_some() || self.pending_row().is_some() {
+        if self.staged.is_some() || self.preparations.pending_row().is_some() {
             self.terms = self.terms.lending(&terms);
             self.staged_terms = Some(terms);
         } else {
@@ -285,7 +302,7 @@ impl Place {
     /// never swapped in is kept ready. A preparation asked for before is
     /// dropped if waiting, and its layer kept if under way.
     pub fn stage(&mut self, layer: Box<dyn Layer>, switch: Duration) {
-        self.unwant();
+        self.preparations.forget();
         self.stage_held(layer, switch);
     }
 
@@ -294,9 +311,9 @@ impl Place {
             layer,
             switch: Some(switch),
         };
-        if self.installed.is_none() && self.out.is_none() {
+        if matches!(self.home, Home::Empty) {
             held.layer.installed();
-            self.installed = Some(held);
+            self.home = Home::In(held);
             return;
         }
         if let Some(previous) = self.staged.replace(held) {
@@ -316,7 +333,7 @@ impl Place {
         if !found {
             return false;
         }
-        self.unwant();
+        self.preparations.forget();
         if self.installed_row() == Some(row) {
             if let Some(staged) = self.staged.take() {
                 self.keep(staged.layer);
@@ -337,12 +354,6 @@ impl Place {
         true
     }
 
-    /// Forgets the preparation asked for; the layer of one under way is kept, not staged.
-    fn unwant(&mut self) {
-        self.waiting = None;
-        self.wanted = None;
-    }
-
     /// Leaves `preparation` for its runner to [`take`](Self::take_preparation).
     ///
     /// The installed layer runs on meanwhile. Its row becomes the one wanted:
@@ -353,26 +364,18 @@ impl Place {
         if let Some(staged) = self.staged.take() {
             self.keep(staged.layer);
         }
-        self.wanted = Some(preparation.row());
-        self.waiting = Some(preparation);
+        self.preparations.request(preparation);
     }
 
     /// Takes the preparation waiting at the place, for its runner; `None`
     /// while none waits.
     pub fn take_preparation(&mut self) -> Option<super::Preparation> {
-        let preparation = self.waiting.take()?;
-        self.under_way = Some(preparation.row());
-        Some(preparation)
+        self.preparations.take()
     }
 
     /// Returns the row of the preparation the place waits for, waiting or under way.
     pub fn pending_row(&self) -> Option<StrategyId> {
-        let pending = self
-            .waiting
-            .as_ref()
-            .map(super::Preparation::row)
-            .or(self.under_way);
-        self.wanted.filter(|_| pending.is_some())
+        self.preparations.pending_row()
     }
 
     /// Takes back what a preparation gave: staged if its row is still wanted, kept otherwise.
@@ -381,18 +384,10 @@ impl Place {
     /// row when that row was wanted.
     pub fn prepared(&mut self, prepared: super::PreparedLayer) {
         let row = prepared.row();
-        if self.under_way == Some(row) {
-            self.under_way = None;
-        }
-        let wanted = self.wanted == Some(row);
-        match prepared.into_outcome() {
-            Ok((layer, took)) if wanted => {
-                self.wanted = None;
-                if self.waiting.as_ref().map(super::Preparation::row) == Some(row) {
-                    self.waiting = None;
-                }
-                self.stage_held(layer, took);
-            }
+        let outcome = prepared.into_outcome();
+        let wanted = self.preparations.ended(row, outcome.is_ok());
+        match outcome {
+            Ok((layer, took)) if wanted => self.stage_held(layer, took),
             Ok((layer, _)) => self.keep(layer),
             Err(message) => {
                 log::warn!(
@@ -400,7 +395,6 @@ impl Place {
                     self.agent
                 );
                 if wanted {
-                    self.wanted = None;
                     // The terms were the failed layer's: the agent sets new
                     // ones when it chooses again.
                     if self.staged.is_none() {
@@ -429,7 +423,7 @@ impl Place {
     /// first, those the envelope's memory cannot hold beside the installed one.
     pub fn start_frame(&mut self, gpu: &mut GpuSetup<'_>) {
         // A layer out for a run off the frame is swapped once it is back.
-        if self.out.is_none() {
+        if !self.is_out() {
             self.swap_staged();
         }
         self.shut_down_spent(gpu);
@@ -438,7 +432,7 @@ impl Place {
     fn swap_staged(&mut self) {
         if let Some(mut staged) = self.staged.take() {
             staged.layer.installed();
-            if let Some(old) = self.installed.replace(staged) {
+            if let Home::In(old) = std::mem::replace(&mut self.home, Home::In(staged)) {
                 self.keep(old.layer);
             }
             if let Some(terms) = self.staged_terms.take() {
@@ -468,7 +462,7 @@ impl Place {
     /// Keeps the wake it raised. The health is the lesser of its time ratio
     /// and the share it did. `None`, running nothing, while nothing is installed.
     pub fn run(&mut self, context: &mut EngineContext<'_>) -> Option<Report> {
-        let held = self.installed.as_mut()?;
+        let held = self.home.held_mut()?;
         let run = held.layer.run(&self.terms, context);
         let row = held.layer.row();
         let level = held.layer.level();
@@ -481,7 +475,7 @@ impl Place {
     ///
     /// `why` is the report's message. `None` while nothing is installed.
     pub fn run_failed(&mut self, why: String) -> Option<Report> {
-        let held = self.installed.as_mut()?;
+        let held = self.home.held_mut()?;
         let row = held.layer.row();
         let switch = held.switch.take();
         let terms = self.terms.clone();
@@ -540,17 +534,22 @@ impl Place {
 
     /// Returns what the installed layer competes for; nothing while none is.
     pub fn contention(&self) -> Contention {
-        self.installed
-            .as_ref()
+        self.home
+            .held()
             .map_or_else(Contention::none, |held| held.layer.contention())
     }
 
     /// Shuts down every layer the place holds — installed, staged and kept —
     /// once each.
     pub fn shutdown(&mut self, gpu: &mut GpuSetup<'_>) {
-        let held = [self.installed.take(), self.staged.take()];
-        for mut held in held.into_iter().flatten() {
-            held.layer.shutdown(gpu);
+        // A layer out stays out: whoever holds it hands it back.
+        if !self.is_out() {
+            if let Home::In(mut held) = std::mem::replace(&mut self.home, Home::Empty) {
+                held.layer.shutdown(gpu);
+            }
+        }
+        if let Some(mut staged) = self.staged.take() {
+            staged.layer.shutdown(gpu);
         }
         for mut kept in self.kept.drain(..) {
             kept.layer.shutdown(gpu);
@@ -569,8 +568,9 @@ impl Place {
     /// on every device.
     fn memory_fits(&self, envelope: &Envelope) -> bool {
         let held = self
-            .installed
-            .iter()
+            .home
+            .held()
+            .into_iter()
             .map(|held| held.layer.memory())
             .chain(self.kept.iter().map(|kept| kept.layer.memory()))
             .fold(PerDevice::<u64>::default(), |sum, memory| PerDevice {

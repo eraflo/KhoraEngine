@@ -38,10 +38,8 @@ pub struct Function {
     ///
     /// Moving another function, a literal or a field leaves it alone. Zero for a
     /// function built by hand rather than compiled, which never counts as unchanged.
-    #[serde(default)]
     pub fingerprint: u64,
     /// Where a frame of it can stand, sorted by program counter.
-    #[serde(default)]
     pub sites: Vec<Site>,
 }
 
@@ -58,11 +56,9 @@ pub struct StateLayout {
     pub slots: Vec<String>,
     /// Each slot's type as written, index = slot — see
     /// [`BehaviorLayout::field_types`].
-    #[serde(default)]
     pub types: Vec<String>,
     /// What entering the state writes into each slot, index = slot: a
     /// datum's default; `None` for a parameter, which `become` hands in.
-    #[serde(default)]
     pub defaults: Vec<Option<crate::arena::Owned>>,
 }
 
@@ -121,13 +117,10 @@ pub struct BehaviorLayout {
     pub fields: Vec<String>,
     /// The structs the program declares, for reading a saved struct value
     /// into a field by name — a copy of [`Program::structs`].
-    #[serde(default)]
     pub structs: Vec<StructLayout>,
     /// Each field's type as written (`int?`, `Vec3`), index = slot.
     ///
-    /// What a value carried in by name must still fit. A saved layout without
-    /// types reads back empty and takes every value on trust.
-    #[serde(default)]
+    /// What a value carried in by name must still fit.
     pub field_types: Vec<String>,
     /// Its states, in declaration order — the index is the discriminant.
     pub states: Vec<StateLayout>,
@@ -137,15 +130,12 @@ pub struct BehaviorLayout {
     ///
     /// Data, not code: what a fresh instance holds, what its component
     /// registers, and what an edit that adds the field gives a running one.
-    #[serde(default)]
     pub defaults: Vec<crate::arena::Owned>,
     /// Whether a `system` declares it — a behavior with no subject, run on an
     /// entity of its own that never spawns as an instance does.
-    #[serde(default)]
     pub system: bool,
     /// How the script lane schedules it: `[Critical]`, `[Budget(…)]`,
     /// `[Rate(…)]` as declared.
-    #[serde(default)]
     pub schedule: Schedule,
 }
 
@@ -290,35 +280,26 @@ pub struct Program {
     /// Recorded rather than recomputed because a native's cost comes from the
     /// registry the program was compiled against, which the program does not
     /// hold.
-    #[serde(default)]
     pub max_overdraft: u64,
     /// Every struct the program declares, addressed by index.
-    #[serde(default)]
     pub structs: Vec<StructLayout>,
     /// Every component write the program makes — which component, and which
     /// of its fields, in the order written — addressed by index.
-    #[serde(default)]
     pub patches: Vec<Patch>,
     /// Every `Spawn`'s plan, addressed by index.
-    #[serde(default)]
     pub spawns: Vec<SpawnPlan>,
     /// Every `$"…"`'s plan: its text and how each hole is shown.
-    #[serde(default)]
     pub formats: Vec<super::display::FormatPlan>,
     /// Every component this program reads with `Get` or `Has`, sorted, each
     /// once.
-    #[serde(default)]
     pub reads: Vec<String>,
     /// Every component its scripts declare — outside the engine's own module
     /// — sorted by name: what the engine registers for it.
-    #[serde(default)]
     pub declared: Vec<DeclaredComponent>,
     /// What each query statement matches, addressed by index.
-    #[serde(default)]
     pub queries: Vec<QueryShape>,
     /// Every event the program knows — its own, the ones it imports and the
     /// engine's — sorted by name.
-    #[serde(default)]
     pub events: Vec<EventSignature>,
     /// Which function handles each event, built from the above the first
     /// time a delivery asks — never saved, rebuilt after a program is read.
@@ -425,13 +406,9 @@ pub struct DeclaredComponent {
     pub fields: Vec<DeclaredField>,
     /// What declares it: a `component`, a `behavior`'s authored fields, or a
     /// behavior's state companion.
-    ///
-    /// A saved program that names no kind declares a `component`.
-    #[serde(default)]
     pub kind: DeclaredKind,
     /// Where its item sits among the behaviors and systems of its module, in
     /// source order: what behaviors and systems run by, after their module.
-    #[serde(default)]
     pub order: u32,
 }
 
@@ -465,9 +442,7 @@ pub struct DeclaredField {
     pub default: khora_core::script::ScriptValue,
     /// How the inspector presents it: `[Range(…)]`, `[Tooltip(…)]`, `[Header(…)]` as written.
     ///
-    /// Editor-only: nothing at run time reads it. A saved program without hints
-    /// reads back with none.
-    #[serde(default)]
+    /// Editor-only: nothing at run time reads it.
     pub hints: khora_core::script::FieldHints,
 }
 

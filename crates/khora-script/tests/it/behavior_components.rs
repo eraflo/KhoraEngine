@@ -401,31 +401,6 @@ fn a_component_declared_beside_a_behavior_stays_a_component() {
     );
 }
 
-/// **A program frozen before behaviors were components still reads**: a
-/// declaration recorded with no kind is a `component`'s.
-#[test]
-fn a_declaration_frozen_without_a_kind_reads_as_a_component() {
-    let program = build("component Loot { int value = 1; }");
-    let mut frozen = serde_json::to_value(&program.declared[0]).expect("a declaration serialises");
-    let removed = frozen
-        .as_object_mut()
-        .expect("a declaration is a JSON object")
-        .remove("kind");
-    assert!(removed.is_some(), "the declaration records its kind");
-
-    let read: DeclaredComponent =
-        serde_json::from_value(frozen).expect("a declaration frozen with no kind reads");
-    assert_eq!(read.kind, DeclaredKind::Component);
-    assert_eq!(read.name, "Loot");
-
-    let behavior = build("behavior Guard { }");
-    for declared in &behavior.declared {
-        let json = serde_json::to_string(declared).expect("serialises");
-        let back: DeclaredComponent = serde_json::from_str(&json).expect("reads back");
-        assert_eq!(&back, declared, "`{}` round-trips", declared.name);
-    }
-}
-
 // ─── Names ──────────────────────────────────────────────────────────────────
 
 /// **A behavior named like an engine component is refused at its name** —

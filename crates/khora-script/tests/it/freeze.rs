@@ -271,6 +271,31 @@ fn a_machine_frozen_mid_call_thaws_to_the_machine_it_was() {
     assert_eq!(thawed, machine);
 }
 
+/// **A serialised machine missing a field is refused**, naming the field,
+/// instead of read as one holding nothing there.
+#[test]
+fn a_serialised_machine_missing_a_field_is_refused() {
+    let (_, machine) = stopped_inside_the_call();
+    let whole = serde_json::to_value(&machine).expect("a machine serialises");
+    let read: Machine = serde_json::from_value(whole.clone()).expect("and parses");
+    assert_eq!(read, machine);
+
+    let record = whole.as_object().expect("a machine is an object");
+    for expected in ["arguments", "held"] {
+        assert!(record.contains_key(expected), "no `{expected}` is written");
+    }
+    for field in record.keys() {
+        let mut partial = record.clone();
+        partial.remove(field);
+        let refusal = serde_json::from_value::<Machine>(partial.into())
+            .expect_err("a machine missing a field is refused");
+        assert!(
+            refusal.to_string().contains(&format!("`{field}`")),
+            "refused without `{field}`, but not for it: {refusal}"
+        );
+    }
+}
+
 /// Resuming the thawed machine lands where resuming the original does.
 #[test]
 fn a_thawed_machine_finishes_as_the_original_does() {

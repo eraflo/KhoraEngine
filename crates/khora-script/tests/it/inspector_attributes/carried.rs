@@ -14,8 +14,8 @@
 
 //! What a field's attributes become: the `hints` of its declared field —
 //! on a component, a behavior and a system, the range in the field's stored
-//! unit — read back from a serialized program, older ones included, and
-//! invisible to everything the program runs.
+//! unit — read back from a serialized program, and invisible to everything the
+//! program runs.
 
 use khora_core::script::{FieldHints, FieldRange};
 use khora_script::vm::{DeclaredKind, Program};
@@ -324,49 +324,6 @@ fn a_program_read_back_keeps_its_hints() {
         Some("Combat"),
         "the written hints, not the defaults"
     );
-}
-
-/// **A program serialized before fields carried hints reads back**, every
-/// field with no hint and everything else as it was.
-#[test]
-fn a_program_serialized_without_hints_reads_back_with_none() {
-    let written = build(&hinted_module());
-    assert!(
-        !hints(&written, "Stats", "power").is_empty(),
-        "the program written carries hints"
-    );
-    let mut frozen = serde_json::to_value(&written).expect("a program serializes");
-    let components = frozen
-        .get_mut("declared")
-        .and_then(serde_json::Value::as_array_mut)
-        .expect("a program lists its declarations");
-    for component in components.iter_mut() {
-        let fields = component
-            .get_mut("fields")
-            .and_then(serde_json::Value::as_array_mut)
-            .expect("a declaration lists its fields");
-        for field in fields.iter_mut() {
-            field
-                .as_object_mut()
-                .expect("a field is an object")
-                .remove("hints");
-        }
-    }
-
-    let program: Program =
-        serde_json::from_value(frozen).expect("a field with no hints reads back");
-    for component in &program.declared {
-        for field in &component.fields {
-            assert_eq!(
-                field.hints,
-                FieldHints::default(),
-                "`{}.{}`",
-                component.name,
-                field.name
-            );
-        }
-    }
-    assert_eq!(program, without_hints(&written));
 }
 
 // ─── Not run time ───────────────────────────────────────────────────────────

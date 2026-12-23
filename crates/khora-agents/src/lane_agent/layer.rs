@@ -37,18 +37,8 @@ use super::choice::{fits, time_of};
 use super::lend;
 use super::quotes::{drifted, QUOTE_MAX_AGE};
 
-/// One lane instance of a family, prepared at one level.
-pub(super) struct LaneLayer {
-    lane: Box<dyn AnyLane>,
-    level: usize,
-    row: StrategyId,
-    family: &'static str,
-    /// The lane's declaration, with the graphics device and pipeline system
-    /// it records and prepares with.
-    contention: Contention,
-    memory: PerDevice<u64>,
-    /// Whether the lane reads the frame's target and clear colour.
-    reads_frame: bool,
+/// What a layer keeps of its runs, from its install on.
+struct Seen {
     /// The time drift is measured from, with the full quote it comes from.
     base: Option<(Option<Instant>, Cost)>,
     /// Whether the last run's cost fitted the envelope.
@@ -62,6 +52,35 @@ pub(super) struct LaneLayer {
     done: f32,
     /// Whether the last recorded run could not progress.
     stalled: bool,
+}
+
+impl Default for Seen {
+    fn default() -> Self {
+        Self {
+            base: None,
+            fitted: true,
+            refused: None,
+            message: String::new(),
+            done: 1.0,
+            stalled: false,
+        }
+    }
+}
+
+/// One lane instance of a family, prepared at one level.
+pub(super) struct LaneLayer {
+    lane: Box<dyn AnyLane>,
+    level: usize,
+    row: StrategyId,
+    family: &'static str,
+    /// The lane's declaration, with the graphics device and pipeline system
+    /// it records and prepares with.
+    contention: Contention,
+    memory: PerDevice<u64>,
+    /// Whether the lane reads the frame's target and clear colour.
+    reads_frame: bool,
+    /// What its runs showed since it was installed.
+    seen: Seen,
     /// What the runs staged through `#[staged]` outputs and the scheduler has
     /// not taken yet.
     staging: Staging,
@@ -89,12 +108,7 @@ impl LaneLayer {
                 .reading::<Arc<dyn PipelineSystem>>(),
             memory,
             reads_frame,
-            base: None,
-            fitted: true,
-            refused: None,
-            message: String::new(),
-            done: 1.0,
-            stalled: false,
+            seen: Seen::default(),
             staging: Staging::new(),
         }
     }
@@ -109,15 +123,15 @@ impl LaneLayer {
         // The row's quote at the last full quote is the base; a row unquoted
         // then counts as drifted, so the agent quotes again, priced by this
         // run.
-        let base = match self.base {
+        let base = match self.seen.base {
             Some((quoted_at, base)) if quoted_at == terms.quoted_at => Some(base),
             _ => {
-                self.base = terms.quote.map(|base| (terms.quoted_at, base));
+                self.seen.base = terms.quote.map(|base| (terms.quoted_at, base));
                 terms.quote
             }
         };
         let fitted = std::mem::replace(
-            &mut self.fitted,
+            &mut self.seen.fitted,
             terms.over_budget || terms.envelope.is_none_or(|envelope| fits(cost, &envelope)),
         );
         let key = frame
@@ -125,7 +139,7 @@ impl LaneLayer {
             .map(|target| target.key);
         if self.reads_frame && key != terms.target {
             Some(Wake::TargetChanged)
-        } else if fitted && !self.fitted {
+        } else if fitted && !self.seen.fitted {
             Some(Wake::QuoteUnfit)
         } else if base.is_none_or(|base| {
             drifted(time_of(&base), time)
@@ -145,7 +159,7 @@ impl LaneLayer {
 
     /// Keeps `message` as what went wrong, logging it once while it repeats.
     fn says(&mut self, message: String, warn: bool) {
-        if warn && message != self.message {
+        if warn && message != self.seen.message {
             log::warn!(
                 "{}: `{}` failed at row {:?}: {message}",
                 self.family,
@@ -153,7 +167,7 @@ impl LaneLayer {
                 self.row
             );
         }
-        self.message = message;
+        self.seen.message = message;
     }
 }
 
@@ -221,13 +235,13 @@ impl Layer for LaneLayer {
                 warning.problems
             );
         }
-        let refused = self.refused.take();
+        let refused = self.seen.refused.take();
         let wake = match run.outcome {
             RunOutcome::Recorded(report) => {
-                self.done = report.done;
-                self.stalled = report.stalled;
+                self.seen.done = report.done;
+                self.seen.stalled = report.stalled;
                 // What the lane says of a recorded run, or nothing.
-                self.message = report.message.unwrap_or_default();
+                self.seen.message = report.message.unwrap_or_default();
                 match run.costs.get(self.level) {
                     Some(cost) => self.watch(cost, terms, frame.as_deref()),
                     None => None,
@@ -241,7 +255,7 @@ impl Layer for LaneLayer {
                     ),
                     false,
                 );
-                self.refused = Some(refusal.reason);
+                self.seen.refused = Some(refusal.reason);
                 // The agent hears of a refusal once, not every frame it lasts.
                 (refused != Some(refusal.reason)).then_some(Wake::InputRefused(refusal.reason))
             }
@@ -253,7 +267,8 @@ impl Layer for LaneLayer {
                     refusal.reason,
                     refusal.field
                 );
-                self.message = format!("`{}` was refused: {:?}", refusal.field, refusal.reason);
+                self.seen.message =
+                    format!("`{}` was refused: {:?}", refusal.field, refusal.reason);
                 None
             }
             RunOutcome::Failed(error) => {
@@ -263,11 +278,11 @@ impl Layer for LaneLayer {
         };
         LayerRun {
             measured,
-            done: self.done,
-            stalled: self.stalled,
+            done: self.seen.done,
+            stalled: self.seen.stalled,
             costs: run.costs,
             wake,
-            message: self.message.clone(),
+            message: self.seen.message.clone(),
         }
     }
 
@@ -278,12 +293,7 @@ impl Layer for LaneLayer {
     /// Forgets what the layer saw before it was kept: a layer swapped back in
     /// watches as one just prepared.
     fn installed(&mut self) {
-        self.base = None;
-        self.fitted = true;
-        self.refused = None;
-        self.message.clear();
-        self.done = 1.0;
-        self.stalled = false;
+        self.seen = Seen::default();
     }
 }
 

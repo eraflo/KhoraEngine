@@ -96,14 +96,12 @@ pub struct Machine {
     /// Kept apart from its registers because a parameter is a local the body
     /// may reassign: when an edit leaves no place to resume at, the body is run
     /// again from its entry, and it has to be handed what it was handed then.
-    #[serde(default)]
     arguments: Vec<Value>,
     /// The text and arrays the registers and arguments referenced at the last
     /// suspension.
     ///
     /// Each is named by a [`StrRef::Held`] or an [`ObjRef::Held`]. Empty while
     /// it runs. See the book: concepts/scripting/turns.md, "Text outlives the stop".
-    #[serde(default)]
     held: Vec<crate::arena::Owned>,
     /// Where in the arena each held value was copied from — see
     /// [`held::Origins`].

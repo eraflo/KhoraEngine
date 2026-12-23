@@ -16,13 +16,25 @@
 //! it saw before it was swapped out says nothing about the envelope it runs
 //! under now.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use khora_agents::lane_agent::{lane_agent, LaneAgent};
 use khora_core::agent::gorna::protocol::Epoch;
-use khora_core::agent::{Agent, Wake};
+use khora_core::agent::gorna::StrategyId;
+use khora_core::agent::registration::AgentRegistration;
+use khora_core::agent::{Agent, AgentImportance, ExecutionPhase, Wake};
 use khora_core::gpu::DeviceCaps;
-use khora_core::lane::OutputDeck;
+use khora_core::lane::cost::Cost;
+use khora_core::lane::level::Level;
+use khora_core::lane::{Lane, LaneError, LaneReport, OutputDeck};
+use khora_core::Runtime;
 
-use super::fixtures::{host_envelope, run, runtime, wakes_of, Plan, Recorded, LADDER};
+use super::fixtures::{
+    host_envelope, level, run, runtime, wakes_of, Plan, ProbeOutputs, Recorded, LADDER,
+};
+use super::health::{Effort, EffortFamily, EffortInput};
+use crate::protocol::pin;
 
 /// Runs one frame of `agent` on a load of `load`; the ladder level it
 /// recorded.
@@ -126,4 +138,126 @@ fn a_reinstated_layer_refused_an_input_wakes_its_agent() {
         "the reinstated layer was refused its plan and woke nothing: {:?}",
         wakes_of(&agent)
     );
+}
+
+/// **A reinstated layer drifts from its row's last full quote**, not from the
+/// quote it ran on before.
+///
+/// The middle level is quoted 200 µs on a load of 100, then 218 µs on 109, when
+/// every row is quoted again and the first level is chosen instead. Reinstated
+/// on a load of 115, it costs 230 µs: within the drift of 218, beyond that of
+/// 200. Waking the agent there would quote every lane for nothing.
+#[test]
+fn a_reinstated_layer_drifts_from_its_rows_last_full_quote() {
+    let mut agent = lane_agent(&LADDER, &DeviceCaps::default());
+    agent.apply(Epoch(1), Some(&host_envelope(205)), None, None);
+    assert_eq!(level_at(&mut agent, 1, 100), Some(1), "200 µs fits 205 µs");
+    assert_eq!(level_at(&mut agent, 2, 50), Some(1));
+    assert_eq!(wakes_of(&agent), [Wake::QuoteDrift], "100 µs from 200");
+    assert_eq!(
+        level_at(&mut agent, 3, 109),
+        Some(1),
+        "every row quoted, the first level staged"
+    );
+    assert!(!wakes_of(&agent).contains(&Wake::QuoteDrift));
+    assert_eq!(level_at(&mut agent, 4, 109), Some(0));
+
+    agent.apply(Epoch(2), Some(&host_envelope(250)), None, None);
+    assert_eq!(level_at(&mut agent, 5, 109), Some(0));
+    assert_eq!(
+        level_at(&mut agent, 6, 115),
+        Some(1),
+        "the kept middle layer runs"
+    );
+
+    assert_eq!(wakes_of(&agent), [], "230 µs is within the drift of 218");
+}
+
+const WORN_LEVELS: &[Level] = &[
+    level(StrategyId::LowPower, "spare"),
+    level(StrategyId::Balanced, "worn"),
+];
+
+/// Two levels, each reporting what the frame's [`Effort`] says.
+#[derive(Default)]
+struct WornLane;
+
+impl Lane for WornLane {
+    type Family = EffortFamily;
+    type Inputs<'f> = EffortInput<'f>;
+
+    fn levels(&self) -> &[Level] {
+        WORN_LEVELS
+    }
+
+    fn cost(&self, _level: usize, _inputs: &EffortInput<'_>) -> Cost {
+        Cost::default()
+    }
+
+    fn record(
+        &mut self,
+        _level: usize,
+        inputs: &mut EffortInput<'_>,
+        _out: &mut ProbeOutputs,
+    ) -> Result<LaneReport, LaneError> {
+        Ok(LaneReport {
+            done: inputs.effort.done,
+            stalled: inputs.effort.stalls,
+            message: None,
+        })
+    }
+}
+
+static WORN: AgentRegistration = khora_core::register_agent! {
+    family: EffortFamily,
+    phase: ExecutionPhase::TRANSFORM,
+    importance: AgentImportance::Important,
+    after: [],
+    fixed_step: None,
+    lanes: [WornLane],
+};
+
+/// **A layer swapped back in starts over**: what it did before it was kept is
+/// not reported again.
+///
+/// Its last run before did a quarter of its work and stalled. Its first run back
+/// is refused its input, which says nothing of either, so the report is that of
+/// a layer just prepared: all done, no stall.
+#[test]
+fn a_layer_swapped_back_in_starts_over() {
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(Effort {
+        done: 0.25,
+        takes: Duration::ZERO,
+        fails: false,
+        stalls: true,
+    });
+    let stalling = Arc::new(runtime);
+    let without_an_effort = Arc::new(Runtime::new());
+    let mut deck = OutputDeck::new();
+    let mut agent = lane_agent(&WORN, &DeviceCaps::default());
+
+    pin(&mut agent, StrategyId::Balanced);
+    let worn = run(&mut agent, 1, &stalling, &mut deck).expect("a layer ran");
+    assert_eq!(
+        (worn.row, worn.done, worn.stalled),
+        (StrategyId::Balanced, 0.25, true)
+    );
+    pin(&mut agent, StrategyId::LowPower);
+    run(&mut agent, 2, &stalling, &mut deck);
+    let spare = run(&mut agent, 3, &stalling, &mut deck).expect("a layer ran");
+    assert_eq!(spare.row, StrategyId::LowPower);
+    pin(&mut agent, StrategyId::Balanced);
+    run(&mut agent, 4, &stalling, &mut deck);
+
+    let back = run(&mut agent, 5, &without_an_effort, &mut deck).expect("a layer ran");
+
+    assert_eq!(back.row, StrategyId::Balanced);
+    assert_eq!(back.switch, Some(Duration::ZERO), "reinstated, not rebuilt");
+    assert!(
+        back.message.is_some_and(|said| said.contains("refused")),
+        "the run was refused"
+    );
+    assert_eq!(back.done, 1.0, "the share done before it was kept");
+    assert!(!back.stalled, "the stall from before it was kept");
 }

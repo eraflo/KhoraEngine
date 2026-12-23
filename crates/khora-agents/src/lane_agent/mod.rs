@@ -53,41 +53,55 @@ pub use quotes::{QUOTE_DRIFT, QUOTE_MAX_AGE};
 /// What builds a fresh instance of a lane.
 type MakeLane = fn() -> Box<dyn AnyLane>;
 
-/// One row of the menu: a level of a lane.
+/// One lane the device supports: the instance the agent quotes with, and what
+/// a new layer of it is made from.
+struct LaneEntry {
+    /// The instance quoted with.
+    ///
+    /// Behind a lock because an agent is shared between threads and a lane
+    /// need only be `Send`; the agent alone ever takes it.
+    lane: Mutex<Box<dyn AnyLane>>,
+    /// What builds a fresh instance, for a new layer: a layer is never shared
+    /// with the quotes.
+    make: MakeLane,
+    /// Its contention, from its declaration.
+    contention: Contention,
+}
+
+/// One row of the menu: a level of a lane, and what is known of its price.
 #[derive(Debug, Clone, Copy)]
 struct Row {
     /// The lane, as an index into the agent's lanes.
     lane: usize,
     /// The level, as an index into that lane's levels.
     level: usize,
-    /// The strategy id GORNA names the row by.
-    id: StrategyId,
-    /// The memory the level holds on each device, before any quote.
-    memory: PerDevice<u64>,
+    /// The level as its lane offers it: the id GORNA names the row by, its
+    /// memory before any quote, its impact.
+    offered: Level,
+    /// The last price, quoted or its lane's last run's.
+    quote: Option<Cost>,
+    /// Whether the row failed since the envelope was lent: the choice passes it
+    /// by until the next allocation.
+    failed: bool,
+}
+
+impl Row {
+    /// Returns the strategy id GORNA names the row by.
+    fn id(&self) -> StrategyId {
+        self.offered.id
+    }
 }
 
 /// A family's agent: its lanes, the row it chose, the costs its lanes
 /// quoted, and its place in the frame.
 pub struct LaneAgent {
     registration: &'static AgentRegistration,
-    /// Every lane the device supports, the instances the agent quotes with.
-    ///
-    /// Behind a lock because an agent is shared between threads and a lane
-    /// need only be `Send`; the agent alone ever takes it.
-    lanes: Vec<Mutex<Box<dyn AnyLane>>>,
-    /// What builds a fresh instance of each lane, for a new layer: a layer is
-    /// never shared with the quotes.
-    makers: Vec<MakeLane>,
-    /// Each lane's contention, from its declaration.
-    contentions: Vec<Contention>,
+    /// Every lane the device supports.
+    lanes: Vec<LaneEntry>,
     /// Every level of every lane, in lane then level order.
     menu: Vec<Row>,
     /// The row chosen: installed, staged, or about to be.
     current: usize,
-    /// Each row's last price — quoted, or its lane's last run's — by row.
-    quotes: Vec<Option<Cost>>,
-    /// Every row's level, by row: what [`choose`] reads the impact from.
-    levels: Vec<Level>,
     /// The row the family starts on, and runs while nothing is priced.
     default_row: usize,
     /// The envelope the DCC lent, with its epoch, pinned row and allowed rows.
@@ -97,9 +111,6 @@ pub struct LaneAgent {
     lent: Option<Lent>,
     /// Whether the last choice found no row fitting the envelope.
     over_budget: bool,
-    /// The rows that failed since the envelope was lent, by row: the choice
-    /// passes them by until the next allocation.
-    failed: Vec<bool>,
     /// When every row was last quoted, and on what; `None` before the first
     /// full quote.
     full_quote: Option<FullQuote>,
@@ -152,41 +163,36 @@ impl Agent for LaneAgent {
         let standing: Vec<(usize, usize, Cost, f32)> = self
             .menu
             .iter()
-            .zip(&self.quotes)
-            .zip(&self.levels)
             .enumerate()
-            .filter(|(index, ((row, _), _))| {
-                !self.failed[*index]
+            .filter(|(_, row)| {
+                !row.failed
                     && allowed
                         .as_ref()
-                        .is_none_or(|allowed| allowed.contains(&row.id))
+                        .is_none_or(|allowed| allowed.contains(&row.id()))
             })
-            .filter_map(|(index, ((row, quote), level))| {
-                quote.map(|cost| (index, row.lane, cost, quality_of(Some(&cost), level)))
+            .filter_map(|(index, row)| {
+                row.quote
+                    .map(|cost| (index, row.lane, cost, quality_of(Some(&cost), &row.offered)))
             })
             .collect();
         let rows = self
             .menu
             .iter()
-            .zip(&self.quotes)
-            .zip(&self.levels)
             .enumerate()
-            .filter(|(index, ((row, quote), level))| {
-                quote.as_ref().is_none_or(|cost| {
-                    !dominated(
-                        (*index, row.lane, cost, quality_of(Some(cost), level)),
-                        &standing,
-                    )
+            .filter(|(index, row)| {
+                row.quote.as_ref().is_none_or(|cost| {
+                    let quality = quality_of(Some(cost), &row.offered);
+                    !dominated((*index, row.lane, cost, quality), &standing)
                 })
             })
-            .map(|(index, ((row, quote), level))| {
-                let (cost, confidence) = match quote {
-                    Some(cost) if Some(index) == ran => (*cost, CostBasis::Measured),
-                    Some(cost) => (*cost, CostBasis::Quoted),
+            .map(|(index, row)| {
+                let (cost, confidence) = match row.quote {
+                    Some(cost) if Some(index) == ran => (cost, CostBasis::Measured),
+                    Some(cost) => (cost, CostBasis::Quoted),
                     None => (
                         Cost {
                             memory: PerDevice {
-                                gpu: row.memory.gpu,
+                                gpu: row.offered.memory.gpu,
                                 ..PerDevice::default()
                             },
                             ..Cost::default()
@@ -195,9 +201,9 @@ impl Agent for LaneAgent {
                     ),
                 };
                 OfferRow {
-                    id: row.id,
+                    id: row.id(),
                     cost,
-                    quality: quality_of(quote.as_ref(), level),
+                    quality: quality_of(row.quote.as_ref(), &row.offered),
                     confidence,
                 }
             })
@@ -205,12 +211,11 @@ impl Agent for LaneAgent {
         let floor = self
             .menu
             .iter()
-            .zip(&self.quotes)
             .enumerate()
-            .filter_map(|(index, (row, quote))| quote.map(|cost| (index, row.id, time_of(&cost))))
+            .filter_map(|(index, row)| row.quote.map(|cost| (index, row.id(), time_of(&cost))))
             .min_by(|a, b| a.2.cmp(&b.2).then(a.0.cmp(&b.0)))
             .map(|(_, id, _)| id)
-            .or_else(|| self.menu.get(self.default_row).map(|row| row.id))
+            .or_else(|| self.menu.get(self.default_row).map(Row::id))
             .unwrap_or(StrategyId::Balanced);
         Offer {
             agent: self.registration.agent,
@@ -235,7 +240,7 @@ impl Agent for LaneAgent {
         allowed: Option<&[StrategyId]>,
     ) {
         // A new allocation gives every row its chance again.
-        self.failed.iter_mut().for_each(|failed| *failed = false);
+        self.menu.iter_mut().for_each(|row| row.failed = false);
         self.lent = Some(Lent {
             epoch,
             envelope: envelope.copied(),
@@ -254,7 +259,7 @@ impl Agent for LaneAgent {
     fn withdraw(&mut self) {
         self.lent = None;
         self.over_budget = false;
-        self.failed.iter_mut().for_each(|failed| *failed = false);
+        self.menu.iter_mut().for_each(|row| row.failed = false);
         let place = Arc::clone(&self.place);
         let mut place = place.lock_recovered();
         let terms = self.terms(place.fixed_step());
@@ -273,7 +278,7 @@ impl Agent for LaneAgent {
                 .lent
                 .as_ref()
                 .map_or(Epoch::default(), |lent| lent.epoch),
-            row: self.row().map_or(StrategyId::Balanced, |row| row.id),
+            row: self.row().map_or(StrategyId::Balanced, |row| row.id()),
             measured: PerDevice::default(),
             done: 1.0,
             health: 1.0,
@@ -293,8 +298,8 @@ impl Agent for LaneAgent {
     /// envelope.
     ///
     /// A failed row is fallen back from, a lane whose input is unusable loses
-    /// its price, and every lane is quoted again when the quotes may stop
-    /// hold.
+    /// its price, and every lane is quoted again when its quotes
+    /// may be out of date.
     fn wake(&mut self, why: &[Wake], place: &mut Place, context: &mut EngineContext<'_>) {
         self.answer(why, place, context);
     }
@@ -327,16 +332,18 @@ impl Agent for LaneAgent {
     fn contention(&self) -> Contention {
         let running = self.row().map(|row| row.lane);
         let mut contention = running
-            .and_then(|lane| self.contentions.get(lane).cloned())
+            .and_then(|lane| self.lanes.get(lane))
+            .map(|entry| entry.contention.clone())
             .unwrap_or_else(Contention::none);
         // Quoting the other lanes reaches their inputs too: what they read —
         // runtime entries and deck slots — and the locks they take — a quote
         // takes a free lock for as long as it prices the lane. It writes no
         // deck slot.
-        for (lane, other) in self.contentions.iter().enumerate() {
+        for (lane, entry) in self.lanes.iter().enumerate() {
             if Some(lane) == running {
                 continue;
             }
+            let other = &entry.contention;
             for read in &other.reads {
                 if !contention.reads.contains(read) {
                     contention.reads.push(*read);
@@ -374,20 +381,16 @@ struct Lent {
 /// Builds the agent of `registration`'s family, its menu holding every level
 /// of every lane `caps` supports.
 pub fn lane_agent(registration: &'static AgentRegistration, caps: &DeviceCaps) -> LaneAgent {
-    let (makers, lanes): (Vec<MakeLane>, Vec<Box<dyn AnyLane>>) = registration
+    let supported: Vec<(MakeLane, Box<dyn AnyLane>)> = registration
         .lanes
         .iter()
         .map(|make| (*make, make()))
         .filter(|(_, lane)| lane.supports(caps))
-        .unzip();
-    let contentions = lanes
-        .iter()
-        .map(|lane| lane.declaration().contention())
         .collect();
-    let menu: Vec<Row> = lanes
+    let menu: Vec<Row> = supported
         .iter()
         .enumerate()
-        .flat_map(|(lane, erased)| {
+        .flat_map(|(lane, (_, erased))| {
             erased
                 .levels()
                 .iter()
@@ -395,8 +398,9 @@ pub fn lane_agent(registration: &'static AgentRegistration, caps: &DeviceCaps) -
                 .map(move |(level, offered)| Row {
                     lane,
                     level,
-                    id: offered.id,
-                    memory: offered.memory,
+                    offered: *offered,
+                    quote: None,
+                    failed: false,
                 })
         })
         .collect();
@@ -404,26 +408,24 @@ pub fn lane_agent(registration: &'static AgentRegistration, caps: &DeviceCaps) -
     // one; boot refuses a level no row offers.
     let current = registration
         .default_level
-        .and_then(|level| menu.iter().position(|row| row.id == level))
+        .and_then(|level| menu.iter().position(|row| row.id() == level))
         .unwrap_or(0);
-    let levels: Vec<Level> = lanes
-        .iter()
-        .flat_map(|erased| erased.levels().iter().copied())
+    let lanes = supported
+        .into_iter()
+        .map(|(make, lane)| LaneEntry {
+            contention: lane.declaration().contention(),
+            lane: Mutex::new(lane),
+            make,
+        })
         .collect();
-    let rows = menu.len();
     LaneAgent {
         registration,
-        lanes: lanes.into_iter().map(Mutex::new).collect(),
-        makers,
-        contentions,
-        quotes: vec![None; menu.len()],
+        lanes,
         menu,
         current,
-        levels,
         default_row: current,
         lent: None,
         over_budget: false,
-        failed: vec![false; rows],
         full_quote: None,
         place: Arc::new(Mutex::new(place_of(registration))),
     }
@@ -455,8 +457,10 @@ pub fn run_frame(agent: &mut LaneAgent, context: &mut EngineContext<'_>) -> Opti
 /// Releases what every lane of `agent` built on the device, the lanes that
 /// never ran included, and every layer its place holds.
 pub fn shut_down_lanes(agent: &mut LaneAgent, gpu: &mut GpuSetup<'_>) {
-    for lane in &mut agent.lanes {
-        lane.get_mut()
+    for entry in &mut agent.lanes {
+        entry
+            .lane
+            .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .shutdown(gpu);
     }

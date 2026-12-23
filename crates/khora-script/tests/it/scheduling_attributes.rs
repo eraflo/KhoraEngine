@@ -383,28 +383,6 @@ fn a_program_read_back_keeps_its_schedules() {
     assert_eq!(schedule_of(&program, "Plain"), Schedule::default());
 }
 
-/// **A program serialized before schedules were stored reads back** with the
-/// default schedule for every behavior.
-#[test]
-fn a_program_serialized_without_schedules_reads_back_with_the_defaults() {
-    let written = build(&guard("[Critical]"));
-    let mut frozen = serde_json::to_value(&written).expect("a program serializes");
-    let behaviors = frozen
-        .get_mut("behaviors")
-        .and_then(serde_json::Value::as_array_mut)
-        .expect("a program lists its behaviors");
-    for behavior in behaviors.iter_mut() {
-        behavior
-            .as_object_mut()
-            .expect("a layout is an object")
-            .remove("schedule");
-    }
-
-    let program: Program =
-        serde_json::from_value(frozen).expect("a layout with no schedule reads back");
-    assert_eq!(schedule_of(&program, "Guard"), Schedule::default());
-}
-
 // ─── On a system ────────────────────────────────────────────────────────────
 
 /// **A system takes the scheduling attributes too**, held to the same rules

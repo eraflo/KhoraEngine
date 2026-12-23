@@ -20,7 +20,6 @@ use std::any::TypeId;
 use std::sync::{Arc, MutexGuard};
 use std::time::Instant;
 
-use khora_core::agent::contention::Contention;
 use khora_core::agent::gorna::protocol::{Epoch, Report};
 use khora_core::agent::gorna::StrategyId;
 use khora_core::agent::{Agent, Layer, Place, Preparation, Terms, Wake};
@@ -60,7 +59,7 @@ impl LaneAgent {
     /// Returns the row of `id`, as an index into the menu: a family offers
     /// each id once.
     pub(super) fn row_of(&self, id: StrategyId) -> Option<usize> {
-        self.menu.iter().position(|row| row.id == id)
+        self.menu.iter().position(|row| row.id() == id)
     }
 
     /// Returns the agent's place, locked.
@@ -72,7 +71,7 @@ impl LaneAgent {
     pub(super) fn running(&self, place: &Place) -> StrategyId {
         place
             .installed_row()
-            .or_else(|| self.row().map(|row| row.id))
+            .or_else(|| self.row().map(|row| row.id()))
             .unwrap_or(StrategyId::Balanced)
     }
 
@@ -95,8 +94,8 @@ impl LaneAgent {
             .position(|candidate| candidate.lane == lane)
             .unwrap_or(0);
         for (level, cost) in place.last_run().costs.iter().enumerate() {
-            if let Some(quote) = self.quotes.get_mut(first_of_lane + level) {
-                *quote = Some(*cost);
+            if let Some(row) = self.menu.get_mut(first_of_lane + level) {
+                row.quote = Some(*cost);
             }
         }
     }
@@ -105,9 +104,9 @@ impl LaneAgent {
     /// lanes reads them: only such a contention names the `FrameContext`.
     pub(super) fn frame(&self, context: &EngineContext<'_>) -> Option<Arc<FrameContext>> {
         let frame_context = TypeId::of::<Arc<FrameContext>>();
-        self.contentions
+        self.lanes
             .iter()
-            .any(|contention| contention.reads.contains(&frame_context))
+            .any(|entry| entry.contention.reads.contains(&frame_context))
             .then(|| context.resource::<Arc<FrameContext>>().cloned())
             .flatten()
     }
@@ -119,8 +118,8 @@ impl LaneAgent {
     /// the envelope once one is lent, a cheaper row before.
     pub(super) fn fail(&mut self, row: usize) {
         if self.lent.is_some() {
-            if let Some(failed) = self.failed.get_mut(row) {
-                *failed = true;
+            if let Some(failed) = self.menu.get_mut(row) {
+                failed.failed = true;
             }
         }
         self.current = self.cheaper_row(row);
@@ -148,14 +147,15 @@ impl LaneAgent {
             let Some(row) = self.row() else {
                 return;
             };
-            if place.reinstate(row.id) {
+            if place.reinstate(row.id()) {
                 return;
             }
             let lane_frame = self
-                .contentions
+                .lanes
                 .get(row.lane)
-                .filter(|contention| {
-                    contention
+                .filter(|entry| {
+                    entry
+                        .contention
                         .reads
                         .contains(&TypeId::of::<Arc<FrameContext>>())
                 })
@@ -166,7 +166,7 @@ impl LaneAgent {
                 return;
             }
             let lane_frame = lane_frame.map(|frame| &**frame);
-            let mut lane = (self.makers[row.lane])();
+            let mut lane = (self.lanes[row.lane].make)();
             let started = Instant::now();
             let prepared = {
                 let mut source = lend(context, self.budget(), place.fixed_step(), lane_frame);
@@ -180,9 +180,9 @@ impl LaneAgent {
                     let layer = LaneLayer::new(
                         lane,
                         row.level,
-                        row.id,
+                        row.id(),
                         self.registration.family_name,
-                        row.memory,
+                        row.offered.memory,
                     );
                     place.stage(Box::new(layer), switch);
                     return;
@@ -192,7 +192,7 @@ impl LaneAgent {
                         "{}: `{}` could not be prepared at row {:?}: {error}",
                         self.registration.family_name,
                         lane.name(),
-                        row.id
+                        row.id()
                     );
                     lane.shutdown(&mut gpu);
                     let failed = self.current;
@@ -201,11 +201,11 @@ impl LaneAgent {
                         // Nothing to fall back to: the row runs, and fails
                         // where it can be seen.
                         let layer = LaneLayer::new(
-                            (self.makers[row.lane])(),
+                            (self.lanes[row.lane].make)(),
                             row.level,
-                            row.id,
+                            row.id(),
                             self.registration.family_name,
-                            row.memory,
+                            row.offered.memory,
                         );
                         place.stage(Box::new(layer), switch);
                         return;
@@ -226,17 +226,16 @@ impl LaneAgent {
         frame: Option<Arc<FrameContext>>,
         fixed_step: Option<std::time::Duration>,
     ) -> Preparation {
-        let mut lane = (self.makers[row.lane])();
-        let contention = self
-            .contentions
-            .get(row.lane)
-            .cloned()
-            .unwrap_or_else(Contention::none)
+        let entry = &self.lanes[row.lane];
+        let mut lane = (entry.make)();
+        let contention = entry
+            .contention
+            .clone()
             .reading::<Arc<dyn GraphicsDevice>>()
             .reading::<Arc<dyn PipelineSystem>>();
         let budget = self.budget();
         let family = self.registration.family_name;
-        Preparation::new(row.id, contention, move |context| {
+        Preparation::new(row.id(), contention, move |context| {
             let device = context.resource::<Arc<dyn GraphicsDevice>>().cloned();
             let pipelines = context.resource::<Arc<dyn PipelineSystem>>().cloned();
             let mut gpu = gpu_with(device.as_deref(), pipelines.as_deref());
@@ -248,8 +247,13 @@ impl LaneAgent {
                 // A refused input leaves the target unknown: the first run
                 // prepares the layer.
                 Ok(()) | Err(NotPrepared::Refused(_)) => {
-                    let layer: Box<dyn Layer> =
-                        Box::new(LaneLayer::new(lane, row.level, row.id, family, row.memory));
+                    let layer: Box<dyn Layer> = Box::new(LaneLayer::new(
+                        lane,
+                        row.level,
+                        row.id(),
+                        family,
+                        row.offered.memory,
+                    ));
                     Ok(layer)
                 }
                 Err(NotPrepared::Failed(error)) => {
@@ -257,7 +261,7 @@ impl LaneAgent {
                     lane.shutdown(&mut gpu);
                     Err(format!(
                         "{family}: `{name}` could not be prepared at row {:?}: {error}",
-                        row.id
+                        row.id()
                     ))
                 }
             }
@@ -269,7 +273,7 @@ impl LaneAgent {
     /// Returns the row the agent is left on when there is nothing to fall
     /// back to.
     fn prepare_failed(&mut self, id: StrategyId) -> Option<usize> {
-        let failed = self.menu.iter().position(|row| row.id == id)?;
+        let failed = self.menu.iter().position(|row| row.id() == id)?;
         self.fail(failed);
         (self.current == failed).then_some(failed)
     }
@@ -279,11 +283,11 @@ impl LaneAgent {
     fn stage_unprepared(&self, row: usize, place: &mut Place) {
         let row = self.menu[row];
         let layer = LaneLayer::new(
-            (self.makers[row.lane])(),
+            (self.lanes[row.lane].make)(),
             row.level,
-            row.id,
+            row.id(),
             self.registration.family_name,
-            row.memory,
+            row.offered.memory,
         );
         place.stage(Box::new(layer), std::time::Duration::ZERO);
     }
@@ -313,7 +317,12 @@ impl LaneAgent {
     /// same lane: a lane's levels come cheapest first, a family's lanes in no
     /// order.
     pub(super) fn cheaper_row(&self, from: usize) -> usize {
-        let quoted = |row: usize| self.quotes.get(row).copied().flatten().map(|c| time_of(&c));
+        let quoted = |row: usize| {
+            self.menu
+                .get(row)
+                .and_then(|row| row.quote)
+                .map(|cost| time_of(&cost))
+        };
         if let Some(limit) = quoted(from) {
             let cheaper = (0..self.menu.len())
                 .filter_map(|row| quoted(row).map(|time| (row, time)))
@@ -405,10 +414,8 @@ impl LaneAgent {
                     // before.
                     if let (true, Some(ran)) = (unusable(*reason), ran) {
                         let lane = self.menu[ran].lane;
-                        for (candidate, quote) in self.menu.iter().zip(self.quotes.iter_mut()) {
-                            if candidate.lane == lane {
-                                *quote = None;
-                            }
+                        for candidate in self.menu.iter_mut().filter(|row| row.lane == lane) {
+                            candidate.quote = None;
                         }
                     }
                 }
@@ -425,7 +432,7 @@ impl LaneAgent {
             // its requests is out of date, and rows priced on other inputs
             // would be compared unfairly.
             self.quote_every_lane(context, frame.as_deref(), place.fixed_step());
-        } else if let Some(ran) = ran.filter(|ran| self.quotes[*ran].is_none()) {
+        } else if let Some(ran) = ran.filter(|ran| self.menu[*ran].quote.is_none()) {
             // A run that priced nothing (refused for want of a budget it was
             // never granted) is quoted on its inputs, so GORNA has a price
             // to grant.

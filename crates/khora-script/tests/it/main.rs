@@ -91,6 +91,7 @@ mod refused_by_the_checker;
 mod removals_in_a_loop_under_fuel;
 mod resume_tiers;
 mod safepoints;
+mod saved_programs;
 mod saved_values_into_declared_structs;
 mod scheduling_attributes;
 mod script_component_declarations;

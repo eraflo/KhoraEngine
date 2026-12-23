@@ -23,6 +23,7 @@ use std::time::Duration;
 use khora_agents::lane_agent::lane_agent;
 use khora_core::agent::gorna::protocol::Epoch;
 use khora_core::agent::gorna::{AgentId, StrategyId};
+use khora_core::agent::registration::AgentRegistration;
 use khora_core::agent::{Agent, AgentImportance, DependencyKind, ExecutionPhase};
 use khora_core::gpu::DeviceCaps;
 use khora_core::lane::erased::{AnyLane, Erased};
@@ -32,10 +33,20 @@ use khora_core::sync::LockExt;
 
 use super::fixtures::{
     host_envelope, ladder_cost, lend, offer_request, offered, place_of, place_step, recorded_level,
-    run, runtime, FirstLane, Load, Plan, ProbeFamily, Recorded, SecondLane, Tally, FIXED_LADDER,
-    FIXED_STEP, LADDER, STORAGE_OR_PLAIN, TWO_LANES,
+    run, runtime, FirstLane, Load, Plan, ProbeFamily, Recorded, SecondLane, StorageLane, Tally,
+    FIXED_LADDER, FIXED_STEP, LADDER, STORAGE_OR_PLAIN, TWO_LANES,
 };
 use crate::protocol::pin;
+
+/// One lane, needing storage buffers.
+static STORAGE_ONLY: AgentRegistration = khora_core::register_agent! {
+    family: ProbeFamily,
+    phase: ExecutionPhase::OUTPUT,
+    importance: AgentImportance::Important,
+    after: [],
+    fixed_step: None,
+    lanes: [StorageLane],
+};
 
 /// **GORNA prices every row from the frame that just ran.** One row per menu
 /// row, in menu order, each priced by the cost the lane quoted for that level
@@ -123,6 +134,32 @@ fn an_unsupported_behaviour_leaves_the_agent_menu() {
         ids.contains(&StrategyId::HighPerformance) && ids.contains(&StrategyId::LowPower),
         "a device with storage buffers keeps both rows: {ids:?}"
     );
+}
+
+/// **A family with no lane the device supports offers nothing and runs
+/// nothing**, whatever it is lent: an envelope, a pin, allowed rows, or none.
+#[test]
+fn a_family_with_no_supported_lane_offers_nothing_and_runs_nothing() {
+    let mut agent = lane_agent(&STORAGE_ONLY, &DeviceCaps::default());
+    let runtime = runtime(1, Plan::default());
+    let mut deck = OutputDeck::new();
+    let envelope = host_envelope(100);
+    let row = StrategyId::HighPerformance;
+
+    assert_eq!(run(&mut agent, 1, &runtime, &mut deck), None);
+    lend(&mut agent, envelope);
+    assert_eq!(run(&mut agent, 2, &runtime, &mut deck), None);
+    for (epoch, envelope) in [(2, Some(&envelope)), (3, None)] {
+        agent.apply(Epoch(epoch), envelope, Some(row), Some(&[row]));
+        assert_eq!(run(&mut agent, epoch + 1, &runtime, &mut deck), None);
+    }
+    agent.withdraw();
+    assert_eq!(run(&mut agent, 5, &runtime, &mut deck), None);
+
+    let offer = agent.offer(&offer_request(5));
+    assert!(offer.rows.is_empty(), "{:?}", offer.rows);
+    assert_eq!(offer.floor, StrategyId::Balanced);
+    assert_eq!(deck.get::<Recorded>(), None);
 }
 
 /// A pin picks the row it names: before the first frame, that frame records

@@ -13,6 +13,16 @@ Deep history lives in git and `docs/plans/`.
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
 
+## Latest work (2026-12-22) — struct tidy
+- **One struct instead of copies, one state instead of exclusive fields**, crate by crate, behaviour unchanged:
+  the DCC (`dcc_service/shared.rs`, one `Shared` for the service and its thread), scripting (`Checked`, `SpawnPlan`),
+  the agents (`LaneAgent` holds one `LaneEntry` per lane and one `Row` per row), a family's place (`Home`,
+  `Preparations`).
+- **The frame time aimed for comes from the display** (`d9d50a70`), no constant; heat and battery cap it at 30 and
+  20 fps.
+- A serialized `Program` or `Machine` missing a field is refused; only a save's frozen forms
+  (`khora-core/src/script/frozen.rs`) still read missing fields by default.
+
 ## Latest work (2026-12-20) — asset liveness (G5)
 - **One rule for every copy**: a copy lives while something names it (component, resource, script field, a value
   they name, a pin); one nothing names sleeps (`LivenessConfig`, 2 runs and 30 s) and goes oldest first, whoever

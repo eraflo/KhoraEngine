@@ -196,14 +196,15 @@ impl LaneAgent {
     /// The pinned row; else the running row, the default row, then the first,
     /// that the policy allows and that has not failed; else the running row.
     fn kept_to_policy(&self, lent: &Lent) -> usize {
-        if let Some(row) = (lent.pin).and_then(|pin| self.menu.iter().position(|row| row.id == pin))
+        if let Some(row) =
+            (lent.pin).and_then(|pin| self.menu.iter().position(|row| row.id() == pin))
         {
             return row;
         }
         let usable = |row: usize| {
-            !self.failed.get(row).copied().unwrap_or(false)
+            !self.menu[row].failed
                 && (lent.allowed.as_ref())
-                    .is_none_or(|allowed| allowed.contains(&self.menu[row].id))
+                    .is_none_or(|allowed| allowed.contains(&self.menu[row].id()))
         };
         [self.current, self.default_row]
             .into_iter()
@@ -227,17 +228,15 @@ impl LaneAgent {
             return;
         };
         // A row that failed under this envelope has no price to fit on.
-        let quotes: Vec<Option<Cost>> = self
-            .quotes
-            .iter()
-            .zip(&self.failed)
-            .map(|(quote, failed)| quote.filter(|_| !failed))
+        let quotes: Vec<Option<Cost>> = (self.menu.iter())
+            .map(|row| row.quote.filter(|_| !row.failed))
             .collect();
+        let levels: Vec<Level> = self.menu.iter().map(|row| row.offered).collect();
         let lanes: Vec<usize> = self.menu.iter().map(|row| row.lane).collect();
         let choice = choose(
             envelope,
             &quotes,
-            &self.levels,
+            &levels,
             &lanes,
             self.default_row,
             lent.pin,
@@ -246,14 +245,14 @@ impl LaneAgent {
         // Every priced row failed: the choice falls to the default row, but
         // a row that has not failed (unpriced, so not yet tried) is tried
         // before a failed one runs again; without a pin, within the policy.
-        let row = if self.failed.get(choice.row).copied().unwrap_or(false) && lent.pin.is_none() {
+        let row = if self.menu.get(choice.row).is_some_and(|row| row.failed) && lent.pin.is_none() {
             (0..self.menu.len())
                 .find(|row| {
-                    !self.failed[*row]
+                    !self.menu[*row].failed
                         && lent
                             .allowed
                             .as_ref()
-                            .is_none_or(|allowed| allowed.contains(&self.menu[*row].id))
+                            .is_none_or(|allowed| allowed.contains(&self.menu[*row].id()))
                 })
                 .unwrap_or(choice.row)
         } else {

@@ -75,7 +75,7 @@ impl LaneAgent {
             key: frame
                 .and_then(|frame| frame.get::<Target>())
                 .map(|target| target.key),
-            bases: self.quotes.clone(),
+            bases: self.menu.iter().map(|row| row.quote).collect(),
         });
     }
 
@@ -93,14 +93,12 @@ impl LaneAgent {
     ) {
         let quoted = {
             let mut source = lend(context, self.budget(), step, frame);
-            self.lanes[lane].lock_recovered().quote(&mut source)
+            (self.lanes[lane].lane.lock_recovered()).quote(&mut source)
         };
-        for (row, offered) in self.menu.iter().zip(self.quotes.iter_mut()) {
-            if row.lane == lane {
-                *offered = quoted
-                    .as_ref()
-                    .and_then(|costs| costs.get(row.level).copied());
-            }
+        for row in self.menu.iter_mut().filter(|row| row.lane == lane) {
+            row.quote = quoted
+                .as_ref()
+                .and_then(|costs| costs.get(row.level).copied());
         }
     }
 }
