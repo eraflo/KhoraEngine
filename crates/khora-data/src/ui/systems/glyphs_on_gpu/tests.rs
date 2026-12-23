@@ -287,6 +287,13 @@ impl GraphicsDevice for GlyphDevice {
     ) -> Result<RenderPipelineId, ResourceError> {
         unreachable!("placing glyphs builds no pipeline")
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        unreachable!("placing glyphs builds no pipeline")
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -300,6 +307,13 @@ impl GraphicsDevice for GlyphDevice {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!("placing glyphs builds no pipeline")
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!("placing glyphs builds no pipeline")
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

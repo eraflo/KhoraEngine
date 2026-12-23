@@ -29,22 +29,22 @@ use khora_core::renderer::GraphicsDevice;
 use super::super::WgpuDevice;
 use crate::graphics::wgpu::resilience::GpuHealth;
 
-/// The side of both textures.
-const SIDE: u32 = 8;
+/// The side of every texture [`Gpu::texture`] makes.
+pub(super) const SIDE: u32 = 8;
 /// A copy's rows are laid out at a multiple of this many bytes.
 const ROW_ALIGNMENT: u32 = 256;
 
 /// The device under test with the errors wgpu reported on it, holding the
 /// process's turn on the GPU; `None` (logged) without any adapter.
-struct Gpu {
-    device: WgpuDevice,
+pub(super) struct Gpu {
+    pub(super) device: WgpuDevice,
     errors: Arc<Mutex<Vec<String>>>,
     _turn: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Gpu {
     /// Makes a device of its own for `test`, or `None` (logged) without any adapter.
-    fn new(test: &str) -> Option<Self> {
+    pub(super) fn new(test: &str) -> Option<Self> {
         let turn = crate::graphics::wgpu::tests::gpu::exclusive_gpu();
         let Some(adapter) = crate::graphics::wgpu::tests::gpu::test_adapter() else {
             log::warn!("{test}: no wgpu adapter, skipped");
@@ -80,7 +80,11 @@ impl Gpu {
     }
 
     /// Makes an RGBA8 texture of [`SIDE`] pixels holding `texel(x, y)` at each texel.
-    fn texture(&self, usage: TextureUsage, texel: impl Fn(u32, u32) -> [u8; 4]) -> TextureId {
+    pub(super) fn texture(
+        &self,
+        usage: TextureUsage,
+        texel: impl Fn(u32, u32) -> [u8; 4],
+    ) -> TextureId {
         let size = Extent3D {
             width: SIDE,
             height: SIDE,
@@ -110,7 +114,7 @@ impl Gpu {
     }
 
     /// Reads every texel of `texture` back, row after row.
-    fn read(&self, texture: TextureId) -> Vec<[u8; 4]> {
+    pub(super) fn read(&self, texture: TextureId) -> Vec<[u8; 4]> {
         let wgpu_texture = self
             .device
             .get_wgpu_texture(texture)
@@ -178,7 +182,7 @@ impl Gpu {
     }
 
     /// The validation and internal errors wgpu reported, if any.
-    fn reported_errors(&self) -> Vec<String> {
+    pub(super) fn reported_errors(&self) -> Vec<String> {
         self.errors
             .lock()
             .map(|errors| errors.clone())

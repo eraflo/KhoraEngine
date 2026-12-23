@@ -1234,9 +1234,11 @@ mod trait_items {
         let _ = <T as khora_core::renderer::GraphicsDevice>::create_shader_module;
         let _ = <T as khora_core::renderer::GraphicsDevice>::destroy_shader_module;
         let _ = <T as khora_core::renderer::GraphicsDevice>::create_render_pipeline;
+        let _ = <T as khora_core::renderer::GraphicsDevice>::replace_render_pipeline;
         let _ = <T as khora_core::renderer::GraphicsDevice>::create_pipeline_layout;
         let _ = <T as khora_core::renderer::GraphicsDevice>::destroy_render_pipeline;
         let _ = <T as khora_core::renderer::GraphicsDevice>::create_compute_pipeline;
+        let _ = <T as khora_core::renderer::GraphicsDevice>::replace_compute_pipeline;
         let _ = <T as khora_core::renderer::GraphicsDevice>::destroy_compute_pipeline;
         let _ = <T as khora_core::renderer::GraphicsDevice>::create_bind_group_layout;
         let _ = <T as khora_core::renderer::GraphicsDevice>::create_bind_group;

@@ -20,8 +20,10 @@ use super::*;
 use khora_core::renderer::api::command::{BindGroupLayoutDescriptor, BindGroupLayoutId};
 use khora_core::renderer::api::pipeline::{
     ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, LayoutSpec,
-    PipelineLayoutDescriptor, PipelineLayoutId, RenderPipelineDescriptor, RenderPipelineId,
+    MultisampleStateDescriptor, PipelineLayoutDescriptor, PipelineLayoutId,
+    PrimitiveStateDescriptor, RenderPipelineDescriptor, RenderPipelineId,
 };
+use khora_core::renderer::api::resource::SampleCount;
 use khora_core::renderer::api::shader::{ShaderDefScalar, ShaderModuleId, ShaderVariantKey};
 use khora_core::renderer::error::ResourceError;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -613,6 +615,13 @@ impl GraphicsDevice for NoDevice {
     ) -> Result<RenderPipelineId, ResourceError> {
         unreachable!()
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        unreachable!()
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -626,6 +635,13 @@ impl GraphicsDevice for NoDevice {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!()
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!()
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
@@ -760,20 +776,37 @@ impl GraphicsDevice for NoDevice {
     }
 }
 
-/// A device numbering what it makes, and keeping which compute pipelines it was
-/// told to destroy, which shader modules it holds and what each layout binds.
+/// A pipeline of a [`PipelineLedger`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pipeline {
+    Render(RenderPipelineId),
+    Compute(ComputePipelineId),
+}
+
+/// What a [`PipelineLedger`] did to a pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Done {
+    Created,
+    Replaced,
+    Destroyed,
+}
+
+/// A device numbering what it makes, and keeping what it did to each pipeline,
+/// which shader modules it holds and what each layout binds.
 ///
-/// A compute pipeline of a module it does not hold fails the test, and so does
-/// destroying a module twice.
+/// A pipeline of a module it does not hold fails the test, and so does
+/// destroying a module twice. It refuses to replace or destroy a pipeline it
+/// does not hold.
 #[derive(Debug, Default)]
 struct PipelineLedger {
     made: AtomicUsize,
     modules: Mutex<HashSet<ShaderModuleId>>,
     /// The bind group layouts of each pipeline layout made, in order.
     layouts: Mutex<HashMap<PipelineLayoutId, Vec<BindGroupLayoutId>>>,
-    /// The pipeline layout of each compute pipeline made.
+    /// The pipeline layout each compute pipeline was last built with.
     laid_out: Mutex<HashMap<ComputePipelineId, PipelineLayoutId>>,
-    destroyed: Mutex<Vec<ComputePipelineId>>,
+    /// What was done to each pipeline, in order; a call refused is not here.
+    done: Mutex<Vec<(Done, Pipeline)>>,
     refuse_pipelines: AtomicBool,
 }
 
@@ -783,9 +816,43 @@ impl PipelineLedger {
         self.made.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Returns the compute pipelines destroyed so far, in order.
-    fn destroyed(&self) -> Vec<ComputePipelineId> {
-        self.destroyed.lock().unwrap().clone()
+    /// Returns what was done to the pipelines so far, in order.
+    fn done(&self) -> Vec<(Done, Pipeline)> {
+        self.done.lock().unwrap().clone()
+    }
+
+    /// Returns whether it holds `pipeline`.
+    fn holds(&self, pipeline: Pipeline) -> bool {
+        let done = self.done.lock().unwrap();
+        (done.iter().rev().find(|(_, of)| *of == pipeline))
+            .is_some_and(|(done, _)| *done != Done::Destroyed)
+    }
+
+    /// Checks that it can build a pipeline of `module`.
+    fn builds(&self, module: ShaderModuleId) -> Result<(), ResourceError> {
+        assert!(
+            self.modules.lock().unwrap().contains(&module),
+            "a pipeline is built from {module:?}, which the device does not hold"
+        );
+        if self.refuse_pipelines.load(Ordering::Relaxed) {
+            return Err(ResourceError::BackendError("refused".to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Notes that `done` was done to `pipeline`, which it holds unless it was just created.
+    fn note(&self, done: Done, pipeline: Pipeline) -> Result<(), ResourceError> {
+        if done != Done::Created && !self.holds(pipeline) {
+            return Err(ResourceError::NotFound);
+        }
+        self.done.lock().unwrap().push((done, pipeline));
+        Ok(())
+    }
+
+    /// Keeps the layout the compute pipeline `id` is built with.
+    fn lay_out(&self, id: ComputePipelineId, d: &ComputePipelineDescriptor) {
+        let layout = d.layout.expect("a pipeline system names every layout");
+        self.laid_out.lock().unwrap().insert(id, layout);
     }
 
     /// Returns how many shader modules it holds.
@@ -820,9 +887,20 @@ impl GraphicsDevice for PipelineLedger {
     }
     fn create_render_pipeline(
         &self,
-        _d: &RenderPipelineDescriptor,
+        d: &RenderPipelineDescriptor,
     ) -> Result<RenderPipelineId, ResourceError> {
-        Ok(RenderPipelineId(self.next()))
+        self.builds(d.vertex_shader_module)?;
+        let id = RenderPipelineId(self.next());
+        self.note(Done::Created, Pipeline::Render(id))?;
+        Ok(id)
+    }
+    fn replace_render_pipeline(
+        &self,
+        id: RenderPipelineId,
+        d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.builds(d.vertex_shader_module)?;
+        self.note(Done::Replaced, Pipeline::Render(id))
     }
     fn create_pipeline_layout(
         &self,
@@ -833,29 +911,31 @@ impl GraphicsDevice for PipelineLedger {
         self.layouts.lock().unwrap().insert(id, groups);
         Ok(id)
     }
-    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-        unreachable!("a pipeline system makes shader modules, layouts and pipelines only")
+    fn destroy_render_pipeline(&self, id: RenderPipelineId) -> Result<(), ResourceError> {
+        self.note(Done::Destroyed, Pipeline::Render(id))
     }
     fn create_compute_pipeline(
         &self,
         d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
-        assert!(
-            self.modules.lock().unwrap().contains(&d.shader_module),
-            "`{:?}` is built from a module the device does not hold",
-            d.label
-        );
-        if self.refuse_pipelines.load(Ordering::Relaxed) {
-            return Err(ResourceError::BackendError("refused".to_owned()));
-        }
+        self.builds(d.shader_module)?;
         let id = ComputePipelineId(self.next() as u64);
-        let layout = d.layout.expect("a pipeline system names every layout");
-        self.laid_out.lock().unwrap().insert(id, layout);
+        self.note(Done::Created, Pipeline::Compute(id))?;
+        self.lay_out(id, d);
         Ok(id)
     }
-    fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {
-        self.destroyed.lock().unwrap().push(id);
+    fn replace_compute_pipeline(
+        &self,
+        id: ComputePipelineId,
+        d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.builds(d.shader_module)?;
+        self.note(Done::Replaced, Pipeline::Compute(id))?;
+        self.lay_out(id, d);
         Ok(())
+    }
+    fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {
+        self.note(Done::Destroyed, Pipeline::Compute(id))
     }
     fn create_bind_group_layout(
         &self,
@@ -999,59 +1079,181 @@ fn culling(entry_point: &'static str, layouts: &[LayoutKey]) -> ComputePipelineS
     }
 }
 
-/// Returns the light culling source with a comment that tells `edition` apart.
-fn culling_edition(edition: &str) -> String {
-    format!("{}\n// {edition}\n", pipeline_source(CULLING))
+const UNLIT: &str = "khora::pipelines::unlit";
+
+/// Returns a spec of the unlit pipeline, with `fs_entry` as its fragment stage.
+fn unlit(fs_entry: Option<&'static str>) -> PipelineSpec {
+    PipelineSpec {
+        label: "unlit",
+        shader: UNLIT,
+        variant: ShaderVariantKey::empty(),
+        bind_group_layouts: [LayoutKey::Camera, LayoutKey::Model, LayoutKey::Material]
+            .map(LayoutSpec::Named)
+            .to_vec(),
+        vertex_buffers: Vec::new(),
+        vs_entry: "vs_main",
+        fs_entry,
+        primitive: PrimitiveStateDescriptor::default(),
+        depth_stencil: None,
+        color_targets: Vec::new(),
+        multisample: MultisampleStateDescriptor {
+            count: SampleCount::X1,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+    }
 }
 
-/// Lays `source` over the light culling shader and rebuilds what it changed.
-fn edit_culling(sys: &WgpuPipelineSystem, device: &PipelineLedger, source: String) {
-    sys.set_overlay_source(CULLING, source);
+/// Returns `source` with a comment that tells `edition` apart.
+fn edition_of(source: &str, edition: &str) -> String {
+    format!("{source}\n// {edition}\n")
+}
+
+/// Returns the light culling source with a comment that tells `edition` apart.
+fn culling_edition(edition: &str) -> String {
+    edition_of(pipeline_source(CULLING), edition)
+}
+
+/// Lays `source` over the shader module `name` and rebuilds what it changed.
+fn edit(sys: &WgpuPipelineSystem, device: &PipelineLedger, name: &str, source: String) {
+    sys.set_overlay_source(name, source);
     sys.recompose_dirty(device)
         .expect("a rebuild that fails is logged, not returned");
 }
 
-/// Rebuilding a compute pipeline leaves the one it replaces on the device: a
-/// lane may still hold its id and dispatch with it.
+/// Lays `source` over the light culling shader and rebuilds what it changed.
+fn edit_culling(sys: &WgpuPipelineSystem, device: &PipelineLedger, source: String) {
+    edit(sys, device, CULLING, source);
+}
+
+/// Asserts that `device` replaced each of `pipelines` once since it had done
+/// `before` things, and did nothing else to any pipeline.
+fn assert_each_replaced(
+    device: &PipelineLedger,
+    before: usize,
+    pipelines: &[Pipeline],
+    when: &str,
+) {
+    let done = &device.done()[before..];
+    assert_eq!(done.len(), pipelines.len(), "{when}: {done:?}");
+    for pipeline in pipelines {
+        let replaced = (Done::Replaced, *pipeline);
+        assert!(done.contains(&replaced), "{when}: {done:?}");
+    }
+}
+
+/// A render pipeline rebuilt from an edited shader keeps the id it was served
+/// under: a lane holds it from frame to frame, and draws with it.
 ///
-/// An edit that does not compose, or whose pipeline the device refuses, keeps
-/// serving the last one built, until an edit builds again.
+/// So it does when the lib its shader imports is edited, and when the engine's
+/// own sources come back. Two pipelines of one shader each keep their own.
 #[test]
-fn a_rebuilt_compute_pipeline_leaves_the_one_it_replaces_on_the_device() {
+fn a_rebuilt_render_pipeline_keeps_its_id() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let specs = [unlit(Some("fs_main")), unlit(None)];
+    let served = || {
+        specs.each_ref().map(|spec| {
+            sys.pipeline(&device, spec)
+                .expect("the unlit pipeline is served")
+        })
+    };
+    let ids = served();
+    let pipelines = ids.map(Pipeline::Render);
+    assert_eq!(device.done(), pipelines.map(|made| (Done::Created, made)));
+
+    let camera = "khora::std::camera";
+    for (name, source, when) in [
+        (UNLIT, edition_of(pipeline_source(UNLIT), "first"), "first"),
+        (
+            UNLIT,
+            edition_of(pipeline_source(UNLIT), "second"),
+            "second",
+        ),
+        (camera, edition_of(&lib_source(camera), "lib"), "lib"),
+    ] {
+        let before = device.done().len();
+        edit(&sys, &device, name, source);
+        assert_eq!(served(), ids, "after the {when} edit");
+        assert_each_replaced(&device, before, &pipelines, when);
+    }
+
+    let before = device.done().len();
+    sys.clear_overlays();
+    sys.recompose_dirty(&device).expect("the engine's again");
+    assert_eq!(served(), ids, "once the overlays are dropped");
+    assert_each_replaced(&device, before, &pipelines, "overlays dropped");
+}
+
+/// A compute pipeline rebuilt from an edited shader keeps the id it was served
+/// under: a lane holds it from frame to frame, and dispatches with it.
+///
+/// So it does when the engine's own source comes back. Two pipelines of one
+/// shader each keep their own.
+#[test]
+fn a_rebuilt_compute_pipeline_keeps_its_id() {
+    let sys = WgpuPipelineSystem::new().expect("system init");
+    let device = PipelineLedger::default();
+    let specs = [culling("cs_main", &[]), culling("cs_other", &[])];
+    let served = || {
+        specs.each_ref().map(|spec| {
+            sys.compute_pipeline(&device, spec)
+                .expect("the culling pipeline is served")
+        })
+    };
+    let ids = served();
+    let pipelines = ids.map(Pipeline::Compute);
+    assert_eq!(device.done(), pipelines.map(|made| (Done::Created, made)));
+
+    for edition in ["first", "second", "third"] {
+        let before = device.done().len();
+        edit_culling(&sys, &device, culling_edition(edition));
+        assert_eq!(served(), ids, "after the {edition} edit");
+        assert_each_replaced(&device, before, &pipelines, edition);
+    }
+
+    let before = device.done().len();
+    sys.clear_overlays();
+    sys.recompose_dirty(&device).expect("the engine's again");
+    assert_eq!(served(), ids, "once the overlays are dropped");
+    assert_each_replaced(&device, before, &pipelines, "overlays dropped");
+}
+
+/// An edit that does not compose, or whose pipeline the device refuses, leaves
+/// the last pipeline built in place under its id; the next edit that builds
+/// replaces it there.
+#[test]
+fn a_rebuild_that_fails_keeps_the_pipeline_until_an_edit_builds() {
     let sys = WgpuPipelineSystem::new().expect("system init");
     let device = PipelineLedger::default();
     let served = || {
-        sys.compute_pipeline(&device, &culling("cs_main", &[]))
-            .expect("the culling pipeline builds")
+        let render = sys
+            .pipeline(&device, &unlit(Some("fs_main")))
+            .expect("the unlit pipeline is served");
+        let compute = sys
+            .compute_pipeline(&device, &culling("cs_main", &[]))
+            .expect("the culling pipeline is served");
+        [Pipeline::Render(render), Pipeline::Compute(compute)]
     };
+    let ids = served();
 
-    let mut handed_out = vec![served()];
-    for edition in ["first", "second", "third"] {
-        edit_culling(&sys, &device, culling_edition(edition));
-        let rebuilt = served();
-        assert!(
-            !handed_out.contains(&rebuilt),
-            "the {edition} edit is served from its own pipeline"
-        );
-        handed_out.push(rebuilt);
+    for (name, pipeline) in [(UNLIT, ids[0]), (CULLING, ids[1])] {
+        let edition = |edition: &str| edition_of(pipeline_source(name), edition);
+        let before = device.done().len();
+
+        edit(&sys, &device, name, "fn half_typed(".to_owned());
+        assert_eq!(served(), ids, "`{name}`: an edit that does not compose");
+
+        device.refuse_pipelines.store(true, Ordering::Relaxed);
+        edit(&sys, &device, name, edition("refused"));
+        assert_eq!(served(), ids, "`{name}`: a pipeline the device refuses");
+        assert_each_replaced(&device, before, &[], name);
+
+        device.refuse_pipelines.store(false, Ordering::Relaxed);
+        edit(&sys, &device, name, edition("fixed"));
+        assert_eq!(served(), ids, "`{name}`: the edit that builds again");
+        assert_each_replaced(&device, before, &[pipeline], name);
     }
-    assert_eq!(device.destroyed(), [], "every id handed out still draws");
-
-    let last = served();
-    edit_culling(&sys, &device, "fn half_typed(".to_owned());
-    assert_eq!(served(), last, "an edit that does not compose");
-
-    device.refuse_pipelines.store(true, Ordering::Relaxed);
-    edit_culling(&sys, &device, culling_edition("refused"));
-    assert_eq!(served(), last, "a pipeline the device refuses");
-
-    device.refuse_pipelines.store(false, Ordering::Relaxed);
-    edit_culling(&sys, &device, culling_edition("fixed"));
-    assert!(
-        !handed_out.contains(&served()),
-        "the edit that builds again"
-    );
-    assert_eq!(device.destroyed(), [], "nor does a failed rebuild destroy");
 }
 
 /// A shader edited again and again holds one module on the device: the one it

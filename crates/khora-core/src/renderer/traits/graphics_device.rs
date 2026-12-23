@@ -81,6 +81,20 @@ pub trait GraphicsDevice: Send + Sync + Debug + 'static {
         descriptor: &RenderPipelineDescriptor,
     ) -> Result<RenderPipelineId, ResourceError>;
 
+    /// Replaces the render pipeline named `id` with one built from `descriptor`.
+    ///
+    /// The id stays: whoever records with it gets either pipeline whole, never
+    /// none. A pass already given the one replaced keeps it.
+    ///
+    /// # Errors
+    /// Returns a [`ResourceError`] if `id` names no live render pipeline, or if the
+    /// configuration is invalid or compilation fails. The pipeline in place then stays.
+    fn replace_render_pipeline(
+        &self,
+        id: RenderPipelineId,
+        descriptor: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError>;
+
     /// Creates a pipeline layout from a descriptor.
     ///
     /// The pipeline layout defines the set of resource bindings (e.g., uniform buffers,
@@ -109,6 +123,20 @@ pub trait GraphicsDevice: Send + Sync + Debug + 'static {
         &self,
         descriptor: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError>;
+
+    /// Replaces the compute pipeline named `id` with one built from `descriptor`.
+    ///
+    /// The id stays: whoever records with it gets either pipeline whole, never
+    /// none. A pass already given the one replaced keeps it.
+    ///
+    /// # Errors
+    /// Returns a [`ResourceError`] if `id` names no live compute pipeline, or if the
+    /// configuration is invalid or compilation fails. The pipeline in place then stays.
+    fn replace_compute_pipeline(
+        &self,
+        id: ComputePipelineId,
+        descriptor: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError>;
 
     /// Destroys a compute pipeline, releasing its GPU resources.
     ///

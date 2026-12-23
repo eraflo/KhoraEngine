@@ -228,6 +228,13 @@ impl GraphicsDevice for DestroyRecorder {
     ) -> Result<RenderPipelineId, ResourceError> {
         unreachable!("eviction creates nothing")
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        unreachable!("eviction creates nothing")
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -241,6 +248,13 @@ impl GraphicsDevice for DestroyRecorder {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!("eviction creates nothing")
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!("eviction creates nothing")
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

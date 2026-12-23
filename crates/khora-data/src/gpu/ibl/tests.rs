@@ -336,6 +336,13 @@ impl GraphicsDevice for BakeDevice {
     ) -> Result<RenderPipelineId, ResourceError> {
         unreachable!("the pipeline system builds the pipelines")
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        unreachable!("the pipeline system builds the pipelines")
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -349,6 +356,13 @@ impl GraphicsDevice for BakeDevice {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!()
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!()
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

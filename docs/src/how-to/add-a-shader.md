@@ -111,11 +111,12 @@ replace the engine's. It overlays only a module the backend registers
 a test probe under `shaders/tests/`, is never handed over. A lib overlay must
 declare the lib's own `#define_import_path`; one that does not compose is dropped,
 and every other module stays composed. In the frame's `PreExtract` phase every cached
-pipeline that uses an overlaid module is rebuilt under the same key: the cache then
-hands out the new pipeline and the old one is destroyed, so a lane that asks for its
-pipeline each frame draws with the new one. A rebuild that fails keeps the last working
-pipeline. Clearing the overlays rebuilds the composer from the engine's own sources and
-every cached pipeline with it.
+pipeline that uses an overlaid module is rebuilt under its own id
+(`GraphicsDevice::replace_render_pipeline`, `replace_compute_pipeline`): a lane keeps the
+id it was given and draws with the new shader from its next frame. A rebuild that fails,
+because the source does not compose or the device refuses the pipeline, keeps the last
+working one. Clearing the overlays rebuilds the composer from the engine's own sources
+and every cached pipeline with it.
 
 ## Step 3 — Respect the four-bind-group budget
 

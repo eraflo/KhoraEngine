@@ -94,12 +94,53 @@ impl WgpuDevice {
 
     // -- Render Pipeline Operations ---
 
-    /// Builds a render pipeline from its shader modules, its layout and its
-    /// fixed-function states, and registers it under a new id.
+    /// Builds a render pipeline and registers it under a new id.
     pub(super) fn build_render_pipeline(
         &self,
         descriptor: &RenderPipelineDescriptor,
     ) -> Result<RenderPipelineId, ResourceError> {
+        let wgpu_pipeline = self.wgpu_render_pipeline(descriptor)?;
+        let id = self.internal.ids.next_render_pipeline();
+        self.with_registry(|r| {
+            r.pipelines
+                .insert(id, WgpuRenderPipelineEntry { wgpu_pipeline })
+        })?;
+
+        log::info!(
+            "WgpuDevice: Successfully created render pipeline '{}' with ID: {id:?}",
+            descriptor.label.as_deref().unwrap_or_default(),
+        );
+        Ok(id)
+    }
+
+    /// Builds a render pipeline and puts it under `id`, in place of the one there.
+    ///
+    /// A pass being recorded with the one replaced holds it until it is done.
+    pub(super) fn rebuild_render_pipeline(
+        &self,
+        id: RenderPipelineId,
+        descriptor: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        let wgpu_pipeline = self.wgpu_render_pipeline(descriptor)?;
+        let replaced = self.with_registry(|r| {
+            let entry = r.pipelines.get_mut(&id)?;
+            Some(std::mem::replace(&mut entry.wgpu_pipeline, wgpu_pipeline))
+        })?;
+        if replaced.is_none() {
+            return Err(PipelineError::InvalidRenderPipeline { id }.into());
+        }
+        log::debug!("WgpuDevice: Replaced render pipeline with ID: {id:?}");
+        Ok(())
+    }
+
+    /// Builds the wgpu render pipeline of `descriptor` from its registered
+    /// shader modules and layout, and its fixed-function states.
+    ///
+    /// The registry's lock is let go before the build.
+    fn wgpu_render_pipeline(
+        &self,
+        descriptor: &RenderPipelineDescriptor,
+    ) -> Result<Arc<wgpu::RenderPipeline>, ResourceError> {
         log::debug!(
             "WgpuDevice: Creating render pipeline with label: {:?}",
             descriptor.label
@@ -149,7 +190,7 @@ impl WgpuDevice {
             alpha_to_coverage_enabled: descriptor.multisample_state.alpha_to_coverage_enabled,
         };
 
-        let (wgpu_render_pipeline_arc, id) = self.with_wgpu_device(|device| {
+        self.with_wgpu_device(|device| {
             let layout_entry_opt = layout_arc.clone();
 
             let wgpu_pipeline_descriptor = wgpu::RenderPipelineDescriptor {
@@ -179,30 +220,10 @@ impl WgpuDevice {
                 cache: None,
             };
 
-            let pipeline = device.create_render_pipeline(&wgpu_pipeline_descriptor);
-            let new_id = self.internal.ids.next_render_pipeline();
-            Ok((Arc::new(pipeline), new_id))
-        })?;
-
-        self.with_registry(|r| {
-            r.pipelines.insert(
-                id,
-                WgpuRenderPipelineEntry {
-                    wgpu_pipeline: wgpu_render_pipeline_arc,
-                },
-            )
-        })?;
-
-        log::info!(
-            "WgpuDevice: Successfully created render pipeline '{:?}' with ID: {:?}",
-            descriptor
-                .label
-                .as_ref()
-                .map(|s: &std::borrow::Cow<'_, str>| s.as_ref())
-                .unwrap_or_default(),
-            id
-        );
-        Ok(id)
+            accepted(device, descriptor.label.as_deref(), || {
+                device.create_render_pipeline(&wgpu_pipeline_descriptor)
+            })
+        })
     }
 
     /// Builds a pipeline layout from registered bind group layouts and
@@ -262,12 +283,49 @@ impl WgpuDevice {
         }
     }
 
-    /// Builds a compute pipeline from its shader module and layout and
-    /// registers it under a new id.
+    /// Builds a compute pipeline and registers it under a new id.
     pub(super) fn build_compute_pipeline(
         &self,
         descriptor: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        let wgpu_pipeline = self.wgpu_compute_pipeline(descriptor)?;
+        let id = self.internal.ids.next_compute_pipeline();
+        self.with_registry(|r| {
+            r.compute_pipelines
+                .insert(id, WgpuComputePipelineEntry { wgpu_pipeline })
+        })?;
+        Ok(id)
+    }
+
+    /// Builds a compute pipeline and puts it under `id`, in place of the one
+    /// there, as [`rebuild_render_pipeline`](Self::rebuild_render_pipeline) does.
+    pub(super) fn rebuild_compute_pipeline(
+        &self,
+        id: ComputePipelineId,
+        descriptor: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        let wgpu_pipeline = self.wgpu_compute_pipeline(descriptor)?;
+        let replaced = self.with_registry(|r| {
+            let entry = r.compute_pipelines.get_mut(&id)?;
+            Some(std::mem::replace(&mut entry.wgpu_pipeline, wgpu_pipeline))
+        })?;
+        if replaced.is_none() {
+            return Err(ResourceError::BackendError(format!(
+                "Invalid compute pipeline ID: {id:?}"
+            )));
+        }
+        log::debug!("WgpuDevice: Replaced compute pipeline with ID: {id:?}");
+        Ok(())
+    }
+
+    /// Builds the wgpu compute pipeline of `descriptor` from its registered
+    /// shader module and layout.
+    ///
+    /// The registry's lock is let go before the build.
+    fn wgpu_compute_pipeline(
+        &self,
+        descriptor: &ComputePipelineDescriptor,
+    ) -> Result<Arc<wgpu::ComputePipeline>, ResourceError> {
         // The shader module and the layout, cloned out of the registry.
         let (shader_module, layout_entry_opt) = self.with_registry(|r| {
             (
@@ -285,28 +343,17 @@ impl WgpuDevice {
             id: descriptor.shader_module,
         })?;
 
-        let wgpu_pipeline =
-            self.wgpu_device()
-                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: descriptor.label.as_deref(),
-                    layout: layout_entry_opt.as_deref(),
-                    module: &shader_module,
-                    entry_point: Some(descriptor.entry_point.as_ref()),
-                    compilation_options: Default::default(),
-                    cache: None,
-                });
-
-        let id = self.internal.ids.next_compute_pipeline();
-        self.with_registry(|r| {
-            r.compute_pipelines.insert(
-                id,
-                WgpuComputePipelineEntry {
-                    wgpu_pipeline: Arc::new(wgpu_pipeline),
-                },
-            )
-        })?;
-
-        Ok(id)
+        let device = self.wgpu_device();
+        accepted(device, descriptor.label.as_deref(), || {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: descriptor.label.as_deref(),
+                layout: layout_entry_opt.as_deref(),
+                module: &shader_module,
+                entry_point: Some(descriptor.entry_point.as_ref()),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        })
     }
 
     /// Removes a compute pipeline from the registry.
@@ -325,6 +372,31 @@ impl WgpuDevice {
                 "Invalid compute pipeline ID: {id:?}"
             )))
         }
+    }
+}
+
+/// Returns the pipeline `build` makes on `device`, or what wgpu refuses it for.
+///
+/// wgpu hands out a pipeline it refuses all the same, and every pass using it
+/// fails. The refusal, by wgpu's validation or by the driver's compiler, is
+/// read from error scopes, which are this thread's own.
+fn accepted<P>(
+    device: &wgpu::Device,
+    label: Option<&str>,
+    build: impl FnOnce() -> P,
+) -> Result<Arc<P>, ResourceError> {
+    let driver = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let pipeline = build();
+    let invalid = pollster::block_on(validation.pop());
+    let failed = pollster::block_on(driver.pop());
+    match invalid.or(failed) {
+        None => Ok(Arc::new(pipeline)),
+        Some(refusal) => Err(PipelineError::CompilationFailed {
+            label: label.map(String::from),
+            details: refusal.to_string(),
+        }
+        .into()),
     }
 }
 

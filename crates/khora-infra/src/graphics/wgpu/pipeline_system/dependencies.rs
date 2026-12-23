@@ -70,6 +70,18 @@ pub(super) fn affected_compute_pipelines(
         .collect()
 }
 
+/// Returns the name of every cached shader module composed from a `dirty` source,
+/// its own or an imported lib's, whether or not a pipeline was built from it.
+pub(super) fn affected_modules(inner: &Inner, dirty: &[String]) -> HashSet<String> {
+    let dirty_set: HashSet<&str> = dirty.iter().map(String::as_str).collect();
+    inner
+        .modules
+        .keys()
+        .filter(|(name, _)| pipeline_depends_on(inner, name, &dirty_set))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// Returns true if pipeline `name`'s module graph (its own source plus the transitive
 /// closure of its `#import`ed lib modules) includes any of `dirty`.
 pub(super) fn pipeline_depends_on(inner: &Inner, name: &str, dirty: &HashSet<&str>) -> bool {

@@ -97,6 +97,13 @@ impl GraphicsDevice for Refusing {
     ) -> Result<RenderPipelineId, ResourceError> {
         self.ledger.create_render_pipeline(d)
     }
+    fn replace_render_pipeline(
+        &self,
+        id: RenderPipelineId,
+        d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.ledger.replace_render_pipeline(id, d)
+    }
     fn create_pipeline_layout(
         &self,
         d: &PipelineLayoutDescriptor,
@@ -111,6 +118,13 @@ impl GraphicsDevice for Refusing {
         d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
         self.ledger.create_compute_pipeline(d)
+    }
+    fn replace_compute_pipeline(
+        &self,
+        id: ComputePipelineId,
+        d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.ledger.replace_compute_pipeline(id, d)
     }
     fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {
         self.ledger.destroy_compute_pipeline(id)

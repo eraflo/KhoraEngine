@@ -175,6 +175,13 @@ mod mesh_on_gpu {
         ) -> Result<RenderPipelineId, ResourceError> {
             unreachable!("a mesh upload builds no pipeline")
         }
+        fn replace_render_pipeline(
+            &self,
+            _id: RenderPipelineId,
+            _d: &RenderPipelineDescriptor,
+        ) -> Result<(), ResourceError> {
+            unreachable!("a mesh upload builds no pipeline")
+        }
         fn create_pipeline_layout(
             &self,
             _d: &PipelineLayoutDescriptor,
@@ -188,6 +195,13 @@ mod mesh_on_gpu {
             &self,
             _d: &ComputePipelineDescriptor,
         ) -> Result<ComputePipelineId, ResourceError> {
+            unreachable!("a mesh upload builds no pipeline")
+        }
+        fn replace_compute_pipeline(
+            &self,
+            _id: ComputePipelineId,
+            _d: &ComputePipelineDescriptor,
+        ) -> Result<(), ResourceError> {
             unreachable!("a mesh upload builds no pipeline")
         }
         fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

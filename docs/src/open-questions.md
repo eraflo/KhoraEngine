@@ -58,7 +58,7 @@ What this engine does not yet answer, and where the next iteration should go.
 3. **Multi-family agents.** Forbidden by current rule: one agent negotiates for one family, and boot refuses two families naming the same agent (`BootError::TwoFamiliesForOneAgent`). If a future subsystem genuinely needs to coordinate two families (compute + render in the same pipeline), the rule may need a carve-out.
 4. **Async agent work.** Some lanes (asset streaming) want async I/O. The contract for an agent that yields control mid-frame is open.
 5. **Lane-level parallelism.** Today a family runs one layer — one lane at one level — at its place. Families run concurrently, in waves, when their contentions are disjoint, but one family's run is never split across workers; the contract for that is undefined.
-6. **Shader hot-reload.** Files-on-disk make this trivial in principle. The wgpu pipeline cache invalidation policy is not yet decided.
+6. ~~**Shader hot-reload.**~~ **Resolved.** A trusted project's `.wgsl` files overlay the engine's modules, and every pipeline that uses one is rebuilt under its own id, so lanes keep the ids they hold. See [Add a shader](./how-to/add-a-shader.md).
 7. **Asynchronous lanes.** `Lane::record` is synchronous. A family placed at `ExecutionPhase::BACKGROUND` (the loading family) runs off the frame, possibly over several frames, its outputs staged until a frame boundary; an `async` record is still not part of the contract.
 
 ## 04 — Rendering
@@ -67,7 +67,7 @@ What this engine does not yet answer, and where the next iteration should go.
 2. **HDR pipeline.** Currently SDR. HDR target format support exists in wgpu 28.0; the tone-mapping pass and editor color-correctness pass are not yet implemented.
 3. **Compute-driven culling.** A compute pass for view-frustum culling would let us skip the per-frame extraction cost in `LitForwardLane::prepare`. Designed, not built.
 4. **Render graph.** Considered, deferred. Today the lane order is small enough that explicit dependency declaration is clearer than a graph. We will revisit when the lane count crosses ~10 per frame.
-5. **Shader management is not settled.** Every `.wgsl` is `include_str!`-ed into the binary and composed once at startup, so a shader cannot be edited without a rebuild — while `.erg` scripts, meshes and textures all hot-reload. The composition point is a `const` table in `system.rs`, which means adding a pipeline edits engine source rather than declaring anything. And the one raw-string exception (`EGUI_WGSL`) exists because its consumer takes source rather than a handle. What a shader *is* to this engine — a compiled-in constant, or an asset with a UUID like every other file under `assets/` — is the question underneath all three.
+5. **Shader management is not settled.** Every `.wgsl` is `include_str!`-ed into the binary and composed once at startup. A project can overlay one while the engine runs, but it cannot add a shader or a pipeline of its own. The composition point is a `const` table in `system.rs`, which means adding a pipeline edits engine source rather than declaring anything. And the one raw-string exception (`EGUI_WGSL`) exists because its consumer takes source rather than a handle. What a shader *is* to this engine — a compiled-in constant, or an asset with a UUID like every other file under `assets/` — is the question underneath all three.
 
 ## 05 — Physics
 

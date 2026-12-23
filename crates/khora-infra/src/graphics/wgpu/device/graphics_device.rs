@@ -63,6 +63,14 @@ impl GraphicsDevice for WgpuDevice {
         self.build_render_pipeline(descriptor)
     }
 
+    fn replace_render_pipeline(
+        &self,
+        id: RenderPipelineId,
+        descriptor: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.rebuild_render_pipeline(id, descriptor)
+    }
+
     fn create_pipeline_layout(
         &self,
         descriptor: &PipelineLayoutDescriptor,
@@ -79,6 +87,14 @@ impl GraphicsDevice for WgpuDevice {
         descriptor: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
         self.build_compute_pipeline(descriptor)
+    }
+
+    fn replace_compute_pipeline(
+        &self,
+        id: ComputePipelineId,
+        descriptor: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.rebuild_compute_pipeline(id, descriptor)
     }
 
     fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {

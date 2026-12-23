@@ -213,6 +213,13 @@ impl GraphicsDevice for EncoderLedger {
     ) -> Result<RenderPipelineId, ResourceError> {
         unreachable!("{ENCODERS_ONLY}")
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        unreachable!("{ENCODERS_ONLY}")
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -226,6 +233,13 @@ impl GraphicsDevice for EncoderLedger {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!("{ENCODERS_ONLY}")
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!("{ENCODERS_ONLY}")
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

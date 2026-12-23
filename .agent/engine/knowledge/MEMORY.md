@@ -24,8 +24,9 @@ Deep history lives in git and `docs/plans/`.
   state (`pipeline_system/overlays.rs`) and each cached pipeline with its spec (`Cached`).
 - **Nothing serialized of a script is read with a guessed field**: a `Program`, a `Machine`, a save's frozen forms and
   a behavior's companion are refused when one is missing. A companion refused is logged; its behavior starts afresh.
-- **Known issue, being decided**: a shader hot reload destroys the render pipeline it replaces while lanes keep its
-  id, so every frame after it fails validation. A replaced compute pipeline is left on the device until the fix.
+- **A pipeline's id survives a shader hot reload** (`GraphicsDevice::replace_render_pipeline` /
+  `replace_compute_pipeline`): lanes keep the ids they hold. A pipeline wgpu refuses is an error
+  (`PipelineError::CompilationFailed`), never handed out.
 
 ## Latest work (2026-12-20) — asset liveness (G5)
 - **One rule for every copy**: a copy lives while something names it (component, resource, script field, a value

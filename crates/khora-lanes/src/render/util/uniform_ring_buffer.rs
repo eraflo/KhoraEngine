@@ -361,6 +361,13 @@ mod tests {
         ) -> Result<RenderPipelineId, ResourceError> {
             Ok(RenderPipelineId(self.next()))
         }
+        fn replace_render_pipeline(
+            &self,
+            _id: RenderPipelineId,
+            _d: &RenderPipelineDescriptor,
+        ) -> Result<(), ResourceError> {
+            Ok(())
+        }
         fn create_pipeline_layout(
             &self,
             _d: &PipelineLayoutDescriptor,
@@ -375,6 +382,13 @@ mod tests {
             _d: &ComputePipelineDescriptor,
         ) -> Result<ComputePipelineId, ResourceError> {
             Ok(ComputePipelineId(self.next() as u64))
+        }
+        fn replace_compute_pipeline(
+            &self,
+            _id: ComputePipelineId,
+            _d: &ComputePipelineDescriptor,
+        ) -> Result<(), ResourceError> {
+            Ok(())
         }
         fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
             Ok(())

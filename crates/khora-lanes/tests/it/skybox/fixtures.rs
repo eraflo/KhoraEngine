@@ -167,6 +167,7 @@ struct Log {
     made: Vec<Made>,
     bound: HashMap<usize, Vec<(u32, Bound)>>,
     destroyed: Vec<(GpuKind, usize)>,
+    replaced: Vec<(GpuKind, usize)>,
     writes: Vec<Write>,
     /// Every encoder opened, and whether a bake opened it.
     opened: Vec<(CommandBufferId, bool)>,
@@ -223,6 +224,11 @@ impl SkyLedger {
 
     fn destroy(&self, kind: GpuKind, id: usize) -> Result<(), ResourceError> {
         self.log.lock_recovered().destroyed.push((kind, id));
+        Ok(())
+    }
+
+    fn replace(&self, kind: GpuKind, id: usize) -> Result<(), ResourceError> {
+        self.log.lock_recovered().replaced.push((kind, id));
         Ok(())
     }
 
@@ -511,6 +517,13 @@ impl GraphicsDevice for SkyLedger {
             self.make(GpuKind::RenderPipeline, d.label.as_deref()),
         ))
     }
+    fn replace_render_pipeline(
+        &self,
+        id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.replace(GpuKind::RenderPipeline, id.0)
+    }
     fn create_pipeline_layout(
         &self,
         d: &PipelineLayoutDescriptor,
@@ -529,6 +542,13 @@ impl GraphicsDevice for SkyLedger {
         Ok(ComputePipelineId(
             self.make(GpuKind::ComputePipeline, d.label.as_deref()) as u64,
         ))
+    }
+    fn replace_compute_pipeline(
+        &self,
+        id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.replace(GpuKind::ComputePipeline, id.0 as usize)
     }
     fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {
         self.destroy(GpuKind::ComputePipeline, id.0 as usize)

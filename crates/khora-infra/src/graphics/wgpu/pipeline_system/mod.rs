@@ -16,7 +16,7 @@
 //! and caches layouts, shader modules and pipelines.
 //! See the book: how-to/add-a-shader.md, "Add a shader".
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use khora_core::renderer::api::command::{
@@ -32,7 +32,7 @@ use khora_core::renderer::api::shader::ShaderVariantKey;
 use khora_core::renderer::error::{RenderError, ResourceError};
 use khora_core::renderer::traits::{GraphicsDevice, PipelineSystem};
 
-use dependencies::{affected_compute_pipelines, affected_render_pipelines};
+use dependencies::{affected_compute_pipelines, affected_modules, affected_render_pipelines};
 use libs::{compose_libs, engine_lib_sources, recompose_lib};
 use naga_oil::compose::{Composer, ShaderDefValue};
 use overlays::Overlays;
@@ -421,14 +421,9 @@ impl PipelineSystem for WgpuPipelineSystem {
             )
         };
 
-        // Every variant of a dirty module recomposes on its next build, and so
-        // does the module of every pipeline a changed lib affects.
-        let stale: HashSet<&str> = affected_render
-            .iter()
-            .map(|key| key.shader)
-            .chain(affected_compute.iter().map(|key| key.shader))
-            .chain(dirty.iter().map(String::as_str))
-            .collect();
+        // Every module composed from a dirty source recomposes on its next
+        // build, one whose pipeline the device refused included.
+        let stale = affected_modules(&inner, &dirty);
         drop_modules(&mut inner, device, |name| stale.contains(name));
 
         for key in affected_render {

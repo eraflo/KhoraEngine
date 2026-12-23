@@ -384,6 +384,13 @@ impl GraphicsDevice for RecordingDevice {
     ) -> Result<RenderPipelineId, ResourceError> {
         unreachable!("the material projection builds no pipeline")
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        _d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        unreachable!("the material projection builds no pipeline")
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -397,6 +404,13 @@ impl GraphicsDevice for RecordingDevice {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!("the material projection builds no pipeline")
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!("the material projection builds no pipeline")
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

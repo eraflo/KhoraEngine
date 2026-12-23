@@ -101,6 +101,17 @@ impl GraphicsDevice for ComposedWgsl {
         entries.push(d.fragment_entry_point.as_deref().unwrap_or("").to_owned());
         Ok(RenderPipelineId(entries.len()))
     }
+    fn replace_render_pipeline(
+        &self,
+        _id: RenderPipelineId,
+        d: &RenderPipelineDescriptor,
+    ) -> Result<(), ResourceError> {
+        self.fragment_entries
+            .lock()
+            .expect("the fragment-entries lock")
+            .push(d.fragment_entry_point.as_deref().unwrap_or("").to_owned());
+        Ok(())
+    }
     fn create_pipeline_layout(
         &self,
         _d: &PipelineLayoutDescriptor,
@@ -114,6 +125,13 @@ impl GraphicsDevice for ComposedWgsl {
         &self,
         _d: &ComputePipelineDescriptor,
     ) -> Result<ComputePipelineId, ResourceError> {
+        unreachable!("the downsample is a render pipeline")
+    }
+    fn replace_compute_pipeline(
+        &self,
+        _id: ComputePipelineId,
+        _d: &ComputePipelineDescriptor,
+    ) -> Result<(), ResourceError> {
         unreachable!("the downsample is a render pipeline")
     }
     fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {

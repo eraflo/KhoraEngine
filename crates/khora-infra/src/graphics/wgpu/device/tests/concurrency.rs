@@ -59,6 +59,7 @@ use khora_core::renderer::GraphicsDevice;
 use khora_core::telemetry::ResourceMonitor;
 
 use super::super::WgpuDevice;
+use super::pipelines::{draw, paint_descriptor, painting, unfinished, Store};
 use crate::graphics::wgpu::pipeline_system::WgpuPipelineSystem;
 use crate::graphics::wgpu::resilience::GpuHealth;
 
@@ -946,6 +947,108 @@ fn pipelines_and_resources_built_from_many_threads_do_not_deadlock() {
         ));
     }
     run_watched("the pipeline system and the device", workers);
+
+    assert_eq!(
+        gpu.reported_errors(),
+        Vec::<String>::new(),
+        "wgpu reported errors"
+    );
+}
+
+/// Pipelines replaced while other threads record with their ids are always
+/// there to record with.
+///
+/// Two threads replace a render and a compute pipeline by turns, one asks for
+/// replacements the device refuses, four draw and dispatch with the same ids,
+/// and one churns resources: nothing deadlocks and wgpu reports nothing.
+#[test]
+fn pipelines_replaced_while_other_threads_record_with_them_stay_usable() {
+    let test = "pipelines_replaced_while_other_threads_record_with_them_stay_usable";
+    let Some(gpu) = gpu(test) else {
+        return;
+    };
+    let device: Arc<dyn GraphicsDevice> = Arc::new(headless_device(&gpu));
+    let store = Arc::new(Store::new(device.as_ref()));
+    let paints = [[255, 0, 0, 255], [0, 255, 0, 255]]
+        .map(|color| paint_descriptor(painting(device.as_ref(), color)));
+    let writes = [1, 2].map(|value| store.descriptor(Store::writing(device.as_ref(), value)));
+    let no_entry = unfinished(device.as_ref());
+    let (no_paint, no_write) = (paint_descriptor(no_entry), store.descriptor(no_entry));
+    let render = device
+        .create_render_pipeline(&paints[0])
+        .expect("the device builds the render pipeline");
+    let compute = device
+        .create_compute_pipeline(&writes[0])
+        .expect("the device builds the compute pipeline");
+
+    let mut workers: Vec<(String, Worker)> = Vec::new();
+    for thread in 0..2 {
+        let device = Arc::clone(&device);
+        let (paints, writes) = (paints.clone(), writes.clone());
+        workers.push((
+            format!("replacers-{thread}"),
+            Box::new(move || {
+                let start = Instant::now();
+                for turn in thread.. {
+                    if start.elapsed() >= WORK {
+                        break;
+                    }
+                    device
+                        .replace_render_pipeline(render, &paints[turn % 2])
+                        .map_err(|e| failed("replace_render_pipeline", e))?;
+                    device
+                        .replace_compute_pipeline(compute, &writes[turn % 2])
+                        .map_err(|e| failed("replace_compute_pipeline", e))?;
+                }
+                Ok(())
+            }),
+        ));
+    }
+    {
+        let device = Arc::clone(&device);
+        workers.push((
+            "refused".to_owned(),
+            Box::new(move || {
+                let start = Instant::now();
+                while start.elapsed() < WORK {
+                    if device.replace_render_pipeline(render, &no_paint).is_ok()
+                        || device.replace_compute_pipeline(compute, &no_write).is_ok()
+                    {
+                        return Err("a shader without its entry point was taken".to_owned());
+                    }
+                }
+                Ok(())
+            }),
+        ));
+    }
+    for thread in 0..4 {
+        let (device, store) = (Arc::clone(&device), Arc::clone(&store));
+        workers.push((
+            format!("recorders-{thread}"),
+            Box::new(move || {
+                let texture = device
+                    .create_texture(&TextureDescriptor {
+                        usage: TextureUsage::RENDER_ATTACHMENT,
+                        ..texture_descriptor()
+                    })
+                    .map_err(|e| failed("create_texture", e))?;
+                let view = device
+                    .create_texture_view(texture, &view_descriptor())
+                    .map_err(|e| failed("create_texture_view", e))?;
+                let start = Instant::now();
+                while start.elapsed() < WORK {
+                    draw(device.as_ref(), view, render);
+                    store.dispatch(device.as_ref(), compute);
+                }
+                Ok(())
+            }),
+        ));
+    }
+    workers.push((
+        "resources".to_owned(),
+        resource_worker(Arc::clone(&device), 600),
+    ));
+    run_watched("pipelines replaced while others record", workers);
 
     assert_eq!(
         gpu.reported_errors(),
