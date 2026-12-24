@@ -16,36 +16,40 @@
 //!
 //! See the book: concepts/assets.md, "The pipeline".
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
 use khora_core::asset::{AssetHandle, AssetSource, AssetUUID, DecodeRequest, Stored};
-use khora_core::event::{Channel, WhenFull};
-use khora_core::sync::{LockExt, RwLockExt};
+use khora_core::event::Channel;
+use khora_core::sync::RwLockExt;
 use khora_data::assets::{AssetStore, AssetValueRegistration, InsertFn, Rereadable};
 use khora_telemetry::MetricsRegistry;
 
-use super::change::{AssetChanged, CHANGE_BACKLOG};
 use super::decoder_registry::DecoderRegistry;
 use super::file::FileLoader;
-use super::generations::Generations;
 use super::io::AssetIo;
 use super::manifest::PackManifest;
 use super::reader::AssetReader;
 use crate::asset::AssetIndex;
 
+mod change_feed;
+mod containers;
+mod decode_queue;
 mod freed;
 mod invalidation;
 mod named_requests;
 mod sub_assets;
 
-/// How many decode requests wait for the `loading` family; past it, a request
-/// is refused and asked for again on a later frame.
-pub(super) const REQUEST_BACKLOG: usize = 4096;
+use change_feed::ChangeFeed;
+use containers::Containers;
+use decode_queue::DecodeQueue;
+pub(super) use decode_queue::REQUEST_BACKLOG;
+
+/// An asset, as the type it is decoded as.
+pub(super) type Key = (AssetUUID, TypeId);
 
 /// The asset service: assets decoded by UUID, on demand, into the engine's store.
 ///
@@ -64,55 +68,31 @@ pub struct AssetService {
     ///
     /// A copy the store holds and this set lacks is another service's, or the
     /// last good copy of a changed file: it is decoded again.
-    pub(super) current: HashSet<(AssetUUID, TypeId)>,
+    pub(super) current: HashSet<Key>,
     pub(super) load_count: usize,
-    /// Each opened container by its file's uuid, shared by its extracted sub-assets.
-    opened: HashMap<AssetUUID, Arc<dyn Any + Send + Sync>>,
-    /// Every sub-asset ever served from each container, by the container file's uuid.
-    ///
-    /// Never emptied: invalidating the container announces each, even one a new
-    /// index dropped or whose container failed to reload.
-    pub(super) served_subs: HashMap<AssetUUID, HashSet<AssetUUID>>,
+    /// The container files: what is open, the parts served from each, the files each reads.
+    pub(super) containers: Containers,
     /// Every asset [`load`](Self::load) ever decoded: the engine may hold a copy.
     pub(super) served: HashSet<AssetUUID>,
     /// The assets whose bytes changed, for the engine to replace its copies.
-    changes: Channel<AssetChanged>,
-    /// Set when `changes` dropped an announcement it had no room for.
-    changes_lost: AtomicBool,
-    /// What the services this one replaced served and it has not served since.
-    ///
-    /// The engine may still hold those copies, no last good copy of this service's assets.
-    inherited: Mutex<HashSet<AssetUUID>>,
-    /// The files, by asset key, each opened container reads besides its own.
-    ///
-    /// A change to one is a change to the container. Kept across invalidations.
-    pub(super) external_files: HashMap<AssetUUID, Vec<String>>,
+    pub(super) feed: ChangeFeed,
     /// The assets, by uuid and type, whose last decode as that type failed.
     ///
     /// Forgotten for an asset when its file, or a file it reads, changes, and
     /// all when the index is replaced: only such a change can fix what made a
     /// load fail.
-    pub(super) failed: HashSet<(AssetUUID, TypeId)>,
-    /// Where [`request`](Self::request) files a decode for the `loading` family.
-    pub(super) requests: Channel<DecodeRequest>,
-    /// The assets, by uuid and type, with a decode filed and not taken in.
-    pub(super) pending: HashSet<(AssetUUID, TypeId)>,
+    pub(super) failed: HashSet<Key>,
+    /// The decodes [`request`](Self::request) files for the `loading` family.
+    pub(super) queue: DecodeQueue,
     /// How a decoded value of each type a typed request named goes into the
     /// store, for a type no [`AssetValueRegistration`] binds.
     pub(super) inserters: HashMap<TypeId, InsertFn>,
-    /// Each asset's generation, which a decode in flight holds to.
-    pub(super) generations: Arc<Generations>,
-    /// The changed assets whose new value is being decoded, for `asset_reload`.
-    reloading: HashSet<AssetUUID>,
-    /// Whether what the references name must be read whole again: what was
-    /// asked may not come. Read and cleared by the asset resolver.
-    pub(super) reconcile: bool,
     /// The assets, by uuid and type, whose store copy is served while they are
     /// decoded again: the last good copy, replaced when the new value lands.
-    pub(super) meanwhile: HashSet<(AssetUUID, TypeId)>,
+    pub(super) meanwhile: HashSet<Key>,
     /// The shed copies, by uuid and type, whose decode is filed to put them
     /// back under the generation they kept.
-    pub(super) restoring: HashSet<(AssetUUID, TypeId)>,
+    pub(super) restoring: HashSet<Key>,
     /// The project whose loose `assets/` it serves; `None` for a pack.
     ///
     /// A project index filed off the frame is taken in only for this project.
@@ -158,20 +138,12 @@ impl AssetService {
             store: AssetStore::new(),
             current: HashSet::new(),
             load_count: 0,
-            opened: HashMap::new(),
-            served_subs: HashMap::new(),
+            containers: Containers::default(),
             served: HashSet::new(),
-            changes: Channel::bounded(CHANGE_BACKLOG, WhenFull::DropOldest),
-            changes_lost: AtomicBool::new(false),
-            inherited: Mutex::new(HashSet::new()),
-            external_files: HashMap::new(),
+            feed: ChangeFeed::default(),
             failed: HashSet::new(),
-            requests: Channel::bounded(REQUEST_BACKLOG, WhenFull::Reject),
-            pending: HashSet::new(),
+            queue: DecodeQueue::default(),
             inserters: HashMap::new(),
-            generations: Arc::new(Generations::default()),
-            reloading: HashSet::new(),
-            reconcile: false,
             meanwhile: HashSet::new(),
             restoring: HashSet::new(),
             project_root: None,
@@ -271,7 +243,7 @@ impl AssetService {
             }
         };
         if let Some(container) = container {
-            self.served_subs.entry(container).or_default().insert(*uuid);
+            self.containers.serve_part(container, *uuid);
         }
         let handle = AssetHandle::new(asset);
         self.store
@@ -298,7 +270,7 @@ impl AssetService {
     }
 
     /// Records that the copy of `key` in the store is the one this service decoded.
-    pub(super) fn landed(&mut self, key: (AssetUUID, TypeId)) {
+    pub(super) fn landed(&mut self, key: Key) {
         let (uuid, type_id) = key;
         // Read from its file, it can be read again: its bytes may be shed.
         if let Some(binding) = AssetValueRegistration::of_value(type_id) {
@@ -309,7 +281,7 @@ impl AssetService {
         self.current.insert(key);
         self.failed.remove(&key);
         self.served.insert(uuid);
-        self.inherited_mut().remove(&uuid);
+        self.feed.disinherit(&uuid);
         // The new value serves in place of the last good copy.
         self.meanwhile.remove(&key);
         self.load_count += 1;
@@ -343,8 +315,8 @@ impl AssetService {
     }
 
     /// Returns the channel this service files its decode requests on.
-    pub fn decode_requests(&self) -> Channel<khora_core::asset::DecodeRequest> {
-        self.requests.clone()
+    pub fn decode_requests(&self) -> Channel<DecodeRequest> {
+        self.queue.requests()
     }
 
     /// Returns the `loading` family's decoding over the service `shared` holds.
@@ -371,7 +343,7 @@ impl AssetService {
         // A container decoded whole (a glTF as one mesh) reads the files beside
         // it as its parts do: a change to one is a change to it.
         if let Some(files) = files {
-            self.external_files.insert(*uuid, files);
+            self.containers.record_reads(*uuid, files);
         }
         let asset = asset.downcast::<A>().map_err(|_| {
             anyhow!(
@@ -390,16 +362,11 @@ impl AssetService {
         self.reader.read_raw(uuid)
     }
 
-    /// Returns the inherited set, poisoning ignored: it holds plain uuids.
-    pub(super) fn inherited_mut(&self) -> std::sync::MutexGuard<'_, HashSet<AssetUUID>> {
-        self.inherited.lock_recovered()
-    }
-
     /// Returns whether the store's copy of `uuid` came from a service this one replaced.
     ///
     /// Such a copy is no copy of this project's asset, not even a last good one.
     pub(crate) fn is_inherited(&self, uuid: &AssetUUID) -> bool {
-        self.inherited_mut().contains(uuid)
+        self.feed.is_inherited(uuid)
     }
 
     /// Replaces the index with the one `index_bytes` encode, keeping cached handles.
@@ -413,10 +380,8 @@ impl AssetService {
             AssetIndex::new(index_bytes).context("Failed to decode replacement VFS index bytes")?;
         self.reader_mut().index = Arc::new(new_index);
         self.failed.clear();
-        self.reconcile = true;
         // Every decode in flight read the old index.
-        self.generations.bump_all();
-        self.pending.clear();
+        self.queue.outdate_all();
         Ok(())
     }
 

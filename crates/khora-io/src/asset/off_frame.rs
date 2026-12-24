@@ -25,6 +25,7 @@ use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 use khora_data::assets::{AssetStore, AssetValueRegistration};
 
+use super::generations::Generations;
 use super::requested::Requested;
 use super::AssetService;
 
@@ -61,32 +62,8 @@ impl AssetService {
                 .entry(key.1)
                 .or_insert(AssetStore::insert_boxed::<A>);
         }
-        self.file_decode(key);
+        self.queue.file(key);
         Requested::Pending
-    }
-
-    /// Files the decode of `key` for the `loading` family, unless one is out.
-    pub(super) fn file_decode(&mut self, key: (AssetUUID, TypeId)) {
-        let (uuid, type_id) = key;
-        // Filed once while its decode is out; again only once a lease turned
-        // that decode down — it read a file that changed since.
-        let abandoned = self.generations.take_abandoned(uuid, type_id);
-        if self.pending.contains(&key) && !abandoned {
-            return;
-        }
-        self.pending.insert(key);
-        let dropped = self.requests.dropped();
-        self.requests.send(DecodeRequest {
-            uuid,
-            type_id,
-            generation: self.generations.now(),
-        });
-        // Refused by a full backlog: asked for again on a later frame.
-        if self.requests.dropped() != dropped {
-            self.pending.remove(&key);
-            self.reconcile = true;
-            log::warn!("asset {uuid}: the decode backlog is full, asked for again later");
-        }
     }
 
     /// Takes in one decode the `loading` family staged, at a frame's boundary.
@@ -101,7 +78,7 @@ impl AssetService {
             external_files,
         } = decoded;
         let key = (uuid, type_id);
-        self.pending.remove(&key);
+        self.queue.came_back(&key);
         let value = match value {
             Ok(value) => value,
             Err(error) => {
@@ -120,10 +97,10 @@ impl AssetService {
             return;
         };
         for (file, read) in external_files {
-            self.external_files.insert(file, read);
+            self.containers.record_reads(file, read);
         }
         if let Some(container) = self.container_of(&uuid) {
-            self.served_subs.entry(container).or_default().insert(uuid);
+            self.containers.serve_part(container, uuid);
         }
         // A shed copy whose file did not change since it was served is put
         // back under its generation: the copies made from it stay current.
@@ -152,7 +129,7 @@ impl AssetService {
     ///
     /// Not a copy a replaced service served: that is no copy of this project's asset.
     pub(crate) fn serve_meanwhile(&mut self, uuid: AssetUUID, type_id: TypeId) {
-        if self.inherited_mut().contains(&uuid) {
+        if self.feed.is_inherited(&uuid) {
             return;
         }
         self.meanwhile.insert((uuid, type_id));
@@ -166,7 +143,7 @@ impl AssetService {
     /// Returns the assets, by uuid and type, whose decode is filed and not taken in.
     #[cfg(test)]
     pub(crate) fn in_flight(&self) -> std::collections::HashSet<(AssetUUID, TypeId)> {
-        self.pending.clone()
+        self.queue.out()
     }
 
     /// Returns whether what the references name must be read whole again, and clears it.
@@ -176,11 +153,7 @@ impl AssetService {
     /// backlog refused, a decode its lease turned down. A turned-down decode
     /// is out of flight: the next request files it again.
     pub(crate) fn take_reconcile(&mut self) -> bool {
-        for key in self.generations.take_all_abandoned() {
-            self.pending.remove(&key);
-            self.reconcile = true;
-        }
-        std::mem::take(&mut self.reconcile)
+        self.queue.take_reconcile()
     }
 
     /// Takes over the decode request channel of `outgoing`, the service it replaces.
@@ -188,15 +161,10 @@ impl AssetService {
     /// A service swapped into the engine's place so keeps reaching the `loading` family;
     /// what the references name is read whole again and asked of it.
     pub fn adopt_decode_requests(&mut self, outgoing: &mut AssetService) {
-        self.reconcile = true;
-        std::mem::swap(&mut self.requests, &mut outgoing.requests);
         // The channel's stamps come of `outgoing`'s counter, so this service
         // counts on it; what was in flight read the other project, so none of
         // it is installed and every request is filed afresh.
-        std::mem::swap(&mut self.generations, &mut outgoing.generations);
-        self.generations.bump_all();
-        outgoing.pending.clear();
-        self.pending.clear();
+        self.queue.adopt(&mut outgoing.queue);
         // The engine's store goes with the engine's place: what this service
         // decoded elsewhere is not in it, and nothing in it is its own yet.
         if !self.store.is_same(&outgoing.store) {
@@ -214,16 +182,9 @@ impl AssetService {
     pub(super) fn use_decode_requests(
         &mut self,
         requests: Channel<DecodeRequest>,
-        generations: Arc<super::generations::Generations>,
+        generations: Arc<Generations>,
     ) {
-        self.requests = requests;
-        // Stamps on that channel come of the counter its family serves:
-        // this service counts on it too, and nothing in flight before is
-        // installed.
-        self.generations = generations;
-        self.generations.bump_all();
-        self.pending.clear();
-        self.reconcile = true;
+        self.queue.join(requests, generations);
     }
 
     /// Returns the container file of `uuid`, when it is a sub-asset.
@@ -249,14 +210,9 @@ impl ServiceDecoding {
         }
     }
 
-    fn parts(
-        &self,
-    ) -> (
-        Arc<super::AssetReader>,
-        Arc<super::generations::Generations>,
-    ) {
+    fn parts(&self) -> (Arc<super::AssetReader>, Arc<Generations>) {
         let service = self.service.lock_recovered();
-        (service.reader(), Arc::clone(&service.generations))
+        (service.reader(), service.queue.generations())
     }
 }
 
@@ -312,7 +268,7 @@ pub struct DecodeHub {
     requests: Channel<DecodeRequest>,
     /// The change counter every service attached here counts on, so every
     /// stamp on the channel compares with every change.
-    generations: Arc<super::generations::Generations>,
+    generations: Arc<Generations>,
     attached: Mutex<Option<Arc<Mutex<AssetService>>>>,
 }
 
@@ -320,7 +276,7 @@ impl DecodeHub {
     fn new() -> Self {
         Self {
             requests: Channel::bounded(super::asset_service::REQUEST_BACKLOG, WhenFull::Reject),
-            generations: Arc::new(super::generations::Generations::default()),
+            generations: Arc::default(),
             attached: Mutex::new(None),
         }
     }

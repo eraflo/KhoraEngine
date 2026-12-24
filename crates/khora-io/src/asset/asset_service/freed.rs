@@ -31,7 +31,7 @@ impl AssetService {
     /// Named again, such an asset is decoded from its file. A copy gone and
     /// already back (replaced by the service itself) is kept. After a read that
     /// lost arrivals, every copy it counts current and the store lacks is
-    /// forgotten. A container is forgotten, and closed, with its last part.
+    /// forgotten. A container is closed with its last part.
     pub(crate) fn forget_freed(&mut self) {
         let mut freed: Vec<(AssetUUID, TypeId)> = Vec::new();
         for binding in inventory::iter::<AssetValueRegistration> {
@@ -71,7 +71,7 @@ impl AssetService {
                 self.served.remove(uuid);
             }
             if !self.container_in_use(uuid) {
-                self.served_subs.remove(uuid);
+                self.containers.forget_parts(uuid);
             }
             // The container a freed part came from is closed with its last part.
             let container =
@@ -84,7 +84,7 @@ impl AssetService {
                     });
             if let Some(container) = container {
                 if !self.container_in_use(&container) {
-                    self.opened.remove(&container);
+                    self.containers.close(&container);
                 }
             }
         }
@@ -93,10 +93,7 @@ impl AssetService {
     /// Returns whether `container` itself, or a part it served, is current or served meanwhile.
     fn container_in_use(&self, container: &AssetUUID) -> bool {
         self.counts_current(container)
-            || self
-                .served_subs
-                .get(container)
-                .is_some_and(|subs| subs.iter().any(|sub| self.counts_current(sub)))
+            || (self.containers.parts(container)).any(|part| self.counts_current(part))
     }
 
     /// Returns whether a copy of `uuid`, as any type, is current or served meanwhile.

@@ -17,14 +17,13 @@
 
 use std::any::TypeId;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use khora_core::asset::{AssetSource, AssetUUID};
 use khora_core::event::Channel;
 
 use super::AssetService;
-use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
+use crate::asset::change::AssetChanged;
 
 impl AssetService {
     /// Stops serving the copies of `uuid` as ready; returns whether this service held one.
@@ -67,7 +66,7 @@ impl AssetService {
         uuid_of: &dyn Fn(&str) -> Option<AssetUUID>,
     ) -> bool {
         // What was in flight may come now: the references are read again.
-        self.reconcile = true;
+        self.queue.want_reconcile();
         if self.reader.index.get_metadata(&uuid).is_none() {
             self.forget_container_failures();
         }
@@ -85,17 +84,12 @@ impl AssetService {
             // A decode in flight names the files it read beside its own by
             // key: the key moves with the file, under the uuid it gives.
             if let Some(key) = &key {
-                self.generations.bump(&AssetUUID::new_v5(key));
+                self.queue.outdate(&AssetUUID::new_v5(key));
             }
             // A path names the file when it resolves to the file's uuid: a
             // renamed file's old path, now another file's, never does.
-            let names_file = |external: &String| uuid_of(external) == Some(file);
-            pending.extend(
-                self.external_files
-                    .iter()
-                    .filter(|(_, files)| files.iter().any(names_file))
-                    .map(|(container, _)| *container),
-            );
+            let names_file = |external: &str| uuid_of(external) == Some(file);
+            pending.extend(self.containers.reading(names_file));
         }
         any
     }
@@ -121,7 +115,7 @@ impl AssetService {
 
     /// Drops and announces `uuid` and every sub-asset it served.
     fn invalidate_file(&mut self, uuid: &AssetUUID) -> bool {
-        let mut any = self.opened.remove(uuid).is_some();
+        let mut any = self.containers.close(uuid);
         // Its bytes changed: a decode of it, or of a part it holds, that
         // failed may succeed now, served before or not.
         let index = Arc::clone(&self.reader.index);
@@ -132,28 +126,27 @@ impl AssetService {
                     Some(AssetSource::Sub { container, .. }) if container == uuid
                 )
         });
-        let subs = self.served_subs.get(uuid);
-        for target in std::iter::once(uuid).chain(subs.into_iter().flatten()) {
+        for target in std::iter::once(uuid).chain(self.containers.parts(uuid)) {
             // A decode in flight that read it is of the bytes before the
             // change: it is never installed.
-            self.generations.bump(target);
+            self.queue.outdate(target);
             self.failed.retain(|(uuid, _)| uuid != target);
             let held = self.current.len();
             self.current.retain(|(uuid, _)| uuid != target);
             any |= self.current.len() != held;
-            announce(&self.changes, &self.changes_lost, *target);
+            self.feed.announce(*target);
         }
         any
     }
 
     /// Takes the changed assets whose new value is still being decoded, for `asset_reload`.
     pub(crate) fn take_reloading(&mut self) -> HashSet<AssetUUID> {
-        std::mem::take(&mut self.reloading)
+        self.feed.take_reloading()
     }
 
     /// Keeps `uuids` as the changed assets still being decoded.
     pub(crate) fn keep_reloading(&mut self, uuids: HashSet<AssetUUID>) {
-        self.reloading.extend(uuids);
+        self.feed.keep_reloading(uuids);
     }
 
     /// Serves the store's copy of `uuid`, of the values `type_id` names, as
@@ -162,7 +155,7 @@ impl AssetService {
     /// For an asset whose current bytes did not decode. Refused (`false`) for a
     /// copy a replaced service served, no copy of this service's asset.
     pub(crate) fn keep_held(&mut self, uuid: AssetUUID, type_id: TypeId) -> bool {
-        if self.inherited_mut().contains(&uuid) {
+        if self.feed.is_inherited(&uuid) {
             return false;
         }
         self.current.insert((uuid, type_id));
@@ -175,28 +168,14 @@ impl AssetService {
     /// After an overflow, every asset this service ever served is returned. The
     /// single consumer is the `asset_reload` `DataSystem`.
     pub fn take_changes(&self) -> HashSet<AssetUUID> {
-        let mut changed: HashSet<AssetUUID> = self
-            .changes
-            .drain()
-            .into_iter()
-            .map(|AssetChanged(uuid)| uuid)
-            .collect();
-        if self.changes_lost.swap(false, Ordering::Relaxed) {
-            log::warn!(
-                "AssetService: more than {CHANGE_BACKLOG} assets changed at once; every asset \
-                 served is reloaded"
-            );
-            changed.extend(self.served.iter().copied());
-            changed.extend(self.inherited_mut().iter().copied());
-        }
-        changed
+        self.feed.take(&self.served)
     }
 
     /// Returns the stream of assets whose bytes changed, sent by [`invalidate`](Self::invalidate).
     ///
     /// Drained by its single consumer, the `asset_reload` `DataSystem`.
     pub fn changes(&self) -> &Channel<AssetChanged> {
-        &self.changes
+        self.feed.channel()
     }
 
     /// Announces every asset `outgoing`, the service this one replaces, ever served.
@@ -206,20 +185,6 @@ impl AssetService {
     /// meanwhile or kept as a last good copy of this service's. Even one this
     /// service served too: the store's copy of it is `outgoing`'s.
     pub fn announce_replacing(&self, outgoing: &AssetService) {
-        let mut replaced: HashSet<AssetUUID> = outgoing.inherited_mut().clone();
-        replaced.extend(outgoing.served.iter().copied());
-        for uuid in &replaced {
-            announce(&self.changes, &self.changes_lost, *uuid);
-        }
-        self.inherited_mut().extend(replaced);
-    }
-}
-
-/// Sends `AssetChanged(uuid)` on `changes`, noting in `lost` if a full stream dropped one.
-fn announce(changes: &Channel<AssetChanged>, lost: &AtomicBool, uuid: AssetUUID) {
-    let dropped = changes.dropped();
-    changes.send(AssetChanged(uuid));
-    if changes.dropped() != dropped {
-        lost.store(true, Ordering::Relaxed);
+        self.feed.inherit(&outgoing.feed, &outgoing.served);
     }
 }

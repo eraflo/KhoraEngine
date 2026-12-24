@@ -15,12 +15,10 @@
 //! The requests by kind: an asset a reference names, asked of the service
 //! without its Rust type.
 
-use std::any::TypeId;
-
-use khora_core::asset::{AssetUUID, NamedAsset};
+use khora_core::asset::NamedAsset;
 use khora_data::assets::{AssetValueRegistration, Restores};
 
-use super::AssetService;
+use super::{AssetService, Key};
 use crate::asset::RequestState;
 
 impl AssetService {
@@ -67,17 +65,17 @@ impl AssetService {
         if self.current.contains(&key) {
             self.restoring.insert(key);
         }
-        self.file_decode(key);
+        self.queue.file(key);
     }
 
     /// Asks back each shed copy whose restore was filed but is not pending.
     ///
     /// A full backlog refused it, or a new index or decode channel dropped it.
     pub(crate) fn ask_lost_restores_again(&mut self) {
-        let lost: Vec<(AssetUUID, TypeId)> = self
+        let lost: Vec<Key> = self
             .restoring
             .iter()
-            .filter(|key| !self.pending.contains(key))
+            .filter(|key| !self.queue.is_out(key))
             .copied()
             .collect();
         for key in lost {
@@ -113,7 +111,7 @@ impl AssetService {
         if self.failed.contains(&key) {
             return RequestState::Failed;
         }
-        self.file_decode(key);
+        self.queue.file(key);
         RequestState::Pending
     }
 }

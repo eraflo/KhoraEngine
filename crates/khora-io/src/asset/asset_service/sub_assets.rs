@@ -54,12 +54,11 @@ impl AssetService {
     ) -> Result<(Arc<dyn AssetContainer>, Arc<dyn Any + Send + Sync>)> {
         let reader = Arc::clone(&self.reader);
         let opener = reader.opener_of(&container)?;
-        if let Some(opened) = self.opened.get(&container) {
-            return Ok((opener, opened.clone()));
+        if let Some(opened) = self.containers.opened(&container) {
+            return Ok((opener, opened));
         }
         let (opener, opened, files) = reader.open(&container)?;
-        self.external_files.insert(container, files);
-        self.opened.insert(container, opened.clone());
+        (self.containers).keep_open(container, Arc::clone(&opened), files);
         Ok((opener, opened))
     }
 
@@ -97,11 +96,7 @@ impl AssetService {
         }
         // A part whose container is still indexed is gone when the container
         // opens without it.
-        let container = self
-            .served_subs
-            .iter()
-            .find(|(_, subs)| subs.contains(uuid))
-            .map(|(container, _)| *container);
+        let container = self.containers.holding(uuid);
         container.is_some_and(|container| self.open_container(container).is_ok())
     }
 
@@ -112,12 +107,7 @@ impl AssetService {
         if self.reader.index.get_metadata(uuid).is_some() {
             return false;
         }
-        let container = self
-            .served_subs
-            .iter()
-            .find(|(_, subs)| subs.contains(uuid))
-            .map(|(container, _)| *container);
-        match container {
+        match self.containers.holding(uuid) {
             Some(container) => self.reader.index.get_metadata(&container).is_none(),
             None => true,
         }

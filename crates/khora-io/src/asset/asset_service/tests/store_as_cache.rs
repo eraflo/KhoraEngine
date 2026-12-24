@@ -518,23 +518,69 @@ fn a_container_is_closed_with_its_last_freed_part() {
         "the scene part loads"
     );
     assert!(
-        engine.svc().opened.contains_key(&file),
+        engine.svc().containers.opened(&file).is_some(),
         "the premise: the glTF is open"
     );
 
     free(&engine.store, kinds::MESH, mesh);
     engine.frame();
     assert!(
-        engine.svc().opened.contains_key(&file),
+        engine.svc().containers.opened(&file).is_some(),
         "the scene part is still held: the glTF stays open"
     );
 
     free(&engine.store, kinds::PREFAB, scene);
     engine.frame();
     assert!(
-        !engine.svc().opened.contains_key(&file),
+        !engine.svc().containers.opened(&file).is_some(),
         "its last part freed, the glTF is closed"
     );
+}
+
+/// Loads the glTF at `models/tri.gltf` whole and its mesh part into a new
+/// engine; returns the engine, the glTF and the part.
+fn whole_and_part_loaded() -> (Engine, AssetUUID, AssetUUID) {
+    let (gltf, bin) = triangle_gltf("tri.bin");
+    let engine = Engine::new(&[("models/tri.gltf", gltf), ("models/tri.bin", bin)]);
+    engine.svc().register_default_decoders(engine._dir.path());
+    let file = uuid_of("models/tri.gltf");
+    let part = AssetUUID::sub_asset(file, "mesh0/prim0");
+    for uuid in [file, part] {
+        let loaded = engine.svc().load::<Mesh>(&uuid);
+        assert!(loaded.is_ok(), "the premise: both are meshes that load");
+    }
+    // What landed is read, so the next frame sees what is freed after it.
+    engine.frame();
+    (engine, file, part)
+}
+
+#[test]
+fn a_container_loaded_whole_stays_open_once_its_last_part_is_freed() {
+    let (engine, file, part) = whole_and_part_loaded();
+
+    free(&engine.store, kinds::MESH, part);
+    engine.frame();
+
+    assert!(engine.svc().containers.opened(&file).is_some());
+}
+
+/// The part still held is announced with its container; once both are freed,
+/// a change names the container alone.
+#[test]
+fn the_parts_of_a_freed_container_are_forgotten_once_none_is_held() {
+    let (engine, file, part) = whole_and_part_loaded();
+
+    free(&engine.store, kinds::MESH, file);
+    engine.frame();
+    engine.svc().invalidate(&file);
+    assert_eq!(drained_set(&engine.svc()), HashSet::from([file, part]));
+
+    let (engine, file, part) = whole_and_part_loaded();
+    free(&engine.store, kinds::MESH, file);
+    free(&engine.store, kinds::MESH, part);
+    engine.frame();
+    engine.svc().invalidate(&file);
+    assert_eq!(drained_set(&engine.svc()), HashSet::from([file]));
 }
 
 /// Sheds the copy of `kind` the store holds under `uuid`, as the eviction sheds it.

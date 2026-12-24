@@ -16,6 +16,10 @@
 //! the mock IOs, the counting test container and its index, the note decoder.
 
 mod announcements;
+mod change_feed;
+mod changed_files;
+mod containers;
+mod decode_queue;
 mod loading;
 mod reader;
 mod store_as_cache;
@@ -23,6 +27,7 @@ mod sub_assets;
 mod swapped_in;
 mod unbound_value;
 
+use std::any::Any;
 use std::fs;
 
 use khora_core::asset::AssetSource;
@@ -242,7 +247,7 @@ fn container_service(
 
 use std::sync::Mutex;
 
-use crate::asset::{AssetChanged, AssetDecoder};
+use crate::asset::AssetDecoder;
 
 /// Mock IO over a file map the test keeps a handle to, so it can rewrite
 /// a file's bytes after the service took the IO.

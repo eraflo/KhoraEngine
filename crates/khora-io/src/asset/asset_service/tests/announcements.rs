@@ -16,6 +16,7 @@
 //! names on the change stream, overflow included.
 
 use super::*;
+use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
 
 #[test]
 fn invalidating_an_asset_announces_it() {
@@ -171,4 +172,21 @@ fn a_replacement_overflowing_the_stream_still_names_everything_the_outgoing_serv
         missing.len(),
         missing.first()
     );
+}
+
+/// Past the stream's room, the changes that were dropped are unknown: each
+/// asset served is named, whether it changed or not.
+#[test]
+fn changes_overflowing_the_stream_name_every_asset_the_service_served() {
+    let mut svc = shared_service(shared_files());
+    svc.load::<TestNote>(&note()).unwrap();
+    for index in 0..=CHANGE_BACKLOG {
+        svc.invalidate(&AssetUUID::new_v5(&format!("notes/{index}.ktestnote")));
+    }
+
+    assert!(
+        svc.take_changes().contains(&note()),
+        "the served note is named"
+    );
+    assert!(svc.take_changes().is_empty(), "named once");
 }
