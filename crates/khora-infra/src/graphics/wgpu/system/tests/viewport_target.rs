@@ -326,3 +326,23 @@ fn binding_again_makes_nothing_stale() {
     target.build(&gpu.device, SMALL).expect("and once more");
     assert_hands_over(&mut target, SHOWN_NEXT);
 }
+
+/// **A released target leaves nothing on the device**, and egui is handed nothing of it.
+#[test]
+fn a_released_viewport_target_leaves_nothing_on_the_device() {
+    let Some(gpu) = Gpu::new("a_released_viewport_target_leaves_nothing_on_the_device") else {
+        return;
+    };
+    let mut target = built(&gpu, SMALL);
+    target.show_in(SHOWN);
+    target.build(&gpu.device, LARGE).expect("the target builds");
+    let (color, depth) = target.view_ids().expect("the target is built");
+
+    target.release(&gpu.device);
+
+    assert!(gpu.device.get_wgpu_texture_view(&color).is_none());
+    assert!(gpu.device.get_wgpu_texture_view(&depth).is_none());
+    assert_eq!(target.size(), (0, 0));
+    assert_eq!(target.view_ids(), None);
+    assert!(target.take_retarget().is_none());
+}

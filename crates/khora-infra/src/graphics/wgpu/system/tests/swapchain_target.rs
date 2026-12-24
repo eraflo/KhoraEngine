@@ -232,17 +232,21 @@ fn without_a_frame_there_is_none_to_take() {
     assert!(target.take_frame().is_none());
 }
 
-/// Forgetting the frame's view, even with none held, leaves the depth in place.
+/// **A released target leaves nothing on the device** and starts over.
 #[test]
-fn forgetting_the_frame_view_leaves_the_depth() {
-    let Some(gpu) = Gpu::new("forgetting_the_frame_view_leaves_the_depth") else {
+fn a_released_window_target_leaves_nothing_on_the_device() {
+    let Some(gpu) = Gpu::new("a_released_window_target_leaves_nothing_on_the_device") else {
         return;
     };
     let mut target = SwapchainTarget::default();
     target.want((64, 32));
     target.rebuild_depth(&gpu.device).expect("the depth builds");
+    let (texture, view) = depth_of(&gpu, &target);
 
-    target.forget_view(&gpu.device);
+    target.release(&gpu.device);
 
-    assert_depth_is(&gpu, &target, (64, 32));
+    assert!(gpu.device.get_wgpu_texture(texture).is_none());
+    assert!(gpu.device.get_wgpu_texture_view(&view).is_none());
+    assert_eq!(target.depth_view(), None);
+    assert_eq!(target.wanted(), (0, 0));
 }

@@ -186,8 +186,6 @@ fn on_a_hidden_window(test: &str, body: impl FnOnce(&mut Stage)) {
             event_loop,
         };
         body(&mut stage);
-        // A frame still held would outlive its surface.
-        stage.system.swapchain.take_frame();
     }));
     event_loop.run_app(&mut once).expect("the loop runs");
 }
@@ -331,6 +329,79 @@ fn shutting_down_unregisters_the_frames_view() {
     });
 }
 
+/// **A system shut down within a frame gives its image back first**: the surface outlives it.
+#[test]
+fn a_device_lost_within_a_frame_shuts_down_cleanly() {
+    on_a_hidden_window("a_device_lost_within_a_frame_shuts_down_cleanly", |stage| {
+        stage.begin();
+        let gc = (stage.system.graphics_context_shared.as_ref()).expect("initialized");
+        gc.lock().expect("sound").health.mark_device_lost();
+        let ended = stage.system.end_frame();
+        assert!(matches!(ended, Err(RenderError::DeviceLost)));
+
+        stage.system.shutdown();
+
+        assert!(stage.system.swapchain.frame().is_none());
+    });
+}
+
+/// **A system dropped within a frame gives its image back first**, as one shut down does.
+#[test]
+fn a_system_dropped_within_a_frame_gives_its_image_back() {
+    on_a_hidden_window(
+        "a_system_dropped_within_a_frame_gives_its_image_back",
+        |stage| {
+            stage.begin();
+
+            drop(std::mem::take(&mut stage.system));
+        },
+    );
+}
+
+/// **A frame never ended is given up by the next one**, even when the surface changes size.
+#[test]
+fn a_frame_never_ended_is_given_up_by_the_next_one() {
+    on_a_hidden_window("a_frame_never_ended_is_given_up_by_the_next_one", |stage| {
+        let known = stage.known();
+        for (width, height) in [(400, 300), (360, 240)] {
+            stage.begin();
+            let window = stage.window.winit_window();
+            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
+            let size = stage.window.inner_size();
+            stage.system.resize(size.0, size.1);
+
+            let started = Instant::now();
+            while stage.device().get_surface_size() != size {
+                assert!(started.elapsed().as_secs() < 10, "the resize settles");
+                stage.begin();
+            }
+
+            let targets = stage.begin();
+            assert_eq!(stage.size_of(targets.color), Some(size));
+        }
+        assert_eq!(stage.known(), known);
+        assert_eq!(stage.run_frame(), 2, "only a frame that ends counts");
+    });
+}
+
+/// **Shutting down leaves neither target on the device**, which its other holders may keep.
+#[test]
+fn shutting_down_leaves_neither_target_on_the_device() {
+    on_a_hidden_window(
+        "shutting_down_leaves_neither_target_on_the_device",
+        |stage| {
+            let device = stage.device();
+            stage.create_viewport((64, 48));
+            stage.begin();
+
+            stage.system.shutdown();
+
+            let known = device.with_registry(|r| (r.texture_views.len(), r.textures.len()));
+            assert_eq!(known.expect("the registry is sound"), (0, 0));
+        },
+    );
+}
+
 // ─── The viewport's frames ──────────────────────────────────────────────────
 
 /// **A frame for the viewport is drawn into its target**, and refused before there is one.
@@ -403,6 +474,47 @@ fn egui_is_handed_a_rebuilt_viewport_until_it_takes_it() {
             assert_eq!(overlay.views, [(shown, (90, 30))], "handed over again");
             stage.system.render_overlay(&mut overlay, SCREEN).unwrap();
             assert_eq!(overlay.views, [], "it has it");
+        },
+    );
+}
+
+/// **A system initialized again has no viewport** until it is created again, on the new device.
+#[test]
+fn a_system_initialized_again_has_no_viewport() {
+    on_a_hidden_window("a_system_initialized_again_has_no_viewport", |stage| {
+        stage.create_viewport((64, 48));
+        stage.system.set_render_to_viewport(true);
+        stage.begin();
+        stage.system.shutdown();
+
+        stage.system.init(&stage.window).expect("it starts again");
+
+        assert_eq!(stage.system.viewport_size(), (0, 0));
+        assert!(matches!(
+            stage.system.begin_frame(),
+            Err(RenderError::Internal(_))
+        ));
+        stage.create_viewport((90, 30));
+        let targets = stage.begin();
+        assert_eq!(stage.size_of(targets.color), Some((90, 30)));
+    });
+}
+
+/// **A viewport is created at a size the device can render**, whatever size is asked.
+#[test]
+fn a_viewport_is_created_at_a_size_the_device_can_render() {
+    on_a_hidden_window(
+        "a_viewport_is_created_at_a_size_the_device_can_render",
+        |stage| {
+            let max = stage.system.max_target_side();
+            for (asked, made) in [((0, 0), (1, 1)), ((max + 1, 4), (max, 4))] {
+                stage.create_viewport(asked);
+
+                assert_eq!(stage.system.viewport_size(), made);
+                let (color, depth) = stage.system.viewport.view_ids().expect("it is built");
+                assert_eq!(stage.size_of(color), Some(made));
+                assert_eq!(stage.size_of(depth), Some(made));
+            }
         },
     );
 }

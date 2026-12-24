@@ -157,10 +157,17 @@ impl SwapchainTarget {
         self.frame.take()
     }
 
-    /// Unregisters the view of the last frame held, if any.
-    pub(super) fn forget_view(&mut self, device: &WgpuDevice) {
-        if let Some(view) = self.frame_view.take() {
+    /// Gives the frame back, and unregisters its view and the depth: the target starts over.
+    ///
+    /// Called before the surface goes: it cannot go while one of its frames is held.
+    pub(super) fn release(&mut self, device: &WgpuDevice) {
+        let released = std::mem::take(self);
+        let depth_view = released.depth.map(|(_, view)| view);
+        for view in released.frame_view.into_iter().chain(depth_view) {
             let _ = device.destroy_texture_view(view);
+        }
+        if let Some((texture, _)) = released.depth {
+            let _ = device.destroy_texture(texture);
         }
     }
 }

@@ -67,6 +67,10 @@ impl RenderSystem for WgpuRenderSystem {
         // out-of-memory: there is no point acquiring or submitting any work.
         self.check_device_health()?;
 
+        // A frame begun and never ended is given up: the surface hands out one
+        // image at a time, and is not reconfigured while one is held.
+        drop(self.swapchain.take_frame());
+
         // Runs the profiler's `map_async` callbacks, so it can read a past frame.
         device.poll_device_non_blocking();
         // Block until the previous submission is consumed so the acquire
@@ -303,7 +307,8 @@ impl RenderSystem for WgpuRenderSystem {
             }
         }
         if let Some(device) = self.wgpu_device.as_ref() {
-            self.swapchain.forget_view(device);
+            self.swapchain.release(device);
+            self.viewport.release(device);
         }
         self.wgpu_device = None;
         self.graphics_context_shared = None;

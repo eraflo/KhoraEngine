@@ -152,6 +152,15 @@ impl ViewportTarget {
             egui.stale = true;
         }
     }
+
+    /// Unregisters the target's views and forgets it, its pending size and the egui texture included.
+    pub(super) fn release(&mut self, device: &WgpuDevice) {
+        if let Some(built) = std::mem::take(self).built {
+            for view in [built.color_id, built.depth_id] {
+                let _ = device.destroy_texture_view(view);
+            }
+        }
+    }
 }
 
 /// A target's textures, reached through their views, and the size they have.

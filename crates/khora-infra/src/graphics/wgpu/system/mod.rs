@@ -50,12 +50,15 @@ mod viewport_target;
 /// Owns the graphics context, the device, the GPU profiler, the depth and
 /// viewport targets, and the debounced resizes of the window and the viewport.
 pub struct WgpuRenderSystem {
+    /// The window: its size, its depth and the frame acquired.
+    ///
+    /// Declared before the context, so dropped first: the surface cannot go
+    /// while one of its frames is held.
+    swapchain: SwapchainTarget,
     graphics_context_shared: Option<Arc<Mutex<WgpuGraphicsContext>>>,
     wgpu_device: Option<Arc<WgpuDevice>>,
     last_frame_stats: RenderStats,
     gpu_profiler: Option<Box<dyn GpuProfiler>>,
-    /// The window: its size, its depth and the frame acquired.
-    swapchain: SwapchainTarget,
     /// The editor viewport, empty until it is created.
     viewport: ViewportTarget,
     /// When true, `begin_frame` returns viewport targets instead of the swapchain

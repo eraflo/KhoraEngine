@@ -23,6 +23,7 @@ use std::time::Instant;
 impl WgpuRenderSystem {
     /// Creates the editor viewport's offscreen target and registers it as an egui texture.
     ///
+    /// Its size is held to what the device can render, from one pixel up.
     /// The returned id keeps showing the target across every resize asked with
     /// [`request_viewport_size`](Self::request_viewport_size); a panel shows it with
     /// [`viewport_image`](khora_core::ui::editor::ui_builder::UiBuilder::viewport_image).
@@ -39,7 +40,8 @@ impl WgpuRenderSystem {
         overlay: &mut crate::ui::egui::overlay::EguiOverlay,
     ) -> Result<egui::TextureId, RenderError> {
         let device = (self.wgpu_device.as_ref()).ok_or(RenderError::NotInitialized)?;
-        self.viewport.build(device, (width, height))?;
+        let size = clamp_extent((width, height), self.max_target_side());
+        self.viewport.build(device, size)?;
 
         let gc = self
             .graphics_context_shared
