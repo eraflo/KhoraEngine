@@ -30,6 +30,7 @@ pub mod order;
 pub mod primary;
 pub mod runner;
 pub mod scope;
+pub mod structs;
 pub mod summaries;
 pub mod tree;
 
@@ -47,5 +48,6 @@ pub use order::*;
 pub use primary::*;
 pub use runner::*;
 pub use scope::*;
+pub use structs::*;
 pub use summaries::*;
 pub use tree::*;

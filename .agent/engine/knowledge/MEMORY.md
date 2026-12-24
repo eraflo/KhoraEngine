@@ -6,7 +6,7 @@ Deep history lives in git and `docs/plans/`.
 ## Current state
 - **Branch**: `dev` at `34e87849`, in step with `origin/dev`.
 - **Build**: `cargo gate` green (8876 tests, 12 doc, xtask 202). Treat the live count as truth.
-- **Next on the asset pipeline**: G6 (editor, Ergon, SDK: `AssetKindEditor`, Ergon kinds by name, `add_asset`),
+- **Next on the asset pipeline**: G6a–G6e are done (editor, Ergon, SDK); G6f (previews) waits for the new editor.
   G7 (scripts as an asset kind), G8 (remaining A+ items, the "add an asset kind" how-to). Spec:
   `docs/research/2026-11-26_generic-asset-pipeline.md` §8.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
@@ -27,6 +27,11 @@ Deep history lives in git and `docs/plans/`.
 - **A pipeline's id survives a shader hot reload** (`GraphicsDevice::replace_render_pipeline` /
   `replace_compute_pipeline`): lanes keep the ids they hold. A pipeline wgpu refuses is an error
   (`PipelineError::CompilationFailed`), never handed out.
+- The asset service (`DecodeQueue`, `ChangeFeed`, `Containers`), the window's and viewport's targets; the hub's one
+  `ReleaseFetch` and one `EngineDownload`, shared by its screens.
+- **A struct holds at most 16 fields** (`structs_hold_at_most_16_fields`, `xtask/src/lint/structs.rs`); the 11 that
+  hold more are listed with their reason. The Rust editor is not tidied: it will be written anew in the engine's own
+  UI system, once the short-term roadmap is done.
 
 ## Latest work (2026-12-20) — asset liveness (G5)
 - **One rule for every copy**: a copy lives while something names it (component, resource, script field, a value

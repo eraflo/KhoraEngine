@@ -30,7 +30,7 @@
 //! submodule or nested clone, whose files are another checkout's.
 //!
 //! Every check is a **ratchet**. A check reports its violations keyed by a
-//! stable repo-relative path (`<path>::<function>` for a function);
+//! stable repo-relative path (`<path>::<name>` for a function or a struct);
 //! `xtask/tests/layout_allow.txt` lists the known
 //! ones, one per line: `<check-name> <repo-relative path>  # reason`, where the
 //! reason names the batch that removes the entry (`B0`–`B6`, `P7`, or an
@@ -6600,6 +6600,490 @@ fn function_length_check_names_each_function_over_the_bound() {
             ),
         ]
     );
+}
+
+// ---------------------------------------------------------------------------
+// Struct size
+// ---------------------------------------------------------------------------
+//
+// A struct says what it is by its fields. The check below reads every struct
+// with a body — named or tuple fields, at the top level, in a function or in
+// an inline module — in the non-test files of every Rust `src/` tree, and
+// names those holding more than `MAX_STRUCT_FIELDS`.
+
+/// Field types whose own commas, brackets and angles separate no field.
+const FIELD_TYPES: &[&str] = &[
+    "HashMap<u8, Vec<(u8, u8)>>",
+    "Option<Option<Result<u8, u8>>>",
+    "<T as Convert<u8, u8>>::Out",
+    "(u8, (u8, u8), u8)",
+    "()",
+    "[u8; 4]",
+    "[(u8, u8); 4]",
+    "&'static [(u8, u8)]",
+    "&'a mut dyn Iterator<Item = (u8, u8)>",
+    // An arrow closes no angle, inside angles or out of them.
+    "fn(u8, u8) -> u8",
+    "fn(u8, u8) -> Result<u8, u8>",
+    "for<'b> fn(&'b u8, &'b u8) -> &'b u8",
+    "PhantomData<fn() -> (u8, u8)>",
+    "HashMap<fn(u8) -> u8, u8>",
+    "Box<dyn Fn(u8, u8) -> u8 + Send>",
+    "Option<Box<dyn Fn(u8, u8) -> HashMap<u8, u8>>>",
+    "HashMap<Box<dyn Fn(u8) -> u8>, Box<dyn Fn(u8, u8) -> u8>>",
+    // A shift, a comparison and a match arm close and open no angle.
+    "[u8; 1 << 4]",
+    "[u8; 64 >> 2]",
+    "[u8; (N > 4) as usize]",
+    "[u8; match N { 0 => 1, _ => 2 }]",
+    "Ring<{ 1 << 4 }, u8>",
+    "Ring<{ N - 1 }, { (N < 4) as usize }>",
+    "Ring<{ match N { 0 => 1, _ => 2 } }, u8>",
+    "[u8; b',' as usize]",
+    "[u8; b'{' as usize]",
+    "Token![,]",
+];
+
+/// What may stand before a named field, commas of its own included.
+const FIELD_PREFIXES: &[&str] = &[
+    "pub ",
+    "pub(crate) ",
+    "pub(in crate::a::b) ",
+    "#[serde(default, skip_serializing_if = \"Vec::is_empty\")] ",
+    "#[cfg(any(windows, unix))] #[allow(dead_code, unused)] pub ",
+    "#[doc = \"one, two } three\"] ",
+    "#[doc = r#\"one, \"two\" } three\"#] ",
+    "/// One, two; don't stop at `Vec<u8, }`.\n",
+    "// One, two }.\n",
+    "/* one, two } */ ",
+];
+
+/// The structs read in `text`, as `(line, name, fields)`.
+fn read_structs(text: &str) -> Vec<(usize, String, usize)> {
+    struct_fields(text)
+        .into_iter()
+        .map(|found| (found.line, found.name, found.fields))
+        .collect()
+}
+
+/// Each of `texts` not read as one struct `S` on line 1 holding `fields`
+/// fields, with what was read instead.
+fn misread_structs(texts: &[String], fields: usize) -> Vec<String> {
+    let expected = vec![(1, "S".to_owned(), fields)];
+    texts
+        .iter()
+        .map(|text| (text, read_structs(text)))
+        .filter(|(_, found)| *found != expected)
+        .map(|(text, found)| format!("{text}\n    read as {found:?}"))
+        .collect()
+}
+
+/// A struct declaration named `name` holding `fields` named fields.
+fn struct_of(name: &str, fields: usize) -> String {
+    let fields: String = (0..fields).map(|n| format!("    f{n}: u8,\n")).collect();
+    format!("pub struct {name} {{\n{fields}}}\n")
+}
+
+/// A non-test struct holds at most `MAX_STRUCT_FIELDS` fields, named or not,
+/// wherever it is declared. Keyed by `<file>::<struct>`.
+#[test]
+fn structs_hold_at_most_16_fields() {
+    ratchet(
+        "structs_hold_at_most_16_fields",
+        &format!(
+            "structs over {MAX_STRUCT_FIELDS} fields (group the fields that change together in a \
+             type of their own)"
+        ),
+        &wide_struct_violations(&repo_root(), MAX_STRUCT_FIELDS),
+    );
+}
+
+/// The struct size check names each struct over the bound in a non-test file,
+/// keyed `<path>::<name>`, tuple structs and structs declared in a function
+/// included; it passes a struct at the bound, a wide struct in a test file
+/// (`tests.rs`, a file under `tests/`, a `#[cfg(test)] mod` file) and one in
+/// an inline test module.
+#[test]
+fn struct_size_check_names_each_struct_over_the_bound() {
+    let wide = struct_of("Wide", 5);
+    let at_bound = struct_of("AtBound", 4);
+    let nested = format!("pub struct Four(u8, u8, u8, u8);\nfn f() {{\n{wide}}}\n");
+    let inline_tests = format!("{at_bound}#[cfg(test)]\nmod tests {{\n{wide}}}\n");
+    let files: Vec<(&str, &str)> = vec![
+        (
+            "crates/alpha/src/lib.rs",
+            "mod wide;\nmod tuple;\nmod nested;\nmod inline;\n#[cfg(test)]\nmod checks;\n",
+        ),
+        ("crates/alpha/src/wide.rs", &wide),
+        (
+            "crates/alpha/src/tuple.rs",
+            "\npub struct Five(u8, u8, u8, u8, u8);\n",
+        ),
+        ("crates/alpha/src/nested.rs", &nested),
+        ("crates/alpha/src/inline.rs", &inline_tests),
+        ("crates/alpha/src/checks.rs", &wide),
+        ("crates/alpha/src/wide/tests.rs", &wide),
+        ("crates/alpha/src/tests/wide.rs", &wide),
+    ];
+    let dir = order_temp_dir("struct-size");
+    let setup = write_order_tree(&dir, &files);
+    let violations = wide_struct_violations(&dir, 4);
+    let _ = fs::remove_dir_all(&dir);
+    setup.expect("create temp tree");
+
+    assert_eq!(
+        violation_list(violations),
+        vec![
+            (
+                "crates/alpha/src/nested.rs::Wide".to_owned(),
+                vec!["line 3: `struct Wide` holds 5 fields".to_owned()]
+            ),
+            (
+                "crates/alpha/src/tuple.rs::Five".to_owned(),
+                vec!["line 2: `struct Five` holds 5 fields".to_owned()]
+            ),
+            (
+                "crates/alpha/src/wide.rs::Wide".to_owned(),
+                vec!["line 1: `struct Wide` holds 5 fields".to_owned()]
+            ),
+        ]
+    );
+}
+
+/// A named field counts once whatever its type holds, first, between two
+/// others or last, with a trailing comma or none.
+#[test]
+fn a_named_field_counts_once_whatever_its_type_holds() {
+    let texts: Vec<String> = FIELD_TYPES
+        .iter()
+        .flat_map(|ty| {
+            [
+                format!("struct S {{ first: {ty}, b: u8, c: u8 }}"),
+                format!("struct S {{ a: u8, middle: {ty}, c: u8, }}"),
+                format!("struct S {{\n    a: u8,\n    b: u8,\n    last: {ty}\n}}"),
+                format!("struct S {{\n    a: u8,\n    b: u8,\n    last: {ty},\n}}"),
+            ]
+        })
+        .collect();
+    let misread = misread_structs(&texts, 3);
+    assert!(misread.is_empty(), "misread:\n  {}", misread.join("\n  "));
+}
+
+/// A field counts once whatever its visibility, attributes and comments hold,
+/// and a comment after the last field adds none.
+#[test]
+fn a_field_counts_once_whatever_stands_before_it() {
+    let texts: Vec<String> = FIELD_PREFIXES
+        .iter()
+        .flat_map(|prefix| {
+            [
+                format!("struct S {{ {prefix}first: u8, b: u8, c: u8 }}"),
+                format!("struct S {{\n    a: u8,\n    b: u8,\n    {prefix}last: u8,\n}}"),
+                format!("struct S({prefix}u8, u8, {prefix}u8);"),
+            ]
+        })
+        .chain([
+            "struct S {\n    a: u8, // one, two\n    b: u8,\n    c: u8, // three, four\n}"
+                .to_owned(),
+            "struct S(u8, u8, u8, /* one, two */);".to_owned(),
+        ])
+        .collect();
+    let misread = misread_structs(&texts, 3);
+    assert!(misread.is_empty(), "misread:\n  {}", misread.join("\n  "));
+}
+
+/// A tuple struct's fields are counted like named ones, whatever their types
+/// hold, with a trailing comma or none.
+#[test]
+fn a_tuple_struct_counts_its_fields() {
+    let texts: Vec<String> = FIELD_TYPES
+        .iter()
+        .flat_map(|ty| {
+            [
+                format!("struct S({ty}, u8, pub(crate) u8);"),
+                format!("struct S(u8, pub {ty}, u8,);"),
+                format!("struct S(\n    u8,\n    u8,\n    {ty}\n);"),
+            ]
+        })
+        .collect();
+    let misread = misread_structs(&texts, 3);
+    assert!(misread.is_empty(), "misread:\n  {}", misread.join("\n  "));
+
+    assert_eq!(
+        read_structs("pub struct One(PhantomData<fn() -> (u8, u8)>);\n"),
+        vec![(1, "One".to_owned(), 1)]
+    );
+}
+
+/// The parameters, bounds, defaults and `where` clause of a struct are not
+/// fields, and none of their parentheses or braces is taken for its body.
+#[test]
+fn generics_and_a_where_clause_are_not_fields() {
+    let headers = [
+        "<'a, 'b: 'a, T, U>",
+        "<T: Into<HashMap<u8, u8>>, U = Vec<(u8, u8)>>",
+        "<F: Fn(u8, u8) -> u8, G>",
+        "<F = fn(u8, u8) -> Vec<u8>, G = u8>",
+        "<const W: usize, const H: usize>",
+        "<const W: usize = { 2 * 4 }, const H: usize = 3>",
+        "<const W: usize = { 1 << 4 }, T = u8>",
+    ];
+    let clauses = [
+        "where T: Convert<u8, u8>, U: Copy",
+        "where F: Fn(u8, u8) -> u8, G: Fn(u8) -> Result<u8, u8>,",
+        "where F: for<'c> Fn(&'c u8, &'c u8) -> &'c u8 + Send",
+        "where [(); { N + 1 }]: Sized, T: Copy,",
+        "where\n    (T, U): Copy,\n    T: Iterator<Item = (u8, u8)>,\n",
+    ];
+    let mut texts: Vec<String> = Vec::new();
+    for header in headers {
+        texts.push(format!("struct S{header} {{ a: u8, b: u8 }}"));
+        texts.push(format!("struct S{header}(u8, u8);"));
+    }
+    for clause in clauses {
+        texts.push(format!("struct S<T, U> {clause} {{ a: u8, b: u8 }}"));
+        texts.push(format!("struct S<T, U>(u8, u8) {clause};"));
+    }
+    let misread = misread_structs(&texts, 2);
+    assert!(misread.is_empty(), "misread:\n  {}", misread.join("\n  "));
+}
+
+/// Every struct is read in order with the line of its `struct` keyword, at
+/// any depth: under attributes, in a function, a method, an inline module or
+/// a `const` block. A raw identifier is named without its `r#`.
+#[test]
+fn structs_are_read_in_order_at_any_depth() {
+    const TEXT: &str = "\
+#[derive(
+    Debug, Clone,
+)]
+#[repr(C)]
+pub(crate) struct Top {
+    a: u8,
+    r#struct: u8,
+}
+impl Top {
+    fn method(&self) -> u8 {
+        struct InMethod(u8, u8, u8);
+        let top = Top { a: 1, r#struct: 2 };
+        top.a
+    }
+}
+fn free() {
+    #[allow(dead_code)]
+    struct InFunction { a: u8 }
+    struct SameLine { a: u8 } struct Neighbour(u8, u8);
+}
+mod inner {
+    pub mod deeper {
+        pub struct InModule {
+            pub a: u8,
+            pub b: u8,
+            pub c: u8,
+            pub d: u8,
+        }
+    }
+}
+const _: () = {
+    struct InConst(u8);
+};
+struct r#type {
+    a: u8,
+    b: u8,
+}
+";
+    let found = read_structs(TEXT);
+    let found: Vec<(usize, &str, usize)> = found
+        .iter()
+        .map(|(line, name, fields)| (*line, name.as_str(), *fields))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (5, "Top", 2),
+            (11, "InMethod", 3),
+            (18, "InFunction", 1),
+            (19, "SameLine", 1),
+            (19, "Neighbour", 2),
+            (23, "InModule", 4),
+            (32, "InConst", 1),
+            (34, "type", 2),
+        ]
+    );
+}
+
+/// A struct under `#[cfg(test)]`, or anywhere inside an item under it, is not
+/// read; the structs around it are. A test-only field of a struct that ships
+/// is a field like the others.
+#[test]
+fn test_only_structs_are_not_read() {
+    const TEXT: &str = "\
+struct Before(u8);
+#[cfg(test)]
+#[derive(Debug)]
+struct TestOnly { a: u8, b: u8 }
+#[cfg(test)]
+struct TestTuple(u8, u8);
+#[cfg(all(test, unix))]
+fn helper() {
+    struct InHelper { a: u8 }
+}
+struct Between {
+    a: u8,
+    #[cfg(test)]
+    calls: u8,
+    b: u8,
+}
+#[cfg(not(test))]
+struct Shipped { a: u8, b: u8 }
+#[cfg(test)]
+mod tests {
+    struct InTests { a: u8 }
+    mod deeper {
+        struct Deeper(u8);
+    }
+}
+struct After { a: u8, b: u8, c: u8, d: u8 }
+";
+    let found = read_structs(TEXT);
+    let found: Vec<(usize, &str, usize)> = found
+        .iter()
+        .map(|(line, name, fields)| (*line, name.as_str(), *fields))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (1, "Before", 1),
+            (11, "Between", 3),
+            (18, "Shipped", 2),
+            (26, "After", 4),
+        ]
+    );
+}
+
+/// Only a struct declaration yields fields: not an enum's variants, a union,
+/// a unit or empty struct, a struct whose name a macro builds, a struct
+/// literal or pattern, an identifier holding the word, nor the word in a
+/// comment or a string.
+#[test]
+fn only_struct_declarations_yield_fields() {
+    const TEXT: &str = r##"//! The struct Module { a: u8, b: u8 }.
+/// A struct Doc { a: u8, b: u8 } and a struct Tuple(u8, u8);
+enum Shape { Unit, Tuple(u8, u8), Named { a: u8, b: u8 } }
+union Bits { int: u32, float: f32 }
+struct Unit;
+struct UnitWhere<T, U> where T: Fn(u8, u8) -> U;
+struct Empty {}
+struct EmptyTuple();
+macro_rules! make {
+    ($vis:vis struct $name:ident { $($field:ident: $ty:ty,)* }) => {
+        $vis struct $name { $($field: $ty,)* extra: u8, }
+        struct $name(u8, u8);
+    };
+}
+fn built(name: &Ident) -> TokenStream {
+    quote! { struct #name { a: u8, b: u8 } struct #name(u8, u8); }
+}
+fn my_struct(struct_name: Wide) -> Wide {
+    // The struct Line { a: u8, b: u8 }.
+    /* A struct Block { a: u8, b: u8 }. */
+    let text = "struct Text { a: u8, b: u8 }";
+    let raw = r#"struct "Raw" struct Raw { a: u8, b: u8 }"#;
+    let bytes = b"struct Bytes(u8, u8);";
+    let Wide { a, b } = struct_name;
+    let construct = Wide { a: b, b: a };
+    make_struct! { Made { a: u8, b: u8 } }
+    if a < b { construct } else { Wide { a, b } }
+}
+struct Real { a: u8, b: u8 }
+"##;
+    let found: Vec<(usize, String, usize)> = read_structs(TEXT)
+        .into_iter()
+        .filter(|(_, _, fields)| *fields > 0)
+        .collect();
+    assert_eq!(found, vec![(29, "Real".to_owned(), 2)]);
+}
+
+/// The body of a macro call that opens like a struct does not hide the struct
+/// after it, whatever shifts and separators it holds.
+#[test]
+fn a_struct_after_a_bitflags_call_is_read() {
+    const TEXT: &str = "\
+khora_bitflags! {
+    pub struct Flags: u32 {
+        const A = 1 << 0;
+        const B = 1 << 1;
+    }
+}
+struct After { a: u8, b: u8 }
+";
+    let after: Vec<(usize, String, usize)> = read_structs(TEXT)
+        .into_iter()
+        .filter(|(_, name, _)| name != "Flags")
+        .collect();
+    assert_eq!(after, vec![(7, "After".to_owned(), 2)]);
+}
+
+/// Structs sharing a name in one file are each read, and the wide ones are
+/// each named under their common key, whichever comes first.
+#[test]
+fn structs_of_one_name_in_a_file_are_each_read() {
+    let text = format!(
+        "{}mod unix {{\n{}}}\nmod windows {{\n{}}}\n",
+        struct_of("Handle", 1),
+        struct_of("Handle", 5),
+        struct_of("Handle", 6)
+    );
+    let dir = order_temp_dir("struct-same-name");
+    let setup = write_order_tree(&dir, &[("crates/alpha/src/lib.rs", &text)]);
+    let violations = wide_struct_violations(&dir, 4);
+    let _ = fs::remove_dir_all(&dir);
+    setup.expect("create temp tree");
+
+    assert_eq!(
+        violation_list(violations),
+        vec![(
+            "crates/alpha/src/lib.rs::Handle".to_owned(),
+            vec![
+                "line 14: `struct Handle` holds 6 fields".to_owned(),
+                "line 5: `struct Handle` holds 5 fields".to_owned(),
+            ]
+        )]
+    );
+}
+
+/// A file cut anywhere, as one being written may be, yields the structs
+/// complete at the cut and no other, without a panic.
+#[test]
+fn a_file_cut_short_yields_its_complete_structs() {
+    const TEXT: &str = "\
+struct First<T = fn(u8) -> u8>(T, [u8; 4]);\r
+convert! { struct From => To, struct Name }\r
+/* struct Hidden { a: u8 } */\r
+struct \u{c9}t\u{e9}<T> where T: Fn(u8) -> u8 {\r
+    #[doc = \"} , {\"] a: Vec<(u8, u8)>,\r
+    b: [u8; '}' as usize],\r
+}\r
+#[cfg(test)]\r
+struct TestOnly { a: u8 }\r
+struct r#type { a: u8, b: Ring<{ 1 << 4 }>, c: u8 }\r
+";
+    let whole = read_structs(TEXT);
+    assert_eq!(
+        whole,
+        vec![
+            (1, "First".to_owned(), 2),
+            (4, "\u{c9}t\u{e9}".to_owned(), 2),
+            (10, "type".to_owned(), 3),
+        ]
+    );
+    for (cut, _) in TEXT.char_indices() {
+        let found = read_structs(&TEXT[..cut]);
+        assert!(
+            whole.starts_with(&found),
+            "cut at byte {cut}, read {found:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

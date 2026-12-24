@@ -34,6 +34,7 @@ use super::order::{
 };
 use super::primary::extra_primary_types;
 use super::scope::scope_of;
+use super::structs::{struct_fields, MAX_STRUCT_FIELDS};
 use super::summaries::summaries_without_a_verb;
 use super::tree::{has_extension, normalize, rel, repo_root};
 
@@ -49,6 +50,10 @@ pub const CHECK_HINTS: &[(&str, &str)] = &[
     (
         "functions_under_200_lines",
         "split the function along what it does",
+    ),
+    (
+        "structs_hold_at_most_16_fields",
+        "group the fields that change together in a type of their own",
     ),
     (
         "tests_come_last_in_a_file",
@@ -169,6 +174,17 @@ pub fn lint_file(root: &Path, path: &Path) -> io::Result<Vec<Finding>> {
             );
             let key = format!("{relative}::{}", span.name);
             push("functions_under_200_lines", key, (span.line, message));
+        }
+        for found in struct_fields(text)
+            .into_iter()
+            .filter(|found| found.fields > MAX_STRUCT_FIELDS)
+        {
+            let message = format!(
+                "`struct {}` holds {} fields, over {MAX_STRUCT_FIELDS}",
+                found.name, found.fields
+            );
+            let key = format!("{relative}::{}", found.name);
+            push("structs_hold_at_most_16_fields", key, (found.line, message));
         }
         let items = top_level_items(text);
         if let Some(found) = items_after_tests(&items) {
@@ -362,6 +378,51 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
 
         assert_eq!(found.expect("lint"), Vec::new());
+    }
+
+    #[test]
+    fn a_struct_over_16_fields_is_reported_unless_the_allowlist_names_it() {
+        let struct_of = |name: &str, fields: usize| {
+            let fields: String = (0..fields).map(|n| format!("    f{n}: u8,\n")).collect();
+            format!("struct {name} {{\n{fields}}}\n")
+        };
+        let wide = struct_of("Wide", 17);
+        let at_bound = struct_of("AtBound", 16);
+        let root = temp_tree(
+            "wide-struct",
+            &[
+                ("crates/a/src/wide.rs", &wide),
+                ("crates/a/src/at_bound.rs", &at_bound),
+                ("crates/a/src/listed.rs", &wide),
+                ("crates/a/src/tests.rs", &wide),
+                (
+                    "xtask/tests/layout_allow.txt",
+                    "structs_hold_at_most_16_fields crates/a/src/listed.rs::Wide  # Deliberate\n",
+                ),
+            ],
+        );
+        let paths = ["wide.rs", "at_bound.rs", "listed.rs", "tests.rs"]
+            .map(|file| root.join("crates/a/src").join(file));
+        let found = lint_files(&root, &paths);
+        let _ = fs::remove_dir_all(&root);
+
+        let found: Vec<String> = found
+            .expect("lint")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "crates/a/src/wide.rs:1: structs_hold_at_most_16_fields: `struct Wide` holds 17 \
+                 fields, over 16"
+                    .to_owned()
+            ]
+        );
+        assert!(
+            !hint("structs_hold_at_most_16_fields").is_empty(),
+            "the check says what to do about a finding"
+        );
     }
 
     #[test]

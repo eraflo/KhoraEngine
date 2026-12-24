@@ -15,7 +15,7 @@ Read this before writing any code, test or doc, and decide where things go first
 2. Look for the shared record, widget or helper before making one; reuse it.
 3. Keep dependencies pointing down: a shared widget never imports a panel, a generic module never a domain one.
 4. Rename what you change the meaning of (fn, field, file); check a new name is not taken elsewhere (two `lending.rs`, two `Mailbox`).
-5. Order each file: licence header, `//!` doc, imports, constants, primary type, its impls, private helpers, tests.
+5. Order each file: licence header, `//!` doc, imports, constants, primary type, its impls, private helpers, tests. A struct holds at most 16 fields (§3).
 6. Never put an item between a type and its `impl`s; public functions before private ones; test helpers before the tests.
 7. Put each `use` in its group: `std`, then external and `khora_*` crates, then `crate::` / `super::`.
 8. Write a doc as the contract: a one-sentence summary (a function's starts with a verb, about 15 words), never the mechanism.
@@ -60,6 +60,7 @@ Before reporting, run both and leave them clean:
 ## 3 — File layout
 
 - One primary type per file (`mat4.rs` → `Mat4`).
+- At most 16 fields per struct: group the fields that change together in a private type that owns their rule. One that must hold more is listed with its reason in `xtask/tests/layout_allow.txt`.
 - Unit tests in one inline `#[cfg(test)] mod tests`, last in the file, or in a sibling `tests.rs`; a folder `mod.rs` holds no inline tests.
 - Integration tests are modules of the crate's one `tests/it/` binary (RULES §2b); a family's go in its folder there (`khora-lanes/tests/it/<family>/`, `khora-agents/tests/it/families/<family>/`).
 - Backend implementations grouped per backend folder under `khora-infra/src/`: `graphics/wgpu/`, `physics/rapier/`, `audio/cpal/`, `ui/taffy/`.

@@ -438,8 +438,6 @@ fn status_bar_data_fields(x: &khora_core::ui::editor::state::StatusBarData) {
         &x.frame_time_ms,
         &x.entity_count,
         &x.memory_used_mb,
-        &x.draw_calls,
-        &x.triangles,
         &x.vram_mb,
         &x.cpu_load,
         &x.gpu_load,

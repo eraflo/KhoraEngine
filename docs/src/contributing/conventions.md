@@ -20,7 +20,8 @@ Decide where things go before writing any code, test or doc:
 4. Rename what you change the meaning of (a function, a field, a file); check a
    new name is not taken elsewhere.
 5. Order each file: licence header, `//!` doc, imports, constants, primary type,
-   its impls, private helpers, tests.
+   its impls, private helpers, tests. Keep a struct to 16 fields: fields that
+   change together go in a private type that owns their rule.
 6. Never put an item between a type and its `impl`s; public functions before
    private ones; test helpers before the tests.
 7. Put each `use` in its group: `std`, then external and `khora_*` crates, then
@@ -239,11 +240,12 @@ Two checks run without being asked, once the AI installer has set them up
 
 | Hook | When | What it does |
 |---|---|---|
-| `lint-file` | after an agent writes a file in a session, and at `git commit` on the staged `.rs` files | runs `cargo xtask lint-file`: in-file order, file and function size, comments (plan labels, history, summary length and verb, book citations) and the crate boundaries one file shows. A finding sends the agent back to fix it, or blocks the commit. |
+| `lint-file` | after an agent writes a file in a session, and at `git commit` on the staged `.rs` files | runs `cargo xtask lint-file`: in-file order, file, function and struct size, comments (plan labels, history, summary length and verb, book citations) and the crate boundaries one file shows. A finding sends the agent back to fix it, or blocks the commit. |
 | `secret-scan` | at `git commit` | scans the staged files for private keys, tokens and passwords, and blocks the commit on a match. A confirmed false positive is allowed inline with `# khora-ai:allow-secret`. |
 
 `lint-file` skips a file that is not `.rs` or lies outside `crates/`, `xtask/`
-and `examples/`. What one file cannot show (whether a public function is named
+and `examples/`. A struct that must hold more than 16 fields is listed with its
+reason in `xtask/tests/layout_allow.txt`. What one file cannot show (whether a public function is named
 by a test, the crate graph, orphan files) stays in `cargo t -p xtask`.
 
 ## Before you push

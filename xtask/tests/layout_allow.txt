@@ -20,6 +20,20 @@
 functions_under_200_lines crates/khora-infra/src/platform/winit/input.rs::map_keycode  # Deliberate: one exhaustive match over winit's `KeyCode`, one arm per key; splitting it scatters the arms
 functions_under_200_lines crates/khora-script/src/bytecode/fingerprint.rs::instruction  # Deliberate: one exhaustive match over `Instruction` (RULES §7b); splitting it scatters the arms
 
+# --- structs_hold_at_most_16_fields ------------------------------------------
+
+structs_hold_at_most_16_fields crates/khora-core/src/agent/gorna/decision_trace.rs::EpochRecord  # Deliberate: one round of the journal, one field per fact it records
+structs_hold_at_most_16_fields crates/khora-core/src/agent/gorna/decision_trace.rs::WrittenEpoch  # Deliberate: an `EpochRecord` as the journal writes it, field for field
+structs_hold_at_most_16_fields crates/khora-core/src/ui/editor/state.rs::EditorState  # Deliberate: the editor will be written anew in the engine's own UI system
+structs_hold_at_most_16_fields crates/khora-core/src/ui/theme.rs::UiTheme  # Deliberate: design tokens, one field per role
+structs_hold_at_most_16_fields crates/khora-data/src/scene/component_registration/mod.rs::ComponentRegistration  # Deliberate: a registration table, filled by `#[derive(Component)]`
+structs_hold_at_most_16_fields crates/khora-editor/src/app/mod.rs::EditorApp  # Deliberate: the editor will be written anew in the engine's own UI system
+structs_hold_at_most_16_fields crates/khora-editor/src/panels/asset_browser/mod.rs::AssetBrowserPanel  # Deliberate: the editor will be written anew in the engine's own UI system
+structs_hold_at_most_16_fields crates/khora-infra/src/ui/egui/shell.rs::EguiEditorShell  # Deliberate: the editor will be written anew in the engine's own UI system
+structs_hold_at_most_16_fields crates/khora-lanes/src/render/forward_plus/gpu_resources.rs::ForwardPlusGpuResources  # Deliberate: one GPU handle per field, made and freed together
+structs_hold_at_most_16_fields crates/khora-lanes/src/script/runtime.rs::Instance  # Deliberate: Ergon's development is paused; regroup it when it resumes
+structs_hold_at_most_16_fields crates/khora-script/src/bytecode/mod.rs::Compiler  # Deliberate: Ergon's development is paused; regroup it when it resumes
+
 # --- wgsl_only_in_shader_tree (T9) -------------------------------------------
 
 

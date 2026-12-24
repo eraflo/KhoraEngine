@@ -440,12 +440,6 @@ pub struct StatusBarData {
     pub frame_target_ms: f32,
     pub entity_count: usize,
     pub memory_used_mb: f32,
-    /// GPU draw calls last frame.
-    ///
-    /// 0 until the render family reports them (the frame graph is not timed: issue #292).
-    pub draw_calls: u32,
-    /// GPU triangles rendered last frame.
-    pub triangles: u64,
     /// Approximate VRAM use in MB. 0 if not reported.
     pub vram_mb: f32,
     /// CPU load (0.0–1.0) as reported by `HardwareReport`.
@@ -462,8 +456,6 @@ impl Default for StatusBarData {
             frame_target_ms: 1_000.0 / 60.0,
             entity_count: 0,
             memory_used_mb: 0.0,
-            draw_calls: 0,
-            triangles: 0,
             vram_mb: 0.0,
             cpu_load: 0.0,
             gpu_load: None,

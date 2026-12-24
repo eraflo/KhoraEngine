@@ -55,7 +55,7 @@ pub struct EditorApp {
     /// and `handle_window_event`.
     raw_window: Option<Arc<winit::window::Window>>,
     /// The engine's monitors, read each frame into `EditorState::status`
-    /// (CPU/GPU load, VRAM, draw calls, triangles).
+    /// (CPU/GPU load, VRAM).
     monitors: Option<khora_sdk::MonitorRegistry>,
     /// Live agent registry. The Control Plane workspace enumerates the agents
     /// from it.

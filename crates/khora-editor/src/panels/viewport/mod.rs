@@ -346,8 +346,6 @@ impl ViewportPanel {
                 frame_time_ms: s.status.frame_time_ms,
                 entity_count: s.entity_count,
                 memory_used_mb: s.status.memory_used_mb,
-                draw_calls: s.status.draw_calls,
-                triangles: s.status.triangles,
                 vram_mb: s.status.vram_mb,
             },
             Err(_) => return,
@@ -359,7 +357,7 @@ impl ViewportPanel {
         if avail_w < 280.0 || viewport_size[1] < 120.0 {
             return;
         }
-        let card_w = avail_w.min(480.0);
+        let card_w = avail_w.min(320.0);
         let card_x = viewport_min[0] + 12.0;
         let card_y = viewport_min[1] + viewport_size[1] - card_h - 12.0;
 
@@ -377,15 +375,7 @@ impl ViewportPanel {
             1.0,
         );
 
-        let tris_str = if snapshot.triangles >= 1_000_000 {
-            format!("{:.1}M", snapshot.triangles as f64 / 1_000_000.0)
-        } else if snapshot.triangles >= 1_000 {
-            format!("{:.1}K", snapshot.triangles as f64 / 1_000.0)
-        } else {
-            format!("{}", snapshot.triangles)
-        };
-
-        let stats: [(&str, String, [f32; 4]); 6] = [
+        let stats: [(&str, String, [f32; 4]); 4] = [
             (
                 "FPS",
                 format!("{:.0}", snapshot.fps),
@@ -403,8 +393,6 @@ impl ViewportPanel {
                 theme.text,
             ),
             ("ENTITIES", format!("{}", snapshot.entity_count), theme.text),
-            ("DRAWS", format!("{}", snapshot.draw_calls), theme.text),
-            ("TRIS", tris_str, theme.text),
             (
                 if snapshot.vram_mb > 0.0 {
                     "VRAM"
@@ -591,8 +579,6 @@ struct StatsSnap {
     frame_time_ms: f32,
     entity_count: usize,
     memory_used_mb: f32,
-    draw_calls: u32,
-    triangles: u64,
     vram_mb: f32,
 }
 
