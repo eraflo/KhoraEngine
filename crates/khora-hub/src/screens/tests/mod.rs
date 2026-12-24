@@ -8,4 +8,8 @@
 
 //! The hub's screens, painted over a recorder.
 
+mod engine_manager;
+mod new_project;
+mod new_project_engine;
+mod new_project_git;
 mod trust;

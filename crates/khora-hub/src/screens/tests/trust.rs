@@ -26,7 +26,9 @@ use khora_tool_ui::testing::RecordingUiBuilder;
 use crate::app::HubApp;
 use crate::screens::show_home;
 use crate::services::config::{EngineInstall, HubConfig, RecentProject};
-use crate::state::{EngineManagerState, HomeState, NewProjectState, Screen, SettingsState};
+use crate::state::{
+    EngineManagerState, HomeState, NewProjectState, ReleaseFetch, Screen, SettingsState,
+};
 
 /// A folder under the temp folder, removed when dropped.
 struct Folder(PathBuf);
@@ -92,7 +94,9 @@ fn hub(folder: &Folder, projects: &[&RecentProject]) -> HubApp {
         banner: None,
         home: HomeState::default(),
         new_project: NewProjectState::new(),
-        engine_manager: EngineManagerState::new(String::new()),
+        engine_manager: EngineManagerState::default(),
+        releases: ReleaseFetch::default(),
+        engine_download: None,
         settings: SettingsState::default(),
         splash: None,
         trust_store: TrustStore::new(Some(folder.store())),

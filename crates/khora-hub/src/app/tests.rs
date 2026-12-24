@@ -15,6 +15,9 @@
 //! the temp folder, the configuration is built in memory and never saved, and
 //! the engine's editor binary does not exist — a launch is seen trying it and
 //! failing, so no process is ever spawned.
+//!
+//! Then, one engine downloads at a time, and a project creation that fails is
+//! said in the form.
 
 use std::path::PathBuf;
 
@@ -22,7 +25,10 @@ use khora_sdk::trust::{ProjectTrust, TrustStore};
 
 use super::HubApp;
 use crate::services::config::{EngineInstall, HubConfig, RecentProject};
-use crate::state::{EngineManagerState, HomeState, NewProjectState, Screen, SettingsState};
+use crate::state::{
+    EngineManagerState, HomeState, NewProjectState, ReleaseFetch, Screen, SettingsState,
+};
+use crate::tests::{ScratchFolder, assert_still_downloads, asset, download, install};
 
 /// A folder under the temp folder, removed when dropped.
 struct Folder(PathBuf);
@@ -87,7 +93,9 @@ fn hub(folder: &Folder, store: PathBuf) -> HubApp {
         banner: None,
         home: HomeState::default(),
         new_project: NewProjectState::new(),
-        engine_manager: EngineManagerState::new(String::new()),
+        engine_manager: EngineManagerState::default(),
+        releases: ReleaseFetch::default(),
+        engine_download: None,
         settings: SettingsState::default(),
         splash: None,
         trust_store: TrustStore::new(Some(store)),
@@ -326,4 +334,49 @@ fn a_refusal_stays_listed_with_its_project_until_dismissed() {
         0,
         "dismissed with its banner"
     );
+}
+
+// ─── Engines and new projects ───────────────────────────────────────────────
+
+/// **No second download starts while one runs**, of another version or of the
+/// same: the first is kept, and still listened to.
+#[test]
+fn no_second_download_starts_while_one_runs() {
+    let folder = ScratchFolder::new("one-download");
+    let mut app = crate::tests::hub(&folder);
+    let sender = download(&mut app, "v0.4.0");
+    let editor = asset("khora-engine", 3_000_000);
+
+    for version in ["v0.5.0", "v0.4.0"] {
+        assert!(
+            !app.download_engine(version, &editor, Some(&editor)),
+            "{version} does not start"
+        );
+        assert_still_downloads(&mut app, "v0.4.0", &sender);
+    }
+}
+
+/// **A project that cannot be created is said in the form's status, and waits
+/// no more**: its folder exists already.
+///
+/// The hub stays on the form, and lists no project.
+#[test]
+fn a_project_that_cannot_be_created_is_said_in_the_status_and_waits_no_more() {
+    let folder = ScratchFolder::new("project-taken");
+    std::fs::create_dir(folder.path().join("ember")).expect("the project's folder");
+    let mut app = crate::tests::hub(&folder);
+    app.screen = Screen::NewProject;
+    app.new_project.name = "ember".to_owned();
+    app.new_project.creating_after_download = true;
+
+    app.create_new_project(&install("v0.4.0"));
+
+    assert!(!app.new_project.creating_after_download, "it waits no more");
+    let status = app.new_project.status.as_ref().expect("the form says why");
+    assert!(status.text.contains("already exists"), "{}", status.text);
+    assert!(!status.success);
+    let banner = app.banner.as_ref().expect("a banner says so");
+    assert!(banner.is_error, "{}", banner.message);
+    assert!(app.screen == Screen::NewProject, "the form stays shown");
+    assert!(app.config.recent_projects.is_empty(), "none is listed");
 }

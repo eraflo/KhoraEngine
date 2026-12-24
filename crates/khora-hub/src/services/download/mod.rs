@@ -26,12 +26,9 @@ pub enum DownloadMessage {
     /// Progress update: (`bytes_downloaded`, `total_bytes`).
     Progress(u64, u64),
     /// Download and extraction completed successfully.
-    Completed {
-        /// The release tag installed.
-        version: String,
-        /// The installation, to add to the hub config.
-        install: EngineInstall,
-    },
+    ///
+    /// Holds the installation, to add to the hub config; it names its version.
+    Completed(EngineInstall),
     /// Download or extraction failed.
     Error(String),
 }
@@ -133,12 +130,12 @@ pub(crate) fn start_download(
         }
 
         let install = EngineInstall {
-            version: version.clone(),
+            version,
             editor_binary: editor_binary.to_string_lossy().to_string(),
             runtime_binary: runtime_binary.map(|p| p.to_string_lossy().to_string()),
             source: "github".to_owned(),
         };
-        let _ = tx.send(DownloadMessage::Completed { version, install });
+        let _ = tx.send(DownloadMessage::Completed(install));
     });
 
     rx

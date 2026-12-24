@@ -21,11 +21,12 @@ use khora_tool_ui::widgets::film::Film;
 
 use crate::services::config::{EngineInstall, HubConfig, RecentProject};
 use crate::services::github;
+use crate::services::github::GithubAsset;
 use crate::services::github::auth;
 use crate::services::project;
 use crate::state::{
-    AuthState, Banner, EngineChoice, EngineManagerState, HomeState, NewProjectState,
-    ProjectRefusal, Screen, SettingsState,
+    AuthState, Banner, EngineChoice, EngineDownload, EngineManagerState, HomeState,
+    NewProjectState, ProjectRefusal, ReleaseFetch, Screen, SettingsState, StatusLine,
 };
 
 /// The hub's whole state: its config, the screen shown and each screen's state.
@@ -42,6 +43,10 @@ pub struct HubApp {
     pub new_project: NewProjectState,
     /// The Engine Manager screen's state.
     pub engine_manager: EngineManagerState,
+    /// The published engine releases, shared by every screen.
+    pub releases: ReleaseFetch,
+    /// The engine being downloaded, if any.
+    pub engine_download: Option<EngineDownload>,
     /// The Settings screen's state, GitHub sign-in included.
     pub settings: SettingsState,
     /// The sign film over the hub while it opens, with the clock it plays
@@ -60,7 +65,6 @@ impl HubApp {
     /// A stored token GitHub refuses is forgotten.
     pub fn new() -> Self {
         let config = HubConfig::load();
-        let local_repo = config.local_engine_repo.clone().unwrap_or_default();
 
         // Restore previous GitHub session if a token is on disk.
         let auth = match auth::load_token() {
@@ -81,12 +85,14 @@ impl HubApp {
         let settings = SettingsState {
             auth,
             auth_rx: None,
-            local_repo_draft: local_repo.clone(),
+            local_repo_draft: config.local_engine_repo.clone().unwrap_or_default(),
         };
 
         Self {
-            engine_manager: EngineManagerState::new(local_repo),
+            engine_manager: EngineManagerState::default(),
             new_project: NewProjectState::new(),
+            releases: ReleaseFetch::default(),
+            engine_download: None,
             config,
             screen: Screen::Home,
             banner: None,
@@ -123,18 +129,15 @@ impl HubApp {
         let installed: std::collections::HashSet<String> =
             out.iter().map(|c| c.version().to_owned()).collect();
 
-        for r in &self.new_project.releases {
+        for r in self.releases.releases() {
             if installed.contains(&r.tag_name) {
                 continue;
             }
             if let Some(asset) = r.editor_asset() {
-                let runtime = r.runtime_asset();
                 out.push(EngineChoice::Remote {
                     version: r.tag_name.clone(),
-                    download_url: asset.browser_download_url.clone(),
-                    size: asset.size,
-                    runtime_url: runtime.map(|a| a.browser_download_url.clone()),
-                    runtime_size: runtime.map(|a| a.size),
+                    editor: asset.clone(),
+                    runtime: r.runtime_asset().cloned(),
                 });
             }
         }
@@ -303,16 +306,30 @@ impl HubApp {
         self.settings.auth_rx = Some(auth::start_device_flow());
     }
 
+    /// Starts downloading engine `version`, unless a download runs; returns whether it started.
+    pub(crate) fn download_engine(
+        &mut self,
+        version: &str,
+        editor: &GithubAsset,
+        runtime: Option<&GithubAsset>,
+    ) -> bool {
+        if self.engine_download.is_some() {
+            return false;
+        }
+        self.engine_download = Some(EngineDownload::start(version, editor, runtime));
+        true
+    }
+
     /// Returns the [`project::GitInit`] the user's Git options ask for.
     ///
     /// Creates the GitHub repository when a remote is asked for. Without a
     /// GitHub session, or when the creation fails, it falls back to a local
     /// repository and says so in a banner.
     pub(crate) fn build_git_init(&mut self) -> project::GitInit {
-        if !self.new_project.git_init {
+        if !self.new_project.git.init {
             return project::GitInit::None;
         }
-        if !self.new_project.git_remote {
+        if !self.new_project.git.remote {
             return project::GitInit::Local;
         }
         let Some(token) = self.settings.auth.token().map(str::to_owned) else {
@@ -321,12 +338,12 @@ impl HubApp {
             ));
             return project::GitInit::Local;
         };
-        let repo_name = if self.new_project.remote_repo_name.trim().is_empty() {
+        let repo_name = if self.new_project.git.repo_name.trim().is_empty() {
             self.new_project.name.clone()
         } else {
-            self.new_project.remote_repo_name.clone()
+            self.new_project.git.repo_name.clone()
         };
-        match github::create_repo(&token, &repo_name, self.new_project.remote_private) {
+        match github::create_repo(&token, &repo_name, self.new_project.git.private) {
             Ok(repo) => {
                 self.banner = Some(Banner::info(format!(
                     "Created GitHub repo {}",
@@ -334,7 +351,7 @@ impl HubApp {
                 )));
                 project::GitInit::LocalAndRemote {
                     remote_url: repo.clone_url,
-                    push: self.new_project.remote_push,
+                    push: self.new_project.git.push,
                 }
             }
             Err(e) => {
@@ -346,52 +363,40 @@ impl HubApp {
         }
     }
 
-    /// Creates the New Project screen's project with `engine`, trusts it and opens it.
+    /// Creates the New Project form's project with `engine`, trusts it and opens it.
     ///
-    /// Call once the engine a project creation waited for is downloaded.
-    pub(crate) fn finalize_new_project_creation(&mut self, engine: &EngineInstall) {
+    /// What came of it is said in the form's status and in a banner. Once the
+    /// project exists the projects screen is shown, even when the editor did
+    /// not launch: the form would only say its folder is taken.
+    pub(crate) fn create_new_project(&mut self, engine: &EngineInstall) {
         self.new_project.creating_after_download = false;
 
-        let version = engine.version.clone();
         let git = self.build_git_init();
-
-        let result = project::create_project(
-            &self.new_project.name,
-            &PathBuf::from(&self.new_project.path),
-            &version,
-            &git,
-        );
-
-        match result {
-            Ok(root) => {
-                self.new_project.success = true;
-                self.new_project.status = Some(format!("Project created at: {}", root.display()));
-                self.config
-                    .push_recent(&self.new_project.name, &root, &version);
-                let _ = self.config.save();
-                // A project the user just made is theirs: trusted.
-                self.trust_store
-                    .decide(&root, khora_sdk::trust::ProjectTrust::Trusted);
-                self.home.cards.forget();
-
-                match project::launch_editor(&engine.editor_binary, &root) {
-                    Ok(()) => {
-                        self.banner = Some(Banner::info("Editor launched!"));
-                    }
-                    Err(e) => {
-                        self.banner = Some(Banner::error(format!(
-                            "Project created but editor launch failed: {e}"
-                        )));
-                    }
-                }
-                self.screen = Screen::Home;
-            }
+        let name = &self.new_project.name;
+        let parent = PathBuf::from(&self.new_project.path);
+        let root = match project::create_project(name, &parent, &engine.version, &git) {
+            Ok(root) => root,
             Err(e) => {
-                self.new_project.success = false;
-                self.new_project.status = Some(format!("Error: {e}"));
-                self.banner = Some(Banner::error(format!("Project creation failed: {e}")));
+                self.new_project.status = Some(StatusLine::problem(format!("Error: {e}")));
+                self.banner = Some(Banner::error(format!("Couldn't create project: {e}")));
+                return;
             }
-        }
+        };
+        self.config.push_recent(name, &root, &engine.version);
+        let _ = self.config.save();
+        // A project the user just made is theirs: trusted.
+        self.trust_store
+            .decide(&root, khora_sdk::trust::ProjectTrust::Trusted);
+        self.home.cards.forget();
+
+        self.new_project.status = Some(StatusLine::done(format!("Created at {}", root.display())));
+        self.banner = Some(match project::launch_editor(&engine.editor_binary, &root) {
+            Ok(()) => Banner::info("Editor launched."),
+            Err(e) => Banner::error(format!(
+                "Project created, but the editor didn't launch: {e}"
+            )),
+        });
+        self.screen = Screen::Home;
     }
 }
 

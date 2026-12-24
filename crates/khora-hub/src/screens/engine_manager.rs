@@ -24,11 +24,7 @@ const ROW_H: f32 = 44.0;
 
 /// Renders the engine manager.
 pub(crate) fn show_engine_manager(app: &mut HubApp, ui: &mut dyn UiBuilder) {
-    if !app.engine_manager.has_fetched_once && app.engine_manager.fetch_rx.is_none() {
-        app.engine_manager.fetching = true;
-        app.engine_manager.has_fetched_once = true;
-        app.engine_manager.fetch_rx = Some(github::fetch_engine_versions_async());
-    }
+    app.releases.ask_once();
 
     let t = crate::ui::theme();
     let r = ui.panel_rect();
@@ -105,15 +101,15 @@ fn local_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f32;
 
 fn releases_height(app: &HubApp) -> f32 {
     let head = 40.0 + 32.0;
-    if app.engine_manager.fetching {
+    if app.releases.is_running() {
         return head + 66.0;
     }
-    if app.engine_manager.fetch_error.is_some() {
+    if app.releases.error().is_some() {
         return head + 56.0;
     }
-    let n = app.engine_manager.releases.len().clamp(1, 4) as f32;
+    let n = app.releases.releases().len().clamp(1, 4) as f32;
     head + n * (ROW_H + 6.0)
-        + if app.engine_manager.download_progress.is_some() {
+        + if app.engine_download.is_some() {
             34.0
         } else {
             0.0
@@ -132,26 +128,23 @@ fn releases_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f
         "em-refresh",
         Button::new("Refresh", ButtonKind::Ghost)
             .icon(Icon::Refresh)
-            .enabled(!app.engine_manager.fetching),
+            .enabled(!app.releases.is_running()),
     )
     .clicked
-        && app.engine_manager.fetch_rx.is_none()
     {
-        app.engine_manager.fetching = true;
-        app.engine_manager.fetch_error = None;
-        app.engine_manager.fetch_rx = Some(github::fetch_engine_versions_async());
+        app.releases.ask();
     }
 
     let mut y = body[1];
 
     // Loading: show the shape of what's coming, not a spinner.
-    if app.engine_manager.fetching {
+    if app.releases.is_running() {
         skeleton(ui, t, [body[0], y, body[2], 60.0], 3);
         return widgets::bottom(rect);
     }
 
     // Failure: say what broke, and offer the way out.
-    if let Some(err) = app.engine_manager.fetch_error.clone() {
+    if let Some(err) = app.releases.error().map(str::to_owned) {
         let row = [body[0], y, body[2], 40.0];
         fill_stroke(
             ui,
@@ -185,9 +178,7 @@ fn releases_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f
         )
         .clicked
         {
-            app.engine_manager.fetch_error = None;
-            app.engine_manager.fetching = true;
-            app.engine_manager.fetch_rx = Some(github::fetch_engine_versions_async());
+            app.releases.ask();
         }
 
         mono(
@@ -200,7 +191,7 @@ fn releases_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f
         return widgets::bottom(rect);
     }
 
-    if app.engine_manager.releases.is_empty() {
+    if app.releases.releases().is_empty() {
         let why = if github::builds_for_this_machine() {
             "No engine version published yet."
         } else {
@@ -217,10 +208,11 @@ fn releases_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f
         .map(|e| e.version.clone())
         .collect();
 
-    let releases = app.engine_manager.releases.clone();
+    // One engine downloads at a time.
+    let can_download = app.engine_download.is_none();
     let mut to_download: Option<github::GithubRelease> = None;
 
-    for release in releases.iter().take(4) {
+    for release in app.releases.releases().iter().take(4) {
         let already = installed.contains(&release.tag_name);
         release_row(
             ui,
@@ -228,33 +220,26 @@ fn releases_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f
             [body[0], y, body[2], ROW_H],
             release,
             already,
+            can_download,
             &mut to_download,
         );
         y += ROW_H + 6.0;
     }
 
-    if let Some((done, total)) = app.engine_manager.download_progress {
-        let ratio = if total == 0 {
-            0.0
-        } else {
-            done as f32 / total as f32
-        };
+    if let Some(download) = &app.engine_download {
         progress_row(
             ui,
             t,
             [body[0], y, body[2], 22.0],
             "Downloading engine",
-            ratio,
+            download.ratio(),
         );
     }
 
     if let Some(release) = to_download
         && let Some(asset) = release.editor_asset()
     {
-        let runtime = release.runtime_asset();
-        app.engine_manager.download_progress = Some((0, asset.size));
-        app.engine_manager.download_rx =
-            Some(download::start_download(asset, runtime, &release.tag_name));
+        app.download_engine(&release.tag_name, asset, release.runtime_asset());
     }
 
     widgets::bottom(rect)
@@ -266,6 +251,7 @@ fn release_row(
     rect: [f32; 4],
     release: &github::GithubRelease,
     installed: bool,
+    can_download: bool,
     to_download: &mut Option<github::GithubRelease>,
 ) {
     fill_stroke(ui, rect, t.background, t.border, t.radius_md);
@@ -339,7 +325,9 @@ fn release_row(
                 28.0,
             ],
             &format!("em-dl-{}", release.tag_name),
-            Button::new("Download", ButtonKind::Ghost).icon(Icon::Download),
+            Button::new("Download", ButtonKind::Ghost)
+                .icon(Icon::Download)
+                .enabled(can_download),
         )
         .clicked
         {

@@ -9,6 +9,7 @@
 //! `EngineChoice`: one row of the New Project engine combo.
 
 use crate::services::config::EngineInstall;
+use crate::services::github::GithubAsset;
 
 /// One row of the New Project engine combo.
 #[derive(Debug, Clone)]
@@ -17,11 +18,12 @@ pub enum EngineChoice {
     Installed(EngineInstall),
     /// Remote release that would be downloaded on demand.
     Remote {
+        /// The release's tag.
         version: String,
-        download_url: String,
-        size: u64,
-        runtime_url: Option<String>,
-        runtime_size: Option<u64>,
+        /// The archive holding the editor.
+        editor: GithubAsset,
+        /// The archive holding the runtime, when the release carries one.
+        runtime: Option<GithubAsset>,
     },
 }
 

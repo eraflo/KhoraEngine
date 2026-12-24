@@ -230,7 +230,6 @@ fn local_repo_card(app: &mut HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: 
         let value = app.settings.local_repo_draft.trim();
         app.config.local_engine_repo = (!value.is_empty()).then(|| value.to_owned());
         let _ = app.config.save();
-        app.engine_manager.local_repo = app.config.local_engine_repo.clone().unwrap_or_default();
         app.banner = Some(crate::state::Banner::info("Local engine path saved."));
     }
 

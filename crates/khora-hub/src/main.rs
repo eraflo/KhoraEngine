@@ -36,3 +36,6 @@ mod ui;
 fn main() -> anyhow::Result<()> {
     bootstrap::run()
 }
+
+#[cfg(test)]
+mod tests;

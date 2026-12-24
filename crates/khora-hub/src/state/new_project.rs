@@ -9,32 +9,25 @@
 //! New Project form state. The `EngineChoice` that drives the engine combo
 //! lives beside it.
 
-use crate::services::download;
-use crate::services::github;
-use std::sync::mpsc;
+use super::{GitOptions, StatusLine};
 
 pub use super::engine_choice::EngineChoice;
 
 /// New Project form state.
 pub struct NewProjectState {
+    /// The project's name.
     pub name: String,
+    /// The folder the project's folder is made in.
     pub path: String,
-    pub engine_idx: usize,
-    pub status: Option<String>,
-    pub success: bool,
-
-    pub git_init: bool,
-    pub git_remote: bool,
-    pub remote_repo_name: String,
-    pub remote_private: bool,
-    pub remote_push: bool,
-
-    pub releases: Vec<github::GithubRelease>,
-    pub fetch_rx: Option<mpsc::Receiver<Result<Vec<github::GithubRelease>, String>>>,
-    pub has_fetched_once: bool,
-
-    pub download_rx: Option<mpsc::Receiver<download::DownloadMessage>>,
-    pub download_progress: Option<(u64, u64)>,
+    /// The version of the engine chosen; the first one offered while `None`.
+    ///
+    /// Its place among the choices moves as engines install and releases come.
+    pub engine: Option<String>,
+    /// The source control options.
+    pub git: GitOptions,
+    /// The last thing said about the creation, if any.
+    pub status: Option<StatusLine>,
+    /// Whether the creation waits for the running engine download.
     pub creating_after_download: bool,
 }
 
@@ -46,20 +39,18 @@ impl NewProjectState {
         Self {
             name: String::new(),
             path,
-            engine_idx: 0,
+            engine: None,
+            git: GitOptions::default(),
             status: None,
-            success: false,
-            git_init: true,
-            git_remote: false,
-            remote_repo_name: String::new(),
-            remote_private: true,
-            remote_push: true,
-            releases: Vec::new(),
-            fetch_rx: None,
-            has_fetched_once: false,
-            download_rx: None,
-            download_progress: None,
             creating_after_download: false,
+        }
+    }
+
+    /// Returns the engine chosen among `choices`, if it is still offered.
+    pub(crate) fn chosen<'a>(&self, choices: &'a [EngineChoice]) -> Option<&'a EngineChoice> {
+        match &self.engine {
+            Some(version) => choices.iter().find(|choice| choice.version() == version),
+            None => choices.first(),
         }
     }
 }

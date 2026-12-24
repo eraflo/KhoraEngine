@@ -11,11 +11,9 @@
 use std::path::PathBuf;
 
 use crate::app::HubApp;
-use crate::services::download;
-use crate::services::github;
-use crate::services::project;
 use crate::state::EngineChoice;
 use crate::state::Screen;
+use crate::state::StatusLine;
 use khora_sdk::tool_ui::{Icon, UiBuilder, UiTheme};
 use khora_tool_ui::widgets::paint::eyebrow;
 use khora_tool_ui::widgets::{
@@ -30,9 +28,7 @@ const ROW: f32 = 32.0;
 
 /// Renders the new-project screen.
 pub(crate) fn show_new_project(app: &mut HubApp, ui: &mut dyn UiBuilder) {
-    if !app.new_project.has_fetched_once && app.new_project.fetch_rx.is_none() {
-        app.new_project.fetch_rx = Some(github::fetch_engine_versions_async());
-    }
+    app.releases.ask_once();
 
     let t = crate::ui::theme();
     let r = ui.panel_rect();
@@ -164,12 +160,18 @@ fn show_engine(
     eyebrow(ui, t, [x, y], "Engine");
     y += 20.0;
 
+    let chosen = app
+        .new_project
+        .chosen(choices)
+        .map(|choice| choice.version().to_owned());
     for (i, choice) in choices.iter().enumerate() {
         let (label, meta) = match choice {
             EngineChoice::Installed(e) => (e.version.clone(), "installed".to_owned()),
-            EngineChoice::Remote { version, size, .. } => (
+            EngineChoice::Remote {
+                version, editor, ..
+            } => (
                 version.clone(),
-                format!("download · {} MB", size / 1_000_000),
+                format!("download · {} MB", editor.size / 1_000_000),
             ),
         };
         if radio_card(
@@ -179,11 +181,11 @@ fn show_engine(
             &format!("np-engine-{i}"),
             &label,
             &meta,
-            i == app.new_project.engine_idx,
+            chosen.as_deref() == Some(choice.version()),
         )
         .clicked
         {
-            app.new_project.engine_idx = i;
+            app.new_project.engine = Some(choice.version().to_owned());
         }
         y += 38.0 + 6.0;
     }
@@ -208,15 +210,15 @@ fn show_source_control(
         [x, y, form_w, 24.0],
         "np-git",
         "Initialize a git repository",
-        app.new_project.git_init,
+        app.new_project.git.init,
     )
     .clicked
     {
-        app.new_project.git_init = !app.new_project.git_init;
+        app.new_project.git.init = !app.new_project.git.init;
     }
     y += 28.0;
 
-    if app.new_project.git_init {
+    if app.new_project.git.init {
         // Nesting is shown with a left rule, not indentation alone — it makes
         // the dependency between the options visible.
         let nest_x = x + 26.0;
@@ -228,15 +230,15 @@ fn show_source_control(
             [nest_x, y, form_w - 26.0, 24.0],
             "np-git-remote",
             "Create a GitHub repository",
-            app.new_project.git_remote,
+            app.new_project.git.remote,
         )
         .clicked
         {
-            app.new_project.git_remote = !app.new_project.git_remote;
+            app.new_project.git.remote = !app.new_project.git.remote;
         }
         y += 28.0;
 
-        if app.new_project.git_remote {
+        if app.new_project.git.remote {
             y = show_remote(app, ui, t, nest_x + 26.0, y, form_w);
         }
 
@@ -259,7 +261,7 @@ fn show_remote(
     y += 18.0;
     let inner = input_frame(ui, t, [deep_x, y, form_w - 52.0, ROW], "np-repo", false);
     ui.region_at("np-repo", inner, &mut |ui| {
-        ui.text_edit_singleline(&mut app.new_project.remote_repo_name);
+        ui.text_edit_singleline(&mut app.new_project.git.repo_name);
     });
     y += ROW + 8.0;
 
@@ -269,11 +271,11 @@ fn show_remote(
         [deep_x, y, form_w - 52.0, 24.0],
         "np-private",
         "Private repository",
-        app.new_project.remote_private,
+        app.new_project.git.private,
     )
     .clicked
     {
-        app.new_project.remote_private = !app.new_project.remote_private;
+        app.new_project.git.private = !app.new_project.git.private;
     }
     y += 26.0;
 
@@ -283,11 +285,11 @@ fn show_remote(
         [deep_x, y, form_w - 52.0, 24.0],
         "np-push",
         "Push the initial commit",
-        app.new_project.remote_push,
+        app.new_project.git.push,
     )
     .clicked
     {
-        app.new_project.remote_push = !app.new_project.remote_push;
+        app.new_project.git.push = !app.new_project.git.push;
     }
     y += 26.0;
 
@@ -313,22 +315,19 @@ fn show_progress(
     mut y: f32,
     form_w: f32,
 ) -> f32 {
-    if let Some((done, total_bytes)) = app.new_project.download_progress {
-        let ratio = if total_bytes == 0 {
-            0.0
-        } else {
-            done as f32 / total_bytes as f32
-        };
-        progress_row(ui, t, [x, y, form_w, 22.0], "Downloading engine", ratio);
+    if let Some(download) = &app.engine_download {
+        progress_row(
+            ui,
+            t,
+            [x, y, form_w, 22.0],
+            "Downloading engine",
+            download.ratio(),
+        );
         y += 30.0;
     }
     if let Some(status) = app.new_project.status.as_ref() {
-        let color = if app.new_project.success {
-            t.success
-        } else {
-            t.warning
-        };
-        text(ui, [x, y], status, t.font_size_caption + 1.0, color);
+        let color = if status.success { t.success } else { t.warning };
+        text(ui, [x, y], &status.text, t.font_size_caption + 1.0, color);
         y += 20.0;
     }
     y
@@ -348,7 +347,7 @@ fn show_actions(
     ui.paint_line([x, y], [x + form_w, y], t.separator, 1.0);
     y += 16.0;
 
-    let busy = app.new_project.creating_after_download || app.new_project.download_rx.is_some();
+    let busy = app.new_project.creating_after_download;
     if button(
         ui,
         t,
@@ -388,15 +387,12 @@ fn show_rail(app: &HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f32; 4]) 
     );
 
     let named = !app.new_project.name.trim().is_empty();
-    let git = app.new_project.git_init;
+    let git = app.new_project.git.init;
 
     let engine = app
-        .engine_choices()
-        .get(app.new_project.engine_idx)
-        .map(|c| match c {
-            EngineChoice::Installed(e) => e.version.clone(),
-            EngineChoice::Remote { version, .. } => version.clone(),
-        })
+        .new_project
+        .chosen(&app.engine_choices())
+        .map(|choice| choice.version().to_owned())
         .unwrap_or_else(|| "—".to_owned());
 
     let steps: Vec<(&str, String, StepState)> = vec![
@@ -455,89 +451,44 @@ fn project_dir(app: &HubApp) -> Option<PathBuf> {
     Some(PathBuf::from(parent).join(name.to_lowercase()))
 }
 
+/// Creates the project the form describes, or says in its status why not.
+///
+/// On a release not installed, the creation waits for its download.
 fn handle_create(app: &mut HubApp, choices: &[EngineChoice]) {
     if app.new_project.name.trim().is_empty() {
-        app.new_project.success = false;
-        app.new_project.status = Some("Give the project a name.".into());
+        app.new_project.status = Some(StatusLine::problem("Give the project a name."));
         return;
     }
     if app.new_project.path.trim().is_empty() {
-        app.new_project.success = false;
-        app.new_project.status = Some("Pick a parent directory.".into());
+        app.new_project.status = Some(StatusLine::problem("Pick a parent directory."));
         return;
     }
-    let Some(choice) = choices.get(app.new_project.engine_idx).cloned() else {
-        app.new_project.success = false;
-        app.new_project.status = Some("Pick an engine.".into());
+    let Some(choice) = app.new_project.chosen(choices) else {
+        app.new_project.status = Some(StatusLine::problem("Pick an engine."));
         return;
     };
-
+    // The first one offered may be another by the next click.
+    app.new_project.engine = Some(choice.version().to_owned());
     match choice {
-        EngineChoice::Installed(engine) => create_with_engine(app, engine),
+        EngineChoice::Installed(engine) => app.create_new_project(engine),
         EngineChoice::Remote {
             version,
-            download_url,
-            size,
-            runtime_url,
-            runtime_size,
+            editor,
+            runtime,
         } => {
-            let editor_asset = github::GithubAsset {
-                name: format!("khora-engine-{version}"),
-                browser_download_url: download_url,
-                size,
-            };
-            let runtime_asset = runtime_url.map(|u| github::GithubAsset {
-                name: format!("khora-runtime-{version}"),
-                browser_download_url: u,
-                size: runtime_size.unwrap_or(0),
-            });
-            app.new_project.creating_after_download = true;
-            app.new_project.download_progress = Some((0, size));
-            app.new_project.download_rx = Some(download::start_download(
-                &editor_asset,
-                runtime_asset.as_ref(),
-                &version,
-            ));
-            app.new_project.status = Some("Downloading engine…".into());
-        }
-    }
-}
-
-fn create_with_engine(app: &mut HubApp, engine: crate::services::config::EngineInstall) {
-    let git = app.build_git_init();
-    let parent = PathBuf::from(&app.new_project.path);
-    match project::create_project(&app.new_project.name, &parent, &engine.version, &git) {
-        Ok(root) => {
-            app.new_project.success = true;
-            app.new_project.status = Some(format!("Created at {}", root.display()));
-            app.config
-                .push_recent(&app.new_project.name, &root, &engine.version);
-            let _ = app.config.save();
-            // A project the user just made is theirs: trusted.
-            app.trust_store
-                .decide(&root, khora_sdk::trust::ProjectTrust::Trusted);
-            app.home.cards.forget();
-            match project::launch_editor(&engine.editor_binary, &root) {
-                Ok(()) => {
-                    app.banner = Some(crate::state::Banner::info("Editor launched."));
-                    app.screen = Screen::Home;
-                }
-                Err(e) => {
-                    app.banner = Some(crate::state::Banner::error(format!(
-                        "Project created, but the editor didn't launch: {e}"
-                    )));
-                    // The project exists now: it is on Home, and the form
-                    // would only say its folder is taken.
-                    app.screen = Screen::Home;
-                }
-            }
-        }
-        Err(e) => {
-            app.new_project.success = false;
-            app.new_project.status = Some(format!("Error: {e}"));
-            app.banner = Some(crate::state::Banner::error(format!(
-                "Couldn't create project: {e}"
-            )));
+            app.download_engine(version, editor, runtime.as_ref());
+            let other = app
+                .engine_download
+                .as_ref()
+                .map(|download| download.version())
+                .filter(|running| running != version);
+            app.new_project.status = Some(StatusLine::while_downloading(match other {
+                Some(running) => format!(
+                    "Engine {running} is still downloading: create the project once it is installed."
+                ),
+                None => "Downloading engine…".to_owned(),
+            }));
+            app.new_project.creating_after_download = other.is_none();
         }
     }
 }

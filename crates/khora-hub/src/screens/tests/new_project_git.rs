@@ -1,0 +1,80 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+
+//! **Each source control box of the form changes its own option**, and the
+//! options asked for are the ones the project is made with.
+//!
+//! No test reaches the network: no GitHub session is open.
+
+use khora_tool_ui::testing::RecordingUiBuilder;
+
+use crate::app::HubApp;
+use crate::screens::show_new_project;
+use crate::services::project::GitInit;
+use crate::tests::{ScratchFolder, hub, publish};
+
+/// Returns the form's boxes as `[init, remote, private, push]`.
+fn boxes(app: &HubApp) -> [bool; 4] {
+    let git = &app.new_project.git;
+    [git.init, git.remote, git.private, git.push]
+}
+
+/// Paints the New Project screen once over a 1100 x 720 window, clicking on `click`.
+fn paint(app: &mut HubApp, click: &str) {
+    let mut ui = RecordingUiBuilder::new(1100.0, 720.0).with_click(click);
+    show_new_project(app, &mut ui);
+}
+
+/// **Each box flips its own option, and no other.**
+#[test]
+fn each_source_control_box_flips_its_own_option() {
+    for (place, id) in ["np-git", "np-git-remote", "np-private", "np-push"]
+        .into_iter()
+        .enumerate()
+    {
+        let folder = ScratchFolder::new("git-boxes");
+        let mut app = hub(&folder);
+        publish(&mut app, &["v0.4.0"]);
+        app.new_project.git.remote = true;
+        let mut expected = boxes(&app);
+        expected[place] = !expected[place];
+
+        paint(&mut app, id);
+
+        assert_eq!(boxes(&app), expected, "{id}");
+    }
+}
+
+/// **No repository is made when none is asked for**, even with a GitHub one
+/// still ticked under it; a local one is made when no GitHub one is asked for.
+#[test]
+fn the_repository_made_is_the_one_asked_for() {
+    let folder = ScratchFolder::new("git-asked");
+    let mut app = hub(&folder);
+    assert!(matches!(app.build_git_init(), GitInit::Local));
+
+    app.new_project.git.init = false;
+    app.new_project.git.remote = true;
+    assert!(matches!(app.build_git_init(), GitInit::None));
+
+    assert!(app.banner.is_none(), "nothing went wrong");
+}
+
+/// **A GitHub repository asked for without a session falls back to a local
+/// one**, and a banner says so.
+#[test]
+fn a_github_repository_without_a_session_falls_back_to_a_local_one() {
+    let folder = ScratchFolder::new("git-offline");
+    let mut app = hub(&folder);
+    app.new_project.git.remote = true;
+
+    assert!(matches!(app.build_git_init(), GitInit::Local));
+
+    let banner = app.banner.as_ref().expect("a banner says so");
+    assert!(banner.is_error, "{}", banner.message);
+}
