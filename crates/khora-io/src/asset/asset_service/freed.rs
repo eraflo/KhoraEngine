@@ -67,11 +67,9 @@ impl AssetService {
             self.meanwhile.remove(key);
         }
         for (uuid, _) in &freed {
-            if !self.counts_current(uuid) {
+            if !self.engine_holds(uuid) {
                 self.served.remove(uuid);
-            }
-            if !self.container_in_use(uuid) {
-                self.containers.forget_parts(uuid);
+                self.containers.forget_part(uuid);
             }
             // The container a freed part came from is closed with its last part.
             let container =
@@ -94,6 +92,17 @@ impl AssetService {
     fn container_in_use(&self, container: &AssetUUID) -> bool {
         self.counts_current(container)
             || (self.containers.parts(container)).any(|part| self.counts_current(part))
+    }
+
+    /// Returns whether the engine may hold a copy of `uuid`, as any type: the last
+    /// good one of a changed file is held without being current.
+    fn engine_holds(&self, uuid: &AssetUUID) -> bool {
+        self.counts_current(uuid)
+            || inventory::iter::<AssetValueRegistration>
+                .into_iter()
+                .any(|binding| {
+                    (binding.holds)(&self.store, *uuid) || (binding.is_shed)(&self.store, *uuid)
+                })
     }
 
     /// Returns whether a copy of `uuid`, as any type, is current or served meanwhile.

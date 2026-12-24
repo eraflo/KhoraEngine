@@ -60,9 +60,15 @@ fn installs(generations: &Generations, request: &DecodeRequest) -> bool {
     generations.none_changed_since([request.uuid], request.generation)
 }
 
-/// Notes, as a lease does, that the decode of `key` was turned down.
+/// Notes, as a lease does, that the decode of `key`, filed at the counter's present value, was turned down.
 fn turn_down(queue: &DecodeQueue, key: Key) {
-    queue.generations().abandon(key.0, key.1);
+    let generations = queue.generations();
+    generations.abandon(key.0, key.1, generations.now());
+}
+
+/// Notes, as its lease does, that the decode of `request` was turned down.
+fn turn_down_request(generations: &Generations, request: &DecodeRequest) {
+    generations.abandon(request.uuid, request.type_id, request.generation);
 }
 
 #[test]
@@ -272,6 +278,79 @@ fn a_decode_turned_down_wants_a_reconcile_once_and_is_out_until_it_is_taken() {
     assert!(!queue.is_out(&mesh("a")));
     assert!(queue.is_out(&mesh("b")), "it was not turned down");
     assert!(!queue.take_reconcile());
+}
+
+/// A decode turned down late is not the one filed since: that one stays out, alone.
+#[test]
+fn a_decode_turned_down_late_leaves_the_one_filed_since_out() {
+    let mut queue = DecodeQueue::default();
+    let first = file_and_take(&mut queue, mesh("a"));
+    queue.outdate_all();
+    let second = file_and_take(&mut queue, mesh("a"));
+    assert!(queue.take_reconcile(), "the premise: all was outdated");
+    let generations = queue.generations();
+
+    turn_down_request(&generations, &first);
+    queue.file(mesh("a"));
+    assert!(queue.requests().is_empty(), "the second one is out");
+
+    turn_down_request(&generations, &first);
+    assert!(!queue.take_reconcile(), "the second one is still to come");
+    assert!(queue.is_out(&mesh("a")));
+
+    // Both turned down, whichever is noted last, it is filed again.
+    queue.outdate(&asset("a"));
+    turn_down_request(&generations, &second);
+    turn_down_request(&generations, &first);
+    file_and_take(&mut queue, mesh("a"));
+}
+
+/// Whichever counter its lease reads, a decode filed before a channel is joined is not installed.
+#[test]
+fn a_decode_filed_before_joining_a_channel_is_installed_on_no_counter() {
+    let mut queue = DecodeQueue::default();
+    for _ in 0..5 {
+        queue.outdate(&asset("elsewhere"));
+    }
+    let former = queue.generations();
+    let before = file_and_take(&mut queue, mesh("a"));
+    let generations = Arc::new(Generations::default());
+
+    queue.join(
+        Channel::bounded(4, WhenFull::Reject),
+        Arc::clone(&generations),
+    );
+
+    assert!(!installs(&former, &before));
+    assert!(
+        !installs(&generations, &before),
+        "its stamp is above what the joined counter had reached"
+    );
+}
+
+/// Whichever counter its lease reads, neither queue's decodes are installed after an adoption.
+#[test]
+fn a_decode_filed_before_an_adoption_is_installed_on_no_counter() {
+    for (incoming_ahead, outgoing_ahead) in [(5, 0), (0, 5)] {
+        let mut incoming = DecodeQueue::default();
+        let mut outgoing = DecodeQueue::default();
+        for (queue, ahead) in [(&incoming, incoming_ahead), (&outgoing, outgoing_ahead)] {
+            for _ in 0..ahead {
+                queue.outdate(&asset("elsewhere"));
+            }
+        }
+        let filed = [
+            file_and_take(&mut incoming, mesh("a")),
+            file_and_take(&mut outgoing, mesh("a")),
+        ];
+
+        incoming.adopt(&mut outgoing);
+
+        for request in &filed {
+            assert!(!installs(&incoming.generations(), request));
+            assert!(!installs(&outgoing.generations(), request));
+        }
+    }
 }
 
 #[test]

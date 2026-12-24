@@ -14,7 +14,7 @@
 
 //! The decodes filed for the `loading` family, and which of them are out.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use khora_core::asset::{AssetUUID, DecodeRequest};
@@ -34,8 +34,10 @@ pub(in crate::asset) const REQUEST_BACKLOG: usize = 4096;
 pub(in crate::asset) struct DecodeQueue {
     /// Where the requests are filed.
     requests: Channel<DecodeRequest>,
-    /// The decodes filed and not come back.
-    pending: HashSet<Key>,
+    /// The decodes filed and not come back, each with its stamp.
+    ///
+    /// The stamp tells the one out from one filed before it and turned down since.
+    pending: HashMap<Key, u64>,
     /// Each asset's generation, which a decode in flight holds to.
     generations: Arc<Generations>,
     /// Whether what the references name must be read whole again.
@@ -46,7 +48,7 @@ impl Default for DecodeQueue {
     fn default() -> Self {
         Self {
             requests: Channel::bounded(REQUEST_BACKLOG, WhenFull::Reject),
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             generations: Arc::default(),
             reconcile: false,
         }
@@ -72,15 +74,17 @@ impl DecodeQueue {
         // Asked even of a decode that is not out: a note left behind would
         // file a second one later.
         let turned_down = self.generations.take_abandoned(uuid, type_id);
-        if self.pending.contains(&key) && !turned_down {
+        let out = self.pending.get(&key).copied();
+        if out.is_some() && out != turned_down {
             return;
         }
-        self.pending.insert(key);
+        let generation = self.generations.now();
+        self.pending.insert(key, generation);
         let dropped = self.requests.dropped();
         self.requests.send(DecodeRequest {
             uuid,
             type_id,
-            generation: self.generations.now(),
+            generation,
         });
         if self.requests.dropped() != dropped {
             self.pending.remove(&key);
@@ -91,13 +95,13 @@ impl DecodeQueue {
 
     /// Returns whether a decode of `key` is filed and has not come back.
     pub(in crate::asset) fn is_out(&self, key: &Key) -> bool {
-        self.pending.contains(key)
+        self.pending.contains_key(key)
     }
 
     /// Returns the decodes filed that have not come back.
     #[cfg(test)]
-    pub(in crate::asset) fn out(&self) -> HashSet<Key> {
-        self.pending.clone()
+    pub(in crate::asset) fn out(&self) -> std::collections::HashSet<Key> {
+        self.pending.keys().copied().collect()
     }
 
     /// Records that the decode of `key` came back, whatever it gave.
@@ -117,6 +121,18 @@ impl DecodeQueue {
         self.reconcile = true;
     }
 
+    /// Outdates every decode, those stamped by the counter `former` included.
+    ///
+    /// Such a decode may hold to either: leased before the counters changed, or
+    /// after. Both are moved above every stamp either gave.
+    fn outdate_all_on(&mut self, former: &Generations) {
+        let reached = former.now().max(self.generations.now());
+        former.bump_all_past(reached);
+        self.generations.bump_all_past(reached);
+        self.pending.clear();
+        self.reconcile = true;
+    }
+
     /// Asks for what the references name to be read whole again.
     pub(in crate::asset) fn want_reconcile(&mut self) {
         self.reconcile = true;
@@ -126,9 +142,12 @@ impl DecodeQueue {
     ///
     /// A decode a lease turned down wants one, and is out no more.
     pub(in crate::asset) fn take_reconcile(&mut self) -> bool {
-        for key in self.generations.take_all_abandoned() {
-            self.pending.remove(&key);
-            self.reconcile = true;
+        for (key, filed) in self.generations.take_all_abandoned() {
+            // One filed since is out, and still to come.
+            if self.pending.get(&key) == Some(&filed) {
+                self.pending.remove(&key);
+                self.reconcile = true;
+            }
         }
         std::mem::take(&mut self.reconcile)
     }
@@ -141,8 +160,8 @@ impl DecodeQueue {
     ) {
         self.requests = requests;
         // The stamps on a channel come of the counter its family serves.
-        self.generations = generations;
-        self.outdate_all();
+        let former = std::mem::replace(&mut self.generations, generations);
+        self.outdate_all_on(&former);
     }
 
     /// Swaps channel and counter with `outgoing`, and outdates every decode; neither has one out.
@@ -152,6 +171,6 @@ impl DecodeQueue {
         std::mem::swap(&mut self.requests, &mut outgoing.requests);
         std::mem::swap(&mut self.generations, &mut outgoing.generations);
         outgoing.pending.clear();
-        self.outdate_all();
+        self.outdate_all_on(&outgoing.generations);
     }
 }

@@ -184,15 +184,19 @@ fn a_part_served_again_is_one_part_of_its_file() {
 }
 
 #[test]
-fn a_part_is_found_in_its_file_until_its_parts_are_forgotten() {
+fn a_part_is_found_in_its_file_until_it_is_forgotten() {
     let mut containers = Containers::default();
     containers.keep_open(asset("hero"), opened("hero"), paths(&["hero.bin"]));
     containers.serve_part(asset("hero"), asset("body"));
+    containers.serve_part(asset("hero"), asset("skin"));
     containers.serve_part(asset("villain"), asset("mask"));
 
-    containers.forget_parts(&asset("hero"));
+    containers.forget_part(&asset("body"));
 
-    assert!(parts_of(&containers, "hero").is_empty());
+    assert_eq!(
+        parts_of(&containers, "hero"),
+        HashSet::from([asset("skin")])
+    );
     assert_eq!(containers.holding(&asset("body")), None);
     assert_eq!(containers.holding(&asset("mask")), Some(asset("villain")));
     assert_eq!(open_as(&containers, "hero").as_deref(), Some("hero"));

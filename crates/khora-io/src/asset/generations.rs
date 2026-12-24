@@ -15,7 +15,7 @@
 //! When each asset last changed: what a decode off the frame holds to.
 
 use std::any::TypeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use khora_core::asset::AssetUUID;
@@ -48,20 +48,22 @@ impl Generations {
         files.into_iter().all(|file| self.of(&file) <= filed)
     }
 
-    /// Notes that the decode of `uuid` as `type_id` was turned down: the
-    /// next request for it files it again.
-    pub(crate) fn abandon(&self, uuid: AssetUUID, type_id: TypeId) {
-        self.0.lock_recovered().abandoned.insert((uuid, type_id));
+    /// Notes that the decode of `uuid` as `type_id` filed at `filed` was turned
+    /// down: the next request for it files it again.
+    pub(crate) fn abandon(&self, uuid: AssetUUID, type_id: TypeId, filed: u64) {
+        let mut state = self.0.lock_recovered();
+        let noted = state.abandoned.entry((uuid, type_id)).or_insert(filed);
+        *noted = filed.max(*noted);
     }
 
-    /// Returns whether the decode of `uuid` as `type_id` was turned down since it
-    /// was asked for, forgetting it.
-    pub(crate) fn take_abandoned(&self, uuid: AssetUUID, type_id: TypeId) -> bool {
+    /// Takes the stamp of the last filed decode of `uuid` as `type_id` turned
+    /// down since the last take, if any.
+    pub(crate) fn take_abandoned(&self, uuid: AssetUUID, type_id: TypeId) -> Option<u64> {
         self.0.lock_recovered().abandoned.remove(&(uuid, type_id))
     }
 
-    /// Takes every decode turned down since the last take.
-    pub(crate) fn take_all_abandoned(&self) -> Vec<(AssetUUID, TypeId)> {
+    /// Takes every decode turned down since the last take, with its stamp.
+    pub(crate) fn take_all_abandoned(&self) -> Vec<((AssetUUID, TypeId), u64)> {
         self.0.lock_recovered().abandoned.drain().collect()
     }
 
@@ -91,8 +93,14 @@ impl Generations {
 
     /// Moves every asset to a new generation: the index was replaced.
     pub(crate) fn bump_all(&self) {
+        self.bump_all_past(0);
+    }
+
+    /// Moves every asset to a new generation, above `stamp` too: one another
+    /// counter gave is outdated on this one.
+    pub(crate) fn bump_all_past(&self, stamp: u64) {
         let mut state = self.0.lock_recovered();
-        state.counter += 1;
+        state.counter = state.counter.max(stamp) + 1;
         state.all = state.counter;
     }
 }
@@ -106,8 +114,8 @@ struct State {
     /// The generation every asset was moved to by the last new index.
     all: u64,
     /// The decodes a lease turned down since they were asked for again, by
-    /// asset and type.
-    abandoned: HashSet<(AssetUUID, TypeId)>,
+    /// asset and type, each with the stamp it was filed at.
+    abandoned: HashMap<(AssetUUID, TypeId), u64>,
 }
 
 #[cfg(test)]

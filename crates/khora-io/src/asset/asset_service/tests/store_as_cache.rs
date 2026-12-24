@@ -583,6 +583,63 @@ fn the_parts_of_a_freed_container_are_forgotten_once_none_is_held() {
     assert_eq!(drained_set(&engine.svc()), HashSet::from([file]));
 }
 
+/// Loads the mesh and scene parts of the glTF at `models/tri.gltf` into a new
+/// engine; returns the engine, the glTF, the mesh and the scene.
+fn two_parts_loaded() -> (Engine, AssetUUID, AssetUUID, AssetUUID) {
+    let (gltf, bin) = triangle_gltf("tri.bin");
+    let engine = Engine::new(&[("models/tri.gltf", gltf), ("models/tri.bin", bin)]);
+    engine.svc().register_default_decoders(engine._dir.path());
+    let file = uuid_of("models/tri.gltf");
+    let mesh = AssetUUID::sub_asset(file, "mesh0/prim0");
+    let scene = AssetUUID::sub_asset(file, "scene");
+    assert!(engine.svc().load::<Mesh>(&mesh).is_ok());
+    assert!(engine
+        .svc()
+        .load::<khora_data::scene::PrefabAsset>(&scene)
+        .is_ok());
+    engine.frame();
+    (engine, file, mesh, scene)
+}
+
+/// A change of the file names the parts still held, never one freed.
+#[test]
+fn a_freed_part_is_announced_with_its_container_no_more() {
+    let (engine, file, mesh, scene) = two_parts_loaded();
+
+    free(&engine.store, kinds::MESH, mesh);
+    engine.frame();
+    engine.svc().invalidate(&file);
+    assert_eq!(drained_set(&engine.svc()), HashSet::from([file, scene]));
+
+    let (engine, file, mesh, scene) = two_parts_loaded();
+    free(&engine.store, kinds::MESH, mesh);
+    free(&engine.store, kinds::PREFAB, scene);
+    engine.frame();
+    engine.svc().invalidate(&file);
+    assert_eq!(drained_set(&engine.svc()), HashSet::from([file]));
+}
+
+/// A part whose last good copy is held, not decoded again yet, is still
+/// announced once its container's own copy or another part is freed.
+#[test]
+fn a_part_held_while_its_file_changes_stays_announced() {
+    let (engine, file, part) = whole_and_part_loaded();
+    engine.svc().invalidate(&file);
+    drained_set(&engine.svc());
+    free(&engine.store, kinds::MESH, file);
+    engine.frame();
+    engine.svc().invalidate(&file);
+    assert_eq!(drained_set(&engine.svc()), HashSet::from([file, part]));
+
+    let (engine, file, mesh, scene) = two_parts_loaded();
+    engine.svc().invalidate(&file);
+    drained_set(&engine.svc());
+    free(&engine.store, kinds::MESH, mesh);
+    engine.frame();
+    engine.svc().invalidate(&file);
+    assert_eq!(drained_set(&engine.svc()), HashSet::from([file, scene]));
+}
+
 /// Sheds the copy of `kind` the store holds under `uuid`, as the eviction sheds it.
 fn shed(store: &AssetStore, kind: khora_core::asset::AssetKind, uuid: AssetUUID) {
     let binding =

@@ -88,8 +88,11 @@ impl Containers {
             .map(|(file, _)| *file)
     }
 
-    /// Forgets the parts served from `file`; it stays open if it was.
-    pub(in crate::asset) fn forget_parts(&mut self, file: &AssetUUID) {
-        self.parts.remove(file);
+    /// Forgets `part`, of which the engine holds no copy; its file stays open if it was.
+    pub(in crate::asset) fn forget_part(&mut self, part: &AssetUUID) {
+        self.parts.retain(|_, parts| {
+            parts.remove(part);
+            !parts.is_empty()
+        });
     }
 }

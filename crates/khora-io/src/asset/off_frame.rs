@@ -239,7 +239,7 @@ impl AssetDecoding for ServiceDecoding {
             Lease::new(move || {
                 let holds = generations.none_changed_since(read.iter().copied(), filed);
                 if !holds {
-                    generations.abandon(uuid, type_id);
+                    generations.abandon(uuid, type_id, filed);
                 }
                 holds
             })
@@ -249,7 +249,7 @@ impl AssetDecoding for ServiceDecoding {
             Lease::new(move || {
                 let holds = generations.nothing_changed_since(filed);
                 if !holds {
-                    generations.abandon(uuid, type_id);
+                    generations.abandon(uuid, type_id, filed);
                 }
                 holds
             })
