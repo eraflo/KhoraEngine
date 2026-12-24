@@ -388,6 +388,8 @@ fn show_rail(app: &HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f32; 4]) 
 
     let named = !app.new_project.name.trim().is_empty();
     let git = app.new_project.git.init;
+    // Without a session the repository is a local one.
+    let on_github = app.new_project.git.remote && app.settings.auth.is_connected();
 
     let engine = app
         .new_project
@@ -416,11 +418,12 @@ fn show_rail(app: &HubApp, ui: &mut dyn UiBuilder, t: &UiTheme, rect: [f32; 4]) 
         ),
         (
             "git init",
-            if git {
-                "+ GitHub remote".to_owned()
-            } else {
-                "skipped".to_owned()
-            },
+            match (git, on_github) {
+                (false, _) => "skipped",
+                (true, false) => "local repository",
+                (true, true) => "+ GitHub remote",
+            }
+            .to_owned(),
             if git {
                 StepState::Current
             } else {

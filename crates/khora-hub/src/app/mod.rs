@@ -20,9 +20,10 @@ use khora_tool_ui::widgets::LoadingScreen;
 use khora_tool_ui::widgets::film::Film;
 
 use crate::services::config::{EngineInstall, HubConfig, RecentProject};
+use crate::services::git;
 use crate::services::github;
-use crate::services::github::GithubAsset;
 use crate::services::github::auth;
+use crate::services::github::{CreatedRepo, GithubAsset};
 use crate::services::project;
 use crate::state::{
     AuthState, Banner, EngineChoice, EngineDownload, EngineManagerState, HomeState,
@@ -322,11 +323,22 @@ impl HubApp {
 
     /// Returns the [`project::GitInit`] the user's Git options ask for.
     ///
-    /// Creates the GitHub repository when a remote is asked for. Without a
-    /// GitHub session, or when the creation fails, it falls back to a local
-    /// repository and says so in a banner.
-    pub(crate) fn build_git_init(&mut self) -> project::GitInit {
+    /// Creates the GitHub repository when a remote is asked for, with
+    /// `create_repo`: from a token, its name and whether it is private.
+    /// Without a GitHub session, or when the creation fails, it falls back to
+    /// a local repository; without `git` on this machine, to none. A banner
+    /// says so.
+    pub(crate) fn build_git_init(
+        &mut self,
+        create_repo: impl FnOnce(&str, &str, bool) -> anyhow::Result<CreatedRepo>,
+    ) -> project::GitInit {
         if !self.new_project.git.init {
+            return project::GitInit::None;
+        }
+        if !git::git_available() {
+            self.banner = Some(Banner::error(
+                "git is not installed: the project has no repository.",
+            ));
             return project::GitInit::None;
         }
         if !self.new_project.git.remote {
@@ -343,7 +355,7 @@ impl HubApp {
         } else {
             self.new_project.git.repo_name.clone()
         };
-        match github::create_repo(&token, &repo_name, self.new_project.git.private) {
+        match create_repo(&token, &repo_name, self.new_project.git.private) {
             Ok(repo) => {
                 self.banner = Some(Banner::info(format!(
                     "Created GitHub repo {}",
@@ -363,6 +375,33 @@ impl HubApp {
         }
     }
 
+    /// Writes the New Project form's project, pinned to engine `version`, and returns its folder.
+    ///
+    /// Its repository comes last: a project refused leaves none on GitHub. One
+    /// that cannot be made is said in a banner, and the project stays.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the project cannot be written, as [`project::create_project`] says.
+    pub(crate) fn write_new_project(
+        &mut self,
+        version: &str,
+        create_repo: impl FnOnce(&str, &str, bool) -> anyhow::Result<CreatedRepo>,
+    ) -> anyhow::Result<PathBuf> {
+        let parent = PathBuf::from(&self.new_project.path);
+        let root = project::create_project(&self.new_project.name, &parent, version)?;
+
+        let git = self.build_git_init(create_repo);
+        if let Err(e) = project::init_git(&root, &self.new_project.name, &git) {
+            log::warn!(
+                "The repository of '{}' is not complete: {e}",
+                root.display()
+            );
+            self.banner = Some(Banner::error(format!("Git setup failed: {e}")));
+        }
+        Ok(root)
+    }
+
     /// Creates the New Project form's project with `engine`, trusts it and opens it.
     ///
     /// What came of it is said in the form's status and in a banner. Once the
@@ -370,11 +409,9 @@ impl HubApp {
     /// not launch: the form would only say its folder is taken.
     pub(crate) fn create_new_project(&mut self, engine: &EngineInstall) {
         self.new_project.creating_after_download = false;
+        self.banner = None;
 
-        let git = self.build_git_init();
-        let name = &self.new_project.name;
-        let parent = PathBuf::from(&self.new_project.path);
-        let root = match project::create_project(name, &parent, &engine.version, &git) {
+        let root = match self.write_new_project(&engine.version, github::create_repo) {
             Ok(root) => root,
             Err(e) => {
                 self.new_project.status = Some(StatusLine::problem(format!("Error: {e}")));
@@ -382,7 +419,8 @@ impl HubApp {
                 return;
             }
         };
-        self.config.push_recent(name, &root, &engine.version);
+        self.config
+            .push_recent(&self.new_project.name, &root, &engine.version);
         let _ = self.config.save();
         // A project the user just made is theirs: trusted.
         self.trust_store
@@ -391,7 +429,12 @@ impl HubApp {
 
         self.new_project.status = Some(StatusLine::done(format!("Created at {}", root.display())));
         self.banner = Some(match project::launch_editor(&engine.editor_binary, &root) {
-            Ok(()) => Banner::info("Editor launched."),
+            // What went wrong with the repository is said nowhere else.
+            Ok(()) => self
+                .banner
+                .take()
+                .filter(|banner| banner.is_error)
+                .unwrap_or_else(|| Banner::info("Editor launched.")),
             Err(e) => Banner::error(format!(
                 "Project created, but the editor didn't launch: {e}"
             )),

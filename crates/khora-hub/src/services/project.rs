@@ -59,19 +59,14 @@ pub enum GitInit {
 ///
 /// `src/` holds native Rust compiled into the game binary; `assets/scripts/`
 /// holds the Ergon gameplay scripts, data the engine compiles and hot-reloads.
-/// Git is initialised as `git` asks; a Git failure is logged, not returned.
+/// It has no Git repository: [`init_git`] makes it.
 /// Returns the project root, `<parent>/<name>` with the name sanitised.
 ///
 /// # Errors
 ///
 /// Fails when the sanitised name is empty, the folder already exists, or a
 /// file cannot be written.
-pub fn create_project(
-    name: &str,
-    parent: &Path,
-    engine_version: &str,
-    git: &GitInit,
-) -> Result<PathBuf> {
+pub fn create_project(name: &str, parent: &Path, engine_version: &str) -> Result<PathBuf> {
     // Strips path separators, so the project cannot land outside `parent`.
     let safe_name = sanitize_name(name);
     if safe_name.is_empty() {
@@ -135,19 +130,17 @@ pub fn create_project(
     // The editor creates the default scene (`assets/scenes/default.kscene`)
     // on first open when it is missing.
 
-    // Git is best-effort: the project exists whether or not it succeeds.
-    if !matches!(git, GitInit::None)
-        && let Err(e) = init_git(&root, name, git)
-    {
-        log::warn!("Git initialization failed (non-fatal): {e}");
-    }
-
     Ok(root)
 }
 
-fn init_git(root: &Path, project_name: &str, git: &GitInit) -> Result<()> {
-    if !git::git_available() {
-        anyhow::bail!("`git` not found on PATH — skipping repo initialization");
+/// Makes the Git repository `git` asks for of the project at `root`, its files committed.
+///
+/// # Errors
+///
+/// Fails when a `git` command does; what the former ones did stays.
+pub(crate) fn init_git(root: &Path, project_name: &str, git: &GitInit) -> Result<()> {
+    if matches!(git, GitInit::None) {
+        return Ok(());
     }
 
     git::init_with_initial_commit(root, project_name, &format!("{project_name}@khora.local"))?;
@@ -535,7 +528,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&parent);
         std::fs::create_dir_all(&parent)?;
 
-        let written = create_project("Lantern", &parent, "0.3.0", &GitInit::None)
+        let written = create_project("Lantern", &parent, "0.3.0")
             .and_then(|root| Ok(read_project_json(&root)?));
         let _ = std::fs::remove_dir_all(&parent);
 
@@ -559,7 +552,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&parent);
         std::fs::create_dir_all(&parent)?;
 
-        let written = create_project("Lantern", &parent, "0.3.0", &GitInit::None)
+        let written = create_project("Lantern", &parent, "0.3.0")
             .and_then(|root| Ok(std::fs::read_to_string(root.join(".gitignore"))?));
         let _ = std::fs::remove_dir_all(&parent);
 
