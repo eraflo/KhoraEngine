@@ -20,4 +20,5 @@ mod cost;
 mod fixtures;
 mod mixing;
 mod priority;
+mod unplayable;
 mod voices;

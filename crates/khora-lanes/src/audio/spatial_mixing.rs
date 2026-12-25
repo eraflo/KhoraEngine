@@ -129,6 +129,12 @@ impl Lane for SpatialMixingLane {
             })?;
         let view = inputs.view;
         let stream = inputs.mix_bus.stream_info();
+        if !stream.is_playable() {
+            return Err(LaneError::InvalidInput {
+                expected: "a stream with a channel and a sample rate",
+                received: format!("{stream:?}"),
+            });
+        }
         let channels = stream.channels as usize;
         self.block.clear();
         self.block.resize(FRAMES_PER_TICK * channels, 0.0);
@@ -214,21 +220,29 @@ pub struct SpatialMixingInputs<'f> {
 
 /// Returns whether `source` is heard this frame.
 ///
-/// It is started or plays by itself, has frames left, and sits at a finite
-/// place with a finite volume.
+/// It can be heard, is started or plays by itself, and has frames left.
 fn plays(source: &AudioSourceSnapshot) -> bool {
     let frames = frames_of(source);
     let before_its_end = starting_state(source)
         .is_some_and(|state| source.looping || (!state.ended && state.cursor < frames as f64));
+    before_its_end && can_be_heard(source)
+}
+
+/// Returns whether `source` has a sound to play, and a finite place and volume to play it at.
+fn can_be_heard(source: &AudioSourceSnapshot) -> bool {
     let placed = [source.position.x, source.position.y, source.position.z]
         .iter()
         .all(|axis| axis.is_finite());
-    before_its_end && frames > 0 && placed && source.volume.is_finite()
+    frames_of(source) > 0 && placed && source.volume.is_finite()
 }
 
-/// Returns the number of frames in `source`'s sound; zero for an empty one.
+/// Returns the number of frames `source`'s sound can play; zero for an empty
+/// one, or one with no sample rate.
 fn frames_of(source: &AudioSourceSnapshot) -> usize {
     let sound = &source.handle;
+    if sound.sample_rate == 0 {
+        return 0;
+    }
     sound
         .samples
         .len()
@@ -257,10 +271,11 @@ fn starting_state(source: &AudioSourceSnapshot) -> Option<PlaybackState> {
     }
 }
 
-/// Returns what `source` reports while its sound has no frame to play.
+/// Returns what `source` reports while it [cannot be heard](can_be_heard).
 ///
-/// The sound has not landed yet, or is empty: the state it holds is kept,
-/// unchanged, when that is its starting state; otherwise `None`.
+/// Its sound has not landed yet or has no frame to play, or the source is at
+/// no finite place or volume: the state it holds is kept, unchanged, when that
+/// is its starting state; otherwise `None`.
 fn waiting(source: &AudioSourceSnapshot, starting: &PlaybackState) -> Option<PlaybackState> {
     source.state.clone().filter(|held| held == starting)
 }
@@ -315,7 +330,7 @@ fn mix_voice(
     let sound = &source.handle;
     let frames = frames_of(source);
     let channels = stream.channels as usize;
-    if frames == 0 || channels == 0 {
+    if !can_be_heard(source) {
         return waiting(source, &state);
     }
     if state.ended {
@@ -339,14 +354,15 @@ fn mix_voice(
             cursor %= end;
         }
         let at = cursor.floor() as usize;
-        let next = (at + 1) % frames;
-        let (first, second) = match (
-            sound.samples.get(at * sound_channels),
-            sound.samples.get(next * sound_channels),
-        ) {
-            (Some(first), Some(second)) => (*first, *second),
-            _ => return None,
+        let &first = sound.samples.get(at * sound_channels)?;
+        // After its last frame, a loop goes on to its first, a one-shot to silence.
+        let next = match at + 1 {
+            next if next < frames => Some(next),
+            _ => source.looping.then_some(0),
         };
+        let second = next
+            .and_then(|next| sound.samples.get(next * sound_channels).copied())
+            .unwrap_or(0.0);
         if audible {
             let sample = first + (second - first) * cursor.fract() as f32;
             let out = frame * channels;
@@ -376,7 +392,7 @@ fn playback_ratio(source: &AudioSourceSnapshot, stream: &StreamInfo) -> f64 {
 fn advance_voice(source: &AudioSourceSnapshot, stream: &StreamInfo) -> Option<PlaybackState> {
     let state = starting_state(source)?;
     let frames = frames_of(source) as f64;
-    if frames == 0.0 {
+    if !can_be_heard(source) {
         return waiting(source, &state);
     }
     if state.ended {

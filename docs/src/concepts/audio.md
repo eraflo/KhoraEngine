@@ -145,6 +145,15 @@ level's cap. Every other playing source is virtual: its cursor advances by
 rate over the stream's. A source's cursor is an `f64`, so a long track does not
 drift off its rate as an `f32` would after a few minutes.
 
+**Between two frames** of a sound, the lane blends them. After its last frame a
+loop blends into its first, which it plays next; a one-shot fades to silence.
+
+**What cannot be heard stays put.** A source at no finite place or volume, or
+whose sound has no sample rate, is neither mixed nor advanced: its state waits, as
+it does for a sound that has not landed. A stream with no channel or no sample rate
+fails the lane's run, which pushes nothing and reports no state, so no source is
+stopped by it; the CPAL backend refuses to open such a device.
+
 **Cost.** The lane prices a run as a fixed block cost plus about 4 µs per mixed
 voice and 50 ns per virtual one, all on the host.
 

@@ -158,6 +158,19 @@ mod tests {
         bytes
     }
 
+    /// **A WAV announcing no channel or no sample rate is refused**: nothing
+    /// could play it.
+    #[test]
+    fn a_wav_with_no_channel_or_no_rate_is_refused() {
+        // Where the header holds each: a `u16`, then a `u32`.
+        for (field, bytes) in [("channel", 22..24), ("sample rate", 24..28)] {
+            let mut file = wav_of(16);
+            assert!(WavDecoder::new().load(&file).is_ok());
+            file[bytes].fill(0);
+            assert!(WavDecoder::new().load(&file).is_err(), "no {field}");
+        }
+    }
+
     /// Limits that stop nothing but a decode past `max_decoded_bytes`.
     fn decoded_at_most(max_decoded_bytes: u64) -> Limits {
         Limits {

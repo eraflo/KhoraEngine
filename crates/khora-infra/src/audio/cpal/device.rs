@@ -44,6 +44,11 @@ impl AudioDevice for CpalAudioDevice {
             channels: config.channels(),
             sample_rate: config.sample_rate(),
         };
+        if !stream_info.is_playable() {
+            return Err(anyhow!(
+                "The default output device offers no usable format: {stream_info:?}"
+            ));
+        }
 
         let bus_for_callback = Arc::clone(&mix_bus);
         let audio_callback = move |output_buffer: &mut [f32], _: &cpal::OutputCallbackInfo| {

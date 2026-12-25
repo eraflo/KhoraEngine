@@ -40,6 +40,13 @@ pub struct StreamInfo {
     pub sample_rate: u32,
 }
 
+impl StreamInfo {
+    /// Returns whether sound can be played on the stream: it has a channel and a sample rate.
+    pub fn is_playable(&self) -> bool {
+        self.channels > 0 && self.sample_rate > 0
+    }
+}
+
 /// Factory for an audio output stream.
 ///
 /// The device is consumed during [`AudioDevice::open`] — backends store
@@ -63,4 +70,24 @@ pub trait AudioStream: Send + Sync {
     ///
     /// May differ from the bus's nominal info if the hardware imposed a format.
     fn stream_info(&self) -> StreamInfo;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stream with no channel, or no sample rate, plays nothing.
+    #[test]
+    fn a_stream_needs_a_channel_and_a_rate_to_play() {
+        let playable = |channels, sample_rate| {
+            StreamInfo {
+                channels,
+                sample_rate,
+            }
+            .is_playable()
+        };
+        assert!(playable(1, 44_100));
+        assert!(!playable(0, 44_100));
+        assert!(!playable(2, 0));
+    }
 }

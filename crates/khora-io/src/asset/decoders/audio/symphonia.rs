@@ -87,6 +87,9 @@ impl AssetDecoder<SoundData> for SymphoniaDecoder {
             .codec_params
             .channels
             .ok_or_else(|| anyhow!("Unknown channel count"))?;
+        if sample_rate == 0 || channels.count() == 0 {
+            return Err(anyhow!("{} channels at {sample_rate} Hz", channels.count()).into());
+        }
 
         let dec_opts: DecoderOptions = Default::default();
         let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &dec_opts)?;
@@ -188,6 +191,23 @@ mod tests {
         }
         writer.finalize().expect("the WAV is finished");
         bytes
+    }
+
+    /// **A sound announcing no channel or no sample rate is never decoded**:
+    /// nothing could play it.
+    ///
+    /// Symphonia itself panics on some of them; the asset reader catches a
+    /// decoder's panic and refuses the file.
+    #[test]
+    fn a_sound_with_no_channel_or_no_rate_is_never_decoded() {
+        // Where the WAV header holds each: a `u16`, then a `u32`.
+        for (field, bytes) in [("channel", 22..24), ("sample rate", 24..28)] {
+            let mut file = wav_of(16);
+            assert!(SymphoniaDecoder.load(&file).is_ok());
+            file[bytes].fill(0);
+            let decoded = std::panic::catch_unwind(|| SymphoniaDecoder.load(&file));
+            assert!(!matches!(decoded, Ok(Ok(_))), "no {field}");
+        }
     }
 
     /// Limits that stop nothing but a decode past `max_decoded_bytes`.

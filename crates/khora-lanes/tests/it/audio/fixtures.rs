@@ -230,12 +230,9 @@ pub struct CapturedMix {
 }
 
 impl CapturedMix {
-    pub fn new(channels: u16) -> Self {
+    pub fn new(info: StreamInfo) -> Self {
         Self {
-            info: StreamInfo {
-                channels,
-                sample_rate: RATE,
-            },
+            info,
             last: Mutex::new(Vec::new()),
             blocks: AtomicUsize::new(0),
         }
@@ -362,7 +359,16 @@ impl Mixer {
     /// A mixer on a stream of `channels` channels, its runtime holding the bus
     /// as the engine registers it.
     pub fn new(channels: u16) -> Self {
-        let bus = Arc::new(CapturedMix::new(channels));
+        Self::on_stream(StreamInfo {
+            channels,
+            sample_rate: RATE,
+        })
+    }
+
+    /// A mixer on the stream `info`, its runtime holding the bus as
+    /// [`new`](Self::new) does.
+    pub fn on_stream(info: StreamInfo) -> Self {
+        let bus = Arc::new(CapturedMix::new(info));
         let mut runtime = Runtime::new();
         runtime
             .resources
