@@ -171,6 +171,11 @@ the index is unreadable, or there is neither a pack nor `assets/`. The boot then
 the pack's scripts to compile — or the loose files to index and their scripts to compile — and startup
 waits on each through `Readiness` (`startup_ready` fires once they landed). `run_default()` does all of it.
 
+A file format of the game's own is an **asset kind**, declared with the SDK's paths alone
+(`register_asset_kind!`, `AssetValueRegistration`, `AssetDecoder` + `DecoderRegistration`,
+`register_asset_ref!`): the engine then loads, reloads, saves and frees it as its own. Follow the engine
+book's `how-to/add-an-asset-kind.md`.
+
 Without `open_game_assets`, `khora_sdk::scripts::mount(runtime, &assets_root)` mounts a folder's
 scripts alone; one mounted in the bootstrap closure is compiled before `setup`, so `setup` can attach
 its behaviors (the sandbox does this).

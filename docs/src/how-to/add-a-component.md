@@ -189,6 +189,16 @@ right again leaves the list at the next frame. A problem is logged once when it
 appears and once when it is fixed, not every frame; a field going from one bad
 value to another stays one problem.
 
+What an *entity* lacks shows in no single value: a mesh whose entity has no
+material is a good mesh that nothing lit draws. Such a check is submitted apart,
+as an `EntityCheckRegistration` (`khora_data::ecs`): a name, and a
+`fn(&World) -> Vec<EntityProblem>` returning each entity at fault and the component
+to show the problem under. It runs with the others, on the same terms. Its message
+stays the same while the problem lasts: it is what tells the problem from another
+on the same component, so put no changing number in it. Make its
+query match the entities at fault alone, so that a healthy world costs nothing.
+`khora-data/src/render/mesh_without_material.rs` is the example to copy.
+
 ## Step 6 — Place the file and re-export it
 
 Put the file next to the other components in

@@ -168,10 +168,11 @@ pub use khora_io::asset::signing::{PackKey, PackSealError, PackSigner, SignedMan
 pub use khora_io::asset::{extension_for_kind, kind_of_path};
 pub use khora_io::asset::{install_indexing, IndexHub, IndexOutcome};
 pub use khora_io::asset::{
-    AssetChangeEvent, AssetChangeKind, AssetIdRegistry, AssetIo, AssetReader, AssetService,
-    AssetWatch, AssetWatcher, AssetWriter, FileLoader, FileSystemResolver, IndexBuilder,
-    LeftOutFile, LeftOutReason, MeshDispatcher, PackBuilder, PackHeader, PackLoader, PackOutput,
-    PackProgress, PACK_FORMAT_VERSION, PACK_HEADER_SIZE, PACK_MAGIC,
+    AssetChangeEvent, AssetChangeKind, AssetDecoder, AssetIdRegistry, AssetIo, AssetReader,
+    AssetService, AssetWatch, AssetWatcher, AssetWriter, DecoderRegistration, FileLoader,
+    FileSystemResolver, IndexBuilder, LeftOutFile, LeftOutReason, MeshDispatcher, PackBuilder,
+    PackHeader, PackLoader, PackOutput, PackProgress, PACK_FORMAT_VERSION, PACK_HEADER_SIZE,
+    PACK_MAGIC,
 };
 /// The file-system helpers the tools share: resolving paths, atomic writes,
 /// bounded reads, walking a tree.

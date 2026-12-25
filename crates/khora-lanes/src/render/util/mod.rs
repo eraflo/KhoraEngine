@@ -60,7 +60,7 @@ macro_rules! lock_or_log {
         match $expr {
             Ok(g) => g,
             Err(_) => {
-                log::error!("{}: lock poisoned", $ctx);
+                $crate::__log::error!("{}: lock poisoned", $ctx);
                 return;
             }
         }
@@ -69,7 +69,7 @@ macro_rules! lock_or_log {
         match $expr {
             Ok(g) => g,
             Err(_) => {
-                log::error!("{}: lock poisoned", $ctx);
+                $crate::__log::error!("{}: lock poisoned", $ctx);
                 return $default;
             }
         }

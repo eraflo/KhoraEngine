@@ -420,11 +420,11 @@ macro_rules! register_pass {
     ($slot:ty, after = [$($after:ty),* $(,)?]) => {
         const _: () = {
             fn take(
-                deck: &mut khora_core::lane::OutputDeck,
+                deck: &mut $crate::__core::lane::OutputDeck,
             ) -> Option<$crate::render::PassContribution> {
                 deck.take::<$slot>().0
             }
-            inventory::submit! {
+            $crate::__inventory::submit! {
                 $crate::render::PassRegistration {
                     name: stringify!($slot),
                     type_id: std::any::TypeId::of::<$slot>,

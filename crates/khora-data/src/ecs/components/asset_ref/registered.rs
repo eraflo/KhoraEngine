@@ -30,21 +30,22 @@ use khora_core::renderer::api::gpu_scene::Mesh;
 #[macro_export]
 macro_rules! register_asset_ref {
     ($asset:ty, domain = $domain:ident, default = $default:expr $(,)?) => {
+        // Items are seen by the caller's `$default`: `__` keeps them off its names.
         const _: () = {
             /// The name the reference is saved and registered under.
-            const NAME: &str = concat!("AssetRef<", stringify!($asset), ">");
+            const __NAME: &str = concat!("AssetRef<", stringify!($asset), ">");
 
             /// The schema of the reference's positional form, traced once: the
             /// schema of the reference as a field holds it.
-            static SCHEMA: ::std::sync::OnceLock<$crate::scene::schema::Traced> =
+            static __SCHEMA: ::std::sync::OnceLock<$crate::scene::schema::Traced> =
                 ::std::sync::OnceLock::new();
 
             /// Returns what the trace of the reference's positional form says.
-            fn schema() -> &'static $crate::scene::schema::Traced {
-                $crate::scene::schema::traced_once::<$crate::ecs::AssetRef<$asset>>(&SCHEMA, NAME, &[])
+            fn __schema() -> &'static $crate::scene::schema::Traced {
+                $crate::scene::schema::traced_once::<$crate::ecs::AssetRef<$asset>>(&__SCHEMA, __NAME, &[])
             }
 
-            inventory::submit! {
+            $crate::__inventory::submit! {
                 $crate::ecs::ComponentDomainRegistration {
                     register: |world| {
                         world.register_component::<$crate::ecs::AssetRef<$asset>>(
@@ -54,10 +55,10 @@ macro_rules! register_asset_ref {
                 }
             }
 
-            inventory::submit! {
+            $crate::__inventory::submit! {
                 $crate::scene::ComponentRegistration {
                     type_id: ::std::any::TypeId::of::<$crate::ecs::AssetRef<$asset>>(),
-                    type_name: NAME,
+                    type_name: __NAME,
                     // One of several forms, not a struct of fields. See `ComponentShape`.
                     shape: $crate::scene::ComponentShape::Opaque,
                     provenance: $crate::ecs::ComponentProvenance::Authored,
@@ -65,11 +66,11 @@ macro_rules! register_asset_ref {
                     resumable: false,
                     column_to_record: |column, row, references| {
                         $crate::ecs::__asset_ref_forms::to_record::<$asset>(
-                            NAME, column, row, references,
+                            __NAME, column, row, references,
                         )
                     },
                     stage: $crate::ecs::__asset_ref_forms::stage::<$asset>,
-                    traced: schema,
+                    traced: __schema,
                     column_to_snapshot: $crate::ecs::__asset_ref_forms::to_snapshot::<$asset>,
                     stage_snapshot: $crate::ecs::__asset_ref_forms::stage_snapshot::<$asset>,
                     create_default: |world, entity| {
@@ -88,15 +89,15 @@ macro_rules! register_asset_ref {
                 }
             }
 
-            inventory::submit! {
+            $crate::__inventory::submit! {
                 $crate::assets::AssetReferenceRegistration::component::<$crate::ecs::AssetRef<$asset>>(
-                    NAME,
-                    || schema().names_assets,
+                    __NAME,
+                    || __schema().names_assets,
                 )
             }
 
-            inventory::submit! {
-                $crate::ecs::AssetRefComponent::of::<$asset>(NAME)
+            $crate::__inventory::submit! {
+                $crate::ecs::AssetRefComponent::of::<$asset>(__NAME)
             }
         };
     };

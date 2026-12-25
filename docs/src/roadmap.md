@@ -4,11 +4,13 @@ The phased development plan for Khora. Six phases, multi-year horizon.
 
 - Document — Khora Roadmap v1.1
 - Status — Living
-- Date — October 2026
+- Date — December 2026
 
 ---
 
 ## Contents
+
+- What comes next
 
 1. Phase 1 — Foundational architecture
 2. Phase 2 — Scene, assets, basic capabilities
@@ -17,6 +19,31 @@ The phased development plan for Khora. Six phases, multi-year horizon.
 5. Phase 5 — Advanced intelligence
 6. Phase 6 — Native physics
 7. Closed milestones (historical)
+
+---
+
+## What comes next
+
+The phases below group the work by subject. This is the order it is done in:
+each step stands on the ones before it.
+
+1. **Close the asset pipeline.** One way to declare a kind of asset, for the
+   engine and for a game
+   ([How-to: add an asset kind](./how-to/add-an-asset-kind.md)).
+2. **A round of bug fixes** in the base: audio, UI images, game saves.
+3. **The core of the ECS.** Decide how pages follow the semantic domains, then
+   let a marker component be added without moving its entity to another page.
+4. **Layered saves and a new prefab model.** A save becomes a sheet laid over
+   the scene, and a prefab a stamp with parameters.
+5. **Ergon.** Scripts become a kind of asset like the others; then enums, a
+   complete `await`, sounds and input bindings from a script.
+6. **A trial game** in `examples/sandbox`, all its gameplay in Ergon: the real
+   load the design has not met yet.
+7. **The SDK, a UI system, then a new editor** built with it. Undo, the material
+   editor and the DCC panels come with that editor.
+
+Skeletal animation, networking and XR come after, unless the trial game needs one
+of them sooner.
 
 ---
 
@@ -199,20 +226,20 @@ what each means.
 **Goal:** Replace the third-party solver with a native Khora solver implementing cutting-edge physical simulation research.
 
 ### Pillar 1 — unified simulation, MPM
-- #300 **Unified simulation (MLS-MPM).** Implement *MLS-MPM: Moving Least Squares Material Point Method* for unified simulation of snow, sand, and fluids. Target: pure algorithmic interaction between disparate materials.
-- #301 **Sparse volume physics (NanoVDB).** Integrate NanoVDB (OpenVDB) for GPU-accelerated sparse volume simulation (fire, smoke, large-scale explosions).
+- **Unified simulation (MLS-MPM).** Implement *MLS-MPM: Moving Least Squares Material Point Method* for unified simulation of snow, sand, and fluids. Target: pure algorithmic interaction between disparate materials.
+- **Sparse volume physics (NanoVDB).** Integrate NanoVDB (OpenVDB) for GPU-accelerated sparse volume simulation (fire, smoke, large-scale explosions).
 
 ### Pillar 2 — robust constraints and collision
-- #302 **Incremental Potential Contact (IPC).** Integrate *Incremental Potential Contact* (Li et al. 2020) to guarantee intersection-free and inversion-free simulation. Focus: eliminating clipping in soft-bodies and high-speed collisions.
-- #303 **Stable constraints (XPBD and ADMM).** Combine XPBD for stability with ADMM optimization for complex hard constraints and heterogeneous materials.
+- **Incremental Potential Contact (IPC).** Integrate *Incremental Potential Contact* (Li et al. 2020) to guarantee intersection-free and inversion-free simulation. Focus: eliminating clipping in soft-bodies and high-speed collisions.
+- **Stable constraints (XPBD and ADMM).** Combine XPBD for stability with ADMM optimization for complex hard constraints and heterogeneous materials.
 
 ### Pillar 3 — soft-body and Gaussian dynamics
-- #304 **High-speed soft bodies (Projective Dynamics).** Study Projective Dynamics for real-time muscle and flesh simulation with implicit stability.
-- #305 **Differentiable and Gaussian physics.** Explore PhysGaussian and DiffTaichi for physics-integrated Gaussian splatting and differentiable simulation.
+- **High-speed soft bodies (Projective Dynamics).** Study Projective Dynamics for real-time muscle and flesh simulation with implicit stability.
+- **Differentiable and Gaussian physics.** Explore PhysGaussian and DiffTaichi for physics-integrated Gaussian splatting and differentiable simulation.
 
 ### Pillar 4 — intelligent characters and neural simulation
-- #306 **Learning-based character motion (DeepMimic).** Research DeepMimic for physics-based character animation using reinforcement learning.
-- #307 **Graph network simulation.** Analysis of *Learning to Simulate Complex Physics with Graph Networks* (DeepMind) for complex particle-based interactions.
+- **Learning-based character motion (DeepMimic).** Research DeepMimic for physics-based character animation using reinforcement learning.
+- **Graph network simulation.** Analysis of *Learning to Simulate Complex Physics with Graph Networks* (DeepMind) for complex particle-based interactions.
 
 ### Implementation and transition
 
@@ -223,9 +250,9 @@ implement `PhysicsProvider` yet — nothing stitches the three stages into a wor
 the engine can step, and Rapier is what runs. It is also almost entirely
 untested, which is the near-term risk on this pillar.
 
-- #308 Implement Custom Khora-Solver v1 (rigid body + XPBD core)
-- #309 Transition `PhysicsAgent` and lanes to the native solver (since 2026-11, the `physics` family)
-- #310 Performance match and exceed against the previous third-party backend
+- Implement Custom Khora-Solver v1 (rigid body + XPBD core)
+- Transition `PhysicsAgent` and lanes to the native solver (since 2026-11, the `physics` family)
+- Performance match and exceed against the previous third-party backend
 
 ---
 

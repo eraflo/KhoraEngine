@@ -31,5 +31,9 @@ pub mod shadows;
 pub mod skybox;
 pub mod ui;
 
+/// The crate `lock_or_log!` names, for its expansion in a crate not depending on it.
+#[doc(hidden)]
+pub use log as __log;
+
 #[cfg(test)]
 pub(crate) mod tests;

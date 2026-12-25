@@ -20,6 +20,7 @@ mod editor_view;
 mod frame_graph;
 mod gizmo;
 mod grid;
+mod mesh_without_material;
 mod shining;
 mod wireframe;
 mod world;

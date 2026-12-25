@@ -38,7 +38,8 @@ The VFS's table is the **asset index** (`AssetIndex`): for each uuid, its
 its bytes are (`AssetSource`), its direct dependencies and its tags. A kind is a
 registered name, the one word the index, Ergon and the editor share: `mesh`,
 `material`, `texture`, `sound`, `font`, `prefab`, `scene`, `shader`, `script`. A
-game adds one with `register_asset_kind!`. A file of no kind is not indexed: a
+game adds one with `register_asset_kind!`
+([How-to: add an asset kind](../how-to/add-an-asset-kind.md)). A file of no kind is not indexed: a
 README, or a glTF's `.bin`, which is its glTF's **external file**, read by the
 glTF itself. Its bytes are in one of three places:
 
@@ -639,6 +640,8 @@ formal statement of the guard is in [Trust — under the hood](./trust.md#under-
 
 - [How-to: load assets](../how-to/load-assets.md) — reference an asset from a
   component, and load one from code.
+- [How-to: add an asset kind](../how-to/add-an-asset-kind.md) — a value type, its
+  files and its references.
 - [How-to: add an asset decoder](../how-to/add-an-asset-decoder.md) — register a
   decoder for a new format.
 - [Residency](./residency.md) — how a decoded asset reaches the GPU, and leaves it.

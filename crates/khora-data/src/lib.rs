@@ -35,5 +35,15 @@ pub use assets::AssetStore;
 pub use gpu::{EnvironmentMap, IblBaker, IblSource};
 pub use ui::components::*;
 
+/// `khora_core`, as the exported macros name it.
+///
+/// They expand in a crate depending on neither it nor `inventory`.
+#[doc(hidden)]
+pub use khora_core as __core;
+
+/// `inventory`, as the exported macros name it.
+#[doc(hidden)]
+pub use inventory as __inventory;
+
 #[cfg(test)]
 mod tests;

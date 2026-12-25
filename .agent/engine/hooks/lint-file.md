@@ -2,7 +2,7 @@
 
 **Purpose:** check every Rust file an agent writes against the conventions as soon as it is written, so
 the agent fixes a finding before it moves on instead of a reviewer finding it later. Runs
-`cargo xtask lint-file`: in-file order, file, function and struct size, comments (plan labels, history, summary
+`cargo xtask lint-file`: in-file order, file, function and struct size, the crates an exported macro names, comments (plan labels, history, summary
 length and verb, book citations) and the crate boundaries one file shows — the per-file checks of
 `xtask/tests/layout.rs`, without compiling the engine.
 

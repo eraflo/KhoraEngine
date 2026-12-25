@@ -36,7 +36,7 @@ Once you have the lay of the land, the hands-on material lives in two places:
 - The **[Extending the engine](../tutorials/extending-the-engine.md)** tutorial —
   a guided, end-to-end walk through adding a new piece to the engine.
 - The engine-side **[how-to recipes](../how-to/index.md)** — task-sized guides
-  for adding a component, a lane, an agent, a shader, an asset decoder, or a
+  for adding a component, a lane, an agent, a shader, an asset kind, or a
   flow.
 
 Read those for the *how*; this section gives you the *setup*, the *map*, and the

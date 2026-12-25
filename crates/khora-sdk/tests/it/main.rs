@@ -20,6 +20,7 @@
 
 mod activation;
 mod app_provides_to_the_runtime;
+mod asset_ref_default;
 mod asset_value_bindings;
 mod assets_decoded_off_the_frame;
 mod assets_kept_by_pins;
@@ -37,6 +38,7 @@ mod frame_target_reaches_lanes;
 mod game_and_machine_identity;
 mod game_saves;
 mod host_monitors;
+mod kind_of_a_game;
 mod lane_agents_at_boot;
 mod overlay_families;
 mod overlay_host_views;

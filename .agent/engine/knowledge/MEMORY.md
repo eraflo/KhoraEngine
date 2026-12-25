@@ -4,14 +4,23 @@ Living state of the engine. Update when state changes (build status, latest work
 Deep history lives in git and `docs/plans/`.
 
 ## Current state
-- **Branch**: `dev` at `34e87849`, in step with `origin/dev`.
-- **Build**: `cargo gate` green (8876 tests, 12 doc, xtask 202). Treat the live count as truth.
-- **Next on the asset pipeline**: G6a–G6e are done (editor, Ergon, SDK); G6f (previews) waits for the new editor.
-  G7 (scripts as an asset kind), G8 (remaining A+ items, the "add an asset kind" how-to). Spec:
-  `docs/research/2026-11-26_generic-asset-pipeline.md` §8.
+- **Branch**: `dev`, G8 on top of `2cd2b7e6`.
+- **Build**: `cargo gate` green (9431 tests, 12 doc, xtask 221). Treat the live count as truth.
+- **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
+  asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
+- **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): a round of bug fixes; the ECS core
+  (per-domain pages decided, then tags without migration); layered saves and stamps; Ergon; a trial game; the SDK,
+  a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
+
+## Latest work (2026-12-24) — asset pipeline closed (G8)
+- **A mesh with no material is a problem listed while it lasts** (`render/mesh_without_material.rs`), through a
+  check over entities (`EntityCheckRegistration`), run and reported by `component_checks`.
+- **A game declares an asset kind with the SDK alone** (`khora-sdk/tests/it/kind_of_a_game.rs`, the how-to's code):
+  `AssetDecoder` and `DecoderRegistration` are re-exported, and an exported macro names no crate but through
+  `$crate` (`exported_macros_name_only_their_crate`, `xtask/src/lint/macros.rs`).
 
 ## Latest work (2026-12-22) — struct tidy
 - **One struct instead of copies, one state instead of exclusive fields**, crate by crate, behaviour unchanged:

@@ -99,9 +99,9 @@ impl EngineApp for SandboxGame {
                 .build(),
         );
 
-        // The ground needs an explicit material: the projection has no
-        // default-material fallback, so a mesh without a material handle is
-        // skipped (and logged). A matte grey, no texture map.
+        // The ground needs a material of its own: the lit lanes draw no mesh
+        // without one, and the engine lists it as a problem. A matte grey, no
+        // texture map.
         let ground_mat = khora_sdk::prelude::materials::StandardMaterial {
             base_color: khora_sdk::prelude::math::LinearRgba::new(0.5, 0.5, 0.5, 1.0),
             roughness: 0.9,

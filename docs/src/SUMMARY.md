@@ -23,6 +23,7 @@
 - [Add a lane](./how-to/add-a-lane.md)
 - [Add a subsystem (a family)](./how-to/add-a-family.md)
 - [Add a shader](./how-to/add-a-shader.md)
+- [Add an asset kind](./how-to/add-an-asset-kind.md)
 - [Add an asset decoder](./how-to/add-an-asset-decoder.md)
 - [Add a flow](./how-to/add-a-flow.md)
 - [Read an asset on the CPU](./how-to/read-an-asset-on-the-cpu.md)

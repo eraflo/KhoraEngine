@@ -7087,6 +7087,181 @@ struct r#type { a: u8, b: Ring<{ 1 << 4 }>, c: u8 }\r
 }
 
 // ---------------------------------------------------------------------------
+// What an exported macro names
+// ---------------------------------------------------------------------------
+
+/// The macros `#[macro_export]` exports name no crate but through `$crate`,
+/// so they expand in a crate that does not depend on it. Keyed by file.
+#[test]
+fn exported_macros_name_only_their_crate() {
+    let root = repo_root();
+    let mut violations = Violations::new();
+    for src in rust_src_roots(&root) {
+        for (path, text) in non_test_rust_files(&src) {
+            for (line, name) in exported_macro_violations(&text) {
+                add(
+                    &mut violations,
+                    rel(&root, &path),
+                    format!("line {line}: `{name}`"),
+                );
+            }
+        }
+    }
+    ratchet(
+        "exported_macros_name_only_their_crate",
+        "crates an exported macro names bare, which its caller may not depend on (name them \
+         through $crate)",
+        &violations,
+    );
+}
+
+/// `inventory::` and any `khora_*::` crate named in an exported macro's body
+/// is reported at its line, with a leading `::` or none, in every arm, as a
+/// macro call, a type, a path or an import. An attribute or a doc
+/// between `#[macro_export]` and the macro changes nothing.
+#[test]
+fn an_exported_macro_naming_a_bare_crate_is_reported() {
+    const TEXT: &str = "\
+/// Registers a flow.
+#[macro_export]
+macro_rules! register_flow {
+    ($flow:ty) => {
+        $crate::register_flow!($flow, observes = []);
+        inventory::submit! { $crate::Flow::of::<$flow>() }
+    };
+    ($flow:ty, observes = []) => {
+        fn run(
+            bus: &mut khora_core::x,
+        ) -> Option<::khora_data::x> {
+            use khora_lanes::render;
+            <$flow as ::khora_core::residency::Residency>::DEVICE
+        }
+        ::inventory::submit! { $flow }
+    };
+}
+
+#[macro_export]
+#[doc(hidden)]
+/// One line.
+macro_rules! one_line { () => { khora_io::load() }; }
+";
+    let found = exported_macro_violations(TEXT);
+    let found: Vec<(usize, &str)> = found
+        .iter()
+        .map(|(line, name)| (*line, name.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (6, "inventory"),
+            (10, "khora_core"),
+            (11, "khora_data"),
+            (12, "khora_lanes"),
+            (13, "khora_core"),
+            (15, "inventory"),
+            (22, "khora_io"),
+        ]
+    );
+}
+
+/// A path through `$crate` is the macro's own, whatever its next segment is
+/// named; an identifier that ends or starts like a crate's name, a name that
+/// opens no path, and the standard library's crates are no such crate.
+#[test]
+fn an_exported_macro_naming_crate_paths_is_clean() {
+    const TEXT: &str = "\
+#[macro_export]
+macro_rules! register {
+    ($kind:ident, inventory = $inventory:expr) => {
+        $crate::__inventory::submit! { $crate::Kind::$kind }
+        $crate::inventory::submit! { $crate::Kind::$kind }
+        fn take(runtime: &$crate::__core::Runtime) -> $crate::khora_core::Id {
+            my_inventory::submit();
+            my_khora_core::x();
+            let inventory = $inventory;
+            let khora_core: ::core::option::Option<u8> = ::std::option::Option::None;
+            inventory.len()
+        }
+    };
+}
+";
+    assert_eq!(exported_macro_violations(TEXT), Vec::new());
+}
+
+/// Names grouped under `$crate::{…}` go through `$crate`, on one line or
+/// several, nested or not; one grouped under nothing is still a bare crate.
+#[test]
+fn a_crate_grouped_under_the_macros_own_is_not_bare() {
+    const TEXT: &str = "\
+#[macro_export]
+macro_rules! register {
+    ($kind:ident) => {
+        use $crate::{khora_core::Runtime, inventory::submit};
+        use $crate::{
+            assets::{khora_data::Store},
+            khora_core::math::Vec3,
+        };
+        use {khora_io::load, ::inventory::iter};
+    };
+}
+";
+    assert_eq!(
+        exported_macro_violations(TEXT),
+        vec![(9, "khora_io".to_owned()), (9, "inventory".to_owned())]
+    );
+}
+
+/// Comments, docs and strings of an exported macro's body are not read, and
+/// a brace in one does not end the body: the code after it is still read. A
+/// macro without `#[macro_export]`, and the code around the macros, may name
+/// any crate.
+#[test]
+fn comments_strings_and_private_macros_are_not_read() {
+    const TEXT: &str = r##"//! Submitted with `inventory::submit!`.
+use khora_core::Runtime;
+
+macro_rules! private {
+    () => { inventory::submit! { khora_core::x() } };
+}
+
+/// Expands to `inventory::submit!`.
+///
+/// ```ignore
+/// khora_data::exported!();
+/// ```
+#[macro_export]
+macro_rules! exported {
+    () => {
+        // khora_core::x in a comment }
+        /* inventory::submit! in a block } */
+        /// khora_data::x in a doc }
+        const TEXT: &str = "inventory::submit! and khora_core::x }";
+        const RAW: &str = r#"::khora_data::x } "quoted" }"#;
+        const BRACE: char = '}';
+    };
+}
+
+inventory::submit! { khora_core::x() }
+
+#[cfg(test)]
+macro_rules! after {
+    () => { khora_core::y() };
+}
+"##;
+    assert_eq!(exported_macro_violations(TEXT), Vec::new());
+
+    let named_after_them = TEXT.replace(
+        "        const BRACE: char = '}';\n",
+        "        const BRACE: char = '}';\n        khora_core::x();\n",
+    );
+    assert_eq!(
+        exported_macro_violations(&named_after_them),
+        vec![(22, "khora_core".to_owned())],
+        "the body goes on past its comments and strings"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // The large files of the in-file split
 // ---------------------------------------------------------------------------
 //

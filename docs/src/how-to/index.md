@@ -32,6 +32,7 @@ Looking for the exact signature? See the [API reference](../reference/api.md).
 | Add a new way of doing a family's job (a lane and its levels) | [Add a lane](./add-a-lane.md) |
 | Add a subsystem that negotiates its share of the frame | [Add a subsystem (a family)](./add-a-family.md) |
 | Add a `.wgsl` shader and a pipeline | [Add a shader](./add-a-shader.md) |
+| Add a kind of asset: its files, value, reference | [Add an asset kind](./add-an-asset-kind.md) |
 | Decode a new asset format | [Add an asset decoder](./add-an-asset-decoder.md) |
 | Project the World into a View for lanes | [Add a flow](./add-a-flow.md) |
 | Read a mesh, texture or sound's bytes on the CPU | [Read an asset on the CPU](./read-an-asset-on-the-cpu.md) |

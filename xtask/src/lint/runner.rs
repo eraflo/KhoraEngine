@@ -27,6 +27,7 @@ use super::finding::Finding;
 use super::functions::{function_spans, MAX_FN_LINES};
 use super::history::history_phrases;
 use super::items::top_level_items;
+use super::macros::exported_macro_violations;
 use super::modules::{non_test_lines, MAX_NON_TEST_LINES};
 use super::order::{
     constants_after_code, helpers_before_impls, inline_tests_in_mod_rs, items_after_tests,
@@ -54,6 +55,10 @@ pub const CHECK_HINTS: &[(&str, &str)] = &[
     (
         "structs_hold_at_most_16_fields",
         "group the fields that change together in a type of their own",
+    ),
+    (
+        "exported_macros_name_only_their_crate",
+        "name it through $crate",
     ),
     (
         "tests_come_last_in_a_file",
@@ -185,6 +190,15 @@ pub fn lint_file(root: &Path, path: &Path) -> io::Result<Vec<Finding>> {
             );
             let key = format!("{relative}::{}", found.name);
             push("structs_hold_at_most_16_fields", key, (found.line, message));
+        }
+        for (line, name) in exported_macro_violations(text) {
+            let message =
+                format!("the exported macro names `{name}`, which its caller may not depend on");
+            push(
+                "exported_macros_name_only_their_crate",
+                file_key.clone(),
+                (line, message),
+            );
         }
         let items = top_level_items(text);
         if let Some(found) = items_after_tests(&items) {
@@ -422,6 +436,47 @@ mod tests {
         assert!(
             !hint("structs_hold_at_most_16_fields").is_empty(),
             "the check says what to do about a finding"
+        );
+    }
+
+    #[test]
+    fn an_exported_macro_naming_a_bare_crate_is_reported_unless_the_allowlist_names_it() {
+        let bare =
+            "#[macro_export]\nmacro_rules! m {\n    () => {\n        khora_core::f();\n    };\n}\n";
+        let through_crate = bare.replace("khora_core", "$crate::__core");
+        let root = temp_tree(
+            "exported-macro",
+            &[
+                ("crates/a/src/bare.rs", bare),
+                ("crates/a/src/through_crate.rs", &through_crate),
+                ("crates/a/src/listed.rs", bare),
+                (
+                    "xtask/tests/layout_allow.txt",
+                    "exported_macros_name_only_their_crate crates/a/src/listed.rs  # Deliberate\n",
+                ),
+            ],
+        );
+        let paths = ["bare.rs", "through_crate.rs", "listed.rs"]
+            .map(|file| root.join("crates/a/src").join(file));
+        let found = lint_files(&root, &paths);
+        let _ = fs::remove_dir_all(&root);
+
+        let found: Vec<String> = found
+            .expect("lint")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "crates/a/src/bare.rs:4: exported_macros_name_only_their_crate: the exported \
+                 macro names `khora_core`, which its caller may not depend on"
+                    .to_owned()
+            ]
+        );
+        assert_eq!(
+            hint("exported_macros_name_only_their_crate"),
+            "name it through $crate"
         );
     }
 

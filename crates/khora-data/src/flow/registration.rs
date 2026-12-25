@@ -111,8 +111,8 @@ macro_rules! register_flow {
         const _: () = {
             fn run_flow(
                 world: &mut $crate::ecs::World,
-                bus: &mut khora_core::lane::LaneBus,
-                runtime: &khora_core::Runtime,
+                bus: &mut $crate::__core::lane::LaneBus,
+                runtime: &$crate::__core::Runtime,
                 ctx: $crate::flow::FlowContext,
             ) {
                 use std::sync::{Mutex, OnceLock};
@@ -131,7 +131,7 @@ macro_rules! register_flow {
                 let (flow, cache) = &mut *state;
                 $crate::flow::run_flow_cached(flow, cache, world, bus, runtime, ctx);
             }
-            inventory::submit! {
+            $crate::__inventory::submit! {
                 $crate::flow::FlowRegistration {
                     name: <$flow_ty as $crate::flow::Flow>::NAME,
                     domain: <$flow_ty as $crate::flow::Flow>::DOMAIN,

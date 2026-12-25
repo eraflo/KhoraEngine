@@ -40,6 +40,7 @@ pub const RATCHETED_CHECKS: &[&str] = &[
     "each_file_holds_one_primary_type",
     "functions_under_200_lines",
     "structs_hold_at_most_16_fields",
+    "exported_macros_name_only_their_crate",
     "doc_summary_is_short",
     "inline_comments_are_short",
     "a_type_and_its_impls_are_contiguous",

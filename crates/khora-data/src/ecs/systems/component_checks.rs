@@ -12,28 +12,35 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Runs the components' own checks (`#[component(check = …)]`) over the world
-//! and reports what they find to [`Problems`] as [`ProblemSource::Data`].
+//! Runs every registered check on the world and reports what they find.
 //!
-//! One problem per field, located by entity, component and field. Each report
+//! The checks are the components' own (`#[component(check = …)]`) and those
+//! over entities ([`EntityCheckRegistration`]); what they find goes to
+//! [`Problems`] as [`ProblemSource::Data`].
+//!
+//! One problem per field, located by entity, component and field; an entity
+//! check's is located by entity and component, with no field. Each report
 //! replaces the last, so a fixed value's problem leaves. A problem is logged
 //! when it appears and when it leaves, never every frame. No value is rewritten.
 //!
 //! [`Problems`]: khora_core::problems::Problems
 //! [`ProblemSource::Data`]: khora_core::problems::ProblemSource::Data
 
-use crate::ecs::SystemContext;
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
 use khora_core::problems::{Problem, ProblemSource, Problems};
 use khora_core::Runtime;
 
-use crate::ecs::{DataSystemRegistration, TickPhase, World};
+use crate::ecs::{
+    DataSystemRegistration, EntityCheckRegistration, SystemContext, TickPhase, World,
+};
 use crate::scene::ComponentRegistration;
 
-/// Reports every registered component check's findings on `world` to the
-/// runtime's `Arc<Problems>`; does nothing on a runtime without one.
+/// Reports what every registered check finds on `world` to the runtime's
+/// `Arc<Problems>`; does nothing on a runtime without one.
 pub(crate) fn component_checks(
     world: &mut World,
     runtime: &Runtime,
@@ -53,6 +60,15 @@ pub(crate) fn component_checks(
                 entity: Some(entity),
                 component: Some(registration.type_name.to_owned()),
                 field: Some(problem.field.to_owned()),
+                ..Problem::new(problem.severity, problem.message)
+            });
+        }
+    }
+    for registration in inventory::iter::<EntityCheckRegistration> {
+        for problem in (registration.check)(world) {
+            found.push(Problem {
+                entity: Some(problem.entity),
+                component: Some(problem.component.to_owned()),
                 ..Problem::new(problem.severity, problem.message)
             });
         }
@@ -78,32 +94,41 @@ pub(crate) fn component_checks(
     if before == found {
         return;
     }
-    // Logged when a field becomes unusable and when it stops being: a value
-    // changing from one unusable number to another is the same problem, not
-    // a fix and a new one.
-    let place = |p: &Problem| (p.component.clone(), p.entity, p.field.clone());
-    for problem in found
-        .iter()
-        .filter(|p| !before.iter().any(|b| place(b) == place(p)))
-    {
+    // Logged when a problem appears and when it goes.
+    let listed: HashSet<_> = before.iter().map(identity).collect();
+    let lasting: HashSet<_> = found.iter().map(identity).collect();
+    for problem in found.iter().filter(|p| !listed.contains(&identity(p))) {
         log::warn!("{}", describe(problem));
     }
-    for problem in before
-        .iter()
-        .filter(|p| !found.iter().any(|f| place(f) == place(p)))
-    {
+    for problem in before.iter().filter(|p| !lasting.contains(&identity(p))) {
         log::info!("fixed: {}", describe(problem));
     }
     problems.report(ProblemSource::Data, found);
 }
 
+/// Returns what tells `problem` from the others: its component, its entity, and its field.
+///
+/// A field going from one unusable number to another keeps its problem. One
+/// with no field is told by its message, the only thing two entity checks'
+/// problems under one component differ by.
+fn identity(problem: &Problem) -> (Option<&str>, Option<EntityId>, Option<&str>, Option<&str>) {
+    let field = problem.field.as_deref();
+    let message = field.is_none().then_some(problem.message.as_str());
+    (problem.component.as_deref(), problem.entity, field, message)
+}
+
 /// Describes `problem` in words, as
 /// `Camera.z_near on entity 3v0: near must be greater than 0 (it is 0)`.
+///
+/// One with no field names its component alone.
 fn describe(problem: &Problem) -> String {
+    let component = problem.component.as_deref().unwrap_or("?");
+    let place = match &problem.field {
+        Some(field) => format!("{component}.{field}"),
+        None => component.to_owned(),
+    };
     format!(
-        "{}.{} on entity {}: {}",
-        problem.component.as_deref().unwrap_or("?"),
-        problem.field.as_deref().unwrap_or("?"),
+        "{place} on entity {}: {}",
         problem.entity.map_or_else(
             || "?".to_owned(),
             |e| format!("{}v{}", e.index, e.generation)
@@ -392,5 +417,207 @@ mod tests {
         assert_eq!(found[0].entity, Some(broken));
         assert_eq!(found[0].component.as_deref(), Some("Light"));
         assert_eq!(found[0].field.as_deref(), Some("light_type.Spot.range"));
+    }
+
+    /// **What an entity lacks and what a value holds are reported together.**
+    ///
+    /// A camera whose near plane is 0 and a mesh with no material are both
+    /// `Data` problems; each fixed leaves the other.
+    #[test]
+    fn an_entity_check_and_a_component_check_report_together() {
+        use crate::ecs::AssetRef;
+        use khora_core::asset::{AssetUUID, Material};
+        use khora_core::renderer::api::gpu_scene::Mesh;
+
+        let (runtime, problems) = wired();
+        let mut world = World::new();
+        let camera = world.spawn(broken_camera());
+        let bare_mesh = world.spawn(AssetRef::<Mesh>::Asset(AssetUUID::new_v5("crate.obj")));
+        let reported = || -> Vec<(Option<EntityId>, Option<String>)> {
+            let mut places: Vec<_> = problems
+                .of_source(&ProblemSource::Data)
+                .into_iter()
+                .map(|problem| (problem.entity, problem.component))
+                .collect();
+            places.sort_by(|a, b| a.1.cmp(&b.1));
+            places
+        };
+        let on_the_mesh = (Some(bare_mesh), Some("AssetRef<Mesh>".to_owned()));
+        let on_the_camera = (Some(camera), Some("Camera".to_owned()));
+
+        run(&mut world, &runtime);
+        assert_eq!(reported(), vec![on_the_mesh.clone(), on_the_camera]);
+
+        world.get_mut::<Camera>(camera).expect("the camera").z_near = 0.1;
+        run(&mut world, &runtime);
+        assert_eq!(reported(), vec![on_the_mesh], "the camera is fixed");
+
+        world.get_mut::<Camera>(camera).expect("the camera").z_near = 0.0;
+        world
+            .add_component(
+                bare_mesh,
+                AssetRef::<Box<dyn Material>>::Asset(AssetUUID::new_v5("wood.kmat")),
+            )
+            .expect("the mesh takes a material");
+        run(&mut world, &runtime);
+        assert_eq!(
+            reported(),
+            vec![(Some(camera), Some("Camera".to_owned()))],
+            "the mesh is fixed"
+        );
+    }
+
+    /// A problem of a whole component is told without a field; one of a field
+    /// names it.
+    #[test]
+    fn a_problem_with_no_field_is_told_by_its_component_alone() {
+        let of_the_mesh = Problem {
+            entity: Some(EntityId {
+                index: 3,
+                generation: 0,
+            }),
+            component: Some("AssetRef<Mesh>".to_owned()),
+            ..Problem::new(ProblemSeverity::Warning, "the mesh has no material")
+        };
+        assert_eq!(
+            describe(&of_the_mesh),
+            "AssetRef<Mesh> on entity 3v0: the mesh has no material"
+        );
+
+        let of_a_field = Problem {
+            component: Some("Camera".to_owned()),
+            field: Some("z_near".to_owned()),
+            ..of_the_mesh
+        };
+        assert_eq!(
+            describe(&of_a_field),
+            "Camera.z_near on entity 3v0: the mesh has no material"
+        );
+    }
+
+    /// The name of the entities the tests' own two entity checks are about.
+    const WATCHED_BY_TWO: &str = "watched by two entity checks";
+
+    /// Reports each entity named [`WATCHED_BY_TWO`] as the entity check `finding` would.
+    fn on_the_watched(world: &World, finding: &str) -> Vec<crate::ecs::EntityProblem> {
+        world
+            .query::<(EntityId, &crate::ecs::Name)>()
+            .filter(|(_, name)| name.0 == WATCHED_BY_TWO)
+            .map(|(entity, _)| crate::ecs::EntityProblem {
+                entity,
+                component: "Name",
+                severity: ProblemSeverity::Warning,
+                message: finding.to_owned(),
+            })
+            .collect()
+    }
+
+    inventory::submit! {
+        EntityCheckRegistration {
+            name: "tests_every_watched_entity",
+            check: |world| on_the_watched(world, "it is watched"),
+        }
+    }
+
+    inventory::submit! {
+        EntityCheckRegistration {
+            name: "tests_a_watched_entity_with_a_camera",
+            check: |world| {
+                let mut found = on_the_watched(world, "it holds a camera");
+                found.retain(|problem| world.get::<Camera>(problem.entity).is_some());
+                found
+            },
+        }
+    }
+
+    /// **Two entity checks' problems under one component are logged apart.**
+    ///
+    /// Neither has a field to tell them by. The second appears while the first
+    /// lasts, and is logged as the first was: once, when it appears.
+    #[test]
+    fn a_second_entity_checks_problem_on_the_same_component_is_logged() {
+        use crate::ecs::Name;
+        use crate::tests::logs::{record_warnings, warnings};
+
+        let (runtime, problems) = wired();
+        let mut world = World::new();
+        let entity = world.spawn(Name::new(WATCHED_BY_TWO));
+        record_warnings();
+
+        run(&mut world, &runtime);
+        let on = format!("Name on entity {}v{}", entity.index, entity.generation);
+        assert_eq!(warnings(), vec![format!("{on}: it is watched")]);
+
+        world
+            .add_component(entity, Camera::default_perspective())
+            .expect("the entity takes a camera");
+        run(&mut world, &runtime);
+        run(&mut world, &runtime);
+
+        assert_eq!(
+            problems.of_source(&ProblemSource::Data).len(),
+            2,
+            "both are listed"
+        );
+        assert_eq!(
+            warnings(),
+            vec![
+                format!("{on}: it is watched"),
+                format!("{on}: it holds a camera"),
+            ]
+        );
+    }
+
+    /// **One problem fixed among thousands costs a frame no more than reporting them.**
+    ///
+    /// A scene of meshes still waiting for their materials holds one problem
+    /// each, and a frame giving one its material goes on. The cost is told
+    /// against a frame changing nothing on the same world, whatever the machine.
+    #[test]
+    fn a_problem_fixed_among_thousands_is_reported_in_about_the_time_of_an_unchanged_frame() {
+        use crate::ecs::AssetRef;
+        use khora_core::asset::{AssetUUID, Material};
+        use khora_core::renderer::api::gpu_scene::Mesh;
+        use std::time::{Duration, Instant};
+
+        /// The meshes with no material.
+        const MESHES: usize = 4_000;
+        /// How many unchanged frames the changed one may cost.
+        const FRAMES_ALLOWED: u32 = 60;
+
+        let (runtime, problems) = wired();
+        let mut world = World::new();
+        let mesh = AssetRef::<Mesh>::Asset(AssetUUID::new_v5("crate.obj"));
+        let entities: Vec<EntityId> = (0..MESHES).map(|_| world.spawn(mesh.clone())).collect();
+        run(&mut world, &runtime);
+        let timed = |world: &mut World| -> Duration {
+            let start = Instant::now();
+            run(world, &runtime);
+            start.elapsed()
+        };
+        // The slowest of a few: a frame the machine happened to stretch.
+        let unchanged = (0..5)
+            .map(|_| timed(&mut world))
+            .max()
+            .expect("five frames");
+
+        world
+            .add_component(
+                entities[0],
+                AssetRef::<Box<dyn Material>>::Asset(AssetUUID::new_v5("wood.kmat")),
+            )
+            .expect("the mesh takes a material");
+        let changed = timed(&mut world);
+
+        assert_eq!(
+            problems.of_source(&ProblemSource::Data).len(),
+            MESHES - 1,
+            "the premise: one is fixed"
+        );
+        assert!(
+            changed <= unchanged * FRAMES_ALLOWED,
+            "one of {MESHES} problems fixed took {changed:?}, a frame changing nothing \
+             {unchanged:?}"
+        );
     }
 }

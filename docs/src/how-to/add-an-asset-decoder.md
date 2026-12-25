@@ -8,31 +8,16 @@ engine opens.
 the guard in [Trust](../concepts/trust.md#the-guard): a decoder reads bytes from
 files someone else may have made.
 
-## Step 1 — The asset type
+## Step 1 — The value and its kind
 
-The decoder produces a value of a type implementing `khora_core::asset::Stored` (a
-marker trait: `impl Stored for HeightMap {}`). Put the type with its domain:
-`khora-core` for a format several crates share (`CpuTexture`, `Mesh`), `khora-data`
-for one the data layer owns (`SoundData`).
+The decoder produces a value of a type implementing `khora_core::asset::Stored`.
+Each kind has one decoder. Files of a new sort are a new **asset kind**, with a
+value type of its own: [Add an asset kind](./add-an-asset-kind.md) declares them,
+and comes back here for the decoder. Another format of a kind the engine knows
+(another image format) goes into that kind's decoder, which tells its formats
+apart by their first bytes.
 
-A new format is a new **asset kind**: declare it once, beside the type, with
-`register_asset_kind!`. Named like your files' extension, in lowercase ASCII, it
-indexes them; with `ergon = "…"`, a script can hold one. Its look in a tool is
-declared with it: `icon = …`, one of the editor's icons (`Icon`), and
-`plural = "…"`, the word the asset browser lists several under. Each key is
-optional: without an icon the editor shows a box, without a plural it lists the
-kind under its name with an `s`. The engine refuses at
-start a name or an Ergon name declared twice, a name not in lowercase, a name
-another kind's extension or a file of no asset already uses (`png`, `bin`), an
-Ergon name the language already holds (`int`, `Entity`, `Vec3`, …) and one an
-engine component or event holds (`Transform`, `Light`, `Touched`, …).
-
-```rust
-khora_core::register_asset_kind!(
-    /// A height map, `HeightMap` in Ergon.
-    pub const HEIGHTMAP = "heightmap", ergon = "HeightMap", icon = Image, plural = "Height maps"
-);
-```
+The example reads height maps, of the kind `HEIGHTMAP`.
 
 ## Step 2 — Implement `AssetDecoder`
 
@@ -153,28 +138,7 @@ guarded, for a project; inside the pack for a shipped game — and the service
 gives it the right one. A format whose decoder needs such a dependency follows
 that pattern.
 
-## Step 4 — Use the asset
-
-A decoded asset is never stored inline on an entity: it is reached through its
-uuid and an `AssetHandle<T>`. The engine resolves on its own only what entities
-name through an `AssetRef<A>`, wherever it sits in a component or a resource:
-an `AssetRef<Mesh>`, a material, a UI font or image, a sound. A new asset kind
-is resolved the same way once its value is registered: a field holding an
-`AssetRef` of it is read by the resolver, and its copy lands in the store, where
-its reader looks it up by uuid. An asset a device must hold — a GPU texture, a buffer —
-reaches it through a [residency](../concepts/residency.md).
-
-**In the editor**, a kind whose reference is a component (`register_asset_ref!`,
-in `khora-data`) needs no editor code: a file of it dropped into the viewport or
-on the hierarchy makes an entity holding the reference, at the drop point, and
-dropped on an entity, or chosen with *Assign to selected*, gives it the
-reference. Opening it opens the file with the system's application. A kind that
-does something else (instantiates, opens in a tool of its own) declares it to
-the editor with an `AssetKindEditor` (`khora-editor/src/asset_kinds/`).
-In the Inspector, an `AssetRef` of the kind, a whole component or a field at any
-depth of one, is an asset slot offering the project's files of that kind.
-
-## Step 5 — Verify it works
+## Step 4 — Verify it works
 
 Test the decoder on bytes, in its file's tests:
 
@@ -198,6 +162,8 @@ cargo t -p khora-io heightmap
 
 ## Related
 
+- [Add an asset kind](./add-an-asset-kind.md) — the value, its reference, its
+  device copy.
 - [Assets and the VFS](../concepts/assets.md) — the index, the reader and the
   service.
 - [Trust](../concepts/trust.md) — the guard, the limits, the quarantine.

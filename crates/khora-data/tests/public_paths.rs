@@ -149,6 +149,18 @@ fn data_system_registration_fields(x: &khora_data::ecs::system::DataSystemRegist
     );
 }
 
+fn entity_problem_fields(x: &khora_data::ecs::EntityProblem) {
+    let _: &khora_core::ecs::entity::EntityId = &x.entity;
+    let _: &&'static str = &x.component;
+    let _: &khora_core::problems::ProblemSeverity = &x.severity;
+    let _: &String = &x.message;
+}
+
+fn entity_check_registration_fields(x: &khora_data::ecs::EntityCheckRegistration) {
+    let _: &&'static str = &x.name;
+    let _: &fn(&khora_data::ecs::World) -> Vec<khora_data::ecs::EntityProblem> = &x.check;
+}
+
 fn apply_error_variants(x: &khora_data::ecs::systems::script_commands::ApplyError) {
     match x {
         khora_data::ecs::systems::script_commands::ApplyError::NoSuchEntity(..) => {}
@@ -1502,6 +1514,13 @@ fn module_ecs_paths_still_resolve() {
     is_debug::<khora_data::ecs::Transform>();
     is_default::<khora_data::ecs::Transform>();
     is_partial_eq::<khora_data::ecs::Transform>();
+    let _ = type_name::<khora_data::ecs::EntityProblem>();
+    let _ = entity_problem_fields as fn(&khora_data::ecs::EntityProblem);
+    is_clone::<khora_data::ecs::EntityProblem>();
+    is_debug::<khora_data::ecs::EntityProblem>();
+    is_partial_eq::<khora_data::ecs::EntityProblem>();
+    let _ = type_name::<khora_data::ecs::EntityCheckRegistration>();
+    let _ = entity_check_registration_fields as fn(&khora_data::ecs::EntityCheckRegistration);
     let _ = type_name::<khora_data::ecs::EntityMetadata>();
     is_clone::<khora_data::ecs::EntityMetadata>();
     is_debug::<khora_data::ecs::EntityMetadata>();

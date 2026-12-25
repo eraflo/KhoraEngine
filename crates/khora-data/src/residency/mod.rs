@@ -101,12 +101,12 @@ macro_rules! register_residency {
         };
         const _: () = assert!(
             <$device as $crate::residency::CopyDevice>::CLASS as u8
-                == <$residency as ::khora_core::residency::Residency>::DEVICE as u8,
+                == <$residency as $crate::__core::residency::Residency>::DEVICE as u8,
             "a residency is made off the frame on a device of its own class",
         );
-        inventory::submit! {
+        $crate::__inventory::submit! {
             $crate::ecs::DataSystemRegistration {
-                name: <$residency as ::khora_core::residency::Residency>::NAME,
+                name: <$residency as $crate::__core::residency::Residency>::NAME,
                 phase: $crate::ecs::TickPhase::PreExtract,
                 run: $crate::residency::run_residency_off_frame::<$residency>,
                 order_hint: 0,
@@ -115,7 +115,7 @@ macro_rules! register_residency {
                 role: $crate::ecs::Role::Upkeep,
             }
         }
-        inventory::submit! {
+        $crate::__inventory::submit! {
             $crate::residency::ResidencyRegistration::of_off_frame::<$residency>(
                 $crate::residency::Wanted::$wanted $(($($holders)*))?,
                 &[$($($after),*)?],
@@ -127,9 +127,9 @@ macro_rules! register_residency {
         $(, after = [$($after:expr),* $(,)?])?
         $(,)?
     ) => {
-        inventory::submit! {
+        $crate::__inventory::submit! {
             $crate::ecs::DataSystemRegistration {
-                name: <$residency as ::khora_core::residency::Residency>::NAME,
+                name: <$residency as $crate::__core::residency::Residency>::NAME,
                 phase: $crate::ecs::TickPhase::PreExtract,
                 run: $crate::residency::run_residency::<$residency>,
                 order_hint: 0,
@@ -138,7 +138,7 @@ macro_rules! register_residency {
                 role: $crate::ecs::Role::Upkeep,
             }
         }
-        inventory::submit! {
+        $crate::__inventory::submit! {
             $crate::residency::ResidencyRegistration::of::<$residency>(
                 $crate::residency::Wanted::$wanted $(($($holders)*))?,
                 &[$($($after),*)?],

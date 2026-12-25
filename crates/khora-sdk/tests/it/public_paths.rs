@@ -106,6 +106,12 @@ fn declared_component_error_variants(x: &khora_sdk::DeclaredComponentError) {
     }
 }
 
+fn decoder_registration_fields(x: &khora_sdk::DecoderRegistration) {
+    let _: &khora_core::asset::AssetKind = &x.kind;
+    let _: &fn(&mut khora_sdk::AssetService) = &x.register;
+    let _: &Option<khora_io::asset::DependenciesOf> = &x.dependencies_of;
+}
+
 fn unregistered_asset_fields(x: &khora_sdk::UnregisteredAsset) {
     let _: &khora_core::asset::AssetKind = &x.kind;
     let _: &&'static str = &x.value;
@@ -128,6 +134,22 @@ fn unregistered_reason_variants(x: &khora_sdk::UnregisteredReason) {
 
 #[allow(dead_code)]
 mod trait_items {
+    fn khora_sdk_asset_decoder_same<A, T>()
+    where
+        A: khora_core::asset::Stored,
+        T: ?Sized + khora_sdk::AssetDecoder<A>,
+    {
+        khora_sdk_asset_decoder_same_rev::<A, T>();
+    }
+
+    fn khora_sdk_asset_decoder_same_rev<A, T>()
+    where
+        A: khora_core::asset::Stored,
+        T: ?Sized + khora_io::asset::AssetDecoder<A>,
+    {
+        khora_sdk_asset_decoder_same::<A, T>();
+    }
+
     fn khora_sdk_asset_io_same<T: ?Sized + khora_sdk::AssetIo>() {
         khora_sdk_asset_io_same_rev::<T>();
     }
@@ -355,6 +377,7 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_sdk::AssetChangeKind>,
         PhantomData::<khora_io::asset::AssetChangeKind>,
     );
+    // trait `khora_sdk::AssetDecoder` is `khora_io::asset::AssetDecoder`: see `trait_items::khora_sdk_asset_decoder_same`
     let _ = type_name::<khora_sdk::AssetEntry>();
     same_type(
         PhantomData::<khora_sdk::AssetEntry>,
@@ -425,6 +448,12 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_sdk::DefaultMixBus>,
         PhantomData::<khora_infra::audio::DefaultMixBus>,
     );
+    let _ = type_name::<khora_sdk::DecoderRegistration>();
+    same_type(
+        PhantomData::<khora_sdk::DecoderRegistration>,
+        PhantomData::<khora_io::asset::DecoderRegistration>,
+    );
+    let _ = decoder_registration_fields as fn(&khora_sdk::DecoderRegistration);
     let _ = type_name::<khora_sdk::EditorMode>();
     same_type(
         PhantomData::<khora_sdk::EditorMode>,
