@@ -245,7 +245,10 @@ impl World {
     }
 
     /// Returns whether `row` of page `page_id` is `entity`'s live row in `domain`.
-    fn holds_at(
+    ///
+    /// A row of several domains can be live in some and not in others: the
+    /// entity gave up those, and their columns hold what is not its own any more.
+    pub(crate) fn holds_at(
         &self,
         entity: EntityId,
         domain: crate::ecs::SemanticDomain,

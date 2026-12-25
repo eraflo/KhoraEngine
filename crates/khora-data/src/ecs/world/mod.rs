@@ -440,17 +440,6 @@ impl World {
         true
     }
 
-    /// Returns whether row `row` of page `page_id` is `entity`'s live row, not one it left behind.
-    pub(crate) fn is_live_row_of(&self, page_id: u32, row: usize, entity: EntityId) -> bool {
-        match self.entities.get(entity.index as usize) {
-            Some((id, Some(metadata))) if *id == entity => metadata
-                .locations
-                .values()
-                .any(|loc| loc.page_id == page_id && loc.row_index as usize == row),
-            _ => false,
-        }
-    }
-
     /// Returns whether `entity_id` names a live entity, generation included.
     ///
     /// An index is recycled, so a handle kept across frames may name another

@@ -431,9 +431,13 @@ pub(super) fn capture_pages<'w, V>(
             continue;
         }
         saved.sort_by_key(|saved| saved.name());
+        let domains: Vec<_> = saved
+            .iter()
+            .map(|saved| registry.domain_of(saved.key()))
+            .collect();
 
         for (row, &entity) in page.entities.iter().enumerate() {
-            if !captured.contains(&entity) || !world.is_live_row_of(page_id as u32, row, entity) {
+            if !captured.contains(&entity) {
                 continue;
             }
             // The subtree root's parent is outside the subtree: left out, so
@@ -441,8 +445,11 @@ pub(super) fn capture_pages<'w, V>(
             // Each value is written before the row is placed: the writer
             // tells whether it holds what only this session holds.
             let mut written: Vec<(Saved<'w>, V)> = Vec::with_capacity(saved.len());
-            for saved in &saved {
+            for (saved, domain) in saved.iter().zip(&domains) {
                 if Some(entity) == root && saved.key() == ComponentKey::Rust(parent) {
+                    continue;
+                }
+                if !domain.is_some_and(|domain| world.holds_at(entity, domain, page_id, row)) {
                     continue;
                 }
                 let Some(column) = page.columns.get(&saved.key()) else {

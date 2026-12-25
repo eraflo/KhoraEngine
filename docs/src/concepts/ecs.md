@@ -201,7 +201,9 @@ that component's domain:
 </figure>
 
 `World::remove_component_domain::<C>` drops every component of `C`'s domain from
-an entity in O(1): only its location changes, and the row waits for compaction.
+an entity in O(1): only its location changes, and the row waits for compaction. A
+row shared with another domain stays, live for that one alone; every reader, a save
+included, takes a component only where its own domain's location points.
 
 **A page describes itself.** Its columns are keyed by the component's own
 **`ComponentKey`** — a Rust component's `TypeId` — so reading a column needs the

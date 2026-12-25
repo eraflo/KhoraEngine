@@ -70,6 +70,7 @@ mod read_into_a_catalogue;
 mod reference_holders;
 mod references;
 mod renames;
+mod reopened_worlds;
 mod retired_script_components;
 mod round_trip;
 mod sample;

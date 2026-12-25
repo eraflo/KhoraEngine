@@ -211,12 +211,21 @@ impl World {
         let mut new_keys = old_keys.clone();
         new_keys.remove(at);
 
-        // The last component of the row: nothing to migrate.
+        // The last component of the row: nothing to migrate. Every domain
+        // addressing the row leaves it: one of a row spawned over several
+        // domains still does once its own components are gone, and what the
+        // entity takes next would join a row that is dead, or another's.
         if new_keys.is_empty() {
-            metadata.locations.remove(&domain);
-            if let Some(bitset) = self.storage.domain_bitsets.get_mut(&domain) {
-                bitset.clear(entity_id.index);
-            }
+            let bitsets = &mut self.storage.domain_bitsets;
+            metadata.locations.retain(|addressing, location| {
+                let leaves = *location == loc;
+                if leaves {
+                    if let Some(bitset) = bitsets.get_mut(addressing) {
+                        bitset.clear(entity_id.index);
+                    }
+                }
+                !leaves
+            });
             if let Some(slot) = self.entities.get_metadata_mut(entity_id) {
                 *slot = metadata;
             }
