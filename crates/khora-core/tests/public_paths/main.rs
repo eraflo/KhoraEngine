@@ -1620,9 +1620,15 @@ fn module_asset_paths_still_resolve() {
     let _ = khora_core::asset::ProceduralMesh::unit_cube;
     let _ = khora_core::asset::ProceduralMesh::kind;
     let _ = khora_core::asset::ProceduralMesh::params;
+    let _ = khora_core::asset::ProceduralMesh::check;
     is_clone::<khora_core::asset::ProceduralMesh>();
     is_debug::<khora_core::asset::ProceduralMesh>();
     is_partial_eq::<khora_core::asset::ProceduralMesh>();
+    let _ = type_name::<khora_core::asset::ProceduralMeshProblem>();
+    is_clone::<khora_core::asset::ProceduralMeshProblem>();
+    is_copy::<khora_core::asset::ProceduralMeshProblem>();
+    is_debug::<khora_core::asset::ProceduralMeshProblem>();
+    is_partial_eq::<khora_core::asset::ProceduralMeshProblem>();
     let _ = type_name::<khora_core::asset::ProceduralMeshKind>();
     let _ = procedural_mesh_kind_variants as fn(&khora_core::asset::ProceduralMeshKind);
     let _ = khora_core::asset::ProceduralMeshKind::name;

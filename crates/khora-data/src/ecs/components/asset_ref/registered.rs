@@ -22,7 +22,9 @@ use khora_core::renderer::api::gpu_scene::Mesh;
 /// own name (`AssetRef<Mesh>`), its default `$default`.
 ///
 /// A value made in code is session-only: its record tells the save or load
-/// under way, so a scene leaves it out and a load from a file drops it. The
+/// under way, so a scene leaves it out and a load from a file drops it. A
+/// local source's own problems are the component's
+/// ([`SavedLocalSource::problems`](crate::assets::SavedLocalSource::problems)). The
 /// reference is a holder of asset references, scanned row by row. The
 /// component is submitted as the one referencing `$asset`'s kind
 /// ([`AssetRefComponent`](crate::ecs::AssetRefComponent)), so a game's kind
@@ -85,7 +87,7 @@ macro_rules! register_asset_ref {
                     // One of several forms: no field a script reaches.
                     script_type: |_| None,
                     script_default: || None,
-                    check: None,
+                    check: Some($crate::ecs::__asset_ref_forms::check::<$asset>),
                 }
             }
 

@@ -41,6 +41,9 @@ primitives share one GPU mesh:
 let ball = khora_sdk::spawn_sphere(world, 0.75, 32, 16).build();
 ```
 
+A sphere has 3 to 512 segments and 2 to 512 rings, and its radius is greater than 0.
+Outside these bounds nothing is drawn, and the Problems panel says why.
+
 To reference an imported mesh (glTF, OBJ) by its uuid, attach an `AssetRef<Mesh>`
 in its `Asset` form:
 

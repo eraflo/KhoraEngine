@@ -326,6 +326,27 @@ fn resolves_procedural_mesh_into_the_store_with_cube_counts() {
     );
 }
 
+/// A sphere of more segments than the engine builds is not built, whatever
+/// memory it asks for; what the other rows name is.
+#[test]
+fn an_oversized_procedural_sphere_is_not_built() {
+    use khora_core::asset::ProceduralMeshKind;
+
+    let mut world = World::new();
+    let store = AssetStore::new();
+    let runtime = runtime_with(&store);
+    let oversized = world.spawn(AssetRef::<Mesh>::Local(ProceduralMesh::new(
+        ProceduralMeshKind::Sphere,
+        [1.0, 65536.0, 65536.0, 0.0],
+    )));
+    let cube = world.spawn(AssetRef::<Mesh>::Local(ProceduralMesh::unit_cube()));
+
+    resolve_once(&mut world, &runtime);
+
+    assert!(stored::<Mesh>(&store, &mesh_uuid(&world, oversized)).is_none());
+    assert!(stored::<Mesh>(&store, &mesh_uuid(&world, cube)).is_some());
+}
+
 /// Two entities with identical procedural meshes dedup to one content uuid.
 #[test]
 fn identical_procedural_meshes_share_one_uuid() {

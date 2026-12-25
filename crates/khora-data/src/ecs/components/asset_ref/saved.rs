@@ -34,12 +34,12 @@ use super::snapshot_form::SnapshotForm;
 use super::AssetRef;
 use crate::assets::SavedLocalSource;
 use crate::ecs::component_registry::short_name;
-use crate::ecs::{AnyVec, Component, World};
+use crate::ecs::{check_all, AnyVec, Component, FieldProblem, World};
 use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
-    under_variant, uuid_in, variant_of, OwnRecord, Record, RecordError, ReferenceReader,
-    ReferenceWriter, ReportEntry, VariantPayload, ASSET_VARIANT, MADE_VARIANT, OWN_RECORD_NAME,
-    SESSION_ONLY_NAME,
+    under_variant, unusable_entries, uuid_in, variant_of, OwnRecord, Record, RecordError,
+    ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload, ASSET_VARIANT, MADE_VARIANT,
+    OWN_RECORD_NAME, SESSION_ONLY_NAME,
 };
 use crate::scene::{StagedComponent, StagedValue};
 
@@ -108,7 +108,8 @@ where
 
 /// Reads an `AssetRef<A>` back from a record, with what the read adapted.
 ///
-/// A local source's adaptations are reported under its variant's name.
+/// A local source's adaptations are reported under its variant's name, and
+/// so is what the engine cannot use of it.
 ///
 /// # Errors
 /// When the record names no form of the reference, or its form does not read.
@@ -120,7 +121,8 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    let (reference, report) = reference_from_record::<A>(record, references)?;
+    let (reference, mut report) = reference_from_record::<A>(record, references)?;
+    report.extend(unusable_entries(problems_of(&reference)));
     Ok(staged(reference, report))
 }
 
@@ -300,6 +302,27 @@ where
     let mut form = serde_json::Map::new();
     form.insert(variant.to_owned(), value);
     Some(serde_json::Value::Object(form))
+}
+
+/// Returns each problem in the local source an `AssetRef<A>` of `world` carries, with its entity.
+pub fn check<A>(world: &World) -> Vec<(EntityId, FieldProblem)>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    check_all::<AssetRef<A>>(world, problems_of)
+}
+
+/// Returns each problem in the local source `reference` carries: none when it names its asset by uuid.
+fn problems_of<A>(reference: &AssetRef<A>) -> Vec<FieldProblem>
+where
+    A: Asset,
+    A::LocalSource: SavedLocalSource<A>,
+{
+    match reference {
+        AssetRef::Local(source) => source.problems(),
+        AssetRef::Asset(_) | AssetRef::Made(_) => Vec::new(),
+    }
 }
 
 /// Returns the reference the inspector's JSON `value` names.

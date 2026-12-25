@@ -84,6 +84,10 @@ collection (`.ttc`) holds several faces; the shaper would otherwise pick the one
 nearest the weight it asks for while the rasteriser drew the first, and the text
 would be laid out in one face and drawn in another.
 
+**An image draws once it is placed.** Until its file is decoded and placed in the
+UI image atlas, or when the file is missing or refused, its node draws its box
+alone, in its own colour.
+
 **Glyphs land on whole pixels.** A glyph image is keyed by its font, its glyph, its
 size rounded to a quarter of a pixel, and where its pen falls within a pixel,
 rounded to one of four quarter-pixel bins. The image of a bin already holds that

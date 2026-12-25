@@ -59,8 +59,8 @@ impl LocalSource<Hum> for Pitch {
         AssetUUID::new_v5("pitch/hum")
     }
 
-    fn build(&self) -> Hum {
-        Hum
+    fn build(&self) -> Result<Hum, String> {
+        Ok(Hum)
     }
 }
 

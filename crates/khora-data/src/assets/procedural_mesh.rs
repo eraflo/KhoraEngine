@@ -17,16 +17,21 @@
 use std::sync::OnceLock;
 
 use khora_core::asset::{ProceduralMesh, ProceduralMeshKind};
+use khora_core::problems::ProblemSeverity;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use serde::{Deserialize, Serialize};
 
 use super::{LocalSourceRegistration, SavedLocalSource};
+use crate::ecs::FieldProblem;
 use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     resolve, to_record, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry,
     VariantPayload,
 };
 use crate::scene::schema::{schema_of, TraceSummary};
+
+/// The path of a procedural mesh's parameters in its reference's JSON form.
+const PARAMS_FIELD: &str = "Procedural.params";
 
 /// A procedural mesh as a file holds it: its uuid is derived again on load.
 #[derive(Serialize, Deserialize)]
@@ -103,6 +108,15 @@ impl SavedLocalSource<Mesh> for ProceduralMesh {
             .map(SavedProcedural::into_source)
             .map_err(|error| error.to_string())
     }
+
+    fn problems(&self) -> Vec<FieldProblem> {
+        let problem = self.check().err().map(|problem| FieldProblem {
+            field: PARAMS_FIELD,
+            severity: ProblemSeverity::Error,
+            message: problem.to_string(),
+        });
+        problem.into_iter().collect()
+    }
 }
 
 #[cfg(test)]
@@ -116,5 +130,24 @@ mod tests {
             <ProceduralMesh as SavedLocalSource<Mesh>>::traced(),
             &TraceSummary::of(&schema_of::<SavedProcedural>())
         );
+    }
+
+    /// Parameters nothing is built from are one problem, on the field the
+    /// reference's JSON form holds them in; usable ones are none.
+    #[test]
+    fn unusable_parameters_are_a_problem_on_their_field() {
+        let sphere =
+            |segments| ProceduralMesh::new(ProceduralMeshKind::Sphere, [1.0, segments, 8.0, 0.0]);
+        assert_eq!(SavedLocalSource::<Mesh>::problems(&sphere(16.0)), vec![]);
+
+        let problems = SavedLocalSource::<Mesh>::problems(&sphere(65536.0));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].severity, ProblemSeverity::Error);
+        assert!(problems[0].message.contains("65536"), "{problems:?}");
+
+        let reference = crate::ecs::AssetRef::<Mesh>::Local(sphere(65536.0));
+        let json = serde_json::to_value(&reference).expect("the reference has a JSON form");
+        let pointer = format!("/{}", problems[0].field.replace('.', "/"));
+        assert!(json.pointer(&pointer).is_some(), "{pointer} in {json}");
     }
 }

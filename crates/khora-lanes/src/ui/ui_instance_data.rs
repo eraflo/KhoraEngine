@@ -37,8 +37,8 @@ pub(super) struct UiInstanceData {
 /// Returns one instance per node of `scene`, in the scene's order.
 ///
 /// A node without a colour is white. An image's rect is the one `assets`
-/// holds for it on the atlas's live page; an image not placed there yet spans
-/// the whole page.
+/// holds for it on the atlas's live page; an image not placed there, being
+/// decoded or refused, draws its box alone.
 pub(super) fn instances_of(
     scene: &UiScene,
     atlas: &UiImageAtlas,
@@ -54,12 +54,12 @@ pub(super) fn instances_of(
             let color = node.color.map(|c| c.0).unwrap_or(Vec4::ONE);
             let radius = node.border.map(|b| b.radius).unwrap_or(0.0);
             let border = node.border.map(|b| b.width.left.max(0.0)).unwrap_or(0.0);
-            // An image naming no texture draws its box alone.
             let texture = node.image.as_ref().and_then(|image| image.texture.as_ref());
-            let has_image = if texture.is_some() { 1.0 } else { 0.0 };
-            let (uv_min, uv_max) = texture
+            let placed = texture
                 .and_then(|texture| rects.get(&texture.uuid()))
-                .filter(|copy| Some(copy.page) == live)
+                .filter(|copy| Some(copy.page) == live);
+            let has_image = if placed.is_some() { 1.0 } else { 0.0 };
+            let (uv_min, uv_max) = placed
                 .map(|copy| (copy.rect.min.into(), copy.rect.max.into()))
                 .unwrap_or(([0.0, 0.0], [1.0, 1.0]));
             UiInstanceData {
@@ -76,7 +76,10 @@ pub(super) fn instances_of(
 
 #[cfg(test)]
 mod tests {
+    use khora_core::asset::{AssetHandle, AssetUUID};
     use khora_core::math::Vec2;
+    use khora_core::renderer::api::util::AtlasRect;
+    use khora_data::ecs::AssetRef;
     use khora_data::ui::{ExtractedUiNode, UiImage};
 
     use super::*;
@@ -114,5 +117,49 @@ mod tests {
             textureless[0].params[2], boxed[0].params[2],
             "`UiImage {{ texture: None }}` must not sample the image atlas"
         );
+    }
+
+    /// The instance of a node showing `texture`, whose rect is on `page` if any.
+    fn instance_of(texture: AssetUUID, atlas: &UiImageAtlas, page: Option<u32>) -> UiInstanceData {
+        let assets = AssetStore::new();
+        if let Some(page) = page {
+            let copy = UiImageRect {
+                rect: AtlasRect {
+                    min: Vec2::new(0.25, 0.5),
+                    max: Vec2::new(0.375, 0.625),
+                },
+                page,
+            };
+            assets
+                .store::<UiImageRect>()
+                .write_recovered()
+                .insert(texture, AssetHandle::new(copy));
+        }
+        let image = UiImage {
+            texture: Some(AssetRef::Asset(texture)),
+        };
+        instances_of(&scene_with(Some(image)), atlas, &assets)[0]
+    }
+
+    /// **An image the atlas does not hold draws its box alone.**
+    ///
+    /// Its file may be being decoded, missing or refused: the page is never
+    /// drawn whole into the box.
+    #[test]
+    fn an_image_the_atlas_does_not_hold_draws_its_box_alone() {
+        let texture = AssetUUID::new_v5("not placed yet");
+        let instance = instance_of(texture, &UiImageAtlas::new(), None);
+        assert_eq!(instance.params[2], 0.0, "no image is sampled");
+    }
+
+    /// A rect on a page that is not the live one is no place in the atlas
+    /// the lane binds: the box is drawn alone.
+    #[test]
+    fn an_image_on_a_page_that_is_not_live_draws_its_box_alone() {
+        let texture = AssetUUID::new_v5("on another page");
+        let atlas = UiImageAtlas::new();
+        assert_eq!(atlas.live_page(), None, "the premise: no live page");
+        let instance = instance_of(texture, &atlas, Some(0));
+        assert_eq!(instance.params[2], 0.0, "no image is sampled");
     }
 }

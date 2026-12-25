@@ -164,7 +164,10 @@ costs it no row. Each asset a row names comes with the form it is named in:
   procedural mesh generated, an inline material copied), unless the store holds
   that copy already. It is built from its saved form, the bytes a save writes,
   so what is built and what is saved agree; two rows carrying one content build
-  one copy;
+  one copy. A source nothing can be built from is refused before anything is
+  allocated (a sphere of 65,536 segments, a radius of 0): the entity draws
+  nothing, the scene loads with its value kept, and the problem is shown on the
+  field (see [Add a component](../how-to/add-a-component.md));
 - an asset is requested from the `AssetService`. One the service decoded is
   in the store already; one being decoded lands in the store at a frame boundary, through the
   `asset_intake`, with no reference read again;

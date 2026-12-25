@@ -176,6 +176,9 @@ pub fn spawn_cube_at<'a>(world: &'a mut GameWorld, position: Vec3, size: f32) ->
 
 /// Spawns an entity with a procedural sphere mesh at the origin and returns its builder.
 ///
+/// A sphere has 3 to 512 segments and 2 to 512 rings: outside these, or with
+/// a radius not greater than 0, nothing is drawn and the problem is reported.
+///
 /// The mesh is an authored [`ProceduralMesh`], as for [`spawn_plane`].
 pub fn spawn_sphere<'a>(
     world: &'a mut GameWorld,

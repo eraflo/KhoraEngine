@@ -27,7 +27,7 @@ pub use asset_ref_component::{component_of, AssetRefComponent};
 #[doc(hidden)]
 pub mod __forms {
     pub use super::saved::{
-        from_json, remove, stage, stage_snapshot, to_json, to_record, to_snapshot,
+        check, from_json, remove, stage, stage_snapshot, to_json, to_record, to_snapshot,
     };
 }
 

@@ -81,7 +81,10 @@ khora_sdk::inventory::submit!(AssetValueRegistration::of::<Heightmap>());
   entity's cube is a few parameters in the scene, not a mesh file. Most kinds have
   none: `NoLocalSource`. `ProceduralMesh` (`khora-data/src/assets/procedural_mesh.rs`)
   is the example to copy for one that does: it implements `LocalSource` and
-  `SavedLocalSource`, and submits a `LocalSourceRegistration`.
+  `SavedLocalSource`, and submits a `LocalSourceRegistration`. Its values come from
+  a project file: `LocalSource::build` returns an error for those it cannot build,
+  or that would cost too much, and `SavedLocalSource::problems` names the field, so
+  the inspector shows the reason.
 
 ## Step 3 — Read the files
 

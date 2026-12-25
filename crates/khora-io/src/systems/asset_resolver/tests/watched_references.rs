@@ -759,7 +759,9 @@ mod arrivals_lost {
         // A large scene's decodes land at the boundary the file leaves on.
         {
             let other = AssetHandle::new(
-                ProceduralMesh::new(ProceduralMeshKind::Cube, [1.0, 0.0, 0.0, 0.0]).build(),
+                ProceduralMesh::new(ProceduralMeshKind::Cube, [1.0, 0.0, 0.0, 0.0])
+                    .build()
+                    .expect("a cube builds"),
             );
             let meshes = project.store.store::<Mesh>();
             let mut meshes = meshes.write().expect("the store's lock");

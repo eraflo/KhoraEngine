@@ -159,7 +159,7 @@ fn read_local<A, S: SavedLocalSource<A>>(
 /// builds the same value.
 ///
 /// # Errors
-/// When `bytes` hold no `S`.
+/// When `bytes` hold no `S`, or one nothing is built from.
 fn publish_local<A: Asset, S: SavedLocalSource<A>>(
     bytes: &[u8],
     store: &AssetStore,
@@ -171,7 +171,7 @@ fn publish_local<A: Asset, S: SavedLocalSource<A>>(
         return Ok(());
     }
     // Built outside the lock: a build may be long (a generated mesh).
-    let built = AssetHandle::new(source.build());
+    let built = AssetHandle::new(source.build()?);
     let mut copies = copies.write_recovered();
     let stored = copies.restore(uuid, built.clone())
         || (!copies.contains(&uuid) && {
@@ -402,5 +402,25 @@ mod tests {
             (registration.publish)(&[], &store).is_err(),
             "bytes holding no source are refused"
         );
+    }
+
+    /// A source nothing is built from is refused with its reason, and the
+    /// store holds nothing for it.
+    #[test]
+    fn a_local_source_that_does_not_build_is_refused() {
+        let registration = LocalSourceRegistration::of::<Mesh, ProceduralMesh>();
+        let sphere = ProceduralMesh::new(
+            khora_core::asset::ProceduralMeshKind::Sphere,
+            [1.0, 65536.0, 65536.0, 0.0],
+        );
+        let mut bytes = Vec::new();
+        SavedLocalSource::<Mesh>::to_positional(&sphere, &mut bytes, &mut NoEntities)
+            .expect("a procedural mesh is written by position");
+        let store = AssetStore::new();
+
+        let refused = (registration.publish)(&bytes, &store).expect_err("an oversized sphere");
+        assert!(refused.contains("segments"), "{refused}");
+        let uuid = LocalSource::<Mesh>::uuid(&sphere);
+        assert!(!store.store::<Mesh>().read().unwrap().contains(&uuid));
     }
 }

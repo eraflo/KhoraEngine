@@ -21,8 +21,10 @@
 //! is a copy of a live world the running checks already see: it reports
 //! nothing.
 
+use khora_core::asset::{ProceduralMesh, ProceduralMeshKind};
 use khora_core::problems::ProblemSeverity;
-use khora_data::ecs::{Camera, FieldProblem, World};
+use khora_core::renderer::api::gpu_scene::Mesh;
+use khora_data::ecs::{AssetRef, Camera, FieldProblem, World};
 use khora_data::scene::record::{unusable_entries, ReportEntry, ReportKind};
 
 use super::snapshot::{load_snapshot, snapshot_of};
@@ -294,4 +296,39 @@ fn a_camera_with_an_infinite_far_takes_an_edit_through_its_json() {
     let back = world.get::<Camera>(entity).expect("still a camera");
     assert!(!back.is_active, "the edit landed");
     assert_eq!(back.z_far, f32::INFINITY, "the far plane is kept");
+}
+
+/// A scene naming a sphere of more segments than the engine builds loads it
+/// as written, and says which field and which bound.
+#[test]
+fn a_scene_with_an_oversized_sphere_loads_and_says_so() {
+    let sphere = AssetRef::<Mesh>::Local(ProceduralMesh::new(
+        ProceduralMeshKind::Sphere,
+        [1.0, 65536.0, 16.0, 0.0],
+    ));
+    let mut src = World::new();
+    let entity = src.spawn(sphere.clone());
+    src.mark_authored(entity).expect("authored");
+    let id = src.persistent_id(entity).expect("id");
+    let record = capture_world(&src).expect("captures");
+
+    for (name, encoding) in every_encoding() {
+        let back = through(&record, name, encoding);
+        let mut dst = World::new();
+        let applied = apply(&mut dst, &back, Identity::Keep)
+            .unwrap_or_else(|e| panic!("{name}: an unusable value is no load error: {e}"));
+        let twin = dst.entity_with_id(id).expect("loaded");
+        assert_eq!(dst.get::<AssetRef<Mesh>>(twin), Some(&sphere), "{name}");
+
+        let entries = unusable(&applied.report.entries);
+        assert_eq!(entries.len(), 1, "{name}: {:?}", applied.report);
+        assert_eq!(entries[0].component.as_deref(), Some("AssetRef<Mesh>"));
+        assert_eq!(entries[0].path, "Procedural.params", "{name}");
+        match &entries[0].kind {
+            ReportKind::Unusable { message } => {
+                assert!(message.contains("65536"), "{name}: {message}")
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
 }

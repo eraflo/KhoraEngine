@@ -43,8 +43,8 @@ impl LocalSource<Chime> for Pitch {
         AssetUUID::new_v5(&format!("pitch/{}", self.0))
     }
 
-    fn build(&self) -> Chime {
-        Chime
+    fn build(&self) -> Result<Chime, String> {
+        Ok(Chime)
     }
 }
 
@@ -125,8 +125,8 @@ impl LocalSource<Gong> for Pitch {
         LocalSource::<Chime>::uuid(self)
     }
 
-    fn build(&self) -> Gong {
-        Gong
+    fn build(&self) -> Result<Gong, String> {
+        Ok(Gong)
     }
 }
 
@@ -205,8 +205,8 @@ impl LocalSource<Drum> for Beat {
         AssetUUID::new_v5(&format!("beat/{}", self.0))
     }
 
-    fn build(&self) -> Drum {
-        Drum
+    fn build(&self) -> Result<Drum, String> {
+        Ok(Drum)
     }
 }
 

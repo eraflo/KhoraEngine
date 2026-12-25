@@ -439,7 +439,7 @@ fn a_made_value_gone_is_reported_once() {
         .resources
         .insert(std::sync::Arc::clone(&problems));
     let made = AssetUUID::new();
-    let mesh = AssetHandle::new(ProceduralMesh::unit_cube().build());
+    let mesh = AssetHandle::new(ProceduralMesh::unit_cube().build().expect("a cube builds"));
     let store_mesh = |project: &Project| {
         project
             .store
@@ -519,7 +519,10 @@ fn a_made_value_gone_is_no_problem_once_nothing_names_it() {
         .store::<Mesh>()
         .write()
         .expect("the store's lock")
-        .insert(made, AssetHandle::new(ProceduralMesh::unit_cube().build()));
+        .insert(
+            made,
+            AssetHandle::new(ProceduralMesh::unit_cube().build().expect("a cube builds")),
+        );
     let mut world = World::new();
     let holder = world.spawn(AssetRef::<Mesh>::Made(made));
     for _ in 0..2 {

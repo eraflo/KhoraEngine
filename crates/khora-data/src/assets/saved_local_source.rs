@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 
 use khora_core::asset::{LocalSource, NoLocalSource};
 
+use crate::ecs::FieldProblem;
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
@@ -86,6 +87,16 @@ pub trait SavedLocalSource<A>: LocalSource<A> {
     /// # Errors
     /// When the JSON holds no source of this kind.
     fn from_json(value: &serde_json::Value) -> Result<Self, String>;
+
+    /// Returns each field of the source the engine cannot use; none by default.
+    ///
+    /// A field is named by its path in the reference's JSON form, from the
+    /// source's variant on: `Procedural.params`. A reference that is a
+    /// component reports them as its own check. What a build refuses is named
+    /// here, so the author sees it on the field. Nothing is rewritten.
+    fn problems(&self) -> Vec<FieldProblem> {
+        Vec::new()
+    }
 }
 
 /// A kind no reference can carry: every saved local form is refused.

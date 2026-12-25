@@ -52,8 +52,8 @@ impl LocalSource<Box<dyn Material>> for InlineMaterial {
         self.uuid
     }
 
-    fn build(&self) -> Box<dyn Material> {
-        self.material.clone_box()
+    fn build(&self) -> Result<Box<dyn Material>, String> {
+        Ok(self.material.clone_box())
     }
 }
 
@@ -106,7 +106,8 @@ mod tests {
             base_color: LinearRgba::BLUE,
             ..UnlitMaterial::default()
         }));
-        assert_eq!(source.build().base_color(), LinearRgba::BLUE);
+        let built = source.build().expect("an inline material always builds");
+        assert_eq!(built.base_color(), LinearRgba::BLUE);
         assert_eq!(source.material().base_color(), LinearRgba::BLUE);
     }
 }

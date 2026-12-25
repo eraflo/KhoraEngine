@@ -146,6 +146,10 @@ pub fn create_cube(size: f32) -> Mesh {
 }
 
 /// Builds a UV sphere primitive of the given radius, segments and rings.
+///
+/// The counts are the caller's to bound: `(segments + 1) * (rings + 1)`
+/// vertices are allocated. A count a file gives goes through
+/// [`ProceduralMesh`](crate::asset::ProceduralMesh), which bounds it.
 pub fn create_sphere(radius: f32, segments: u32, rings: u32) -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();

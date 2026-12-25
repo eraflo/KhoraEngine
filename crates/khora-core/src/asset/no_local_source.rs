@@ -27,7 +27,7 @@ impl<A> LocalSource<A> for NoLocalSource {
         match *self {}
     }
 
-    fn build(&self) -> A {
+    fn build(&self) -> Result<A, String> {
         match *self {}
     }
 }

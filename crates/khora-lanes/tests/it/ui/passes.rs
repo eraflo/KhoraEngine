@@ -211,7 +211,7 @@ fn each_node_reaches_the_instance_storage_in_order() {
 
 /// **An image node samples the rect its image holds in the atlas**, which
 /// the lane reads from the asset store this frame; an image the atlas has
-/// not placed yet samples the whole atlas. Both say they show an image.
+/// not placed yet samples nothing: its box is drawn alone.
 #[test]
 fn an_image_node_samples_its_rect_in_the_atlas() {
     let mut ui = Ui::new();
@@ -229,8 +229,7 @@ fn an_image_node_samples_its_rect_in_the_atlas() {
     assert_eq!(instances.len(), 2, "{instances:?}");
     assert_eq!(instances[0][10], 1.0, "the first shows an image");
     assert_eq!(instances[0][12..16], [0.25, 0.5, 0.375, 0.625]);
-    assert_eq!(instances[1][10], 1.0, "so does the second");
-    assert_eq!(instances[1][12..16], [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(instances[1][10], 0.0, "the second draws its box alone");
 }
 
 /// **The UI lane reads each rect from the store, every frame.** An image
@@ -294,9 +293,9 @@ fn an_image_whose_rect_is_on_a_retired_page_is_drawn_as_not_placed() {
 
     let instances = instances(&ui, 0);
     assert_eq!(
-        instances[0][12..16],
-        instances[1][12..16],
-        "the rect on another page is sampled as an image not placed"
+        (instances[0][10], instances[1][10]),
+        (0.0, 0.0),
+        "the image on another page draws its box alone, as one not placed"
     );
 }
 

@@ -25,5 +25,11 @@ pub trait LocalSource<A>: Clone + Send + Sync + 'static {
     fn uuid(&self) -> AssetUUID;
 
     /// Builds the value the source describes.
-    fn build(&self) -> A;
+    ///
+    /// A source comes from a project file: what a build costs is bounded here,
+    /// whoever calls it.
+    ///
+    /// # Errors
+    /// When the source holds values nothing is built from, saying which.
+    fn build(&self) -> Result<A, String>;
 }
