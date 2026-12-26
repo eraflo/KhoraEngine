@@ -10,7 +10,9 @@
 - **Observers.** For each observer `o`, `s_o`, the tick of its last run on this
   world (`World::observer_last_seen`; `0` if it never ran).
 - **Columns and rows.** `c` ranges over page columns (one component in one page),
-  `r` over its rows. `last(c, r)` is the tick of the latest write of row `r`'s
+  `r` over its rows. A [marker](./ecs.md#markers) of a page counts as a column whose
+  rows are the page's; a row that does not hold it has `last(c, r) = 0`, and is
+  dropped from every answer. `last(c, r)` is the tick of the latest write of row `r`'s
   value — carried along when the row moves.
 - **Per column** (`ColumnTicks`): the summary `σ(c)`, the floor `φ(c)`, and,
   when present, the row ticks `τ(c, r)`. An absent array reads `τ = 0`.
@@ -33,6 +35,8 @@ Each operation preserves them:
 |---|---|---|
 | write row `r` at `t` (`Mut`, `set_component`, `write_column`, `RowMut`) | `τ(c,r) ← t` if the array exists, else `φ ← max(φ, t)`; `σ ← max(σ, t)` | `last(c,r) = t` is covered by `τ` or `φ`, and by `σ` |
 | push a row (spawn, attach, migration) | its tick is the carried `max(τ, φ)` of the source, or `t` for a new value; `σ` rises to it | the same, for the new row |
+| put a marker on row `r` at `t` | the write of row `r` at `t`; `ω` stays | as a write |
+| take a marker off row `r` | nothing to the ticks; `E(d)` rises | row `r` leaves every answer, and the others keep their bounds |
 | move a row (migration, swap-remove, compaction) | carries `max(τ, φ)`; `ω` moves | the moved row's bound travels with it; no value changed |
 | reuse a drained page's slot | the new page starts at `ω_old + 1` | no row is carried; `(slot, ω)` never names two states of one slot |
 | materialise (first write to a watched column without row ticks) | `τ ← 0` for every row | `φ` still covers every existing row (I2 with `τ = 0`) |
@@ -86,14 +90,15 @@ after its run carries at least `s_o + 1`.
 a row of a page holding a column of `d` was pushed or changed place.
 
 - It rises to `t` wherever `σ` rises (a stamp, a push) for a column of `d`, and
-  wherever `ω` moves for a page of `d` (`World::note_page_changed`). A page has one
+  wherever `ω` moves for a page of `d` (`World::note_page_changed`). It rises too
+  when a marker of `d` is taken off, which stamps no row. A page has one
   domain, so an entity gaining or losing a component of `d` raises `E(d)` alone.
 - Handing out writable access moves nothing.
 - It is a single `u64` per domain, read in O(1), and monotone.
 
 **Contract.** If a reader computes `E(d)` at its tick `s` and again later, and the
-two are equal, no value of `d` was written and no row of its pages moved in
-between. *Proof:* any such change happens at a tick `≥ s + 1` (I0, and readers
+two are equal, no value of `d` was written, no marker of `d` put on or taken off,
+and no row of its pages moved in between. *Proof:* any such change happens at a tick `≥ s + 1` (I0, and readers
 run at their own tick), and raises `E(d)` to it, above the first reading, which
 was at most `s`. ∎
 

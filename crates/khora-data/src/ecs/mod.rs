@@ -34,6 +34,7 @@ mod entity_problem;
 mod entity_store;
 pub mod layout;
 pub mod maintenance;
+mod marker_column;
 mod mut_guard;
 mod new_rows;
 mod observer;

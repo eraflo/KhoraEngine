@@ -96,7 +96,9 @@ the component stopped being saved — skips it and rebuilds it.
 Khora's ECS stores entities in pages, one per component signature, columns of
 values side by side (see [Data and the ECS](./ecs.md)). The page is the unit of
 iteration, of compaction — and of serialization. A record keeps that shape: page
-records, each with its rows' ids and one column of values per component; an
+records, each with its rows' ids and one column of values per component, a
+[marker](./ecs.md#markers) included, so that entities with different markers are in
+different page records; an
 entity whose components span several domains has a row in one page record per
 domain. Capture walks the live pages; load builds pages directly, row by row, so a
 loaded entity lands in its final pages at once — no entity migrates from page to

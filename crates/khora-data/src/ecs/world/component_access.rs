@@ -19,6 +19,7 @@ use std::any::TypeId;
 use khora_core::ecs::entity::EntityId;
 
 use super::World;
+use crate::ecs::query::value_in;
 use crate::ecs::{page::PageIndex, Component, ComponentKey, Mut, SemanticDomain};
 
 /// Errors that can occur when adding a component to an entity.
@@ -61,7 +62,8 @@ impl World {
 
     /// Adds `component` to an entity, migrating its row of that domain to a matching page.
     ///
-    /// Returns the old row it left behind, if it migrated; compaction reclaims it.
+    /// Returns the old row it left behind, if it migrated; compaction reclaims
+    /// it. A marker, a component with nothing in it, is put on the row where it is.
     ///
     /// # Errors
     ///
@@ -110,7 +112,7 @@ impl World {
             .get_metadata_mut(entity_id)?
             .locations
             .get(domain)?;
-        self.leave_row(entity_id, domain, location, &[]);
+        self.leave_row(entity_id, domain, location, None);
         Some(location)
     }
 
@@ -147,15 +149,12 @@ impl World {
         // or the page's ticks while it lives.
         unsafe {
             let page = self.storage.pages.as_mut_ptr().add(page_id);
-            let vec = (*page)
-                .columns
-                .get_mut(&key)?
-                .as_any_mut()
-                .downcast_mut::<Vec<T>>()?;
-            if row >= vec.len() {
+            let (column, at) = (&mut *page).cell_mut(key, row)?;
+            let vec = column.as_any_mut().downcast_mut::<Vec<T>>()?;
+            if at >= vec.len() {
                 return None;
             }
-            let value = vec.as_mut_ptr().add(row);
+            let value = vec.as_mut_ptr().add(at);
             Some(Mut::in_page(value, page, key, observed, epoch, row, tick))
         }
     }
@@ -228,14 +227,14 @@ impl World {
                 // except by a guard noting its write.
                 unsafe {
                     let page = pages.add(page_id as usize);
-                    if let Some(column) = (*page).columns.get_mut(&key) {
+                    let row = row_index as usize;
+                    if let Some((column, at)) = (&mut *page).cell_mut(key, row) {
                         if let Some(vec) = column.as_any_mut().downcast_mut::<Vec<T>>() {
                             // Through the buffer's pointer: a slice over
                             // the column would invalidate the items taken
                             // from it before this one.
-                            let row = row_index as usize;
-                            if row < vec.len() {
-                                let value = vec.as_mut_ptr().add(row);
+                            if at < vec.len() {
+                                let value = vec.as_mut_ptr().add(at);
                                 results[i] = Some(Mut::in_page(
                                     value, page, key, observed, epoch, row, tick,
                                 ));
@@ -263,15 +262,9 @@ impl World {
         let domain = self.storage.registry.get_domain(TypeId::of::<T>())?;
         let location = metadata.locations.get(domain)?;
 
-        let type_id = TypeId::of::<T>();
         let page = self.storage.pages.get(location.page_id as usize)?;
 
-        let vec = page
-            .columns
-            .get(&ComponentKey::Rust(type_id))?
-            .as_any()
-            .downcast_ref::<Vec<T>>()?;
-        vec.get(location.row_index as usize)
+        value_in(page, location.row_index as usize)
     }
 
     /// Returns a copy of an entity's component `T`, whatever its layout.
@@ -287,11 +280,8 @@ impl World {
         let domain = self.storage.registry.get_domain(TypeId::of::<T>())?;
         let location = metadata.locations.get(domain)?;
         let page = self.storage.pages.get(location.page_id as usize)?;
-        let column = page.columns.get(&ComponentKey::of::<T>())?;
-        Some(T::clone_from_column(
-            column.as_ref(),
-            location.row_index as usize,
-        ))
+        let (column, at) = page.cell(ComponentKey::of::<T>(), location.row_index as usize)?;
+        Some(T::clone_from_column(column, at))
     }
 
     /// Writes an entity's component `T` by value, whatever its layout, and stamps the row.
@@ -316,10 +306,11 @@ impl World {
         let Some(page) = self.storage.pages.get_mut(location.page_id as usize) else {
             return false;
         };
-        let Some(column) = page.columns.get_mut(&ComponentKey::of::<T>()) else {
+        let row = location.row_index as usize;
+        let Some((column, at)) = page.cell_mut(ComponentKey::of::<T>(), row) else {
             return false;
         };
-        value.set_in_column(column.as_mut(), location.row_index as usize);
+        value.set_in_column(column, at);
         self.stamp_row(
             location.page_id,
             ComponentKey::of::<T>(),

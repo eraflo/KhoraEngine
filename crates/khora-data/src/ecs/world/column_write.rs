@@ -89,8 +89,14 @@ impl World {
                     .take_while(|(p, ..)| *p == page)
                     .count();
             let Some(column) = self.storage.pages[page as usize].columns.get_mut(&key) else {
-                // In the domain, without this component.
-                report.missing += end - start;
+                // In the domain, without this component; or a marker, which
+                // has no field to write.
+                let page = &self.storage.pages[page as usize];
+                let held = (placed[start..end].iter())
+                    .filter(|(_, row, _)| page.holds_marker(key, *row as usize))
+                    .count();
+                report.refused += held;
+                report.missing += end - start - held;
                 start = end;
                 continue;
             };

@@ -115,6 +115,11 @@ snapshot, atomic loads, game saves and prefab links.
   components in, none when it has none. Every new row goes through `World::place_row` (spawn, `spawn_at`, a load) or a
   migration, and pages through `StorageManager::find_or_create_page(domain, signature)`. "Is this row real" has one
   answer, `World::is_live_row`.
+- **A marker is a bit, not a column.** A component of size 0 (Rust) or without fields (declared) — `ComponentVTable.marker` —
+  is never in a page's `keys`: `ComponentPage.markers` keeps one bit per row (`ecs/marker_column.rs`), its ticks in `ticks`
+  under its key. Putting it on or taking it off leaves ω, the rows and `has_orphans` alone, and raises the domain epoch.
+  Ask presence and values through the page's accessors only (`holds`, `cell`, `cell_mut`), never `columns.get` or `keys`:
+  those miss every marker. A query term over a component overrides `row_passes` with `query/mod.rs::row_has`.
 - **A column holds one value per entity.** `Component` and `ComponentBundle` are safe traits, so the engine never trusts
   their hooks: a new row is pushed under a guard (`NewRows`, a migration's `NewRow`) that takes it back on a panic,
   `ComponentRegistry::check_new_row` refuses a hook that wrote anything but one value, a removal finishes in every

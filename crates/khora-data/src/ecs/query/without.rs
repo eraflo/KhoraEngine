@@ -17,7 +17,7 @@
 use khora_core::ecs::entity::EntityId;
 
 use super::{live_location, live_metadata, FetchContext, WorldQuery};
-use crate::ecs::{page::ComponentPage, Component, ComponentKey, World};
+use crate::ecs::{page::ComponentPage, Component, ComponentKey, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
 /// A `WorldQuery` filter that matches entities that do NOT have component `T`.
@@ -35,6 +35,11 @@ impl<T: Component> WorldQuery for Without<T> {
 
     fn without_type_ids() -> Vec<TypeId> {
         vec![TypeId::of::<T>()]
+    }
+
+    /// A page with a column of `T` never matches; a marker is asked of each row.
+    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
+        size_of::<T>() != 0 || !page.holds_marker(ComponentKey::of::<T>(), row)
     }
 
     unsafe fn fetch<'a>(
@@ -56,9 +61,7 @@ impl<T: Component> WorldQuery for Without<T> {
         live_metadata(world, entity_id)?;
         let holds = live_location::<T>(world, entity_id).is_some_and(|location| {
             world.storage.pages[location.page_id as usize]
-                .keys
-                .binary_search(&ComponentKey::of::<T>())
-                .is_ok()
+                .holds(ComponentKey::of::<T>(), location.row_index as usize)
         });
         (!holds).then_some(())
     }

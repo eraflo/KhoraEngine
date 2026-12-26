@@ -16,6 +16,7 @@
 
 use crate::ecs::component_key::{KeyMap, SignatureMap};
 use crate::ecs::component_registry::ComponentRegistry;
+use crate::ecs::marker_column::MarkerColumn;
 use crate::ecs::page::ComponentPage;
 use crate::ecs::{ColumnMap, ComponentKey, DomainBitset, SemanticDomain};
 use std::collections::VecDeque;
@@ -29,7 +30,7 @@ pub(crate) struct StorageManager {
     /// By domain too: the page of a component since moved to another domain
     /// keeps its signature until its dead rows are compacted.
     archetype_map: [SignatureMap<u32>; SemanticDomain::COUNT],
-    /// The pages whose signature names each component, in page order.
+    /// The pages with a column of each component, or a mark of it, in page order.
     ///
     /// A query reads the pages of its rarest component, never every page.
     pages_naming: KeyMap<Vec<u32>>,
@@ -74,6 +75,7 @@ impl StorageManager {
             domain,
             keys: keys.clone(),
             columns,
+            markers: Default::default(),
             entities: Vec::new(),
             ticks: Default::default(),
             order: 0,
@@ -94,13 +96,33 @@ impl StorageManager {
         };
 
         for key in &keys {
-            let naming = self.pages_naming.entry(*key).or_default();
-            if let Err(at) = naming.binary_search(&page_id) {
-                naming.insert(at, page_id);
-            }
+            self.name_page(*key, page_id);
         }
         self.archetype_map[domain.index()].insert(keys, page_id);
         page_id
+    }
+
+    /// Lets rows of page `page_id` hold the marker `key`, if they could not yet.
+    pub(crate) fn make_marker(&mut self, page_id: u32, key: ComponentKey) {
+        let page = &mut self.pages[page_id as usize];
+        if page.markers.contains_key(&key) {
+            return;
+        }
+        let Some(vtable) = self.registry.vtable(key) else {
+            return;
+        };
+        let marker = MarkerColumn::new(vtable.columns.create_column());
+        page.markers.insert(key, marker);
+        page.ticks.entry(key).or_default();
+        self.name_page(key, page_id);
+    }
+
+    /// Lists page `page_id` among those naming component `key`.
+    fn name_page(&mut self, key: ComponentKey, page_id: u32) {
+        let naming = self.pages_naming.entry(key).or_default();
+        if let Err(at) = naming.binary_search(&page_id) {
+            naming.insert(at, page_id);
+        }
     }
 
     /// Queues an empty page's slot for reuse, forgetting its signature.
@@ -114,7 +136,7 @@ impl StorageManager {
             return;
         }
 
-        for key in &page.keys {
+        for key in page.keys.iter().chain(page.markers.keys()) {
             if let Some(naming) = self.pages_naming.get_mut(key) {
                 naming.retain(|id| *id != page_id);
             }
@@ -123,37 +145,36 @@ impl StorageManager {
         self.free_pages.push(page_id);
     }
 
-    /// Returns the pages whose signature names every key of `signature`, in page order.
+    /// Returns the pages where a row may hold every key of `signature`, in page order.
+    ///
+    /// Pages with a column of each component, and a row that holds each marker.
     pub(crate) fn pages_naming_all<'s>(
         &'s self,
         signature: &'s [ComponentKey],
     ) -> impl Iterator<Item = (u32, &'s ComponentPage)> {
         let naming = |key: &ComponentKey| self.pages_naming.get(key).map_or(&[][..], Vec::as_slice);
-        let rarest = signature
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, key)| naming(key).len());
-        let (candidates, at) = rarest.map_or((&[][..], 0), |(at, key)| (naming(key), at));
-        candidates
+        let rarest = signature.iter().map(naming).min_by_key(|pages| pages.len());
+        rarest
+            .unwrap_or_default()
             .iter()
             .map(|&page_id| (page_id, &self.pages[page_id as usize]))
             .filter(move |(_, page)| {
-                signature
-                    .iter()
-                    .enumerate()
-                    .all(|(i, key)| i == at || page.keys.binary_search(key).is_ok())
+                signature.iter().all(|key| {
+                    page.keys.binary_search(key).is_ok()
+                        || page.markers.get(key).is_some_and(|m| m.count() > 0)
+                })
             })
     }
 
     /// Returns the id of the page of `domain` whose signature is `signature`, creating it if needed.
     ///
-    /// `signature` holds sorted keys, all of `domain`, and at least one.
+    /// `signature` holds sorted keys, all of `domain`, and no marker: it is empty
+    /// for an entity that holds only markers there.
     pub(crate) fn find_or_create_page(
         &mut self,
         domain: SemanticDomain,
         signature: &[ComponentKey],
     ) -> u32 {
-        debug_assert!(!signature.is_empty(), "an entity with nothing has no row");
         if let Some(&page_id) = self.archetype_map[domain.index()].get(signature) {
             return page_id;
         }

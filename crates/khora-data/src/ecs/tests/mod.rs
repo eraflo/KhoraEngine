@@ -19,6 +19,7 @@ mod changed;
 mod clean_pages;
 mod column_writes;
 mod component_keys;
+mod declared_markers;
 mod declared_names;
 mod domain_epochs;
 mod domain_moves;
@@ -28,6 +29,7 @@ mod entity_reservations;
 mod hierarchy;
 mod hierarchy_writers;
 mod load_catalog;
+mod markers;
 mod mut_guard;
 mod no_change_missed;
 mod observed_row_arrays;
@@ -83,6 +85,11 @@ impl Component for RenderTag {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RenderId(i32);
 impl Component for RenderId {}
+
+// A second value-carrying Render component: adding or removing it migrates a Render row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RenderLayer(i32);
+impl Component for RenderLayer {}
 
 // --- TESTS ---
 
@@ -1337,9 +1344,10 @@ fn despawn_multi_domain_moves_every_domain_epoch() {
 // live entity references and repairs the location of a survivor it moves.
 
 /// `multi_domain_world` + a second Render component so a migration
-/// (`add_component`) can move an entity between Render pages.
+/// (`add_component`) can move an entity between Render pages, and a marker beside it.
 fn compaction_world() -> World {
     let mut world = multi_domain_world(); // Position/Velocity (Spatial), RenderId (Render)
+    world.register_component::<RenderLayer>(SemanticDomain::Render);
     world.register_component::<RenderTag>(SemanticDomain::Render);
     world
 }
@@ -1358,7 +1366,9 @@ fn compaction_reclaims_the_dead_row_of_a_migration() {
     // Render component migrates the whole signature to a new page, leaving the
     // old row dead (nothing references it).
     let e = world.spawn(RenderId(10));
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
 
     // The query is already correct (orphan rows are skipped) but the dead row
     // still occupies storage.
@@ -1396,7 +1406,7 @@ fn compaction_repoints_a_moved_survivor_in_its_domain_alone() {
     let spatial = [a, b].map(|entity| row_of(&world, entity, SemanticDomain::Spatial));
 
     // `a` leaves its Render row; its Spatial one stays where it is.
-    world.add_component(a, RenderTag).expect("migrate a");
+    world.add_component(a, RenderLayer(1)).expect("migrate a");
 
     let _ = world.run_compaction(16);
 
@@ -1421,7 +1431,9 @@ fn a_migrated_multi_domain_entity_keeps_one_row_per_domain_once_compacted() {
 
     // A component added in a domain the entity is already in: its row there migrates.
     let e = world.spawn((Position(1), RenderId(10)));
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
 
     while world.run_compaction(16) > 0 {}
 
@@ -1443,7 +1455,9 @@ fn a_migrated_multi_domain_entity_keeps_one_row_per_domain_once_compacted() {
 fn compaction_moves_its_pages_domain_only_when_a_row_is_removed() {
     let mut world = compaction_world();
     let e = world.spawn(RenderId(10));
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
     // The add dirties the Render page. The clock moves past the setup, so the change below
     // carries a later tick than the rows it finds.
     world.end_run();
@@ -1477,7 +1491,9 @@ fn run_compaction_respects_budget_and_drains_dirty_pages() {
     let a = world.spawn(Position(1)); // Spatial page {Position}
     let b = world.spawn(RenderId(2)); // Render page {RenderId}
     world.add_component(a, Velocity(3)).expect("add_component");
-    world.add_component(b, RenderTag).expect("add_component");
+    world
+        .add_component(b, RenderLayer(1))
+        .expect("add_component");
 
     // A budget of 1 compacts one page per call and leaves the rest queued.
     assert_eq!(world.run_compaction(1), 1);
@@ -1491,7 +1507,9 @@ fn churn_then_compaction_leaves_no_orphan_rows() {
 
     let entities: Vec<_> = (0..8).map(|i| world.spawn(RenderId(i))).collect();
     for &e in &entities {
-        world.add_component(e, RenderTag).expect("add_component");
+        world
+            .add_component(e, RenderLayer(1))
+            .expect("add_component");
     }
 
     while world.run_compaction(16) > 0 {}
@@ -1510,7 +1528,9 @@ fn emptied_page_slot_is_recycled() {
     // Churn a single-domain cohort so its shared spawn page empties out.
     let es: Vec<_> = (0..4).map(|i| world.spawn(RenderId(i))).collect();
     for &e in &es {
-        world.add_component(e, RenderTag).expect("add_component");
+        world
+            .add_component(e, RenderLayer(1))
+            .expect("add_component");
     }
     while world.run_compaction(16) > 0 {}
 
@@ -1626,13 +1646,13 @@ mod script_domain_migration_tests {
         }
     }
 
-    /// **The frame loop's shape: a marker added and removed every frame, then compacted.**
+    /// **The frame loop's shape: a component added and removed every frame, then compacted.**
     ///
     /// Each add abandons a row that compaction later reclaims; no entity may keep a row index
     /// into a page compaction has shortened.
     #[test]
     fn add_remove_and_compaction_keep_every_row_index_true() {
-        use crate::ecs::components::Teleported;
+        use crate::ecs::components::Name;
 
         let mut world = World::new();
         let mut entities = Vec::new();
@@ -1645,8 +1665,8 @@ mod script_domain_migration_tests {
         let subject = entities[7];
 
         for round in 0..6 {
-            let _ = world.add_component(subject, Teleported);
-            let _ = world.remove_component::<Teleported>(subject);
+            let _ = world.add_component(subject, Name::new("moving"));
+            let _ = world.remove_component::<Name>(subject);
             // What `EcsMaintenance` does at the end of every tick.
             world.run_compaction(8);
 
@@ -1675,8 +1695,12 @@ fn compaction_after_despawn_skips_dead_orphan_owner() {
     let mut world = compaction_world();
     let a = world.spawn(RenderId(1));
     let b = world.spawn(RenderId(2));
-    world.add_component(a, RenderTag).expect("add_component");
-    world.add_component(b, RenderTag).expect("add_component");
+    world
+        .add_component(a, RenderLayer(1))
+        .expect("add_component");
+    world
+        .add_component(b, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(b));
 
     // The {RenderId} page holds [a_orphan, b_orphan]; removing a's orphan
@@ -1685,7 +1709,7 @@ fn compaction_after_despawn_skips_dead_orphan_owner() {
 
     assert_eq!(total_rows(&world), 1, "only a's live row remains");
     assert_eq!(world.get::<RenderId>(a).copied(), Some(RenderId(1)));
-    assert_eq!(world.get::<RenderTag>(a).copied(), Some(RenderTag));
+    assert_eq!(world.get::<RenderLayer>(a).copied(), Some(RenderLayer(1)));
 }
 
 #[test]
@@ -1693,7 +1717,9 @@ fn despawn_neighbour_of_dead_orphan_does_not_panic() {
     let mut world = compaction_world();
     let a = world.spawn(RenderId(1));
     let b = world.spawn(RenderId(2));
-    world.add_component(b, RenderTag).expect("add_component");
+    world
+        .add_component(b, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(b));
 
     // Removing a's row (row 0) swaps b's dead orphan (last row) into it.
@@ -1708,7 +1734,9 @@ fn dead_orphan_swap_leaves_recycled_index_untouched() {
     let mut world = compaction_world();
     let a = world.spawn(RenderId(1));
     let b = world.spawn(RenderId(2));
-    world.add_component(b, RenderTag).expect("add_component");
+    world
+        .add_component(b, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(b));
 
     // `c` recycles b's index with a newer generation, in another page. The
@@ -1731,9 +1759,11 @@ fn compaction_repoints_live_row_of_orphan_owner_in_same_page() {
     // Add then remove a component: the entity migrates away and back into the
     // same {RenderId} page, which now holds [e_orphan, e_live].
     let e = world.spawn(RenderId(1));
-    world.add_component(e, RenderTag).expect("add_component");
     world
-        .remove_component::<RenderTag>(e)
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
+    world
+        .remove_component::<RenderLayer>(e)
         .expect("remove_component");
 
     // Removing e's orphan (row 0) moves e's own live row into it; e's
@@ -1742,7 +1772,7 @@ fn compaction_repoints_live_row_of_orphan_owner_in_same_page() {
 
     assert_eq!(total_rows(&world), 1);
     assert_eq!(world.get::<RenderId>(e).copied(), Some(RenderId(1)));
-    assert_eq!(world.get::<RenderTag>(e), None);
+    assert_eq!(world.get::<RenderLayer>(e), None);
     assert!(world.despawn(e));
     assert_eq!(total_rows(&world), 0);
 }
@@ -1754,9 +1784,11 @@ fn multi_domain_entity_migrating_back_is_repointed_on_neighbour_despawn() {
     let mut world = compaction_world();
     let x = world.spawn((Position(0), RenderId(0)));
     let e = world.spawn((Position(1), RenderId(10)));
-    world.add_component(e, RenderTag).expect("add_component");
     world
-        .remove_component::<RenderTag>(e)
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
+    world
+        .remove_component::<RenderLayer>(e)
         .expect("remove_component");
     // Spatial = [x, e], Render = [x, e_orphan, e_live].
 
@@ -1787,13 +1819,17 @@ fn despawn_entity_whose_orphans_share_its_page() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let e = world.spawn(RenderId(1));
-    world.add_component(e, RenderTag).expect("add_component");
     world
-        .remove_component::<RenderTag>(e)
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
+    world
+        .remove_component::<RenderLayer>(e)
         .expect("remove_component");
-    world.add_component(e, RenderTag).expect("add_component");
     world
-        .remove_component::<RenderTag>(e)
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
+    world
+        .remove_component::<RenderLayer>(e)
         .expect("remove_component");
     let x = world.spawn(RenderId(2));
     // {RenderId} page = [e_orph, e_orph, e_live, x]; despawn e while its own
@@ -1817,7 +1853,9 @@ fn recycled_index_in_same_page_as_dead_orphan() {
     let mut world = compaction_world();
     let a = world.spawn(RenderId(1));
     let b = world.spawn(RenderId(2));
-    world.add_component(b, RenderTag).expect("add_component");
+    world
+        .add_component(b, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(b));
     // c recycles b's index and lands in the SAME {RenderId} page as b's orphan.
     let c = world.spawn(RenderId(3));
@@ -1848,7 +1886,7 @@ fn model_based_churn_with_partial_compaction() {
     struct Model {
         id: i32,
         pos: Option<i32>,
-        tag: bool,
+        layered: bool,
     }
 
     let mut world = compaction_world();
@@ -1879,19 +1917,19 @@ fn model_based_churn_with_partial_compaction() {
                     Model {
                         id: counter,
                         pos,
-                        tag: false,
+                        layered: false,
                     },
                 ));
             }
             2 | 3 if !live.is_empty() => {
                 let i = next() % live.len();
                 let (e, m) = &mut live[i];
-                if m.tag {
-                    world.remove_component::<RenderTag>(*e).expect("remove");
-                    m.tag = false;
+                if m.layered {
+                    world.remove_component::<RenderLayer>(*e).expect("remove");
+                    m.layered = false;
                 } else {
-                    world.add_component(*e, RenderTag).expect("add");
-                    m.tag = true;
+                    world.add_component(*e, RenderLayer(1)).expect("add");
+                    m.layered = true;
                 }
             }
             4 if !live.is_empty() => {
@@ -1920,9 +1958,9 @@ fn model_based_churn_with_partial_compaction() {
                 "step {step}: RenderId of {e:?}"
             );
             assert_eq!(
-                world.get::<RenderTag>(*e).is_some(),
-                m.tag,
-                "step {step}: RenderTag of {e:?}"
+                world.get::<RenderLayer>(*e).is_some(),
+                m.layered,
+                "step {step}: RenderLayer of {e:?}"
             );
             assert_eq!(
                 world.get::<Position>(*e).map(|p| p.0),
@@ -1947,11 +1985,11 @@ fn model_based_churn_with_partial_compaction() {
         for (e, m) in &live {
             assert_eq!(seen.get(e), Some(&m.id), "step {step}: query value {e:?}");
         }
-        let tagged = live.iter().filter(|(_, m)| m.tag).count();
+        let layered = live.iter().filter(|(_, m)| m.layered).count();
         assert_eq!(
-            world.query::<(&RenderId, &RenderTag)>().count(),
-            tagged,
-            "step {step}: tagged count"
+            world.query::<(&RenderId, &RenderLayer)>().count(),
+            layered,
+            "step {step}: layered count"
         );
         let with_pos = live.iter().filter(|(_, m)| m.pos.is_some()).count();
         assert_eq!(
@@ -1984,7 +2022,9 @@ fn transversal_query_skips_migration_orphan() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let e = world.spawn((Position(1), RenderId(10)));
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
     let rows: Vec<(EntityId, i32, i32)> = world
         .query::<(EntityId, &Position, &RenderId)>()
         .map(|(id, p, r)| (id, p.0, r.0))
@@ -1997,7 +2037,9 @@ fn transversal_query_skips_dead_orphan_with_recycled_index() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let a = world.spawn((Position(1), RenderId(10)));
-    world.add_component(a, RenderTag).expect("add_component");
+    world
+        .add_component(a, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(a));
     let c = world.spawn((Position(3), RenderId(30)));
     assert_eq!(c.index, a.index);
@@ -2013,7 +2055,9 @@ fn transversal_query_mut_skips_migration_orphan() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let e = world.spawn((Position(1), RenderId(10)));
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
     let mut seen = Vec::new();
     for (id, mut p, mut r) in world.query_mut::<(EntityId, &mut Position, &mut RenderId)>() {
         p.0 += 1;
@@ -2032,7 +2076,9 @@ fn transversal_query_mut_skips_dead_orphan_with_recycled_index() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let a = world.spawn((Position(1), RenderId(10)));
-    world.add_component(a, RenderTag).expect("add_component");
+    world
+        .add_component(a, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(a));
     let c = world.spawn((Position(3), RenderId(30)));
     assert_eq!(c.index, a.index);
@@ -2052,9 +2098,11 @@ fn transversal_query_with_optional_term_skips_migration_orphan() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let e = world.spawn((Position(1), RenderId(10)));
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
     let rows: Vec<(EntityId, i32, bool)> = world
-        .query::<(EntityId, &Position, &RenderId, Option<&RenderTag>)>()
+        .query::<(EntityId, &Position, &RenderId, Option<&RenderLayer>)>()
         .map(|(id, p, _, tag)| (id, p.0, tag.is_some()))
         .collect();
     assert_eq!(rows, vec![(e, 1, true)]);
@@ -2065,7 +2113,9 @@ fn transversal_query_with_without_filter_skips_dead_orphan() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let a = world.spawn((Position(1), RenderId(10)));
-    world.add_component(a, RenderTag).expect("add_component");
+    world
+        .add_component(a, RenderLayer(1))
+        .expect("add_component");
     assert!(world.despawn(a));
     let c = world.spawn((Position(3), RenderId(30)));
     assert_eq!(c.index, a.index);
@@ -2097,7 +2147,9 @@ fn transversal_query_skips_orphan_with_render_driver() {
     for i in 0..20 {
         world.spawn(Position(100 + i));
     }
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
     assert_eq!(
         driver_of::<(EntityId, &Position, &RenderId)>(&world),
         Some(SemanticDomain::Render)
@@ -2118,7 +2170,9 @@ fn transversal_query_skips_orphan_with_spatial_driver() {
     for i in 0..20 {
         world.spawn(RenderId(100 + i));
     }
-    world.add_component(e, RenderTag).expect("add_component");
+    world
+        .add_component(e, RenderLayer(1))
+        .expect("add_component");
     assert_eq!(
         driver_of::<(EntityId, &Position, &RenderId)>(&world),
         Some(SemanticDomain::Spatial)
@@ -2134,9 +2188,9 @@ fn transversal_query_skips_orphan_with_spatial_driver() {
 fn transversal_query_skips_remove_component_orphan() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
-    let e = world.spawn((Position(1), RenderId(10), RenderTag));
+    let e = world.spawn((Position(1), RenderId(10), RenderLayer(1)));
     world
-        .remove_component::<RenderTag>(e)
+        .remove_component::<RenderLayer>(e)
         .expect("remove_component");
     let rows: Vec<(EntityId, i32, i32)> = world
         .query::<(EntityId, &Position, &RenderId)>()
@@ -2151,9 +2205,9 @@ fn transversal_query_mut_after_repeated_migrations_yields_once() {
     let mut world = compaction_world();
     let e = world.spawn((Position(1), RenderId(10)));
     // add -> remove -> add: two orphans in two different pages, none compacted.
-    world.add_component(e, RenderTag).expect("add 1");
-    world.remove_component::<RenderTag>(e).expect("remove");
-    world.add_component(e, RenderTag).expect("add 2");
+    world.add_component(e, RenderLayer(1)).expect("add 1");
+    world.remove_component::<RenderLayer>(e).expect("remove");
+    world.add_component(e, RenderLayer(1)).expect("add 2");
     let mut seen = Vec::new();
     for (id, mut p, mut r) in world.query_mut::<(EntityId, &mut Position, &mut RenderId)>() {
         p.0 += 1;
@@ -2216,7 +2270,9 @@ fn entity_id_only_query_skips_orphans_and_dead_entities() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let a = world.spawn(RenderId(10));
-    world.add_component(a, RenderTag).expect("add_component");
+    world
+        .add_component(a, RenderLayer(1))
+        .expect("add_component");
     let ids: Vec<EntityId> = world.query::<EntityId>().collect();
     assert_eq!(ids, vec![a], "orphan row yielded a duplicate id");
     assert!(world.despawn(a));
@@ -2423,7 +2479,7 @@ fn plan_cache_shared_between_filtered_and_unfiltered_queries() {
 fn native_without_tracks_foreign_component_removal_and_migration() {
     use khora_core::ecs::entity::EntityId;
     let (mut world, bundled, grown) = bundled_and_grown_world();
-    // Migrate grown's Render row (orphan left in the {RenderTag} page): still excluded.
+    // Migrate grown's Render row (the one left behind had the tag alone): still excluded.
     world.add_component(grown, RenderId(5)).expect("add");
     let ids: Vec<EntityId> = world
         .query::<(EntityId, &Position, Without<RenderTag>)>()
@@ -2541,7 +2597,7 @@ fn native_foreign_option_reads_the_live_row_not_the_one_left_behind() {
     let mut world = compaction_world();
     let bundled = world.spawn((Position(1), RenderId(10)));
     // Migrates its Render row out of its page, which keeps a stale RenderId(10).
-    world.add_component(bundled, RenderTag).expect("add");
+    world.add_component(bundled, RenderLayer(1)).expect("add");
     world.get_mut::<RenderId>(bundled).expect("render id").0 = 20;
     let rows: Vec<(i32, Option<i32>)> = world
         .query::<(&Position, Option<&RenderId>)>()
@@ -2653,8 +2709,8 @@ fn native_query_mut_foreign_option_skips_orphans_after_repeated_migrations() {
     world.add_component(e, Velocity(1)).expect("add");
     world.remove_component::<Velocity>(e).expect("remove");
     world.add_component(e, Velocity(2)).expect("add");
-    world.add_component(e, RenderTag).expect("add");
-    world.remove_component::<RenderTag>(e).expect("remove");
+    world.add_component(e, RenderLayer(1)).expect("add");
+    world.remove_component::<RenderLayer>(e).expect("remove");
     let mut hits = 0;
     for (_, r) in world.query_mut::<(&Position, Option<&mut RenderId>)>() {
         hits += 1;

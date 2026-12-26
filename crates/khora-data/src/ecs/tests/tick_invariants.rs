@@ -49,8 +49,8 @@ impl Rng {
     }
 }
 
-/// The components the sequences use: two Spatial, two Render; which of
-/// them are watched changes along the way.
+/// The components the sequences use: two Spatial, two Render, one of them the marker
+/// `RenderTag`; which of them are watched changes along the way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Part {
     Position,
@@ -138,15 +138,14 @@ fn check(world: &World, model: &Model, seed: u64, step: usize, op: &str) {
     let now = world.current_tick();
     for (page_id, page) in world.storage.pages.iter().enumerate() {
         for &key in &page.keys {
-            let Some(column) = page.column_ticks(key) else {
-                // A page with no row yet may have no ticks yet either.
-                assert_eq!(
-                    page.row_count(),
-                    0,
-                    "seed {seed} step {step} ({op}): page {page_id} holds rows but no ticks for {key:?}"
-                );
-                continue;
-            };
+            // A page with no row yet may have no ticks yet either.
+            assert!(
+                page.column_ticks(key).is_some() || page.row_count() == 0,
+                "seed {seed} step {step} ({op}): page {page_id} holds rows but no ticks for {key:?}"
+            );
+        }
+        // Those of its components, and those of the markers its rows hold.
+        for (key, column) in &page.ticks {
             assert!(
                 column.summary <= now,
                 "seed {seed} step {step} ({op}): page {page_id} {key:?} summary {:?} ahead of the clock {now:?}",
@@ -165,7 +164,7 @@ fn check(world: &World, model: &Model, seed: u64, step: usize, op: &str) {
         for (&part, &last) in parts {
             let (page, row) = page_of(world, entity, part.domain());
             assert!(
-                page.keys.contains(&part.key()),
+                world.row(entity, part.key()).is_some(),
                 "seed {seed} step {step} ({op}): {entity:?} lost {part:?}"
             );
             let column = ticks(page, part.key());
@@ -185,7 +184,7 @@ fn check(world: &World, model: &Model, seed: u64, step: usize, op: &str) {
     }
 }
 
-/// A page's summaries by key, its order version and its row count.
+/// A page's summaries by key, its markers' included, its order version and its row count.
 type PageState = (HashMap<ComponentKey, u64>, u64, usize);
 
 /// Every page's state, by page id.
@@ -196,9 +195,9 @@ fn page_state(world: &World) -> Vec<PageState> {
         .iter()
         .map(|page| {
             let summaries = page
-                .keys
+                .ticks
                 .iter()
-                .filter_map(|&key| Some((key, page.column_ticks(key)?.summary.0)))
+                .map(|(key, column)| (*key, column.summary.0))
                 .collect();
             (summaries, page.order(), page.row_count())
         })

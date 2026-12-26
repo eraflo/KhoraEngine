@@ -54,7 +54,10 @@ pub struct RowMut<'w> {
     vtable: &'w ComponentVTable,
     column: &'w mut dyn AnyVec,
     ticks: &'w mut ColumnTicks,
+    /// The row of the value in `column`.
     row: usize,
+    /// The row in the page, which the ticks number: `row`, but for a marker.
+    page_row: usize,
     tick: Tick,
     /// Whether the column is observed: it gains row ticks, if it keeps none,
     /// on the first write accepted.
@@ -117,7 +120,7 @@ impl<'w> RowMut<'w> {
         if self.observed {
             self.ticks.materialize(self.rows);
         }
-        self.ticks.stamp(self.row, self.tick);
+        self.ticks.stamp(self.page_row, self.tick);
         *self.epoch = (*self.epoch).max(self.tick.0);
     }
 
@@ -158,13 +161,12 @@ impl World {
     /// Returns `entity`'s row of component `key`.
     pub fn row(&self, entity: EntityId, key: ComponentKey) -> Option<RowRef<'_>> {
         let (vtable, location) = self.row_location(entity, key)?;
-        let column = self.storage.pages[location.page_id as usize]
-            .columns
-            .get(&key)?;
+        let page = &self.storage.pages[location.page_id as usize];
+        let (column, value_row) = page.cell(key, location.row_index as usize)?;
         Some(RowRef {
             vtable,
-            column: column.as_ref(),
-            row: location.row_index as usize,
+            column,
+            row: value_row,
         })
     }
 
@@ -175,12 +177,6 @@ impl World {
     pub fn row_mut(&mut self, entity: EntityId, key: ComponentKey) -> Option<RowMut<'_>> {
         let (vtable, location) = self.row_location(entity, key)?;
         let domain = vtable.domain;
-        if !self.storage.pages[location.page_id as usize]
-            .columns
-            .contains_key(&key)
-        {
-            return None;
-        }
         let observed = self.clock.observed.contains(&key);
         let tick = self.clock.tick;
         let epoch = &mut self.domain_epochs[domain.index()];
@@ -188,12 +184,14 @@ impl World {
         let vtable = storage.registry.vtable(key)?;
         let page = &mut storage.pages[location.page_id as usize];
         let rows = page.row_count();
-        let column = page.columns.get_mut(&key)?;
+        let page_row = location.row_index as usize;
+        let (column, row, ticks) = page.cell_and_ticks_mut(key, page_row)?;
         Some(RowMut {
             vtable,
-            column: column.as_mut(),
-            ticks: page.ticks.entry(key).or_default(),
-            row: location.row_index as usize,
+            column,
+            ticks: ticks.entry(key).or_default(),
+            row,
+            page_row,
             tick,
             observed,
             rows,

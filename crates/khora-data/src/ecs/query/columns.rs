@@ -16,11 +16,8 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use super::{FetchContext, WorldQuery};
-use crate::ecs::{
-    page::{AnyVec, ComponentPage},
-    ComponentKey, FieldSoaColumn, SoaLayout, World,
-};
+use super::{cell_of, row_has, FetchContext, WorldQuery};
+use crate::ecs::{page::ComponentPage, FieldSoaColumn, SoaLayout, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
 /// A query that reads a field-SoA component **by value**.
@@ -39,6 +36,10 @@ impl<T: SoaLayout> WorldQuery for Soa<T> {
         vec![TypeId::of::<T>()]
     }
 
+    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
+        row_has::<T>(page, row)
+    }
+
     unsafe fn fetch<'a>(
         page_ptr: *const ComponentPage,
         row_index: usize,
@@ -46,15 +47,13 @@ impl<T: SoaLayout> WorldQuery for Soa<T> {
     ) -> Self::Item<'a> {
         // SAFETY: the caller guarantees `page_ptr` points to a valid page.
         let page = unsafe { &*page_ptr };
-        let column: &dyn AnyVec = &**page
-            .columns
-            .get(&ComponentKey::of::<T>())
-            .expect("the caller guarantees the page holds a `T` column");
+        let (column, at) =
+            cell_of::<T>(page, row_index).expect("the caller guarantees the row holds a `T`");
         let soa = column
             .as_any()
             .downcast_ref::<FieldSoaColumn<T>>()
             .expect("Soa<T> queried on a component that is not field-SoA stored");
-        soa.get(row_index)
+        soa.get(at)
     }
 
     unsafe fn fetch_from_world<'a>(

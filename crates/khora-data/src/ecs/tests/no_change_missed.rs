@@ -30,8 +30,8 @@ use crate::ecs::{
     Changed, ColumnTicks, Component, ComponentKey, Observer, SemanticDomain, Tick, World,
 };
 
-/// The components the sequences use: two Spatial, two Render. `RenderTag`
-/// is only ever moved, never read.
+/// The components the sequences use: two Spatial, two Render, one of them the
+/// marker `RenderTag`. A reader asks `Changed` of any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Part {
     Position,
@@ -46,9 +46,6 @@ const PARTS: [Part; 4] = [
     Part::RenderId,
     Part::RenderTag,
 ];
-
-/// The parts a reader asks `Changed` of.
-const READ: [Part; 3] = [Part::Position, Part::Velocity, Part::RenderId];
 
 impl Part {
     fn key(self) -> ComponentKey {
@@ -77,7 +74,7 @@ impl Part {
         })
     }
 
-    /// A read part of the other domain, for Transversal and joined reads.
+    /// A part of the other domain, for Transversal and joined reads.
     fn foreign(self) -> Part {
         match self.domain() {
             SemanticDomain::Spatial => Part::RenderId,
@@ -181,7 +178,10 @@ fn read(world: &mut World, part: Part, reader: Reader, since: u64) -> Vec<Entity
         (Part::RenderId, Reader::AloneMut) => alone_mut::<RenderId>(world, since),
         (Part::RenderId, Reader::Transversal) => transversal::<RenderId, Position>(world, since),
         (Part::RenderId, Reader::Joined) => joined::<RenderId, Position>(world, since),
-        (Part::RenderTag, _) => unreachable!("RenderTag is never read"),
+        (Part::RenderTag, Reader::Alone) => alone::<RenderTag>(world, since),
+        (Part::RenderTag, Reader::AloneMut) => alone_mut::<RenderTag>(world, since),
+        (Part::RenderTag, Reader::Transversal) => transversal::<RenderTag, Position>(world, since),
+        (Part::RenderTag, Reader::Joined) => joined::<RenderTag, Position>(world, since),
     }
 }
 
@@ -196,7 +196,7 @@ struct Sequence {
     world: World,
     model: Model,
     live: Vec<EntityId>,
-    /// Each read part's observer: the tick of its previous read.
+    /// Each part's observer: the tick of its previous read.
     seen: HashMap<Part, u64>,
     /// Reads checked against the model where the answer must be exact.
     exact: usize,
@@ -223,7 +223,7 @@ impl Sequence {
             world,
             model: HashMap::new(),
             live: Vec::new(),
-            seen: READ.iter().map(|&part| (part, 0)).collect(),
+            seen: PARTS.iter().map(|&part| (part, 0)).collect(),
             exact: 0,
             caught: 0,
             frees: false,
@@ -298,7 +298,7 @@ impl Sequence {
                 let Some(entity) = self.pick(&self.live.clone()) else {
                     return "set_component";
                 };
-                let held: Vec<Part> = READ
+                let held: Vec<Part> = PARTS
                     .into_iter()
                     .filter(|part| self.model[&entity].contains_key(part))
                     .collect();
@@ -310,7 +310,7 @@ impl Sequence {
                 "set_component"
             }
             1 => {
-                let part = READ[self.rng.below(READ.len())];
+                let part = PARTS[self.rng.below(PARTS.len())];
                 let Some(entity) = self.pick(&self.holders(part)) else {
                     return "get_mut";
                 };
@@ -322,7 +322,12 @@ impl Sequence {
                     Part::Velocity => {
                         world.get_mut::<Velocity>(entity).expect("a Velocity").0 = value
                     }
-                    _ => world.get_mut::<RenderId>(entity).expect("a RenderId").0 = value,
+                    Part::RenderId => {
+                        world.get_mut::<RenderId>(entity).expect("a RenderId").0 = value
+                    }
+                    Part::RenderTag => {
+                        *world.get_mut::<RenderTag>(entity).expect("a RenderTag") = RenderTag
+                    }
                 }
                 self.wrote(entity, part);
                 "get_mut"
@@ -475,7 +480,7 @@ impl Sequence {
 
     /// A probe: some reader, some part, some `since` up to now.
     fn probe(&mut self, at: &str) {
-        let part = READ[self.rng.below(READ.len())];
+        let part = PARTS[self.rng.below(PARTS.len())];
         let reader = READERS[self.rng.below(READERS.len())];
         let since = match self.rng.below(4) {
             0 => 0,
@@ -490,7 +495,7 @@ impl Sequence {
     /// An observer's read, as a runner makes it: a run of its own, since the
     /// tick of its previous read.
     fn observer_read(&mut self, at: &str) {
-        let part = READ[self.rng.below(READ.len())];
+        let part = PARTS[self.rng.below(PARTS.len())];
         let reader = READERS[self.rng.below(READERS.len())];
         let since = self.seen[&part];
         let tick = self.world.begin_run();
@@ -614,7 +619,7 @@ impl Sequence {
                 }
             }
             9 => {
-                let part = READ[self.rng.below(READ.len())];
+                let part = PARTS[self.rng.below(PARTS.len())];
                 self.world.observe(part.key());
             }
             10..=12 => {

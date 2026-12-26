@@ -34,7 +34,7 @@ use super::clean_pages::{
 };
 use super::runtime_components::{declare, field, patch, read, write};
 use super::tick_invariants::Rng;
-use super::{total_rows, Position, RenderId, RenderTag, Velocity};
+use super::{total_rows, Position, RenderId, RenderLayer, RenderTag, Velocity};
 use crate::ecs::query::Without;
 use crate::ecs::{
     AudioListener, Children, ColumnTicks, Component, ComponentKey, ComponentPage, FieldKind, Light,
@@ -176,10 +176,8 @@ fn a_bundle_writes_one_row_in_each_of_its_domains() {
         ),
         (
             SemanticDomain::Render,
-            signature(&[
-                ComponentKey::of::<RenderId>(),
-                ComponentKey::of::<RenderTag>(),
-            ]),
+            // `RenderTag` holds nothing: a mark of the row, never of the page.
+            signature(&[ComponentKey::of::<RenderId>()]),
         ),
         (
             SemanticDomain::Audio,
@@ -373,7 +371,8 @@ fn an_entity_is_stored_alike_however_it_was_made() {
                     ComponentKey::of::<Parent>(),
                 ])),
                 SemanticDomain::Render => Some(vec![ComponentKey::of::<Light>()]),
-                SemanticDomain::Audio => Some(vec![ComponentKey::of::<AudioListener>()]),
+                // The marker it holds there is its row's: the page names none.
+                SemanticDomain::Audio => Some(Vec::new()),
                 _ => None,
             };
             let page = |entity| {
@@ -389,6 +388,10 @@ fn an_entity_is_stored_alike_however_it_was_made() {
             );
         }
         assert_eq!(world.get::<Name>(*lamp).map(Name::as_str), Some("lamp"));
+        assert!(
+            world.get::<AudioListener>(*lamp).is_some(),
+            "made by {how}: its ear"
+        );
     }
 }
 
@@ -559,8 +562,8 @@ fn a_migration_leaves_the_other_domains_alone() {
 
     // Neither the first domain nor the last is a special one.
     let before = unmoved(&world, SemanticDomain::Render);
-    world.add_component(moved, RenderTag).expect("new");
-    world.remove_component::<RenderTag>(moved).expect("held");
+    world.add_component(moved, RenderLayer(5)).expect("new");
+    world.remove_component::<RenderLayer>(moved).expect("held");
     while world.run_compaction(1) > 0 {}
     assert_eq!(unmoved(&world, SemanticDomain::Render), before);
 

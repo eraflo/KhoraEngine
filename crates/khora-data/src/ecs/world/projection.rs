@@ -23,7 +23,7 @@ use khora_core::script::{
 };
 
 use super::World;
-use crate::ecs::{ComponentKey, Tick};
+use crate::ecs::{ComponentKey, ComponentPage, Tick};
 use crate::scene::component_registration::registration_for;
 
 /// A component a program runs, a behavior or a system, and the module that declares it.
@@ -93,21 +93,20 @@ impl World {
         let mut columns: Vec<Box<dyn ColumnSnapshot>> = Vec::new();
         let mut index = HashMap::new();
         for (page_id, page) in self.storage.pages.iter().enumerate() {
-            let Some(column) = page.columns.get(&key) else {
+            let mut values = None;
+            let mut holders: Vec<(EntityId, usize)> = Vec::new();
+            for (row, entity) in self.live_holders(key, page_id, page) {
+                let Some((column, value_row)) = page.cell(key, row) else {
+                    continue;
+                };
+                values = Some(column);
+                holders.push((entity, value_row));
+            }
+            let Some(column) = values else {
                 continue;
             };
-            let holders: Vec<(EntityId, usize)> = page
-                .entities
-                .iter()
-                .enumerate()
-                .filter(|&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
-                .map(|(row, &entity)| (entity, row))
-                .collect();
-            if holders.is_empty() {
-                continue;
-            }
             let at = columns.len() as u32;
-            columns.push(vtable.columns.snapshot(column.as_ref()));
+            columns.push(vtable.columns.snapshot(column));
             for (entity, row) in holders {
                 index.insert(entity, (at, row as u32));
             }
@@ -126,13 +125,10 @@ impl World {
         };
         let mut rows = Vec::new();
         for (page_id, page) in self.storage.pages.iter().enumerate() {
-            let Some(column) = page.columns.get(&key) else {
-                continue;
-            };
-            for (row, &entity) in page.entities.iter().enumerate() {
-                if !self.is_live_row(entity, page_id as u32, row) {
+            for (row, entity) in self.live_holders(key, page_id, page) {
+                let Some((column, value_row)) = page.cell(key, row) else {
                     continue;
-                }
+                };
                 let fields = layout
                     .fields()
                     .iter()
@@ -140,7 +136,7 @@ impl World {
                     .map(|(slot, field)| {
                         let value = vtable
                             .columns
-                            .read_field(column.as_ref(), row, slot)
+                            .read_field(column, value_row, slot)
                             .unwrap_or_else(|| field.default.clone());
                         (field.name.clone(), value)
                     })
@@ -169,37 +165,48 @@ impl World {
         let Some(page) = self.storage.pages.get(page_id) else {
             return Vec::new();
         };
-        if !page.columns.contains_key(&key) {
-            return Vec::new();
-        }
-        page.entities
+        self.live_holders(key, page_id, page)
+            .map(|(_, entity)| entity)
+            .collect()
+    }
+
+    /// Returns the live rows of `page`, slot `page_id`, that hold component `key`, each with
+    /// its entity.
+    fn live_holders<'w>(
+        &'w self,
+        key: ComponentKey,
+        page_id: usize,
+        page: &'w ComponentPage,
+    ) -> impl Iterator<Item = (usize, EntityId)> + 'w {
+        // A page where none holds it: no row to ask.
+        let rows = if page.holders(key) == 0 {
+            0
+        } else {
+            page.entities.len()
+        };
+        let every = page.columns.contains_key(&key);
+        page.entities[..rows]
             .iter()
             .enumerate()
-            .filter(|&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
-            .map(|(_, &entity)| entity)
-            .collect()
+            .filter(move |&(row, _)| every || page.holds_marker(key, row))
+            .filter(move |&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
+            .map(|(row, &entity)| (row, entity))
     }
 
     /// Returns every entity holding `key`, only those written after `since` when given.
     fn holders_written(&self, key: ComponentKey, since: Option<Tick>) -> Vec<EntityId> {
         let mut holders = Vec::new();
         for (page_id, page) in self.storage.pages.iter().enumerate() {
-            if !page.columns.contains_key(&key) {
-                continue;
-            }
             let ticks = since.and_then(|since| Some((page.ticks.get(&key)?, since)));
             if ticks.is_some_and(|(ticks, since)| ticks.summary <= since) {
                 continue;
             }
             holders.extend(
-                page.entities
-                    .iter()
-                    .enumerate()
+                self.live_holders(key, page_id, page)
                     .filter(|&(row, _)| {
                         ticks.is_none_or(|(ticks, since)| ticks.changed_since(row, since))
                     })
-                    .filter(|&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
-                    .map(|(_, &entity)| entity),
+                    .map(|(_, entity)| entity),
             );
         }
         holders

@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Moving an entity's row between pages, by component key: what adding or
-//! removing one component does, whether the component has a Rust type or is
-//! known only at run time.
+//! Adding a component to an entity or removing one, by component key.
+//!
+//! A component with a column moves the entity's row to another page; a marker
+//! is put on the row, or taken off it, where it is. Whether the component has a
+//! Rust type or is known only at run time changes nothing.
 
 use khora_core::ecs::entity::EntityId;
 
@@ -27,7 +29,7 @@ impl World {
     /// Adds component `key` to `entity`, `push` writing its value as the new row of its column.
     ///
     /// The entity's row migrates to the page of its new signature; the old row
-    /// is returned and left for compaction.
+    /// is returned and left for compaction. A marker moves no row, so returns none.
     pub(crate) fn attach(
         &mut self,
         entity_id: EntityId,
@@ -49,231 +51,228 @@ impl World {
         push: impl FnOnce(&mut dyn AnyVec),
         added_at: Tick,
     ) -> Result<Option<PageIndex>, AddComponentError> {
-        let Some((id_in_world, Some(metadata))) = self.entities.get(entity_id.index as usize)
-        else {
-            return Err(AddComponentError::EntityNotFound);
-        };
-
-        if id_in_world.generation != entity_id.generation {
+        if !self.contains(entity_id) {
             return Err(AddComponentError::EntityNotFound);
         }
-
-        let Some(domain) = self.storage.registry.domain_of(key) else {
+        let Some(marker) = self.storage.registry.vtable(key).map(|v| v.marker) else {
             return Err(AddComponentError::ComponentNotRegistered);
         };
-
-        let old_location_opt = metadata.locations.get(domain);
-
-        let old_keys = old_location_opt.map_or(Vec::new(), |loc| {
-            self.storage.pages[loc.page_id as usize].keys.clone()
-        });
-        let Err(at) = old_keys.binary_search(&key) else {
-            return Err(AddComponentError::ComponentAlreadyExists);
-        };
-        let mut new_keys = old_keys.clone();
-        new_keys.insert(at, key);
-
-        let dest_page_id = self.storage.find_or_create_page(domain, &new_keys);
-
-        let dest_row_index;
-        {
-            let (src_page_opt, dest_page) = match old_location_opt {
-                Some(loc) => {
-                    // A differing signature is a different page.
-                    let (src, dest) = two_pages(
-                        &mut self.storage.pages,
-                        loc.page_id as usize,
-                        dest_page_id as usize,
-                    );
-                    (Some(src), dest)
-                }
-                None => (None, &mut self.storage.pages[dest_page_id as usize]),
+        let Some((vtable, old)) = self.row_location(entity_id, key) else {
+            let Some(domain) = self.storage.registry.domain_of(key) else {
+                return Err(AddComponentError::ComponentNotRegistered);
             };
-            let dest = NewRow(dest_page);
-            let dest_page = &mut *dest.0;
-
-            dest_row_index = dest_page.entities.len() as u32;
-
-            // A kept component moves with the ticks it had: a migration is not
-            // a change. The added one is written now.
-            let mut carried: Vec<(ComponentKey, Tick)> = Vec::new();
-            if let (Some(src_page), Some(loc)) = (src_page_opt, old_location_opt) {
-                for kept in &old_keys {
-                    carried.push((
-                        *kept,
-                        src_page
-                            .ticks
-                            .get(kept)
-                            .map_or(Tick::default(), |t| t.carried(loc.row_index as usize)),
-                    ));
-                    let src_col = &src_page.columns[kept];
-                    let dest_col = dest_page
-                        .columns
-                        .get_mut(kept)
-                        .expect("the destination page holds every kept component");
-                    self.storage.registry.copy_row(
-                        *kept,
-                        src_col.as_ref(),
-                        loc.row_index as usize,
-                        dest_col.as_mut(),
-                    );
-                }
-            }
-
-            push(
-                dest_page
-                    .columns
-                    .get_mut(&key)
-                    .expect("destination page signature includes the added component")
-                    .as_mut(),
+            let signature = if marker { &[][..] } else { &[key][..] };
+            self.write_row(
+                entity_id,
+                (domain, None),
+                signature,
+                Some((key, added_at)),
+                push,
             );
-
-            self.storage.registry.check_new_row(dest_page);
-            // `carried` follows the sorted signature: a lookup per column keeps
-            // a migration linear in the entity's width, not quadratic.
-            dest_page.add_entity(entity_id, &self.clock.observed, |k| {
-                carried
-                    .binary_search_by_key(&k, |(kept, _)| *kept)
-                    .map_or(added_at, |at| carried[at].1)
-            });
-        }
-        self.note_page_changed(dest_page_id);
-
-        let new_location = PageIndex {
-            page_id: dest_page_id,
-            row_index: dest_row_index,
+            return Ok(None);
         };
-        if let Some(metadata) = self.entities.get_metadata_mut(entity_id) {
-            metadata.locations.insert(domain, new_location);
-        }
-        self.storage.domain_bitsets[domain.index()].set(entity_id.index);
 
-        if let Some(old) = old_location_opt {
-            self.orphan_row(old.page_id);
+        let domain = vtable.domain;
+        let page = &self.storage.pages[old.page_id as usize];
+        if page.holds(key, old.row_index as usize) {
+            return Err(AddComponentError::ComponentAlreadyExists);
         }
-
-        Ok(old_location_opt)
+        if marker {
+            self.put_marker_on(old, key, push, added_at);
+            return Ok(None);
+        }
+        let mut signature = page.keys.clone();
+        let at = signature.binary_search(&key).unwrap_or_else(|at| at);
+        signature.insert(at, key);
+        self.write_row(
+            entity_id,
+            (domain, Some(old)),
+            &signature,
+            Some((key, added_at)),
+            push,
+        );
+        self.orphan_row(old.page_id);
+        Ok(Some(old))
     }
 
     /// Removes component `key` from `entity`, keeping every other component:
     /// the reverse of [`attach`](Self::attach).
+    ///
+    /// Returns the row it left behind, if it left one.
     pub(crate) fn detach(
         &mut self,
         entity_id: EntityId,
         key: ComponentKey,
     ) -> Result<Option<PageIndex>, RemoveComponentError> {
-        let Some((id_in_world, Some(metadata))) = self.entities.get(entity_id.index as usize)
-        else {
-            return Err(RemoveComponentError::EntityNotFound);
-        };
-        if id_in_world.generation != entity_id.generation {
+        if !self.contains(entity_id) {
             return Err(RemoveComponentError::EntityNotFound);
         }
-
-        let Some(domain) = self.storage.registry.domain_of(key) else {
+        let Some(vtable) = self.storage.registry.vtable(key) else {
             return Err(RemoveComponentError::ComponentNotRegistered);
         };
-
-        let Some(loc) = metadata.locations.get(domain) else {
+        let (domain, marker) = (vtable.domain, vtable.marker);
+        let Some((_, loc)) = self.row_location(entity_id, key) else {
             return Err(RemoveComponentError::ComponentNotPresent);
         };
-
-        let mut staying = self.storage.pages[loc.page_id as usize].keys.clone();
-        let Ok(at) = staying.binary_search(&key) else {
+        let row = loc.row_index as usize;
+        let page = &self.storage.pages[loc.page_id as usize];
+        if !page.holds(key, row) {
             return Err(RemoveComponentError::ComponentNotPresent);
-        };
-        staying.remove(at);
+        }
 
-        self.leave_row(entity_id, domain, loc, &staying);
-        Ok(Some(loc))
+        let mut staying = page.keys.clone();
+        staying.retain(|kept| *kept != key);
+        let empties = staying.is_empty() && page.markers_of(row).all(|kept| kept == key);
+        let left = if empties || !marker {
+            self.leave_row(entity_id, domain, loc, (!empties).then_some(&*staying));
+            Some(loc)
+        } else {
+            self.note_page_changed(loc.page_id);
+            None
+        };
+        // Last: dropping the marker's value may panic.
+        if marker {
+            let page = &mut self.storage.pages[loc.page_id as usize];
+            if let Some(marker) = page.markers.get_mut(&key) {
+                marker.take(row);
+            }
+        }
+        Ok(left)
     }
 
-    /// Moves the live `entity_id`'s row of `domain`, at `loc`, to the page of its `staying`
-    /// components, and leaves the old row for compaction.
+    /// Leaves the live `entity_id`'s row of `domain`, at `loc`, for compaction.
     ///
-    /// When nothing stays, no row is made and the entity leaves the domain.
+    /// Its components of the signature `staying` move to that signature's
+    /// page, with every marker of the row. With `None`, nothing stays: the
+    /// entity leaves the domain.
     pub(super) fn leave_row(
         &mut self,
         entity_id: EntityId,
         domain: SemanticDomain,
         loc: PageIndex,
-        staying: &[ComponentKey],
+        staying: Option<&[ComponentKey]>,
     ) {
-        let new_location = (!staying.is_empty()).then(|| self.copy_row_to(entity_id, loc, staying));
-        if let Some(metadata) = self.entities.get_metadata_mut(entity_id) {
-            match new_location {
-                Some(new_location) => metadata.locations.insert(domain, new_location),
-                None => {
+        match staying {
+            Some(signature) => {
+                self.write_row(entity_id, (domain, Some(loc)), signature, None, |_| {});
+            }
+            None => {
+                if let Some(metadata) = self.entities.get_metadata_mut(entity_id) {
                     metadata.locations.remove(domain);
                 }
+                self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
             }
-        }
-        if new_location.is_none() {
-            self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
         }
         self.orphan_row(loc.page_id);
     }
 
-    /// Copies `entity_id`'s row at `loc`, reduced to `new_keys`, to their page; returns where.
-    fn copy_row_to(
+    /// Puts the marker `key` on the row at `loc`, noted as written at `added_at`.
+    fn put_marker_on(
+        &mut self,
+        loc: PageIndex,
+        key: ComponentKey,
+        push: impl FnOnce(&mut dyn AnyVec),
+        added_at: Tick,
+    ) {
+        let row = loc.row_index as usize;
+        self.storage.make_marker(loc.page_id, key);
+        let marker = self.storage.pages[loc.page_id as usize]
+            .markers
+            .get_mut(&key);
+        if !marker.is_some_and(|marker| marker.give(row, push)) {
+            self.storage.registry.refuse_row(key);
+        }
+        self.stamp_row_at(loc.page_id, key, row, added_at);
+    }
+
+    /// Writes `entity_id`'s new row in a domain, on the page of `signature`, and points it there.
+    ///
+    /// `place` is the domain and the entity's row there, if it has one: its
+    /// values of `signature` and its markers are copied, with the ticks they
+    /// had, since a move is not a change. `added` is the component `push`
+    /// writes the value of, and its tick.
+    fn write_row(
         &mut self,
         entity_id: EntityId,
-        loc: PageIndex,
-        new_keys: &[ComponentKey],
-    ) -> PageIndex {
-        let domain = self.storage.pages[loc.page_id as usize].domain;
-        let dest_page_id = self.storage.find_or_create_page(domain, new_keys);
+        (domain, from): (SemanticDomain, Option<PageIndex>),
+        signature: &[ComponentKey],
+        added: Option<(ComponentKey, Tick)>,
+        push: impl FnOnce(&mut dyn AnyVec),
+    ) {
+        let mut markers: Vec<ComponentKey> = from.map_or(Vec::new(), |loc| {
+            let page = &self.storage.pages[loc.page_id as usize];
+            page.markers_of(loc.row_index as usize).collect()
+        });
+        let kept: Vec<ComponentKey> = signature
+            .iter()
+            .chain(&markers)
+            .copied()
+            .filter(|key| added.is_none_or(|(added, _)| added != *key))
+            .collect();
+        markers.extend(
+            added
+                .map(|(key, _)| key)
+                .filter(|key| !signature.contains(key)),
+        );
 
-        let dest_row_index;
-        {
-            let (src_page, dest_page) = two_pages(
-                &mut self.storage.pages,
-                loc.page_id as usize,
-                dest_page_id as usize,
-            );
-            let dest = NewRow(dest_page);
-            let dest_page = &mut *dest.0;
-            dest_row_index = dest_page.entities.len() as u32;
-            let src_row = loc.row_index as usize;
-
-            let carried: Vec<(ComponentKey, Tick)> = new_keys
-                .iter()
-                .map(|kept| {
-                    (
-                        *kept,
-                        src_page
-                            .ticks
-                            .get(kept)
-                            .map_or(Tick::default(), |t| t.carried(src_row)),
-                    )
-                })
-                .collect();
-            for kept in new_keys {
-                let src_col = &src_page.columns[kept];
-                let dest_col = dest_page
-                    .columns
-                    .get_mut(kept)
-                    .expect("the destination page holds every kept component");
-                self.storage
-                    .registry
-                    .copy_row(*kept, src_col.as_ref(), src_row, dest_col.as_mut());
+        let dest_page_id = self.storage.find_or_create_page(domain, signature);
+        for &marker in &markers {
+            self.storage.make_marker(dest_page_id, marker);
+        }
+        let storage = &mut self.storage;
+        let (source, dest) = match from {
+            // A differing signature is a different page.
+            Some(loc) => {
+                let (source, dest) = two_pages(
+                    &mut storage.pages,
+                    loc.page_id as usize,
+                    dest_page_id as usize,
+                );
+                (Some((source, loc.row_index as usize)), dest)
             }
+            None => (None, &mut storage.pages[dest_page_id as usize]),
+        };
+        let dest = NewRow(dest);
+        let row_index = dest.0.entities.len() as u32;
 
-            self.storage.registry.check_new_row(dest_page);
-            // Every survivor moves with the ticks it had: not a change.
-            let now = self.clock.tick;
-            dest_page.add_entity(entity_id, &self.clock.observed, |k| {
+        let mut carried: Vec<(ComponentKey, Tick)> = Vec::with_capacity(kept.len());
+        if let Some((source, row)) = source {
+            for key in kept {
+                let (Some((column, at)), Some(values)) =
+                    (source.cell(key, row), dest.0.values_mut(key))
+                else {
+                    continue;
+                };
+                storage.registry.copy_row(key, column, at, values);
+                let tick = source.ticks.get(&key).map(|ticks| ticks.carried(row));
+                carried.push((key, tick.unwrap_or_default()));
+            }
+        }
+        let added_at = added.map_or(Tick::default(), |(_, tick)| tick);
+        if let Some(values) = added.and_then(|(key, _)| dest.0.values_mut(key)) {
+            push(values);
+        }
+        storage.registry.check_new_row(dest.0, &markers);
+        // Sorted: a lookup per component keeps a migration linear in the
+        // entity's width, not quadratic.
+        carried.sort_unstable_by_key(|(key, _)| *key);
+        dest.0
+            .add_entity(entity_id, &markers, &self.clock.observed, |key| {
                 carried
-                    .binary_search_by_key(&k, |(kept, _)| *kept)
-                    .map_or(now, |at| carried[at].1)
+                    .binary_search_by_key(&key, |(kept, _)| *kept)
+                    .map_or(added_at, |at| carried[at].1)
             });
-        }
-        self.note_page_changed(dest_page_id);
+        drop(dest);
 
-        PageIndex {
-            page_id: dest_page_id,
-            row_index: dest_row_index,
+        self.note_page_changed(dest_page_id);
+        if let Some(metadata) = self.entities.get_metadata_mut(entity_id) {
+            let location = PageIndex {
+                page_id: dest_page_id,
+                row_index,
+            };
+            metadata.locations.insert(domain, location);
         }
+        self.storage.domain_bitsets[domain.index()].set(entity_id.index);
     }
 }
 

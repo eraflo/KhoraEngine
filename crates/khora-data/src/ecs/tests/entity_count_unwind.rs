@@ -24,7 +24,7 @@ use crate::ecs::{Component, SemanticDomain, World};
 /// A registered component whose clone panics: copying it from one page to
 /// another — which every migration does — unwinds mid-change.
 #[derive(Debug, PartialEq, Eq)]
-struct PanicsOnClone;
+struct PanicsOnClone(u8);
 impl Clone for PanicsOnClone {
     fn clone(&self) -> Self {
         panic!("PanicsOnClone is cloned by a migration");
@@ -41,7 +41,7 @@ fn a_migration_that_unwinds_does_not_leave_the_count_disagreeing_with_the_live()
 
     // A spawn moves its bundle into the page; nothing is cloned.
     let keep = world.spawn(Position(0));
-    let entity = world.spawn((Position(1), PanicsOnClone));
+    let entity = world.spawn((Position(1), PanicsOnClone(1)));
     assert_eq!(world.entity_count(), 2);
 
     // Migrating the entity copies every component of its page row, and

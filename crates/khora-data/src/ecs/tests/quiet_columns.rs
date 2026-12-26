@@ -25,7 +25,7 @@ use khora_core::Runtime;
 use super::no_change_missed::run_freeing_sequence;
 use super::page_ticks::{advance_to, location, page_of, row_tick, ticks};
 use super::write_stamps::column_of;
-use super::{Position, RenderId, RenderTag, Velocity};
+use super::{Position, RenderId, RenderLayer, Velocity};
 use crate::ecs::{
     Changed, ColumnTicks, Component, ComponentKey, DataSystemRegistration, Observer,
     SemanticDomain, SystemContext, Tick, World, QUIET_ROW_TICKS,
@@ -37,14 +37,14 @@ const WATCHER: Observer = Observer::DataSystem("watcher");
 /// A second observer, of the other kind.
 const OTHER: Observer = Observer::Flow("other watcher");
 
-/// A world storing `Position`, `Velocity` (Spatial), `RenderId`, `RenderTag`
+/// A world storing `Position`, `Velocity` (Spatial), `RenderId`, `RenderLayer`
 /// (Render), with `Position` and `RenderId` watched.
 fn world() -> World {
     let mut world = World::new();
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<Velocity>(SemanticDomain::Spatial);
     world.register_component::<RenderId>(SemanticDomain::Render);
-    world.register_component::<RenderTag>(SemanticDomain::Render);
+    world.register_component::<RenderLayer>(SemanticDomain::Render);
     world.observe(ComponentKey::of::<Position>());
     world.observe(ComponentKey::of::<RenderId>());
     world
@@ -395,7 +395,7 @@ fn freeing_returns_how_many_columns_it_dropped() {
     world.spawn(Position(2));
     world.spawn((Position(3), Velocity(3)));
     world.spawn(RenderId(4));
-    let busy = world.spawn((RenderId(5), RenderTag));
+    let busy = world.spawn((RenderId(5), RenderLayer(5)));
     advance_to(&mut world, 30);
     assert!(world.set_component(busy, RenderId(50)));
     run_observer(&mut world, WATCHER, 31);

@@ -300,7 +300,7 @@ impl World {
         debug_assert!(placed, "{entity:?} was just allocated");
     }
 
-    /// Returns the page column holding `entity`'s component `type_id`, and its row there.
+    /// Returns the column holding `entity`'s component `type_id`, and its row there.
     pub(crate) fn component_cell(
         &self,
         entity: EntityId,
@@ -312,13 +312,10 @@ impl World {
         }
         let domain = self.storage.registry.get_domain(type_id)?;
         let location = metadata.as_ref()?.locations.get(domain)?;
-        let column = self
-            .storage
+        self.storage
             .pages
             .get(location.page_id as usize)?
-            .columns
-            .get(&ComponentKey::Rust(type_id))?;
-        Some((column.as_ref(), location.row_index as usize))
+            .cell(ComponentKey::Rust(type_id), location.row_index as usize)
     }
 
     /// Writes one row for `entity` in each domain `signature` names a component of.
@@ -335,16 +332,23 @@ impl World {
         push: impl FnOnce(&mut NewRows<'_>),
     ) -> bool {
         let mut parts: [Vec<ComponentKey>; SemanticDomain::COUNT] = Default::default();
+        let mut markers: [Vec<ComponentKey>; SemanticDomain::COUNT] = Default::default();
+        let mut in_domain = [false; SemanticDomain::COUNT];
         for key in signature {
-            let Some(domain) = self.storage.registry.domain_of(key) else {
+            let Some(vtable) = self.storage.registry.vtable(key) else {
                 return false;
             };
-            parts[domain.index()].push(key);
+            in_domain[vtable.domain.index()] = true;
+            if vtable.marker {
+                markers[vtable.domain.index()].push(key);
+            } else {
+                parts[vtable.domain.index()].push(key);
+            }
         }
         let named = || {
             SemanticDomain::ALL
                 .into_iter()
-                .filter(|domain| !parts[domain.index()].is_empty())
+                .filter(|domain| in_domain[domain.index()])
         };
         match self.entities.get(entity.index as usize) {
             Some((id, Some(metadata)))
@@ -358,8 +362,12 @@ impl World {
                 .storage
                 .find_or_create_page(domain, &parts[domain.index()]);
             taken[domain.index()] = Some(page_id);
+            for &key in &markers[domain.index()] {
+                self.storage.make_marker(page_id, key);
+            }
         }
-        let mut rows = NewRows::new(&mut self.storage.pages, taken, &self.storage.registry);
+        let storage = &mut self.storage;
+        let mut rows = NewRows::new(&mut storage.pages, taken, &markers, &storage.registry);
         push(&mut rows);
         let placed = rows.complete(entity, &self.clock.observed, self.clock.tick);
         for domain in named() {

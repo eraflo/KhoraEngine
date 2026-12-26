@@ -141,8 +141,13 @@ impl World {
     /// An observed column without row ticks gains them first, so the write is
     /// known for that row alone.
     pub(crate) fn stamp_row(&mut self, page_id: u32, key: ComponentKey, row: usize) {
+        let now = self.clock.tick;
+        self.stamp_row_at(page_id, key, row, now);
+    }
+
+    /// Notes a write of row `row` of `key` in page `page_id`, as made at `tick`.
+    pub(crate) fn stamp_row_at(&mut self, page_id: u32, key: ComponentKey, row: usize, tick: Tick) {
         let observed = self.clock.observed.contains(&key);
-        let tick = self.clock.tick;
         if let Some(page) = self.storage.pages.get_mut(page_id as usize) {
             if observed {
                 page.materialize_row_ticks(key);

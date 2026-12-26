@@ -31,8 +31,8 @@ each step stands on the ones before it.
    engine and for a game
    ([How-to: add an asset kind](./how-to/add-an-asset-kind.md)).
 2. **A round of bug fixes** in the base: audio, UI images, game saves.
-3. **The core of the ECS.** Decide how pages follow the semantic domains, then
-   let a marker component be added without moving its entity to another page.
+3. **The core of the ECS.** One row per semantic domain, and markers put on and
+   taken off without moving their entity ([Data and the ECS](./concepts/ecs.md)).
 4. **Layered saves and a new prefab model.** A save becomes a sheet laid over
    the scene, and a prefab a stamp with parameters.
 5. **Ergon.** Scripts become a kind of asset like the others; then enums, a

@@ -17,7 +17,7 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use super::{live_location, FetchContext, WorldQuery};
+use super::{live_location, row_has, FetchContext, WorldQuery};
 use crate::ecs::{page::ComponentPage, Component, ComponentKey, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
@@ -48,9 +48,11 @@ impl<T: Component> WorldQuery for Changed<T> {
     }
 
     fn row_passes(page: &ComponentPage, row: usize, since: Tick) -> bool {
-        page.ticks
-            .get(&ComponentKey::of::<T>())
-            .is_none_or(|ticks| ticks.changed_since(row, since))
+        row_has::<T>(page, row)
+            && page
+                .ticks
+                .get(&ComponentKey::of::<T>())
+                .is_none_or(|ticks| ticks.changed_since(row, since))
     }
 
     unsafe fn fetch<'a>(
@@ -70,7 +72,8 @@ impl<T: Component> WorldQuery for Changed<T> {
         let world = unsafe { &*world };
         let location = live_location::<T>(world, entity_id)?;
         let page = world.storage.pages.get(location.page_id as usize)?;
-        page.columns.get(&ComponentKey::of::<T>())?;
-        Self::row_passes(page, location.row_index as usize, ctx.since).then_some(())
+        let row = location.row_index as usize;
+        (page.holds(ComponentKey::of::<T>(), row) && Self::row_passes(page, row, ctx.since))
+            .then_some(())
     }
 }

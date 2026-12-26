@@ -17,6 +17,7 @@
 //! The hooks, `Clone` and `Drop` of a component are safe code anyone can
 //! write: at worst a wrong one panics, never reaching another entity's value.
 
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -27,15 +28,25 @@ use khora_core::script::ScriptValue;
 
 use super::runtime_components::{declare, field, patch, read};
 use super::{Position, RenderId, SoaSpeed, Velocity};
-use crate::ecs::{AnyVec, Component, FieldKind, SemanticDomain, World};
+use crate::ecs::{AnyVec, Component, ComponentKey, FieldKind, SemanticDomain, World};
 
 /// A component whose push writes `N` rows instead of one.
 #[derive(Debug, Clone, PartialEq)]
-struct Pushes<const N: usize>;
+struct Pushes<const N: usize>(i32);
 impl<const N: usize> Component for Pushes<N> {
     fn push_into_column(self, column: &mut dyn AnyVec) {
         let column = column.as_any_mut().downcast_mut::<Vec<Self>>();
         column.expect("its column").extend(vec![self; N]);
+    }
+}
+
+/// A marker whose push writes `N` values instead of one.
+#[derive(Debug, Clone, PartialEq)]
+struct Marks<const N: usize>;
+impl<const N: usize> Component for Marks<N> {
+    fn push_into_column(self, column: &mut dyn AnyVec) {
+        let column = column.as_any_mut().downcast_mut::<Vec<Self>>();
+        column.expect("its values").extend(vec![self; N]);
     }
 }
 
@@ -72,6 +83,46 @@ impl<const N: usize> Drop for Armed<N> {
 }
 impl<const N: usize> Component for Armed<N> {}
 
+thread_local! {
+    /// Whether this test's next clone of an [`ArmedMarker`] panics, and its next drop.
+    static ARMED: [Cell<bool>; 2] = const { [Cell::new(false), Cell::new(false)] };
+}
+
+/// Which of an [`ArmedMarker`]'s own code panics once.
+#[derive(Clone, Copy)]
+enum Fires {
+    Clone,
+    Drop,
+}
+
+/// Makes the next clone or drop of an [`ArmedMarker`] of this test panic.
+fn arm(fires: Fires) {
+    ARMED.with(|armed| armed[fires as usize].set(true));
+}
+
+/// Panics if this test armed `fires`, disarming it; never while the test already fails.
+fn fire(fires: Fires) {
+    if !std::thread::panicking() && ARMED.with(|armed| armed[fires as usize].replace(false)) {
+        panic!("an armed marker fires");
+    }
+}
+
+/// A marker that panics once when armed, cloned or dropped.
+#[derive(Debug, PartialEq)]
+struct ArmedMarker;
+impl Clone for ArmedMarker {
+    fn clone(&self) -> Self {
+        fire(Fires::Clone);
+        Self
+    }
+}
+impl Drop for ArmedMarker {
+    fn drop(&mut self) {
+        fire(Fires::Drop);
+    }
+}
+impl Component for ArmedMarker {}
+
 fn world() -> World {
     let mut world = World::new();
     world.register_component::<Position>(SemanticDomain::Spatial);
@@ -91,44 +142,124 @@ fn panic_of(change: impl FnOnce()) -> String {
     }
 }
 
-/// Fails unless every column of every page holds one value per entity.
+/// Fails unless every column of every page holds one value per entity, and what `get`
+/// says of each marker is what a query and the index of holders say.
 fn assert_aligned(world: &World) {
     for page in &world.storage.pages {
         for (key, column) in &page.columns {
             assert_eq!(column.len(), page.entities.len(), "the column of {key:?}");
         }
     }
+    assert_marked_alike::<ArmedMarker>(world);
+    assert_marked_alike::<Marks<0>>(world);
+    assert_marked_alike::<Marks<2>>(world);
 }
 
-fn refuses_a_push_of<const N: usize>() {
+/// Fails unless `get`, a query and the index of holders agree on who holds the marker `M`.
+fn assert_marked_alike<M: Component>(world: &World) {
+    let ordered = |mut entities: Vec<EntityId>| {
+        entities.sort_by_key(|entity| entity.index);
+        entities
+    };
+    let live = world.iter_entities();
+    let read = ordered(live.filter(|e| world.get::<M>(*e).is_some()).collect());
+    let queried = world.query::<(EntityId, &M)>().map(|(entity, _)| entity);
+    assert_eq!(ordered(queried.collect()), read, "a query against `get`");
+    let held = world.holders(ComponentKey::of::<M>());
+    assert_eq!(ordered(held), read, "the holders against `get`");
+}
+
+fn refuses_a_push_of<C: Component>(name: &str, make: impl Fn() -> C) {
     let mut world = world();
-    world.register_component::<Pushes<N>>(SemanticDomain::Spatial);
+    world.register_component::<C>(SemanticDomain::Spatial);
 
     let said = panic_of(|| {
-        world.spawn((Position(1), Pushes::<N>, Velocity(1), RenderId(1)));
+        world.spawn((Position(1), make(), Velocity(1), RenderId(1)));
     });
-    assert!(said.contains("Pushes"), "names the component: {said}");
+    assert!(said.contains(name), "names the component: {said}");
     assert_aligned(&world);
 
     let holder = world.spawn((Position(2), Velocity(2)));
     let said = panic_of(|| {
-        let _ = world.add_component(holder, Pushes::<N>);
+        let _ = world.add_component(holder, make());
     });
-    assert!(said.contains("Pushes"), "names the component: {said}");
+    assert!(said.contains(name), "names the component: {said}");
     assert_aligned(&world);
     assert_eq!(world.get::<Position>(holder), Some(&Position(2)));
     assert_eq!(world.get::<Velocity>(holder), Some(&Velocity(2)));
-    assert!(world.get::<Pushes<N>>(holder).is_none());
+    assert!(world.get::<C>(holder).is_none());
 }
 
 #[test]
 fn a_push_that_writes_no_row_is_refused() {
-    refuses_a_push_of::<0>();
+    refuses_a_push_of("Pushes", || Pushes::<0>(1));
+    refuses_a_push_of("Marks", || Marks::<0>);
 }
 
 #[test]
 fn a_push_that_writes_two_rows_is_refused() {
-    refuses_a_push_of::<2>();
+    refuses_a_push_of("Pushes", || Pushes::<2>(1));
+    refuses_a_push_of("Marks", || Marks::<2>);
+}
+
+/// Four entities on one page, the odd ones holding an [`ArmedMarker`].
+fn armed_markers() -> (World, [EntityId; 4]) {
+    let mut world = world();
+    world.register_component::<ArmedMarker>(SemanticDomain::Spatial);
+    let entities = [0, 1, 2, 3].map(|n| world.spawn((Position(n), RenderId(n))));
+    for n in [1, 3] {
+        let marked = world.add_component(entities[n], ArmedMarker);
+        assert_eq!(marked, Ok(None), "the row stays, marked");
+    }
+    (world, entities)
+}
+
+/// Fails unless each of `entities` still holds its number, and the odd ones the marker.
+fn assert_armed_markers(world: &World, entities: impl IntoIterator<Item = (usize, EntityId)>) {
+    assert_aligned(world);
+    for (n, entity) in entities {
+        assert_eq!(world.get::<Position>(entity), Some(&Position(n as i32)));
+        assert_eq!(world.get::<RenderId>(entity), Some(&RenderId(n as i32)));
+        let marked = world.get::<ArmedMarker>(entity).is_some();
+        assert_eq!(marked, n % 2 == 1, "entity {n}'s marker");
+    }
+}
+
+#[test]
+fn a_migration_cut_short_by_the_clone_of_a_marker_moves_nothing() {
+    let (mut world, entities) = armed_markers();
+    arm(Fires::Clone);
+    panic_of(|| {
+        let _ = world.add_component(entities[1], Velocity(1));
+    });
+    assert!(world.get::<Velocity>(entities[1]).is_none());
+    assert_armed_markers(&world, entities.into_iter().enumerate());
+
+    // The page it was to join gives the next row nothing of its marker.
+    world.add_component(entities[2], Velocity(2)).expect("new");
+    world.add_component(entities[3], Velocity(3)).expect("new");
+    assert_armed_markers(&world, entities.into_iter().enumerate());
+}
+
+#[test]
+fn a_marker_whose_drop_panics_leaves_every_other_row_its_own() {
+    let (mut world, entities) = armed_markers();
+    arm(Fires::Drop);
+    panic_of(|| {
+        let _ = world.remove_component::<ArmedMarker>(entities[1]);
+    });
+    // Taken off or not, each road says the same of it.
+    let others = || entities.into_iter().enumerate().filter(|(n, _)| *n != 1);
+    assert_armed_markers(&world, others());
+
+    arm(Fires::Drop);
+    panic_of(|| {
+        world.despawn(entities[3]);
+    });
+    assert!(!world.contains(entities[3]));
+    while world.run_compaction(4) > 0 {}
+    assert_armed_markers(&world, others().take(2));
+    assert_eq!(world.query::<&Position>().count(), 3);
 }
 
 #[test]

@@ -17,6 +17,7 @@ use std::collections::hash_map::ValuesMut;
 use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::component_key::{KeyMap, KeySet};
+use crate::ecs::marker_column::MarkerColumn;
 use crate::ecs::{ColumnMap, ColumnTicks, ComponentKey, SemanticDomain, Tick};
 
 pub use super::any_vec::AnyVec;
@@ -24,6 +25,8 @@ pub use super::page_index::PageIndex;
 
 /// The rows of the entities that share one signature in one domain: one column per component.
 ///
+/// A marker, a component with nothing in it, is not in the signature: each row
+/// says for itself which it holds.
 /// See the book: concepts/ecs.md, "Pages".
 pub struct ComponentPage {
     /// The semantic domain of every component of the signature.
@@ -35,10 +38,13 @@ pub struct ComponentPage {
     /// The entity of each row: `entities[i]` owns row `i` of every column.
     pub(crate) entities: Vec<EntityId>,
 
-    /// The page's signature: its component keys, sorted so it is canonical.
+    /// The page's signature: the keys of its columns, sorted so it is canonical.
     pub(crate) keys: Vec<ComponentKey>,
 
-    /// Each column's ticks, under the column's own key.
+    /// The markers a row of the page was ever given, by their key.
+    pub(crate) markers: KeyMap<MarkerColumn>,
+
+    /// The ticks of each column and of each marker, under its own key.
     pub(crate) ticks: TickMap,
 
     /// ω — moves on whenever a row changes place, never for a value written.
@@ -51,24 +57,39 @@ pub struct ComponentPage {
 }
 
 impl ComponentPage {
-    /// Adds an entity to this page's entity list, and a tick per column for its row.
+    /// Adds an entity to this page's entity list, holding `markers`, with a tick for each of
+    /// its components.
     ///
     /// The row's values were pushed first, and checked by
-    /// [`misaligned_column`](Self::misaligned_column).
+    /// [`misaligned_component`](Self::misaligned_component).
     pub(crate) fn add_entity(
         &mut self,
         entity_id: EntityId,
+        markers: &[ComponentKey],
         observed: &KeySet,
         written_at: impl Fn(ComponentKey) -> Tick,
     ) {
-        let rows_before = self.entities.len();
+        let row = self.entities.len();
         self.entities.push(entity_id);
         for key in &self.keys {
-            self.ticks.entry(*key).or_default().push(
-                written_at(*key),
-                rows_before,
-                observed.contains(key),
-            );
+            self.ticks
+                .entry(*key)
+                .or_default()
+                .push(written_at(*key), row, observed.contains(key));
+        }
+        for (key, marker) in &mut self.markers {
+            let held = markers.contains(key);
+            if held {
+                marker.keep(row);
+            }
+            // The row's place among the ticks, though it holds nothing there.
+            let tick = if held {
+                written_at(*key)
+            } else {
+                Tick::default()
+            };
+            let ticks = self.ticks.entry(*key).or_default();
+            ticks.push(tick, row, observed.contains(key));
         }
     }
 
@@ -79,7 +100,11 @@ impl ComponentPage {
     /// the row has left every column.
     pub(crate) fn swap_remove_row(&mut self, row_index: u32) {
         let row = row_index as usize;
+        let last = self.entities.len() - 1;
         self.entities.swap_remove(row);
+        for marker in self.markers.values_mut() {
+            marker.follow_swap_remove(row, last);
+        }
         // The ticks follow their rows; the order moved, no value did.
         for ticks in self.ticks.values_mut() {
             ticks.swap_remove(row);
@@ -87,20 +112,28 @@ impl ComponentPage {
         self.order += 1;
         RowRemoval {
             columns: self.columns.values_mut(),
+            markers: self.markers.values_mut(),
             row,
         }
         .run();
     }
 
-    /// Returns a column that did not gain exactly one value past the page's entities.
+    /// Returns a component whose hook did not write exactly one value for a new row holding
+    /// `markers`.
     ///
-    /// `None` once a new row was pushed whole, so its entity can be added.
-    pub(crate) fn misaligned_column(&self) -> Option<ComponentKey> {
+    /// `None` once the row was pushed whole, so its entity can be added.
+    pub(crate) fn misaligned_component(&self, markers: &[ComponentKey]) -> Option<ComponentKey> {
         let rows = self.entities.len() + 1;
-        self.columns
-            .iter()
-            .find(|(_, column)| column.len() != rows)
+        let column = self.columns.iter().find(|(_, column)| column.len() != rows);
+        let marker = || {
+            self.markers.iter().find(|(key, marker)| {
+                let given = usize::from(markers.contains(key));
+                marker.values.len() != marker.count() + given
+            })
+        };
+        column
             .map(|(key, _)| *key)
+            .or_else(|| marker().map(|(key, _)| *key))
     }
 
     /// Drops the values pushed for a row whose entity was not added.
@@ -108,6 +141,9 @@ impl ComponentPage {
         let rows = self.entities.len();
         for column in self.columns.values_mut() {
             column.truncate(rows);
+        }
+        for marker in self.markers.values_mut() {
+            marker.drop_spare_values();
         }
     }
 
@@ -130,6 +166,87 @@ impl ComponentPage {
         self.ticks.get(&key)
     }
 
+    /// Returns whether row `row` holds component `key`.
+    ///
+    /// Every row holds each component of the signature; of a marker, each row says.
+    #[inline]
+    pub fn holds(&self, key: ComponentKey, row: usize) -> bool {
+        (row < self.entities.len() && self.columns.contains_key(&key))
+            || self.holds_marker(key, row)
+    }
+
+    /// Returns whether row `row` holds the marker `key`.
+    #[inline]
+    pub(crate) fn holds_marker(&self, key: ComponentKey, row: usize) -> bool {
+        self.markers
+            .get(&key)
+            .is_some_and(|marker| marker.holds(row))
+    }
+
+    /// Returns how many rows hold component `key`, dead rows included.
+    pub(crate) fn holders(&self, key: ComponentKey) -> usize {
+        if self.columns.contains_key(&key) {
+            self.entities.len()
+        } else {
+            self.markers.get(&key).map_or(0, MarkerColumn::count)
+        }
+    }
+
+    /// Returns the markers row `row` holds.
+    pub(crate) fn markers_of(&self, row: usize) -> impl Iterator<Item = ComponentKey> + '_ {
+        self.markers
+            .iter()
+            .filter(move |(_, marker)| marker.holds(row))
+            .map(|(key, _)| *key)
+    }
+
+    /// Returns where row `row`'s value of component `key` is: a column, and the row in it.
+    ///
+    /// `None` when the row does not hold it.
+    #[inline]
+    pub(crate) fn cell(&self, key: ComponentKey, row: usize) -> Option<(&dyn AnyVec, usize)> {
+        if let Some(column) = self.columns.get(&key) {
+            return Some((column.as_ref(), row));
+        }
+        let marker = self.markers.get(&key)?;
+        marker.holds(row).then(|| (marker.values.as_ref(), 0))
+    }
+
+    /// Returns the column, or the marker's values, a new row's `key` is pushed into.
+    pub(crate) fn values_mut(&mut self, key: ComponentKey) -> Option<&mut dyn AnyVec> {
+        if let Some(column) = self.columns.get_mut(&key) {
+            return Some(column.as_mut());
+        }
+        Some(self.markers.get_mut(&key)?.values.as_mut())
+    }
+
+    /// Returns where row `row`'s value of component `key` is, as [`cell`](Self::cell) does,
+    /// writable.
+    #[inline]
+    pub(crate) fn cell_mut(
+        &mut self,
+        key: ComponentKey,
+        row: usize,
+    ) -> Option<(&mut dyn AnyVec, usize)> {
+        let (values, at, _) = self.cell_and_ticks_mut(key, row)?;
+        Some((values, at))
+    }
+
+    /// Returns [`cell_mut`](Self::cell_mut), and the component's ticks beside it.
+    pub(crate) fn cell_and_ticks_mut(
+        &mut self,
+        key: ComponentKey,
+        row: usize,
+    ) -> Option<(&mut dyn AnyVec, usize, &mut TickMap)> {
+        if let Some(column) = self.columns.get_mut(&key) {
+            return Some((column.as_mut(), row, &mut self.ticks));
+        }
+        let marker = self.markers.get_mut(&key)?;
+        marker
+            .holds(row)
+            .then(|| (marker.values.as_mut(), 0, &mut self.ticks))
+    }
+
     /// Returns ω, the page's order version: it moves whenever a row changes place.
     pub fn order(&self) -> u64 {
         self.order
@@ -139,9 +256,11 @@ impl ComponentPage {
 /// A page's column ticks, by key, hashed like its columns.
 pub(crate) type TickMap = KeyMap<ColumnTicks>;
 
-/// The removal of one row from the columns not reached yet, finished even when unwinding.
+/// The removal of one row's values from the columns and markers not reached yet, finished
+/// even when unwinding.
 struct RowRemoval<'a> {
     columns: ValuesMut<'a, ComponentKey, Box<dyn AnyVec>>,
+    markers: ValuesMut<'a, ComponentKey, MarkerColumn>,
     row: usize,
 }
 
@@ -149,6 +268,9 @@ impl RowRemoval<'_> {
     fn run(&mut self) {
         for column in self.columns.by_ref() {
             column.swap_remove_any(self.row);
+        }
+        for marker in self.markers.by_ref() {
+            marker.drop_spare_values();
         }
     }
 }

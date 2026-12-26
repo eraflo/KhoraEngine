@@ -21,7 +21,7 @@ use khora_core::script::ScriptValue;
 
 use super::page_ticks::location;
 use super::runtime_components::{declare, field, slot};
-use super::{Position, RenderId, RenderTag, Velocity};
+use super::{Position, RenderId, RenderLayer, RenderTag, Velocity};
 use crate::ecs::{Changed, ComponentKey, FieldKind, SemanticDomain, Tick, World};
 
 /// Every domain, in `SemanticDomain::index` order.
@@ -51,13 +51,15 @@ fn others(world: &World, domain: SemanticDomain) -> Vec<u64> {
         .collect()
 }
 
-/// A world storing `Position` and `Velocity` (Spatial), `RenderId` and `RenderTag` (Render);
+/// A world storing `Position` and `Velocity` (Spatial), `RenderId`, `RenderLayer` and the
+/// marker `RenderTag` (Render);
 /// only `Position` and `RenderId` are watched, so keep row ticks.
 fn world() -> World {
     let mut world = World::new();
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<Velocity>(SemanticDomain::Spatial);
     world.register_component::<RenderId>(SemanticDomain::Render);
+    world.register_component::<RenderLayer>(SemanticDomain::Render);
     world.register_component::<RenderTag>(SemanticDomain::Render);
     world.observe(ComponentKey::of::<Position>());
     world.observe(ComponentKey::of::<RenderId>());
@@ -405,7 +407,9 @@ fn compaction_changes_order_not_values() {
     let spatials: Vec<EntityId> = (1..=3).map(|i| world.spawn(Velocity(i))).collect();
     let render_page = location(&world, renders[0], SemanticDomain::Render).page_id;
     let spatial_page = location(&world, spatials[0], SemanticDomain::Spatial).page_id;
-    world.add_component(renders[0], RenderTag).expect("add");
+    world
+        .add_component(renders[0], RenderLayer(1))
+        .expect("add");
     world.add_component(spatials[0], Position(1)).expect("add");
     assert_ne!(
         location(&world, renders[0], SemanticDomain::Render).page_id,

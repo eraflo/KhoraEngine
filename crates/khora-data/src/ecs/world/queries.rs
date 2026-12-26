@@ -190,8 +190,9 @@ impl World {
     }
 
     /// Returns `domain`'s pages holding every key of `signature` and none of `without_type_ids`,
-    /// after the number of rows they hold.
+    /// after the number of rows to match there.
     ///
+    /// A marker of `without_type_ids` excludes no page: its rows are asked.
     /// `None` as soon as that number reaches `below`: another domain walks fewer.
     fn matching_pages(
         &self,
@@ -212,7 +213,13 @@ impl World {
             if excluded || page.domain != domain {
                 continue;
             }
-            rows += page.row_count();
+            // The row count, or that of the rarest marker asked for.
+            rows += signature
+                .iter()
+                .filter_map(|key| page.markers.get(key))
+                .fold(page.row_count(), |fewest, marker| {
+                    fewest.min(marker.count())
+                });
             matching.push(page_id);
             if below.is_some_and(|below| rows >= below) {
                 break;

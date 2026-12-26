@@ -1,0 +1,66 @@
+<svg id="fig-data-markers" class="kp-figure" viewBox="0 0 760 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-data-mark-title kp-data-mark-desc">
+  <title id="kp-data-mark-title">Putting a marker on an entity sets a bit beside its row, and moves nothing</title>
+  <desc id="kp-data-mark-desc">A physics page whose signature is RigidBody holds the rows of e3, e7 and e4, with two rows of marks beside them: Asleep, held by e3, and Grounded, held by none. Grounded is put on e7: its bit is set in e7's row, no row moves and the page's order version stays 5, while the physics domain's epoch rises from 41 to 42. Grounded is taken off: the bit is cleared, nothing is left behind, and the epoch rises to 43.</desc>
+  <style>
+    #fig-data-markers { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-data-markers .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-data-markers .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-data-markers .kp-cell { fill: var(--k-bg-3, #1f2636); }
+    #fig-data-markers .kp-cell-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.5; }
+    #fig-data-markers .kp-orphan { fill: none; stroke: var(--k-fg-3, #5d646c); stroke-width: 1; stroke-dasharray: 3 3; }
+    #fig-data-markers .kp-card { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-data-markers .kp-thread { stroke: var(--k-gold, #e4b65c); stroke-width: 1.5; fill: none; }
+    #fig-data-markers .kp-arrowhead { fill: var(--k-gold, #e4b65c); }
+    #fig-data-markers .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-data-markers .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-data-markers .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-data-markers .kp-mono { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11px; }
+    #fig-data-markers .kp-mono-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11px; }
+    #fig-data-markers .kp-note { fill: var(--k-fg-3, #5d646c); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 10.5px; }
+    #fig-data-markers .kp-bit-off { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-data-markers .kp-bit-on { fill: var(--k-fg-2, #8a9096); }
+    #fig-data-markers .kp-bit-new { fill: var(--k-gold, #e4b65c); }
+  </style>
+  <rect class="kp-bg" x="0" y="0" width="760" height="290" rx="8"/>
+  <rect class="kp-panel" x="30" y="24" width="700" height="116" rx="6"/>
+  <text class="kp-mono" x="44" y="44">P · RigidBody</text>
+  <text class="kp-note" x="470" y="44">Asleep</text>
+  <text class="kp-note" x="590" y="44">Grounded</text>
+  <rect class="kp-cell" x="44" y="54" width="380" height="20" rx="3"/>
+  <text class="kp-mono" x="54" y="68">e3 · its RigidBody</text>
+  <circle class="kp-bit-on" cx="490" cy="64" r="6"/>
+  <circle class="kp-bit-off" cx="616" cy="64" r="6"/>
+  <rect class="kp-cell" x="44" y="80" width="380" height="20" rx="3"/>
+  <text class="kp-mono" x="54" y="94">e7 · its RigidBody</text>
+  <circle class="kp-bit-off" cx="490" cy="90" r="6"/>
+  <circle class="kp-bit-off" cx="616" cy="90" r="6" data-on="1 3"/>
+  <circle class="kp-bit-new" cx="616" cy="90" r="6" data-on="2"/>
+  <rect class="kp-cell" x="44" y="106" width="380" height="20" rx="3"/>
+  <text class="kp-mono" x="54" y="120">e4 · its RigidBody</text>
+  <circle class="kp-bit-off" cx="490" cy="116" r="6"/>
+  <circle class="kp-bit-off" cx="616" cy="116" r="6"/>
+  <text class="kp-note" x="30" y="162">page order ω</text>
+  <text class="kp-mono" x="130" y="162">5</text>
+  <text class="kp-note" x="230" y="162">orphans</text>
+  <text class="kp-mono" x="300" y="162">none</text>
+  <text class="kp-note" x="400" y="162">physics epoch</text>
+  <text class="kp-mono" x="500" y="162" data-on="1">41</text>
+  <text class="kp-mono-gold" x="500" y="162" data-on="2">42 · e7 changed</text>
+  <text class="kp-mono-gold" x="500" y="162" data-on="3">43 · e7 changed</text>
+  <rect class="kp-card" x="30" y="176" width="700" height="94" rx="8"/>
+  <g data-on="1">
+    <text class="kp-title" x="50" y="206">Marks beside the rows</text>
+    <text class="kp-label" x="50" y="232">The page is chosen by RigidBody alone. Each row says for itself which marks it holds:</text>
+    <text class="kp-label" x="50" y="252">e3 is Asleep, nobody is Grounded.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="50" y="206">e7 touches the ground</text>
+    <text class="kp-label" x="50" y="232">Grounded is put on: one bit is set in e7's row. No row moves, and the order stays 5.</text>
+    <text class="kp-label" x="50" y="252">The epoch rises: whoever watches the domain learns that something changed.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="50" y="206">e7 jumps</text>
+    <text class="kp-label" x="50" y="232">Grounded is taken off: the bit is cleared, and the epoch rises again.</text>
+    <text class="kp-label" x="50" y="252">Nothing was left behind, so maintenance has nothing to reclaim.</text>
+  </g>
+</svg>

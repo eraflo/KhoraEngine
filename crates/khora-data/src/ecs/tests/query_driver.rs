@@ -26,7 +26,7 @@ use crate::ecs::{Children, Component, Light, Parent, QueryMode, SemanticDomain, 
 use crate::scene::{apply, capture_world, Identity};
 
 /// The walk of query `Q` on `world` as it is.
-fn walk_of<Q: WorldQuery>(world: &World) -> QueryWalk {
+pub(super) fn walk_of<Q: WorldQuery>(world: &World) -> QueryWalk {
     world.query_walk(
         &Q::type_ids(),
         &Q::without_type_ids(),
@@ -77,14 +77,14 @@ where
 }
 
 /// The items of `found`, sorted.
-fn sorted<T: Ord>(found: impl Iterator<Item = T>) -> Vec<T> {
+pub(super) fn sorted<T: Ord>(found: impl Iterator<Item = T>) -> Vec<T> {
     let mut items: Vec<T> = found.collect();
     items.sort();
     items
 }
 
 /// What tells `entity` apart from every other, a recycled index included.
-fn id(entity: EntityId) -> (u32, u32) {
+pub(super) fn id(entity: EntityId) -> (u32, u32) {
     (entity.index, entity.generation)
 }
 
@@ -113,7 +113,7 @@ fn only_the_pages_a_part_matches_are_counted() {
     let mut world = three_domain_world();
     // `Audio` is the fullest domain, but few of its entities hold a `Chime`.
     for _ in 0..500 {
-        world.spawn(Hush);
+        world.spawn(Hush(1));
     }
     for i in 0..30 {
         world.spawn(Position(i));
@@ -129,7 +129,7 @@ fn only_the_pages_a_part_matches_are_counted() {
 fn pages_a_without_filter_excludes_are_not_counted() {
     let mut world = three_domain_world();
     for i in 0..500 {
-        world.spawn((Chime(i), Hush));
+        world.spawn((Chime(i), Hush(i)));
     }
     for i in 0..30 {
         world.spawn(Position(i));

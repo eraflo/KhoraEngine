@@ -24,7 +24,7 @@ use khora_core::script::ScriptValue;
 
 use super::runtime_components::declare;
 use super::tick_invariants::Rng;
-use super::{total_rows, Position, RenderId, RenderTag, Velocity};
+use super::{total_rows, Position, RenderId, RenderLayer, RenderTag, Velocity};
 use crate::ecs::{
     AudioListener, Component, ComponentBundle, ComponentKey, ComponentPage, Light, Name, PageIndex,
     SemanticDomain, Transform, World,
@@ -36,17 +36,19 @@ use crate::scene::{apply, capture_subtree, capture_world, prepare, Identity};
 pub(super) struct Chime(pub(super) i32);
 impl Component for Chime {}
 
-/// A second `Audio` component.
+/// A second `Audio` component holding a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Hush;
+pub(super) struct Hush(pub(super) i32);
 impl Component for Hush {}
 
-/// A world storing two components in each of `Spatial`, `Render` and `Audio`.
+/// A world storing two components in each of `Spatial`, `Render` and `Audio`, and the
+/// marker `RenderTag` in `Render`.
 pub(super) fn three_domain_world() -> World {
     let mut world = World::new();
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<Velocity>(SemanticDomain::Spatial);
     world.register_component::<RenderId>(SemanticDomain::Render);
+    world.register_component::<RenderLayer>(SemanticDomain::Render);
     world.register_component::<RenderTag>(SemanticDomain::Render);
     world.register_component::<Chime>(SemanticDomain::Audio);
     world.register_component::<Hush>(SemanticDomain::Audio);
@@ -84,11 +86,12 @@ impl Churn {
         let at = self.rng.below(self.live.len());
         let entity = self.live[at];
         match operation {
-            3..=5 => match self.rng.below(5) {
+            3..=5 => match self.rng.below(6) {
                 0 => self.toggle(entity, Position),
                 1 => self.toggle(entity, Velocity),
                 2 => self.toggle(entity, RenderId),
-                3 => self.toggle(entity, |_| RenderTag),
+                3 => self.toggle(entity, RenderLayer),
+                4 => self.toggle(entity, |_| RenderTag),
                 _ => self.toggle(entity, Chime),
             },
             6 | 7 => {
@@ -185,8 +188,13 @@ fn page_in(world: &World, entity: EntityId, domain: SemanticDomain) -> &Componen
     &world.storage.pages[at.page_id as usize]
 }
 
-/// The domains the keys of `page` name.
+/// The domains the keys of `page` name, its own when it names none.
+///
+/// A page of entities holding only markers of its domain names no component.
 pub(super) fn domains_of(world: &World, page: &ComponentPage) -> Vec<SemanticDomain> {
+    if page.keys.is_empty() {
+        return vec![page.domain];
+    }
     SemanticDomain::ALL
         .into_iter()
         .filter(|domain| {
@@ -229,8 +237,8 @@ fn assert_clean_pages_are_live(world: &World, context: &str) {
     }
 }
 
-/// Fails if an entity of `live` is located, in some domain, on a row without a
-/// component of it, or if its bit there says otherwise than its location.
+/// Fails if an entity of `live` is located in some domain without holding a component of
+/// it, or if its bit there says otherwise than its location.
 pub(super) fn assert_located_where_it_has_components(
     world: &World,
     live: &[EntityId],
@@ -248,8 +256,12 @@ pub(super) fn assert_located_where_it_has_components(
                 let page = page_in(world, entity, domain);
                 assert!(
                     domains_of(world, page).contains(&domain),
-                    "{context}: {entity:?} is located in {domain:?} on a page without a \
-                     component of it"
+                    "{context}: {entity:?} is located in {domain:?} on a page of another domain"
+                );
+                let mut stored = world.components().iter().filter(|c| c.domain == domain);
+                assert!(
+                    stored.any(|component| world.row(entity, component.key).is_some()),
+                    "{context}: {entity:?} is located in {domain:?} and holds nothing of it"
                 );
             }
         }
@@ -278,7 +290,9 @@ fn a_page_has_orphans_from_a_migration_until_its_compaction() {
         "after a despawn"
     );
 
-    world.add_component(first, RenderTag).expect("registered");
+    world
+        .add_component(first, RenderLayer(1))
+        .expect("registered");
     assert_eq!(
         pages_with_orphans(&world),
         vec![source],
@@ -298,7 +312,7 @@ fn a_page_has_orphans_from_a_migration_until_its_compaction() {
         .expect("still holds Render components")
         .page_id as usize;
     world
-        .remove_component::<RenderTag>(first)
+        .remove_component::<RenderLayer>(first)
         .expect("the entity holds it");
     assert_eq!(pages_with_orphans(&world), vec![joined]);
 
@@ -427,11 +441,15 @@ fn compaction_serves_pages_in_the_order_they_were_dirtied() {
             (Position(1), Velocity(1)),
         ),
         three_of(&mut world, SemanticDomain::Render, RenderId(1)),
-        three_of(&mut world, SemanticDomain::Render, RenderTag),
-        three_of(&mut world, SemanticDomain::Render, (RenderId(1), RenderTag)),
+        three_of(&mut world, SemanticDomain::Render, RenderLayer(1)),
+        three_of(
+            &mut world,
+            SemanticDomain::Render,
+            (RenderId(1), RenderLayer(1)),
+        ),
         three_of(&mut world, SemanticDomain::Audio, Chime(1)),
-        three_of(&mut world, SemanticDomain::Audio, Hush),
-        three_of(&mut world, SemanticDomain::Audio, (Chime(1), Hush)),
+        three_of(&mut world, SemanticDomain::Audio, Hush(1)),
+        three_of(&mut world, SemanticDomain::Audio, (Chime(1), Hush(1))),
     ];
     // Neither the order the pages were made in nor its reverse.
     pages.swap(0, 5);

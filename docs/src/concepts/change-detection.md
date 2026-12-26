@@ -66,6 +66,10 @@ carries its sticker with it, so a reader is not told about a value that did not
 change. What moved is recorded apart, in the page's **order version**, ω, for
 readers that care about the order of rows.
 
+A [marker](./ecs.md#markers) has stickers too, one per row of its page. Putting it on
+counts as a write of the rows that gain it, and leaves the order version alone, since no
+row moves.
+
 ## Writing: the guard
 
 Code that writes a component reaches it through a **`Mut<T>`** — what
@@ -170,8 +174,8 @@ above.
 
 Some readers want a coarser answer: has *anything* of a domain changed? Flows
 caching their views ask this every frame. Each [semantic domain](./ecs.md) has a
-**change epoch** — the tick of the latest write to one of its values, or the
-latest move of a row of one of its pages. It is read in constant time, and two
+**change epoch** — the tick of the latest write to one of its values, of the latest
+marker put on or taken off, or of the latest move of a row of one of its pages. It is read in constant time, and two
 equal epochs guarantee the domain is unchanged, values and order alike. Handing
 out writable access does not move it; only a write, or a row changing place,
 does. A flow folds the epochs of the domains it reads into its cache key, and on

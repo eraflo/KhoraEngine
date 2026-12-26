@@ -418,6 +418,7 @@ pub(super) fn capture_pages<'w, V>(
         let mut saved: Vec<Saved<'w>> = page
             .keys
             .iter()
+            .chain(page.markers.keys())
             .filter_map(|key| match key {
                 ComponentKey::Rust(type_id) => registrations.get(type_id).copied().map(Saved::Rust),
                 // Described by the record, beside its pages.
@@ -445,14 +446,12 @@ pub(super) fn capture_pages<'w, V>(
                 if Some(entity) == root && saved.key() == ComponentKey::Rust(parent) {
                     continue;
                 }
-                let Some(column) = page.columns.get(&saved.key()) else {
-                    return Err(SaveError::Component {
-                        component: saved.name().to_owned(),
-                        error: RecordError("its page has no column for it".to_owned()),
-                    });
+                // A marker the row does not hold.
+                let Some((column, value_row)) = page.cell(saved.key(), row) else {
+                    continue;
                 };
                 inside.session_only = false;
-                let value = write(*saved, column.as_ref(), row, &mut inside).map_err(|error| {
+                let value = write(*saved, column, value_row, &mut inside).map_err(|error| {
                     SaveError::Component {
                         component: saved.name().to_owned(),
                         error,

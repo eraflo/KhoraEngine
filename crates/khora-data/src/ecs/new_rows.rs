@@ -30,19 +30,25 @@ pub struct NewRows<'a> {
     pages: &'a mut [ComponentPage],
     /// The page taking the entity's row in each domain, by [`SemanticDomain::index`].
     taken: [Option<u32>; SemanticDomain::COUNT],
+    /// The markers the entity is given, by domain: a page may still know one that left its own.
+    markers: &'a [Vec<ComponentKey>; SemanticDomain::COUNT],
     registry: &'a ComponentRegistry,
 }
 
 impl<'a> NewRows<'a> {
     /// Returns the rows to fill in the pages `taken`, slots of `pages`, one per domain.
+    ///
+    /// Each page already knows those of `markers` in its domain.
     pub(crate) fn new(
         pages: &'a mut [ComponentPage],
         taken: [Option<u32>; SemanticDomain::COUNT],
+        markers: &'a [Vec<ComponentKey>; SemanticDomain::COUNT],
         registry: &'a ComponentRegistry,
     ) -> Self {
         Self {
             pages,
             taken,
+            markers,
             registry,
         }
     }
@@ -53,7 +59,8 @@ impl<'a> NewRows<'a> {
     pub fn column_mut(&mut self, key: ComponentKey) -> Option<&mut dyn AnyVec> {
         let domain = self.registry.domain_of(key)?;
         let page = &mut self.pages[self.taken[domain.index()]? as usize];
-        Some(page.columns.get_mut(&key)?.as_mut())
+        let given = page.columns.contains_key(&key) || self.markers[domain.index()].contains(&key);
+        page.values_mut(key).filter(|_| given)
     }
 
     /// Adds `entity` to each page taken, its values written at `now`; returns its row in each.
@@ -68,14 +75,17 @@ impl<'a> NewRows<'a> {
         now: Tick,
     ) -> [Option<PageIndex>; SemanticDomain::COUNT] {
         for page_id in self.taken.into_iter().flatten() {
-            self.registry.check_new_row(&self.pages[page_id as usize]);
+            let page = &self.pages[page_id as usize];
+            self.registry
+                .check_new_row(page, &self.markers[page.domain.index()]);
         }
         // Taken out: nothing is left to take back.
         std::mem::take(&mut self.taken).map(|page_id| {
             let page_id = page_id?;
             let page = &mut self.pages[page_id as usize];
             let row_index = page.entities.len() as u32;
-            page.add_entity(entity, observed, |_| now);
+            let markers = &self.markers[page.domain.index()];
+            page.add_entity(entity, markers, observed, |_| now);
             Some(PageIndex { page_id, row_index })
         })
     }

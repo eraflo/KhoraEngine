@@ -20,7 +20,7 @@ use khora_core::math::{Quaternion, Vec3};
 use khora_core::script::{CommandBuffer, ScriptValue, WorldCommand};
 
 use super::{apply::apply, apply_all, ApplyError};
-use crate::ecs::{Children, Name, Parent, Transform, World};
+use crate::ecs::{Children, Name, Parent, SemanticDomain, Teleported, Transform, World};
 
 fn world_with_one_entity() -> (World, EntityId) {
     let mut world = World::new();
@@ -57,6 +57,39 @@ fn a_command_moves_an_entity_and_the_world_reflects_it() {
 
     assert_eq!(apply_all(&mut world, &buffer), 1);
     assert_eq!(translation(&world, entity), Vec3::new(10.0, 0.0, 0.0));
+}
+
+/// A script moving its entity every frame tells the simulation each time, and the entity
+/// stays in its row: the frames leave nothing behind to compact.
+#[test]
+fn setting_a_position_every_frame_moves_no_row() {
+    let (mut world, entity) = world_with_one_entity();
+    let still = world.spawn(Transform::identity());
+    let placed = |world: &World| {
+        let pages = world.storage.pages.iter();
+        let rows: Vec<_> = pages.map(|p| (p.order(), p.entities.clone())).collect();
+        let record = world.entities.get(entity.index as usize);
+        let location =
+            record.and_then(|(_, meta)| meta.as_ref()?.locations.get(SemanticDomain::Spatial));
+        (rows, location, world.storage.dirty_pages.len())
+    };
+    let before = placed(&world);
+
+    for frame in 0..100 {
+        let value = Vec3::new(frame as f32, 0.0, 0.0);
+        let mut buffer = CommandBuffer::new();
+        buffer.push(WorldCommand::SetTranslation { entity, value });
+        assert_eq!(apply_all(&mut world, &buffer), 1);
+        assert!(world.get::<Teleported>(entity).is_some(), "it is announced");
+        assert!(world.get::<Teleported>(still).is_none());
+
+        // As the physics does once its body has taken the pose.
+        world.remove_component::<Teleported>(entity).expect("held");
+        world.end_run();
+        assert_eq!(translation(&world, entity), value);
+        assert_eq!(placed(&world), before, "frame {frame}: where the rows are");
+        assert_eq!(world.run_compaction(usize::MAX), 0, "frame {frame}");
+    }
 }
 
 /// Relative moves compose, which is the behavior that earns `Translate` its own

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 use khora_core::ecs::entity::EntityId;
 
-use super::{Position, RenderId, RenderTag, Velocity};
+use super::{Position, RenderId, RenderLayer, Velocity};
 use crate::ecs::query::WorldQuery;
 use crate::ecs::{QueryMode, SemanticDomain, World};
 
@@ -93,7 +93,7 @@ fn transversal_query_mut_writes_through_the_world_it_was_given() {
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<Velocity>(SemanticDomain::Spatial);
     world.register_component::<RenderId>(SemanticDomain::Render);
-    world.register_component::<RenderTag>(SemanticDomain::Render);
+    world.register_component::<RenderLayer>(SemanticDomain::Render);
 
     // Spawned at once, without the optional term.
     let bare = world.spawn((Position(1), RenderId(10)));
@@ -104,7 +104,7 @@ fn transversal_query_mut_writes_through_the_world_it_was_given() {
     world.add_component(split, RenderId(300)).expect("add");
     // Its Render row migrated, leaving an orphan behind.
     let migrated = world.spawn((Position(4), RenderId(400)));
-    world.add_component(migrated, RenderTag).expect("add");
+    world.add_component(migrated, RenderLayer(1)).expect("add");
     // Lacking a required term: never yielded, never written.
     let spatial_only = world.spawn((Position(5), Velocity(50)));
     let render_only = world.spawn(RenderId(600));
@@ -153,14 +153,14 @@ fn world_with(
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<RenderId>(render_domain);
     world.register_component::<Velocity>(velocity_domain);
-    world.register_component::<RenderTag>(render_domain);
+    world.register_component::<RenderLayer>(render_domain);
 
     let bundled = world.spawn((Position(1), RenderId(10)));
     let with_velocity = world.spawn((Position(2), RenderId(20), Velocity(200)));
     let added = world.spawn((Position(3), Velocity(300)));
     world.add_component(added, RenderId(30)).expect("add");
-    let tagged = world.spawn((Position(4), RenderId(40)));
-    world.add_component(tagged, RenderTag).expect("add");
+    let layered = world.spawn((Position(4), RenderId(40)));
+    world.add_component(layered, RenderLayer(1)).expect("add");
     let gone = world.spawn((Position(5), RenderId(50)));
     assert!(world.despawn(gone));
     let position_only = world.spawn(Position(6));
@@ -171,7 +171,7 @@ fn world_with(
         bundled,
         with_velocity,
         added,
-        tagged,
+        layered,
         position_only,
         render_only,
         full,
@@ -200,11 +200,11 @@ fn native_and_transversal_query_mut_agree() {
     let seen_joined = write_all(&mut joined);
     let seen_transversal = write_all(&mut transversal);
 
-    let [bundled, with_velocity, added, tagged, position_only, render_only, full] = entities[..]
+    let [bundled, with_velocity, added, layered, position_only, render_only, full] = entities[..]
     else {
         unreachable!("seven entities")
     };
-    let yielded = vec![bundled, with_velocity, added, tagged, full];
+    let yielded = vec![bundled, with_velocity, added, layered, full];
     assert_eq!(seen_native, yielded);
     assert_eq!(seen_joined, yielded);
     assert_eq!(seen_transversal, yielded);
@@ -213,7 +213,7 @@ fn native_and_transversal_query_mut_agree() {
         (bundled.index, (Some(1001), Some(1010), None)),
         (with_velocity.index, (Some(1002), Some(1020), Some(1200))),
         (added.index, (Some(1003), Some(1030), Some(1300))),
-        (tagged.index, (Some(1004), Some(1040), None)),
+        (layered.index, (Some(1004), Some(1040), None)),
         (position_only.index, (Some(6), None, None)),
         (render_only.index, (None, Some(70), None)),
         (full.index, (Some(1008), Some(1080), Some(1800))),

@@ -41,6 +41,9 @@ pub(crate) use walk::QueryWalk;
 pub use without::Without;
 pub use write::QueryMut;
 
+/// What a query term panics with when a component's hooks left its column short.
+const NO_VALUE: &str = "a column holds one value per entity of its page";
+
 /// Returns whether a query skips `row` of page `page_id`, as dead.
 ///
 /// A page no migration left a row in holds live rows only: nothing to look up.
@@ -89,11 +92,59 @@ fn has_foreign_excluded(
     filters.iter().any(|(domain, type_id)| {
         meta.locations.get(*domain).is_some_and(|loc| {
             world.storage.pages[loc.page_id as usize]
-                .keys
-                .binary_search(&ComponentKey::Rust(*type_id))
-                .is_ok()
+                .holds(ComponentKey::Rust(*type_id), loc.row_index as usize)
         })
     })
+}
+
+/// Returns whether row `row` passes a term that requires `T`, on a page that matches it.
+///
+/// Every row does, unless `T` is a marker: then the row says. Decided at compile
+/// time, so a term over data costs nothing.
+#[inline]
+fn row_has<T: Component>(page: &ComponentPage, row: usize) -> bool {
+    size_of::<T>() != 0 || page.holds_marker(ComponentKey::of::<T>(), row)
+}
+
+/// Returns where row `row`'s `T` is in `page`, as [`ComponentPage::cell`] does.
+///
+/// Whether `T` is a marker is settled at compile time: data goes straight to its column.
+#[inline]
+fn cell_of<T: Component>(page: &ComponentPage, row: usize) -> Option<(&dyn AnyVec, usize)> {
+    let key = ComponentKey::of::<T>();
+    if size_of::<T>() != 0 {
+        return Some((page.columns.get(&key)?.as_ref(), row));
+    }
+    page.cell(key, row)
+}
+
+/// Returns row `row`'s `T` in `page`, `None` if it has none.
+///
+/// Checked: a column's length is the work of the component's own hooks, safe
+/// code no caller can vouch for.
+#[inline]
+pub(crate) fn value_in<T: Component>(page: &ComponentPage, row: usize) -> Option<&T> {
+    let (values, at) = cell_of::<T>(page, row)?;
+    values.as_any().downcast_ref::<Vec<T>>()?.get(at)
+}
+
+/// Returns the pointer to row `row`'s `T` in `page`, `None` if it has none.
+///
+/// # Safety
+///
+/// No other reference to that value may be live.
+#[inline]
+unsafe fn value_ptr_in<T: Component>(page: &mut ComponentPage, row: usize) -> Option<*mut T> {
+    let key = ComponentKey::of::<T>();
+    let (vec, at) = if size_of::<T>() != 0 {
+        let column = page.columns.get_mut(&key)?;
+        (column.as_any_mut().downcast_mut::<Vec<T>>()?, row)
+    } else {
+        let (values, at) = page.cell_mut(key, row)?;
+        (values.as_any_mut().downcast_mut::<Vec<T>>()?, at)
+    };
+    // SAFETY: the caller's contract.
+    unsafe { column_item(vec, at) }
 }
 
 /// A term of a `World` query: a component reference, `EntityId`, a filter, or a tuple of terms.
@@ -183,6 +234,10 @@ impl<T: Component> WorldQuery for &T {
         vec![TypeId::of::<T>()]
     }
 
+    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
+        row_has::<T>(page, row)
+    }
+
     /// Fetches a reference to the component `T` from the specified row.
     ///
     /// # Safety
@@ -195,17 +250,7 @@ impl<T: Component> WorldQuery for &T {
     ) -> Self::Item<'a> {
         // SAFETY: the caller guarantees `page_ptr` points to a valid page.
         let page = unsafe { &*page_ptr };
-        let column: &dyn AnyVec = &**page
-            .columns
-            .get(&ComponentKey::of::<T>())
-            .expect("the caller guarantees the page holds a `T` column");
-        let vec: &Vec<T> = column
-            .as_any()
-            .downcast_ref::<Vec<T>>()
-            .expect("the column keyed by `T` holds `T`s");
-        // Checked: the column's length is the work of the component's own
-        // hooks, safe code the caller cannot vouch for.
-        &vec[row_index]
+        value_in::<T>(page, row_index).expect(NO_VALUE)
     }
 
     unsafe fn fetch_from_world<'a>(
@@ -217,9 +262,7 @@ impl<T: Component> WorldQuery for &T {
         let world = unsafe { &*world };
         let location = live_location::<T>(world, entity_id)?;
         let page = &world.storage.pages[location.page_id as usize];
-        let column = page.columns.get(&ComponentKey::of::<T>())?;
-        let vec = column.as_any().downcast_ref::<Vec<T>>()?;
-        vec.get(location.row_index as usize)
+        value_in::<T>(page, location.row_index as usize)
     }
 }
 
@@ -232,6 +275,10 @@ impl<T: Component> WorldQuery for &mut T {
 
     fn mutable_type_ids() -> Vec<TypeId> {
         vec![TypeId::of::<T>()]
+    }
+
+    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
+        row_has::<T>(page, row)
     }
 
     /// Fetches writable access to the component `T` at the specified row: a
@@ -257,17 +304,8 @@ impl<T: Component> WorldQuery for &mut T {
         // SAFETY: the caller guarantees `page_ptr` is valid and keeps write
         // permission over the page for `'a`.
         let page = unsafe { &mut *page_ptr };
-        let column = page
-            .columns
-            .get_mut(&ComponentKey::of::<T>())
-            .expect("the caller guarantees the page holds a `T` column");
-        let vec = column
-            .as_any_mut()
-            .downcast_mut::<Vec<T>>()
-            .expect("the column keyed by `T` holds `T`s");
         // SAFETY: the caller guarantees no other reference to this item.
-        let value = unsafe { column_item(vec, row_index) }
-            .expect("a column holds one value per entity of its page");
+        let value = unsafe { value_ptr_in::<T>(page, row_index) }.expect(NO_VALUE);
         let key = ComponentKey::of::<T>();
         let (observed, epoch) = ctx.writable(key);
         // SAFETY: `value` and `page_ptr` point into the same live page, and the
@@ -288,11 +326,9 @@ impl<T: Component> WorldQuery for &mut T {
         // reference to the page is live.
         let page = unsafe { page_of_world(world, location.page_id) }?;
         let row = location.row_index as usize;
-        // SAFETY: `page` points into the world's page buffer, checked in bounds.
-        let column = unsafe { (*page).columns.get_mut(&ComponentKey::of::<T>()) }?;
-        let vec = column.as_any_mut().downcast_mut::<Vec<T>>()?;
-        // SAFETY: the caller guarantees no other reference to this item.
-        let value = unsafe { column_item(vec, row) }?;
+        // SAFETY: `page` points into the world's page buffer, checked in
+        // bounds; the caller guarantees no other reference to this item.
+        let value = unsafe { value_ptr_in::<T>(&mut *page, row) }?;
         // SAFETY: `value` and `page` point into the same live page.
         Some(unsafe { Mut::in_page(value, page, key, observed, epoch, row, tick) })
     }
@@ -317,9 +353,7 @@ impl<T: Component> WorldQuery for Option<&T> {
     ) -> Self::Item<'a> {
         // SAFETY: the caller guarantees `page_ptr` points to a valid page.
         let page = unsafe { &*page_ptr };
-        let column = page.columns.get(&ComponentKey::of::<T>())?;
-        let vec = column.as_any().downcast_ref::<Vec<T>>()?;
-        vec.get(row_index)
+        value_in::<T>(page, row_index)
     }
 
     unsafe fn fetch_from_world<'a>(
@@ -337,12 +371,7 @@ impl<T: Component> WorldQuery for Option<&T> {
         };
 
         let page = &world.storage.pages[location.page_id as usize];
-        Some(
-            page.columns
-                .get(&ComponentKey::of::<T>())
-                .and_then(|column| column.as_any().downcast_ref::<Vec<T>>())
-                .and_then(|vec| vec.get(location.row_index as usize)),
-        )
+        Some(value_in::<T>(page, location.row_index as usize))
     }
 }
 
@@ -373,10 +402,8 @@ impl<T: Component> WorldQuery for Option<&mut T> {
         // permission over the page for `'a`.
         let page = unsafe { &mut *page_ptr };
         let key = ComponentKey::of::<T>();
-        let column = page.columns.get_mut(&key)?;
-        let vec = column.as_any_mut().downcast_mut::<Vec<T>>()?;
         // SAFETY: the caller guarantees no other reference to this item.
-        let value = unsafe { column_item(vec, row_index) }?;
+        let value = unsafe { value_ptr_in::<T>(page, row_index) }?;
         let (observed, epoch) = ctx.writable(key);
         // SAFETY: `value` and `page_ptr` point into the same live page.
         Some(unsafe { Mut::in_page(value, page_ptr, key, observed, epoch, row_index, ctx.tick) })
@@ -403,14 +430,11 @@ impl<T: Component> WorldQuery for Option<&mut T> {
             return Some(None);
         };
         let row = location.row_index as usize;
-        // SAFETY: `page` points into the world's page buffer, checked in bounds.
-        let columns = unsafe { &mut (*page).columns };
+        // SAFETY: `page` points into the world's page buffer, checked in
+        // bounds; the caller guarantees no other reference to this item.
+        let value = unsafe { value_ptr_in::<T>(&mut *page, row) };
         Some(
-            columns
-                .get_mut(&ComponentKey::of::<T>())
-                .and_then(|column| column.as_any_mut().downcast_mut::<Vec<T>>())
-                // SAFETY: the caller guarantees no other reference to this item.
-                .and_then(|vec| unsafe { column_item(vec, row) })
+            value
                 // SAFETY: `value` and `page` point into the same live page.
                 .map(|value| unsafe { Mut::in_page(value, page, key, observed, epoch, row, tick) }),
         )

@@ -168,7 +168,7 @@ runs, so it is refused at once rather than left to be found later.
 
 A registration also publishes the component's **shape** (`ComponentShape`): its
 fields by name, each with its Rust type as written, `#[component(skip)]` fields
-left out; an empty list is a marker component. The few hand-written
+left out; an empty list is a [marker](#markers). The few hand-written
 registrations whose value is one of several forms (an asset reference,
 `AssetRef<Mesh>`, `AssetRef<Box<dyn Material>>`) say `Opaque`. Scripts read the engine's components through it: the
 `engine/components.erg` module a script imports is generated from the shapes, so
@@ -178,7 +178,7 @@ a misspelt field is refused when the script compiles.
 
 A **page** (`ComponentPage`) belongs to one [semantic domain](#semantic-domains) and
 holds the rows of the entities that share one **signature** — one exact set of that
-domain's component types. It keeps one column per
+domain's component types, [markers](#markers) left out. It keeps one column per
 component of the signature, the entity of each row, and a tick per row and column
 (see [Knowing what changed](./change-detection.md)). Rows are dense: a page has no
 holes to skip.
@@ -207,6 +207,40 @@ watches the other domains sees nothing:
 `World::remove_component_domain::<C>` drops every component of `C`'s domain from
 an entity in one step: its location in that domain goes, and the row waits for
 compaction. Nothing is copied.
+
+### Markers
+
+A **marker** is a component with nothing in it: a Rust type without fields, such as
+`AudioListener`, or a component a script declares without any. All it says of an entity
+is that the entity holds it: asleep, selected, on the ground. Such marks are put on
+and taken off often, some of them every frame, so they are not filed like the
+rest. A page keeps one **bit per row** for each marker its rows have held, beside its
+columns, and the marker is not in the page's signature:
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/data/markers.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Marks beside the rows.</strong> The page is chosen by <code>RigidBody</code> alone. Each row says for itself which marks it holds: e3 is <code>Asleep</code>, nobody is <code>Grounded</code>.</li>
+<li><strong>e7 touches the ground.</strong> <code>Grounded</code> is put on: one bit is set in e7's row. No row moves, the page's order stays, and the domain's epoch rises.</li>
+<li><strong>e7 jumps.</strong> The bit is cleared and the epoch rises again. Nothing was left behind, so maintenance has nothing to reclaim.</li>
+</ol>
+</figure>
+
+Entities that differ by their markers alone share a page, so marks do not scatter the
+world over many small pages. Everything else is as for any component: `get`, queries,
+`Without<T>`, `Changed<T>`, scripts, the inspector and scenes read a marker the same
+way. When an entity's row moves, its marks go with it. An entity whose only components
+in a domain are markers has a row there too, in the page of that domain whose
+signature is empty.
+
+A declared component that gains its first field stops being a marker, and one that loses
+its last becomes one: the entities that hold it keep it either way.
+
+### What a page guarantees
 
 **A column always holds one value per entity of its page.** A component's code — its
 `Clone`, its `Drop`, its column hooks — is ordinary safe Rust, so the engine never
@@ -330,7 +364,8 @@ origin on its first frame.
 ## Queries and SoA versus AoSoA
 
 Queries are typed and borrow-checked at compile time. A query asks for a tuple of
-terms, and its plan picks every page whose signature holds the components it needs:
+terms, and its plan picks every page where a row can hold the components it needs. A
+[marker](#markers) it names is then asked of each row:
 
 ```rust
 for (transform, mut global, _) in
@@ -416,6 +451,13 @@ domain, |rows| = |{*d* : *i* has a component of *d*}|. A declared component move
 *d* to *d′* leaves pages of *d* that still name it: their rows are all orphans, and a
 row of the same signature in *d′* goes to another page.
 
+**Markers.** Let *S(p)* be the signature of page *p*, whose keys all hold data, and
+*M(p, r)* the set of markers whose bit is set in row *r*. Row *r* holds the component
+*k* when *k ∈ S(p) ∪ M(p, r)*, and the set of an entity's components is the union of
+those of its live rows. Putting a marker on, or taking it off, changes *M(p, r)* alone:
+*L*, *S* and the order of *p* stay, so no other row is touched and no orphan is made.
+A row that moves from *(p, r)* to *(q, s)* gives *M(q, s) = M(p, r)*.
+
 **Orphans.** A row *r* of page *p*, naming entity *(i, g)*, is **live** when that
 entity is alive and *L(i, D(p)) = (p, r)*, and an orphan otherwise. Every query yields
 live rows only, so each matching entity appears exactly once. Compaction removes
@@ -441,8 +483,10 @@ the mark once every orphan is gone. A query walks such a page without looking up
 whose row each one is.
 
 **Transversal plans.** Let a query name components in domains *D₁ … Dₖ* (*k* ≥ 2),
-and let *Pᵢ* be the pages whose signature holds its components of *Dᵢ* and none it
-excludes. The driver is the *Dᵢ* that minimises *Σ rows(p)* over *p ∈ Pᵢ*, the lowest
+and let *Pᵢ* be the pages whose signature holds its data components of *Dᵢ* and none it
+excludes, and where some row holds each of its markers. Let *n(p)* be the number of rows
+of *p*, or of those holding the rarest of these markers if that is fewer. The driver is
+the *Dᵢ* that minimises *Σ n(p)* over *p ∈ Pᵢ*, the lowest
 domain index winning a tie. An entity the query yields has, in every *Dᵢ*, its live
 row in a page of *Pᵢ*, so whichever drives, the same entities come out; only the
 rows walked, and the order, depend on it. The iteration applies no page filter for the
@@ -458,7 +502,9 @@ run them.
 
 **Costs.** Adding a component to an entity copies one row of one domain: O(*c*), *c*
 the number of components of that domain the entity holds, independent of the world's
-size. A spawn writes one row per domain of its bundle: over two domains it costs
+size. A [marker](#markers) costs O(1), one bit, whatever the entity holds; the page keeps
+an eighth of a byte per row for it. A query naming a marker walks the rows of the pages
+holding one, and tests a bit per row. A spawn writes one row per domain of its bundle: over two domains it costs
 about a sixth more than in one, and every later change of the entity is cheaper for
 it, moving one domain's components only. An entity's row in a domain is one read of
 a fixed table; a column lookup is one hash-map probe on a key that is already a
@@ -467,8 +513,8 @@ names. Maintenance does at most 10 page compactions per frame, so a burst of *N*
 dirtied pages is cleared within ⌈*N* / 10⌉ frames.
 
 **The epoch contract.** For a domain *d*, write *E_d(t)* for its epoch read at
-time *t*. If *E_d(t₁) = E_d(t₂)* then no value of *d* was written and no row of a
-page of *d* moved between *t₁* and *t₂*. The converse does not hold. The proof, and
+time *t*. If *E_d(t₁) = E_d(t₂)* then no value of *d* was written, no marker of
+*d* put on or taken off, and no row of a page of *d* moved between *t₁* and *t₂*. The converse does not hold. The proof, and
 the finer per-row ticks, are in
 [Under the hood: change detection](./change-detection-formal.md).
 

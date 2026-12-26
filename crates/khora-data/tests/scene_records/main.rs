@@ -51,6 +51,7 @@ mod hostile_records;
 mod identity;
 mod lazy_identity;
 mod load_limits;
+mod markers;
 mod not_saved;
 mod pages;
 mod prefab_apply;

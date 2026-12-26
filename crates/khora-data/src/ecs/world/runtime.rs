@@ -295,6 +295,7 @@ impl World {
                 name: vtable.name.to_string(),
             });
         };
+        let was_marker = vtable.marker;
         let mut report = RelayoutReport {
             component: vtable.name.to_string(),
             dropped: old
@@ -312,6 +313,13 @@ impl World {
         let mut relaid = Vec::new();
         let mut losses = Vec::new();
         for (page_id, page) in self.storage.pages.iter_mut().enumerate() {
+            // Its marks, wherever it has none left: no value there has a field.
+            if let Some(marker) = page.markers.get_mut(&key) {
+                if let Some(packed) = packed(marker.values.as_ref()) {
+                    marker.values = Box::new(packed.relaid(&layout).0);
+                }
+                relaid.extend((!page.columns.contains_key(&key)).then_some(page_id as u32));
+            }
             let Some(column) = page.columns.get_mut(&key) else {
                 continue;
             };
@@ -329,6 +337,7 @@ impl World {
             .map(|&page_id| {
                 let page = &self.storage.pages[page_id as usize];
                 (0..page.row_count())
+                    .filter(|&row| page.holds(key, row))
                     .filter(|&row| self.is_live_row(page.entities[row], page_id, row))
                     .count()
             })
@@ -366,9 +375,29 @@ impl World {
         for page_id in relaid {
             self.stamp_column(page_id, key);
         }
+        // A first field, or the last one gone: a mark becomes a column, or a
+        // column a mark, on the row of each entity that holds it.
+        let holders = if was_marker == layout.fields().is_empty() {
+            Vec::new()
+        } else {
+            self.holders(key)
+        };
+        for &entity in &holders {
+            if let Err(error) = self.detach(entity, key) {
+                log::error!("`{}` keeps its old form: {error:?}", report.component);
+            }
+        }
         self.storage
             .registry
             .set_columns(key, Arc::new(PackedColumns::new(layout)));
+        for &entity in &holders {
+            if let Err(error) = self.add_runtime_component(entity, key, &ScriptValue::Unit) {
+                log::error!(
+                    "giving `{}` its new fields lost it: {error:?}",
+                    report.component
+                );
+            }
+        }
         self.observe_if_naming_assets(key);
         Ok(report)
     }

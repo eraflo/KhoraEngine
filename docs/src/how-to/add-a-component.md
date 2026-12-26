@@ -38,6 +38,11 @@ pub struct WindAffected {
 }
 ```
 
+A component with nothing to say but "this entity has it" is a struct without
+fields, declared as `pub struct Grounded;`. It is a
+[marker](../concepts/ecs.md#markers): putting it on or taking it off
+moves nothing in storage, so a system can do it every frame.
+
 The struct needs `Default`: the registration creates a default value for the
 inspector's *Add Component* and for a load.
 

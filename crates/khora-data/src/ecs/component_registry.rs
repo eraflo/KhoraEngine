@@ -140,6 +140,8 @@ pub struct ComponentVTable {
     pub field_hints: Vec<(String, FieldHints)>,
     /// What storage does with its columns.
     pub columns: Arc<dyn ColumnOps>,
+    /// Whether there is nothing in it: a mark on its entity's row, not a column.
+    pub marker: bool,
 }
 
 impl ComponentVTable {
@@ -267,6 +269,7 @@ impl ComponentRegistry {
             declared_by: None,
             field_hints: Vec::new(),
             columns: Arc::new(RustColumns::<T>::new()),
+            marker: std::mem::size_of::<T>() == 0,
         });
         Ok(key)
     }
@@ -310,6 +313,7 @@ impl ComponentRegistry {
             script: None,
             declared_by: None,
             field_hints: Vec::new(),
+            marker: has_no_field(&*columns),
             columns,
         });
         Ok(key)
@@ -368,6 +372,7 @@ impl ComponentRegistry {
     pub(crate) fn set_columns(&mut self, key: ComponentKey, columns: Arc<dyn ColumnOps>) {
         if let Some(vtable) = self.vtables.get_mut(&key) {
             move_generation(&mut self.generation, &self.published);
+            vtable.marker = has_no_field(&*columns);
             vtable.columns = columns;
         }
     }
@@ -383,16 +388,22 @@ impl ComponentRegistry {
         }
     }
 
-    /// Checks that a new row was pushed whole into `page`, before its entity is added.
+    /// Checks that a new row holding `markers` was pushed whole into `page`, before its entity
+    /// is added.
     ///
     /// # Panics
     ///
     /// If a component's hook did not write exactly one value.
-    pub(crate) fn check_new_row(&self, page: &ComponentPage) {
-        if let Some(key) = page.misaligned_column() {
-            let name = self.vtable(key).map_or("?", |vtable| &*vtable.name);
-            panic!("component `{name}` did not write exactly one value for a new row");
+    pub(crate) fn check_new_row(&self, page: &ComponentPage, markers: &[ComponentKey]) {
+        if let Some(key) = page.misaligned_component(markers) {
+            self.refuse_row(key);
         }
+    }
+
+    /// Panics, saying that component `key` did not write exactly one value.
+    pub(crate) fn refuse_row(&self, key: ComponentKey) -> ! {
+        let name = self.vtable(key).map_or("?", |vtable| &*vtable.name);
+        panic!("component `{name}` did not write exactly one value for a new row");
     }
 
     /// Returns the domain of component `key`, if registered.
@@ -496,6 +507,13 @@ impl ComponentRegistry {
             vtable.columns.copy_row(src, row, dst);
         }
     }
+}
+
+/// Returns whether `columns` are those of a declared component without fields.
+fn has_no_field(columns: &dyn ColumnOps) -> bool {
+    columns
+        .packed()
+        .is_some_and(|layout| layout.fields().is_empty())
 }
 
 /// Returns a type's name with every path stripped, generics included.

@@ -529,6 +529,12 @@ emptied, counted by `Channel::discarded()` apart from overflow. Scripting drops
 recompiled module is no mail: it waits in the reserve until scripting is on. See
 [Activation](#activation).
 
+### Marker
+
+A component with nothing in it, which says of an entity only that it holds it. It is
+kept as one bit per row of the entity's page, so putting it on or taking it off moves
+no row. See [Data and the ECS](../concepts/ecs.md#markers).
+
 ### Named argument (Ergon)
 
 `Move(3.0, speed: 2.0)` — an argument given by its parameter's name, after the
