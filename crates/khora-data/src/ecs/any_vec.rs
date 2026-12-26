@@ -17,7 +17,11 @@
 use std::any::Any;
 
 /// A component column whose concrete type its caller does not know.
-pub trait AnyVec: Any + Send + Sync {
+///
+/// Only the engine's own column types implement it: a query holds references
+/// into a column while it reaches further rows, so a column must never move its
+/// values by itself.
+pub trait AnyVec: Any + Send + Sync + sealed::EngineColumn {
     /// Casts the trait object to `&dyn Any`.
     fn as_any(&self) -> &dyn Any;
 
@@ -27,6 +31,9 @@ pub trait AnyVec: Any + Send + Sync {
     /// Performs a `swap_remove` on the underlying column, removing the element at `index`.
     fn swap_remove_any(&mut self, index: usize);
 
+    /// Drops every row past the first `len`; a column no longer than that is left as it is.
+    fn truncate(&mut self, len: usize);
+
     /// Returns the number of rows the column holds.
     fn len(&self) -> usize;
 
@@ -35,6 +42,14 @@ pub trait AnyVec: Any + Send + Sync {
         self.len() == 0
     }
 }
+
+/// Keeps [`AnyVec`] to the column types of this crate.
+pub(super) mod sealed {
+    /// A column type of the engine.
+    pub trait EngineColumn {}
+}
+
+impl<T: 'static + Send + Sync> sealed::EngineColumn for Vec<T> {}
 
 impl<T: 'static + Send + Sync> AnyVec for Vec<T> {
     fn as_any(&self) -> &dyn Any {
@@ -47,6 +62,10 @@ impl<T: 'static + Send + Sync> AnyVec for Vec<T> {
 
     fn swap_remove_any(&mut self, index: usize) {
         self.swap_remove(index);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        Vec::truncate(self, len);
     }
 
     fn len(&self) -> usize {

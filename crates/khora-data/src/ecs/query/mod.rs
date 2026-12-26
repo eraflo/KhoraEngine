@@ -203,8 +203,9 @@ impl<T: Component> WorldQuery for &T {
             .as_any()
             .downcast_ref::<Vec<T>>()
             .expect("the column keyed by `T` holds `T`s");
-        // SAFETY: the caller guarantees `row_index` is in bounds.
-        unsafe { vec.get_unchecked(row_index) }
+        // Checked: the column's length is the work of the component's own
+        // hooks, safe code the caller cannot vouch for.
+        &vec[row_index]
     }
 
     unsafe fn fetch_from_world<'a>(
@@ -264,12 +265,9 @@ impl<T: Component> WorldQuery for &mut T {
             .as_any_mut()
             .downcast_mut::<Vec<T>>()
             .expect("the column keyed by `T` holds `T`s");
-        debug_assert!(row_index < vec.len());
-        // Through the buffer's pointer, never a slice: `get_unchecked_mut`
-        // reborrows the whole column `&mut`, which invalidates every item an
-        // earlier call handed out from it.
-        // SAFETY: the caller guarantees `row_index` is in bounds.
-        let value = unsafe { vec.as_mut_ptr().add(row_index) };
+        // SAFETY: the caller guarantees no other reference to this item.
+        let value = unsafe { column_item(vec, row_index) }
+            .expect("a column holds one value per entity of its page");
         let key = ComponentKey::of::<T>();
         let (observed, epoch) = ctx.writable(key);
         // SAFETY: `value` and `page_ptr` point into the same live page, and the

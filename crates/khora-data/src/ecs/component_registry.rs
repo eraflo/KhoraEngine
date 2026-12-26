@@ -16,7 +16,9 @@
 
 use crate::ecs::column_ops::RustColumns;
 use crate::ecs::component_key::KeyMap;
-use crate::ecs::{AnyVec, ColumnMap, ColumnOps, Component, ComponentKey, RegisterError};
+use crate::ecs::{
+    AnyVec, ColumnMap, ColumnOps, Component, ComponentKey, ComponentPage, RegisterError,
+};
 use khora_core::script::FieldHints;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -378,6 +380,18 @@ impl ComponentRegistry {
                 move_generation(&mut self.generation, &self.published);
             }
             vtable.domain = domain;
+        }
+    }
+
+    /// Checks that a new row was pushed whole into `page`, before its entity is added.
+    ///
+    /// # Panics
+    ///
+    /// If a component's hook did not write exactly one value.
+    pub(crate) fn check_new_row(&self, page: &ComponentPage) {
+        if let Some(key) = page.misaligned_column() {
+            let name = self.vtable(key).map_or("?", |vtable| &*vtable.name);
+            panic!("component `{name}` did not write exactly one value for a new row");
         }
     }
 

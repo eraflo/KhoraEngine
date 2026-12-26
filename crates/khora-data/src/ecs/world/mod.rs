@@ -129,19 +129,16 @@ impl World {
         let old_last_row = (page.entities.len() - 1) as u32;
         let moved_entity = page.entities[old_last_row as usize];
         let domain = page.domain;
-        page.swap_remove_row(location.row_index);
         self.note_page_changed(location.page_id);
 
-        // Removing the last row moves nothing.
-        if location.row_index == old_last_row {
-            return;
-        }
-
+        // Before the row goes: a component whose drop panics unwinds from there.
         // Compared by row, never by entity id: an entity that left this page
-        // and came back holds an orphan row and a live row here, both under
-        // its id. A dead or recycled owner fails the generation check and its
-        // orphan row is left for compaction.
-        if let Some(metadata) = self.entities.get_metadata_mut(moved_entity) {
+        // and came back holds an orphan and a live row here. A dead or recycled
+        // owner fails the generation check.
+        let moved = (location.row_index != old_last_row)
+            .then(|| self.entities.get_metadata_mut(moved_entity))
+            .flatten();
+        if let Some(metadata) = moved {
             let old_last = PageIndex {
                 page_id: location.page_id,
                 row_index: old_last_row,
@@ -150,6 +147,7 @@ impl World {
                 metadata.locations.insert(domain, location);
             }
         }
+        self.storage.pages[location.page_id as usize].swap_remove_row(location.row_index);
     }
 
     /// Creates a new, empty `World` with pre-registered internal component types.
@@ -361,23 +359,15 @@ impl World {
                 .find_or_create_page(domain, &parts[domain.index()]);
             taken[domain.index()] = Some(page_id);
         }
-        push(&mut NewRows::new(
-            &mut self.storage.pages,
-            taken,
-            &self.storage.registry,
-        ));
-
-        let now = self.clock.tick;
+        let mut rows = NewRows::new(&mut self.storage.pages, taken, &self.storage.registry);
+        push(&mut rows);
+        let placed = rows.complete(entity, &self.clock.observed, self.clock.tick);
         for domain in named() {
-            let Some(page_id) = taken[domain.index()] else {
+            let Some(location) = placed[domain.index()] else {
                 continue;
             };
-            let page = &mut self.storage.pages[page_id as usize];
-            let row_index = page.entities.len() as u32;
-            page.add_entity(entity, &self.clock.observed, |_| now);
-            self.note_page_changed(page_id);
+            self.note_page_changed(location.page_id);
             if let Some(metadata) = self.entities.get_metadata_mut(entity) {
-                let location = PageIndex { page_id, row_index };
                 metadata.locations.insert(domain, location);
             }
             self.storage.domain_bitsets[domain.index()].set(entity.index);

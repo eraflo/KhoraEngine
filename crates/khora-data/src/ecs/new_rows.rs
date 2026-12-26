@@ -14,9 +14,16 @@
 
 //! Where a new entity's components are written: one new row in each of its domains.
 
-use crate::ecs::{AnyVec, ComponentKey, ComponentPage, ComponentRegistry, SemanticDomain};
+use khora_core::ecs::entity::EntityId;
+
+use crate::ecs::component_key::KeySet;
+use crate::ecs::{
+    AnyVec, ComponentKey, ComponentPage, ComponentRegistry, PageIndex, SemanticDomain, Tick,
+};
 
 /// The pages one new entity's components are pushed into, a page per domain.
+///
+/// Dropped before the entity was added, it takes back the values pushed.
 ///
 /// See the book: concepts/ecs.md, "Pages".
 pub struct NewRows<'a> {
@@ -47,6 +54,38 @@ impl<'a> NewRows<'a> {
         let domain = self.registry.domain_of(key)?;
         let page = &mut self.pages[self.taken[domain.index()]? as usize];
         Some(page.columns.get_mut(&key)?.as_mut())
+    }
+
+    /// Adds `entity` to each page taken, its values written at `now`; returns its row in each.
+    ///
+    /// # Panics
+    ///
+    /// If a component did not write exactly one value: nothing is added then.
+    pub(crate) fn complete(
+        mut self,
+        entity: EntityId,
+        observed: &KeySet,
+        now: Tick,
+    ) -> [Option<PageIndex>; SemanticDomain::COUNT] {
+        for page_id in self.taken.into_iter().flatten() {
+            self.registry.check_new_row(&self.pages[page_id as usize]);
+        }
+        // Taken out: nothing is left to take back.
+        std::mem::take(&mut self.taken).map(|page_id| {
+            let page_id = page_id?;
+            let page = &mut self.pages[page_id as usize];
+            let row_index = page.entities.len() as u32;
+            page.add_entity(entity, observed, |_| now);
+            Some(PageIndex { page_id, row_index })
+        })
+    }
+}
+
+impl Drop for NewRows<'_> {
+    fn drop(&mut self) {
+        for page_id in self.taken.into_iter().flatten() {
+            self.pages[page_id as usize].drop_unfinished_row();
+        }
     }
 }
 

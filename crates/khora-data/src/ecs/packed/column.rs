@@ -20,6 +20,7 @@ use std::sync::Arc;
 use khora_core::script::{FieldValueError, ScriptValue};
 
 use super::{decode, encode, FieldError, PackedLayout, Place};
+use crate::ecs::any_vec::sealed;
 use crate::ecs::{AnyVec, ColumnOps, ColumnSnapshot, FieldWriteError, LossCause};
 
 /// The rows of one run-time component in one page: the inline parts packed
@@ -188,6 +189,8 @@ impl PackedColumn {
     }
 }
 
+impl sealed::EngineColumn for PackedColumn {}
+
 impl AnyVec for PackedColumn {
     fn as_any(&self) -> &dyn Any {
         self
@@ -211,6 +214,14 @@ impl AnyVec for PackedColumn {
         self.bytes.truncate(last * stride);
         self.boxed.truncate(last * self.layout.boxed());
         self.rows = last;
+    }
+
+    fn truncate(&mut self, len: usize) {
+        if len < self.rows {
+            self.bytes.truncate(len * self.layout.stride());
+            self.boxed.truncate(len * self.layout.boxed());
+            self.rows = len;
+        }
     }
 
     fn len(&self) -> usize {

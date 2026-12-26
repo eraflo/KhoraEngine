@@ -208,6 +208,14 @@ watches the other domains sees nothing:
 an entity in one step: its location in that domain goes, and the row waits for
 compaction. Nothing is copied.
 
+**A column always holds one value per entity of its page.** A component's code — its
+`Clone`, its `Drop`, its column hooks — is ordinary safe Rust, so the engine never
+relies on it being right. A row whose value could not be written, or was written twice,
+is refused by a panic naming the component, and what was already written of it is taken
+back; a removal goes through every column even when a value's `Drop` panics. A mistake
+there can spoil that component's own values, never another component's, and never reads
+outside a column.
+
 **A page describes itself.** Its columns are keyed by the component's own
 **`ComponentKey`** — a Rust component's `TypeId` — so reading a column needs the
 page and the key, never the `World` that filled it, and a component has the same

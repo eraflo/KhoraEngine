@@ -21,6 +21,7 @@
 use std::any::Any;
 use std::marker::PhantomData;
 
+use crate::ecs::any_vec::sealed;
 use crate::ecs::component::Component;
 use crate::ecs::page::AnyVec;
 
@@ -125,6 +126,8 @@ impl<T: SoaLayout> FieldSoaColumn<T> {
     }
 }
 
+impl<T: SoaLayout> sealed::EngineColumn for FieldSoaColumn<T> {}
+
 impl<T: SoaLayout> AnyVec for FieldSoaColumn<T> {
     fn as_any(&self) -> &dyn Any {
         self
@@ -137,6 +140,12 @@ impl<T: SoaLayout> AnyVec for FieldSoaColumn<T> {
     fn swap_remove_any(&mut self, index: usize) {
         for field in &mut self.fields {
             field.swap_remove(index);
+        }
+    }
+
+    fn truncate(&mut self, len: usize) {
+        for field in &mut self.fields {
+            field.truncate(len);
         }
     }
 

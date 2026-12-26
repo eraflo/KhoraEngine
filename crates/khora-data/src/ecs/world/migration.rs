@@ -21,7 +21,7 @@ use khora_core::ecs::entity::EntityId;
 use super::component_access::{AddComponentError, RemoveComponentError};
 use super::World;
 use crate::ecs::page::PageIndex;
-use crate::ecs::{AnyVec, ComponentKey, SemanticDomain, Tick};
+use crate::ecs::{AnyVec, ComponentKey, ComponentPage, SemanticDomain, Tick};
 
 impl World {
     /// Adds component `key` to `entity`, `push` writing its value as the new row of its column.
@@ -89,6 +89,8 @@ impl World {
                 }
                 None => (None, &mut self.storage.pages[dest_page_id as usize]),
             };
+            let dest = NewRow(dest_page);
+            let dest_page = &mut *dest.0;
 
             dest_row_index = dest_page.entities.len() as u32;
 
@@ -126,6 +128,7 @@ impl World {
                     .as_mut(),
             );
 
+            self.storage.registry.check_new_row(dest_page);
             // `carried` follows the sorted signature: a lookup per column keeps
             // a migration linear in the entity's width, not quadratic.
             dest_page.add_entity(entity_id, &self.clock.observed, |k| {
@@ -228,6 +231,8 @@ impl World {
                 loc.page_id as usize,
                 dest_page_id as usize,
             );
+            let dest = NewRow(dest_page);
+            let dest_page = &mut *dest.0;
             dest_row_index = dest_page.entities.len() as u32;
             let src_row = loc.row_index as usize;
 
@@ -254,6 +259,7 @@ impl World {
                     .copy_row(*kept, src_col.as_ref(), src_row, dest_col.as_mut());
             }
 
+            self.storage.registry.check_new_row(dest_page);
             // Every survivor moves with the ticks it had: not a change.
             let now = self.clock.tick;
             dest_page.add_entity(entity_id, &self.clock.observed, |k| {
@@ -268,6 +274,15 @@ impl World {
             page_id: dest_page_id,
             row_index: dest_row_index,
         }
+    }
+}
+
+/// A page being given a row; takes back the values pushed if the entity is never added.
+struct NewRow<'a>(&'a mut ComponentPage);
+
+impl Drop for NewRow<'_> {
+    fn drop(&mut self) {
+        self.0.drop_unfinished_row();
     }
 }
 

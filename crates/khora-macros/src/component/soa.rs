@@ -44,7 +44,7 @@ pub(super) fn component_impls(
     }
 
     let named = match fields {
-        Fields::Named(n) => n,
+        Fields::Named(n) if !n.named.is_empty() => n,
         _ => {
             return Err(quote! {
                 #component_impl

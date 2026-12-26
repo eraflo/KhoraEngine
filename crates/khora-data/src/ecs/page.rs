@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::collections::hash_map::ValuesMut;
+
 use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::component_key::{KeyMap, KeySet};
@@ -51,8 +53,8 @@ pub struct ComponentPage {
 impl ComponentPage {
     /// Adds an entity to this page's entity list, and a tick per column for its row.
     ///
-    /// The caller pushes the row into every column, so each column keeps one
-    /// row per entity.
+    /// The row's values were pushed first, and checked by
+    /// [`misaligned_column`](Self::misaligned_column).
     pub(crate) fn add_entity(
         &mut self,
         entity_id: EntityId,
@@ -72,19 +74,41 @@ impl ComponentPage {
 
     /// Removes row `row_index` from every column, moving the last row into its place.
     ///
-    /// The caller updates the metadata of the entity moved from the last row.
+    /// The caller updates the metadata of the entity moved from the last row,
+    /// and does so first: a component whose drop panics unwinds from here, once
+    /// the row has left every column.
     pub(crate) fn swap_remove_row(&mut self, row_index: u32) {
-        self.entities.swap_remove(row_index as usize);
-
-        for column in self.columns.values_mut() {
-            column.swap_remove_any(row_index as usize);
-        }
-
+        let row = row_index as usize;
+        self.entities.swap_remove(row);
         // The ticks follow their rows; the order moved, no value did.
         for ticks in self.ticks.values_mut() {
-            ticks.swap_remove(row_index as usize);
+            ticks.swap_remove(row);
         }
         self.order += 1;
+        RowRemoval {
+            columns: self.columns.values_mut(),
+            row,
+        }
+        .run();
+    }
+
+    /// Returns a column that did not gain exactly one value past the page's entities.
+    ///
+    /// `None` once a new row was pushed whole, so its entity can be added.
+    pub(crate) fn misaligned_column(&self) -> Option<ComponentKey> {
+        let rows = self.entities.len() + 1;
+        self.columns
+            .iter()
+            .find(|(_, column)| column.len() != rows)
+            .map(|(key, _)| *key)
+    }
+
+    /// Drops the values pushed for a row whose entity was not added.
+    pub(crate) fn drop_unfinished_row(&mut self) {
+        let rows = self.entities.len();
+        for column in self.columns.values_mut() {
+            column.truncate(rows);
+        }
     }
 
     /// Returns the number of rows this page stores.
@@ -114,3 +138,23 @@ impl ComponentPage {
 
 /// A page's column ticks, by key, hashed like its columns.
 pub(crate) type TickMap = KeyMap<ColumnTicks>;
+
+/// The removal of one row from the columns not reached yet, finished even when unwinding.
+struct RowRemoval<'a> {
+    columns: ValuesMut<'a, ComponentKey, Box<dyn AnyVec>>,
+    row: usize,
+}
+
+impl RowRemoval<'_> {
+    fn run(&mut self) {
+        for column in self.columns.by_ref() {
+            column.swap_remove_any(self.row);
+        }
+    }
+}
+
+impl Drop for RowRemoval<'_> {
+    fn drop(&mut self) {
+        self.run();
+    }
+}

@@ -115,6 +115,10 @@ snapshot, atomic loads, game saves and prefab links.
   components in, none when it has none. Every new row goes through `World::place_row` (spawn, `spawn_at`, a load) or a
   migration, and pages through `StorageManager::find_or_create_page(domain, signature)`. "Is this row real" has one
   answer, `World::is_live_row`.
+- **A column holds one value per entity.** `Component` and `ComponentBundle` are safe traits, so the engine never trusts
+  their hooks: a new row is pushed under a guard (`NewRows`, a migration's `NewRow`) that takes it back on a panic,
+  `ComponentRegistry::check_new_row` refuses a hook that wrote anything but one value, a removal finishes in every
+  column even when a `Drop` panics, and a query checks the row against the column. `AnyVec` is sealed.
 - Verify `unsafe` query/storage changes under Miri: `cargo +nightly miri test -p khora-data --lib -- <filter>`.
 
 ## Persistence
