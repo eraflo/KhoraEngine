@@ -14,7 +14,7 @@ snapshot, atomic loads, game saves and stamp links.
 - AGDF layout: `crates/khora-data/src/ecs/layout/` (`LayoutAdvisor` in `mod.rs`, `Ucb1` in `bandit.rs`, `DecayCounter` in `decay.rs`).
 - Components: `crates/khora-data/src/ecs/components/` (self-registered through `inventory`).
 - Provenance: `ComponentProvenance` in `crates/khora-data/src/ecs/component_registry.rs`.
-- Registration: `ComponentRegistration` (`provenance`, `formerly`, `resumable`, `column_to_record`, `stage`,
+- Registration: `ComponentRegistration` (`provenance`, `formerly`, `resumable`, `merge`, `column_to_record`, `stage`,
   `traced` — its mirror's schema trace, once: `Traced { summary: TraceSummary, names_assets, asset_paths }` —,
   snapshot fns, inspector `to_json`/`from_json`) in
   `crates/khora-data/src/scene/component_registration/mod.rs`.
@@ -263,6 +263,15 @@ scene (`AssetUUID`), what play changed: `changes` + `before` (the scene's value 
 **three-way merge** with the scene *as it is now*: only fields the game changed overwrite today's value,
 so a later scene edit reaches every value the game left alone. A scene's removal wins
 (`RemovedFromScene`). `promote` folds a save's observed values back into a scene as authored.
+
+**Sheets** (`sheet/`). `Sheet::between(below, now)` / `Sheet::over(below)`: records in, records out, no World; both
+records as this build reads them, entities in capture order. Game saves and imprints are not on it yet. A *leaf*
+is compared as one value: anything but a struct or a same-variant enum that holds named values (`leaves.rs`);
+math structs, `Gauge` and `whole` fields are leaves, newtypes are looked through. A trait column keeps the
+level's `Digest`: unchanged, the sheet's value comes back exactly; changed, the rule decides (`merging.rs`:
+`merge = …`, or the type's own: `Gauge`, `Counter`, `Best` of `khora_core::merge`). A merged component whose
+`check` finds a problem neither side had is the sheet's, whole (`witnesses`, `MergeRefused`). A digest's tags
+(`record/digest.rs`) will be in files: never renumber them. A new math type that is saved goes in `WHOLE_STRUCTS`.
 
 **Stamp links** (`stamp/`). An imprint root carries `Imprint { stamp: AssetUUID }`
 (`ToolAuthored`); members are keyed `within(root, inner)`. A record keeps an imprint as an

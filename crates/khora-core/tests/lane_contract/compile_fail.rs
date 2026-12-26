@@ -102,6 +102,64 @@ fn a_provenance_without_a_registration_is_an_error() {
         .compile_fail("tests/lane_contract/ui/a_provenance_without_a_registration_is_an_error.rs");
 }
 
+/// A `merge` that names no rule, or gives none, is an error on the value or the key.
+#[test]
+fn an_unknown_merge_rule_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/an_unknown_merge_rule_is_an_error.rs");
+}
+
+/// A `tolerance` that is no positive float is an error on its value.
+#[test]
+fn a_tolerance_that_is_no_positive_float_is_an_error() {
+    trybuild::TestCases::new().compile_fail(
+        "tests/lane_contract/ui/a_tolerance_that_is_no_positive_float_is_an_error.rs",
+    );
+}
+
+/// `merge`, `tolerance` or `whole` on a skipped field is an error on that key.
+#[test]
+fn a_merge_key_on_a_skipped_field_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/a_merge_key_on_a_skipped_field_is_an_error.rs");
+}
+
+/// `merge`, `tolerance` or `whole` on a tuple field is an error on that key.
+#[test]
+fn a_merge_key_on_a_tuple_field_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/a_merge_key_on_a_tuple_field_is_an_error.rs");
+}
+
+/// `merge`, `tolerance` or `whole` with no registration to act through is an error.
+#[test]
+fn a_merge_key_no_serializable_leaves_dead_is_an_error() {
+    trybuild::TestCases::new().compile_fail(
+        "tests/lane_contract/ui/a_merge_key_no_serializable_leaves_dead_is_an_error.rs",
+    );
+}
+
+/// `whole` beside `merge`, even `"keep"`, is an error on `merge`.
+#[test]
+fn a_whole_field_with_a_merge_rule_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/a_whole_field_with_a_merge_rule_is_an_error.rs");
+}
+
+/// A value a rule cannot compute with is refused in the words of `merge`.
+#[test]
+fn a_merged_value_that_is_no_number_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/a_merged_value_that_is_no_number_is_an_error.rs");
+}
+
+/// A value no difference is measured on is refused in the words of `tolerance`.
+#[test]
+fn a_tolerance_on_a_value_not_measured_is_an_error() {
+    trybuild::TestCases::new()
+        .compile_fail("tests/lane_contract/ui/a_tolerance_on_a_value_not_measured_is_an_error.rs");
+}
+
 /// An `#[ergon_fn(...)]` key the macro does not know is an error on that key,
 /// naming its keys.
 #[test]

@@ -1,0 +1,11 @@
+error: `tolerance` takes a float, positive and finite: `tolerance = 0.001`
+ --> tests/lane_contract/ui/a_tolerance_that_is_no_positive_float_is_an_error.rs:6:29
+  |
+6 |     #[component(tolerance = 0.0)]
+  |                             ^^^
+
+error: `tolerance` takes a float, positive and finite: `tolerance = 0.001`
+ --> tests/lane_contract/ui/a_tolerance_that_is_no_positive_float_is_an_error.rs:8:29
+  |
+8 |     #[component(tolerance = "small")]
+  |                             ^^^^^^^

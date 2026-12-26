@@ -785,6 +785,7 @@ mod tests {
             },
             script_default: || None,
             check: None,
+            merge: &[],
         };
 
         let mirrored = declaration(&registration);

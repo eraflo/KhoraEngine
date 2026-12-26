@@ -1,0 +1,11 @@
+error: unknown merge rule "sum": `merge` is "keep" (the default), "relative" or "highest"
+ --> tests/lane_contract/ui/an_unknown_merge_rule_is_an_error.rs:6:25
+  |
+6 |     #[component(merge = "sum")]
+  |                         ^^^^^
+
+error: `merge` takes a rule, a string: `merge = "relative"`
+ --> tests/lane_contract/ui/an_unknown_merge_rule_is_an_error.rs:8:17
+  |
+8 |     #[component(merge)]
+  |                 ^^^^^

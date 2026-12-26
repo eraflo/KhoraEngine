@@ -101,6 +101,7 @@ mod every_pub_mod {
     use khora_data::scene::material_registration as _;
     use khora_data::scene::record as _;
     use khora_data::scene::shape as _;
+    use khora_data::scene::sheet as _;
     use khora_data::ui as _;
     use khora_data::ui::components as _;
     use khora_data::ui::image_atlas as _;
@@ -776,6 +777,7 @@ fn component_registration_fields(
         &x.to_json,
         &x.from_json,
         &x.remove,
+        &x.merge,
     );
 }
 
@@ -2400,6 +2402,8 @@ fn report_kind_variants(x: &khora_data::scene::record::ReportKind) {
         khora_data::scene::record::ReportKind::NotLoaded { reason } => {
             let _ = reason;
         }
+        khora_data::scene::record::ReportKind::BothChanged => {}
+        khora_data::scene::record::ReportKind::MergeRefused => {}
     }
 }
 
@@ -3187,4 +3191,73 @@ fn a_staged_component_has_a_name_of_its_own() {
     let _ = stage_of as fn(&khora_data::scene::ComponentRegistration) -> Stage;
 
     let _ = type_name::<khora_data::scene::Prepared>();
+}
+
+fn sheet_fields(x: &khora_data::scene::Sheet) {
+    let khora_data::scene::Sheet {
+        traits,
+        drawn,
+        added,
+        removed,
+        erased,
+        orders,
+        witnesses,
+    } = x;
+    let _: (&Vec<khora_data::scene::TraitColumn>, _, _) = (traits, erased, removed);
+    let _: [&khora_data::scene::SceneRecord; 3] = [drawn, added, witnesses];
+    let _: &Vec<khora_data::scene::ChildOrder> = orders;
+}
+
+fn trait_column_fields(x: &khora_data::scene::TraitColumn) {
+    let _: (&String, &khora_data::scene::LeafPath) = (&x.component, &x.path);
+    let _: &Vec<khora_data::scene::Digest> = &x.below;
+    let _: [&Vec<khora_data::scene::record::Record>; 2] = [&x.values, &x.was];
+    let _: &Vec<khora_core::ecs::PersistentId> = &x.rows;
+}
+
+fn leaf_step_variants(x: &khora_data::scene::LeafStep) {
+    match x {
+        khora_data::scene::LeafStep::Field(..) => {}
+        khora_data::scene::LeafStep::Variant(..) => {}
+    }
+}
+
+fn child_order_fields(x: &khora_data::scene::ChildOrder) {
+    let _: (&Option<khora_core::ecs::PersistentId>, _) = (&x.parent, &x.placed);
+    for khora_data::scene::Placed { child, after } in &x.placed {
+        let _ = (child, after);
+    }
+}
+
+fn field_merge_fields(x: &khora_data::scene::FieldMerge) {
+    let _: (&&'static str, &khora_core::merge::MergeRule) = (&x.field, &x.rule);
+    let _ = (&x.tolerance, &x.whole, &x.range);
+}
+
+/// The sheet and its parts, at `khora_data::scene` and its `sheet` module.
+#[test]
+fn sheet_paths_are_public() {
+    let _ = sheet_fields as fn(&khora_data::scene::Sheet);
+    let _ = trait_column_fields as fn(&khora_data::scene::TraitColumn);
+    let _ = leaf_step_variants as fn(&khora_data::scene::LeafStep);
+    let _ = child_order_fields as fn(&khora_data::scene::ChildOrder);
+    let _ = field_merge_fields as fn(&khora_data::scene::FieldMerge);
+    same_type(
+        PhantomData::<khora_data::scene::Sheet>,
+        PhantomData::<khora_data::scene::sheet::Sheet>,
+    );
+    let _ = khora_data::scene::Sheet::between;
+    let _ = khora_data::scene::Sheet::over;
+    let _ = khora_data::scene::Sheet::is_empty;
+    let _ = khora_data::scene::Digest::of;
+    is_default::<khora_data::scene::Sheet>();
+    is_clone::<khora_data::scene::Sheet>();
+    is_debug::<khora_data::scene::Sheet>();
+    is_partial_eq::<khora_data::scene::Sheet>();
+    is_copy::<khora_data::scene::Digest>();
+    is_eq::<khora_data::scene::Digest>();
+    is_hash::<khora_data::scene::Digest>();
+    is_display::<khora_data::scene::LeafPath>();
+    is_eq::<khora_data::scene::LeafPath>();
+    is_copy::<khora_data::scene::FieldMerge>();
 }

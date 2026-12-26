@@ -1,0 +1,5 @@
+error: `no_serializable` registers no component, so a field's `merge` is never read: no save compares it
+ --> tests/lane_contract/ui/a_merge_key_no_serializable_leaves_dead_is_an_error.rs:6:17
+  |
+6 |     #[component(merge = "highest")]
+  |                 ^^^^^

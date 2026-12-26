@@ -14,6 +14,7 @@
 
 //! What changed in a value, field by field, and the patch that puts it back.
 
+use super::digest::Digest;
 use super::value::{Record, VariantPayload};
 
 /// Returns the patch that turns `base` into `now`.
@@ -120,8 +121,10 @@ fn field_named<'r>(fields: &'r [(String, Record)], name: &str) -> Option<&'r Rec
         .map(|(_, value)| value)
 }
 
-/// Returns whether two values are the same value — floats by their bits, so an
-/// unchanged `NaN` is no change and `0.0` becoming `-0.0` is one.
+/// Returns whether two values are the same value, floats by their bits.
+///
+/// So an unchanged `NaN` is no change and `0.0` becoming `-0.0` is one. Two maps
+/// are the same when their entries are, in whichever order each was written.
 pub(crate) fn same(a: &Record, b: &Record) -> bool {
     fn all(a: &[Record], b: &[Record]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
@@ -137,10 +140,11 @@ pub(crate) fn same(a: &Record, b: &Record) -> bool {
         (Record::Some(a), Record::Some(b)) => same(a, b),
         (Record::Seq(a), Record::Seq(b)) => all(a, b),
         (Record::Map(a), Record::Map(b)) => {
+            let alike = |((ka, va), (kb, vb)): (&(Record, Record), &(Record, Record))| {
+                same(ka, kb) && same(va, vb)
+            };
             a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|((ka, va), (kb, vb))| same(ka, kb) && same(va, vb))
+                && (a.iter().zip(b).all(alike) || by_key(a).into_iter().zip(by_key(b)).all(alike))
         }
         (Record::Struct { name: x, fields: a }, Record::Struct { name: y, fields: b }) => {
             x == y && named(a, b)
@@ -176,4 +180,11 @@ pub(crate) fn same(a: &Record, b: &Record) -> bool {
         }
         _ => a == b,
     }
+}
+
+/// Returns a map's entries in an order of their own, not the one they were written in.
+fn by_key(entries: &[(Record, Record)]) -> Vec<&(Record, Record)> {
+    let mut entries: Vec<&(Record, Record)> = entries.iter().collect();
+    entries.sort_by_cached_key(|(key, value)| [Digest::of(key), Digest::of(value)]);
+    entries
 }

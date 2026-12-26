@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! Compile-level guard over `khora_core`'s public surface — every top module
-//! except `math`, `renderer` and `ui`, which have their own modules
-//! (`math.rs`, `renderer.rs`, `ui.rs` beside this file), plus the exported
+//! except `math`, `merge`, `renderer` and `ui`, which have their own modules
+//! (`math.rs`, `merge.rs`, `renderer.rs`, `ui.rs` beside this file), plus the exported
 //! macros and the
 //! paths other crates of the workspace use.
 //!
@@ -38,6 +38,7 @@
 mod light_caps;
 mod math;
 mod math_layout;
+mod merge;
 mod renderer;
 mod ui;
 
@@ -124,6 +125,7 @@ mod every_pub_mod {
     use khora_core::lane::staging as _;
     use khora_core::lane::work as _;
     use khora_core::memory as _;
+    use khora_core::merge as _;
     use khora_core::physics as _;
     use khora_core::platform as _;
     use khora_core::platform::input as _;

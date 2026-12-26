@@ -1,0 +1,5 @@
+error: a `whole` field is kept whole: `merge` has nothing to merge
+ --> tests/lane_contract/ui/a_whole_field_with_a_merge_rule_is_an_error.rs:6:24
+  |
+6 |     #[component(whole, merge = "keep")]
+  |                        ^^^^^

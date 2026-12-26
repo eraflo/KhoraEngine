@@ -88,6 +88,7 @@ macro_rules! register_asset_ref {
                     script_type: |_| None,
                     script_default: || None,
                     check: Some($crate::ecs::__asset_ref_forms::check::<$asset>),
+                    merge: &[],
                 }
             }
 

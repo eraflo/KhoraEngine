@@ -84,6 +84,20 @@ impl std::fmt::Display for ReportEntry {
             )?,
             ReportKind::Unusable { message } => write!(f, "`{place}` is unusable: {message}")?,
             ReportKind::NotLoaded { reason } => write!(f, "nothing was loaded: {reason}")?,
+            ReportKind::BothChanged if self.entity.is_some() && self.component.is_none() => {
+                f.write_str("the save and the scene both made this entity; the save's was kept")?
+            }
+            // A whole component: both sides gave the entity one.
+            ReportKind::BothChanged if place.is_empty() => f.write_str(
+                "the save and the scene both gave the entity this component; the save's was kept",
+            )?,
+            ReportKind::BothChanged => write!(
+                f,
+                "`{place}` was changed by the save and by the scene; the save's value was kept"
+            )?,
+            ReportKind::MergeRefused => f.write_str(
+                "the save's changes and the scene's cannot hold together; one side was kept whole",
+            )?,
         }
         if let Some(component) = &self.component {
             write!(f, " (component {component}")?;
@@ -145,6 +159,16 @@ pub enum ReportKind {
         /// Why it could not.
         reason: String,
     },
+    /// The game and the scene both changed the value; the game's was kept.
+    ///
+    /// An empty path: both gave the entity the component. No component: both
+    /// made the entity.
+    BothChanged,
+    /// The two sides' changes could not hold together, so one was kept whole.
+    ///
+    /// On a component whose check refuses the two merged: the game's. On a
+    /// `Parent` that would close a loop: the scene's.
+    MergeRefused,
 }
 
 /// Returns one [`ReportKind::Unusable`] entry per `Error` a component's check found.

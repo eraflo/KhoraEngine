@@ -783,6 +783,14 @@ the engine's shader modules, which it replaces. It is code the graphics card
 runs, so it applies only in a trusted project; a restricted one ignores it with
 a warning. See [Trust — shader overlays](../concepts/trust.md#shader-overlays).
 
+### Sheet
+
+How a world differs from the level below it, as a value laid over that level
+(`khora_data::scene::sheet::Sheet`): the values moved, the entities made and gone, the
+components added and removed, the children placed otherwise. Laid over a level that
+changed since, it keeps what each side alone moved, and lets each field's rule decide
+what both did. See [Scenes and game saves](../concepts/saves.md#a-sheet-over-a-level).
+
 ### Shield
 
 What every proposal for an epoch must pass before the [arbiter](#arbiter) keeps

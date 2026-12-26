@@ -40,11 +40,13 @@ pub(super) fn domain_registration(name: &syn::Ident, domain: Option<&syn::Ident>
 /// Returns the `ComponentRegistration` of `name`, saved through its mirror `serializable_name`.
 ///
 /// It carries `field_schema`, the schema the generated `traced_of` traces
-/// once, and the check `attrs` declare.
+/// once, the check `attrs` declare, and `merge`, a `FieldMerge` per field that
+/// declares one.
 pub(super) fn component_registration(
     name: &syn::Ident,
     serializable_name: &syn::Ident,
     attrs: &ComponentAttrs,
+    merge: &[syn::Expr],
     field_schema: &impl ToTokens,
     traced_of: &syn::Ident,
 ) -> impl ToTokens {
@@ -139,6 +141,7 @@ pub(super) fn component_registration(
                 script_type: <#name as crate::ecs::component::Component>::script_type,
                 script_default: #script_default,
                 check: #registration_check,
+                merge: &[#(#merge),*],
             }
         }
     }

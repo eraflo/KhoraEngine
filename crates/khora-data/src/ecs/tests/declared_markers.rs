@@ -25,10 +25,10 @@ use khora_core::script::ScriptValue;
 
 use super::query_driver::{id, sorted};
 use super::runtime_components::{declare, field, layout, patch, read};
-use super::tick_invariants::Rng;
 use super::{Position, Velocity};
 use crate::ecs::packed::PackedColumn;
 use crate::ecs::{Component, ComponentKey, FieldKind, SemanticDomain, Tick, World};
+use crate::tests::rng::Rng;
 
 /// The domains a declared component of these tests moves between.
 const DOMAINS: [SemanticDomain; 3] = [

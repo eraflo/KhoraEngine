@@ -24,11 +24,11 @@ use std::collections::HashMap;
 use khora_core::ecs::entity::EntityId;
 
 use super::page_ticks::{page_of, row_tick, ticks};
-use super::tick_invariants::Rng;
 use super::{Position, RenderId, RenderTag, Velocity};
 use crate::ecs::{
     Changed, ColumnTicks, Component, ComponentKey, Observer, SemanticDomain, Tick, World,
 };
+use crate::tests::rng::Rng;
 
 /// The components the sequences use: two Spatial, two Render, one of them the
 /// marker `RenderTag`. A reader asks `Changed` of any.

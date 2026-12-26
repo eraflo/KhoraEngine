@@ -1,0 +1,5 @@
+error: a tuple field has no name: `tolerance` has no field to name
+ --> tests/lane_contract/ui/a_merge_key_on_a_tuple_field_is_an_error.rs:5:29
+  |
+5 | pub struct Mass(#[component(tolerance = 0.5)] pub f32);
+  |                             ^^^^^^^^^

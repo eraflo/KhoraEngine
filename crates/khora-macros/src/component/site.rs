@@ -26,7 +26,7 @@ const TYPE_KEYS: &[&str] = &[
 ];
 
 /// The keys of a field's `#[component(...)]`.
-const FIELD_KEYS: &[&str] = &["skip", "formerly"];
+const FIELD_KEYS: &[&str] = &["skip", "formerly", "merge", "tolerance", "whole"];
 
 /// Where a `#[component(...)]` attribute sits, which decides the keys it takes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

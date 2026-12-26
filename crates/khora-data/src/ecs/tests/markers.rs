@@ -27,13 +27,13 @@ use super::clean_pages::{has_bit, location, pages_with_orphans, three_domain_wor
 use super::page_ticks::{page_of, ticks};
 use super::query_driver::{id, sorted, walk_of};
 use super::runtime_components::{declare, field, layout, patch, read, write};
-use super::tick_invariants::Rng;
 use super::{total_rows, Position, RenderId, RenderTag, Velocity};
 use crate::ecs::query::{ReadOnlyWorldQuery, Without};
 use crate::ecs::{
     AddComponentError, Changed, Component, ComponentKey, FieldKind, LossCause, PageIndex,
     RemoveComponentError, RowError, SemanticDomain, Tick, World,
 };
+use crate::tests::rng::Rng;
 
 /// A `Spatial` marker, watched in [`marked_world`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

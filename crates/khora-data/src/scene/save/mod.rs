@@ -107,7 +107,8 @@ pub(super) fn components_of(record: &SceneRecord) -> HashMap<PersistentId, Compo
     entities
 }
 
-fn component<'r>(components: &Components<'r>, name: &str) -> Option<&'r Record> {
+/// Returns the component named `name` among `components`.
+pub(super) fn component<'r>(components: &Components<'r>, name: &str) -> Option<&'r Record> {
     components
         .iter()
         .find(|(known, _)| *known == name)

@@ -48,13 +48,13 @@ inspector's *Add Component* and for a load.
 
 > The derive checks every `#[component(…)]` key and fails the build on the key
 > when it is wrong. The type takes `domain`, `provenance`, `formerly`,
-> `resumable`, `no_serializable`, `layout`, `check`; a field takes `skip` and
-> `formerly`. A key it does not know, a key at the wrong level, a key given
+> `resumable`, `no_serializable`, `layout`, `check`; a field takes `skip`,
+> `formerly`, `merge`, `tolerance` and `whole`. A key it does not know, a key at the wrong level, a key given
 > twice (a `formerly` naming the same old name twice), a flag given a value, or a
 > value of the wrong kind is a compile error that names the keys it takes. So is
 > a key that `no_serializable` leaves with nothing to act on: `check`,
-> `provenance`, `resumable` and `formerly` (on the type or a field) all work
-> through the registration it removes.
+> `provenance`, `resumable`, `formerly` (on the type or a field), `merge`,
+> `tolerance` and `whole` all work through the registration it removes.
 >
 > ```text
 > error: unknown `#[component]` key `domian` on the type: its keys are `domain`, …
@@ -147,7 +147,47 @@ A retired component is skipped on load and reported. Never write a payload
 migration; the names are the migration. See
 [Serialization](../concepts/serialization.md).
 
-## Step 5 — Name the values the engine cannot use
+## Step 5 — Say how a field merges
+
+When a game and the author both moved a value, something has to give. By default the
+game's value is kept. A field says otherwise with a key, and a type of
+`khora_core::merge` says it for every field that uses it:
+
+```rust
+use khora_core::merge::{Best, Counter, Gauge};
+
+#[derive(Debug, Clone, Default, Component)]
+#[component(domain = Physics)]
+pub struct Adventurer {
+    /// What is missing stays missing when the author raises the maximum.
+    pub health: Gauge,
+    /// Both sides' additions count.
+    pub kills: Counter,
+    /// The greater of the two.
+    pub longest_run: Best,
+    /// The same rule as `Counter`, on a plain number.
+    #[component(merge = "relative")]
+    pub coins: u32,
+    /// Under a hundredth, a change is none.
+    #[component(tolerance = 0.01)]
+    pub stamina: f32,
+    /// Compared and kept as one value, never field by field.
+    #[component(whole)]
+    pub loadout: Loadout,
+}
+```
+
+| Key | Takes | On |
+|---|---|---|
+| `merge` | `"keep"` (the default), `"relative"`, `"highest"` | the two last: an integer, `f32`, `f64` |
+| `tolerance` | a float, positive and finite | a float, a vector, a rotation (radians), a colour |
+| `whole` | nothing | any field; not beside `merge` |
+
+A key on a type it cannot work on, on a skipped field or on a tuple field fails the
+build. Laying a [sheet over a level](../concepts/saves.md#a-sheet-over-a-level) reads
+them.
+
+## Step 6 — Name the values the engine cannot use
 
 When a field can hold a value the engine cannot work with — a strength below
 zero, a direction of length zero — give the type a check:
@@ -205,7 +245,7 @@ on the same component, so put no changing number in it. Make its
 query match the entities at fault alone, so that a healthy world costs nothing.
 `khora-data/src/render/mesh_without_material.rs` is the example to copy.
 
-## Step 6 — Place the file and re-export it
+## Step 7 — Place the file and re-export it
 
 Put the file next to the other components in
 `crates/khora-data/src/ecs/components/`, and add `mod wind_affected;` and
@@ -218,7 +258,7 @@ the only other value); it is then read by value,
 through the `Soa<T>` query term. See [AGDF](../concepts/agdf.md#layer-2--the-field-soa-substrate-and-why-it-is-the-lever)
 before choosing it.
 
-## Step 7 — Verify it works
+## Step 8 — Verify it works
 
 Confirm the component spawns and reads back:
 

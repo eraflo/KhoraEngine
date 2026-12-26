@@ -23,13 +23,13 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::script::ScriptValue;
 
 use super::runtime_components::declare;
-use super::tick_invariants::Rng;
 use super::{total_rows, Position, RenderId, RenderLayer, RenderTag, Velocity};
 use crate::ecs::{
     AudioListener, Component, ComponentBundle, ComponentKey, ComponentPage, Light, Name, PageIndex,
     SemanticDomain, Transform, World,
 };
 use crate::scene::{apply, capture_subtree, capture_world, prepare, Identity};
+use crate::tests::rng::Rng;
 
 /// An `Audio` component holding a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,11 @@
+error: a skipped field is not saved: `merge` has nothing to compare
+ --> tests/lane_contract/ui/a_merge_key_on_a_skipped_field_is_an_error.rs:6:23
+  |
+6 |     #[component(skip, merge = "relative")]
+  |                       ^^^^^
+
+error: a skipped field is not saved: `whole` has nothing to compare
+ --> tests/lane_contract/ui/a_merge_key_on_a_skipped_field_is_an_error.rs:8:17
+  |
+8 |     #[component(whole, skip)]
+  |                 ^^^^^

@@ -15,3 +15,4 @@
 //! Helpers shared by the crate's unit tests.
 
 pub(crate) mod logs;
+pub(crate) mod rng;

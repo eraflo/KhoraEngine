@@ -91,6 +91,110 @@ failing:
 The whole load is [atomic](./serialization.md#atomic-loading): if anything
 cannot be read, the world is exactly as it was before the call.
 
+## A sheet over a level
+
+Picture the level as a drawing, and what the player did as a transparent sheet laid
+over it. The sheet holds only the player's strokes. Change the drawing underneath, lay
+the same sheet back, and the strokes are still where the player drew them, over the new
+drawing.
+
+`Sheet` (`khora_data::scene::sheet`) is that idea as a value: records in, records out, no
+world and no file. `Sheet::between(level, world)` takes one, `sheet.over(level)` lays it
+over the level as it is now and returns what the two disagreed on. It is finer than the
+merge above, which game saves use: it compares value by value inside a component, and
+knows what to do when both sides moved the same one. Game saves and imprints do not use
+it yet.
+
+A sheet holds:
+
+| Part | What it records |
+|---|---|
+| `traits` | the values that differ, one column per component and value: `Transform`, `translation` |
+| `drawn` | the entities the player's game made, whole |
+| `added`, `removed` | the components it put on, or took off, the level's entities |
+| `erased` | the level's entities that are gone; what hangs from one goes with it |
+| `orders` | the children that moved among their siblings, each with the sibling it follows |
+| `witnesses` | the components that have a check, whole, for a merge that check refuses |
+
+**One value at a time.** A sheet looks into a struct, and into an enum that kept its
+variant, down to values it treats as one: a number, a text, a list, an option, a vector,
+a rotation. Two rotations are never mixed axis by axis: the mix would be no rotation.
+Mark a field `#[component(whole)]` to have the sheet treat it as one value too.
+
+**Both moved it.** Beside each value the sheet keeps a digest of what the level held.
+When the level still holds that, the player's value comes back exactly. When it does not,
+both sides moved the value, and the field's rule decides:
+
+| Rule | From 100, the player at 130 and the level at 150 | For |
+|---|---|---|
+| keep (the default) | 130, and the report says `BothChanged` | a position, a name |
+| `relative` | 180: the level's, plus the 30 gained | money, ammunition |
+| `highest` | 150: the greater | a record, the furthest level reached |
+
+Three types carry their rule wherever they are in a struct or an enum, so a game says
+what a value *is*: `Gauge` (health, fuel: what is missing stays missing, so 130 of
+damage stay 130 when the maximum rises), `Counter` and `Best`. They are in
+`khora_core::merge`.
+
+**A mix nobody made.** Two changes can each be right and be wrong together: a camera's
+near plane from the player, past the far plane from the author. When a component's check
+refuses the merged value for a reason neither side had, the player's whole component
+comes back, and the report says `MergeRefused`. In the same way, two moves that would
+hang two entities from each other are not both kept: the level's parent stands.
+
+**A nudge is no change.** A settling body moves by less than anyone sees. A field's
+`tolerance` says how much is nothing: a tenth of a millimetre for `Transform`. It is
+measured from the level, so a slow drift is written once it passes it.
+
+### The formal part
+
+*This part is for readers who want the guarantees stated precisely.*
+
+**Notation.** A record *R* gives each entity *e* its components, and each component *c*
+its leaves: *R*(*e*, *c*, *p*) is the value at path *p*. *L* is the level when the sheet
+was taken, *W* the world, *L*′ the level now. *h* is the digest: BLAKE3 cut to 128 bits,
+over a form where every value starts with the tag of its kind and every list with its
+length, floats by their bits, integers at one width, a map's entries in the order of
+their own digests, and no type name. Two maps with the same entries are one value.
+
+**Taking.** *S* = *W* ⊖ *L* holds, for each leaf present on both sides with
+*d*(*L*(*e*, *c*, *p*), *W*(*e*, *c*, *p*)) > *t*<sub>c,p</sub>, the triple (*h*(*L*(*e*, *c*, *p*)),
+*W*(*e*, *c*, *p*), *L*(*e*, *c*, *p*)), the last only for a rule that computes with it.
+*t* is the tolerance (0 by default, where any other bits differ) and *d* the greatest
+distance between two of the value's numbers; for a rotation, the angle, and the
+difference in length.
+
+**Laying.** For such a leaf, with *w* the sheet's value, *l* the level's former one and
+*l*′ = *L*′(*e*, *c*, *p*):
+
+> (*S* ⊕ *L*′)(*e*, *c*, *p*) = *w* when *h*(*l*′) = *h*(*l*), else *m*<sub>c,p</sub>(*l*, *w*, *l*′),
+
+with *m*(*l*, *w*, *l*′) = *w* for keep, *l*′ + (*w* − *l*) held to the field's type for
+relative, max(*w*, *l*′) for highest. A leaf the sheet does not hold is *L*′'s.
+
+**Laws.** Up to a digest collision (about 2<sup>−128</sup> per pair), and with every tolerance 0
+for the first:
+
+1. *Nothing is lost:* (*W* ⊖ *L*) ⊕ *L* = *W*, with an empty report. Each leaf falls in the
+   first case, since *l*′ = *l*; entities, components and orders are given back as they
+   were recorded. With a tolerance, a leaf left out is within *t* of *W*'s.
+2. *Nothing is made up:* *L* ⊖ *L* is empty, and the empty sheet over any *L*′ is *L*′.
+3. *Each side keeps what it alone moved:* where *W* and *L* agree on a leaf, the result is
+   *L*′'s; where *L*′ and *L* agree, it is *W*'s. A refused merge is the one exception:
+   its component is *W*'s, whole.
+4. *A disagreement is said once:* with *M* = (*W* ⊖ *L*) ⊕ *L*′, laying *M* ⊖ *L*′ over *L*′
+   gives *M* with an empty report. This is the first law, applied to *M* and *L*′.
+
+**Order.** Among a parent's children, those in the longest run that keeps the level's
+order are not written. With *n* children of which *k* moved, a sheet holds at most *k*
+places, found in O(*n* log *n*) and laid in O(*n*).
+
+**Hierarchy.** Following parents from any entity of the result ends at a root, unless
+*L*′ itself holds a loop. A loop that the merge closes has at least one edge the sheet
+moved, since *L*′ has none; the first such entity in the level's order takes *L*′'s parent
+back. Each step gives one edge back for good, so there are at most as many steps as moves,
+and each costs at most the length of its loop.
+
 ## What a save keeps that a scene never does
 
 A component says what it is through its **provenance**. Authored and

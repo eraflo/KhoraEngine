@@ -4,13 +4,14 @@ Living state of the engine. Update when state changes (build status, latest work
 Deep history lives in git and `docs/plans/`.
 
 ## Current state
-- **Branch**: `dev`, G8 on top of `2cd2b7e6`.
-- **Build**: `cargo gate` green (9431 tests, 12 doc, xtask 221). Treat the live count as truth.
+- **Branch**: `dev`.
+- **Build**: `cargo gate` green (9615 tests, 12 doc, xtask 222). Treat the live count as truth.
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
-- **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): a round of bug fixes; the ECS core
-  (per-domain pages decided, then tags without migration); layered saves and stamps (a prefab is now a **stamp**, its copy an **imprint**); Ergon; a trial game; the SDK,
-  a UI system, a new editor.
+- **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): the bug batch and the ECS core (one
+  row per domain, markers as bits) are done. Now layered saves (a prefab is a **stamp**, its copy an **imprint**;
+  `Sheet` exists in `khora-data/src/scene/sheet/`, game saves and imprints move onto it next), then stamps with
+  knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.

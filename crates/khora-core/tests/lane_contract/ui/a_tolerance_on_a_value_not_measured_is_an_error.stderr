@@ -1,0 +1,19 @@
+error[E0277]: no difference is measured on `u32`, so it takes no tolerance
+ --> tests/lane_contract/ui/a_tolerance_on_a_value_not_measured_is_an_error.rs:6:16
+  |
+6 |     field_of::<u32>();
+  |                ^^^ only a float, a vector, a rotation or a colour takes `tolerance`
+  |
+  = help: the trait `Tolerated` is not implemented for `u32`
+help: the following other types implement trait `Tolerated`
+ --> src/merge/tolerated.rs
+  |
+  | impl Tolerated for f32 {}
+  | ^^^^^^^^^^^^^^^^^^^^^^ `f32`
+  | impl Tolerated for f64 {}
+  | ^^^^^^^^^^^^^^^^^^^^^^ `f64`
+note: required by a bound in `field_of`
+ --> tests/lane_contract/ui/a_tolerance_on_a_value_not_measured_is_an_error.rs:3:16
+  |
+3 | fn field_of<T: Tolerated>() {}
+  |                ^^^^^^^^^ required by this bound in `field_of`

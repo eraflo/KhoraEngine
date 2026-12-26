@@ -33,7 +33,6 @@ use super::clean_pages::{
     scene_step, three_domain_world, Chime, Churn,
 };
 use super::runtime_components::{declare, field, patch, read, write};
-use super::tick_invariants::Rng;
 use super::{total_rows, Position, RenderId, RenderLayer, RenderTag, Velocity};
 use crate::ecs::query::Without;
 use crate::ecs::{
@@ -44,6 +43,7 @@ use crate::scene::save::{capture_save, compose, prepare_game};
 use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
 use crate::scene::stamp::{lay_stamp, StampSource};
 use crate::scene::{apply, capture_subtree, capture_world, Identity, SceneRecord};
+use crate::tests::rng::Rng;
 
 /// `keys` as a page lists them.
 fn signature(keys: &[ComponentKey]) -> Vec<ComponentKey> {

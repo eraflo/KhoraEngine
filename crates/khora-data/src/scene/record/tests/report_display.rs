@@ -40,6 +40,32 @@ fn an_entry_reads_as_a_sentence_naming_its_place() {
     );
 }
 
+/// What a merge could not settle alone says which side was kept.
+#[test]
+fn a_merge_entry_says_which_side_was_kept() {
+    let said = |path: &str, kind| {
+        ReportEntry {
+            entity: None,
+            component: None,
+            path: path.to_owned(),
+            kind,
+        }
+        .to_string()
+    };
+    assert_eq!(
+        said("scale", ReportKind::BothChanged),
+        "`scale` was changed by the save and by the scene; the save's value was kept"
+    );
+    assert_eq!(
+        said("", ReportKind::BothChanged),
+        "the save and the scene both gave the entity this component; the save's was kept"
+    );
+    assert_eq!(
+        said("", ReportKind::MergeRefused),
+        "the save's changes and the scene's cannot hold together; one side was kept whole"
+    );
+}
+
 /// Without a component or an entity, the entry says only what happened.
 #[test]
 fn an_entry_without_a_place_names_no_owner() {

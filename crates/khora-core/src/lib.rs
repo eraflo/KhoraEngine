@@ -33,6 +33,7 @@ pub mod interpolation;
 pub mod lane;
 pub mod math;
 pub mod memory;
+pub mod merge;
 pub mod physics;
 pub mod platform;
 pub mod problems;

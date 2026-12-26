@@ -82,6 +82,8 @@ and what happened (`ReportKind`):
 | `NotSaved` | a component no save keeps: on a load, one the engine derives or keeps while running, skipped and rebuilt; on a save, a value only the session holds, left out (see [What is not saved](#what-is-not-saved)) |
 | `DeadReference` | a reference to an entity the file does not hold |
 | `RemovedFromScene` | a game save changed an entity its scene no longer has |
+| `BothChanged` | a [sheet](./saves.md#a-sheet-over-a-level) and its level both moved a value; the sheet's was kept |
+| `MergeRefused` | the two sides' changes cannot hold together: one side's component was kept whole |
 | `Unusable { message }` | a value the component's check rejects; kept, and reported |
 | `NotLoaded { reason }` | the load added nothing (see [Atomic loading](#atomic-loading)) |
 

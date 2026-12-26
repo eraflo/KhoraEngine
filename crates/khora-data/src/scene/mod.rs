@@ -42,6 +42,7 @@ pub mod save;
 pub mod scene_record;
 pub mod schema;
 mod session_only_read;
+pub mod sheet;
 pub mod snapshot;
 mod staged_value;
 pub mod stamp;
@@ -68,6 +69,7 @@ pub use save::{
     SaveRecord,
 };
 pub use scene_record::{ImprintRecord, PageRecord, SceneRecord};
+pub use sheet::{ChildOrder, Digest, LeafPath, LeafStep, Placed, Sheet, TraitColumn};
 pub use stamp::{
     apply_to_stamp, apply_to_stamp_reporting, collapse, copy_subtree, expand, expand_reporting,
     imprint_of, instantiate_subtree, lay_stamp, lay_stamp_at, serialize_stamp,

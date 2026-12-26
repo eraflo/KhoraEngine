@@ -17,6 +17,7 @@
 //!
 //! See the book: concepts/serialization.md, "How components serialize".
 
+mod field_merge;
 mod index;
 mod pending_component;
 mod shape_check;
@@ -31,6 +32,7 @@ pub(crate) use super::kept::Kept;
 use super::record::{Record, RecordError, ReferenceReader, ReferenceWriter};
 pub use super::staged_value::StagedValue;
 use crate::ecs::{AnyVec, ComponentProvenance, World};
+pub use field_merge::FieldMerge;
 pub use index::{provenance_of, registration_for, registration_named, registration_of};
 pub use pending_component::PendingComponent;
 pub use shape_check::check_component_shapes;
@@ -141,6 +143,11 @@ pub struct ComponentRegistration {
     /// Run over a world, it returns each field the engine cannot use, with its
     /// entity. It never rewrites a value.
     pub check: Option<CheckFn>,
+    /// How its fields merge, one entry per field that declares a key
+    /// (`merge`, `tolerance`, `whole`); a field with none merges as [`MergeRule::Keep`] says.
+    ///
+    /// [`MergeRule::Keep`]: khora_core::merge::MergeRule::Keep
+    pub merge: &'static [FieldMerge],
 }
 
 inventory::collect!(ComponentRegistration);
@@ -159,3 +166,6 @@ impl ComponentRegistration {
         self.resumable
     }
 }
+
+#[cfg(test)]
+mod tests;

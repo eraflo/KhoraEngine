@@ -25,6 +25,7 @@
 //! - `crate::ecs::page::AnyVec` (field-SoA form only)
 //! - `crate::ecs::{ComponentDomainRegistration, ComponentProvenance, SemanticDomain, World}`
 //! - `crate::scene::{ComponentRegistration, ComponentShape, FieldSchema, Staged, StagedValue}`
+//! - `crate::scene::FieldMerge` and `khora_core::merge` (with `merge`, `tolerance` or `whole` on a field)
 //! - `crate::scene::schema::{traced_once, Traced}`
 //! - `crate::scene::record::{to_record, resolve}`
 //! - `crate::scene::record::unusable_entries` and `crate::ecs::check_all` (with `check = …` only)
@@ -73,7 +74,8 @@ mod ecs {
 mod scene {
     pub use khora_data::scene::{inspector_json, positional, record, schema};
     pub use khora_data::scene::{
-        ComponentRegistration, ComponentShape, FieldSchema, StagedComponent, StagedValue,
+        ComponentRegistration, ComponentShape, FieldMerge, FieldSchema, StagedComponent,
+        StagedValue,
     };
 }
 
@@ -433,5 +435,50 @@ fn a_recursive_struct_lists_the_references_of_its_whole_tree() {
     assert!(
         out.contains(&named(asked)) && out.contains(&named(answer)),
         "{out:?}"
+    );
+}
+
+/// A form with a field for each merge key.
+#[derive(Debug, Clone, PartialEq, Default, Component)]
+#[component(domain = Physics)]
+pub struct GuardLoad {
+    /// What it holds.
+    #[component(merge = "relative")]
+    pub crates: u8,
+    /// How far it leans, in radians.
+    #[component(tolerance = 0.5)]
+    pub lean: f32,
+    /// What it is made of.
+    #[component(whole)]
+    pub makeup: Vec<f32>,
+}
+
+#[test]
+fn merge_keys_expand_through_public_paths() {
+    let registration = khora_data::scene::registration_of("GuardLoad").expect("it is registered");
+    let kept = |field| scene::FieldMerge {
+        field,
+        rule: khora_core::merge::MergeRule::Keep,
+        tolerance: 0.0,
+        whole: false,
+        range: None,
+    };
+    assert_eq!(
+        registration.merge,
+        [
+            scene::FieldMerge {
+                rule: khora_core::merge::MergeRule::Relative,
+                range: Some((0, 255)),
+                ..kept("crates")
+            },
+            scene::FieldMerge {
+                tolerance: 0.5,
+                ..kept("lean")
+            },
+            scene::FieldMerge {
+                whole: true,
+                ..kept("makeup")
+            },
+        ]
     );
 }

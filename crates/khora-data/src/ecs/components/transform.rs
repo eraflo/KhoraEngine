@@ -23,10 +23,13 @@ use khora_macros::Component;
 #[component(domain = Spatial)]
 pub struct Transform {
     /// The position, in world units, in the parent's space.
+    #[component(tolerance = 0.0001)]
     pub translation: Vec3,
     /// The rotation, as a unit quaternion.
+    #[component(tolerance = 0.0001)]
     pub rotation: Quaternion,
     /// The scale along each local axis; `1` leaves the size unchanged.
+    #[component(tolerance = 0.0001)]
     pub scale: Vec3,
 }
 

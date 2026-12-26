@@ -20,6 +20,7 @@ mod attrs;
 mod fields;
 mod inventory;
 mod keys;
+mod merge_keys;
 mod mirror;
 mod references;
 mod saved_view;
@@ -102,6 +103,7 @@ pub(crate) fn derive_component(input: TokenStream) -> TokenStream {
         name,
         &serializable_name,
         &attrs,
+        &split.merge,
         &field_schema,
         &traced_of,
     );

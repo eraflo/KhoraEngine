@@ -24,30 +24,7 @@ use khora_core::ecs::entity::EntityId;
 use super::page_ticks::{location, page_of, row_tick, ticks};
 use super::{Position, RenderId, RenderTag, Velocity};
 use crate::ecs::{ComponentKey, SemanticDomain, World};
-
-/// A seeded xorshift: the same seed, the same sequence, every run.
-pub(super) struct Rng(u64);
-
-impl Rng {
-    pub(super) fn new(seed: u64) -> Self {
-        // Never zero: xorshift stays at zero forever.
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    /// A number in `0..n`.
-    pub(super) fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
+use crate::tests::rng::Rng;
 
 /// The components the sequences use: two Spatial, two Render, one of them the marker
 /// `RenderTag`; which of them are watched changes along the way.

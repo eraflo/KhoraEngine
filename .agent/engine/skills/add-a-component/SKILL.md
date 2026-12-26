@@ -38,6 +38,9 @@ Components live in `crates/khora-data/src/ecs/components/`. The `#[derive(Compon
    round trips go in `khora-data/tests/scene_records/`.
 7. A value the engine cannot use (a near plane at 0) is declared with `#[component(check = Type::check)]`,
    never refused or rewritten (RULES §7).
+8. A field the game and the author may both move says how it merges when the game's value is not the answer:
+   `merge = "relative" | "highest"`, `tolerance`, `whole`, or a type of `khora_core::merge` (`Gauge`,
+   `Counter`, `Best`).
 
 ## Changing a shipped component later
 - **Rename** the type or a field: keep the old name in `#[component(formerly = "Old")]` (repeatable; on a

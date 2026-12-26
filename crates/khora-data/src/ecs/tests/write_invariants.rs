@@ -24,10 +24,10 @@ use khora_core::script::ScriptValue;
 
 use super::page_ticks::{page_of, row_tick, ticks};
 use super::runtime_components::{declare, field, layout, slot};
-use super::tick_invariants::Rng;
 use super::write_stamps::{assign, Glide, Voltage};
 use super::{Position, Velocity};
 use crate::ecs::{ComponentKey, FieldKind, PackedLayout, SemanticDomain, World};
+use crate::tests::rng::Rng;
 
 /// Each live entity, and the tick each of its components was last written
 /// at.
