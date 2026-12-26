@@ -16,10 +16,7 @@
 //!
 //! See the book: concepts/serialization.md, "Atomic loading".
 
-use std::collections::HashSet;
 use std::sync::Arc;
-
-use khora_core::ecs::entity::EntityId;
 
 use super::apply::{prepare_shared, Applied, Identity, LoadFailure, Prepared, Source};
 use super::record::{LoadReport, ReportEntry, ReportKind};
@@ -95,12 +92,6 @@ impl Prepared {
                 log::error!("the file's `{name}` could not be registered: {error}");
             }
         }
-        let placed: HashSet<EntityId> = self
-            .pages
-            .iter()
-            .filter(|page| !page.signature.is_empty())
-            .flat_map(|page| page.rows.iter().map(|(entity, _)| *entity))
-            .collect();
         // Which saved identities are free is decided against the world as
         // it was before this load: only an entity the load did not bring can
         // make a newcomer give its identity up.
@@ -110,10 +101,9 @@ impl Prepared {
             .map(|&(id, _)| identity == Identity::Keep && world.entity_with_id(id).is_none())
             .collect();
         for &(_, entity) in &self.entities {
-            let empty = !placed.contains(&entity);
             if Some(entity) == self.given {
-                world.bring_reserved_to_life(entity, empty);
-            } else if !world.commit_held(&self.hold, entity, empty) {
+                world.entities.commit_reserved(entity);
+            } else if !world.commit_held(&self.hold, entity) {
                 log::error!("a loaded entity's id {entity:?} was not held for the load");
             }
         }
@@ -146,13 +136,13 @@ impl Prepared {
                 let placed =
                     world.place_loaded_row(entity, &page.signature, &mut hierarchy, |target| {
                         for (key, value) in values {
-                            if let Some(column) = target.columns.get_mut(&key) {
-                                value.push_into(column.as_mut());
+                            if let Some(column) = target.column_mut(key) {
+                                value.push_into(column);
                             }
                         }
                     });
                 if !placed {
-                    log::error!("a loaded page row could not be placed for {entity:?}");
+                    log::error!("a loaded row could not be placed for {entity:?}");
                 }
             }
         }

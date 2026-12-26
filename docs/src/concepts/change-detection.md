@@ -192,9 +192,9 @@ a still frame republishes its previous view instead of projecting it again (see
 - **Ticks are never saved.** A scene or a save holds what the world is, not when
   it changed; a loaded world starts with a fresh clock, and its observers see
   everything once.
-- **A query across domains does not skip pages.** When a query's terms live in
-  several domains, a page may hold a stale column of another domain, so each row
-  is judged through the entity's live location instead.
+- **A query across domains does not skip pages.** It walks the pages of one of its
+  domains, and a component of another has its sticker on another page: each row is
+  judged through the entity's location in the component's own domain instead.
 
 ## Next steps
 

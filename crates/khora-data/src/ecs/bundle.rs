@@ -16,19 +16,14 @@ use std::any::TypeId;
 
 use crate::ecs::component::Component;
 use crate::ecs::component_registry::ComponentRegistry;
-use crate::ecs::entity::EntityMetadata;
-use crate::ecs::page::{ComponentPage, PageIndex};
-use crate::ecs::{ColumnMap, ComponentKey};
+use crate::ecs::{ComponentKey, NewRows};
 
 /// A set of components spawned together as one entity: a single component or a tuple.
 pub trait ComponentBundle {
     /// Returns the bundle's signature: its component `TypeId`s, sorted and deduplicated.
     ///
-    /// Sorted, so `(A, B)` and `(B, A)` find the same page.
+    /// Sorted, so `(A, B)` and `(B, A)` find the same pages.
     fn type_ids() -> Vec<TypeId>;
-
-    /// Creates one empty column per component, each in the component's own layout.
-    fn create_columns() -> ColumnMap;
 
     /// Returns the name of the first component type `registry` does not know.
     fn unregistered(registry: &ComponentRegistry) -> Option<&'static str>;
@@ -41,19 +36,12 @@ pub trait ComponentBundle {
         None
     }
 
-    /// Points `metadata` at `location` for the domain of each of the bundle's components.
-    fn update_metadata(
-        metadata: &mut EntityMetadata,
-        location: PageIndex,
-        registry: &ComponentRegistry,
-    );
-
-    /// Pushes one row of this bundle's components into `page`.
+    /// Pushes each of the bundle's components into its column of the new entity's `rows`.
     ///
-    /// # Safety
-    /// `page` must hold exactly this bundle's columns: each is downcast to its
-    /// component's column type.
-    unsafe fn add_to_page(self, page: &mut ComponentPage);
+    /// # Panics
+    ///
+    /// If `rows` lacks a column for one of the bundle's components.
+    fn push_into(self, rows: &mut NewRows<'_>);
 }
 
 /// The empty bundle: spawns an entity with no component.
@@ -62,35 +50,17 @@ impl ComponentBundle for () {
         Vec::new()
     }
 
-    fn create_columns() -> ColumnMap {
-        ColumnMap::default()
-    }
-
     fn unregistered(_registry: &ComponentRegistry) -> Option<&'static str> {
         None
     }
 
-    fn update_metadata(
-        _metadata: &mut EntityMetadata,
-        _location: PageIndex,
-        _registry: &ComponentRegistry,
-    ) {
-    }
-
-    unsafe fn add_to_page(self, _page: &mut ComponentPage) {}
+    fn push_into(self, _rows: &mut NewRows<'_>) {}
 }
 
 // Implementation for a single component.
 impl<C1: Component> ComponentBundle for C1 {
     fn type_ids() -> Vec<TypeId> {
         vec![TypeId::of::<C1>()]
-    }
-
-    fn create_columns() -> ColumnMap {
-        let mut columns = ColumnMap::default();
-        // The column type is the component's choice: AoS, or field-SoA when opted in.
-        columns.insert(ComponentKey::of::<C1>(), C1::make_column());
-        columns
     }
 
     fn unregistered(registry: &ComponentRegistry) -> Option<&'static str> {
@@ -100,22 +70,10 @@ impl<C1: Component> ComponentBundle for C1 {
             .then(std::any::type_name::<C1>)
     }
 
-    fn update_metadata(
-        metadata: &mut EntityMetadata,
-        location: PageIndex,
-        registry: &ComponentRegistry,
-    ) {
-        if let Some(domain) = registry.get_domain(TypeId::of::<Self>()) {
-            metadata.locations.insert(domain, location);
-        }
-    }
-
-    unsafe fn add_to_page(self, page: &mut ComponentPage) {
-        let column = page
-            .columns
-            .get_mut(&ComponentKey::of::<C1>())
-            .expect("the caller's page holds this bundle's columns")
-            .as_mut();
+    fn push_into(self, rows: &mut NewRows<'_>) {
+        let column = rows
+            .column_mut(ComponentKey::of::<C1>())
+            .expect("the new rows hold this bundle's columns");
         self.push_into_column(column);
     }
 }
@@ -129,14 +87,6 @@ macro_rules! impl_bundle_tuple {
                 ids.sort();
                 ids.dedup();
                 ids
-            }
-
-            fn create_columns() -> ColumnMap {
-                let mut columns = ColumnMap::default();
-                $(
-                    columns.insert(ComponentKey::of::<$C>(), $C::make_column());
-                )*
-                columns
             }
 
             fn unregistered(registry: &ComponentRegistry) -> Option<&'static str> {
@@ -157,27 +107,8 @@ macro_rules! impl_bundle_tuple {
                     .map(|(_, (_, name))| *name)
             }
 
-            fn update_metadata(
-                metadata: &mut EntityMetadata,
-                location: PageIndex,
-                registry: &ComponentRegistry,
-            ) {
-                $(
-                    if let Some(domain) = registry.get_domain(TypeId::of::<$C>()) {
-                        metadata.locations.insert(domain, location);
-                    }
-                )*
-            }
-
-            unsafe fn add_to_page(self, page: &mut ComponentPage) {
-                $(
-                    let column = page
-                        .columns
-                        .get_mut(&ComponentKey::of::<$C>())
-                        .expect("the caller's page holds this bundle's columns")
-                        .as_mut();
-                    self.$idx.push_into_column(column);
-                )*
+            fn push_into(self, rows: &mut NewRows<'_>) {
+                $(self.$idx.push_into(rows);)*
             }
         }
     };

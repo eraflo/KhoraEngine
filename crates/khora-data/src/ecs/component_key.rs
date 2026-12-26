@@ -15,7 +15,7 @@
 //! The key storage knows a component by.
 
 use std::any::TypeId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 use crate::ecs::AnyVec;
@@ -48,6 +48,7 @@ impl ComponentKey {
 ///
 /// Keys of the two kinds may share a hash; equality tells them apart.
 impl Hash for ComponentKey {
+    #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self {
             Self::Rust(type_id) => type_id.hash(state),
@@ -64,10 +65,12 @@ impl Hash for ComponentKey {
 pub struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
+    #[inline]
     fn finish(&self) -> u64 {
         self.0
     }
 
+    #[inline]
     fn write_u64(&mut self, word: u64) {
         // Folded rather than replaced, so a key hashed as several words
         // still depends on all of them.
@@ -85,6 +88,12 @@ impl Hasher for KeyHasher {
 
 /// A map by component key, hashed with [`KeyHasher`].
 pub(crate) type KeyMap<V> = HashMap<ComponentKey, V, BuildHasherDefault<KeyHasher>>;
+
+/// A set of component keys, hashed with [`KeyHasher`].
+pub(crate) type KeySet = HashSet<ComponentKey, BuildHasherDefault<KeyHasher>>;
+
+/// A map by page signature (sorted keys), folding each key's own hash with [`KeyHasher`].
+pub(crate) type SignatureMap<V> = HashMap<Vec<ComponentKey>, V, BuildHasherDefault<KeyHasher>>;
 
 /// A page's columns, by key, hashed with [`KeyHasher`].
 pub type ColumnMap = KeyMap<Box<dyn AnyVec>>;

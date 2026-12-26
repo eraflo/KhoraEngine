@@ -165,13 +165,16 @@ fn a_domain_move_keeps_every_value() {
             "the entity's Physics page holds Wake"
         );
     }
-    // `alone` holds Wake and nothing else, so its Script and Physics rows are
-    // distinct pages: the one it left holds no Wake. `crowded` is not
-    // checked this way — a bundle spawned across several domains shares one
-    // page today, so its Script and Physics locations are the same page.
-    assert!(
-        !page_holds(&world, alone, SemanticDomain::Script, wake),
-        "the Script page it left no longer holds Wake"
+    for entity in [alone, crowded] {
+        assert!(
+            !page_holds(&world, entity, SemanticDomain::Script, wake),
+            "{entity:?} holds no Wake in Script"
+        );
+    }
+    assert_eq!(
+        location(&world, alone, SemanticDomain::Script),
+        None,
+        "it held nothing else in Script"
     );
 }
 

@@ -20,7 +20,9 @@ use std::collections::HashSet;
 
 use khora_core::math::Vec3;
 use khora_core::script::ScriptValue;
-use khora_data::ecs::{Camera, EcsMaintenance, GlobalTransform, Name, Tag, Transform, World};
+use khora_data::ecs::{
+    AudioListener, Camera, EcsMaintenance, GlobalTransform, Light, Name, Tag, Transform, World,
+};
 use khora_data::scene::record::{EntityRef, ReferenceWriter, ReportKind};
 use khora_data::scene::{component_to_record, registration_named};
 
@@ -327,48 +329,148 @@ fn loading_a_hierarchy_leaves_no_orphan_rows() {
     }
 }
 
-/// CRPECS keeps an entity's components in one page per domain. One given a
-/// component of another domain after spawning sits in two pages — two page
-/// records — and comes back with every component.
+/// An entity has a row in each domain it has components in, so one of two
+/// domains is in two page records — whether it was spawned over both or given
+/// a component of the second after — and comes back with every component.
 #[test]
 fn an_entity_spanning_two_pages_round_trips() {
+    let camera = || Camera::new_perspective(std::f32::consts::FRAC_PI_3, 0.05, 500.0);
+    let place = Transform::from_translation(Vec3::new(3.0, 4.0, 5.0));
     let mut src = World::new();
-    let eye = src.spawn((
-        Transform::from_translation(Vec3::new(3.0, 4.0, 5.0)),
-        Name::new("Eye"),
-    ));
-    src.add_component(
-        eye,
-        Camera::new_perspective(std::f32::consts::FRAC_PI_3, 0.05, 500.0),
-    )
-    .expect("a camera attaches");
+    let given = src.spawn((place, Name::new("Given an eye")));
+    src.add_component(given, camera())
+        .expect("a camera attaches");
+    let born = src.spawn((place, Name::new("Born with one"), camera()));
     src.spawn((Transform::identity(), Name::new("Plain")));
-    let id = src.mark_authored(eye).expect("authored");
+    let ids = [given, born].map(|eye| src.mark_authored(eye).expect("authored"));
 
     let record = capture_world(&src).expect("captures");
-    let pages = pages_of(&record, id);
-    assert_eq!(
-        pages.len(),
-        2,
-        "one page record per page: {:?}",
-        record.pages
-    );
-    let mut names: Vec<&str> = pages
-        .iter()
-        .flat_map(|page| page.components.iter().map(String::as_str))
-        .collect();
-    names.sort_unstable();
-    assert_eq!(names, ["Camera", "Name", "Transform"]);
+    for id in ids {
+        let signatures: Vec<&[String]> = pages_of(&record, id)
+            .iter()
+            .map(|page| page.components.as_slice())
+            .collect();
+        assert_eq!(
+            signatures.len(),
+            2,
+            "one page record per domain: {signatures:?}"
+        );
+        assert!(signatures.iter().any(|names| *names == ["Camera"]));
+        assert!(signatures
+            .iter()
+            .any(|names| *names == ["Name", "Transform"]));
+    }
     assert_row_aligned(&src, &record);
 
     for (name, encoding) in every_encoding() {
         let (dst, applied) = reload(&src, name, encoding);
         assert!(applied.report.is_clean(), "{name}: {:?}", applied.report);
         assert_same_world(&src, &dst, name);
-        let twin = dst.entity_with_id(id).expect("loaded");
-        assert!(dst.get::<Transform>(twin).is_some(), "{name}: Transform");
-        assert!(dst.get::<Name>(twin).is_some(), "{name}: Name");
-        assert!(dst.get::<Camera>(twin).is_some(), "{name}: Camera");
+        for id in ids {
+            let twin = dst.entity_with_id(id).expect("loaded");
+            assert!(dst.get::<Transform>(twin).is_some(), "{name}: Transform");
+            assert!(dst.get::<Name>(twin).is_some(), "{name}: Name");
+            assert!(dst.get::<Camera>(twin).is_some(), "{name}: Camera");
+        }
+    }
+}
+
+/// A page record holding the `components` of `rows`, with the values `record`
+/// has for them in whatever pages.
+fn gathered(record: &SceneRecord, components: &[&str], rows: &[PersistentId]) -> PageRecord {
+    let value = |id: PersistentId, component: &str| {
+        let (page, column, row) = slot_of(record, id, component)
+            .unwrap_or_else(|| panic!("the record holds no `{component}` for {id:?}"));
+        record.pages[page].columns[column][row].clone()
+    };
+    PageRecord {
+        components: components.iter().map(|name| (*name).to_owned()).collect(),
+        rows: rows.to_vec(),
+        columns: components
+            .iter()
+            .map(|component| rows.iter().map(|id| value(*id, component)).collect())
+            .collect(),
+    }
+}
+
+/// Each page of `record`: the components it names, and its rows.
+fn page_shapes(record: &SceneRecord) -> Vec<(Vec<&str>, Vec<PersistentId>)> {
+    let pages = record.pages.iter();
+    pages
+        .map(|page| {
+            let names = page.components.iter().map(String::as_str);
+            (names.collect(), page.rows.clone())
+        })
+        .collect()
+}
+
+/// A page record naming components of several domains loads into a row per domain.
+///
+/// A file written by hand can hold one. Captured again, the loaded world has a page
+/// record for each domain, its rows in the order of the file.
+#[test]
+fn a_record_page_mixing_domains_loads_into_a_row_per_domain() {
+    let mut src = World::new();
+    let post = src.spawn((Transform::identity(), Name::new("post"), Light::default()));
+    let lamps = [1.0, 2.0].map(|x| {
+        let lamp = src.spawn((
+            Transform::from_translation(Vec3::new(x, 0.0, 0.0)),
+            Name::new(format!("lamp {x}")),
+            Light::default(),
+            AudioListener,
+        ));
+        assert!(src.set_parent(lamp, Some(post)));
+        lamp
+    });
+    let post_id = src.mark_authored(post).expect("authored");
+    let lamp_ids = lamps.map(|lamp| src.mark_authored(lamp).expect("authored"));
+    let captured = capture_world(&src).expect("captures");
+    let mixed = SceneRecord {
+        entities: captured.entities.clone(),
+        pages: vec![
+            gathered(&captured, &["Light", "Name", "Transform"], &[post_id]),
+            gathered(
+                &captured,
+                &["AudioListener", "Light", "Name", "Parent", "Transform"],
+                &lamp_ids,
+            ),
+        ],
+        ..SceneRecord::default()
+    };
+
+    for (name, encoding) in every_encoding() {
+        let back = through(&mixed, name, encoding);
+        assert_eq!(
+            page_shapes(&back),
+            page_shapes(&mixed),
+            "{name}: the record keeps its pages"
+        );
+        let mut dst = World::new();
+        let applied = apply(&mut dst, &back, Identity::Keep)
+            .unwrap_or_else(|e| panic!("{name}: the load failed: {e}"));
+        assert!(applied.report.is_clean(), "{name}: {:?}", applied.report);
+        assert_same_world(&src, &dst, name);
+
+        let again = capture_world(&dst).expect("the loaded world captures");
+        assert_row_aligned(&dst, &again);
+        let mut stored = page_shapes(&again);
+        stored.sort();
+        let [first, second] = lamp_ids;
+        assert_eq!(
+            stored,
+            vec![
+                (vec!["AudioListener"], vec![first, second]),
+                (vec!["Light"], vec![post_id, first, second]),
+                (vec!["Name", "Parent", "Transform"], vec![first, second]),
+                (vec!["Name", "Transform"], vec![post_id]),
+            ],
+            "{name}: a page record for the components of each domain"
+        );
+        assert_eq!(
+            pages_to_compact(&mut dst),
+            0,
+            "{name}: the load left orphan rows behind"
+        );
     }
 }
 
@@ -512,10 +614,10 @@ fn a_malformed_page_record_is_refused_without_touching_the_world() {
     let mut record = base.clone();
     record.pages.push(PageRecord {
         components: vec!["Tag".into()],
-        rows: vec![first],
+        rows: vec![tagged],
         columns: vec![vec![tag_value]],
     });
-    cases.push(("an entity in two pages of one domain", record));
+    cases.push(("an entity holding one component in two pages", record));
 
     let mut record = base.clone();
     let name_column = {

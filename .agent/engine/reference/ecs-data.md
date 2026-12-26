@@ -106,11 +106,15 @@ snapshot, atomic loads, game saves and prefab links.
     judges through live locations.
   - `ecs_maintenance` frees quiet row arrays (`free_quiet_row_ticks(QUIET_ROW_TICKS)`): `φ := σ`.
   - `domain_epoch(d)`: the tick of the domain's last write or row move, raised by the stamps, the guards, and
-    `note_page_changed` (every domain of a page, wherever a row is pushed or ω moves) — never by handing out
+    `note_page_changed` (the page's one domain, wherever a row is pushed or ω moves) — never by handing out
     access. Ticks are never saved.
 - **Orphans.** Leaving a row behind goes through `World::orphan_row` only: it sets the page's `has_orphans`, which is what
-  makes a query check liveness row by row. A page without it holds only rows live in every domain of its signature; a
-  route that leaves a dead row without it yields ghosts.
+  makes a query check liveness row by row. A page without it holds only live rows; a route that leaves a dead row
+  without it yields ghosts.
+- **One row per domain.** A page has one domain (`ComponentPage.domain`), an entity one row in each domain it has
+  components in, none when it has none. Every new row goes through `World::place_row` (spawn, `spawn_at`, a load) or a
+  migration, and pages through `StorageManager::find_or_create_page(domain, signature)`. "Is this row real" has one
+  answer, `World::is_live_row`.
 - Verify `unsafe` query/storage changes under Miri: `cargo +nightly miri test -p khora-data --lib -- <filter>`.
 
 ## Persistence

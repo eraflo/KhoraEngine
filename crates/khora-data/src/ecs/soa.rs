@@ -526,10 +526,10 @@ mod tests {
             assert_eq!(world.get::<Mass>(entity), Some(&Mass(12.0)));
         }
 
-        /// Adding the component to an entity whose page co-locates components of
-        /// several domains migrates the whole row; every component survives.
+        /// Adding the component to an entity spawned over several domains keeps every
+        /// component, in the domain it joins and in the other.
         #[test]
-        fn add_field_soa_migrates_co_located_cross_domain_row() {
+        fn add_field_soa_to_an_entity_over_two_domains_keeps_both() {
             let mut world = world();
             let entity = world.spawn((Mass(12.0), Glow(0.5)));
 

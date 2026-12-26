@@ -71,15 +71,6 @@ impl DomainLocations {
             .filter_map(|domain| Some((domain, self.get(domain)?)))
     }
 
-    /// Points every domain whose row is `from` at `to`; the others keep theirs.
-    pub(crate) fn repoint(&mut self, from: PageIndex, to: PageIndex) {
-        for slot in &mut self.slots {
-            if *slot == from {
-                *slot = to;
-            }
-        }
-    }
-
     /// Returns the number of domains that have a row.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
@@ -162,29 +153,6 @@ mod tests {
                 (SemanticDomain::Script, row(5, 0)),
             ]
         );
-    }
-
-    #[test]
-    fn repointing_moves_every_domain_on_the_row_and_no_other() {
-        let mut locations = DomainLocations::default();
-        locations.insert(SemanticDomain::Spatial, row(1, 2));
-        locations.insert(SemanticDomain::Render, row(1, 2));
-        // The same row number in another page, and another row of the same page.
-        locations.insert(SemanticDomain::Audio, row(2, 2));
-        locations.insert(SemanticDomain::Physics, row(1, 3));
-
-        locations.repoint(row(1, 2), row(8, 0));
-
-        assert_eq!(locations.get(SemanticDomain::Spatial), Some(row(8, 0)));
-        assert_eq!(locations.get(SemanticDomain::Render), Some(row(8, 0)));
-        assert_eq!(locations.get(SemanticDomain::Audio), Some(row(2, 2)));
-        assert_eq!(locations.get(SemanticDomain::Physics), Some(row(1, 3)));
-        assert_eq!(locations.get(SemanticDomain::Ui), None);
-        assert_eq!(locations.len(), 4);
-
-        let before = locations;
-        locations.repoint(row(40, 40), row(41, 41));
-        assert_eq!(locations, before, "no domain was on that row");
     }
 
     #[test]

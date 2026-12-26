@@ -96,7 +96,7 @@ impl World {
         self.detach(entity_id, ComponentKey::of::<C>())
     }
 
-    /// Removes every component of `C`'s domain from an entity, in one move.
+    /// Removes every component of `C`'s domain from an entity, moving no row.
     ///
     /// The row left behind is returned and waits for compaction. `None` if the
     /// entity is not alive or holds nothing in that domain.
@@ -110,13 +110,7 @@ impl World {
             .get_metadata_mut(entity_id)?
             .locations
             .get(domain)?;
-        let leaving: Vec<ComponentKey> = self.storage.pages[location.page_id as usize]
-            .keys
-            .iter()
-            .copied()
-            .filter(|key| self.storage.registry.domain_of(*key) == Some(domain))
-            .collect();
-        self.leave_row(entity_id, domain, location, &leaving);
+        self.leave_row(entity_id, domain, location, &[]);
         Some(location)
     }
 

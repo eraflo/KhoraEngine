@@ -236,7 +236,7 @@ fn ids_held_while_the_world_allocates_all_commit() {
         }
         for id in &held {
             assert!(
-                world.commit_held(&hold, *id, true),
+                world.commit_held(&hold, *id),
                 "round {round}: the held {id:?} could not be committed"
             );
         }
@@ -259,7 +259,7 @@ fn commit_and_drop_times(count: usize) -> (std::time::Duration, std::time::Durat
     let held: Vec<EntityId> = (0..count).map(|_| hold.reserve()).collect();
     let started = std::time::Instant::now();
     for id in &held {
-        assert!(world.commit_held(&hold, *id, true), "{id:?}");
+        assert!(world.commit_held(&hold, *id), "{id:?}");
     }
     let committed = started.elapsed();
 

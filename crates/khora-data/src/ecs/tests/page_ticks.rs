@@ -483,23 +483,29 @@ fn a_row_moved_out_of_an_unobserved_column_carries_its_floor() {
     );
 }
 
-/// A component in another domain moves with the row: a mixed-domain page
-/// carries every column's tick, the unwatched ones through their floor.
+/// A migration carries the ticks of the row it moves, and touches no row of another domain.
+///
+/// The added component is written now: unwatched, it is covered by its floor.
 #[test]
-fn a_migration_carries_the_ticks_of_every_domain_of_the_row() {
+fn a_migration_carries_the_ticks_of_its_row_and_touches_no_other_domain() {
     let mut world = world_watching_position();
     world.observe(ComponentKey::of::<RenderId>());
     advance_to(&mut world, 2);
     let entity = world.spawn((Position(1), RenderId(5)));
+    let render_at = location(&world, entity, SemanticDomain::Render);
     advance_to(&mut world, 11);
     world
         .add_component(entity, Velocity(0))
         .expect("Velocity attaches");
 
-    let (page, row) = page_of(&world, entity, SemanticDomain::Render);
-    let render = ticks(page, ComponentKey::of::<RenderId>());
-    assert_eq!(row_tick(render, row).max(render.floor.0), 2);
-    assert_eq!(render.summary, Tick(2), "the Render column was only moved");
+    let (page, row) = page_of(&world, entity, SemanticDomain::Spatial);
+    let position = ticks(page, ComponentKey::of::<Position>());
+    assert_eq!(row_tick(position, row).max(position.floor.0), 2);
+    assert_eq!(
+        position.summary,
+        Tick(2),
+        "the Position column was only moved"
+    );
     let velocity = ticks(page, ComponentKey::of::<Velocity>());
     assert!(velocity.rows.is_none(), "Velocity is unwatched");
     assert_eq!(
@@ -508,6 +514,17 @@ fn a_migration_carries_the_ticks_of_every_domain_of_the_row() {
         "the added component is written now"
     );
     assert!(velocity.floor.0 >= 11, "and covered by its floor");
+
+    assert_eq!(
+        location(&world, entity, SemanticDomain::Render),
+        render_at,
+        "its Render row stays where it is"
+    );
+    let (page, row) = page_of(&world, entity, SemanticDomain::Render);
+    assert_eq!(page.order(), 0, "no row of the page changed place");
+    let render = ticks(page, ComponentKey::of::<RenderId>());
+    assert_eq!(row_tick(render, row), 2);
+    assert_eq!(render.summary, Tick(2));
 }
 
 // --- page slots recycled ---

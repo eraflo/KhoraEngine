@@ -100,7 +100,7 @@ impl World {
                 .entities
                 .iter()
                 .enumerate()
-                .filter(|&(row, &entity)| self.holds_at(entity, vtable.domain, page_id, row))
+                .filter(|&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
                 .map(|(row, &entity)| (entity, row))
                 .collect();
             if holders.is_empty() {
@@ -130,7 +130,7 @@ impl World {
                 continue;
             };
             for (row, &entity) in page.entities.iter().enumerate() {
-                if !self.holds_at(entity, vtable.domain, page_id, row) {
+                if !self.is_live_row(entity, page_id as u32, row) {
                     continue;
                 }
                 let fields = layout
@@ -166,14 +166,6 @@ impl World {
 
     /// Returns every entity whose row of `key` page `page_id` holds, orphan rows left out.
     pub(crate) fn page_holders(&self, key: ComponentKey, page_id: usize) -> Vec<EntityId> {
-        let Some(domain) = self
-            .storage
-            .registry
-            .vtable(key)
-            .map(|vtable| vtable.domain)
-        else {
-            return Vec::new();
-        };
         let Some(page) = self.storage.pages.get(page_id) else {
             return Vec::new();
         };
@@ -183,21 +175,13 @@ impl World {
         page.entities
             .iter()
             .enumerate()
-            .filter(|&(row, &entity)| self.holds_at(entity, domain, page_id, row))
+            .filter(|&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
             .map(|(_, &entity)| entity)
             .collect()
     }
 
     /// Returns every entity holding `key`, only those written after `since` when given.
     fn holders_written(&self, key: ComponentKey, since: Option<Tick>) -> Vec<EntityId> {
-        let Some(domain) = self
-            .storage
-            .registry
-            .vtable(key)
-            .map(|vtable| vtable.domain)
-        else {
-            return Vec::new();
-        };
         let mut holders = Vec::new();
         for (page_id, page) in self.storage.pages.iter().enumerate() {
             if !page.columns.contains_key(&key) {
@@ -214,7 +198,7 @@ impl World {
                     .filter(|&(row, _)| {
                         ticks.is_none_or(|(ticks, since)| ticks.changed_since(row, since))
                     })
-                    .filter(|&(row, &entity)| self.holds_at(entity, domain, page_id, row))
+                    .filter(|&(row, &entity)| self.is_live_row(entity, page_id as u32, row))
                     .map(|(_, &entity)| entity),
             );
         }
@@ -242,26 +226,6 @@ impl World {
                 })
                 .collect(),
         )
-    }
-
-    /// Returns whether `row` of page `page_id` is `entity`'s live row in `domain`.
-    ///
-    /// A row a migration left behind is nobody's, though it still names the entity.
-    pub(crate) fn holds_at(
-        &self,
-        entity: EntityId,
-        domain: crate::ecs::SemanticDomain,
-        page_id: usize,
-        row: usize,
-    ) -> bool {
-        match self.entities.get(entity.index as usize) {
-            Some((id, Some(metadata))) if *id == entity => {
-                metadata.locations.get(domain).is_some_and(|location| {
-                    location.page_id as usize == page_id && location.row_index as usize == row
-                })
-            }
-            _ => false,
-        }
     }
 }
 

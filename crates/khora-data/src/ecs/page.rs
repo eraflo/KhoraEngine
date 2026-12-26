@@ -14,16 +14,19 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use crate::ecs::{ColumnMap, ColumnTicks, ComponentKey, Tick};
+use crate::ecs::component_key::{KeyMap, KeySet};
+use crate::ecs::{ColumnMap, ColumnTicks, ComponentKey, SemanticDomain, Tick};
 
 pub use super::any_vec::AnyVec;
 pub use super::page_index::PageIndex;
 
-/// The rows of the entities that share one signature: one column per component.
+/// The rows of the entities that share one signature in one domain: one column per component.
 ///
-/// A signature may span several semantic domains. See the book:
-/// concepts/ecs.md, "The storage model".
+/// See the book: concepts/ecs.md, "Pages".
 pub struct ComponentPage {
+    /// The semantic domain of every component of the signature.
+    pub(crate) domain: SemanticDomain,
+
     /// Each component's column, by its own [`ComponentKey`].
     pub(crate) columns: ColumnMap,
 
@@ -41,7 +44,7 @@ pub struct ComponentPage {
 
     /// Whether a migration left a dead row here since the last compaction.
     ///
-    /// Without one, every row is live in each domain the page's keys name.
+    /// Without one, every row is live.
     pub(crate) has_orphans: bool,
 }
 
@@ -53,7 +56,7 @@ impl ComponentPage {
     pub(crate) fn add_entity(
         &mut self,
         entity_id: EntityId,
-        observed: &std::collections::HashSet<ComponentKey>,
+        observed: &KeySet,
         written_at: impl Fn(ComponentKey) -> Tick,
     ) {
         let rows_before = self.entities.len();
@@ -110,4 +113,4 @@ impl ComponentPage {
 }
 
 /// A page's column ticks, by key, hashed like its columns.
-pub(crate) type TickMap = crate::ecs::component_key::KeyMap<ColumnTicks>;
+pub(crate) type TickMap = KeyMap<ColumnTicks>;

@@ -26,7 +26,7 @@ pub(super) struct WorldClock {
     /// The tick of the run in progress, or of the last one.
     pub(super) tick: Tick,
     /// The component keys some observer watches.
-    pub(super) observed: std::collections::HashSet<ComponentKey>,
+    pub(super) observed: crate::ecs::component_key::KeySet,
     /// Each observer's last-seen tick on this world.
     pub(super) last_seen: std::collections::HashMap<Observer, Tick>,
     /// The observers skipped since they last ran, whose next run resumes.
@@ -41,7 +41,7 @@ impl Default for WorldClock {
             // 0 is "never ran": a first run at tick 0 could not be told
             // apart from an observer that never looked.
             tick: Tick(1),
-            observed: std::collections::HashSet::new(),
+            observed: Default::default(),
             last_seen: std::collections::HashMap::new(),
             skipped: std::collections::HashSet::new(),
         }
@@ -104,19 +104,12 @@ impl World {
         self.note_page_changed(page_id);
     }
 
-    /// Raises to now the epoch of every domain page `page_id` holds columns of.
+    /// Raises to now the epoch of page `page_id`'s domain.
     ///
     /// Called wherever a row is pushed onto the page or its order ω moves.
     pub(crate) fn note_page_changed(&mut self, page_id: u32) {
-        let Some(page) = self.storage.pages.get(page_id as usize) else {
-            return;
-        };
-        let now = self.clock.tick.0;
-        for key in &page.keys {
-            if let Some(domain) = self.storage.registry.domain_of(*key) {
-                let epoch = &mut self.domain_epochs[domain.index()];
-                *epoch = (*epoch).max(now);
-            }
+        if let Some(page) = self.storage.pages.get(page_id as usize) {
+            self.bump_domain_epoch(page.domain);
         }
     }
 

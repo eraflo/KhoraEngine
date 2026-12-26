@@ -32,15 +32,19 @@ pub(super) struct PagePlan<'r> {
     pub(super) columns: Vec<(usize, Loaded)>,
 }
 
-/// Checks that a load's pages fit together; returns why they don't.
+/// Checks that a load's pages fit together, or returns why they don't.
 ///
 /// Every entity is listed once, a page holds only listed entities, once each,
-/// a component appears once per page, and an entity has one page per domain.
+/// and an entity holds a component once, whichever of its pages names it.
+///
+/// Returns the entities several of whose pages hold components of one domain
+/// of `world`: a component changed domain since the file was written, and
+/// their rows are to be joined into one.
 pub(super) fn check_plans(
     world: &LoadCatalog,
     entities: &[PersistentId],
     plans: &[PagePlan<'_>],
-) -> Result<(), String> {
+) -> Result<HashSet<PersistentId>, String> {
     let mut known = HashSet::new();
     for id in entities {
         if !known.insert(*id) {
@@ -48,15 +52,14 @@ pub(super) fn check_plans(
         }
     }
 
-    let mut domains_of: HashMap<PersistentId, Vec<SemanticDomain>> = HashMap::new();
+    let mut scattered = HashSet::new();
+    let mut held: HashMap<PersistentId, Held> = HashMap::new();
     for plan in plans {
-        let mut page_domains: Vec<SemanticDomain> = Vec::new();
+        let mut page = Held::default();
         for (index, (_, loaded)) in plan.columns.iter().enumerate() {
-            // Where the file kept it: what decides whether its pages fit
-            // together.
             let domain = match loaded {
                 Loaded::Rust(reg) => world.domain_of(ComponentKey::Rust(reg.type_id)),
-                Loaded::Declared(load) => Some(load.file_domain),
+                Loaded::Declared(load) => Some(load.domain),
             };
             let Some(domain) = domain else {
                 return Err(format!(
@@ -73,8 +76,10 @@ pub(super) fn check_plans(
                     loaded.name()
                 ));
             }
-            if !page_domains.contains(&domain) {
-                page_domains.push(domain);
+            page.keys.push(loaded.key());
+            // One moved after the rows are placed takes part in none of them.
+            if !loaded.changes_domain() {
+                page.domains[domain.index()] = true;
             }
         }
         let mut in_page = HashSet::new();
@@ -91,15 +96,30 @@ pub(super) fn check_plans(
                     id.to_bits()
                 ));
             }
-            let taken = domains_of.entry(*id).or_default();
-            if page_domains.iter().any(|domain| taken.contains(domain)) {
+            let held = held.entry(*id).or_default();
+            if let Some(at) = page.keys.iter().position(|key| held.keys.contains(key)) {
                 return Err(format!(
-                    "entity {:#x} is in two pages of the same domain",
-                    id.to_bits()
+                    "entity {:#x} holds `{}` in two pages",
+                    id.to_bits(),
+                    plan.columns[at].1.name()
                 ));
             }
-            taken.extend(page_domains.iter().copied());
+            held.keys.extend(&page.keys);
+            for (held, named) in held.domains.iter_mut().zip(page.domains) {
+                if *held && named {
+                    scattered.insert(*id);
+                }
+                *held |= named;
+            }
         }
     }
-    Ok(())
+    Ok(scattered)
+}
+
+/// What a page, or the pages of one entity read so far, hold.
+#[derive(Default)]
+struct Held {
+    keys: Vec<ComponentKey>,
+    /// Whether a component of each domain is among them, by [`SemanticDomain::index`].
+    domains: [bool; SemanticDomain::COUNT],
 }

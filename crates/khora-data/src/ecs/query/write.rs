@@ -131,7 +131,7 @@ impl<'a, Q: WorldQuery> QueryMut<'a, Q> {
                     continue;
                 }
                 let entity = world.storage.pages[page_id].entities[row];
-                if is_dead_row(world, page_id as u32, row, self.walk.driver_domain) {
+                if is_dead_row(world, page_id as u32, row) {
                     continue;
                 }
                 if !self.walk.row_plan.foreign_without.is_empty()
@@ -240,7 +240,7 @@ impl<'a, Q: WorldQuery> QueryMut<'a, Q> {
 
                 // Skip stale orphan rows and dead entities (see `is_dead_row`
                 // and the matching check in `Query::next_transversal`).
-                if is_dead_row(world, page_id as u32, row, self.walk.driver_domain) {
+                if is_dead_row(world, page_id as u32, row) {
                     continue;
                 }
 

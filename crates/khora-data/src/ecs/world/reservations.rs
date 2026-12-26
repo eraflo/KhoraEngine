@@ -79,16 +79,12 @@ impl World {
         &mut self,
         hold: &khora_core::ecs::ReservationHold,
         entity: EntityId,
-        empty: bool,
     ) -> bool {
         if !hold.is_over(&self.reserver) {
             return false;
         }
         self.settle_reservations();
-        if !hold.commit(entity) {
-            return false;
-        }
-        self.bring_reserved_to_life(entity, empty)
+        hold.commit(entity) && self.entities.commit_reserved(entity)
     }
 
     /// Turns the ids the reserver handed out past the end of the store into

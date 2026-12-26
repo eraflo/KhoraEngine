@@ -44,6 +44,7 @@ mod declared_component_prefabs;
 mod declared_component_saves;
 mod declared_component_snapshots;
 mod declared_components;
+mod edits_over_domains;
 mod failures;
 mod hierarchy_and_identity;
 mod hostile_records;

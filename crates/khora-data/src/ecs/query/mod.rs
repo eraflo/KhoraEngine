@@ -41,33 +41,13 @@ pub(crate) use walk::QueryWalk;
 pub use without::Without;
 pub use write::QueryMut;
 
-/// Returns `true` if `row` of `page_id` is the live entity's row for `domain`.
-///
-/// A migration leaves the old row in place until compaction, and its page
-/// still matches the query: only the row the metadata points to is real. A
-/// dead entity's row is never live, even once its index is recycled.
-#[inline]
-fn is_live_row(
-    world: &World,
-    page_id: u32,
-    row: usize,
-    entity: EntityId,
-    domain: SemanticDomain,
-) -> bool {
-    live_metadata(world, entity)
-        .and_then(|meta| meta.locations.get(domain))
-        .is_some_and(|loc| loc.page_id == page_id && loc.row_index as usize == row)
-}
-
-/// Returns whether a query walking `driver`'s pages skips `row` of page `page_id`, as dead.
+/// Returns whether a query skips `row` of page `page_id`, as dead.
 ///
 /// A page no migration left a row in holds live rows only: nothing to look up.
 #[inline]
-fn is_dead_row(world: &World, page_id: u32, row: usize, driver: Option<SemanticDomain>) -> bool {
+fn is_dead_row(world: &World, page_id: u32, row: usize) -> bool {
     let page = &world.storage.pages[page_id as usize];
-    let dead = || {
-        driver.is_some_and(|domain| !is_live_row(world, page_id, row, page.entities[row], domain))
-    };
+    let dead = || !world.is_live_row(page.entities[row], page_id, row);
     debug_assert!(
         page.has_orphans || !dead(),
         "row {row} of page {page_id} is dead, and the page is not marked for compaction"

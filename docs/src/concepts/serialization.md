@@ -99,8 +99,11 @@ iteration, of compaction — and of serialization. A record keeps that shape: pa
 records, each with its rows' ids and one column of values per component; an
 entity whose components span several domains has a row in one page record per
 domain. Capture walks the live pages; load builds pages directly, row by row, so a
-loaded entity lands in its final page at once — no entity migrates from page to
-page while a scene loads. A save holds named values, not the memory of a page, so
+loaded entity lands in its final pages at once — no entity migrates from page to
+page while a scene loads. The domains are the loading world's, never the file's: when a
+Rust component changed domain since the save, the rows that now belong together are
+joined first; a declared component whose domain changed joins its entity's row once the
+pages are placed. A save holds named values, not the memory of a page, so
 a layout the data layer adapts at runtime is never written to disk.
 
 <div class="kp-figure-frame">
@@ -206,7 +209,7 @@ uses the same split: the new scene is staged before the old one is removed.
 </div>
 <ol class="kp-steps-text">
 <li><strong>Names and shapes.</strong> A record still linking prefabs is refused. Page by page, each column's length is checked and each component's name resolved; an unknown name refuses the load.</li>
-<li><strong>The plan, checked.</strong> An entity recorded twice, a row whose entity is not listed, a component twice in a page, two pages of one domain for one entity: each refuses the load.</li>
+<li><strong>The plan, checked.</strong> An entity recorded twice, a row whose entity is not listed, a component twice in a page, an entity holding one component in two pages: each refuses the load.</li>
 <li><strong>Ids reserved.</strong> One entity id per saved entity, held for this load, not alive, handed to no one else.</li>
 <li><strong>Values staged.</strong> Fields read by name, references bound to the reserved ids or to nowhere, every adaptation reported.</li>
 <li><strong>Hierarchy read.</strong> The tree comes from each <code>Parent</code>; a cycle refuses the load. The result is a <code>Prepared</code> load.</li>

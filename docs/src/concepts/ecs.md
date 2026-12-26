@@ -176,16 +176,20 @@ a misspelt field is refused when the script compiles.
 
 ### Pages
 
-A **page** (`ComponentPage`) holds the rows of the entities that share one
-**signature** — one exact set of component types. It keeps one column per
+A **page** (`ComponentPage`) belongs to one [semantic domain](#semantic-domains) and
+holds the rows of the entities that share one **signature** — one exact set of that
+domain's component types. It keeps one column per
 component of the signature, the entity of each row, and a tick per row and column
 (see [Knowing what changed](./change-detection.md)). Rows are dense: a page has no
 holes to skip.
 
 An entity's components are grouped **by domain**: each group is one row, in a page
-whose signature is that group. A spawned bundle that spans several domains starts
-in one page shared by them. Adding or removing a component moves only the row of
-that component's domain:
+whose signature is that group. An entity has a row in each domain it has components
+in, and nowhere else: one with no component has no row at all. However it came to
+be — spawned as a bundle, built one component at a time, loaded, copied — the same
+components give the same rows. Adding or removing a component moves only the row of
+that component's domain; the entity's other rows stay where they are, and whoever
+watches the other domains sees nothing:
 
 <figure class="kp-steps">
 <div class="kp-figure-frame">
@@ -202,8 +206,7 @@ that component's domain:
 
 `World::remove_component_domain::<C>` drops every component of `C`'s domain from
 an entity in one step: its location in that domain goes, and the row waits for
-compaction. When the row is shared with other domains, what they hold moves to a
-page of their own first, so a row left behind is dead for every domain.
+compaction. Nothing is copied.
 
 **A page describes itself.** Its columns are keyed by the component's own
 **`ComponentKey`** — a Rust component's `TypeId` — so reading a column needs the
@@ -254,8 +257,8 @@ every other domain it names, then reads each term from the entity's own location
 
 The driver is chosen again at every run, from the world as it is: asking for the one
 listener among a hundred thousand transforms walks one row. Nothing in that choice,
-nor in how a scene loads, is random, so the same world, built by the same steps, is walked in the same order
-at every launch.
+nor in how a scene loads, is random, so the same world, built by the same steps, is
+walked in the same order at every launch.
 
 Domains are also the coarsest unit of *change tracking*. The `World` keeps a
 **change epoch** per domain: the tick of the latest write to one of its values, or
@@ -398,30 +401,36 @@ holds, per index, the current generation *G(i)* and, per domain *d*, a location
 *i* increments *G(i)* before the slot is reused, so every handle taken before the
 despawn fails its lookups for as long as the generation does not wrap.
 
-**Orphans.** A row *r* of page *p* is **live** when some live entity has
-*L(i, d) = (p, r)* for some domain *d*, and an orphan otherwise. Every query yields
-live rows only, so each matching entity appears exactly once. Compaction removes
-exactly the orphans of a dirty page, by swap-remove, and raises the epoch of every
-domain of that page's signature when it removed one.
+**One row per domain.** Every page *p* has a domain *D(p)*, and every key of its
+signature is a component of *D(p)*. *Invariant:* if *L(i, d) = (p, r)*, then
+*D(p) = d*. So two domains never name one row, and an entity has at most one row per
+domain, |rows| = |{*d* : *i* has a component of *d*}|. A declared component moved from
+*d* to *d′* leaves pages of *d* that still name it: their rows are all orphans, and a
+row of the same signature in *d′* goes to another page.
 
-- A row shared by several domains is live for all of them or for none: a
-  migration moves it whole. Liveness is checked with the generation, so a row
-  whose owner died or whose index was recycled is an orphan.
+**Orphans.** A row *r* of page *p*, naming entity *(i, g)*, is **live** when that
+entity is alive and *L(i, D(p)) = (p, r)*, and an orphan otherwise. Every query yields
+live rows only, so each matching entity appears exactly once. Compaction removes
+exactly the orphans of a dirty page, by swap-remove, and raises the epoch of *D(p)*
+when it removed one.
+
+- Liveness is checked with the generation, so a row whose owner died or whose
+  index was recycled is an orphan.
 - A swap-remove moves the page's last row into the hole. Compaction then
-  repoints every location of the moved row's entity that named the last row —
+  repoints the moved row's entity, if its location in *D(p)* named the last row —
   matched by row, not by entity, since an entity that left a page and came back
   has both an orphan and a live row there under one id.
 - A moved row whose owner is dead has no location to repoint; it is an orphan
   still, removed by a later step.
 - Pages are compacted in the order they gained their first orphan.
-- A despawn removes a row shared by several domains once, not once per domain.
+- A despawn removes the entity's row in each of its domains, and no other.
 
 **Clean pages.** A page remembers whether it gained an orphan since it was last
-compacted. *Invariant:* in a page that did not, every row is live in each domain the
-page's signature names. A spawn adds a live row; a despawn removes one by
-swap-remove, repointing the row it moves; a migration adds a live row to its
-destination and marks its source; compaction clears the mark once every orphan is
-gone. A query walks such a page without looking up whose row each one is.
+compacted. *Invariant:* in a page that did not, every row is live. A spawn adds a
+live row; a despawn removes one by swap-remove, repointing the row it moves; a
+migration adds a live row to its destination and marks its source; compaction clears
+the mark once every orphan is gone. A query walks such a page without looking up
+whose row each one is.
 
 **Transversal plans.** Let a query name components in domains *D₁ … Dₖ* (*k* ≥ 2),
 and let *Pᵢ* be the pages whose signature holds its components of *Dᵢ* and none it
@@ -439,13 +448,15 @@ interpreter that detects undefined behaviour, by hand:
 `cargo +nightly miri test -p khora-data --lib query_mut`. `cargo gate` does not
 run them.
 
-**Costs.** Adding a component to an entity copies one row of one domain: O(*c*),
-*c* the number of components of that domain the entity holds, independent of the
-world's size. An entity's row in a domain is one read of a fixed table; a column
-lookup is one hash-map probe on a key that is already a hash. Setting up a query
-visits the pages of its rarest component in each domain it names. Maintenance does at most 10 page
-compactions per frame, so a burst of *N* dirtied pages is cleared within
-⌈*N* / 10⌉ frames.
+**Costs.** Adding a component to an entity copies one row of one domain: O(*c*), *c*
+the number of components of that domain the entity holds, independent of the world's
+size. A spawn writes one row per domain of its bundle: over two domains it costs
+about a sixth more than in one, and every later change of the entity is cheaper for
+it, moving one domain's components only. An entity's row in a domain is one read of
+a fixed table; a column lookup is one hash-map probe on a key that is already a
+hash. Setting up a query visits the pages of its rarest component in each domain it
+names. Maintenance does at most 10 page compactions per frame, so a burst of *N*
+dirtied pages is cleared within ⌈*N* / 10⌉ frames.
 
 **The epoch contract.** For a domain *d*, write *E_d(t)* for its epoch read at
 time *t*. If *E_d(t₁) = E_d(t₂)* then no value of *d* was written and no row of a

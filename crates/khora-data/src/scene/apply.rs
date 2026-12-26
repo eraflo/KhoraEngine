@@ -195,6 +195,17 @@ impl Loaded {
             Self::Declared(load) => load.key,
         }
     }
+
+    /// Returns whether this world keeps the declared component in another domain than the file did.
+    ///
+    /// Its values leave the page: each joins its entity's row of the world's
+    /// domain once the pages are placed.
+    pub(super) fn changes_domain(&self) -> bool {
+        match self {
+            Self::Rust(_) => false,
+            Self::Declared(load) => load.domain != load.file_domain,
+        }
+    }
 }
 
 /// Plans every component the record declares, refusing one named like a
@@ -491,6 +502,25 @@ pub(super) fn prepare_given(
     Ok(prepared)
 }
 
+/// Returns `rows` as pages, one per set of components held.
+///
+/// Ordered by what they hold, so one scene fills its pages in one order.
+fn pages_of(rows: impl IntoIterator<Item = (EntityId, StagedRow)>) -> Vec<PreparedPage> {
+    let mut by_signature: BTreeMap<Vec<ComponentKey>, Vec<(EntityId, StagedRow)>> = BTreeMap::new();
+    for (entity, values) in rows {
+        let mut signature: Vec<ComponentKey> = values.iter().map(|(key, _)| *key).collect();
+        signature.sort();
+        by_signature
+            .entry(signature)
+            .or_default()
+            .push((entity, values));
+    }
+    by_signature
+        .into_iter()
+        .map(|(signature, rows)| PreparedPage { signature, rows })
+        .collect()
+}
+
 /// Prepares a load whose names are resolved, whatever its values are held as.
 ///
 /// `stage` reads one value, given its component, page, file column and row.
@@ -516,9 +546,10 @@ pub(super) fn prepare_pages(
         &mut dyn ReferenceReader,
     ) -> Result<StagedComponent, RecordError>,
 ) -> Result<Prepared, LoadFailure> {
-    if let Err(message) = check_plans(world, entities, &plans) {
-        return Err(failure(message, report));
-    }
+    let scattered = match check_plans(world, entities, &plans) {
+        Ok(scattered) => scattered,
+        Err(message) => return Err(failure(message, report)),
+    };
 
     let reserved: HashMap<PersistentId, EntityId> = entities
         .iter()
@@ -541,27 +572,21 @@ pub(super) fn prepare_pages(
     let parent_key = ComponentKey::of::<Parent>();
     let mut pages = Vec::with_capacity(plans.len());
     let mut moved = Vec::new();
+    // Each scattered entity's values, gathered from its pages.
+    let mut joined: HashMap<PersistentId, StagedRow> = HashMap::new();
     let mut parents: HashMap<EntityId, EntityId> = HashMap::new();
     let mut error = None;
     'read: for (page, plan) in plans.iter().enumerate() {
-        // A declared component this world keeps in another domain than the
-        // file did leaves the page: it joins its entity's page of the
-        // world's domain once the pages are placed.
-        let elsewhere = |loaded: &Loaded| match loaded {
-            Loaded::Declared(load) => load.domain != load.file_domain,
-            Loaded::Rust(_) => false,
-        };
         let mut signature: Vec<ComponentKey> = plan
             .columns
             .iter()
-            .filter(|(_, loaded)| !elsewhere(loaded))
+            .filter(|(_, loaded)| !loaded.changes_domain())
             .map(|(_, loaded)| loaded.key())
             .collect();
         signature.sort();
         let mut rows = Vec::with_capacity(plan.rows.len());
-        // The rows a refused value left with fewer components, by what they hold: ordered, so
-        // one scene fills its pages in one order.
-        let mut narrowed: BTreeMap<Vec<ComponentKey>, Vec<(EntityId, StagedRow)>> = BTreeMap::new();
+        // The rows a refused value left with fewer components.
+        let mut narrowed = Vec::new();
         for (row, id) in plan.rows.iter().enumerate() {
             let mut values = Vec::with_capacity(plan.columns.len());
             let mut refused = false;
@@ -587,7 +612,7 @@ pub(super) fn prepare_pages(
                                 parents.insert(reserved[id], parent);
                             }
                         }
-                        if elsewhere(loaded) {
+                        if loaded.changes_domain() {
                             moved.push((reserved[id], loaded.key(), read.component));
                         } else {
                             values.push((loaded.key(), read.component));
@@ -610,24 +635,21 @@ pub(super) fn prepare_pages(
                     }
                 }
             }
-            if refused {
-                let mut keys: Vec<ComponentKey> = values.iter().map(|(key, _)| *key).collect();
-                keys.sort();
-                narrowed
-                    .entry(keys)
-                    .or_default()
-                    .push((reserved[id], values));
+            if scattered.contains(id) {
+                joined.entry(*id).or_default().extend(values);
+            } else if refused {
+                narrowed.push((reserved[id], values));
             } else {
                 rows.push((reserved[id], values));
             }
         }
         pages.push(PreparedPage { signature, rows });
-        pages.extend(
-            narrowed
-                .into_iter()
-                .map(|(signature, rows)| PreparedPage { signature, rows }),
-        );
+        pages.extend(pages_of(narrowed));
     }
+    let joined = entities
+        .iter()
+        .filter_map(|id| Some((reserved[id], joined.remove(id)?)));
+    pages.extend(pages_of(joined));
     report.entries.append(&mut references.entries);
 
     let hierarchy = match error {

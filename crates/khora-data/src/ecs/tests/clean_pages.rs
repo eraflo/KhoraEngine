@@ -13,8 +13,7 @@
 // limitations under the License.
 
 //! When a page may hold dead rows: from the move that leaves one until the
-//! page's compaction. Every row of any other page is live in each domain the
-//! page's keys name.
+//! page's compaction. Every row of any other page is live.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +25,6 @@ use khora_core::script::ScriptValue;
 use super::runtime_components::declare;
 use super::tick_invariants::Rng;
 use super::{total_rows, Position, RenderId, RenderTag, Velocity};
-use crate::ecs::query::Without;
 use crate::ecs::{
     AudioListener, Component, ComponentBundle, ComponentKey, ComponentPage, Light, Name, PageIndex,
     SemanticDomain, Transform, World,
@@ -162,7 +160,11 @@ fn give_up(world: &mut World, entity: EntityId, domain: SemanticDomain) -> Optio
 }
 
 /// `entity`'s row in `domain`, `None` if it is dead or has none there.
-fn location(world: &World, entity: EntityId, domain: SemanticDomain) -> Option<PageIndex> {
+pub(super) fn location(
+    world: &World,
+    entity: EntityId,
+    domain: SemanticDomain,
+) -> Option<PageIndex> {
     let (id, metadata) = world.entities.get(entity.index as usize)?;
     if *id != entity {
         return None;
@@ -172,7 +174,7 @@ fn location(world: &World, entity: EntityId, domain: SemanticDomain) -> Option<P
 }
 
 /// Whether `entity`'s bit is set among the entities of `domain`.
-fn has_bit(world: &World, entity: EntityId, domain: SemanticDomain) -> bool {
+pub(super) fn has_bit(world: &World, entity: EntityId, domain: SemanticDomain) -> bool {
     world.storage.domain_bitsets[domain.index()].is_set(entity.index)
 }
 
@@ -184,7 +186,7 @@ fn page_in(world: &World, entity: EntityId, domain: SemanticDomain) -> &Componen
 }
 
 /// The domains the keys of `page` name.
-fn domains_of(world: &World, page: &ComponentPage) -> Vec<SemanticDomain> {
+pub(super) fn domains_of(world: &World, page: &ComponentPage) -> Vec<SemanticDomain> {
     SemanticDomain::ALL
         .into_iter()
         .filter(|domain| {
@@ -196,7 +198,7 @@ fn domains_of(world: &World, page: &ComponentPage) -> Vec<SemanticDomain> {
 }
 
 /// The ids of the pages that may hold dead rows.
-fn pages_with_orphans(world: &World) -> Vec<usize> {
+pub(super) fn pages_with_orphans(world: &World) -> Vec<usize> {
     let pages = world.storage.pages.iter().enumerate();
     pages
         .filter(|(_, page)| page.has_orphans)
@@ -229,7 +231,11 @@ fn assert_clean_pages_are_live(world: &World, context: &str) {
 
 /// Fails if an entity of `live` is located, in some domain, on a row without a
 /// component of it, or if its bit there says otherwise than its location.
-fn assert_located_where_it_has_components(world: &World, live: &[EntityId], context: &str) {
+pub(super) fn assert_located_where_it_has_components(
+    world: &World,
+    live: &[EntityId],
+    context: &str,
+) {
     for &entity in live {
         for domain in SemanticDomain::ALL {
             let at = location(world, entity, domain);
@@ -310,7 +316,7 @@ fn a_page_has_orphans_from_a_migration_until_its_compaction() {
 }
 
 #[test]
-fn every_row_of_a_page_without_orphans_is_live_in_each_of_its_domains() {
+fn every_row_of_a_page_without_orphans_is_live() {
     for seed in 1..=8 {
         let mut churn = Churn::new(seed);
         for step in 0..300 {
@@ -327,89 +333,7 @@ fn every_row_of_a_page_without_orphans_is_live_in_each_of_its_domains() {
 }
 
 #[test]
-fn giving_up_a_domain_moves_the_others_to_a_page_without_it() {
-    let mut world = three_domain_world();
-    world.observe(ComponentKey::of::<RenderId>());
-    world.observe(ComponentKey::of::<Chime>());
-    let neighbour = world.spawn((
-        Position(1),
-        Velocity(1),
-        RenderId(10),
-        RenderTag,
-        Chime(100),
-    ));
-    let entity = world.spawn((
-        Position(2),
-        Velocity(3),
-        RenderId(20),
-        RenderTag,
-        Chime(200),
-    ));
-    let written_at = |world: &World| {
-        (
-            world.carried_tick(entity, ComponentKey::of::<RenderId>()),
-            world.carried_tick(entity, ComponentKey::of::<Chime>()),
-        )
-    };
-    // The two kept components are written at two different ticks, both past.
-    world.end_run();
-    assert!(world.set_component(entity, Chime(201)));
-    world.end_run();
-    let ticks_before = written_at(&world);
-    assert_ne!(ticks_before.0, ticks_before.1);
-    let old = location(&world, entity, SemanticDomain::Spatial).expect("holds a Position");
-    let rows_before = total_rows(&world);
-
-    let returned = world.remove_component_domain::<Position>(entity);
-
-    assert_eq!(returned, Some(old), "the row left behind is returned");
-    assert_eq!(world.get::<Position>(entity), None);
-    assert_eq!(world.get::<Velocity>(entity), None);
-    assert_eq!(world.get::<RenderId>(entity), Some(&RenderId(20)));
-    assert_eq!(world.get::<RenderTag>(entity), Some(&RenderTag));
-    assert_eq!(world.get::<Chime>(entity), Some(&Chime(201)));
-    for domain in SemanticDomain::ALL {
-        assert_ne!(
-            location(&world, entity, domain),
-            Some(old),
-            "the old row is dead in {domain:?}"
-        );
-    }
-    for domain in [SemanticDomain::Render, SemanticDomain::Audio] {
-        let page = page_in(&world, entity, domain);
-        assert!(
-            !domains_of(&world, page).contains(&SemanticDomain::Spatial),
-            "{domain:?} is stored apart from what was given up"
-        );
-    }
-    assert!(!has_bit(&world, entity, SemanticDomain::Spatial));
-    assert_eq!(
-        written_at(&world),
-        ticks_before,
-        "a component moved is not a component written"
-    );
-    assert_eq!(
-        total_rows(&world),
-        rows_before + 1,
-        "one move, not one per component"
-    );
-    assert_eq!(pages_with_orphans(&world), vec![old.page_id as usize]);
-    let without: Vec<i32> = world
-        .query::<(&RenderId, Without<Position>)>()
-        .map(|(render, _)| render.0)
-        .collect();
-    assert_eq!(without, vec![20], "a filter on what was given up finds it");
-
-    while world.run_compaction(1) > 0 {}
-    assert_eq!(total_rows(&world), rows_before);
-    assert_eq!(world.get::<RenderId>(entity), Some(&RenderId(20)));
-    assert_eq!(world.get::<Chime>(entity), Some(&Chime(201)));
-    assert_eq!(world.get::<Position>(neighbour), Some(&Position(1)));
-    assert_eq!(world.get::<Chime>(neighbour), Some(&Chime(100)));
-}
-
-#[test]
-fn giving_up_a_domain_stored_alone_moves_no_row() {
+fn giving_up_a_domain_leaves_a_dead_row_in_its_page_alone() {
     let mut world = three_domain_world();
     let entity = world.spawn((Position(1), Velocity(2)));
     world.add_component(entity, RenderId(3)).expect("no Render");
@@ -426,7 +350,7 @@ fn giving_up_a_domain_stored_alone_moves_no_row() {
 }
 
 #[test]
-fn a_domain_whose_last_component_leaves_a_shared_row_is_left() {
+fn a_domain_whose_last_component_leaves_is_left() {
     let mut world = three_domain_world();
     let entity = world.spawn((Position(1), Velocity(2), RenderId(3), Chime(4)));
 
@@ -513,7 +437,7 @@ fn compaction_serves_pages_in_the_order_they_were_dirtied() {
     pages.swap(0, 5);
     pages.swap(1, 7);
     pages.swap(2, 4);
-    // Giving up a domain stored alone leaves the row behind and touches no other page.
+    // Giving up a domain leaves the row behind and touches no other page.
     let dirty = |world: &mut World, page: usize, entity: usize| -> usize {
         let (domain, entities) = pages[page];
         let left = give_up(world, entities[entity], domain).expect("holds the domain");
@@ -567,7 +491,7 @@ fn assert_pages_are_known_as_they_are(world: &World, context: &str) {
 /// Runs one random step a tool or a script takes on a scene, and returns what it was.
 ///
 /// `declared` is a component of no field, declared while the engine runs.
-fn scene_step(world: &mut World, declared: ComponentKey, rng: &mut Rng) -> &'static str {
+pub(super) fn scene_step(world: &mut World, declared: ComponentKey, rng: &mut Rng) -> &'static str {
     let live: Vec<EntityId> = world.iter_entities().collect();
     let operation = rng.below(14);
     if operation < 3 || live.is_empty() {

@@ -900,9 +900,9 @@ fn soa_layout_trait_identity_rev<S: khora_data::ecs::soa::SoaLayout>() {
 
 fn component_bundle_trait_items<B: khora_data::ecs::ComponentBundle>() {
     let _ = B::type_ids;
-    let _ = B::create_columns;
-    let _ = B::update_metadata;
-    let _ = B::add_to_page;
+    let _ = B::unregistered;
+    let _ = B::repeated;
+    let _ = B::push_into;
 }
 
 fn any_vec_trait_items<V: khora_data::ecs::AnyVec + ?Sized>() {

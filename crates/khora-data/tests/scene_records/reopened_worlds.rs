@@ -14,9 +14,9 @@
 
 //! A scene opens again, holding what its world held, whatever its entities went through.
 //!
-//! Components of several domains spawned together share one row. Taking them
-//! off one by one, or a domain at once, must leave nothing pointing at a row
-//! that is gone, nor save a component the entity gave up.
+//! Taking components of several domains off one by one, or a domain at once, must
+//! leave nothing pointing at a row that is gone, nor save a component the entity
+//! gave up.
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;

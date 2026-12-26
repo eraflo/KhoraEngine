@@ -130,6 +130,7 @@ impl<'w, T> Mut<'w, T> {
     }
 
     /// Notes the write, once.
+    #[inline]
     fn stamp(&mut self) {
         if self.stamped {
             return;

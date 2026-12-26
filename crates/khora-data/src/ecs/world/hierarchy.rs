@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use khora_core::ecs::entity::EntityId;
 
 use super::World;
-use crate::ecs::page::ComponentPage;
-use crate::ecs::{Children, Component, ComponentKey, Parent};
+
+use crate::ecs::{Children, Component, ComponentKey, NewRows, Parent};
 
 /// What a by-name write does to a component — see
 /// [`World::write_hierarchy_by_name`].
@@ -256,7 +256,7 @@ impl World {
         entity: EntityId,
         signature: &[ComponentKey],
         hierarchy: &mut LoadedHierarchy,
-        fill: impl FnOnce(&mut ComponentPage),
+        fill: impl FnOnce(&mut NewRows<'_>),
     ) -> bool {
         let parent_key = ComponentKey::of::<Parent>();
         let children_type = TypeId::of::<Children>();
@@ -280,13 +280,10 @@ impl World {
             keys.push(children_key);
             keys.sort();
         }
-        self.place_row(entity, &keys, |page| {
-            fill(page);
-            if let (Some(list), Some(column)) = (
-                list,
-                page.columns.get_mut(&ComponentKey::Rust(children_type)),
-            ) {
-                Children(list).push_into_column(column.as_mut());
+        self.place_row(entity, keys, |rows| {
+            fill(rows);
+            if let (Some(list), Some(column)) = (list, rows.column_mut(children_key)) {
+                Children(list).push_into_column(column);
             }
         })
     }

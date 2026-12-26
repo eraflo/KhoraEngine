@@ -187,20 +187,7 @@ impl World {
         if self.nowhere == Some(entity) {
             return false;
         }
-        self.bring_reserved_to_life(entity, true)
-    }
-
-    /// Brings a reserved id to life with no identity yet; the load gives it one next.
-    ///
-    /// `empty` places it with nothing on it; otherwise the load places its rows.
-    pub(crate) fn bring_reserved_to_life(&mut self, entity: EntityId, empty: bool) -> bool {
-        if !self.entities.commit_reserved(entity) {
-            return false;
-        }
-        if empty {
-            self.place_empty(entity);
-        }
-        true
+        self.entities.commit_reserved(entity)
     }
 
     /// Gives `entity` the next created identity no one holds.

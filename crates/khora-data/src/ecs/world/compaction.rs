@@ -14,36 +14,14 @@
 
 //! Reclaiming the dead rows left behind by migrations, within a budget.
 
-use khora_core::ecs::entity::EntityId;
-
 use super::World;
-use crate::ecs::{page::PageIndex, SemanticDomain};
+use crate::ecs::page::PageIndex;
 
 impl World {
-    /// Returns whether any live location of `entity`, in any domain, references `(page_id, row)`.
-    ///
-    /// Domain-agnostic: a row of a mixed page is dead only when no domain
-    /// points at it. A dead or recycled entity references nothing.
-    pub(super) fn entity_references_row(&self, entity: EntityId, page_id: u32, row: usize) -> bool {
-        let Some((slot_id, metadata_opt)) = self.entities.get(entity.index as usize) else {
-            return false;
-        };
-        if slot_id.generation != entity.generation {
-            return false;
-        }
-        let Some(metadata) = metadata_opt.as_ref() else {
-            return false;
-        };
-        metadata
-            .locations
-            .iter()
-            .any(|(_, loc)| loc.page_id == page_id && loc.row_index as usize == row)
-    }
-
     /// Drops every row of page `page_id` no live entity references (migration orphans).
     ///
-    /// Removing a row reorders the page, so the epochs of its domains rise
-    /// when at least one row went; order-sensitive Views depend on it.
+    /// Removing a row reorders the page, so its domain's epoch rises when at
+    /// least one row went; order-sensitive Views depend on it.
     pub(crate) fn compact_page(&mut self, page_id: u32) {
         if self.storage.pages.get(page_id as usize).is_none() {
             return;
@@ -57,7 +35,7 @@ impl World {
                 break;
             }
             let entity = self.storage.pages[page_id as usize].entities[row];
-            if self.entity_references_row(entity, page_id, row) {
+            if self.is_live_row(entity, page_id, row) {
                 row += 1;
             } else {
                 // The swapped-in row now sits at `row`: checked next.
@@ -71,24 +49,9 @@ impl World {
         // Only now: a component whose drop panics leaves the page marked.
         self.storage.pages[page_id as usize].has_orphans = false;
 
-        if removed_any {
-            let mut domains: Vec<SemanticDomain> = {
-                let page = &self.storage.pages[page_id as usize];
-                page.keys
-                    .iter()
-                    .filter_map(|key| self.storage.registry.domain_of(*key))
-                    .collect()
-            };
-            domains.sort_by_key(|d| d.index());
-            domains.dedup();
-            for domain in domains {
-                self.bump_domain_epoch(domain);
-            }
-
-            // A drained page's slot is reused rather than growing the pages.
-            if self.storage.pages[page_id as usize].entities.is_empty() {
-                self.storage.mark_page_free(page_id);
-            }
+        // A drained page's slot is reused rather than growing the pages.
+        if removed_any && self.storage.pages[page_id as usize].entities.is_empty() {
+            self.storage.mark_page_free(page_id);
         }
     }
 

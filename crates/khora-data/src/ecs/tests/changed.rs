@@ -563,44 +563,43 @@ fn changed_yields_a_migrated_entity_once_and_only_for_its_writes() {
     );
 }
 
-// --- rows of one entity in two pages ---
+// --- dead rows beside live ones ---
 
-/// **`Changed` reads the entity's live row, not a dead one of the page it left.**
+/// **`Changed` reads the entity's live row, not a dead one of the same page.**
 ///
-/// A component removed and added back lands in a page of its own, while the shared page keeps
-/// a dead row of both. One entity is split each way, so each domain drives over one.
+/// A component given up and taken back is in the page it left, which keeps a dead row of the
+/// entity too. One entity did so in each domain, and each domain drives over its dead row.
 #[test]
-fn changed_reads_the_live_row_of_an_entity_that_left_a_shared_page() {
+fn changed_reads_the_live_row_beside_a_dead_one_of_the_same_entity() {
     let mut world = world();
     advance_to(&mut world, 2);
     let render_moved = world.spawn((Position(1), RenderId(1)));
     let spatial_moved = world.spawn((Position(2), RenderId(2)));
-    let shared = location(&world, render_moved, SemanticDomain::Spatial).page_id;
-    assert_eq!(
-        location(&world, render_moved, SemanticDomain::Render).page_id,
-        shared,
-        "a bundle spanning two domains lands in one page"
-    );
 
     advance_to(&mut world, 3);
-    assert!(world
-        .remove_component_domain::<RenderId>(render_moved)
-        .is_some());
+    let left = [
+        (
+            render_moved,
+            SemanticDomain::Render,
+            world.remove_component_domain::<RenderId>(render_moved),
+        ),
+        (
+            spatial_moved,
+            SemanticDomain::Spatial,
+            world.remove_component_domain::<Position>(spatial_moved),
+        ),
+    ];
     world
         .add_component(render_moved, RenderId(10))
         .expect("RenderId attaches back");
-    assert!(world
-        .remove_component_domain::<Position>(spatial_moved)
-        .is_some());
     world
         .add_component(spatial_moved, Position(20))
         .expect("Position attaches back");
-    for entity in [render_moved, spatial_moved] {
-        let spatial = location(&world, entity, SemanticDomain::Spatial).page_id;
-        let render = location(&world, entity, SemanticDomain::Render).page_id;
-        assert_ne!(spatial, render, "{entity:?} has a row in each domain");
-        assert_ne!(spatial, shared, "{entity:?} left the shared page");
-        assert_ne!(render, shared, "{entity:?} left the shared page");
+    for (entity, domain, left) in left {
+        let left = left.expect("the entity was in the domain");
+        let live = location(&world, entity, domain);
+        assert_eq!(live.page_id, left.page_id, "{entity:?} is back in its page");
+        assert_ne!(live.row_index, left.row_index, "on a row of its own");
     }
 
     advance_to(&mut world, 5);
@@ -608,32 +607,27 @@ fn changed_reads_the_live_row_of_an_entity_that_left_a_shared_page() {
     assert!(world.set_component(spatial_moved, Position(200)));
     advance_to(&mut world, 6);
 
-    let render_changed: Vec<EntityId> = sorted(
-        world
-            .query::<(EntityId, &Position, Changed<RenderId>)>()
-            .since(Tick(4))
-            .map(|(entity, _, ())| entity)
-            .collect(),
-    );
-    let position_changed: Vec<EntityId> = sorted(
-        world
-            .query::<(EntityId, &RenderId, Changed<Position>)>()
-            .since(Tick(4))
-            .map(|(entity, _, ())| entity)
-            .collect(),
-    );
-    assert_eq!(
-        (render_changed, position_changed),
-        (vec![render_moved], vec![spatial_moved]),
-        "each entity's live row was written at 5 (driver: {:?})",
-        world
-            .query_walk(
-                &[TypeId::of::<Position>(), TypeId::of::<RenderId>()],
-                &[],
-                &[]
-            )
-            .driver_domain
-    );
+    let driver = |world: &World| {
+        let terms = [TypeId::of::<Position>(), TypeId::of::<RenderId>()];
+        world.query_walk(&terms, &[], &[]).driver_domain
+    };
+    assert_eq!(driver(&world), Some(SemanticDomain::Spatial));
+    let position_changed: Vec<EntityId> = world
+        .query::<(EntityId, &RenderId, Changed<Position>)>()
+        .since(Tick(4))
+        .map(|(entity, _, ())| entity)
+        .collect();
+    assert_eq!(position_changed, vec![spatial_moved], "written at 5");
+
+    // One more Spatial row, and Render has the fewest.
+    world.spawn(Position(3));
+    assert_eq!(driver(&world), Some(SemanticDomain::Render));
+    let render_changed: Vec<EntityId> = world
+        .query::<(EntityId, &Position, Changed<RenderId>)>()
+        .since(Tick(4))
+        .map(|(entity, _, ())| entity)
+        .collect();
+    assert_eq!(render_changed, vec![render_moved], "written at 5");
 }
 
 /// **`Changed<T>` beside `&mut T`** yields the rows changed before the query began, each once,

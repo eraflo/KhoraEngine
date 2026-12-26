@@ -14,18 +14,21 @@
 
 //! A world's pages, the signature each is found by, and its domain bitsets.
 
-use crate::ecs::component_key::KeyMap;
+use crate::ecs::component_key::{KeyMap, SignatureMap};
 use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::page::ComponentPage;
-use crate::ecs::{ColumnMap, ComponentBundle, ComponentKey, DomainBitset, SemanticDomain};
-use std::collections::{HashMap, VecDeque};
+use crate::ecs::{ColumnMap, ComponentKey, DomainBitset, SemanticDomain};
+use std::collections::VecDeque;
 
 /// A world's component pages, with the signature map and the per-domain bitsets.
 pub(crate) struct StorageManager {
     /// Every page slot, indexed by page id.
     pub(crate) pages: Vec<ComponentPage>,
-    /// The page of each signature (sorted component keys).
-    pub(crate) archetype_map: HashMap<Vec<ComponentKey>, u32>,
+    /// The page of each signature (sorted component keys), per domain by [`SemanticDomain::index`].
+    ///
+    /// By domain too: the page of a component since moved to another domain
+    /// keeps its signature until its dead rows are compacted.
+    archetype_map: [SignatureMap<u32>; SemanticDomain::COUNT],
     /// The pages whose signature names each component, in page order.
     ///
     /// A query reads the pages of its rarest component, never every page.
@@ -51,7 +54,7 @@ impl StorageManager {
     pub fn new(registry: ComponentRegistry) -> Self {
         Self {
             pages: Vec::new(),
-            archetype_map: HashMap::new(),
+            archetype_map: Default::default(),
             pages_naming: KeyMap::default(),
             registry,
             domain_bitsets: Default::default(),
@@ -60,9 +63,15 @@ impl StorageManager {
         }
     }
 
-    /// Allocates a page for `keys` with `columns`, reusing a freed slot first; returns its id.
-    fn alloc_page(&mut self, keys: Vec<ComponentKey>, columns: ColumnMap) -> u32 {
+    /// Allocates a page of `domain` for `keys` with `columns`, reusing a freed slot first; returns its id.
+    fn alloc_page(
+        &mut self,
+        domain: SemanticDomain,
+        keys: Vec<ComponentKey>,
+        columns: ColumnMap,
+    ) -> u32 {
         let page = ComponentPage {
+            domain,
             keys: keys.clone(),
             columns,
             entities: Vec::new(),
@@ -90,7 +99,7 @@ impl StorageManager {
                 naming.insert(at, page_id);
             }
         }
-        self.archetype_map.insert(keys, page_id);
+        self.archetype_map[domain.index()].insert(keys, page_id);
         page_id
     }
 
@@ -110,7 +119,7 @@ impl StorageManager {
                 naming.retain(|id| *id != page_id);
             }
         }
-        self.archetype_map.remove(&page.keys);
+        self.archetype_map[page.domain.index()].remove(&page.keys);
         self.free_pages.push(page_id);
     }
 
@@ -136,30 +145,21 @@ impl StorageManager {
             })
     }
 
-    /// Returns the id of the page whose signature is bundle `B`'s, creating it if needed.
-    pub(crate) fn find_or_create_page_for_bundle<B: ComponentBundle>(&mut self) -> u32 {
-        // A bundle's components are Rust ones, keyed by their `TypeId`s — in
-        // the same order, so the signature stays sorted.
-        let bundle_keys: Vec<ComponentKey> =
-            B::type_ids().into_iter().map(ComponentKey::Rust).collect();
-
-        if let Some(&page_id) = self.archetype_map.get(&bundle_keys) {
-            return page_id;
-        }
-
-        self.alloc_page(bundle_keys, B::create_columns())
-    }
-
-    /// Returns the id of the page whose signature is `signature`, creating it if needed.
+    /// Returns the id of the page of `domain` whose signature is `signature`, creating it if needed.
     ///
-    /// `signature` is sorted.
-    pub(crate) fn find_or_create_page_for_signature(&mut self, signature: &[ComponentKey]) -> u32 {
-        if let Some(&page_id) = self.archetype_map.get(signature) {
+    /// `signature` holds sorted keys, all of `domain`, and at least one.
+    pub(crate) fn find_or_create_page(
+        &mut self,
+        domain: SemanticDomain,
+        signature: &[ComponentKey],
+    ) -> u32 {
+        debug_assert!(!signature.is_empty(), "an entity with nothing has no row");
+        if let Some(&page_id) = self.archetype_map[domain.index()].get(signature) {
             return page_id;
         }
 
         let columns = self.registry.create_columns_for_signature(signature);
-        self.alloc_page(signature.to_vec(), columns)
+        self.alloc_page(domain, signature.to_vec(), columns)
     }
 }
 
@@ -169,6 +169,9 @@ mod tests {
 
     use super::*;
     use crate::ecs::Transform;
+
+    /// The domain of every page here: the index reads the components alone.
+    const DOMAIN: SemanticDomain = SemanticDomain::Spatial;
 
     /// The pages naming every key of `signature`, found by reading every page in use.
     fn by_reading_every_page(storage: &StorageManager, signature: &[ComponentKey]) -> Vec<u32> {
@@ -210,7 +213,7 @@ mod tests {
         };
         let ids: Vec<u32> = signatures
             .iter()
-            .map(|keys| storage.alloc_page(sorted(keys.clone()), ColumnMap::default()))
+            .map(|keys| storage.alloc_page(DOMAIN, sorted(keys.clone()), ColumnMap::default()))
             .collect();
         check(&storage, "allocated");
 
@@ -219,15 +222,15 @@ mod tests {
         check(&storage, "two freed");
 
         // The freed slots come back under other signatures, below pages in use.
-        storage.alloc_page(sorted(vec![a, c]), ColumnMap::default());
-        storage.alloc_page(vec![c], ColumnMap::default());
+        storage.alloc_page(DOMAIN, sorted(vec![a, c]), ColumnMap::default());
+        storage.alloc_page(DOMAIN, vec![c], ColumnMap::default());
         check(&storage, "slots reused");
     }
 
     #[test]
     fn an_unknown_component_and_an_empty_signature_match_no_page() {
         let mut storage = StorageManager::new(ComponentRegistry::default());
-        storage.alloc_page(vec![ComponentKey::named("A")], ColumnMap::default());
+        storage.alloc_page(DOMAIN, vec![ComponentKey::named("A")], ColumnMap::default());
         let unknown = [ComponentKey::named("Never")];
         assert_eq!(storage.pages_naming_all(&unknown).count(), 0);
         assert_eq!(storage.pages_naming_all(&[]).count(), 0);

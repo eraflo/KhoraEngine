@@ -566,11 +566,12 @@ fn a_relayout_reports_no_value_of_a_row_left_behind() {
     );
 }
 
-/// **A relayout reports no value of a component its entity dropped**: the
-/// entity leaves the domain of a declared component sharing its row with
-/// another domain's, so the row stays live, but the declared value is no one's.
+/// **A relayout reports no value of a component its entity dropped.**
+///
+/// The entity leaves the domain of a declared component and lives on in another; the
+/// row it left still holds the declared value, which is no one's.
 #[test]
-fn a_relayout_reports_no_value_of_a_component_dropped_from_a_shared_row() {
+fn a_relayout_reports_no_value_of_a_component_dropped_with_its_domain() {
     let mut world = World::new();
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<RenderId>(SemanticDomain::Render);

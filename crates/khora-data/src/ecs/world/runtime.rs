@@ -274,8 +274,7 @@ impl World {
     /// refuses, and every row of a new field, take the field's default.
     ///
     /// Returns every value a live row did not keep, by entity: a row a
-    /// migration left behind, or one its entity holds no more in the
-    /// component's domain, is no one's, and reported by no one.
+    /// migration left behind is no one's, and reported by no one.
     ///
     /// # Errors
     ///
@@ -330,13 +329,13 @@ impl World {
             .map(|&page_id| {
                 let page = &self.storage.pages[page_id as usize];
                 (0..page.row_count())
-                    .filter(|&row| self.holds_row(page.entities[row], key, page_id, row))
+                    .filter(|&row| self.is_live_row(page.entities[row], page_id, row))
                     .count()
             })
             .sum::<usize>();
         for (page_id, loss) in losses {
             let entity = self.storage.pages[page_id as usize].entities[loss.row];
-            if self.holds_row(entity, key, page_id, loss.row) {
+            if self.is_live_row(entity, page_id, loss.row) {
                 report.lost.push(LostValue {
                     entity,
                     field: loss.field,
@@ -604,14 +603,5 @@ impl World {
             }
         }
         removed
-    }
-
-    /// Returns whether `entity` holds component `key` at row `row` of page `page_id`.
-    ///
-    /// Read in the component's own domain: a row its entity keeps for another
-    /// domain's components holds this one for no one.
-    fn holds_row(&self, entity: EntityId, key: ComponentKey, page_id: u32, row: usize) -> bool {
-        self.row_location(entity, key)
-            .is_some_and(|(_, at)| at.page_id == page_id && at.row_index as usize == row)
     }
 }

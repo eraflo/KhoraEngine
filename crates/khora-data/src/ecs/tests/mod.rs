@@ -30,6 +30,7 @@ mod load_catalog;
 mod mut_guard;
 mod no_change_missed;
 mod observed_row_arrays;
+mod one_row_per_domain;
 mod page_ticks;
 mod query_driver;
 mod query_mut_aliasing;
@@ -1163,11 +1164,11 @@ fn read_only_query_does_not_move_the_domain_epoch() {
 
 // --- Multi-domain despawn ---
 //
-// A mixed-domain bundle is stored in one page, every domain of it addressing the same
-// `(page_id, row_index)`: a despawn swap-removes that row exactly once.
+// A bundle over two domains has a row in a page of each: a despawn swap-removes both, and
+// another entity takes the place left in each.
 
 /// Registers `Position`/`Velocity` (Spatial) and `RenderId` (Render) so a single
-/// bundle spans two domains within one page.
+/// bundle spans two domains.
 fn multi_domain_world() -> World {
     let mut world = World::new();
     world.register_component::<Position>(SemanticDomain::Spatial);
@@ -1332,8 +1333,7 @@ fn despawn_multi_domain_moves_every_domain_epoch() {
 // --- Page compaction (orphan-row reclamation) ---
 //
 // A migration leaves the old row in place. `World::run_compaction` reclaims the rows no
-// live entity references, keeps partial orphans (rows still live for another domain) and
-// repairs every domain of a moved survivor.
+// live entity references and repairs the location of a survivor it moves.
 
 /// `multi_domain_world` + a second Render component so a migration
 /// (`add_component`) can move an entity between Render pages.
@@ -1350,12 +1350,12 @@ fn total_rows(world: &World) -> usize {
 }
 
 #[test]
-fn compaction_reclaims_fully_dead_single_domain_row() {
+fn compaction_reclaims_the_dead_row_of_a_migration() {
     let mut world = compaction_world();
 
     // Single-domain (Render) entity in its own page {RenderId}. Adding another
     // Render component migrates the whole signature to a new page, leaving the
-    // old row fully dead (no domain references it).
+    // old row dead (nothing references it).
     let e = world.spawn(RenderId(10));
     world.add_component(e, RenderTag).expect("add_component");
 
@@ -1376,49 +1376,37 @@ fn compaction_reclaims_fully_dead_single_domain_row() {
     assert_eq!(total_rows(&world), 1, "the dead row was reclaimed");
 }
 
-#[test]
-fn compaction_preserves_partial_orphan_in_multi_domain_page() {
-    let mut world = compaction_world();
-
-    // Multi-domain entity in one page {Position, RenderId}. Dropping the Spatial
-    // domain (without migrating the rest) leaves the row still live for Render —
-    // a PARTIAL orphan (dead Position column, live RenderId) that compaction must
-    // NOT remove.
-    let e = world.spawn((Position(1), RenderId(10)));
-    assert!(world.remove_component_domain::<Position>(e).is_some());
-
-    let _ = world.run_compaction(16);
-
-    assert!(
-        world.get::<Position>(e).is_none(),
-        "the Spatial component was removed"
-    );
-    assert_eq!(
-        world.get::<RenderId>(e).copied(),
-        Some(RenderId(10)),
-        "the row was still live for Render and must not be reclaimed"
-    );
-    assert_eq!(world.query::<&RenderId>().count(), 1);
+/// `entity`'s row in `domain`, which it must have.
+fn row_of(
+    world: &World,
+    entity: khora_core::ecs::entity::EntityId,
+    domain: SemanticDomain,
+) -> crate::ecs::PageIndex {
+    clean_pages::location(world, entity, domain).expect("the entity has components in the domain")
 }
 
 #[test]
-fn compaction_repoints_all_domains_of_moved_survivor() {
+fn compaction_repoints_a_moved_survivor_in_its_domain_alone() {
     let mut world = compaction_world();
 
-    let a = world.spawn((Position(1), RenderId(10))); // P0 row 0
-    let b = world.spawn((Position(2), RenderId(20))); // P0 row 1
+    let a = world.spawn((Position(1), RenderId(10)));
+    let b = world.spawn((Position(2), RenderId(20)));
+    let place_left = row_of(&world, a, SemanticDomain::Render);
+    let spatial = [a, b].map(|entity| row_of(&world, entity, SemanticDomain::Spatial));
 
-    // Migrating `a` moves its WHOLE archetype row (both its Spatial and Render
-    // locations, faithful to the CRPECS archetype model) to a new page, so
-    // (P0, 0) becomes fully dead. `b` (P0, 1) stays live for both domains.
+    // `a` leaves its Render row; its Spatial one stays where it is.
     world.add_component(a, RenderTag).expect("migrate a");
 
     let _ = world.run_compaction(16);
 
-    // b was swap-moved into (P0, 0); BOTH its domain locations must be repaired.
+    // `b` was swap-moved into the place `a` left in Render, and moved nowhere else.
+    assert_eq!(row_of(&world, b, SemanticDomain::Render), place_left);
+    assert_eq!(
+        [a, b].map(|entity| row_of(&world, entity, SemanticDomain::Spatial)),
+        spatial
+    );
     assert_eq!(world.get::<Position>(b).copied(), Some(Position(2)));
     assert_eq!(world.get::<RenderId>(b).copied(), Some(RenderId(20)));
-    // a's whole archetype lives, co-located, in its new page.
     assert_eq!(world.get::<Position>(a).copied(), Some(Position(1)));
     assert_eq!(world.get::<RenderId>(a).copied(), Some(RenderId(10)));
 
@@ -1427,47 +1415,31 @@ fn compaction_repoints_all_domains_of_moved_survivor() {
 }
 
 #[test]
-fn migrating_a_multi_domain_entity_keeps_it_co_located_without_dead_columns() {
+fn a_migrated_multi_domain_entity_keeps_one_row_per_domain_once_compacted() {
     let mut world = compaction_world();
 
-    // Spawn a multi-domain entity, then add a component in an EXISTING domain
-    // (Render) — the whole archetype migrates. After compaction the entity must
-    // occupy exactly one live row and leave no dead columns behind.
+    // A component added in a domain the entity is already in: its row there migrates.
     let e = world.spawn((Position(1), RenderId(10)));
     world.add_component(e, RenderTag).expect("add_component");
 
     while world.run_compaction(16) > 0 {}
 
-    // Both domains resolve to the SAME (page, row): the entity stayed co-located.
-    let loc_spatial = world
-        .entities
-        .get(e.index as usize)
-        .and_then(|(_, m)| m.as_ref())
-        .unwrap()
-        .locations
-        .get(SemanticDomain::Spatial)
-        .unwrap();
-    let loc_render = world
-        .entities
-        .get(e.index as usize)
-        .and_then(|(_, m)| m.as_ref())
-        .unwrap()
-        .locations
-        .get(SemanticDomain::Render)
-        .unwrap();
-    assert_eq!(
-        loc_spatial, loc_render,
-        "a migrated multi-domain entity must stay in one page"
+    assert_ne!(
+        row_of(&world, e, SemanticDomain::Spatial).page_id,
+        row_of(&world, e, SemanticDomain::Render).page_id,
+        "each domain has pages of its own"
     );
-
-    // Exactly one physical row remains (no leftover partial-orphan spawn row).
-    assert_eq!(total_rows(&world), 1);
+    assert_eq!(
+        total_rows(&world),
+        2,
+        "the row left behind is gone, one per domain stays"
+    );
     assert_eq!(world.get::<Position>(e).copied(), Some(Position(1)));
     assert_eq!(world.get::<RenderId>(e).copied(), Some(RenderId(10)));
 }
 
 #[test]
-fn compaction_moves_page_domains_only_when_a_row_is_removed() {
+fn compaction_moves_its_pages_domain_only_when_a_row_is_removed() {
     let mut world = compaction_world();
     let e = world.spawn(RenderId(10));
     world.add_component(e, RenderTag).expect("add_component");
@@ -1774,7 +1746,7 @@ fn compaction_repoints_live_row_of_orphan_owner_in_same_page() {
     assert_eq!(total_rows(&world), 0);
 }
 
-// --- Orphans vs. multi-domain pages, recycled indices, churn ---
+// --- Orphans vs. multi-domain entities, recycled indices, churn ---
 
 #[test]
 fn multi_domain_entity_migrating_back_is_repointed_on_neighbour_despawn() {
@@ -1785,18 +1757,24 @@ fn multi_domain_entity_migrating_back_is_repointed_on_neighbour_despawn() {
     world
         .remove_component::<RenderTag>(e)
         .expect("remove_component");
-    // P = [x, e_orphan, e_live]; both of e's domains point at (P, 2).
+    // Spatial = [x, e], Render = [x, e_orphan, e_live].
 
-    // Despawning x moves e's live row (old last row) into row 0: BOTH domain
-    // locations must follow, although e also owns the orphan at row 1.
+    // Despawning x moves e's live row into row 0 of each page: both locations must
+    // follow, although e also owns the orphan at row 1 of the Render one.
+    let places_left =
+        [SemanticDomain::Spatial, SemanticDomain::Render].map(|domain| row_of(&world, x, domain));
     assert!(world.despawn(x));
+    assert_eq!(
+        [SemanticDomain::Spatial, SemanticDomain::Render].map(|domain| row_of(&world, e, domain)),
+        places_left
+    );
     assert_eq!(world.get::<Position>(e).copied(), Some(Position(1)));
     assert_eq!(world.get::<RenderId>(e).copied(), Some(RenderId(10)));
     assert_eq!(world.query::<&Position>().count(), 1);
     assert_eq!(world.query::<&RenderId>().count(), 1);
 
     while world.run_compaction(16) > 0 {}
-    assert_eq!(total_rows(&world), 1);
+    assert_eq!(total_rows(&world), 2, "one row in each domain");
     assert_eq!(world.get::<Position>(e).copied(), Some(Position(1)));
     assert_eq!(world.get::<RenderId>(e).copied(), Some(RenderId(10)));
     assert!(world.despawn(e));
@@ -1983,7 +1961,12 @@ fn model_based_churn_with_partial_compaction() {
     }
 
     while world.run_compaction(16) > 0 {}
-    assert_eq!(total_rows(&world), live.len(), "no orphan rows after drain");
+    let with_pos = live.iter().filter(|(_, m)| m.pos.is_some()).count();
+    assert_eq!(
+        total_rows(&world),
+        live.len() + with_pos,
+        "after drain, a Render row each and a Spatial one for those with a Position"
+    );
     for (e, m) in &live {
         assert_eq!(world.get::<RenderId>(*e).map(|r| r.0), Some(m.id));
     }
@@ -2249,53 +2232,49 @@ fn native_without_filter_sees_component_in_other_domain_page() {
     assert_eq!(n, 0, "entity with RenderTag passed Without<RenderTag>");
 }
 
-/// Spawns `co` co-located in one page across Spatial + Render, and `split`
-/// whose Spatial and Render rows live in different pages.
-fn two_layout_world() -> (
+/// Spawns `bundled`, a `Position` and a `RenderId` at once, then `grown`, a `Position`
+/// given a `RenderTag` after: two entities over Spatial and Render.
+fn bundled_and_grown_world() -> (
     World,
     khora_core::ecs::entity::EntityId,
     khora_core::ecs::entity::EntityId,
 ) {
     let mut world = compaction_world();
-    let co = world.spawn((Position(1), RenderId(10)));
-    let split = world.spawn(Position(2));
+    let bundled = world.spawn((Position(1), RenderId(10)));
+    let grown = world.spawn(Position(2));
     world
-        .add_component(split, RenderTag)
+        .add_component(grown, RenderTag)
         .expect("add_component");
-    (world, co, split)
+    (world, bundled, grown)
 }
 
 #[test]
 fn entity_id_only_query_yields_each_multi_domain_entity_once() {
     use khora_core::ecs::entity::EntityId;
-    let (world, co, split) = two_layout_world();
+    let (world, bundled, grown) = bundled_and_grown_world();
     let mut ids: Vec<EntityId> = world.query::<EntityId>().collect();
     ids.sort_by_key(|id| id.index);
-    assert_eq!(ids, vec![co, split]);
+    assert_eq!(ids, vec![bundled, grown]);
 }
 
 #[test]
 fn entity_id_only_query_mut_yields_each_entity_once() {
     use khora_core::ecs::entity::EntityId;
-    let (mut world, co, split) = two_layout_world();
+    let (mut world, bundled, grown) = bundled_and_grown_world();
     let mut ids: Vec<EntityId> = world.query_mut::<EntityId>().collect();
     ids.sort_by_key(|id| id.index);
-    assert_eq!(ids, vec![co, split]);
+    assert_eq!(ids, vec![bundled, grown]);
 }
 
 #[test]
 fn component_less_without_filter_checks_every_domain() {
     use khora_core::ecs::entity::EntityId;
-    let (world, co, _split) = two_layout_world();
+    let (world, bundled, _grown) = bundled_and_grown_world();
     let ids: Vec<EntityId> = world
         .query::<(EntityId, Without<RenderTag>)>()
         .map(|(id, _)| id)
         .collect();
-    assert_eq!(
-        ids,
-        vec![co],
-        "split entity carries RenderTag in its Render page"
-    );
+    assert_eq!(ids, vec![bundled], "grown carries RenderTag");
 }
 
 #[test]
@@ -2314,35 +2293,35 @@ fn component_less_option_term_reads_the_entity_live_row() {
 
 #[test]
 fn component_less_query_mut_writes_through_option_term() {
-    let (mut world, co, split) = two_layout_world();
+    let (mut world, bundled, grown) = bundled_and_grown_world();
     for (_, pos) in world.query_mut::<(khora_core::ecs::entity::EntityId, Option<&mut Position>)>()
     {
         if let Some(mut pos) = pos {
             pos.0 += 100;
         }
     }
-    assert_eq!(world.get::<Position>(co).map(|p| p.0), Some(101));
-    assert_eq!(world.get::<Position>(split).map(|p| p.0), Some(102));
+    assert_eq!(world.get::<Position>(bundled).map(|p| p.0), Some(101));
+    assert_eq!(world.get::<Position>(grown).map(|p| p.0), Some(102));
 }
 
 #[test]
 fn native_without_filter_keeps_entities_lacking_the_component() {
     use khora_core::ecs::entity::EntityId;
-    let (world, co, _split) = two_layout_world();
+    let (world, bundled, _grown) = bundled_and_grown_world();
     let ids: Vec<EntityId> = world
         .query::<(EntityId, &Position, Without<RenderTag>)>()
         .map(|(id, _, _)| id)
         .collect();
-    assert_eq!(ids, vec![co]);
+    assert_eq!(ids, vec![bundled]);
 }
 
 #[test]
 fn native_query_mut_without_filter_sees_component_in_other_domain_page() {
-    let (mut world, _co, _split) = two_layout_world();
+    let (mut world, _bundled, _grown) = bundled_and_grown_world();
     let n = world
         .query_mut::<(&mut Position, Without<RenderTag>)>()
         .count();
-    assert_eq!(n, 1, "only the co-located entity lacks RenderTag");
+    assert_eq!(n, 1, "only the bundled entity lacks RenderTag");
 }
 
 // --- Edge cases: entity scans, foreign `Without`, `Option` joins ---
@@ -2393,7 +2372,7 @@ fn entity_scan_yields_recycled_index_with_live_generation() {
 #[test]
 fn native_without_same_and_foreign_domain_combined() {
     use khora_core::ecs::entity::EntityId;
-    let (mut world, co, _split) = two_layout_world();
+    let (mut world, bundled, _grown) = bundled_and_grown_world();
     let plain = world.spawn(Position(3));
     let _moving = world.spawn((Position(4), Velocity(1)));
     let mut ids: Vec<EntityId> = world
@@ -2401,25 +2380,29 @@ fn native_without_same_and_foreign_domain_combined() {
         .map(|(id, ..)| id)
         .collect();
     ids.sort_by_key(|id| id.index);
-    assert_eq!(ids, vec![co, plain]);
+    assert_eq!(ids, vec![bundled, plain]);
 }
 
 #[test]
 fn native_multiple_foreign_withouts() {
     use khora_core::ecs::entity::EntityId;
-    let (mut world, _co, _split) = two_layout_world();
+    let (mut world, _bundled, _grown) = bundled_and_grown_world();
     let plain = world.spawn(Position(3));
     let mut ids: Vec<EntityId> = world
         .query::<(EntityId, &Position, Without<RenderTag>, Without<RenderId>)>()
         .map(|(id, ..)| id)
         .collect();
     ids.sort_by_key(|id| id.index);
-    assert_eq!(ids, vec![plain], "co has RenderId, split has RenderTag");
+    assert_eq!(
+        ids,
+        vec![plain],
+        "bundled has RenderId, grown has RenderTag"
+    );
 }
 
 #[test]
 fn native_without_unregistered_type_excludes_nothing() {
-    let (world, _co, _split) = two_layout_world();
+    let (world, _bundled, _grown) = bundled_and_grown_world();
     let n = world
         .query::<(&Position, Without<NonCopyableComponent>)>()
         .count();
@@ -2428,7 +2411,7 @@ fn native_without_unregistered_type_excludes_nothing() {
 
 #[test]
 fn plan_cache_shared_between_filtered_and_unfiltered_queries() {
-    let (world, _co, _split) = two_layout_world();
+    let (world, _bundled, _grown) = bundled_and_grown_world();
     assert_eq!(world.query::<&Position>().count(), 2);
     assert_eq!(world.query::<(&Position, Without<RenderTag>)>().count(), 1);
     assert_eq!(world.query::<&Position>().count(), 2);
@@ -2438,38 +2421,38 @@ fn plan_cache_shared_between_filtered_and_unfiltered_queries() {
 #[test]
 fn native_without_tracks_foreign_component_removal_and_migration() {
     use khora_core::ecs::entity::EntityId;
-    let (mut world, co, split) = two_layout_world();
-    // Migrate split's Render row (orphan left in the {RenderTag} page): still excluded.
-    world.add_component(split, RenderId(5)).expect("add");
+    let (mut world, bundled, grown) = bundled_and_grown_world();
+    // Migrate grown's Render row (orphan left in the {RenderTag} page): still excluded.
+    world.add_component(grown, RenderId(5)).expect("add");
     let ids: Vec<EntityId> = world
         .query::<(EntityId, &Position, Without<RenderTag>)>()
         .map(|(id, ..)| id)
         .collect();
-    assert_eq!(ids, vec![co]);
-    // Drop RenderTag: split now passes, even though orphan rows still hold it.
-    world.remove_component::<RenderTag>(split).expect("remove");
+    assert_eq!(ids, vec![bundled]);
+    // Drop RenderTag: grown now passes, even though orphan rows still hold it.
+    world.remove_component::<RenderTag>(grown).expect("remove");
     let mut ids: Vec<EntityId> = world
         .query::<(EntityId, &Position, Without<RenderTag>)>()
         .map(|(id, ..)| id)
         .collect();
     ids.sort_by_key(|id| id.index);
-    assert_eq!(ids, vec![co, split]);
+    assert_eq!(ids, vec![bundled, grown]);
 }
 
 #[test]
-fn entity_scan_after_colocated_component_removed() {
+fn entity_scan_after_a_bundled_component_is_removed() {
     use khora_core::ecs::entity::EntityId;
-    let (mut world, co, _split) = two_layout_world();
-    world.remove_component::<RenderId>(co).expect("remove");
+    let (mut world, bundled, _grown) = bundled_and_grown_world();
+    world.remove_component::<RenderId>(bundled).expect("remove");
     let rows: Vec<(EntityId, bool)> = world
         .query::<(EntityId, Option<&RenderId>)>()
         .map(|(id, r)| (id, r.is_some()))
-        .filter(|(id, _)| *id == co)
+        .filter(|(id, _)| *id == bundled)
         .collect();
-    assert_eq!(rows, vec![(co, false)]);
+    assert_eq!(rows, vec![(bundled, false)]);
     assert!(world
         .query::<(EntityId, Without<RenderId>)>()
-        .any(|(id, _)| id == co));
+        .any(|(id, _)| id == bundled));
 }
 
 #[test]
@@ -2492,7 +2475,7 @@ fn transversal_option_term_in_domain_entity_lacks() {
 
 #[test]
 fn native_option_term_reads_foreign_domain_row() {
-    let (world, _co, _split) = two_layout_world();
+    let (world, _bundled, _grown) = bundled_and_grown_world();
     let mut rows: Vec<(i32, bool)> = world
         .query::<(&Position, Option<&RenderTag>)>()
         .map(|(p, t)| (p.0, t.is_some()))
@@ -2501,7 +2484,7 @@ fn native_option_term_reads_foreign_domain_row() {
     assert_eq!(
         rows,
         vec![(1, false), (2, true)],
-        "split's RenderTag not seen"
+        "grown's RenderTag not seen"
     );
 }
 
@@ -2553,13 +2536,12 @@ fn native_foreign_option_term_skips_orphan_rows() {
 // --- Native foreign `Option` terms: layouts, aliasing, filters, epochs ---
 
 #[test]
-fn native_foreign_option_reads_live_row_not_stale_colocated_copy() {
+fn native_foreign_option_reads_the_live_row_not_the_one_left_behind() {
     let mut world = compaction_world();
-    let co = world.spawn((Position(1), RenderId(10)));
-    // Migrates co's Render row out of the co-located page, which keeps a stale
-    // RenderId(10) in its partial-orphan row.
-    world.add_component(co, RenderTag).expect("add");
-    world.get_mut::<RenderId>(co).expect("render id").0 = 20;
+    let bundled = world.spawn((Position(1), RenderId(10)));
+    // Migrates its Render row out of its page, which keeps a stale RenderId(10).
+    world.add_component(bundled, RenderTag).expect("add");
+    world.get_mut::<RenderId>(bundled).expect("render id").0 = 20;
     let rows: Vec<(i32, Option<i32>)> = world
         .query::<(&Position, Option<&RenderId>)>()
         .map(|(p, r)| (p.0, r.map(|r| r.0)))
@@ -2568,16 +2550,18 @@ fn native_foreign_option_reads_live_row_not_stale_colocated_copy() {
 }
 
 #[test]
-fn native_foreign_option_and_without_keep_entity_whose_colocated_component_was_removed() {
+fn native_foreign_option_and_without_keep_entity_whose_bundled_component_was_removed() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
-    let co = world.spawn((Position(1), RenderTag));
-    world.remove_component::<RenderTag>(co).expect("remove");
+    let bundled = world.spawn((Position(1), RenderTag));
+    world
+        .remove_component::<RenderTag>(bundled)
+        .expect("remove");
     let rows: Vec<(EntityId, bool)> = world
         .query::<(EntityId, &Position, Option<&RenderId>, Without<RenderTag>)>()
         .map(|(id, _, r, _)| (id, r.is_some()))
         .collect();
-    assert_eq!(rows, vec![(co, false)], "co no longer has RenderTag");
+    assert_eq!(rows, vec![(bundled, false)], "its RenderTag was removed");
 }
 
 #[test]
@@ -2597,33 +2581,33 @@ fn native_unregistered_driver_with_registered_option_yields_nothing() {
 }
 
 #[test]
-fn native_query_mut_colocated_mut_and_foreign_option_mut_both_write() {
+fn native_query_mut_and_foreign_option_mut_of_a_bundle_both_write() {
     let mut world = compaction_world();
-    let co = world.spawn((Position(1), RenderId(10)));
+    let bundled = world.spawn((Position(1), RenderId(10)));
     for (mut p, r) in world.query_mut::<(&mut Position, Option<&mut RenderId>)>() {
         p.0 += 1;
         if let Some(mut r) = r {
             r.0 += 1;
         }
     }
-    assert_eq!(world.get::<Position>(co).copied(), Some(Position(2)));
-    assert_eq!(world.get::<RenderId>(co).copied(), Some(RenderId(11)));
+    assert_eq!(world.get::<Position>(bundled).copied(), Some(Position(2)));
+    assert_eq!(world.get::<RenderId>(bundled).copied(), Some(RenderId(11)));
 }
 
 #[test]
-fn native_query_mut_mixed_terms_across_layouts_write_each_entity_once() {
+fn native_query_mut_with_every_kind_of_term_writes_each_entity_once() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
-    let co = world.spawn((Position(1), Velocity(0), RenderId(10)));
-    let split = world.spawn((Position(2), Velocity(0)));
-    world.add_component(split, RenderId(20)).expect("add");
+    let bundled = world.spawn((Position(1), Velocity(0), RenderId(10)));
+    let grown = world.spawn((Position(2), Velocity(0)));
+    world.add_component(grown, RenderId(20)).expect("add");
     let tagged = world.spawn((Position(3), Velocity(0)));
     world.add_component(tagged, RenderTag).expect("add");
     let bare = world.spawn((Position(4), Velocity(0)));
-    // Leaves orphan rows in the Spatial and Render pages of `split`.
+    // Leaves orphan rows in the Spatial and Render pages of `grown`.
     world.register_component::<NonCopyableComponent>(SemanticDomain::Spatial);
     world
-        .add_component(split, NonCopyableComponent("n".into()))
+        .add_component(grown, NonCopyableComponent("n".into()))
         .expect("add");
     let e = world.spawn(Position(9));
     world.add_component(e, Velocity(0)).expect("add");
@@ -2650,13 +2634,13 @@ fn native_query_mut_mixed_terms_across_layouts_write_each_entity_once() {
     }
     assert!(world.domain_epoch(SemanticDomain::Render) > render_before);
     seen.sort_by_key(|id| id.index);
-    assert_eq!(seen, vec![co, split, bare]);
-    assert_eq!(world.get::<Velocity>(co).copied(), Some(Velocity(1)));
-    assert_eq!(world.get::<Velocity>(split).copied(), Some(Velocity(2)));
+    assert_eq!(seen, vec![bundled, grown, bare]);
+    assert_eq!(world.get::<Velocity>(bundled).copied(), Some(Velocity(1)));
+    assert_eq!(world.get::<Velocity>(grown).copied(), Some(Velocity(2)));
     assert_eq!(world.get::<Velocity>(tagged).copied(), Some(Velocity(0)));
     assert_eq!(world.get::<Velocity>(bare).copied(), Some(Velocity(4)));
-    assert_eq!(world.get::<RenderId>(co).copied(), Some(RenderId(11)));
-    assert_eq!(world.get::<RenderId>(split).copied(), Some(RenderId(21)));
+    assert_eq!(world.get::<RenderId>(bundled).copied(), Some(RenderId(11)));
+    assert_eq!(world.get::<RenderId>(grown).copied(), Some(RenderId(21)));
     assert_eq!(world.get::<RenderId>(e).copied(), Some(RenderId(90)));
 }
 

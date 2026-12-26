@@ -106,7 +106,7 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
 
                 // A migration leaves the source page's signature unchanged, so
                 // an entity can appear in a matched page it has left.
-                if is_dead_row(world, page_id, row, self.walk.driver_domain) {
+                if is_dead_row(world, page_id, row) {
                     continue;
                 }
                 if !Q::row_passes(page, row, self.since) {
@@ -197,7 +197,7 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
                 // the bitset is keyed by entity index only, so it still matches
                 // an orphan row of a live entity (a duplicate item) and a dead
                 // orphan whose index was recycled (a dead `EntityId`).
-                if is_dead_row(world, page_id, row, self.walk.driver_domain) {
+                if is_dead_row(world, page_id, row) {
                     continue;
                 }
 

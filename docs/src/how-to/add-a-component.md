@@ -22,7 +22,8 @@ inspector with no list to edit.
 Give it a **domain** with `#[component(domain = …)]`: `Spatial`, `Render`,
 `Audio`, `Physics`, `Ui` or `Script`. The domain decides which pages store it and
 whose cached Views a change to it invalidates. It is not optional in practice: a
-component with no domain is not registered, and `World::spawn` refuses it.
+component with no domain is not registered, and `World::spawn` refuses it. You can
+change it later: a scene does not record it, and the scenes already saved still open.
 
 ```rust
 use khora_core::math::Vec3; // engine math types only — never raw glam

@@ -16,7 +16,7 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use super::{live_metadata, FetchContext, WorldQuery};
+use super::{live_location, live_metadata, FetchContext, WorldQuery};
 use crate::ecs::{page::ComponentPage, Component, ComponentKey, World};
 use std::{any::TypeId, marker::PhantomData};
 
@@ -53,15 +53,13 @@ impl<T: Component> WorldQuery for Without<T> {
         // `world` to point to a `World` valid for `'a`; the `Query`/`QueryMut`
         // callers always pass a pointer derived from their live borrow.
         let world = unsafe { &*world };
-        let metadata = live_metadata(world, entity_id)?;
-
-        // `T` may sit in any of the entity's pages, whatever its domain.
-        for (_, location) in metadata.locations.iter() {
-            let page = &world.storage.pages[location.page_id as usize];
-            if page.keys.binary_search(&ComponentKey::of::<T>()).is_ok() {
-                return None;
-            }
-        }
-        Some(())
+        live_metadata(world, entity_id)?;
+        let holds = live_location::<T>(world, entity_id).is_some_and(|location| {
+            world.storage.pages[location.page_id as usize]
+                .keys
+                .binary_search(&ComponentKey::of::<T>())
+                .is_ok()
+        });
+        (!holds).then_some(())
     }
 }

@@ -570,66 +570,9 @@ fn render_order(world: &World) -> Vec<EntityId> {
         .collect()
 }
 
-/// **A migration moves every domain its row carries**, or a view keyed on the other domain's
-/// epoch is served in the old order.
-///
-/// A mixed bundle's row holds two domains' columns in one page, and moves whole.
-#[test]
-fn a_migration_raises_the_epoch_of_every_domain_its_row_carries() {
-    let mut world = world();
-    let a = world.spawn((Position(1), RenderId(1)));
-    let b = world.spawn(RenderId(2));
-    next_run(&mut world);
-    let (order, render) = (
-        render_order(&world),
-        world.domain_epoch(SemanticDomain::Render),
-    );
-    let from = location(&world, a, SemanticDomain::Render).page_id;
-
-    // A Spatial component: the row holding a's RenderId moves with it.
-    world.add_component(a, Velocity(3)).expect("add");
-
-    assert_ne!(
-        location(&world, a, SemanticDomain::Render).page_id,
-        from,
-        "a's Render row changed page"
-    );
-    assert_ne!(render_order(&world), order, "the Render rows changed order");
-    assert_eq!(order, vec![a, b]);
-    assert!(
-        world.domain_epoch(SemanticDomain::Render) > render,
-        "the Render rows changed order, its epoch must rise past {render}, it reads {}",
-        world.domain_epoch(SemanticDomain::Render)
-    );
-}
-
-/// **A removal moves every domain its row carries**, as an addition does.
-#[test]
-fn a_removal_raises_the_epoch_of_every_domain_its_row_carries() {
-    let mut world = world();
-    let a = world.spawn((Position(1), Velocity(1), RenderId(1)));
-    let b = world.spawn(RenderId(2));
-    next_run(&mut world);
-    let (order, render) = (
-        render_order(&world),
-        world.domain_epoch(SemanticDomain::Render),
-    );
-
-    // A Spatial component: the row holding a's RenderId moves with it.
-    world.remove_component::<Velocity>(a).expect("remove");
-
-    assert_ne!(render_order(&world), order, "the Render rows changed order");
-    assert_eq!(order, vec![a, b]);
-    assert!(
-        world.domain_epoch(SemanticDomain::Render) > render,
-        "the Render rows changed order, its epoch must rise past {render}, it reads {}",
-        world.domain_epoch(SemanticDomain::Render)
-    );
-}
-
 /// **A despawn moves every domain whose rows its swap-remove moves.**
 ///
-/// The row of an entity in two domains goes; another entity's live row, in both, takes its place.
+/// An entity's row in each of its two domains goes; another entity's live row takes its place there.
 #[test]
 fn a_despawn_raises_the_epoch_of_every_domain_whose_rows_it_moves() {
     let mut world = world();

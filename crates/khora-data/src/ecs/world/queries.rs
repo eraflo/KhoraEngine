@@ -72,6 +72,12 @@ impl World {
     fn start_walk<Q: WorldQuery>(&self) -> QueryWalk {
         let type_ids = Q::type_ids();
         let walk = self.query_walk(&type_ids, &Q::without_type_ids(), &Q::optional_type_ids());
+        debug_assert!(
+            walk.pages.iter().all(|&page_id| {
+                Some(self.storage.pages[page_id as usize].domain) == walk.driver_domain
+            }),
+            "a query walks the pages of its driver domain alone"
+        );
         let rows_scanned = walk
             .pages
             .iter()
@@ -118,7 +124,9 @@ impl World {
         let mut fewest = None;
         for domain in named() {
             let part = &parts[domain.index()];
-            if let Some((rows, matching)) = self.matching_pages(part, without_type_ids, fewest) {
+            if let Some((rows, matching)) =
+                self.matching_pages(domain, part, without_type_ids, fewest)
+            {
                 (fewest, driver_domain, pages) = (Some(rows), Some(domain), matching);
             }
         }
@@ -181,12 +189,13 @@ impl World {
         }
     }
 
-    /// Returns the pages holding every key of `signature` and none of `without_type_ids`,
+    /// Returns `domain`'s pages holding every key of `signature` and none of `without_type_ids`,
     /// after the number of rows they hold.
     ///
     /// `None` as soon as that number reaches `below`: another domain walks fewer.
     fn matching_pages(
         &self,
+        domain: SemanticDomain,
         signature: &[ComponentKey],
         without_type_ids: &[TypeId],
         below: Option<usize>,
@@ -199,7 +208,8 @@ impl World {
                     .binary_search(&ComponentKey::Rust(*type_id))
                     .is_ok()
             });
-            if excluded {
+            // A page of the domain a component was moved out of holds dead rows alone.
+            if excluded || page.domain != domain {
                 continue;
             }
             rows += page.row_count();

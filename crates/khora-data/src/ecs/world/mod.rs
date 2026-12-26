@@ -15,6 +15,7 @@
 //! The heart of the CRPECS: the `World` struct.
 
 use std::any::TypeId;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use khora_core::ecs::entity::EntityId;
 
@@ -22,7 +23,7 @@ use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::entity_store::EntityStore;
 use crate::ecs::page::PageIndex;
 use crate::ecs::storage::StorageManager;
-use crate::ecs::{ComponentBundle, ComponentKey, LayoutPolicy, SemanticDomain};
+use crate::ecs::{ComponentBundle, ComponentKey, LayoutPolicy, NewRows, SemanticDomain};
 
 mod clock;
 mod column_write;
@@ -115,16 +116,10 @@ impl World {
         entity
     }
 
-    fn find_or_create_page_for_bundle<B: ComponentBundle>(&mut self) -> u32 {
-        self.storage.find_or_create_page_for_bundle::<B>()
-    }
-
-    /// Removes the row at `location` by swap, repointing the moved entity's locations at it.
+    /// Removes the row at `location` by swap, repointing the moved entity's location at it.
     ///
-    /// Takes a row, not an entity: whose row it was never matters. Every
-    /// location of the moved entity that addressed the old last row is
-    /// repointed, one per domain of a mixed-domain bundle. A moved migration
-    /// orphan whose owner is dead is left for compaction.
+    /// Takes a row, not an entity: whose row it was never matters. A moved
+    /// orphan has no location to repoint, and is left for compaction.
     fn remove_from_page(&mut self, location: PageIndex) {
         let page = &mut self.storage.pages[location.page_id as usize];
         if page.entities.is_empty() {
@@ -133,6 +128,7 @@ impl World {
 
         let old_last_row = (page.entities.len() - 1) as u32;
         let moved_entity = page.entities[old_last_row as usize];
+        let domain = page.domain;
         page.swap_remove_row(location.row_index);
         self.note_page_changed(location.page_id);
 
@@ -150,13 +146,10 @@ impl World {
                 page_id: location.page_id,
                 row_index: old_last_row,
             };
-            metadata.locations.repoint(old_last, location);
+            if metadata.locations.get(domain) == Some(old_last) {
+                metadata.locations.insert(domain, location);
+            }
         }
-    }
-
-    /// Finds or creates the page of `signature`, sorted component keys.
-    fn find_or_create_page_for_signature(&mut self, signature: &[ComponentKey]) -> u32 {
-        self.storage.find_or_create_page_for_signature(signature)
     }
 
     /// Creates a new, empty `World` with pre-registered internal component types.
@@ -300,44 +293,13 @@ impl World {
         Ok(entity_id)
     }
 
-    /// Places a freshly allocated entity, with nothing on it.
-    pub(crate) fn place_empty(&mut self, entity_id: EntityId) {
-        self.place(entity_id, ());
-    }
-
-    /// Stores `bundle` as the row of an entity whose id is already allocated.
-    fn place<B: ComponentBundle>(&mut self, entity_id: EntityId, bundle: B) {
-        let page_id = self.find_or_create_page_for_bundle::<B>();
-
-        let row_index;
-        {
-            let page = &mut self.storage.pages[page_id as usize];
-            row_index = page.entities.len() as u32;
-            // SAFETY: `page` was just resolved by `find_or_create_page_for_bundle::<B>()`
-            // (line above), which guarantees its column layout matches `B::component_types()`.
-            // `bundle.add_to_page` requires that every column type in the bundle has a
-            // matching column on the page; that invariant is upheld by the page-discovery
-            // step. Exclusive access is held via `&mut page`.
-            unsafe {
-                bundle.add_to_page(page);
-            }
-            let now = self.clock.tick;
-            page.add_entity(entity_id, &self.clock.observed, |_| now);
-        }
-        self.note_page_changed(page_id);
-
-        let location = PageIndex { page_id, row_index };
-        let metadata = self
-            .entities
-            .get_metadata_mut(entity_id)
-            .expect("the caller allocated `entity_id`");
-        B::update_metadata(metadata, location, &self.storage.registry);
-
-        let locations = metadata.locations;
-        for (domain, _) in locations.iter() {
-            self.storage.domain_bitsets[domain.index()].set(entity_id.index);
-            self.bump_domain_epoch(domain);
-        }
+    /// Stores `bundle`, whose components are registered, as the rows of the just-allocated `entity`.
+    fn place<B: ComponentBundle>(&mut self, entity: EntityId, bundle: B) {
+        // A bundle's components are Rust ones, keyed by their `TypeId`s, in
+        // the same order: the signature stays sorted.
+        let signature = B::type_ids().into_iter().map(ComponentKey::Rust);
+        let placed = self.place_row(entity, signature, |rows| bundle.push_into(rows));
+        debug_assert!(placed, "{entity:?} was just allocated");
     }
 
     /// Returns the page column holding `entity`'s component `type_id`, and its row there.
@@ -361,55 +323,84 @@ impl World {
         Some((column.as_ref(), location.row_index as usize))
     }
 
-    /// Places a row for `entity` in the page of a run-time `signature`, as a spawn does.
+    /// Writes one row for `entity` in each domain `signature` names a component of.
     ///
-    /// `signature` holds sorted, deduped keys of registered components; `fill`
-    /// pushes exactly one value into each column. Returns `false`, touching
-    /// nothing, when `entity` is not alive, a key is not registered, or the
-    /// entity already holds a component of one of the signature's domains.
+    /// `signature` holds sorted, deduped keys of registered components, and
+    /// `push` pushes exactly one value into each one's column; an empty one
+    /// writes nothing. Returns `false`, touching nothing, when `entity` is not
+    /// alive, a key is not registered, or the entity already has a row in one
+    /// of those domains.
     pub(crate) fn place_row(
         &mut self,
         entity: EntityId,
-        signature: &[ComponentKey],
-        fill: impl FnOnce(&mut crate::ecs::page::ComponentPage),
+        signature: impl IntoIterator<Item = ComponentKey>,
+        push: impl FnOnce(&mut NewRows<'_>),
     ) -> bool {
-        let mut domains = Vec::with_capacity(signature.len());
+        let mut parts: [Vec<ComponentKey>; SemanticDomain::COUNT] = Default::default();
         for key in signature {
-            let Some(domain) = self.storage.registry.domain_of(*key) else {
+            let Some(domain) = self.storage.registry.domain_of(key) else {
                 return false;
             };
-            if !domains.contains(&domain) {
-                domains.push(domain);
-            }
+            parts[domain.index()].push(key);
         }
+        let named = || {
+            SemanticDomain::ALL
+                .into_iter()
+                .filter(|domain| !parts[domain.index()].is_empty())
+        };
         match self.entities.get(entity.index as usize) {
             Some((id, Some(metadata)))
-                if *id == entity && domains.iter().all(|d| !metadata.locations.contains(*d)) => {}
+                if *id == entity && named().all(|d| !metadata.locations.contains(d)) => {}
             _ => return false,
         }
 
-        let page_id = self.find_or_create_page_for_signature(signature);
-        let row_index = {
+        let mut taken = [None; SemanticDomain::COUNT];
+        for domain in named() {
+            let page_id = self
+                .storage
+                .find_or_create_page(domain, &parts[domain.index()]);
+            taken[domain.index()] = Some(page_id);
+        }
+        push(&mut NewRows::new(
+            &mut self.storage.pages,
+            taken,
+            &self.storage.registry,
+        ));
+
+        let now = self.clock.tick;
+        for domain in named() {
+            let Some(page_id) = taken[domain.index()] else {
+                continue;
+            };
             let page = &mut self.storage.pages[page_id as usize];
             let row_index = page.entities.len() as u32;
-            fill(page);
-            let now = self.clock.tick;
             page.add_entity(entity, &self.clock.observed, |_| now);
-            row_index
-        };
-        self.note_page_changed(page_id);
-
-        let location = PageIndex { page_id, row_index };
-        if let Some(metadata) = self.entities.get_metadata_mut(entity) {
-            for domain in &domains {
-                metadata.locations.insert(*domain, location);
+            self.note_page_changed(page_id);
+            if let Some(metadata) = self.entities.get_metadata_mut(entity) {
+                let location = PageIndex { page_id, row_index };
+                metadata.locations.insert(domain, location);
             }
-        }
-        for domain in domains {
             self.storage.domain_bitsets[domain.index()].set(entity.index);
-            self.bump_domain_epoch(domain);
         }
         true
+    }
+
+    /// Returns whether row `row` of page `page_id` is `entity`'s own row in the page's domain.
+    ///
+    /// A migration leaves the old row in place until compaction, still naming
+    /// its entity: only the row the entity's location names is real. A dead
+    /// entity's row is never live, even once its index is recycled.
+    #[inline]
+    pub(crate) fn is_live_row(&self, entity: EntityId, page_id: u32, row: usize) -> bool {
+        let Some((id, Some(metadata))) = self.entities.get(entity.index as usize) else {
+            return false;
+        };
+        let domain = self.storage.pages[page_id as usize].domain;
+        *id == entity
+            && metadata
+                .locations
+                .get(domain)
+                .is_some_and(|at| at.page_id == page_id && at.row_index as usize == row)
     }
 
     /// Returns whether `entity_id` names a live entity, generation included.
@@ -435,14 +426,22 @@ impl World {
         self.forget_identity(entity_id);
 
         let locations = metadata.locations;
-        for (at, (domain, location)) in locations.iter().enumerate() {
-            // A row shared by several domains is removed once, or the second
-            // pass would remove the row of the survivor moved into its place.
-            if !locations.iter().take(at).any(|(_, seen)| seen == location) {
+        for (domain, _) in locations.iter() {
+            self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
+        }
+        let mut rows = locations.iter().map(|(_, location)| location);
+        let removed = catch_unwind(AssertUnwindSafe(|| {
+            for location in rows.by_ref() {
                 self.remove_from_page(location);
             }
-            self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
-            self.bump_domain_epoch(domain);
+        }));
+        if let Err(panic) = removed {
+            // A component's drop panicked: the rows of the domains not
+            // reached yet are left for compaction, never live on a clean page.
+            for location in rows {
+                self.orphan_row(location.page_id);
+            }
+            resume_unwind(panic);
         }
         true
     }

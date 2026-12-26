@@ -173,7 +173,7 @@ mod tests {
 
     use super::AudioFlow;
     use crate::assets::SoundData;
-    use crate::ecs::{AssetRef, AudioSource, Camera, GlobalTransform, Light, World};
+    use crate::ecs::{AssetRef, AudioSource, Camera, GlobalTransform, Light, Name, World};
     use crate::flow::{Flow, Selection};
     use crate::AssetStore;
 
@@ -210,36 +210,54 @@ mod tests {
             .collect()
     }
 
+    /// The cache key of an audio view of `world`, and the sources of a fresh one.
+    fn key_and_sources(world: &World) -> (Option<u64>, Vec<EntityId>) {
+        (AudioFlow.cache_key(world, &Runtime::new()), sources(world))
+    }
+
     /// **An unchanged key means an unchanged view.**
     ///
-    /// A source whose row is shared with a Render component (one mixed bundle)
-    /// moves page when a Render component is added to it; its sources come out
-    /// in another order, so the cached view, in the old one, must not be served.
+    /// A source given a Spatial component moves page there; its sources come out in
+    /// another order, so the cached view, in the old one, must not be served.
     #[test]
-    fn a_source_moved_by_a_render_migration_invalidates_the_audio_cache() {
+    fn a_source_moved_by_a_migration_invalidates_the_audio_cache() {
         let mut world = World::new();
-        let runtime = Runtime::new();
-        let light = || Light::new(LightType::Directional(DirectionalLight::default()));
-        let moved = world.spawn((GlobalTransform::identity(), AudioSource::default(), light()));
+        let moved = world.spawn((GlobalTransform::identity(), AudioSource::default()));
         world.spawn((GlobalTransform::identity(), AudioSource::default()));
-        world.begin_run();
         world.end_run();
-        let (key, before) = (AudioFlow.cache_key(&world, &runtime), sources(&world));
+        let (key, before) = key_and_sources(&world);
+
+        world.add_component(moved, Name::new("moved")).expect("add");
+        while world.run_compaction(1) > 0 {}
+
+        let (key_after, after) = key_and_sources(&world);
+        assert_ne!(after, before, "the sources changed order");
+        assert_ne!(
+            key_after, key,
+            "the projection changed ({before:?} -> {after:?}), the cached view must not be served"
+        );
+    }
+
+    /// **A component of a domain the view does not read leaves it in the cache**: the
+    /// source stays where it is in the domains the view reads.
+    #[test]
+    fn a_render_component_given_to_a_source_keeps_the_audio_cache() {
+        let mut world = World::new();
+        let light = Light::new(LightType::Directional(DirectionalLight::default()));
+        let lit = world.spawn((GlobalTransform::identity(), AudioSource::default(), light));
+        world.spawn((GlobalTransform::identity(), AudioSource::default()));
+        world.end_run();
+        let before = key_and_sources(&world);
 
         world
             .add_component(
-                moved,
+                lit,
                 Camera::new_perspective(std::f32::consts::FRAC_PI_3, 0.1, 100.0),
             )
             .expect("add");
+        while world.run_compaction(1) > 0 {}
 
-        let after = sources(&world);
-        assert_ne!(after, before, "the sources changed order");
-        assert_ne!(
-            AudioFlow.cache_key(&world, &runtime),
-            key,
-            "the projection changed ({before:?} -> {after:?}), the cached view must not be served"
-        );
+        assert_eq!(key_and_sources(&world), before);
     }
 
     /// **The audio view follows a landing sound.**

@@ -86,8 +86,8 @@ after its run carries at least `s_o + 1`.
 a row of a page holding a column of `d` was pushed or changed place.
 
 - It rises to `t` wherever `σ` rises (a stamp, a push) for a column of `d`, and
-  wherever `ω` moves for a page holding one — every domain of a mixed page, not
-  only the component's (`World::note_page_changed`).
+  wherever `ω` moves for a page of `d` (`World::note_page_changed`). A page has one
+  domain, so an entity gaining or losing a component of `d` raises `E(d)` alone.
 - Handing out writable access moves nothing.
 - It is a single `u64` per domain, read in O(1), and monotone.
 

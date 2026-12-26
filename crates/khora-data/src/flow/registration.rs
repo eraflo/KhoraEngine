@@ -148,11 +148,22 @@ macro_rules! register_flow {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use khora_core::asset::{AssetUUID, Material};
+    use khora_core::ecs::entity::EntityId;
     use khora_core::lane::LaneBus;
+    use khora_core::math::Vec3;
+    use khora_core::renderer::api::gpu_scene::Mesh;
+    use khora_core::renderer::light::{DirectionalLight, LightType};
     use khora_core::Runtime;
 
-    use crate::ecs::{AudioListener, AudioSource, Role, SemanticDomain, World};
-    use crate::flow::{combine_cache_key, AudioFlow, AudioView, Flow, FlowContext, Selection};
+    use crate::ecs::{
+        AssetRef, AudioListener, AudioSource, Camera, Component, GlobalTransform, Light, Name,
+        PlaybackState, RigidBody, Role, SemanticDomain, World,
+    };
+    use crate::flow::{
+        combine_cache_key, AudioFlow, AudioView, Flow, FlowContext, RenderFlow, Selection,
+        ShadowFlow,
+    };
 
     /// Minimal view carrying the projection count of the flow that built it.
     #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +220,133 @@ mod tests {
                 projections: self.projections.fetch_add(1, Ordering::Relaxed) + 1,
             }
         }
+    }
+
+    /// A small deterministic generator.
+    struct Lcg(u64);
+    impl Lcg {
+        fn below(&mut self, below: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) as usize) % below
+        }
+    }
+
+    /// Takes `C` off `entity` if it holds one, gives it `value` otherwise.
+    fn toggle<C: Component>(world: &mut World, entity: EntityId, value: C) {
+        if world.remove_component::<C>(entity).is_err() {
+            world.add_component(entity, value).expect("not held");
+        }
+    }
+
+    /// Changes `world` in one domain, whichever the views read or not; returns what it did.
+    fn change_one_domain(world: &mut World, rng: &mut Lcg, step: usize) -> String {
+        let live: Vec<EntityId> = world.iter_entities().collect();
+        let place = GlobalTransform::at_position(Vec3::new(step as f32, 1.0, 2.0));
+        let sun = Light::new(LightType::Directional(DirectionalLight::default()));
+        let mesh = AssetRef::<Mesh>::Asset(AssetUUID::new());
+        let operation = rng.below(20);
+        if operation < 4 || live.is_empty() {
+            match rng.below(4) {
+                0 => world.spawn((place, mesh)),
+                1 => world.spawn((place, sun, AudioSource::default())),
+                2 => world.spawn((
+                    place,
+                    Camera::new_perspective(1.0, 0.1, 50.0),
+                    AudioListener,
+                )),
+                _ => world.spawn((RigidBody::default(), Name::new("body"))),
+            };
+            return "spawn".to_owned();
+        }
+        let entity = live[rng.below(live.len())];
+        match operation {
+            4 => toggle(world, entity, place),
+            5 => toggle(world, entity, Name::new("named")),
+            6 => toggle(world, entity, mesh),
+            7 => toggle(
+                world,
+                entity,
+                AssetRef::<Box<dyn Material>>::Asset(AssetUUID::new()),
+            ),
+            8 => toggle(world, entity, sun),
+            9 => toggle(world, entity, Camera::new_perspective(1.0, 0.1, 50.0)),
+            10 => toggle(world, entity, AudioSource::default()),
+            11 => toggle(world, entity, AudioListener),
+            12 => toggle(world, entity, PlaybackState::at(AssetUUID::new(), 1.0)),
+            13 => toggle(world, entity, RigidBody::default()),
+            14 => {
+                world.set_component(entity, place);
+            }
+            15 => {
+                world.despawn(entity);
+            }
+            16 => {
+                let _ = world.remove_component_domain::<Light>(entity);
+            }
+            17 => {
+                let _ = world.remove_component_domain::<GlobalTransform>(entity);
+            }
+            _ => {
+                world.run_compaction(1);
+            }
+        }
+        format!("{operation} on {entity:?}")
+    }
+
+    /// `flow`'s key on `world`, and its view written out by `shown`.
+    fn key_and_view<F: Flow>(flow: &F, world: &World, shown: fn(F::View) -> String) -> [String; 2] {
+        let runtime = Runtime::new();
+        let key = flow.cache_key(world, &runtime);
+        let view = flow.project(world, &Selection::new(), &runtime);
+        [format!("{key:?}"), shown(view)]
+    }
+
+    #[test]
+    fn a_cached_view_is_what_a_projection_would_be_whatever_domain_changed() {
+        let views = |world: &World| {
+            [
+                key_and_view(&RenderFlow, world, |view| {
+                    let meshes: Vec<_> = view
+                        .meshes
+                        .iter()
+                        .map(|mesh| (mesh.transform, mesh.mesh, mesh.material))
+                        .collect();
+                    format!("{meshes:?} {:?} {:?}", view.lights, view.views)
+                }),
+                key_and_view(&ShadowFlow, world, |view| {
+                    let mut matrices: Vec<_> = view.matrices.into_iter().collect();
+                    matrices.sort_by_key(|(light, _)| *light);
+                    format!("{} {matrices:?}", view.light_count)
+                }),
+                key_and_view(&AudioFlow, world, |view| format!("{view:?}")),
+            ]
+        };
+        let mut kept = [0; 3];
+        for seed in 0..32 {
+            let mut rng = Lcg(seed);
+            let mut world = World::new();
+            let mut before = views(&world);
+            for step in 0..200 {
+                let done = change_one_domain(&mut world, &mut rng, step);
+                let after = views(&world);
+                for (flow, name) in ["render", "shadow", "audio"].iter().enumerate() {
+                    let ([key, view], [key_after, view_after]) = (&before[flow], &after[flow]);
+                    if key == key_after {
+                        kept[flow] += 1;
+                        assert_eq!(view, view_after, "seed {seed}, step {step}, {done}: {name}");
+                    }
+                }
+                before = after;
+                world.end_run();
+            }
+        }
+        assert!(
+            kept.iter().all(|kept| *kept > 500),
+            "too few changes left a view cached: {kept:?}"
+        );
     }
 
     #[test]

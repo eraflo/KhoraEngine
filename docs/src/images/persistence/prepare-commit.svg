@@ -1,6 +1,6 @@
 <svg id="fig-persistence-prepare-commit" class="kp-figure" viewBox="0 0 760 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-pc-title kp-pc-desc">
   <title id="kp-pc-title">A load is prepared, touching nothing the world shows, then committed, or abandoned</title>
-  <desc id="kp-pc-desc">Prepare reads the whole scene record: it refuses a record still linking prefabs, reads every page's component names and column shapes, checks the plan for entities recorded twice, rows not listed, a component twice in a page and two pages of one domain, reserves an entity id per saved entity without bringing it to life, stages every value field by field with references bound, and reads the hierarchy from Parent, refusing a cycle. Any failure gives the reserved ids back and returns the reason with the report; the world is unchanged. Commit registers what the file declares, keeps each saved identity unless another entity holds it, places every row in its final page and builds Children, and returns the entities and the report. A load prepared for another world adds nothing; one prepared before the world's components changed is prepared again.</desc>
+  <desc id="kp-pc-desc">Prepare reads the whole scene record: it refuses a record still linking prefabs, reads every page's component names and column shapes, checks the plan for entities recorded twice, rows not listed, a component twice in a page and an entity holding one component in two pages, reserves an entity id per saved entity without bringing it to life, stages every value field by field with references bound, and reads the hierarchy from Parent, refusing a cycle. Any failure gives the reserved ids back and returns the reason with the report; the world is unchanged. Commit registers what the file declares, keeps each saved identity unless another entity holds it, places every row in its final page and builds Children, and returns the entities and the report. A load prepared for another world adds nothing; one prepared before the world's components changed is prepared again.</desc>
   <style>
     #fig-persistence-prepare-commit { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
     #fig-persistence-prepare-commit .kp-bg { fill: var(--k-bg-0, #090d17); }
@@ -68,8 +68,8 @@
   <g data-on="2">
     <text class="kp-title" x="44" y="188">The plan, checked</text>
     <text class="kp-label" x="44" y="214">With every name known, the record's plan is checked as a whole: an entity recorded</text>
-    <text class="kp-label" x="44" y="234">twice, a row whose entity the record does not list, a component twice in one page, two</text>
-    <text class="kp-label" x="44" y="254">pages of one domain for one entity. Any of them refuses the load.</text>
+    <text class="kp-label" x="44" y="234">twice, a row whose entity the record does not list, a component twice in one page, an</text>
+    <text class="kp-label" x="44" y="254">entity holding one component in two pages. Any of them refuses the load.</text>
   </g>
   <g data-on="3">
     <text class="kp-title" x="44" y="188">Ids reserved</text>
