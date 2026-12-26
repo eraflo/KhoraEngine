@@ -12,13 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::collections::HashMap;
-
-use crate::ecs::{page::PageIndex, SemanticDomain};
+use crate::ecs::domain_locations::DomainLocations;
 
 /// Where an entity's components live: one page row per semantic domain.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct EntityMetadata {
     /// The entity's row in each domain it has components in.
-    pub(crate) locations: HashMap<SemanticDomain, PageIndex>,
+    pub(crate) locations: DomainLocations,
 }

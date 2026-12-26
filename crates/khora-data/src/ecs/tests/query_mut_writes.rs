@@ -71,15 +71,19 @@ fn held(world: &World, entities: &[EntityId]) -> BTreeMap<u32, Held> {
 }
 
 fn plan_mode<Q: WorldQuery>(world: &World) -> QueryMode {
-    world.analyze_query(&Q::type_ids()).mode
+    world.query_walk(&Q::type_ids(), &[], &[]).mode
 }
 
 /// Whether a Native plan for `Q` joins each row through the world rather than
 /// reading the driver page row.
 fn joins_through_the_world<Q: WorldQuery>(world: &World) -> bool {
-    let plan = world.analyze_query(&Q::type_ids());
     world
-        .native_row_plan(&plan, &Q::without_type_ids(), &Q::optional_type_ids())
+        .query_walk(
+            &Q::type_ids(),
+            &Q::without_type_ids(),
+            &Q::optional_type_ids(),
+        )
+        .row_plan
         .fetch_from_world
 }
 

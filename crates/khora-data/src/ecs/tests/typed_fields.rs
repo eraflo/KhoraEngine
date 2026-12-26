@@ -126,7 +126,12 @@ fn cell(world: &World, entity: EntityId, key: ComponentKey) -> (&dyn AnyVec, usi
         .entities
         .get(entity.index as usize)
         .expect("a live entity");
-    let location = metadata.as_ref().expect("a placed entity").locations[&domain];
+    let location = metadata
+        .as_ref()
+        .expect("a placed entity")
+        .locations
+        .get(domain)
+        .expect("a row in the domain");
     let column = world.storage.pages[location.page_id as usize]
         .columns
         .get(&key)
@@ -141,7 +146,12 @@ fn cell_mut(world: &mut World, entity: EntityId, key: ComponentKey) -> (&mut dyn
         .entities
         .get(entity.index as usize)
         .expect("a live entity");
-    let location = metadata.as_ref().expect("a placed entity").locations[&domain];
+    let location = metadata
+        .as_ref()
+        .expect("a placed entity")
+        .locations
+        .get(domain)
+        .expect("a row in the domain");
     let column = world.storage.pages[location.page_id as usize]
         .columns
         .get_mut(&key)

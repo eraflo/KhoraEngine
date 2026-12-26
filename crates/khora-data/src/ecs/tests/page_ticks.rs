@@ -56,9 +56,9 @@ pub(super) fn location(world: &World, entity: EntityId, domain: SemanticDomain) 
         .get(entity.index as usize)
         .unwrap_or_else(|| panic!("{entity:?} has no slot"));
     assert_eq!(*id, entity, "{entity:?} is not alive");
-    *metadata
+    metadata
         .as_ref()
-        .and_then(|metadata| metadata.locations.get(&domain))
+        .and_then(|metadata| metadata.locations.get(domain))
         .unwrap_or_else(|| panic!("{entity:?} holds nothing in {domain:?}"))
 }
 

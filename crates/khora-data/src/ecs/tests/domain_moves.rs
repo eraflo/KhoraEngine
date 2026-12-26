@@ -52,7 +52,7 @@ fn location(world: &World, entity: EntityId, domain: SemanticDomain) -> Option<P
     if *id != entity {
         return None;
     }
-    metadata.as_ref()?.locations.get(&domain).copied()
+    metadata.as_ref()?.locations.get(domain)
 }
 
 /// Whether `entity`'s page in `domain` holds a column of `key`.

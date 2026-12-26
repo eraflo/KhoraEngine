@@ -16,7 +16,7 @@
 //!
 //! See the book: concepts/serialization.md, "Atomic loading".
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use khora_core::ecs::entity::EntityId;
@@ -559,8 +559,9 @@ pub(super) fn prepare_pages(
             .collect();
         signature.sort();
         let mut rows = Vec::with_capacity(plan.rows.len());
-        // The rows a refused value left with fewer components, by what they hold.
-        let mut narrowed: HashMap<Vec<ComponentKey>, Vec<(EntityId, StagedRow)>> = HashMap::new();
+        // The rows a refused value left with fewer components, by what they hold: ordered, so
+        // one scene fills its pages in one order.
+        let mut narrowed: BTreeMap<Vec<ComponentKey>, Vec<(EntityId, StagedRow)>> = BTreeMap::new();
         for (row, id) in plan.rows.iter().enumerate() {
             let mut values = Vec::with_capacity(plan.columns.len());
             let mut refused = false;

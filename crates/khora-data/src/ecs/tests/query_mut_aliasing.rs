@@ -65,7 +65,7 @@ fn transversal_query_mut_items_held_together_stay_writable() {
     }
     assert_eq!(
         world
-            .analyze_query(&<(&mut Position, &mut RenderId)>::type_ids())
+            .query_walk(&<(&mut Position, &mut RenderId)>::type_ids(), &[], &[])
             .mode,
         QueryMode::Transversal,
         "the test needs the transversal plan"
@@ -219,7 +219,7 @@ fn entity_scan_query_mut_items_held_together_stay_writable() {
     let mut world = two_term_world(SemanticDomain::Spatial);
     assert_eq!(
         world
-            .analyze_query(&<(EntityId, Option<&mut Position>)>::type_ids())
+            .query_walk(&<(EntityId, Option<&mut Position>)>::type_ids(), &[], &[])
             .mode,
         QueryMode::EntityScan
     );

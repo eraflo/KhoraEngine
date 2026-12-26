@@ -68,7 +68,7 @@ impl World {
                 .entities
                 .get(entity.index as usize)
                 .filter(|(id, _)| *id == entity)
-                .and_then(|(_, metadata)| metadata.as_ref()?.locations.get(&domain).copied());
+                .and_then(|(_, metadata)| metadata.as_ref()?.locations.get(domain));
             match location {
                 Some(at) => placed.push((at.page_id, at.row_index, values)),
                 None => report.missing += 1,

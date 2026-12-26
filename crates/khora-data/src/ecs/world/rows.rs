@@ -212,7 +212,7 @@ impl World {
         if *slot != entity {
             return None;
         }
-        let location = *metadata.as_ref()?.locations.get(&vtable.domain)?;
+        let location = metadata.as_ref()?.locations.get(vtable.domain)?;
         Some((vtable, location))
     }
 }

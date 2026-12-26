@@ -99,7 +99,7 @@ fn location(
     if *id != entity {
         return None;
     }
-    metadata.as_ref()?.locations.get(&domain).copied()
+    metadata.as_ref()?.locations.get(domain)
 }
 
 #[test]

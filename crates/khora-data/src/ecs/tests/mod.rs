@@ -15,6 +15,7 @@
 mod asset_fields;
 mod behavior_components;
 mod changed;
+mod clean_pages;
 mod column_writes;
 mod component_keys;
 mod declared_names;
@@ -30,6 +31,7 @@ mod mut_guard;
 mod no_change_missed;
 mod observed_row_arrays;
 mod page_ticks;
+mod query_driver;
 mod query_mut_aliasing;
 mod query_mut_writes;
 mod query_plan_after_registration;
@@ -178,7 +180,7 @@ fn test_spawn_single_entity() {
     );
     let location = metadata
         .locations
-        .get(&SemanticDomain::Spatial)
+        .get(SemanticDomain::Spatial)
         .expect("Spatial location should be set");
     assert_eq!(
         location.page_id, 0,
@@ -328,7 +330,7 @@ fn test_despawn_with_swap_remove_logic() {
     let metadata_b_before = metadata_b_before_opt.as_ref().unwrap();
     let location_b_before = metadata_b_before
         .locations
-        .get(&SemanticDomain::Spatial)
+        .get(SemanticDomain::Spatial)
         .unwrap();
     assert_eq!(location_b_before.page_id, 0);
     assert_eq!(
@@ -370,7 +372,7 @@ fn test_despawn_with_swap_remove_logic() {
     let metadata_b_after = metadata_b_after_opt.as_ref().unwrap();
     let location_b_after = metadata_b_after
         .locations
-        .get(&SemanticDomain::Spatial)
+        .get(SemanticDomain::Spatial)
         .unwrap();
 
     assert_eq!(
@@ -569,12 +571,12 @@ fn test_add_component_to_new_domain() {
     );
 
     // Check the Spatial location: it should NOT have moved.
-    let spatial_loc = metadata.locations.get(&SemanticDomain::Spatial).unwrap();
+    let spatial_loc = metadata.locations.get(SemanticDomain::Spatial).unwrap();
     assert_eq!(spatial_loc.page_id, 0);
     assert_eq!(spatial_loc.row_index, 0);
 
     // Check the new Render location.
-    let render_loc = metadata.locations.get(&SemanticDomain::Render).unwrap();
+    let render_loc = metadata.locations.get(SemanticDomain::Render).unwrap();
     assert_eq!(
         render_loc.page_id, 1,
         "Render component should be in a new page"
@@ -603,7 +605,7 @@ fn test_add_component_triggers_data_migration() {
         1,
         "Both entities should be in a single page"
     );
-    let initial_loc_a = *world
+    let initial_loc_a = world
         .entities
         .get(entity_a.index as usize)
         .unwrap()
@@ -611,7 +613,7 @@ fn test_add_component_triggers_data_migration() {
         .as_ref()
         .unwrap()
         .locations
-        .get(&SemanticDomain::Spatial)
+        .get(SemanticDomain::Spatial)
         .unwrap();
     assert_eq!(initial_loc_a.page_id, 0);
 
@@ -655,7 +657,7 @@ fn test_add_component_triggers_data_migration() {
     // Entity A's metadata and data.
     let (_id, metadata_a_opt) = world.entities.get(entity_a.index as usize).unwrap();
     let metadata_a = metadata_a_opt.as_ref().unwrap();
-    let loc_a = metadata_a.locations.get(&SemanticDomain::Spatial).unwrap();
+    let loc_a = metadata_a.locations.get(SemanticDomain::Spatial).unwrap();
 
     assert_eq!(
         loc_a.page_id, 1,
@@ -678,7 +680,7 @@ fn test_add_component_triggers_data_migration() {
     // Entity B is unchanged by the migration.
     let (_id, metadata_b_opt) = world.entities.get(entity_b.index as usize).unwrap();
     let metadata_b = metadata_b_opt.as_ref().unwrap();
-    let loc_b = metadata_b.locations.get(&SemanticDomain::Spatial).unwrap();
+    let loc_b = metadata_b.locations.get(SemanticDomain::Spatial).unwrap();
 
     assert_eq!(
         loc_b.page_id, 0,
@@ -763,16 +765,8 @@ fn test_transversal_lifecycle() {
     let entity = world.spawn((Position(1), RenderTag));
 
     {
-        let spatial_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Spatial)
-            .unwrap();
-        let render_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Render)
-            .unwrap();
+        let spatial_bitset = &world.storage.domain_bitsets[SemanticDomain::Spatial.index()];
+        let render_bitset = &world.storage.domain_bitsets[SemanticDomain::Render.index()];
 
         assert!(spatial_bitset.is_set(entity.index));
         assert!(render_bitset.is_set(entity.index));
@@ -781,16 +775,8 @@ fn test_transversal_lifecycle() {
     // Remove domain: Verify bit is cleared
     world.remove_component_domain::<RenderTag>(entity).unwrap();
     {
-        let render_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Render)
-            .unwrap();
-        let spatial_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Spatial)
-            .unwrap();
+        let render_bitset = &world.storage.domain_bitsets[SemanticDomain::Render.index()];
+        let spatial_bitset = &world.storage.domain_bitsets[SemanticDomain::Spatial.index()];
         assert!(!render_bitset.is_set(entity.index));
         assert!(spatial_bitset.is_set(entity.index)); // Spatial should remain
     }
@@ -798,27 +784,15 @@ fn test_transversal_lifecycle() {
     // Add component: Verify bit is set again
     world.add_component(entity, RenderTag).unwrap();
     {
-        let render_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Render)
-            .unwrap();
+        let render_bitset = &world.storage.domain_bitsets[SemanticDomain::Render.index()];
         assert!(render_bitset.is_set(entity.index));
     }
 
     // Despawn: Verify all bits cleared
     world.despawn(entity);
     {
-        let spatial_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Spatial)
-            .unwrap();
-        let render_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Render)
-            .unwrap();
+        let spatial_bitset = &world.storage.domain_bitsets[SemanticDomain::Spatial.index()];
+        let render_bitset = &world.storage.domain_bitsets[SemanticDomain::Render.index()];
         assert!(!spatial_bitset.is_set(entity.index));
         assert!(!render_bitset.is_set(entity.index));
     }
@@ -883,11 +857,7 @@ fn test_transversal_recycled_entities() {
 
     // Verify bitset was cleared and set correctly
     {
-        let spatial_bitset = world
-            .storage
-            .domain_bitsets
-            .get(&SemanticDomain::Spatial)
-            .unwrap();
+        let spatial_bitset = &world.storage.domain_bitsets[SemanticDomain::Spatial.index()];
         assert!(spatial_bitset.is_set(e2.index));
     }
 }
@@ -1469,21 +1439,21 @@ fn migrating_a_multi_domain_entity_keeps_it_co_located_without_dead_columns() {
     while world.run_compaction(16) > 0 {}
 
     // Both domains resolve to the SAME (page, row): the entity stayed co-located.
-    let loc_spatial = *world
+    let loc_spatial = world
         .entities
         .get(e.index as usize)
         .and_then(|(_, m)| m.as_ref())
         .unwrap()
         .locations
-        .get(&SemanticDomain::Spatial)
+        .get(SemanticDomain::Spatial)
         .unwrap();
-    let loc_render = *world
+    let loc_render = world
         .entities
         .get(e.index as usize)
         .and_then(|(_, m)| m.as_ref())
         .unwrap()
         .locations
-        .get(&SemanticDomain::Render)
+        .get(SemanticDomain::Render)
         .unwrap();
     assert_eq!(
         loc_spatial, loc_render,
@@ -2124,9 +2094,14 @@ fn transversal_query_with_without_filter_skips_dead_orphan() {
 
 // --- Transversal path: driver choice, remove/repeated migrations, optional terms ---
 
-/// The driver domain `analyze_query` picks for `Q` on `world` right now.
+/// The domain that drives `Q` on `world` as it is.
 fn driver_of<Q: crate::ecs::query::WorldQuery>(world: &World) -> Option<SemanticDomain> {
-    world.analyze_query(&Q::type_ids()).driver_domain
+    let walk = world.query_walk(
+        &Q::type_ids(),
+        &Q::without_type_ids(),
+        &Q::optional_type_ids(),
+    );
+    walk.driver_domain
 }
 
 #[test]
@@ -2134,12 +2109,10 @@ fn transversal_query_skips_orphan_with_render_driver() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let e = world.spawn((Position(1), RenderId(10)));
-    // Dense Render domain + one Spatial-only page -> Render becomes the driver
-    // (a mixed page counts toward its first TypeId's domain only).
+    // More `Position`s than `RenderId`s: the Render part matches fewer rows.
     for i in 0..20 {
-        world.spawn(RenderId(100 + i));
+        world.spawn(Position(100 + i));
     }
-    world.spawn(Velocity(0));
     world.add_component(e, RenderTag).expect("add_component");
     assert_eq!(
         driver_of::<(EntityId, &Position, &RenderId)>(&world),
@@ -2157,11 +2130,10 @@ fn transversal_query_skips_orphan_with_spatial_driver() {
     use khora_core::ecs::entity::EntityId;
     let mut world = compaction_world();
     let e = world.spawn((Position(1), RenderId(10)));
-    // Dense Spatial domain + one Render-only page -> Spatial becomes the driver.
+    // More `RenderId`s than `Position`s: the Spatial part matches fewer rows.
     for i in 0..20 {
-        world.spawn(Position(100 + i));
+        world.spawn(RenderId(100 + i));
     }
-    world.spawn(RenderTag);
     world.add_component(e, RenderTag).expect("add_component");
     assert_eq!(
         driver_of::<(EntityId, &Position, &RenderId)>(&world),

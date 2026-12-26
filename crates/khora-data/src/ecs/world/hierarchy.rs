@@ -295,7 +295,10 @@ impl World {
     ///
     /// Such a parent has no component in the hierarchy's domain, so nothing migrates.
     pub(crate) fn finish_loaded_hierarchy(&mut self, hierarchy: LoadedHierarchy) {
-        for (parent, list) in hierarchy.children {
+        // In one order at every load: it is the order of the rows these make.
+        let mut children: Vec<_> = hierarchy.children.into_iter().collect();
+        children.sort_unstable_by_key(|(parent, _)| (parent.index, parent.generation));
+        for (parent, list) in children {
             if let Err(error) = self.add_component(parent, Children(list)) {
                 log::error!("a loaded parent could not list its children: {error:?}");
             }

@@ -629,17 +629,13 @@ fn a_removal_raises_the_epoch_of_every_domain_its_row_carries() {
 
 /// **A despawn moves every domain whose rows its swap-remove moves.**
 ///
-/// An entity that left Render still holds its mixed-page row for Spatial; despawning it
-/// moves another entity's live Render row into its place.
+/// The row of an entity in two domains goes; another entity's live row, in both, takes its place.
 #[test]
 fn a_despawn_raises_the_epoch_of_every_domain_whose_rows_it_moves() {
     let mut world = world();
     let a = world.spawn((Position(1), RenderId(1)));
     let b = world.spawn((Position(2), RenderId(2)));
     let c = world.spawn((Position(3), RenderId(3)));
-    world
-        .remove_component_domain::<RenderId>(a)
-        .expect("a held Render components");
     next_run(&mut world);
     let (order, render) = (
         render_order(&world),
@@ -648,8 +644,8 @@ fn a_despawn_raises_the_epoch_of_every_domain_whose_rows_it_moves() {
 
     assert!(world.despawn(a));
 
-    assert_eq!(order, vec![b, c]);
-    assert_ne!(render_order(&world), order, "the Render rows changed order");
+    assert_eq!(order, vec![a, b, c]);
+    assert_eq!(render_order(&world), vec![c, b], "c's row took a's place");
     assert!(
         world.domain_epoch(SemanticDomain::Render) > render,
         "the Render rows changed order, its epoch must rise past {render}, it reads {}",

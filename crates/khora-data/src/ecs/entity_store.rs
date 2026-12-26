@@ -188,11 +188,6 @@ impl EntityStore {
     pub fn get(&self, index: usize) -> Option<&(EntityId, Option<EntityMetadata>)> {
         self.entities.get(index)
     }
-
-    /// Returns a mutable reference to a specific entity slot by its raw index.
-    pub fn get_mut(&mut self, index: usize) -> Option<&mut (EntityId, Option<EntityMetadata>)> {
-        self.entities.get_mut(index)
-    }
 }
 
 #[cfg(test)]

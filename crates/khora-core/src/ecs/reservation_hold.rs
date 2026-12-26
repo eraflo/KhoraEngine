@@ -63,7 +63,7 @@ impl ReservationHold {
     /// Makes the ids this hold reserved and did not commit ready to reserve
     /// again, before any other: a load prepared again reuses them.
     pub fn recycle(&self) {
-        let ids = std::mem::take(&mut *self.ids.lock_recovered());
+        let ids = self.take_ids();
         self.spare.lock_recovered().extend(ids);
     }
 
@@ -71,13 +71,25 @@ impl ReservationHold {
     pub fn is_over(&self, reserver: &Arc<EntityReserver>) -> bool {
         Arc::ptr_eq(&self.reserver, reserver)
     }
+
+    /// Takes every id reserved and not committed, the highest index first.
+    ///
+    /// What takes them back hands the last out first: the lowest index comes
+    /// back first, whatever order the set holds them in.
+    fn take_ids(&self) -> Vec<EntityId> {
+        let mut ids: Vec<EntityId> = std::mem::take(&mut *self.ids.lock_recovered())
+            .into_iter()
+            .collect();
+        ids.sort_unstable_by_key(|id| std::cmp::Reverse((id.index, id.generation)));
+        ids
+    }
 }
 
 impl Drop for ReservationHold {
     /// Gives back every id the hold still holds: the next reservations hand
     /// them out again.
     fn drop(&mut self) {
-        let ids = std::mem::take(&mut *self.ids.lock_recovered());
+        let ids = self.take_ids();
         let spare = std::mem::take(&mut *self.spare.lock_recovered());
         self.reserver.give_back_held(ids.into_iter().chain(spare));
     }
@@ -160,6 +172,22 @@ mod tests {
 
         assert_eq!(hold.reserve(), kept);
         assert_ne!(hold.reserve(), committed, "a committed id is never reused");
+    }
+
+    /// **Ids come back in one order**, lowest first, whether the hold recycles them or is dropped.
+    #[test]
+    fn ids_given_back_are_handed_out_again_in_index_order() {
+        let reserver = Arc::new(EntityReserver::new());
+        let hold = reserver.hold();
+        let first: Vec<EntityId> = (0..32).map(|_| hold.reserve()).collect();
+
+        hold.recycle();
+        let recycled: Vec<EntityId> = (0..32).map(|_| hold.reserve()).collect();
+        assert_eq!(recycled, first, "recycled");
+
+        drop(hold);
+        let given_back: Vec<EntityId> = (0..32).map(|_| reserver.reserve()).collect();
+        assert_eq!(given_back, first, "given back");
     }
 
     /// **A hold is over the reserver it was made from**, and no other.

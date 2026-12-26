@@ -56,7 +56,7 @@ impl<T: Component> WorldQuery for Without<T> {
         let metadata = live_metadata(world, entity_id)?;
 
         // `T` may sit in any of the entity's pages, whatever its domain.
-        for location in metadata.locations.values() {
+        for (_, location) in metadata.locations.iter() {
             let page = &world.storage.pages[location.page_id as usize];
             if page.keys.binary_search(&ComponentKey::of::<T>()).is_ok() {
                 return None;

@@ -36,8 +36,8 @@ impl World {
         };
         metadata
             .locations
-            .values()
-            .any(|loc| loc.page_id == page_id && loc.row_index as usize == row)
+            .iter()
+            .any(|(_, loc)| loc.page_id == page_id && loc.row_index as usize == row)
     }
 
     /// Drops every row of page `page_id` no live entity references (migration orphans).
@@ -45,9 +45,8 @@ impl World {
     /// Removing a row reorders the page, so the epochs of its domains rise
     /// when at least one row went; order-sensitive Views depend on it.
     pub(crate) fn compact_page(&mut self, page_id: u32) {
-        match self.storage.pages.get(page_id as usize) {
-            Some(page) if !page.entities.is_empty() => {}
-            _ => return,
+        if self.storage.pages.get(page_id as usize).is_none() {
+            return;
         }
 
         let mut removed_any = false;
@@ -69,6 +68,8 @@ impl World {
                 removed_any = true;
             }
         }
+        // Only now: a component whose drop panics leaves the page marked.
+        self.storage.pages[page_id as usize].has_orphans = false;
 
         if removed_any {
             let mut domains: Vec<SemanticDomain> = {
@@ -91,27 +92,21 @@ impl World {
         }
     }
 
-    /// Compacts up to `budget` dirty pages and returns how many it processed.
+    /// Compacts up to `budget` dirty pages, the longest waiting first, and returns how many it processed.
     ///
     /// Pages beyond the budget stay queued; queries skip orphan rows meanwhile.
     /// See the book: concepts/ecs.md, "Maintenance is a service, not an agent".
     pub(crate) fn run_compaction(&mut self, budget: usize) -> usize {
-        if budget == 0 || self.storage.dirty_pages.is_empty() {
-            return 0;
-        }
-        let take: Vec<u32> = self
-            .storage
-            .dirty_pages
-            .iter()
-            .copied()
-            .take(budget)
-            .collect();
-        for &page_id in &take {
-            self.storage.dirty_pages.remove(&page_id);
-        }
-        for &page_id in &take {
+        let mut processed = 0;
+        while processed < budget {
+            let Some(&page_id) = self.storage.dirty_pages.front() else {
+                break;
+            };
             self.compact_page(page_id);
+            // Taken off once done: a pass cut short by a panic finds it again.
+            self.storage.dirty_pages.pop_front();
+            processed += 1;
         }
-        take.len()
+        processed
     }
 }

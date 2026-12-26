@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::ScriptValue;
-use khora_core::sync::{LockExt, RwLockExt};
+use khora_core::sync::LockExt;
 
 use super::component_access::AddComponentError;
 use super::lost_value::LostValue;
@@ -225,17 +225,10 @@ impl World {
         &mut self,
         domain: SemanticDomain,
     ) -> Result<ComponentKey, RegisterError> {
-        let known = self.storage.registry.len();
         // The component's persistence registration, if any, says who writes it.
         let provenance = registration_for(TypeId::of::<T>())
             .map_or(ComponentProvenance::Authored, |reg| reg.provenance);
-        let key = self.storage.registry.register::<T>(domain, provenance)?;
-        if self.storage.registry.len() != known {
-            // A cached plan names the domains its components live in, so one
-            // made before this registration would look for `T` where it is not.
-            self.planner.query_cache.write_recovered().clear();
-        }
-        Ok(key)
+        self.storage.registry.register::<T>(domain, provenance)
     }
 
     /// Registers a component declared while the engine runs, keyed by its name in every world.
@@ -479,8 +472,6 @@ impl World {
             let _ = self.detach(*entity, key);
         }
         self.storage.registry.set_domain(key, domain);
-        // A plan names the domains its components live in.
-        self.planner.query_cache.write_recovered().clear();
         for (entity, value, tick) in &held {
             if let Err(error) = self.add_runtime_component_at(*entity, key, value, *tick) {
                 log::error!(

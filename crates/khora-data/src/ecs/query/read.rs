@@ -14,8 +14,8 @@
 
 //! `Query`: iterating a query over a shared `&World`.
 
-use super::{has_foreign_excluded, is_live_row, FetchContext, NativeRowPlan, WorldQuery};
-use crate::ecs::{DomainBitset, QueryMode, QueryPlan, Tick, World};
+use super::{has_foreign_excluded, is_dead_row, FetchContext, QueryMode, QueryWalk, WorldQuery};
+use crate::ecs::{Tick, World};
 use std::marker::PhantomData;
 
 /// An iterator that yields the results of a `WorldQuery`.
@@ -25,10 +25,8 @@ pub struct Query<'a, Q: WorldQuery> {
     /// The world, borrowed shared for `'a` (see `_phantom`).
     world_ptr: *const World,
 
-    /// The pages whose signature matches the query.
-    matching_page_indices: Vec<u32>,
-
-    plan: QueryPlan,
+    /// What this run iterates.
+    walk: QueryWalk,
 
     current_page_index: usize,
 
@@ -38,34 +36,19 @@ pub struct Query<'a, Q: WorldQuery> {
     /// Holds the `&'a World` borrow for the iterator's lifetime.
     _phantom: PhantomData<(&'a (), Q)>,
 
-    /// Pre-computed bitset intersection for fast-failing transversal lookups.
-    combined_bitset: Option<DomainBitset>,
-
-    /// The per-row work of a Native iteration beyond the driver row (see
-    /// [`NativeRowPlan`]). Empty for most queries.
-    row_plan: NativeRowPlan,
     /// The tick the query's `Changed` terms compare against (see `since`).
     since: Tick,
 }
 
 impl<'a, Q: WorldQuery> Query<'a, Q> {
     /// Creates the iterator `World::query` returns.
-    pub(crate) fn new(
-        world: &'a World,
-        plan: QueryPlan,
-        matching_page_indices: Vec<u32>,
-        row_plan: NativeRowPlan,
-    ) -> Self {
-        let combined_bitset = world.compute_query_bitset(&plan);
+    pub(crate) fn new(world: &'a World, walk: QueryWalk) -> Self {
         Self {
             world_ptr: world as *const _,
-            matching_page_indices,
-            plan,
+            walk,
             current_page_index: 0,
             current_row_index: 0,
             _phantom: PhantomData,
-            combined_bitset,
-            row_plan,
             since: Tick::default(),
         }
     }
@@ -86,7 +69,7 @@ impl<'a, Q: WorldQuery> Iterator for Query<'a, Q> {
     type Item = Q::Item<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.plan.mode {
+        match self.walk.mode {
             QueryMode::Native => self.next_native(),
             QueryMode::Transversal => self.next_transversal(),
             QueryMode::EntityScan => self.next_entity_scan(),
@@ -98,7 +81,7 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
     /// Yields the next item of a query whose terms all live in one domain.
     fn next_native(&mut self) -> Option<Q::Item<'a>> {
         loop {
-            if self.current_page_index >= self.matching_page_indices.len() {
+            if self.current_page_index >= self.walk.pages.len() {
                 return None;
             }
 
@@ -109,7 +92,7 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
             let world = unsafe { &*self.world_ptr };
 
             // A page no row of which can pass the query's filters is skipped whole.
-            let page_id = self.matching_page_indices[self.current_page_index];
+            let page_id = self.walk.pages[self.current_page_index];
             let page = &world.storage.pages[page_id as usize];
             if self.current_row_index == 0 && !Q::page_passes(page, self.since) {
                 self.current_page_index += 1;
@@ -123,21 +106,19 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
 
                 // A migration leaves the source page's signature unchanged, so
                 // an entity can appear in a matched page it has left.
-                if let Some(domain) = self.plan.driver_domain {
-                    if !is_live_row(world, page_id, row, page.entities[row], domain) {
-                        continue;
-                    }
+                if is_dead_row(world, page_id, row, self.walk.driver_domain) {
+                    continue;
                 }
                 if !Q::row_passes(page, row, self.since) {
                     continue;
                 }
                 let entity = page.entities[row];
-                if !self.row_plan.foreign_without.is_empty()
-                    && has_foreign_excluded(world, entity, &self.row_plan.foreign_without)
+                if !self.walk.row_plan.foreign_without.is_empty()
+                    && has_foreign_excluded(world, entity, &self.walk.row_plan.foreign_without)
                 {
                     continue;
                 }
-                if self.row_plan.fetch_from_world {
+                if self.walk.row_plan.fetch_from_world {
                     // SAFETY: `world` is a valid `&World` borrowed for `'a`; this is
                     // the entity's live driver row, so `fetch_from_world` joins its
                     // live rows only.
@@ -148,7 +129,7 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
                 }
 
                 // SAFETY: `page` lives in `world`, which is borrowed for `'a`, and
-                // `matching_page_indices` only contains pages whose signature
+                // `walk.pages` only contains pages whose signature
                 // satisfies `Q`, so every column `Q::fetch` reads is present.
                 // `row < page.row_count()` keeps the row in bounds.
                 let item = unsafe { Q::fetch(page as *const _, row, ctx) };
@@ -185,12 +166,11 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
 
     /// Yields the next item of a query joining several domains, driven by one domain's pages.
     fn next_transversal(&mut self) -> Option<Q::Item<'a>> {
-        // No page or row filter here: a term outside the driver domain may
-        // find a column of its own on the driver page — a mixed page left
-        // behind when its domain moved — which is not the entity's live row.
-        // `fetch_from_world` judges every term through the live locations.
+        // No page or row filter here: a term outside the driver domain usually
+        // has no column on the driver page. `fetch_from_world` judges every
+        // term through the entity's live locations.
         loop {
-            if self.current_page_index >= self.matching_page_indices.len() {
+            if self.current_page_index >= self.walk.pages.len() {
                 return None;
             }
 
@@ -198,7 +178,7 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
             // `&'a World` given to `Query::new` and that shared borrow is kept
             // alive for `'a`, so no aliasing `&mut World` exists.
             let world = unsafe { &*self.world_ptr };
-            let page_id = self.matching_page_indices[self.current_page_index];
+            let page_id = self.walk.pages[self.current_page_index];
             let page = &world.storage.pages[page_id as usize];
             let ctx = FetchContext::read_only(world.current_tick(), self.since);
 
@@ -207,20 +187,18 @@ impl<'a, Q: WorldQuery> Query<'a, Q> {
                 let entity_id = page.entities[row];
                 self.current_row_index += 1;
 
-                if let Some(bitset) = &self.combined_bitset {
+                if let Some(bitset) = &self.walk.combined_bitset {
                     if !bitset.is_set(entity_id.index) {
                         continue;
                     }
                 }
 
-                // Skip stale orphan rows and dead entities (see `is_live_row`):
+                // Skip stale orphan rows and dead entities (see `is_dead_row`):
                 // the bitset is keyed by entity index only, so it still matches
                 // an orphan row of a live entity (a duplicate item) and a dead
                 // orphan whose index was recycled (a dead `EntityId`).
-                if let Some(domain) = self.plan.driver_domain {
-                    if !is_live_row(world, page_id, row, entity_id, domain) {
-                        continue;
-                    }
+                if is_dead_row(world, page_id, row, self.walk.driver_domain) {
+                    continue;
                 }
 
                 // SAFETY: `world` is a valid `&World` borrowed for `'a` (see the

@@ -12,22 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Building queries: planning, page matching, the domain bitset.
+//! Starting queries: the driver domain, page matching, the domain bitset.
 
 use std::{any::TypeId, collections::HashSet};
 
-use khora_core::sync::RwLockExt;
-
 use super::World;
 use crate::ecs::{
-    query::{NativeRowPlan, Query, ReadOnlyWorldQuery, WorldQuery},
-    ComponentKey, DomainBitset, QueryMut, QueryPlan,
+    query::{NativeRowPlan, Query, QueryWalk, ReadOnlyWorldQuery, WorldQuery},
+    ComponentKey, DomainBitset, QueryMode, QueryMut, SemanticDomain,
 };
-
-/// Returns the plan-cache key of a query over the Rust components `type_ids`.
-fn plan_key(type_ids: &[TypeId]) -> Vec<ComponentKey> {
-    type_ids.iter().copied().map(ComponentKey::Rust).collect()
-}
 
 impl World {
     /// Returns an iterator over the entities matching the read-only query `Q`.
@@ -50,36 +43,8 @@ impl World {
     /// }
     /// ```
     pub fn query<'a, Q: ReadOnlyWorldQuery>(&'a self) -> Query<'a, Q> {
-        let type_ids = Q::type_ids();
-
-        // The plan is cached, never the pages: they are matched on every call.
-        let plan = {
-            let cache = self.planner.query_cache.read_recovered();
-            if let Some(plan) = cache.get(&plan_key(&type_ids)) {
-                plan.clone()
-            } else {
-                drop(cache);
-                let new_plan = self.analyze_query(&type_ids);
-                let mut cache = self.planner.query_cache.write_recovered();
-                cache.insert(plan_key(&type_ids), new_plan.clone());
-                new_plan
-            }
-        };
-
-        let without_type_ids = Q::without_type_ids();
-        let matching_page_indices = self.plan_pages(&plan, &without_type_ids);
-        let row_plan = self.native_row_plan(&plan, &without_type_ids, &Q::optional_type_ids());
-
-        // One access observation per query, off the per-row path, for layout adaptation.
-        let rows_scanned: u64 = matching_page_indices
-            .iter()
-            .map(|&pid| self.storage.pages[pid as usize].row_count() as u64)
-            .sum();
-        self.storage
-            .registry
-            .record_access(&plan_key(&type_ids), rows_scanned);
-
-        Query::new(self, plan, matching_page_indices, row_plan)
+        let walk = self.start_walk::<Q>();
+        Query::new(self, walk)
     }
 
     /// Returns an iterator over the entities matching query `Q`, whose `&mut T`
@@ -99,123 +64,96 @@ impl World {
                 std::any::type_name::<Q>()
             );
         }
-        let type_ids = Q::type_ids();
-
-        let plan = {
-            let cache = self.planner.query_cache.read_recovered();
-            if let Some(plan) = cache.get(&plan_key(&type_ids)) {
-                plan.clone()
-            } else {
-                drop(cache);
-                let new_plan = self.analyze_query(&type_ids);
-                let mut cache = self.planner.query_cache.write_recovered();
-                cache.insert(plan_key(&type_ids), new_plan.clone());
-                new_plan
-            }
-        };
-
-        let without_type_ids = Q::without_type_ids();
-        let matching_page_indices = self.plan_pages(&plan, &without_type_ids);
-        let row_plan = self.native_row_plan(&plan, &without_type_ids, &Q::optional_type_ids());
-
-        let rows_scanned: u64 = matching_page_indices
-            .iter()
-            .map(|&pid| self.storage.pages[pid as usize].row_count() as u64)
-            .sum();
-        self.storage
-            .registry
-            .record_access(&plan_key(&type_ids), rows_scanned);
-
-        QueryMut::new(self, plan, matching_page_indices, row_plan)
+        let walk = self.start_walk::<Q>();
+        QueryMut::new(self, walk)
     }
 
-    /// Returns the execution plan of a query over `type_ids`.
+    /// Returns the walk of query `Q`, noted once in the access statistics layout adaptation reads.
+    fn start_walk<Q: WorldQuery>(&self) -> QueryWalk {
+        let type_ids = Q::type_ids();
+        let walk = self.query_walk(&type_ids, &Q::without_type_ids(), &Q::optional_type_ids());
+        let rows_scanned = walk
+            .pages
+            .iter()
+            .map(|&page_id| self.storage.pages[page_id as usize].row_count() as u64)
+            .sum();
+        self.storage.registry.record_access(&type_ids, rows_scanned);
+        walk
+    }
+
+    /// Returns the walk of a query requiring `type_ids`, excluding `without_type_ids`
+    /// and reading `optional_type_ids`, on the world as it is.
     ///
-    /// A query spanning several domains is transversal, driven by the densest
-    /// domain (most entities per page).
-    pub(crate) fn analyze_query(&self, type_ids: &[TypeId]) -> QueryPlan {
+    /// The domain whose part of the query matches the fewest rows drives; equal
+    /// counts go to the first by [`SemanticDomain::index`].
+    pub(crate) fn query_walk(
+        &self,
+        type_ids: &[TypeId],
+        without_type_ids: &[TypeId],
+        optional_type_ids: &[TypeId],
+    ) -> QueryWalk {
         if type_ids.is_empty() {
             // No component term: every page would match, yielding an entity
             // once per row it owns, orphans included.
-            return QueryPlan::entity_scan();
+            return QueryWalk::without_pages(QueryMode::EntityScan);
         }
 
-        let mut domains = HashSet::new();
+        // What the query requires of each domain.
+        let mut parts: [Vec<ComponentKey>; SemanticDomain::COUNT] = Default::default();
         for type_id in type_ids {
-            if let Some(domain) = self.storage.registry.get_domain(*type_id) {
-                domains.insert(domain);
+            let Some(domain) = self.storage.registry.get_domain(*type_id) else {
+                // No entity can hold a component the world does not know.
+                return QueryWalk::without_pages(QueryMode::Native);
+            };
+            parts[domain.index()].push(ComponentKey::Rust(*type_id));
+        }
+        let named = || {
+            SemanticDomain::ALL
+                .into_iter()
+                .filter(|domain| !parts[domain.index()].is_empty())
+        };
+
+        let mut driver_domain = None;
+        let mut pages = Vec::new();
+        let mut fewest = None;
+        for domain in named() {
+            let part = &parts[domain.index()];
+            if let Some((rows, matching)) = self.matching_pages(part, without_type_ids, fewest) {
+                (fewest, driver_domain, pages) = (Some(rows), Some(domain), matching);
             }
         }
 
-        if domains.len() <= 1 {
-            let first_domain = domains.into_iter().next();
-            let plan = QueryPlan::new(false, first_domain, HashSet::new(), plan_key(type_ids));
-            return plan;
-        }
-
-        // Densest first: entities_a / pages_a > entities_b / pages_b, cross-multiplied.
-        let driver_domain = domains
-            .iter()
-            .min_by(|&&a, &&b| {
-                let stats_a = self
-                    .storage
-                    .domain_stats
-                    .get(&a)
-                    .copied()
-                    .unwrap_or_default();
-                let stats_b = self
-                    .storage
-                    .domain_stats
-                    .get(&b)
-                    .copied()
-                    .unwrap_or_default();
-                let score_a = (stats_a.page_count as u64) * (stats_b.entity_count as u64);
-                let score_b = (stats_b.page_count as u64) * (stats_a.entity_count as u64);
-                score_a.cmp(&score_b)
-            })
-            .copied()
-            .expect("`domains` holds at least two");
-
-        let mut peer_domains = domains;
-        peer_domains.remove(&driver_domain);
-
-        let mut driver_signature = Vec::new();
-        for type_id in type_ids {
-            if self.storage.registry.get_domain(*type_id) == Some(driver_domain) {
-                driver_signature.push(ComponentKey::Rust(*type_id));
+        if named().nth(1).is_some() {
+            QueryWalk {
+                mode: QueryMode::Transversal,
+                driver_domain,
+                pages,
+                combined_bitset: Some(self.entities_in_all(named())),
+                row_plan: NativeRowPlan::default(),
+            }
+        } else {
+            QueryWalk {
+                mode: QueryMode::Native,
+                driver_domain,
+                pages,
+                combined_bitset: None,
+                row_plan: self.native_row_plan(driver_domain, without_type_ids, optional_type_ids),
             }
         }
-        driver_signature.sort();
-
-        QueryPlan::new(true, Some(driver_domain), peer_domains, driver_signature)
-    }
-
-    /// Returns the pages a query iterates, holding its driver signature and no `without` type.
-    ///
-    /// None for an entity scan, which walks the entity store.
-    fn plan_pages(&self, plan: &QueryPlan, without_type_ids: &[TypeId]) -> Vec<u32> {
-        if plan.mode == crate::ecs::QueryMode::EntityScan {
-            return Vec::new();
-        }
-        self.find_matching_pages(&plan.driver_signature, without_type_ids)
     }
 
     /// Returns the per-row work a Native iteration needs beyond its driver row.
     ///
     /// Page matching and the page-row fetch see only the driver domain's page,
     /// so only `Without` and `Option` terms of another domain cost per-row
-    /// work. Other modes get the empty plan: they already join every term.
-    pub(crate) fn native_row_plan(
+    /// work. Other modes need no plan: they already join every term.
+    fn native_row_plan(
         &self,
-        plan: &QueryPlan,
+        driver_domain: Option<SemanticDomain>,
         without_type_ids: &[TypeId],
         optional_type_ids: &[TypeId],
     ) -> NativeRowPlan {
-        if plan.mode != crate::ecs::QueryMode::Native {
-            return NativeRowPlan::default();
-        }
-        // No driver domain: every term is unregistered, so none is foreign.
-        let Some(driver_domain) = plan.driver_domain else {
+        let Some(driver_domain) = driver_domain else {
             return NativeRowPlan::default();
         };
         // An unregistered type has no domain, so it is never foreign.
@@ -243,53 +181,53 @@ impl World {
         }
     }
 
-    /// Returns the pages holding every key of `signature` and none of `without_type_ids`.
-    fn find_matching_pages(
+    /// Returns the pages holding every key of `signature` and none of `without_type_ids`,
+    /// after the number of rows they hold.
+    ///
+    /// `None` as soon as that number reaches `below`: another domain walks fewer.
+    fn matching_pages(
         &self,
         signature: &[ComponentKey],
         without_type_ids: &[TypeId],
-    ) -> Vec<u32> {
-        let mut matching_page_indices = Vec::new();
-        'page_loop: for (page_id, page) in self.storage.pages.iter().enumerate() {
-            for required in signature {
-                if page.keys.binary_search(required).is_err() {
-                    continue 'page_loop;
-                }
-            }
-            for excluded_type in without_type_ids {
-                if page
-                    .keys
-                    .binary_search(&ComponentKey::Rust(*excluded_type))
+        below: Option<usize>,
+    ) -> Option<(usize, Vec<u32>)> {
+        let mut rows = 0;
+        let mut matching = Vec::new();
+        for (page_id, page) in self.storage.pages_naming_all(signature) {
+            let excluded = without_type_ids.iter().any(|type_id| {
+                page.keys
+                    .binary_search(&ComponentKey::Rust(*type_id))
                     .is_ok()
-                {
-                    continue 'page_loop;
-                }
+            });
+            if excluded {
+                continue;
             }
-            matching_page_indices.push(page_id as u32);
+            rows += page.row_count();
+            matching.push(page_id);
+            if below.is_some_and(|below| rows >= below) {
+                break;
+            }
         }
-        matching_page_indices
+        below
+            .is_none_or(|below| rows < below)
+            .then_some((rows, matching))
     }
 
-    /// Returns the intersection of a transversal query's domain bitsets, `None` for another mode.
+    /// Returns the entities that have components in every one of `domains`.
     ///
-    /// A join skips the entities outside it without a metadata lookup.
-    pub(crate) fn compute_query_bitset(&self, plan: &QueryPlan) -> Option<DomainBitset> {
-        if plan.mode != crate::ecs::QueryMode::Transversal {
-            return None;
-        }
-
-        let driver_domain = plan.driver_domain?;
-
-        let mut bitset = self.storage.domain_bitsets.get(&driver_domain)?.clone();
-
-        for peer_domain in &plan.peer_domains {
-            if let Some(peer_bitset) = self.storage.domain_bitsets.get(peer_domain) {
-                bitset.intersect(peer_bitset);
-            } else {
-                return Some(DomainBitset::new());
-            }
-        }
-
-        Some(bitset)
+    /// A join skips the others without a metadata lookup.
+    fn entities_in_all(&self, domains: impl Iterator<Item = SemanticDomain>) -> DomainBitset {
+        domains
+            .map(|domain| &self.storage.domain_bitsets[domain.index()])
+            .fold(None, |common: Option<DomainBitset>, bitset| {
+                Some(match common {
+                    Some(mut common) => {
+                        common.intersect(bitset);
+                        common
+                    }
+                    None => bitset.clone(),
+                })
+            })
+            .unwrap_or_default()
     }
 }

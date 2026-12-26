@@ -26,6 +26,7 @@ mod columns;
 mod fetch_context;
 mod native_row_plan;
 mod read;
+mod walk;
 mod without;
 mod write;
 
@@ -35,6 +36,8 @@ pub use fetch_context::FetchContext;
 pub(crate) use fetch_context::Writable;
 pub(crate) use native_row_plan::NativeRowPlan;
 pub use read::Query;
+pub use walk::QueryMode;
+pub(crate) use walk::QueryWalk;
 pub use without::Without;
 pub use write::QueryMut;
 
@@ -43,6 +46,7 @@ pub use write::QueryMut;
 /// A migration leaves the old row in place until compaction, and its page
 /// still matches the query: only the row the metadata points to is real. A
 /// dead entity's row is never live, even once its index is recycled.
+#[inline]
 fn is_live_row(
     world: &World,
     page_id: u32,
@@ -51,11 +55,28 @@ fn is_live_row(
     domain: SemanticDomain,
 ) -> bool {
     live_metadata(world, entity)
-        .and_then(|meta| meta.locations.get(&domain))
+        .and_then(|meta| meta.locations.get(domain))
         .is_some_and(|loc| loc.page_id == page_id && loc.row_index as usize == row)
 }
 
+/// Returns whether a query walking `driver`'s pages skips `row` of page `page_id`, as dead.
+///
+/// A page no migration left a row in holds live rows only: nothing to look up.
+#[inline]
+fn is_dead_row(world: &World, page_id: u32, row: usize, driver: Option<SemanticDomain>) -> bool {
+    let page = &world.storage.pages[page_id as usize];
+    let dead = || {
+        driver.is_some_and(|domain| !is_live_row(world, page_id, row, page.entities[row], domain))
+    };
+    debug_assert!(
+        page.has_orphans || !dead(),
+        "row {row} of page {page_id} is dead, and the page is not marked for compaction"
+    );
+    page.has_orphans && dead()
+}
+
 /// Returns `entity`'s metadata, or `None` if it is dead, even with its index recycled.
+#[inline]
 fn live_metadata(world: &World, entity: EntityId) -> Option<&EntityMetadata> {
     world
         .entities
@@ -67,12 +88,10 @@ fn live_metadata(world: &World, entity: EntityId) -> Option<&EntityMetadata> {
 /// Returns the live location of `entity`'s row in `T`'s domain.
 ///
 /// `None` if the entity is dead, `T` is unregistered, or it has no row there.
+#[inline]
 fn live_location<T: 'static>(world: &World, entity: EntityId) -> Option<PageIndex> {
     let domain = world.storage.registry.get_domain(TypeId::of::<T>())?;
-    live_metadata(world, entity)?
-        .locations
-        .get(&domain)
-        .copied()
+    live_metadata(world, entity)?.locations.get(domain)
 }
 
 /// Returns `true` if the live `entity` holds any of `filters`' types, each in its domain's row.
@@ -88,7 +107,7 @@ fn has_foreign_excluded(
         return false;
     };
     filters.iter().any(|(domain, type_id)| {
-        meta.locations.get(domain).is_some_and(|loc| {
+        meta.locations.get(*domain).is_some_and(|loc| {
             world.storage.pages[loc.page_id as usize]
                 .keys
                 .binary_search(&ComponentKey::Rust(*type_id))

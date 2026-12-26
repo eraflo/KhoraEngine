@@ -246,8 +246,7 @@ impl World {
 
     /// Returns whether `row` of page `page_id` is `entity`'s live row in `domain`.
     ///
-    /// A row of several domains can be live in some and not in others: the
-    /// entity gave up those, and their columns hold what is not its own any more.
+    /// A row a migration left behind is nobody's, though it still names the entity.
     pub(crate) fn holds_at(
         &self,
         entity: EntityId,
@@ -257,7 +256,7 @@ impl World {
     ) -> bool {
         match self.entities.get(entity.index as usize) {
             Some((id, Some(metadata))) if *id == entity => {
-                metadata.locations.get(&domain).is_some_and(|location| {
+                metadata.locations.get(domain).is_some_and(|location| {
                     location.page_id as usize == page_id && location.row_index as usize == row
                 })
             }

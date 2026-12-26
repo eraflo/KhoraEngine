@@ -64,7 +64,7 @@ snapshot, atomic loads, game saves and prefab links.
   through the page buffer's pointer (`pages.as_mut_ptr().add(id)`, `query/mod.rs::page_of_world`), never a pointer
   cast from a `&mut ComponentPage`: guards note their writes through it after later fetches reborrow the page.
 - **Spawning:** `spawn` panics on an unregistered component type or a bundle naming one twice; `try_spawn`
-  returns `SpawnError`. Registering a component clears the query-plan cache.
+  returns `SpawnError`. Queries keep no plan: `World::query_walk` picks the driver domain at each run (fewest matching rows, then domain index).
 - **Keys, not World-local ids.** Page columns are keyed by `ComponentKey` (`Rust(TypeId)` | `Declared(u128)`,
   `ComponentKey::named` = FNV-1a 128 of the name) in a `ColumnMap` (`KeyHasher`, no second hash). A page must
   stay readable without its `World` and a component keep one key across worlds — never key storage by an id a
@@ -108,6 +108,9 @@ snapshot, atomic loads, game saves and prefab links.
   - `domain_epoch(d)`: the tick of the domain's last write or row move, raised by the stamps, the guards, and
     `note_page_changed` (every domain of a page, wherever a row is pushed or ω moves) — never by handing out
     access. Ticks are never saved.
+- **Orphans.** Leaving a row behind goes through `World::orphan_row` only: it sets the page's `has_orphans`, which is what
+  makes a query check liveness row by row. A page without it holds only rows live in every domain of its signature; a
+  route that leaves a dead row without it yields ghosts.
 - Verify `unsafe` query/storage changes under Miri: `cargo +nightly miri test -p khora-data --lib -- <filter>`.
 
 ## Persistence

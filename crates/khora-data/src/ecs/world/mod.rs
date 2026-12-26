@@ -14,14 +14,13 @@
 
 //! The heart of the CRPECS: the `World` struct.
 
-use std::{any::TypeId, collections::HashSet};
+use std::any::TypeId;
 
 use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::entity_store::EntityStore;
 use crate::ecs::page::PageIndex;
-use crate::ecs::planner::QueryPlanner;
 use crate::ecs::storage::StorageManager;
 use crate::ecs::{ComponentBundle, ComponentKey, LayoutPolicy, SemanticDomain};
 
@@ -29,7 +28,6 @@ mod clock;
 mod column_write;
 mod compaction;
 mod component_access;
-mod domain_stats;
 mod hierarchy;
 mod identity;
 mod lost_value;
@@ -45,7 +43,6 @@ mod spawn_error;
 pub use column_write::ColumnWriteReport;
 pub use component_access::AddComponentError;
 pub use component_access::RemoveComponentError;
-pub use domain_stats::DomainStats;
 pub use hierarchy::HierarchyWrite;
 pub(crate) use hierarchy::LoadedHierarchy;
 pub use lost_value::{LossCause, LostValue};
@@ -64,8 +61,6 @@ pub struct World {
     pub(crate) entities: EntityStore,
     /// Manages component storage and pages.
     pub(crate) storage: StorageManager,
-    /// Manages query planning and caching.
-    pub(crate) planner: QueryPlanner,
     /// Per-domain change epochs, indexed by [`SemanticDomain::index`].
     ///
     /// See the book: concepts/change-detection-formal.md, "Domain epochs".
@@ -151,11 +146,11 @@ impl World {
         // its id. A dead or recycled owner fails the generation check and its
         // orphan row is left for compaction.
         if let Some(metadata) = self.entities.get_metadata_mut(moved_entity) {
-            for loc in metadata.locations.values_mut() {
-                if loc.page_id == location.page_id && loc.row_index == old_last_row {
-                    *loc = location;
-                }
-            }
+            let old_last = PageIndex {
+                page_id: location.page_id,
+                row_index: old_last_row,
+            };
+            metadata.locations.repoint(old_last, location);
         }
     }
 
@@ -169,7 +164,6 @@ impl World {
         let mut world = Self {
             entities: EntityStore::new(),
             storage: StorageManager::new(ComponentRegistry::default()),
-            planner: QueryPlanner::new(),
             domain_epochs: [0; SemanticDomain::COUNT],
             identity: identity::IdentityCell::default(),
             nowhere: None,
@@ -339,22 +333,10 @@ impl World {
             .expect("the caller allocated `entity_id`");
         B::update_metadata(metadata, location, &self.storage.registry);
 
-        for domain in metadata.locations.keys() {
-            self.storage
-                .domain_bitsets
-                .entry(*domain)
-                .or_default()
-                .set(entity_id.index);
-
-            self.storage
-                .domain_stats
-                .entry(*domain)
-                .or_default()
-                .entity_count += 1;
-
-            // `bump_domain_epoch` inlined: `metadata` still borrows `self.entities`.
-            let epoch = &mut self.domain_epochs[domain.index()];
-            *epoch = (*epoch).max(self.clock.tick.0);
+        let locations = metadata.locations;
+        for (domain, _) in locations.iter() {
+            self.storage.domain_bitsets[domain.index()].set(entity_id.index);
+            self.bump_domain_epoch(domain);
         }
     }
 
@@ -369,7 +351,7 @@ impl World {
             return None;
         }
         let domain = self.storage.registry.get_domain(type_id)?;
-        let location = metadata.as_ref()?.locations.get(&domain)?;
+        let location = metadata.as_ref()?.locations.get(domain)?;
         let column = self
             .storage
             .pages
@@ -402,8 +384,7 @@ impl World {
         }
         match self.entities.get(entity.index as usize) {
             Some((id, Some(metadata)))
-                if *id == entity && domains.iter().all(|d| !metadata.locations.contains_key(d)) => {
-            }
+                if *id == entity && domains.iter().all(|d| !metadata.locations.contains(*d)) => {}
             _ => return false,
         }
 
@@ -425,16 +406,7 @@ impl World {
             }
         }
         for domain in domains {
-            self.storage
-                .domain_bitsets
-                .entry(domain)
-                .or_default()
-                .set(entity.index);
-            self.storage
-                .domain_stats
-                .entry(domain)
-                .or_default()
-                .entity_count += 1;
+            self.storage.domain_bitsets[domain.index()].set(entity.index);
             self.bump_domain_epoch(domain);
         }
         true
@@ -462,21 +434,14 @@ impl World {
         };
         self.forget_identity(entity_id);
 
-        // A mixed-domain row sits under several domain keys: removed once, or
-        // the second pass would remove the moved survivor's row.
-        let mut removed_rows: HashSet<PageIndex> = HashSet::new();
-        for (domain, location) in metadata.locations {
-            if removed_rows.insert(location) {
+        let locations = metadata.locations;
+        for (at, (domain, location)) in locations.iter().enumerate() {
+            // A row shared by several domains is removed once, or the second
+            // pass would remove the row of the survivor moved into its place.
+            if !locations.iter().take(at).any(|(_, seen)| seen == location) {
                 self.remove_from_page(location);
             }
-
-            if let Some(bitset) = self.storage.domain_bitsets.get_mut(&domain) {
-                bitset.clear(entity_id.index);
-            }
-            if let Some(stats) = self.storage.domain_stats.get_mut(&domain) {
-                stats.entity_count = stats.entity_count.saturating_sub(1);
-            }
-
+            self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
             self.bump_domain_epoch(domain);
         }
         true

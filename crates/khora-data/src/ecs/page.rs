@@ -38,6 +38,11 @@ pub struct ComponentPage {
 
     /// ω — moves on whenever a row changes place, never for a value written.
     pub(crate) order: u64,
+
+    /// Whether a migration left a dead row here since the last compaction.
+    ///
+    /// Without one, every row is live in each domain the page's keys name.
+    pub(crate) has_orphans: bool,
 }
 
 impl ComponentPage {
@@ -105,8 +110,4 @@ impl ComponentPage {
 }
 
 /// A page's column ticks, by key, hashed like its columns.
-pub(crate) type TickMap = std::collections::HashMap<
-    ComponentKey,
-    ColumnTicks,
-    std::hash::BuildHasherDefault<crate::ecs::component_key::KeyHasher>,
->;
+pub(crate) type TickMap = crate::ecs::component_key::KeyMap<ColumnTicks>;

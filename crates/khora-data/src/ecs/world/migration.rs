@@ -21,7 +21,7 @@ use khora_core::ecs::entity::EntityId;
 use super::component_access::{AddComponentError, RemoveComponentError};
 use super::World;
 use crate::ecs::page::PageIndex;
-use crate::ecs::{AnyVec, ComponentKey, Tick};
+use crate::ecs::{AnyVec, ComponentKey, SemanticDomain, Tick};
 
 impl World {
     /// Adds component `key` to `entity`, `push` writing its value as the new row of its column.
@@ -54,7 +54,7 @@ impl World {
         let Some((id_in_world, Some(current))) = self.entities.get(entity_id.index as usize) else {
             return Err(AddComponentError::EntityNotFound);
         };
-        let mut metadata = current.clone();
+        let mut metadata = *current;
 
         if id_in_world.generation != entity_id.generation {
             return Err(AddComponentError::EntityNotFound);
@@ -64,7 +64,7 @@ impl World {
             return Err(AddComponentError::ComponentNotRegistered);
         };
 
-        let old_location_opt = metadata.locations.get(&domain).copied();
+        let old_location_opt = metadata.locations.get(domain);
 
         let old_keys = old_location_opt.map_or(Vec::new(), |loc| {
             self.storage.pages[loc.page_id as usize].keys.clone()
@@ -147,23 +147,11 @@ impl World {
             row_index: dest_row_index,
         };
         match old_location_opt {
-            Some(old) => {
-                for loc in metadata.locations.values_mut() {
-                    if *loc == old {
-                        *loc = new_location;
-                    }
-                }
-            }
-            None => {
-                metadata.locations.insert(domain, new_location);
-            }
+            Some(old) => metadata.locations.repoint(old, new_location),
+            None => metadata.locations.insert(domain, new_location),
         }
 
-        self.storage
-            .domain_bitsets
-            .entry(domain)
-            .or_default()
-            .set(entity_id.index);
+        self.storage.domain_bitsets[domain.index()].set(entity_id.index);
 
         if let Some(slot) = self.entities.get_metadata_mut(entity_id) {
             *slot = metadata;
@@ -185,12 +173,10 @@ impl World {
         entity_id: EntityId,
         key: ComponentKey,
     ) -> Result<Option<PageIndex>, RemoveComponentError> {
-        // A copy of the metadata, written back when the change is done, so
-        // the slot is never empty while it runs.
-        let Some((id_in_world, Some(current))) = self.entities.get(entity_id.index as usize) else {
+        let Some((id_in_world, Some(metadata))) = self.entities.get(entity_id.index as usize)
+        else {
             return Err(RemoveComponentError::EntityNotFound);
         };
-        let mut metadata = current.clone();
         if id_in_world.generation != entity_id.generation {
             return Err(RemoveComponentError::EntityNotFound);
         }
@@ -199,42 +185,68 @@ impl World {
             return Err(RemoveComponentError::ComponentNotRegistered);
         };
 
-        let Some(loc) = metadata.locations.get(&domain).copied() else {
+        let Some(loc) = metadata.locations.get(domain) else {
             return Err(RemoveComponentError::ComponentNotPresent);
         };
 
         let old_keys = &self.storage.pages[loc.page_id as usize].keys;
-        let Ok(at) = old_keys.binary_search(&key) else {
+        if old_keys.binary_search(&key).is_err() {
             return Err(RemoveComponentError::ComponentNotPresent);
-        };
-
-        let mut new_keys = old_keys.clone();
-        new_keys.remove(at);
-
-        // The last component of the row: nothing to migrate. Every domain
-        // addressing the row leaves it: one of a row spawned over several
-        // domains still does once its own components are gone, and what the
-        // entity takes next would join a row that is dead, or another's.
-        if new_keys.is_empty() {
-            let bitsets = &mut self.storage.domain_bitsets;
-            metadata.locations.retain(|addressing, location| {
-                let leaves = *location == loc;
-                if leaves {
-                    if let Some(bitset) = bitsets.get_mut(addressing) {
-                        bitset.clear(entity_id.index);
-                    }
-                }
-                !leaves
-            });
-            if let Some(slot) = self.entities.get_metadata_mut(entity_id) {
-                *slot = metadata;
-            }
-            self.bump_domain_epoch(domain);
-            self.orphan_row(loc.page_id);
-            return Ok(Some(loc));
         }
 
-        let dest_page_id = self.find_or_create_page_for_signature(&new_keys);
+        self.leave_row(entity_id, domain, loc, &[key]);
+        Ok(Some(loc))
+    }
+
+    /// Moves the live `entity_id`'s row at `loc` to the page that lacks `leaving`, components
+    /// of `domain`, and leaves the old row for compaction.
+    ///
+    /// When nothing stays, no row is made; when nothing of `domain` stays, the entity leaves it.
+    pub(super) fn leave_row(
+        &mut self,
+        entity_id: EntityId,
+        domain: SemanticDomain,
+        loc: PageIndex,
+        leaving: &[ComponentKey],
+    ) {
+        let new_keys: Vec<ComponentKey> = self.storage.pages[loc.page_id as usize]
+            .keys
+            .iter()
+            .copied()
+            .filter(|key| !leaving.contains(key))
+            .collect();
+        let new_location =
+            (!new_keys.is_empty()).then(|| self.copy_row_to(entity_id, loc, &new_keys));
+
+        let stays = new_keys
+            .iter()
+            .any(|key| self.storage.registry.domain_of(*key) == Some(domain));
+        if let Some(metadata) = self.entities.get_metadata_mut(entity_id) {
+            if !stays {
+                metadata.locations.remove(domain);
+            }
+            // Every other domain addressing the row follows it: the old one is
+            // left fully dead rather than a partial orphan.
+            if let Some(new_location) = new_location {
+                metadata.locations.repoint(loc, new_location);
+            }
+        }
+        if !stays {
+            self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
+        }
+
+        self.bump_domain_epoch(domain);
+        self.orphan_row(loc.page_id);
+    }
+
+    /// Copies `entity_id`'s row at `loc`, reduced to `new_keys`, to their page; returns where.
+    fn copy_row_to(
+        &mut self,
+        entity_id: EntityId,
+        loc: PageIndex,
+        new_keys: &[ComponentKey],
+    ) -> PageIndex {
+        let dest_page_id = self.find_or_create_page_for_signature(new_keys);
 
         let dest_row_index;
         {
@@ -258,7 +270,7 @@ impl World {
                     )
                 })
                 .collect();
-            for kept in &new_keys {
+            for kept in new_keys {
                 let src_col = &src_page.columns[kept];
                 let dest_col = dest_page
                     .columns
@@ -280,25 +292,10 @@ impl World {
         // The whole row moved: every domain of the destination page sees it.
         self.note_page_changed(dest_page_id);
 
-        // As in `attach`, every domain addressing the moved row is repointed.
-        let new_location = PageIndex {
+        PageIndex {
             page_id: dest_page_id,
             row_index: dest_row_index,
-        };
-        for l in metadata.locations.values_mut() {
-            if *l == loc {
-                *l = new_location;
-            }
         }
-        // The bitset stays set — other components remain in this domain.
-        if let Some(slot) = self.entities.get_metadata_mut(entity_id) {
-            *slot = metadata;
-        }
-
-        self.bump_domain_epoch(domain);
-        self.orphan_row(loc.page_id);
-
-        Ok(Some(loc))
     }
 }
 

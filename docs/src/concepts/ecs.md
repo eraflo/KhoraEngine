@@ -201,9 +201,9 @@ that component's domain:
 </figure>
 
 `World::remove_component_domain::<C>` drops every component of `C`'s domain from
-an entity in O(1): only its location changes, and the row waits for compaction. A
-row shared with another domain stays, live for that one alone; every reader, a save
-included, takes a component only where its own domain's location points.
+an entity in one step: its location in that domain goes, and the row waits for
+compaction. When the row is shared with other domains, what they hold moves to a
+page of their own first, so a row left behind is dead for every domain.
 
 **A page describes itself.** Its columns are keyed by the component's own
 **`ComponentKey`** — a Rust component's `TypeId` — so reading a column needs the
@@ -246,13 +246,16 @@ consumers care when it changes.
 The `World` keeps, per domain, the set of entities that have components in it.
 A query's plan takes the domains of its terms: a query within one domain walks
 that domain's pages only, so a render extraction never touches UI pages. A query
-spanning several domains is **transversal**: it is driven by the densest of them
-(most entities per page) and looks the others up per entity. The driver walks its
-domain's pages; for each row, it checks that the entity is in every other domain
-the query names and that the row is still the entity's live row in the driver's
-domain, then reads each term from the entity's own location. A query's plan is
-made once per set of component types and kept until a component is registered or
-changes domain: the driver is not chosen again as the world fills.
+spanning several domains is **transversal**: one of them drives, and the others are
+looked up per entity. The driver is the domain with the fewest rows to walk, counted
+on the pages that match the query's terms in that domain; on a tie, the first domain
+in the order above. For each of its rows, the query checks that the entity is in
+every other domain it names, then reads each term from the entity's own location.
+
+The driver is chosen again at every run, from the world as it is: asking for the one
+listener among a hundred thousand transforms walks one row. Nothing in that choice,
+nor in how a scene loads, is random, so the same world, built by the same steps, is walked in the same order
+at every launch.
 
 Domains are also the coarsest unit of *change tracking*. The `World` keeps a
 **change epoch** per domain: the tick of the latest write to one of its values, or
@@ -401,24 +404,32 @@ live rows only, so each matching entity appears exactly once. Compaction removes
 exactly the orphans of a dirty page, by swap-remove, and raises the epoch of every
 domain of that page's signature when it removed one.
 
-- Liveness is checked in every domain, with the generation: a row of a page
-  shared by several domains that is still live for one of them is kept, and a
-  row whose owner died or whose index was recycled is an orphan.
+- A row shared by several domains is live for all of them or for none: a
+  migration moves it whole. Liveness is checked with the generation, so a row
+  whose owner died or whose index was recycled is an orphan.
 - A swap-remove moves the page's last row into the hole. Compaction then
   repoints every location of the moved row's entity that named the last row —
   matched by row, not by entity, since an entity that left a page and came back
   has both an orphan and a live row there under one id.
 - A moved row whose owner is dead has no location to repoint; it is an orphan
   still, removed by a later step.
+- Pages are compacted in the order they gained their first orphan.
 - A despawn removes a row shared by several domains once, not once per domain.
 
-**Transversal plans.** A query over domains *D₁ … Dₖ* (*k* ≥ 2) is driven by the
-domain of greatest density *nₑ / nₚ* (entities over pages), compared by
-cross-multiplying. A page holding several domains, made by a spawn spanning
-them, is counted in the page total of one domain only, its first. The
-iteration applies no page filter for the other domains: a driver page may be a
-shared page whose other columns are stale, so each row is checked against the
-entity's domain set and its live row, then read through its live locations.
+**Clean pages.** A page remembers whether it gained an orphan since it was last
+compacted. *Invariant:* in a page that did not, every row is live in each domain the
+page's signature names. A spawn adds a live row; a despawn removes one by
+swap-remove, repointing the row it moves; a migration adds a live row to its
+destination and marks its source; compaction clears the mark once every orphan is
+gone. A query walks such a page without looking up whose row each one is.
+
+**Transversal plans.** Let a query name components in domains *D₁ … Dₖ* (*k* ≥ 2),
+and let *Pᵢ* be the pages whose signature holds its components of *Dᵢ* and none it
+excludes. The driver is the *Dᵢ* that minimises *Σ rows(p)* over *p ∈ Pᵢ*, the lowest
+domain index winning a tie. An entity the query yields has, in every *Dᵢ*, its live
+row in a page of *Pᵢ*, so whichever drives, the same entities come out; only the
+rows walked, and the order, depend on it. The iteration applies no page filter for the
+other domains: each term is read through the entity's live location in its own.
 
 **Checked under Miri.** Two suites pin what the type system cannot: a write
 through `query_mut` never goes through a pointer derived from a read-only one
@@ -430,8 +441,9 @@ run them.
 
 **Costs.** Adding a component to an entity copies one row of one domain: O(*c*),
 *c* the number of components of that domain the entity holds, independent of the
-world's size. Removing a whole domain is O(1). A column lookup is one hash-map
-probe on a key that is already a hash. Maintenance does at most 10 page
+world's size. An entity's row in a domain is one read of a fixed table; a column
+lookup is one hash-map probe on a key that is already a hash. Setting up a query
+visits the pages of its rarest component in each domain it names. Maintenance does at most 10 page
 compactions per frame, so a burst of *N* dirtied pages is cleared within
 ⌈*N* / 10⌉ frames.
 

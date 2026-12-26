@@ -96,33 +96,28 @@ impl World {
         self.detach(entity_id, ComponentKey::of::<C>())
     }
 
-    /// Removes every component of `C`'s domain from an entity, in O(1).
+    /// Removes every component of `C`'s domain from an entity, in one move.
     ///
-    /// Only the entity's metadata changes; the row left behind is returned and
-    /// waits for compaction. `None` if the entity is not alive or holds nothing
-    /// in that domain.
+    /// The row left behind is returned and waits for compaction. `None` if the
+    /// entity is not alive or holds nothing in that domain.
     pub fn remove_component_domain<C: Component>(
         &mut self,
         entity_id: EntityId,
     ) -> Option<PageIndex> {
-        let (id_in_world, metadata_slot) = self.entities.get_mut(entity_id.index as usize)?;
-        if id_in_world.generation != entity_id.generation {
-            return None;
-        }
-        let metadata = metadata_slot.as_mut()?;
-
         let domain = self.storage.registry.get_domain(TypeId::of::<C>())?;
-        let location = metadata.locations.remove(&domain);
-
-        if let Some(loc) = location {
-            if let Some(bitset) = self.storage.domain_bitsets.get_mut(&domain) {
-                bitset.clear(entity_id.index);
-            }
-            self.bump_domain_epoch(domain);
-            self.orphan_row(loc.page_id);
-        }
-
-        location
+        let location = self
+            .entities
+            .get_metadata_mut(entity_id)?
+            .locations
+            .get(domain)?;
+        let leaving: Vec<ComponentKey> = self.storage.pages[location.page_id as usize]
+            .keys
+            .iter()
+            .copied()
+            .filter(|key| self.storage.registry.domain_of(*key) == Some(domain))
+            .collect();
+        self.leave_row(entity_id, domain, location, &leaving);
+        Some(location)
     }
 
     /// Returns a [`Mut`] guard over an entity's component `T`, stamping the row on its first write.
@@ -136,7 +131,7 @@ impl World {
         let metadata = metadata_opt.as_ref()?;
 
         let domain = self.storage.registry.get_domain(TypeId::of::<T>())?;
-        let location = *metadata.locations.get(&domain)?;
+        let location = metadata.locations.get(domain)?;
 
         // Reached through the page buffer's pointer, which the guard notes its
         // write through.
@@ -193,7 +188,7 @@ impl World {
         for i in 0..N {
             if let Some((stored_id, Some(metadata))) = self.entities.get(ids[i].index as usize) {
                 if *stored_id == ids[i] {
-                    if let Some(loc) = metadata.locations.get(&domain) {
+                    if let Some(loc) = metadata.locations.get(domain) {
                         locations[i] = (loc.page_id, loc.row_index);
                         found_mask[i] = true;
                     }
@@ -272,7 +267,7 @@ impl World {
         let metadata = metadata_opt.as_ref()?;
 
         let domain = self.storage.registry.get_domain(TypeId::of::<T>())?;
-        let location = metadata.locations.get(&domain)?;
+        let location = metadata.locations.get(domain)?;
 
         let type_id = TypeId::of::<T>();
         let page = self.storage.pages.get(location.page_id as usize)?;
@@ -296,7 +291,7 @@ impl World {
         }
         let metadata = metadata_opt.as_ref()?;
         let domain = self.storage.registry.get_domain(TypeId::of::<T>())?;
-        let location = metadata.locations.get(&domain)?;
+        let location = metadata.locations.get(domain)?;
         let page = self.storage.pages.get(location.page_id as usize)?;
         let column = page.columns.get(&ComponentKey::of::<T>())?;
         Some(T::clone_from_column(
@@ -321,7 +316,7 @@ impl World {
         let Some(domain) = self.storage.registry.get_domain(TypeId::of::<T>()) else {
             return false;
         };
-        let Some(location) = metadata.locations.get(&domain).copied() else {
+        let Some(location) = metadata.locations.get(domain) else {
             return false;
         };
         let Some(page) = self.storage.pages.get_mut(location.page_id as usize) else {

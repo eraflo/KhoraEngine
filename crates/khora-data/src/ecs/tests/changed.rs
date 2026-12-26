@@ -195,7 +195,11 @@ fn changed_returns_exactly_the_rows_written_since_in_a_transversal_query() {
     let mut world = world();
     assert_eq!(
         world
-            .analyze_query(&[TypeId::of::<Position>(), TypeId::of::<RenderId>()])
+            .query_walk(
+                &[TypeId::of::<Position>(), TypeId::of::<RenderId>()],
+                &[],
+                &[]
+            )
             .mode,
         QueryMode::Transversal,
         "a Spatial and a Render term make a Transversal query"
@@ -561,13 +565,12 @@ fn changed_yields_a_migrated_entity_once_and_only_for_its_writes() {
 
 // --- rows of one entity in two pages ---
 
-/// **A peer column on the driver page that is not the entity's live one is never judged.**
+/// **`Changed` reads the entity's live row, not a dead one of the page it left.**
 ///
-/// A component removed and added back lands in a page of its own, while the driver page keeps
-/// a stale column of it. A Transversal `Changed` reads the live row, as its value does; one
-/// entity is split each way, so whichever domain drives, one read meets the stale column.
+/// A component removed and added back lands in a page of its own, while the shared page keeps
+/// a dead row of both. One entity is split each way, so each domain drives over one.
 #[test]
-fn changed_reads_the_live_row_when_the_driver_page_holds_a_stale_column() {
+fn changed_reads_the_live_row_of_an_entity_that_left_a_shared_page() {
     let mut world = world();
     advance_to(&mut world, 2);
     let render_moved = world.spawn((Position(1), RenderId(1)));
@@ -592,21 +595,13 @@ fn changed_reads_the_live_row_when_the_driver_page_holds_a_stale_column() {
     world
         .add_component(spatial_moved, Position(20))
         .expect("Position attaches back");
-    assert_eq!(
-        location(&world, render_moved, SemanticDomain::Spatial).page_id,
-        shared,
-        "render_moved still reads its Position from the shared page"
-    );
-    assert_ne!(
-        location(&world, render_moved, SemanticDomain::Render).page_id,
-        shared,
-        "but its RenderId from a page of its own"
-    );
-    assert_eq!(
-        location(&world, spatial_moved, SemanticDomain::Render).page_id,
-        shared,
-        "spatial_moved still reads its RenderId from the shared page"
-    );
+    for entity in [render_moved, spatial_moved] {
+        let spatial = location(&world, entity, SemanticDomain::Spatial).page_id;
+        let render = location(&world, entity, SemanticDomain::Render).page_id;
+        assert_ne!(spatial, render, "{entity:?} has a row in each domain");
+        assert_ne!(spatial, shared, "{entity:?} left the shared page");
+        assert_ne!(render, shared, "{entity:?} left the shared page");
+    }
 
     advance_to(&mut world, 5);
     assert!(world.set_component(render_moved, RenderId(100)));
@@ -632,7 +627,11 @@ fn changed_reads_the_live_row_when_the_driver_page_holds_a_stale_column() {
         (vec![render_moved], vec![spatial_moved]),
         "each entity's live row was written at 5 (driver: {:?})",
         world
-            .analyze_query(&[TypeId::of::<Position>(), TypeId::of::<RenderId>()])
+            .query_walk(
+                &[TypeId::of::<Position>(), TypeId::of::<RenderId>()],
+                &[],
+                &[]
+            )
             .driver_domain
     );
 }

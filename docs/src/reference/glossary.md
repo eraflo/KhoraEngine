@@ -767,7 +767,7 @@ as badges on `.erg` tiles. See [Editor — Scripts](./editor.md#07--scripts).
 The partition a component belongs to, declared with `#[component(domain = …)]` and
 carried in the component registry: `Spatial`, `Render`, `Audio`, `Physics`, `Ui`,
 `Script`.
-Domains let query planners and Flows pre-filter pages (a render extraction never
+Domains let queries and Flows pre-filter pages (a render extraction never
 touches UI pages) and anchor the per-domain change epochs that gate Flow view
 caching. See [Data and the ECS](../concepts/ecs.md).
 

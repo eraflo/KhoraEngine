@@ -15,6 +15,7 @@
 //! The `ComponentRegistry`: one vtable per component a world stores.
 
 use crate::ecs::column_ops::RustColumns;
+use crate::ecs::component_key::KeyMap;
 use crate::ecs::{AnyVec, ColumnMap, ColumnOps, Component, ComponentKey, RegisterError};
 use khora_core::script::FieldHints;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -168,10 +169,10 @@ impl std::fmt::Debug for ComponentVTable {
 /// world is built; declared components while it runs.
 #[derive(Debug, Default)]
 pub struct ComponentRegistry {
-    vtables: HashMap<ComponentKey, ComponentVTable>,
+    vtables: KeyMap<ComponentVTable>,
     by_name: HashMap<Arc<str>, ComponentKey>,
     /// Access-pattern counters, read by layout adaptation.
-    access: HashMap<ComponentKey, AccessCounters>,
+    access: KeyMap<AccessCounters>,
     /// Moves whenever what a load reads of the registry changes.
     generation: u64,
     /// `generation`, published for a load prepared off the frame to watch.
@@ -381,11 +382,13 @@ impl ComponentRegistry {
     }
 
     /// Returns the domain of component `key`, if registered.
+    #[inline]
     pub fn domain_of(&self, key: ComponentKey) -> Option<SemanticDomain> {
         self.vtables.get(&key).map(|vtable| vtable.domain)
     }
 
     /// Returns the `SemanticDomain` of the Rust component `type_id`, if registered.
+    #[inline]
     pub fn get_domain(&self, type_id: TypeId) -> Option<SemanticDomain> {
         self.domain_of(ComponentKey::Rust(type_id))
     }
@@ -409,9 +412,9 @@ impl ComponentRegistry {
     /// Records one query visiting `rows` rows of every component in `keys`.
     ///
     /// Lock-free; called once per query, never per row.
-    pub fn record_access(&self, keys: &[ComponentKey], rows: u64) {
-        for key in keys {
-            if let Some(c) = self.access.get(key) {
+    pub fn record_access(&self, type_ids: &[TypeId], rows: u64) {
+        for type_id in type_ids {
+            if let Some(c) = self.access.get(&ComponentKey::Rust(*type_id)) {
                 c.query_count.fetch_add(1, Ordering::Relaxed);
                 c.rows_scanned.fetch_add(rows, Ordering::Relaxed);
             }

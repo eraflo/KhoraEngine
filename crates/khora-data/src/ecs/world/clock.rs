@@ -97,8 +97,10 @@ impl World {
     pub(crate) fn orphan_row(&mut self, page_id: u32) {
         if let Some(page) = self.storage.pages.get_mut(page_id as usize) {
             page.order += 1;
+            if !std::mem::replace(&mut page.has_orphans, true) {
+                self.storage.dirty_pages.push_back(page_id);
+            }
         }
-        self.storage.dirty_pages.insert(page_id);
         self.note_page_changed(page_id);
     }
 
@@ -238,7 +240,7 @@ impl World {
                     None
                 }
             })
-            .and_then(|metadata| metadata.locations.get(&domain).copied())
+            .and_then(|metadata| metadata.locations.get(domain))
             .and_then(|loc| {
                 self.storage
                     .pages

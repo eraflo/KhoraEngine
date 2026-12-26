@@ -83,8 +83,11 @@ impl Hasher for KeyHasher {
     }
 }
 
+/// A map by component key, hashed with [`KeyHasher`].
+pub(crate) type KeyMap<V> = HashMap<ComponentKey, V, BuildHasherDefault<KeyHasher>>;
+
 /// A page's columns, by key, hashed with [`KeyHasher`].
-pub type ColumnMap = HashMap<ComponentKey, Box<dyn AnyVec>, BuildHasherDefault<KeyHasher>>;
+pub type ColumnMap = KeyMap<Box<dyn AnyVec>>;
 
 /// Hashes `bytes` with 128-bit FNV-1a: stable across builds and platforms, and `const`.
 ///

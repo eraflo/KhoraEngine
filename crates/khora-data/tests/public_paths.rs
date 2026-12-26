@@ -184,15 +184,6 @@ fn query_mode_variants(x: &khora_data::ecs::QueryMode) {
     }
 }
 
-fn query_plan_fields(x: &khora_data::ecs::QueryPlan) {
-    let _ = (
-        &x.mode,
-        &x.driver_domain,
-        &x.peer_domains,
-        &x.driver_signature,
-    );
-}
-
 fn playback_state_fields(x: &khora_data::ecs::PlaybackState) {
     let _ = (&x.sound, &x.cursor, &x.ended);
 }
@@ -598,10 +589,6 @@ fn spawn_error_variants(x: &khora_data::ecs::SpawnError) {
             let _: &&'static str = component;
         }
     }
-}
-
-fn domain_stats_fields(x: &khora_data::ecs::DomainStats) {
-    let _ = (&x.entity_count, &x.page_count);
 }
 
 fn audio_source_snapshot_fields(x: &khora_data::flow::audio::AudioSourceSnapshot) {
@@ -1312,12 +1299,6 @@ fn module_ecs_paths_still_resolve() {
     is_debug::<khora_data::ecs::QueryMode>();
     is_eq::<khora_data::ecs::QueryMode>();
     is_partial_eq::<khora_data::ecs::QueryMode>();
-    let _ = type_name::<khora_data::ecs::QueryPlan>();
-    let _ = query_plan_fields as fn(&khora_data::ecs::QueryPlan);
-    let _ = khora_data::ecs::QueryPlan::new;
-    let _ = khora_data::ecs::QueryPlan::entity_scan;
-    is_clone::<khora_data::ecs::QueryPlan>();
-    is_debug::<khora_data::ecs::QueryPlan>();
     let _ = khora_data::ecs::entities_with_all_tags;
     let _ = khora_data::ecs::entities_with_any_tag;
     let _ = khora_data::ecs::entities_with_tag;
@@ -1712,12 +1693,6 @@ fn module_ecs_paths_still_resolve() {
     is_debug::<khora_data::ecs::SpawnError>();
     is_eq::<khora_data::ecs::SpawnError>();
     is_partial_eq::<khora_data::ecs::SpawnError>();
-    let _ = type_name::<khora_data::ecs::DomainStats>();
-    let _ = domain_stats_fields as fn(&khora_data::ecs::DomainStats);
-    is_clone::<khora_data::ecs::DomainStats>();
-    is_copy::<khora_data::ecs::DomainStats>();
-    is_debug::<khora_data::ecs::DomainStats>();
-    is_default::<khora_data::ecs::DomainStats>();
     let _ = type_name::<khora_data::ecs::World>();
     let _ = khora_data::ecs::World::new;
     let _ = khora_data::ecs::World::component_domain;

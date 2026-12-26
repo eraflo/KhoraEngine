@@ -14,12 +14,11 @@
 
 //! A world's pages, the signature each is found by, and its domain bitsets.
 
+use crate::ecs::component_key::KeyMap;
 use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::page::ComponentPage;
-use crate::ecs::{
-    ColumnMap, ComponentBundle, ComponentKey, DomainBitset, DomainStats, SemanticDomain,
-};
-use std::collections::{HashMap, HashSet};
+use crate::ecs::{ColumnMap, ComponentBundle, ComponentKey, DomainBitset, SemanticDomain};
+use std::collections::{HashMap, VecDeque};
 
 /// A world's component pages, with the signature map and the per-domain bitsets.
 pub(crate) struct StorageManager {
@@ -27,17 +26,19 @@ pub(crate) struct StorageManager {
     pub(crate) pages: Vec<ComponentPage>,
     /// The page of each signature (sorted component keys).
     pub(crate) archetype_map: HashMap<Vec<ComponentKey>, u32>,
+    /// The pages whose signature names each component, in page order.
+    ///
+    /// A query reads the pages of its rarest component, never every page.
+    pages_naming: KeyMap<Vec<u32>>,
     /// The world's components.
     pub(crate) registry: ComponentRegistry,
-    /// Per domain, bit `i` set when entity `i` has components in it.
-    pub(crate) domain_bitsets: HashMap<SemanticDomain, DomainBitset>,
-    /// Running counts per domain.
-    pub(crate) domain_stats: HashMap<SemanticDomain, DomainStats>,
-    /// Pages that gained an orphaned row since the last maintenance pass.
+    /// Per domain, by [`SemanticDomain::index`], bit `i` set when entity `i` has components in it.
+    pub(crate) domain_bitsets: [DomainBitset; SemanticDomain::COUNT],
+    /// The pages that hold an orphaned row, in the order they gained their first.
     ///
     /// A migration leaves its old row in place;
     /// [`EcsMaintenance`](crate::ecs::EcsMaintenance) compacts these pages.
-    pub(crate) dirty_pages: HashSet<u32>,
+    pub(crate) dirty_pages: VecDeque<u32>,
     /// Slots in [`pages`](Self::pages) emptied by compaction, for the next allocation.
     ///
     /// Kept in place: removing one would shift every higher page id, which
@@ -51,28 +52,23 @@ impl StorageManager {
         Self {
             pages: Vec::new(),
             archetype_map: HashMap::new(),
+            pages_naming: KeyMap::default(),
             registry,
-            domain_bitsets: HashMap::new(),
-            domain_stats: HashMap::new(),
-            dirty_pages: HashSet::new(),
+            domain_bitsets: Default::default(),
+            dirty_pages: VecDeque::new(),
             free_pages: Vec::new(),
         }
     }
 
     /// Allocates a page for `keys` with `columns`, reusing a freed slot first; returns its id.
     fn alloc_page(&mut self, keys: Vec<ComponentKey>, columns: ColumnMap) -> u32 {
-        if let Some(first) = keys.first() {
-            if let Some(domain) = self.registry.domain_of(*first) {
-                self.domain_stats.entry(domain).or_default().page_count += 1;
-            }
-        }
-
         let page = ComponentPage {
             keys: keys.clone(),
             columns,
             entities: Vec::new(),
             ticks: Default::default(),
             order: 0,
+            has_orphans: false,
         };
 
         let page_id = if let Some(reused) = self.free_pages.pop() {
@@ -88,6 +84,12 @@ impl StorageManager {
             id
         };
 
+        for key in &keys {
+            let naming = self.pages_naming.entry(*key).or_default();
+            if let Err(at) = naming.binary_search(&page_id) {
+                naming.insert(at, page_id);
+            }
+        }
         self.archetype_map.insert(keys, page_id);
         page_id
     }
@@ -103,16 +105,35 @@ impl StorageManager {
             return;
         }
 
-        let keys = page.keys.clone();
-        if let Some(first) = keys.first() {
-            if let Some(domain) = self.registry.domain_of(*first) {
-                if let Some(stats) = self.domain_stats.get_mut(&domain) {
-                    stats.page_count = stats.page_count.saturating_sub(1);
-                }
+        for key in &page.keys {
+            if let Some(naming) = self.pages_naming.get_mut(key) {
+                naming.retain(|id| *id != page_id);
             }
         }
-        self.archetype_map.remove(&keys);
+        self.archetype_map.remove(&page.keys);
         self.free_pages.push(page_id);
+    }
+
+    /// Returns the pages whose signature names every key of `signature`, in page order.
+    pub(crate) fn pages_naming_all<'s>(
+        &'s self,
+        signature: &'s [ComponentKey],
+    ) -> impl Iterator<Item = (u32, &'s ComponentPage)> {
+        let naming = |key: &ComponentKey| self.pages_naming.get(key).map_or(&[][..], Vec::as_slice);
+        let rarest = signature
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, key)| naming(key).len());
+        let (candidates, at) = rarest.map_or((&[][..], 0), |(at, key)| (naming(key), at));
+        candidates
+            .iter()
+            .map(|&page_id| (page_id, &self.pages[page_id as usize]))
+            .filter(move |(_, page)| {
+                signature
+                    .iter()
+                    .enumerate()
+                    .all(|(i, key)| i == at || page.keys.binary_search(key).is_ok())
+            })
     }
 
     /// Returns the id of the page whose signature is bundle `B`'s, creating it if needed.
@@ -139,5 +160,76 @@ impl StorageManager {
 
         let columns = self.registry.create_columns_for_signature(signature);
         self.alloc_page(signature.to_vec(), columns)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The index of pages by component agrees with the pages.
+
+    use super::*;
+    use crate::ecs::Transform;
+
+    /// The pages naming every key of `signature`, found by reading every page in use.
+    fn by_reading_every_page(storage: &StorageManager, signature: &[ComponentKey]) -> Vec<u32> {
+        (0..storage.pages.len() as u32)
+            .filter(|id| !storage.free_pages.contains(id))
+            .filter(|id| {
+                let keys = &storage.pages[*id as usize].keys;
+                signature.iter().all(|key| keys.contains(key))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_pages_of_a_signature_follow_allocation_and_reuse() {
+        let mut storage = StorageManager::new(ComponentRegistry::default());
+        let (a, b, c) = (
+            ComponentKey::of::<Transform>(),
+            ComponentKey::named("B"),
+            ComponentKey::named("C"),
+        );
+        let signatures = [vec![a], vec![b], vec![a, b], vec![b, c], vec![a, b, c]];
+        let check = |storage: &StorageManager, step: &str| {
+            for signature in &signatures {
+                let found: Vec<u32> = storage
+                    .pages_naming_all(signature)
+                    .map(|(id, _)| id)
+                    .collect();
+                assert_eq!(
+                    found,
+                    by_reading_every_page(storage, signature),
+                    "{step}: {signature:?}"
+                );
+            }
+        };
+
+        let sorted = |mut keys: Vec<ComponentKey>| {
+            keys.sort();
+            keys
+        };
+        let ids: Vec<u32> = signatures
+            .iter()
+            .map(|keys| storage.alloc_page(sorted(keys.clone()), ColumnMap::default()))
+            .collect();
+        check(&storage, "allocated");
+
+        storage.mark_page_free(ids[2]);
+        storage.mark_page_free(ids[0]);
+        check(&storage, "two freed");
+
+        // The freed slots come back under other signatures, below pages in use.
+        storage.alloc_page(sorted(vec![a, c]), ColumnMap::default());
+        storage.alloc_page(vec![c], ColumnMap::default());
+        check(&storage, "slots reused");
+    }
+
+    #[test]
+    fn an_unknown_component_and_an_empty_signature_match_no_page() {
+        let mut storage = StorageManager::new(ComponentRegistry::default());
+        storage.alloc_page(vec![ComponentKey::named("A")], ColumnMap::default());
+        let unknown = [ComponentKey::named("Never")];
+        assert_eq!(storage.pages_naming_all(&unknown).count(), 0);
+        assert_eq!(storage.pages_naming_all(&[]).count(), 0);
     }
 }
