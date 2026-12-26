@@ -22,11 +22,11 @@ use khora_data::ecs::{
     ActiveEvents, AudioListener, Collider, EcsMaintenance, FieldKind, PackedLayout, SemanticDomain,
     Transform,
 };
-use khora_data::scene::{capture_save, capture_subtree, compose, instantiate_prefab, prepare_game};
+use khora_data::scene::{capture_save, capture_subtree, compose, lay_stamp, prepare_game};
 
 use super::declared_components::{attach, declare, field, field_of};
-use super::prefab_sample::{entity as entity_known, id, open, save, Library};
 use super::snapshot::{load_snapshot, snapshot_of};
+use super::stamp_sample::{entity as entity_known, id, open, save, Library};
 use super::*;
 
 /// A declared component without fields.
@@ -156,24 +156,24 @@ fn a_scene_keeps_each_entity_its_markers() {
     assert_eq!(pages_to_compact(&mut dst), 0, "snapshot: rows left behind");
 }
 
-/// An instance has its prefab's markers, and keeps those put on or taken off it.
+/// An imprint has its stamp's markers, and keeps those put on or taken off it.
 #[test]
-fn a_prefab_instance_keeps_its_markers_and_its_own_changes() {
+fn an_imprint_keeps_its_markers_and_its_own_changes() {
     let (mut src, entities) = marked_scene();
     let root = entities[0].0;
     for (entity, _) in &entities[1..6] {
         src.set_parent(*entity, Some(root));
     }
     let members = identified(&src, &entities[1..6]);
-    let record = capture_subtree(&src, root).expect("the prefab captures");
+    let record = capture_subtree(&src, root).expect("the stamp captures");
     assert_names_marks(&record, &members);
-    let prefab = AssetUUID::new();
-    let library = Library::default().with(prefab, record);
+    let stamp = AssetUUID::new();
+    let library = Library::default().with(stamp, record);
 
     let mut world = World::new();
     declare(&mut world, FROZEN, SemanticDomain::Spatial, Vec::new());
-    let instance = instantiate_prefab(&mut world, prefab, &library).expect("instantiates");
-    let within = id(&world, instance);
+    let imprint = lay_stamp(&mut world, stamp, &library).expect("instantiates");
+    let within = id(&world, imprint);
     let mut placed: Vec<(PersistentId, Marks)> = members
         .into_iter()
         .map(|(member, marks)| (PersistentId::within(within, member), marks))
@@ -334,7 +334,7 @@ fn a_scene_saved_before_a_marker_gained_or_lost_its_field_keeps_its_holders() {
 
 /// The game is loaded into the world its marker changed domain in, where pages still know it.
 #[test]
-fn a_prefab_and_a_game_load_after_their_marker_changed_domain() {
+fn a_stamp_and_a_game_load_after_their_marker_changed_domain() {
     let (mut world, entities) = marked_scene();
     let frozen = world.components().key_named(FROZEN).expect("declared");
     world
@@ -343,11 +343,11 @@ fn a_prefab_and_a_game_load_after_their_marker_changed_domain() {
 
     let base = capture_world(&world).expect("captures");
     let (solid, wanted) = entities[3];
-    let prefab = AssetUUID::new();
-    let record = capture_subtree(&world, solid).expect("the prefab captures");
-    let library = Library::default().with(prefab, record);
-    let instance = instantiate_prefab(&mut world, prefab, &library).expect("instantiates");
-    assert_eq!(marks(&world, instance), wanted, "the instance's markers");
+    let stamp = AssetUUID::new();
+    let record = capture_subtree(&world, solid).expect("the stamp captures");
+    let library = Library::default().with(stamp, record);
+    let imprint = lay_stamp(&mut world, stamp, &library).expect("instantiates");
+    assert_eq!(marks(&world, imprint), wanted, "the imprint's markers");
 
     let expected = identified(&world, &entities);
     let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");

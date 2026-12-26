@@ -41,7 +41,7 @@ use khora_sdk::khora_data::flow::{Flow, RenderFlow, Selection};
 use khora_sdk::khora_data::gpu::Gpu;
 use khora_sdk::khora_data::residency::CopyRequest;
 use khora_sdk::khora_data::scene::record::ReportKind;
-use khora_sdk::khora_data::scene::{read_save_file, read_scene_file, PrefabAsset};
+use khora_sdk::khora_data::scene::{read_save_file, read_scene_file, StampAsset};
 use khora_sdk::khora_data::ui::{UiImage, UiText};
 use khora_sdk::khora_data::AssetStore;
 use khora_sdk::prelude::ecs::{AudioSource, GlobalTransform, Transform};
@@ -763,12 +763,12 @@ fn made_font() -> Font {
     }
 }
 
-/// A prefab of no member.
-fn empty_prefab() -> PrefabAsset {
+/// A stamp of no member.
+fn empty_stamp() -> StampAsset {
     let file = SerializationService::new()
         .save_world(&World::new(), SerializationGoal::EditorInterchange)
         .unwrap_or_else(|e| panic!("an empty world did not save: {e}"));
-    PrefabAsset(read_scene_file(&file).expect("an empty scene reads back"))
+    StampAsset(read_scene_file(&file).expect("an empty scene reads back"))
 }
 
 /// Returns whether `store` holds a value of `kind` under `uuid`.
@@ -789,7 +789,7 @@ struct MadeOfEachKind {
 /// under a liveness that frees at once what nothing names.
 ///
 /// A mesh and a material naming a texture are on one entity, a sound on a
-/// source, a font on a text, another texture on an image, and a prefab, which
+/// source, a font on a text, another texture on an image, and a stamp, which
 /// no component names, is pinned.
 struct AddsOfEachKind {
     made: Arc<Mutex<Option<MadeOfEachKind>>>,
@@ -813,8 +813,8 @@ impl khora_sdk::EngineApp for AddsOfEachKind {
         let sound = world.add_asset(silence()).expect(added);
         let font = world.add_asset(made_font()).expect(added);
         let image = world.add_asset(pixel()).expect(added);
-        let prefab = world.add_asset(empty_prefab()).expect(added);
-        world.pin(KEPT_SCOPE, &prefab);
+        let stamp = world.add_asset(empty_stamp()).expect(added);
+        world.pin(KEPT_SCOPE, &stamp);
         let drawn = world.spawn((
             Transform::identity(),
             GlobalTransform::identity(),
@@ -841,7 +841,7 @@ impl khora_sdk::EngineApp for AddsOfEachKind {
                 (kinds::SOUND, sound.uuid()),
                 (kinds::FONT, font.uuid()),
                 (kinds::TEXTURE, image.uuid()),
-                (kinds::PREFAB, prefab.uuid()),
+                (kinds::STAMP, stamp.uuid()),
             ],
             entities: vec![drawn, heard, shown],
         });
@@ -858,7 +858,7 @@ impl khora_sdk::EngineApp for AddsOfEachKind {
 
 /// **A value of each kind made in code is kept while named, and freed after.**
 /// A mesh, a material, the texture that material names, a sound on a source,
-/// a font on a text, a texture on an image and a pinned prefab all stay frame
+/// a font on a text, a texture on an image and a pinned stamp all stay frame
 /// after frame; once their entities are despawned and the pin released, each
 /// is freed under the app's zero sleep.
 #[test]

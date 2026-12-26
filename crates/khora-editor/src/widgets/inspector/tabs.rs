@@ -15,21 +15,21 @@ use std::sync::{Arc, Mutex};
 use crate::commands::CommandHistory;
 use khora_sdk::editor_ui::{
     ComponentJson, EditorRequest, EditorState, FontFamilyHint, Icon, InspectedEntity,
-    InspectedPrefab, PrefabApplyScope, PropertyEdit, UiBuilder, UiTheme,
+    InspectedImprint, PropertyEdit, StampApplyScope, UiBuilder, UiTheme,
 };
 use khora_sdk::prelude::ecs::EntityId;
 use khora_tool_ui::widgets::paint::{icon, text, tint};
 use khora_tool_ui::widgets::{self};
 
-use crate::ops::prefab_overrides::reverted;
+use crate::ops::stamp_overrides::reverted;
 use crate::widgets::{Column, Painter};
 
 use super::add_component::{is_author_facing, render_add_component};
 use super::asset_slots::AssetSlots;
-use super::card::{category_for, render_card, CardAction, CardHead, CardPrefab};
+use super::card::{category_for, render_card, CardAction, CardHead, CardStamp};
 use super::declared::{render_declared_cards, restored, scene_names, SlotContext, SlotMemory};
 use super::display::icon_for_domain_tag;
-use super::instance_band::render_instance_band;
+use super::imprint_band::render_imprint_band;
 use super::tag_chips::render_tag_chips;
 use super::walker::{render_value_marked, FieldAction, Marks};
 
@@ -97,13 +97,13 @@ impl InspectorTab for PropertiesTab {
                 let column = Column::new(card_x, card_w);
 
                 let mut edits: Vec<PropertyEdit> = Vec::new();
-                let prefab = inspected.prefab.as_ref();
+                let stamp = inspected.stamp.as_ref();
                 let names = scene_names(&state_guard.scene_roots);
-                if let Some(prefab) = prefab {
-                    render_instance_band(
+                if let Some(stamp) = stamp {
+                    render_imprint_band(
                         ui_inner,
                         entity,
-                        prefab,
+                        stamp,
                         card_x,
                         card_w,
                         &theme,
@@ -122,7 +122,7 @@ impl InspectorTab for PropertiesTab {
                         },
                         column,
                         entity,
-                        prefab,
+                        stamp,
                         cj,
                         &mut state_guard,
                         &mut edits,
@@ -141,17 +141,14 @@ impl InspectorTab for PropertiesTab {
                     &mut edits,
                 );
 
-                // What the prefab gives the entity and the instance took off:
+                // What the stamp gives the entity and the imprint took off:
                 // a dim line each, with the way back.
-                if let Some(prefab) = prefab {
+                if let Some(stamp) = stamp {
                     let shown = |name: &&String| {
                         is_author_facing(name)
-                            || prefab
-                                .prefab_declared
-                                .iter()
-                                .any(|(known, _)| known == *name)
+                            || stamp.stamp_declared.iter().any(|(known, _)| known == *name)
                     };
-                    for type_name in prefab.removed.iter().filter(shown) {
+                    for type_name in stamp.removed.iter().filter(shown) {
                         edits.extend(render_removed_component(
                             &mut Painter {
                                 ui: &mut *ui_inner,
@@ -159,7 +156,7 @@ impl InspectorTab for PropertiesTab {
                             },
                             column,
                             entity,
-                            prefab,
+                            stamp,
                             type_name,
                         ));
                     }
@@ -178,12 +175,12 @@ impl InspectorTab for PropertiesTab {
 
 /// Renders the card of the Rust component `cj` of `entity` in `column`, gathering its edits.
 ///
-/// `prefab` is how the entity's instance stands against its prefab, if it is one's.
+/// `stamp` is how the entity's imprint stands against its stamp, if it is one's.
 fn render_component_card(
     p: &mut Painter<'_>,
     column: Column,
     entity: EntityId,
-    prefab: Option<&InspectedPrefab>,
+    stamp: Option<&InspectedImprint>,
     cj: &ComponentJson,
     state: &mut EditorState,
     edits: &mut Vec<PropertyEdit>,
@@ -193,20 +190,20 @@ fn render_component_card(
     let mut value = cj.value.clone();
     let icon = icon_for_domain_tag(cj.domain);
     let mut changed = false;
-    let overridden: Vec<Vec<String>> = prefab
-        .map(|prefab| prefab.fields_of(&cj.type_name).to_vec())
+    let overridden: Vec<Vec<String>> = stamp
+        .map(|stamp| stamp.fields_of(&cj.type_name).to_vec())
         .unwrap_or_default();
-    let prefab_value = prefab.and_then(|prefab| prefab_value_of(prefab, &title));
-    let added = prefab.is_some_and(|prefab| {
-        prefab
+    let stamp_value = stamp.and_then(|stamp| stamp_value_of(stamp, &title));
+    let added = stamp.is_some_and(|stamp| {
+        stamp
             .components
             .iter()
             .any(|component| component.type_name == title && component.added)
     });
-    let card_prefab = prefab.map(|prefab| CardPrefab {
+    let card_stamp = stamp.map(|stamp| CardStamp {
         overrides: overridden.len(),
         added,
-        can_apply: !prefab.read_only,
+        can_apply: !stamp.read_only,
     });
     // The component's own problems on this entity: each
     // shown under its field.
@@ -249,7 +246,7 @@ fn render_component_card(
         },
     };
     let mut marks = Marks::new(&overridden)
-        .read_only(prefab.is_some_and(|prefab| prefab.read_only))
+        .read_only(stamp.is_some_and(|stamp| stamp.read_only))
         .with_problems(&field_problems)
         .with_asset_slots(&slots);
     let action = render_card(
@@ -262,7 +259,7 @@ fn render_component_card(
             category: category_for(cj.domain),
             // `is_author_facing` already filtered.
             removable: true,
-            prefab: card_prefab,
+            stamp: card_stamp,
         },
         state,
         &mut |ui_b| {
@@ -292,9 +289,9 @@ fn render_component_card(
             entity,
             type_name: title.clone(),
         }),
-        // Added by the instance: reverting takes it off.
-        // Otherwise the prefab's value comes back whole.
-        Some(CardAction::Revert) => match prefab_value {
+        // Added by the imprint: reverting takes it off.
+        // Otherwise the stamp's value comes back whole.
+        Some(CardAction::Revert) => match stamp_value {
             Some(value) if !added => edits.push(PropertyEdit::SetComponentJson {
                 entity,
                 type_name: title.clone(),
@@ -306,9 +303,9 @@ fn render_component_card(
             }),
         },
         Some(CardAction::Apply) => {
-            state.push_request(EditorRequest::ApplyToPrefab {
+            state.push_request(EditorRequest::ApplyToStamp {
                 entity,
-                scope: PrefabApplyScope::Component {
+                scope: StampApplyScope::Component {
                     type_name: title.clone(),
                 },
             });
@@ -318,18 +315,18 @@ fn render_component_card(
     for action in marks.actions.drain(..) {
         match action {
             FieldAction::Revert(path) => {
-                if let Some(prefab_value) = prefab_value {
+                if let Some(stamp_value) = stamp_value {
                     edits.push(PropertyEdit::SetComponentJson {
                         entity,
                         type_name: title.clone(),
-                        value: reverted(&cj.value, prefab_value, &path),
+                        value: reverted(&cj.value, stamp_value, &path),
                     });
                 }
             }
             FieldAction::Apply(path) => {
-                state.push_request(EditorRequest::ApplyToPrefab {
+                state.push_request(EditorRequest::ApplyToStamp {
                     entity,
-                    scope: PrefabApplyScope::Field {
+                    scope: StampApplyScope::Field {
                         type_name: title.clone(),
                         path,
                     },
@@ -339,19 +336,19 @@ fn render_component_card(
     }
 }
 
-/// Returns the prefab's value of the component `type_name`.
-fn prefab_value_of<'a>(
-    prefab: &'a InspectedPrefab,
+/// Returns the stamp's value of the component `type_name`.
+fn stamp_value_of<'a>(
+    stamp: &'a InspectedImprint,
     type_name: &str,
 ) -> Option<&'a serde_json::Value> {
-    prefab
-        .prefab_json
+    stamp
+        .stamp_json
         .iter()
         .find(|(name, _)| name == type_name)
         .map(|(_, value)| value)
 }
 
-/// Renders a component the prefab gives and the instance removed, as a dim
+/// Renders a component the stamp gives and the imprint removed, as a dim
 /// line with Restore; returns the edits a Restore asks for.
 ///
 /// One edit for a Rust component; the addition and each field for a declared
@@ -360,7 +357,7 @@ fn render_removed_component(
     p: &mut Painter<'_>,
     column: Column,
     entity: EntityId,
-    prefab: &InspectedPrefab,
+    stamp: &InspectedImprint,
     type_name: &str,
 ) -> Vec<PropertyEdit> {
     const ROW_H: f32 = 28.0;
@@ -373,7 +370,7 @@ fn render_removed_component(
     icon(
         ui,
         [x + 12.0, y + (ROW_H - 12.0) * 0.5],
-        Icon::Prefab,
+        Icon::Stamp,
         12.0,
         theme.text_disabled,
     );
@@ -418,12 +415,12 @@ fn render_removed_component(
     if !hit.clicked {
         return Vec::new();
     }
-    match prefab_value_of(prefab, type_name) {
+    match stamp_value_of(stamp, type_name) {
         Some(value) => vec![PropertyEdit::InsertComponentJson {
             entity,
             type_name: type_name.to_owned(),
             value: value.clone(),
         }],
-        None => restored(entity, type_name, prefab),
+        None => restored(entity, type_name, stamp),
     }
 }

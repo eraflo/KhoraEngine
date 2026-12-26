@@ -84,9 +84,9 @@ pub struct Host {
     /// Where a `Spawn` takes its entity's id: the reserver of the world its
     /// commands are for, or one of its own for a program run without a world.
     pub reserver: std::sync::Arc<khora_core::ecs::EntityReserver>,
-    /// The prefabs the project holds, when the host knows them: a prefab
+    /// The stamps the project holds, when the host knows them: a stamp
     /// `Spawn` naming another faults its turn. `None` accepts any.
-    pub prefabs: Option<std::sync::Arc<std::collections::BTreeSet<khora_core::asset::AssetUUID>>>,
+    pub stamps: Option<std::sync::Arc<std::collections::BTreeSet<khora_core::asset::AssetUUID>>>,
 }
 
 impl Default for Host {
@@ -116,7 +116,7 @@ impl Host {
             components: Default::default(),
             swept: 0,
             reserver: std::sync::Arc::new(khora_core::ecs::EntityReserver::new()),
-            prefabs: None,
+            stamps: None,
         }
     }
 
@@ -152,13 +152,13 @@ impl Host {
         self
     }
 
-    /// Hands the host the prefabs the project holds: a prefab `Spawn` naming
+    /// Hands the host the stamps the project holds: a stamp `Spawn` naming
     /// one it does not hold faults the turn. A host given none accepts any.
-    pub fn with_prefabs(
+    pub fn with_stamps(
         mut self,
-        prefabs: std::sync::Arc<std::collections::BTreeSet<khora_core::asset::AssetUUID>>,
+        stamps: std::sync::Arc<std::collections::BTreeSet<khora_core::asset::AssetUUID>>,
     ) -> Self {
-        self.prefabs = Some(prefabs);
+        self.stamps = Some(stamps);
         self
     }
 

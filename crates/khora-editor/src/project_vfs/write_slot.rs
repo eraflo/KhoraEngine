@@ -26,7 +26,7 @@ use super::{InProject, ProjectVfs};
 /// The file a write under `assets/` lands on, and the id it holds once written.
 ///
 /// Made by [`ProjectVfs::reserve_write`], written by [`ProjectVfs::write_reserved`]:
-/// the id is known before the write, for a file that names itself (a prefab)
+/// the id is known before the write, for a file that names itself (a stamp)
 /// or that is assigned (a material). A slot is handed out only while the
 /// identity registry is read, so its id is the one the file holds.
 #[derive(Debug, Clone, PartialEq, Eq)]

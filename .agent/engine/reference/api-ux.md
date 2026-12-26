@@ -17,12 +17,12 @@ private.
 ## Persistence surface
 - `GameWorld` (`game_world.rs`): `save_game(base_id, &base, goal) -> SceneFile`,
   `load_game(&save, &base) -> LoadReport` (atomic: on error the world is unchanged), and
-  `set_prefabs(Arc<dyn PrefabSource + Send + Sync>)` — the bootstrap already sets `AssetPrefabs` when an
+  `set_stamps(Arc<dyn StampSource + Send + Sync>)` — the bootstrap already sets `AssetStamps` when an
   `AssetService` is present (`engine/bootstrap.rs`). A save is always taken against a base scene.
 - Re-exports (`lib.rs`): `SceneFile`, `SerializationGoal`, `LoadReport`, `SerializationService`,
   `SerializationServiceError`, `serialize_subtree` / `instantiate_subtree`, `ComponentRegistration`;
-  everything else (`PrefabSource`, `instantiate_prefab`, `ReportKind`) via the `khora_sdk::khora_data`
-  re-export. `AssetPrefabs` (`khora-io`) is not reachable from the SDK — the bootstrap installs it.
+  everything else (`StampSource`, `lay_stamp`, `ReportKind`) via the `khora_sdk::khora_data`
+  re-export. `AssetStamps` (`khora-io`) is not reachable from the SDK — the bootstrap installs it.
 - No engine mode: `khora_sdk::Activation` (re-export of `khora_core::agent::Activation`) is published as
   `Arc<Activation>` before `setup`; every family starts on, `activate`/`deactivate` are requests settled
   at the next frame boundary (`before_frame` is the app's last place before it). `DccService` is
@@ -32,7 +32,7 @@ private.
   the bootstrap closure is compiled by the boot, so `setup` can attach script behaviours by name.
 - `run_default` loads its game by ticket, without a film:
   - loose `assets/` are indexed by an `IndexHub` `Open`;
-  - the default scene is filed with the `SceneLoadHub` (prefabs from `AssetPrefabs`), and each
+  - the default scene is filed with the `SceneLoadHub` (stamps from `AssetStamps`), and each
     `LoadReport` entry is logged when it lands;
   - its scripts are mounted in `setup`.
 

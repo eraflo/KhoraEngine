@@ -1,6 +1,6 @@
 <svg id="fig-persistence-compact-layout" class="kp-figure" viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-cl-title kp-cl-desc">
   <title id="kp-cl-title">The compact payload, byte strip by byte strip</title>
-  <desc id="kp-cl-desc">The payload starts with a version byte, then the symbol table of every name, then the shape table of every struct and variant, then the persistent ids of the entities, then the pages, then the prefab instances — each a root, a prefab and its differences. Each page lists its components by symbol, its rows by persistent id, then its values column after column. A value is a tag, then a shape or symbol index, then its parts.</desc>
+  <desc id="kp-cl-desc">The payload starts with a version byte, then the symbol table of every name, then the shape table of every struct and variant, then the persistent ids of the entities, then the pages, then the imprints — each a root, a stamp and its differences. Each page lists its components by symbol, its rows by persistent id, then its values column after column. A value is a tag, then a shape or symbol index, then its parts.</desc>
   <style>
     #fig-persistence-compact-layout { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
     #fig-persistence-compact-layout .kp-bg { fill: var(--k-bg-0, #090d17); }
@@ -27,7 +27,7 @@
   <text class="kp-head" x="210" y="68">shapes</text>
   <text class="kp-head" x="348" y="68">entities</text>
   <text class="kp-head" x="450" y="68">pages</text>
-  <text class="kp-head" x="630" y="68">instances</text>
+  <text class="kp-head" x="630" y="68">imprints</text>
   <text class="kp-label" x="72" y="100">every name, once</text>
   <text class="kp-label" x="210" y="100">struct · variant</text>
   <text class="kp-label" x="348" y="100">ids, u64 LE</text>

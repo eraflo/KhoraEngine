@@ -365,21 +365,21 @@ fn a_renamed_asset_keeps_its_uuid_once_reindexed() {
     );
 }
 
-/// **A prefab saved joins the catalog once indexed.**
+/// **A stamp saved joins the catalog once indexed.**
 ///
-/// A script's `Spawn` is checked against the project's prefab catalog; a prefab
+/// A script's `Spawn` is checked against the project's stamp catalog; a stamp
 /// saved into the project joins it when the reindex lands, not before.
 #[test]
-fn a_saved_prefab_joins_the_catalog_once_indexed() {
-    const TURRET: &str = "prefabs/turret.kprefab";
+fn a_saved_stamp_joins_the_catalog_once_indexed() {
+    const TURRET: &str = "stamps/turret.kstamp";
     let engine = IndexingEngine::new();
-    let project = served(&engine, "prefab-catalog-once-indexed", &[]);
-    let catalog = khora_sdk::khora_data::scene::PrefabCatalog::new();
+    let project = served(&engine, "stamp-catalog-once-indexed", &[]);
+    let catalog = khora_sdk::khora_data::scene::StampCatalog::new();
     project
         .vfs
         .lock()
         .expect("the project")
-        .follow_prefab_catalog(catalog.clone());
+        .follow_stamp_catalog(catalog.clone());
     let state = editor_over(&project);
     let mut world = GameWorld::new();
     let turret = world.spawn((Transform::identity(), Name::new("Turret")));
@@ -390,27 +390,27 @@ fn a_saved_prefab_joins_the_catalog_once_indexed() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::SaveAsPrefabAt {
+        .push_request(EditorRequest::SaveAsStampAt {
             entity: turret,
             path: TURRET.to_owned(),
         });
 
-    save_queued_prefabs(Some(&project.vfs), &world, &state);
+    save_queued_stamps(Some(&project.vfs), &world, &state);
 
-    let prefab = project.uuid(TURRET);
-    assert!(project.path(TURRET).exists(), "the prefab is written");
+    let stamp = project.uuid(TURRET);
+    assert!(project.path(TURRET).exists(), "the stamp is written");
     assert!(
-        !catalog.holds(prefab),
+        !catalog.holds(stamp),
         "the catalog does not hold it before the index does"
     );
     assert!(
-        !engine.indexes(&prefab),
+        !engine.indexes(&stamp),
         "nothing was reindexed on the frame"
     );
 
     settle(&engine, &project, &state, &mut world);
 
-    assert!(catalog.holds(prefab), "the catalog holds the saved prefab");
+    assert!(catalog.holds(stamp), "the catalog holds the saved stamp");
 }
 
 /// A scene file of one authored entity, written under `rel` behind the

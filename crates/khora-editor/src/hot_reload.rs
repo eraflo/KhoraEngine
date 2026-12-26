@@ -300,19 +300,19 @@ mod tests {
         if root.exists() {
             std::fs::remove_dir_all(&root)?;
         }
-        let prefabs = root.join("assets").join("prefabs");
-        std::fs::create_dir_all(&prefabs)?;
-        std::fs::write(prefabs.join("bullet.kprefab"), b"prefab bytes")?;
-        std::fs::write(prefabs.join("rocket.kprefab"), b"prefab bytes")?;
+        let stamps = root.join("assets").join("stamps");
+        std::fs::create_dir_all(&stamps)?;
+        std::fs::write(stamps.join("bullet.kstamp"), b"stamp bytes")?;
+        std::fs::write(stamps.join("rocket.kstamp"), b"stamp bytes")?;
 
         // `rocket` is the renamed `missile`: it keeps the identity it had.
-        let frozen = AssetUUID::new_v5("prefabs/missile.kprefab");
+        let frozen = AssetUUID::new_v5("stamps/missile.kstamp");
         let mut registry = AssetIdRegistry::load_or_unread(&khora_sdk::trust::FileGuard::new(
             &root,
             khora_sdk::trust::Trust::Project,
             khora_sdk::trust::Refusals::detached(),
         ));
-        registry.freeze("prefabs/rocket.kprefab", frozen);
+        registry.freeze("stamps/rocket.kstamp", frozen);
         registry.save()?;
 
         let entries = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
@@ -327,12 +327,12 @@ mod tests {
                 .map(|entry| entry.uuid)
         };
         assert_eq!(
-            uuid_of("prefabs/bullet.kprefab"),
-            Some(AssetUUID::new_v5("prefabs/bullet.kprefab")),
+            uuid_of("stamps/bullet.kstamp"),
+            Some(AssetUUID::new_v5("stamps/bullet.kstamp")),
             "an asset never renamed is named by its path: {entries:?}"
         );
         assert_eq!(
-            uuid_of("prefabs/rocket.kprefab"),
+            uuid_of("stamps/rocket.kstamp"),
             Some(frozen),
             "a renamed asset keeps the identity the registry froze: {entries:?}"
         );
@@ -368,8 +368,8 @@ mod tests {
         assert_eq!(obj.container, None, "the OBJ is no part: {obj:?}");
 
         for (label, kind) in [
-            ("scene", "prefab"),
-            ("scene0", "prefab"),
+            ("scene", "stamp"),
+            ("scene0", "stamp"),
             ("mesh0/prim0", "mesh"),
             ("mesh1/prim0", "mesh"),
             ("material0", "material"),

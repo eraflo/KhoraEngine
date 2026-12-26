@@ -145,7 +145,7 @@ fn what_a_capture_accepts_loads_back_in_every_encoding() {
     assert!(lost.is_empty(), "{lost:#?}");
 }
 
-/// The editor loads scenes, and duplicates or instantiates prefabs through
+/// The editor loads scenes, and duplicates or instantiates stamps through
 /// the compact encoding, on the main thread — 1 MiB of stack on Windows, in
 /// the debug build `cargo hub-dev` runs. Decoding what a capture accepts must
 /// fit in it: the compact reader's frame per level times its depth bound
@@ -355,7 +355,7 @@ fn depth_128_is_accepted_and_129_refused_in_binary_encodings() {
     for (depth, ok) in [(128, true), (129, false)] {
         let record = SceneRecord {
             entities: vec![PersistentId::authored(7)],
-            instances: Vec::new(),
+            imprints: Vec::new(),
             pages: vec![PageRecord {
                 components: vec!["Transform".into()],
                 rows: vec![PersistentId::authored(7)],

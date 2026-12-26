@@ -21,7 +21,7 @@ Looking for the exact signature? See the [API reference](../reference/api.md).
 | Play positional 3D audio | [Play 3D audio](./play-3d-audio.md) |
 | Lay out a UI | [Build a UI](./build-a-ui.md) |
 | Save and restore the world | [Save and load scenes](./save-and-load-scenes.md) |
-| Reuse a subtree as a linked prefab | [Work with prefabs](./work-with-prefabs.md) |
+| Reuse a subtree as a linked stamp | [Work with stamps](./work-with-stamps.md) |
 | Bind input to actions | [Map input](./map-input.md) |
 
 ## Extending the engine

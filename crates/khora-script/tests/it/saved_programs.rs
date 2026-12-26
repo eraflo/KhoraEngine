@@ -57,7 +57,7 @@ system Sweeper {
         }
     }
 }
-fn string Fire(Prefab bullet, Entity target, int count) {
+fn string Fire(Stamp bullet, Entity target, int count) {
     Spawn(bullet, Health { current: 7 }, at: Vec3(0.0, 0.0, 0.0));
     target.Set(Health { max: count });
     return $"fired {count}";
@@ -72,7 +72,7 @@ const OPTIONAL: &[&str] = &[
     "declared.fields.hints.header",
     "declared.fields.hints.range",
     "declared.fields.hints.tooltip",
-    "spawns.prefab",
+    "spawns.stamp",
 ];
 
 /// The kinds of record a program is made of, by the place of one of their keys.

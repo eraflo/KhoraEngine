@@ -1023,6 +1023,39 @@ fn the_old_residency_homes_are_told_from_the_datasystem_names() {
     }
 }
 
+/// Files that name what other engines call a stamp, for a reader who comes from one.
+const NAMES_OTHER_ENGINES_WORD: &[&str] = &["docs/src/tutorials/coming-from-another-engine.md"];
+
+/// A linked piece of a scene is a **stamp**, its copy an **imprint**: no
+/// tracked file nor its name holds the former word, `prefab`.
+#[test]
+fn nothing_is_called_a_prefab() {
+    let root = repo_root();
+    let mut hits = Vec::new();
+    for file in scanned_files(&root) {
+        let name = rel(&root, &file);
+        if name.to_lowercase().contains("prefab") {
+            hits.push(format!("{name}: its name"));
+        }
+        if NAMES_OTHER_ENGINES_WORD.contains(&name.as_str()) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        for (number, line) in text.lines().enumerate() {
+            if line.to_lowercase().contains("prefab") {
+                hits.push(format!("{name}:{}", number + 1));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "still called a prefab:\n  {}",
+        hits.join("\n  ")
+    );
+}
+
 /// Dead items whose names are too common to forbid everywhere: the file or
 /// directory they lived in, the text that declared them, and what they were.
 /// The `allow(dead_code)` that hid them goes with them.
@@ -1084,8 +1117,8 @@ const DELETED_DEAD_ITEMS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/khora-editor/src/panels/asset_browser",
-        "SpawnPrefab { abs_path",
-        "`ActivationKind::SpawnPrefab`'s `abs_path`, never read",
+        "SpawnStamp { abs_path",
+        "`ActivationKind::SpawnStamp`'s `abs_path`, never read",
     ),
     (
         "crates/khora-editor/src/panels/asset_browser",

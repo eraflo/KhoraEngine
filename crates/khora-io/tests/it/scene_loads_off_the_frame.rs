@@ -42,7 +42,7 @@ use khora_data::ecs::{
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneLoadRequest, SceneLoading, SceneSource,
 };
-use khora_data::scene::NoPrefabs;
+use khora_data::scene::NoStamps;
 use khora_io::scene_loads::{install_scene_loading, LoadOutcome, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 
@@ -93,10 +93,10 @@ impl Engine {
             .expect("`install_scene_loading` installs the request channel")
     }
 
-    /// Files `kind` into the world, with no prefabs, as a host does.
+    /// Files `kind` into the world, with no stamps, as a host does.
     fn file(&mut self, kind: LoadKind) -> LoadTicket {
         let hub = self.hub();
-        hub.file(&mut self.world, kind, Arc::new(NoPrefabs))
+        hub.file(&mut self.world, kind, Arc::new(NoStamps))
     }
 
     /// One run of the `loading` family: the requests filed, taken,

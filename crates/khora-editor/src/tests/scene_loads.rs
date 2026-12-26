@@ -24,7 +24,7 @@ use khora_sdk::khora_data::ecs::{DataSystemRegistration, SystemContext, Tick};
 use khora_sdk::khora_data::scene::loading::{
     LoadKind, SceneLoadRequest, SceneLoading, SceneSource,
 };
-use khora_sdk::khora_data::scene::{NoPrefabs, PrefabSource};
+use khora_sdk::khora_data::scene::{NoStamps, StampSource};
 use khora_sdk::{install_scene_loading, GameWorld, LoadOutcome, Runtime, SceneLoadHub};
 
 /// How many frames a load may take to land here: the family's run, then the
@@ -130,11 +130,11 @@ pub(crate) fn load(
     runtime: &Runtime,
     world: &mut GameWorld,
     kind: LoadKind,
-    prefabs: Arc<dyn PrefabSource + Send + Sync>,
+    stamps: Arc<dyn StampSource + Send + Sync>,
 ) -> LoadOutcome {
     wire(runtime, world);
     let hub = hub(runtime);
-    let ticket = hub.file(world.inner_world_mut(), kind, prefabs);
+    let ticket = hub.file(world.inner_world_mut(), kind, stamps);
     for _ in 0..SETTLE_FRAMES {
         engine_frame(runtime, world);
         if let Some(outcome) = hub.take_outcome(ticket) {
@@ -153,7 +153,7 @@ pub(crate) fn restore(world: &mut GameWorld, snapshot: &[u8]) {
         &runtime,
         world,
         LoadKind::Replace(SceneSource::Bytes(Arc::from(snapshot))),
-        Arc::new(NoPrefabs),
+        Arc::new(NoStamps),
     );
     if let Err(error) = outcome {
         panic!("the restore failed: {error}");

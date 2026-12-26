@@ -73,10 +73,10 @@ fn declaring_armory(bullet: AssetKind) -> World {
 }
 
 /// A record of one authored entity holding `Armory` — its `bullet` a
-/// prefab, its `shot` a sound — written under the `Prefab? bullet`
+/// stamp, its `shot` a sound — written under the `Stamp? bullet`
 /// declaration, and the entity's identity.
 fn armed_record() -> (SceneRecord, PersistentId) {
-    let mut src = declaring_armory(kinds::PREFAB);
+    let mut src = declaring_armory(kinds::STAMP);
     let entity = src.spawn(Transform::identity());
     attach(
         &mut src,
@@ -87,8 +87,8 @@ fn armed_record() -> (SceneRecord, PersistentId) {
                 "bullet",
                 ScriptValue::Asset(khora_core::script::ScriptAsset::new(
                     khora_core::asset::NamedAsset::asset(
-                        AssetUUID::new_v5("prefabs/bullet.kprefab"),
-                        khora_core::asset::kinds::PREFAB,
+                        AssetUUID::new_v5("stamps/bullet.kstamp"),
+                        khora_core::asset::kinds::STAMP,
                     ),
                 )),
             ),
@@ -125,8 +125,8 @@ fn armory_fields(record: &SceneRecord, id: PersistentId) -> Vec<String> {
 }
 
 /// **A record is read into a catalogue as into its world.** A record
-/// written under `Prefab? bullet`, read into the catalogue of a world that
-/// declares `Sound? bullet`: the bullet's prefab is dropped and reported
+/// written under `Stamp? bullet`, read into the catalogue of a world that
+/// declares `Sound? bullet`: the bullet's stamp is dropped and reported
 /// so, the sound and the count are kept, and the record now describes
 /// `Armory` exactly as the world declares it. A record declaring nothing the
 /// world declares is handed back as it was, with nothing to report.
@@ -153,7 +153,7 @@ fn a_record_is_read_into_a_catalogue_as_into_its_world() {
             path: "bullet".to_owned(),
             kind: ReportKind::Dropped,
         }],
-        "the prefab in a field the world declares a sound is dropped, and only it"
+        "the stamp in a field the world declares a sound is dropped, and only it"
     );
     let mut kept = armory_fields(&read, id);
     kept.sort();

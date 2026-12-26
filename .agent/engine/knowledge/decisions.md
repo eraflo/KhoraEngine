@@ -48,7 +48,7 @@ Durable decisions and their rationale. Append when a new structural decision lan
     for line-oriented git merges, written atomically), *not* per-asset sidecars (chosen to avoid doubling the
     file count) and *not* a monolithic blob (chosen to avoid a merge/corruption hotspot). **Lazy freeze**: no
     entry ⇒ the `new_v5(path)` default (back-compatible with every existing project/test); the first rename/move
-    freezes the current UUID. Scenes/prefabs/`.kmat` store an `AssetUUID` as the serde newtype `khora.AssetUUID`
+    freezes the current UUID. Scenes/stamps/`.kmat` store an `AssetUUID` as the serde newtype `khora.AssetUUID`
     (a reserved name the record codec recognises as an asset reference), so a frozen UUID means moving a file
     breaks no reference, with no remap. The read side is engine infrastructure (`IndexBuilder`,
     `PackBuilder`, runtime all resolve through it ⇒ dev/release parity); the editor (`ProjectVfs`) is the sole
@@ -62,7 +62,7 @@ Durable decisions and their rationale. Append when a new structural decision lan
 
 13. **Records by name, entities by `PersistentId`** — a save holds the WHAT: components by registered name,
     fields by name, entities by a 64-bit identity independent of where they sit (`EntityId` is recycled).
-    Authored ids are random (no branch collisions), created ids numbered, prefab members derived by
+    Authored ids are random (no branch collisions), created ids numbered, stamp members derived by
     `within(root, inner)`. Memory layout never reaches a file, so AGDF can re-tile freely. Renames go
     through `formerly`, removals through `RetiredComponent`; an unknown name fails the load — a removal is
     a decision, and the decision is written down. No payload migrations.
@@ -82,9 +82,9 @@ Durable decisions and their rationale. Append when a new structural decision lan
     is now*, so a level fix reaches existing saves wherever play left the value alone. Engine-written state
     a save must keep opts in with `resumable`.
 
-17. **Prefab links as a delta** — an instance is saved as `InstanceRecord { root, prefab, delta }`, the
-    delta being the same `SaveRecord` shape as a game save; load expands the prefab as it is now and merges
-    the delta. A prefab edit reaches every instance field that was not overridden. Placement (root
+17. **Stamp links as a delta** — an imprint is saved as `ImprintRecord { root, stamp, delta }`, the
+    delta being the same `SaveRecord` shape as a game save; load expands the stamp as it is now and merges
+    the delta. A stamp edit reaches every imprint field that was not overridden. Placement (root
     translation/rotation) and the link itself are never overrides.
 
 18. **Scripts run only while their family is on** — an editor editing a scene is not playing it. The

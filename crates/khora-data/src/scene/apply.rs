@@ -43,7 +43,7 @@ pub enum Identity {
     /// The ones the record holds, a taken one replaced by a fresh identity of
     /// its kind: a scene being opened.
     Keep,
-    /// New authored ones: a prefab instance, a duplicate.
+    /// New authored ones: an imprint, a duplicate.
     Fresh,
 }
 
@@ -119,7 +119,7 @@ pub struct Prepared {
     /// components change before it commits.
     ///
     /// `None` only for a load committed under the same borrow of the world it
-    /// was prepared with ([`apply`], a prefab instance), which nothing can
+    /// was prepared with ([`apply`], an imprint), which nothing can
     /// change in between.
     pub(super) source: Option<Source>,
 }
@@ -252,7 +252,7 @@ pub(super) fn to_register<'n>(
 ///
 /// # Errors
 ///
-/// When the record still links to prefabs (expand it first), a component name
+/// When the record still links to stamps (expand it first), a component name
 /// is unknown, a file declaration is refused (named like a Rust component,
 /// declared twice, or unreadable), the pages do not fit together, a value cannot
 /// be read, or the hierarchy has a cycle. The failure carries the report so far.
@@ -360,11 +360,11 @@ pub(super) fn prepare_given(
 ) -> Result<Prepared, LoadFailure> {
     let mut report = LoadReport::default();
 
-    // A record still linking to prefabs is not a world yet: its instances'
-    // entities are in the prefabs. Expanding it is the caller's to do.
-    if !record.instances.is_empty() {
+    // A record still linking to stamps is not a world yet: its imprints'
+    // entities are in the stamps. Expanding it is the caller's to do.
+    if !record.imprints.is_empty() {
         return Err(failure(
-            "the record links to prefabs — expand it before loading".to_owned(),
+            "the record links to stamps — expand it before loading".to_owned(),
             report,
         ));
     }

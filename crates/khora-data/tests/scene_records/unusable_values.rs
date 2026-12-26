@@ -187,49 +187,49 @@ fn unusable_entries_of_no_problem_is_empty() {
     assert!(unusable_entries(Vec::new()).is_empty());
 }
 
-/// A prefab whose member `Eye` holds a camera whose near plane is 0, the
-/// library holding it, and the member's id in the prefab.
-fn rig_prefab() -> (
+/// A stamp whose member `Eye` holds a camera whose near plane is 0, the
+/// library holding it, and the member's id in the stamp.
+fn rig_stamp() -> (
     khora_core::asset::AssetUUID,
-    super::prefab_sample::Library,
+    super::stamp_sample::Library,
     PersistentId,
 ) {
     use khora_data::ecs::Name;
     use khora_data::scene::capture_subtree;
 
-    let mut prefab_world = World::new();
-    let root = prefab_world.spawn(Name::new("Rig"));
-    let eye = prefab_world.spawn((Name::new("Eye"), broken_rig_camera()));
-    prefab_world.set_parent(eye, Some(root));
+    let mut stamp_world = World::new();
+    let root = stamp_world.spawn(Name::new("Rig"));
+    let eye = stamp_world.spawn((Name::new("Eye"), broken_rig_camera()));
+    stamp_world.set_parent(eye, Some(root));
     for entity in [root, eye] {
-        prefab_world.mark_authored(entity).expect("authored");
+        stamp_world.mark_authored(entity).expect("authored");
     }
-    let eye_id = prefab_world.persistent_id(eye).expect("id");
-    let prefab = khora_core::asset::AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(
-        prefab,
-        capture_subtree(&prefab_world, root).expect("captures"),
+    let eye_id = stamp_world.persistent_id(eye).expect("id");
+    let stamp = khora_core::asset::AssetUUID::new();
+    let library = super::stamp_sample::Library::default().with(
+        stamp,
+        capture_subtree(&stamp_world, root).expect("captures"),
     );
-    (prefab, library, eye_id)
+    (stamp, library, eye_id)
 }
 
-/// The rig prefab's camera: its near plane at 0.
+/// The rig stamp's camera: its near plane at 0.
 fn broken_rig_camera() -> Camera {
     Camera::new_perspective(1.0, 0.0, 100.0)
 }
 
-/// A scene holding one instance of the rig prefab, its member camera given
+/// A scene holding one imprint of the rig stamp, its member camera given
 /// `camera` when there is one, loaded through expansion: the loaded world,
 /// the member's id in it, and every report entry of the load.
-fn load_rig_instance(camera: Option<Camera>) -> (World, PersistentId, Vec<ReportEntry>) {
-    use khora_data::scene::{expand_reporting, instantiate_prefab};
+fn load_rig_imprint(camera: Option<Camera>) -> (World, PersistentId, Vec<ReportEntry>) {
+    use khora_data::scene::{expand_reporting, lay_stamp};
 
-    use super::prefab_sample::save;
+    use super::stamp_sample::save;
 
-    let (prefab, library, eye_id) = rig_prefab();
+    let (stamp, library, eye_id) = rig_stamp();
     let mut scene = World::new();
-    let instance = instantiate_prefab(&mut scene, prefab, &library).expect("instantiates");
-    let instance_id = scene.persistent_id(instance).expect("id");
+    let imprint = lay_stamp(&mut scene, stamp, &library).expect("instantiates");
+    let instance_id = scene.persistent_id(imprint).expect("id");
     let member = PersistentId::within(instance_id, eye_id);
     if let Some(camera) = camera {
         let eye = scene.entity_with_id(member).expect("the member");
@@ -245,11 +245,11 @@ fn load_rig_instance(camera: Option<Camera>) -> (World, PersistentId, Vec<Report
     (dst, member, entries)
 }
 
-/// A prefab member's broken camera, loaded through an instance, is reported
-/// once, on the member's id under the instance.
+/// A stamp member's broken camera, loaded through an imprint, is reported
+/// once, on the member's id under the imprint.
 #[test]
-fn a_prefab_member_with_an_unusable_camera_is_reported_once_on_its_instance_id() {
-    let (dst, member, entries) = load_rig_instance(None);
+fn a_stamp_member_with_an_unusable_camera_is_reported_once_on_its_imprint_id() {
+    let (dst, member, entries) = load_rig_imprint(None);
 
     let twin = dst.entity_with_id(member).expect("the member loaded");
     assert_eq!(dst.get::<Camera>(twin), Some(&broken_rig_camera()));
@@ -260,13 +260,13 @@ fn a_prefab_member_with_an_unusable_camera_is_reported_once_on_its_instance_id()
     assert_eq!(found[0].path, "z_near");
 }
 
-/// An instance that moved its member camera's near plane to 0.1 loads a
-/// usable camera, and the load reports nothing unusable: the prefab's 0 is
+/// An imprint that moved its member camera's near plane to 0.1 loads a
+/// usable camera, and the load reports nothing unusable: the stamp's 0 is
 /// not what loads.
 #[test]
-fn an_instance_fixing_its_prefab_camera_reports_nothing_unusable() {
+fn an_imprint_fixing_its_stamp_camera_reports_nothing_unusable() {
     let fixed = Camera::new_perspective(1.0, 0.1, 100.0);
-    let (dst, member, entries) = load_rig_instance(Some(fixed));
+    let (dst, member, entries) = load_rig_imprint(Some(fixed));
 
     let twin = dst.entity_with_id(member).expect("the member loaded");
     assert_eq!(dst.get::<Camera>(twin), Some(&fixed));

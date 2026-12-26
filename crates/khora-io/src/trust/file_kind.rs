@@ -37,7 +37,7 @@ pub enum FileKind {
     Sound,
     /// A font.
     Font,
-    /// A text format: script, shader, scene, material, prefab.
+    /// A text format: script, shader, scene, material, stamp.
     Text,
     /// A project's `project.json`.
     Manifest,
@@ -67,7 +67,7 @@ impl FileKind {
             kinds::MESH => FileKind::Gltf,
             kinds::SOUND => FileKind::Sound,
             kinds::FONT => FileKind::Font,
-            kinds::SHADER | kinds::SCENE | kinds::MATERIAL | kinds::SCRIPT | kinds::PREFAB => {
+            kinds::SHADER | kinds::SCENE | kinds::MATERIAL | kinds::SCRIPT | kinds::STAMP => {
                 FileKind::Text
             }
             _ => FileKind::Other,

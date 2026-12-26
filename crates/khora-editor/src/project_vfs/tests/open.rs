@@ -181,14 +181,14 @@ fn sharing_another_projects_assets_announces_what_the_previous_one_served() -> R
     Ok(())
 }
 
-/// The editor's prefab source reads a glTF scene sub-asset as the scene's
+/// The editor's stamp source reads a glTF scene sub-asset as the scene's
 /// record: its root, then the node, showing the file's sub-assets.
 #[test]
-fn a_gltf_scene_is_a_prefab_record_of_the_project() -> Result<()> {
+fn a_gltf_scene_is_a_stamp_record_of_the_project() -> Result<()> {
     use khora_sdk::khora_data::ecs::{AssetRef, Name};
 
     let root = std::env::temp_dir().join(format!(
-        "khora-editor-project-gltf-prefab-{}",
+        "khora-editor-project-gltf-stamp-{}",
         std::process::id()
     ));
     if root.exists() {
@@ -201,7 +201,7 @@ fn a_gltf_scene_is_a_prefab_record_of_the_project() -> Result<()> {
     let file = AssetUUID::new_v5("models/ship.gltf");
     let scene = AssetUUID::sub_asset(file, "scene");
     let record = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .map(|mut pvfs| pvfs.prefab_record(scene));
+        .map(|mut pvfs| pvfs.stamp_record(scene));
     let _ = std::fs::remove_dir_all(&root);
     let record = record?.map_err(|e| anyhow::anyhow!("the scene reads: {e}"))?;
 

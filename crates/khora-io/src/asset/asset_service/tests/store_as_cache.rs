@@ -513,7 +513,7 @@ fn a_container_is_closed_with_its_last_freed_part() {
     assert!(
         engine
             .svc()
-            .load::<khora_data::scene::PrefabAsset>(&scene)
+            .load::<khora_data::scene::StampAsset>(&scene)
             .is_ok(),
         "the scene part loads"
     );
@@ -529,7 +529,7 @@ fn a_container_is_closed_with_its_last_freed_part() {
         "the scene part is still held: the glTF stays open"
     );
 
-    free(&engine.store, kinds::PREFAB, scene);
+    free(&engine.store, kinds::STAMP, scene);
     engine.frame();
     assert!(
         !engine.svc().containers.opened(&file).is_some(),
@@ -595,7 +595,7 @@ fn two_parts_loaded() -> (Engine, AssetUUID, AssetUUID, AssetUUID) {
     assert!(engine.svc().load::<Mesh>(&mesh).is_ok());
     assert!(engine
         .svc()
-        .load::<khora_data::scene::PrefabAsset>(&scene)
+        .load::<khora_data::scene::StampAsset>(&scene)
         .is_ok());
     engine.frame();
     (engine, file, mesh, scene)
@@ -613,7 +613,7 @@ fn a_freed_part_is_announced_with_its_container_no_more() {
 
     let (engine, file, mesh, scene) = two_parts_loaded();
     free(&engine.store, kinds::MESH, mesh);
-    free(&engine.store, kinds::PREFAB, scene);
+    free(&engine.store, kinds::STAMP, scene);
     engine.frame();
     engine.svc().invalidate(&file);
     assert_eq!(drained_set(&engine.svc()), HashSet::from([file]));

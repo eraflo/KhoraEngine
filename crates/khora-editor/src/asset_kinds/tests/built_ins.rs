@@ -64,7 +64,7 @@ fn assign_of(editor: &AssetKindEditor) -> Verb {
 const BUILT_INS: [(AssetKind, Open, Verb, Verb); 9] = [
     (kinds::MESH, Open::External, Verb::Custom, Verb::None),
     (
-        kinds::PREFAB,
+        kinds::STAMP,
         Open::Instantiate,
         Verb::Instantiate,
         Verb::None,
@@ -79,7 +79,7 @@ const BUILT_INS: [(AssetKind, Open, Verb, Verb); 9] = [
 ];
 
 /// **Each built-in kind opens and drops as before**: a mesh places itself (a
-/// glTF's scene, else one mesh), a prefab is instantiated, a scene opens, a
+/// glTF's scene, else one mesh), a stamp is instantiated, a scene opens, a
 /// material is attached, a texture gives an inline material, a script opens
 /// in the script editor, and a sound, a shader or a font only opens.
 #[test]

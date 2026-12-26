@@ -22,11 +22,11 @@ use std::path::PathBuf;
 
 use crate::trust::{FileGuard, ProjectFile, ReadError, SecurityReason};
 
+mod file_state;
 mod registry_file;
-mod stamp;
 
+use file_state::FileState;
 use registry_file::{RegistryEntry, RegistryFile};
-use stamp::Stamp;
 
 /// Project-root subdirectory that holds engine-authored project metadata.
 pub const REGISTRY_DIR: &str = ".khora";
@@ -58,7 +58,7 @@ pub struct AssetIdRegistry {
     /// [unread](Self::unread), which never reads it.
     guard: Option<FileGuard>,
     /// What the file held when the registry last read or wrote it.
-    stamp: Stamp,
+    file: FileState,
 }
 
 impl AssetIdRegistry {
@@ -112,7 +112,7 @@ impl AssetIdRegistry {
             holders: HashMap::new(),
             read: false,
             guard: None,
-            stamp: Stamp::Unknown,
+            file: FileState::Unknown,
         }
     }
 
@@ -142,8 +142,8 @@ impl AssetIdRegistry {
         };
         let changed = match read_file(&guard) {
             Ok(bytes) => {
-                let stamp = Stamp::of(bytes.as_deref());
-                let unchanged = stamp == self.stamp;
+                let state = FileState::of(bytes.as_deref());
+                let unchanged = state == self.file;
                 if !unchanged {
                     self.take(&guard, bytes);
                 }
@@ -158,7 +158,7 @@ impl AssetIdRegistry {
                         self.file_path().display()
                     );
                 }
-                self.forget(Stamp::Unknown);
+                self.forget(FileState::Unknown);
                 was_read
             }
         };
@@ -339,7 +339,7 @@ impl AssetIdRegistry {
     /// never writes over a change made outside the registry — a pull, a merge,
     /// another editor. [`Self::follow`] first to take such a change in. Entries
     /// are sorted by UUID, and the write is atomic: a crash mid-write leaves
-    /// the previous file whole. The registry then holds the stamp of what it
+    /// the previous file whole. The registry then holds the state of what it
     /// wrote. Authoring-only.
     ///
     /// One writer at a time: the read, the check and the write are made under
@@ -381,7 +381,7 @@ impl AssetIdRegistry {
                 self.file_path().display()
             ))
         })?;
-        if Stamp::of(on_disk.as_deref()) != self.stamp {
+        if FileState::of(on_disk.as_deref()) != self.file {
             return Err(std::io::Error::other(format!(
                 "the asset identity registry {} changed since it was read, so it is not \
                  written over",
@@ -405,7 +405,7 @@ impl AssetIdRegistry {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
         crate::fs::write_atomic(&final_path, text.as_bytes())?;
-        self.stamp = Stamp::of(Some(text.as_bytes()));
+        self.file = FileState::of(Some(text.as_bytes()));
         log::debug!(
             "Asset registry saved ({} frozen entries) → {}",
             self.by_path.len(),
@@ -426,11 +426,11 @@ impl AssetIdRegistry {
     ///
     /// A file that parses is what the registry holds now; one that does not is
     /// refused for what it holds, and the registry is unread. Either way the
-    /// registry holds the file's stamp.
+    /// registry holds the state of the file.
     fn take(&mut self, project: &FileGuard, bytes: Option<Vec<u8>>) {
-        let stamp = Stamp::of(bytes.as_deref());
+        let state = FileState::of(bytes.as_deref());
         let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) else {
-            self.hold(HashMap::new(), stamp);
+            self.hold(HashMap::new(), state);
             return;
         };
         let parsed = std::str::from_utf8(&bytes)
@@ -443,7 +443,7 @@ impl AssetIdRegistry {
                     .filter(|e| is_asset_path(&e.path))
                     .map(|e| (e.path, e.uuid))
                     .collect(),
-                stamp,
+                state,
             ),
             Err(why) => {
                 project.refuse_content(
@@ -454,13 +454,13 @@ impl AssetIdRegistry {
                     },
                     &bytes,
                 );
-                self.forget(stamp);
+                self.forget(state);
             }
         }
     }
 
-    /// Holds `by_path`, read from the file of stamp `stamp`.
-    fn hold(&mut self, by_path: HashMap<String, AssetUUID>, stamp: Stamp) {
+    /// Holds `by_path`, read from the file seen as `state`.
+    fn hold(&mut self, by_path: HashMap<String, AssetUUID>, state: FileState) {
         let mut holders: HashMap<AssetUUID, Vec<String>> = HashMap::new();
         for (path, uuid) in &by_path {
             holders.entry(*uuid).or_default().push(path.clone());
@@ -468,15 +468,15 @@ impl AssetIdRegistry {
         self.by_path = by_path;
         self.holders = holders;
         self.read = true;
-        self.stamp = stamp;
+        self.file = state;
     }
 
-    /// Drops every identity held, the registry unread, its file last seen as `stamp`.
-    fn forget(&mut self, stamp: Stamp) {
+    /// Drops every identity held, the registry unread, its file last seen as `state`.
+    fn forget(&mut self, state: FileState) {
         self.by_path.clear();
         self.holders.clear();
         self.read = false;
-        self.stamp = stamp;
+        self.file = state;
     }
 
     /// Moves the identity of each of `paths` under the folder `old_dir` to its path under `new_dir`, freezing it.

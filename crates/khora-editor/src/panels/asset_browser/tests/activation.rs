@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An asset activated (double-clicked) in the browser: a prefab is queued to
+//! An asset activated (double-clicked) in the browser: a stamp is queued to
 //! spawn by its identity.
 
 use std::sync::{Arc, Mutex};
@@ -21,20 +21,20 @@ use khora_sdk::editor_ui::{AssetEntry, EditorState, UiTheme};
 use khora_sdk::khora_core::asset::AssetUUID;
 
 use super::super::AssetBrowserPanel;
-use crate::tests::requests::prefab_spawns;
+use crate::tests::requests::stamp_spawns;
 
-const ROCKET: &str = "prefabs/weapons/rocket.kprefab";
+const ROCKET: &str = "stamps/weapons/rocket.kstamp";
 
-/// Activating a prefab's tile queues its spawn by the prefab's identity, with
+/// Activating a stamp's tile queues its spawn by the stamp's identity, with
 /// no parent: the editor spawns it on its next frame.
 #[test]
-fn activating_a_prefab_queues_its_spawn_by_identity() {
+fn activating_a_stamp_queues_its_spawn_by_identity() {
     let uuid = AssetUUID::new_v5(ROCKET);
     let state = Arc::new(Mutex::new(EditorState {
         project_folder: Some("project".to_owned()),
         asset_entries: vec![AssetEntry {
-            name: "rocket.kprefab".to_owned(),
-            kind: khora_sdk::khora_core::asset::kinds::PREFAB,
+            name: "rocket.kstamp".to_owned(),
+            kind: khora_sdk::khora_core::asset::kinds::STAMP,
             source_path: ROCKET.to_owned(),
             uuid,
             container: None,
@@ -49,11 +49,11 @@ fn activating_a_prefab_queues_its_spawn_by_identity() {
         .iter()
         .find(|asset| asset.rel_path == ROCKET)
         .cloned()
-        .expect("the browser lists the prefab");
+        .expect("the browser lists the stamp");
 
     panel.activate_asset(&rocket);
 
-    assert_eq!(prefab_spawns(&state.lock().expect("state")), [(uuid, None)]);
+    assert_eq!(stamp_spawns(&state.lock().expect("state")), [(uuid, None)]);
 }
 
 /// **Activating a scene's tile asks to open its file**, under the project's
@@ -100,5 +100,5 @@ fn activating_a_scene_asks_to_open_its_file() {
             .join("coast")
             .join("harbour.kscene"),
     );
-    assert!(prefab_spawns(&state).is_empty(), "nothing is spawned");
+    assert!(stamp_spawns(&state).is_empty(), "nothing is spawned");
 }

@@ -17,7 +17,7 @@
 use crate::asset::decoders::audio::{SymphoniaDecoder, WavDecoder};
 use crate::asset::decoders::mesh::{GltfDecoder, MeshDispatcher, NoOpResourceResolver, ObjDecoder};
 use crate::asset::{
-    AssetDecoder, FontDecoder, MaterialDecoder, PrefabDecoder, ScriptDecoder, ShaderDecoder,
+    AssetDecoder, FontDecoder, MaterialDecoder, ScriptDecoder, ShaderDecoder, StampDecoder,
     TextureDecoder,
 };
 
@@ -99,9 +99,9 @@ fn the_mesh_decoders_know_gltf_and_obj() {
 }
 
 #[test]
-fn the_prefab_decoder_knows_a_scene_file() {
+fn the_stamp_decoder_knows_a_scene_file() {
     let mut head = khora_core::scene::HEADER_MAGIC_BYTES.to_vec();
     head.extend_from_slice(&[0; 8]);
-    assert!(PrefabDecoder.sniff(&head));
-    assert!(!PrefabDecoder.sniff(TEXT));
+    assert!(StampDecoder.sniff(&head));
+    assert!(!StampDecoder.sniff(TEXT));
 }

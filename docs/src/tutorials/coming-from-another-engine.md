@@ -15,7 +15,7 @@ ideas that are genuinely new.</p>
 | MonoBehaviour / GDScript / Blueprint | an Ergon **behavior**, attached as a component | [Scripting](../concepts/scripting/index.md) |
 | a "manager" script looping over objects | an Ergon **system** with a query | [Behaviors and systems](../concepts/scripting/behaviors-and-systems.md) |
 | Scene / Level | a **scene**: what you authored, saved as records by name | [Scenes and game saves](../concepts/saves.md) |
-| Prefab / PackedScene / Blueprint class | a **prefab**: a linked instance with per-field overrides | [Prefabs](../concepts/prefabs.md) |
+| Prefab / PackedScene / Blueprint class | a **stamp**: a linked imprint with per-field overrides | [Stamps](../concepts/stamps.md) |
 | Play mode | **Play**: the scene is snapshotted, scripts run, **Stop** puts it back | [Editor reference](../reference/editor.md) |
 | `Resources` / `res://` / content browser | the **Assets** panel over `<project>/assets/`, every asset known by a stable id | [Assets](../concepts/assets.md) |
 | PlayerPrefs / save systems you write | **game saves**, built in: what the game changed, merged onto the scene on load | [Scenes and game saves](../concepts/saves.md) |

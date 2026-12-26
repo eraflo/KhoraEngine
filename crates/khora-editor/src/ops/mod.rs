@@ -21,9 +21,9 @@ use khora_sdk::GameWorld;
 pub(crate) mod declared;
 mod hierarchy;
 mod inspect;
-pub mod prefab_overrides;
 mod scene_tree;
 mod spawn;
+pub mod stamp_overrides;
 
 pub use hierarchy::delete_selection;
 pub use hierarchy::duplicate_entity;

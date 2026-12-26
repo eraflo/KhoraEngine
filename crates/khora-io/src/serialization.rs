@@ -28,17 +28,17 @@ use khora_data::scene::save::prepare_game_with;
 use khora_data::scene::snapshot::{
     prepare_snapshot, prepare_snapshot_with, write_snapshot, SNAPSHOT_ENCODING_ID,
 };
-use khora_data::scene::PrefabAsset;
+use khora_data::scene::StampAsset;
 use khora_data::scene::{
     about_what_loads, capture_save_reporting, capture_world_reporting, collapse, compose_reporting,
     encoding_of, expand_reporting, prepare, prepare_game, prepare_with, read_into, read_save_file,
     read_scene_file, write_save_file, write_scene_file, CompactEncoding, Identity, LoadCatalog,
-    LoadFailure, MsgPackEncoding, NoPrefabs, PrefabSource, Prepared, SaveError, SceneEncoding,
-    SceneFileReadError, SceneRecord, TextEncoding,
+    LoadFailure, MsgPackEncoding, NoStamps, Prepared, SaveError, SceneEncoding, SceneFileReadError,
+    SceneRecord, StampSource, TextEncoding,
 };
 
-pub use super::asset_prefabs::AssetPrefabs;
-pub use super::reader_prefabs::ReaderPrefabs;
+pub use super::asset_stamps::AssetStamps;
+pub use super::reader_stamps::ReaderStamps;
 use crate::asset::AssetService;
 
 /// Scene format version produced by today's writers.
@@ -68,20 +68,20 @@ impl std::fmt::Display for SerializationServiceError {
 
 impl std::error::Error for SerializationServiceError {}
 
-/// The serialization service, built where it is needed: it holds only where prefabs are read from.
+/// The serialization service, built where it is needed: it holds only where stamps are read from.
 ///
-/// Without a prefab source, prefab instances are saved expanded, keeping the
-/// ids that tie them to their instance, and a scene that links to prefabs
+/// Without a stamp source, imprints are saved expanded, keeping the
+/// ids that tie them to their imprint, and a scene that links to stamps
 /// cannot be loaded.
 #[derive(Default)]
 pub struct SerializationService {
-    prefabs: Option<Arc<dyn PrefabSource + Send + Sync>>,
+    stamps: Option<Arc<dyn StampSource + Send + Sync>>,
 }
 
 impl std::fmt::Debug for SerializationService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SerializationService")
-            .field("reads_prefabs", &self.prefabs.is_some())
+            .field("reads_stamps", &self.stamps.is_some())
             .finish()
     }
 }
@@ -92,21 +92,21 @@ impl SerializationService {
         Self::default()
     }
 
-    /// Creates the service, reading the prefabs a scene links to from `source`.
+    /// Creates the service, reading the stamps a scene links to from `source`.
     ///
-    /// Prefab instances are saved as links, and loaded expanded from the
-    /// prefabs as they are now.
-    pub fn with_prefabs(source: Arc<dyn PrefabSource + Send + Sync>) -> Self {
+    /// Imprints are saved as links, and loaded expanded from the
+    /// stamps as they are now.
+    pub fn with_stamps(source: Arc<dyn StampSource + Send + Sync>) -> Self {
         Self {
-            prefabs: Some(source),
+            stamps: Some(source),
         }
     }
 
-    /// Returns where this service reads prefabs from.
-    fn prefabs(&self) -> &dyn PrefabSource {
-        match &self.prefabs {
+    /// Returns where this service reads stamps from.
+    fn stamps(&self) -> &dyn StampSource {
+        match &self.stamps {
             Some(source) => source.as_ref(),
-            None => &NoPrefabs,
+            None => &NoStamps,
         }
     }
 
@@ -152,14 +152,14 @@ impl SerializationService {
         world: &World,
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
-        let prefabs = self
-            .prefabs
+        let stamps = self
+            .stamps
             .as_deref()
-            .map(|source| source as &dyn PrefabSource);
-        Self::save(world, goal, prefabs)
+            .map(|source| source as &dyn StampSource);
+        Self::save(world, goal, stamps)
     }
 
-    /// Saves as [`save_world`](Self::save_world), linking to the prefabs `prefabs` reads.
+    /// Saves as [`save_world`](Self::save_world), linking to the stamps `stamps` reads.
     ///
     /// # Errors
     ///
@@ -168,17 +168,17 @@ impl SerializationService {
         &self,
         world: &World,
         goal: SerializationGoal,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<SceneFile, SerializationServiceError> {
-        Self::save(world, goal, Some(prefabs)).map(|(file, _)| file)
+        Self::save(world, goal, Some(stamps)).map(|(file, _)| file)
     }
 
-    /// Saves `world` for `goal`, linking to the prefabs `prefabs` reads, and
+    /// Saves `world` for `goal`, linking to the stamps `stamps` reads, and
     /// returns what the save left out.
     fn save(
         world: &World,
         goal: SerializationGoal,
-        prefabs: Option<&dyn PrefabSource>,
+        stamps: Option<&dyn StampSource>,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
         let encoding = match Self::encoding_for(goal) {
             Some(encoding) => encoding,
@@ -199,13 +199,13 @@ impl SerializationService {
         };
         let (mut record, left_out) =
             capture_world_reporting(world).map_err(SerializationServiceError::SaveFailed)?;
-        if let Some(prefabs) = prefabs {
-            // A prefab that cannot be read cannot be linked to: the scene is
+        if let Some(stamps) = stamps {
+            // A stamp that cannot be read cannot be linked to: the scene is
             // saved expanded rather than not at all, and links again once the
-            // prefab is back.
-            match collapse(&record, prefabs) {
+            // stamp is back.
+            match collapse(&record, stamps) {
                 Ok(collapsed) => record = collapsed,
-                Err(error) => log::warn!("prefab instances saved expanded: {error}"),
+                Err(error) => log::warn!("imprints saved expanded: {error}"),
             }
         }
         write_scene_file(&record, encoding)
@@ -217,7 +217,7 @@ impl SerializationService {
     fn prepare_file(
         file: &SceneFile,
         world: &mut World,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
         if encoding_of(file) == SNAPSHOT_ENCODING_ID {
             // The load keeps its file to be prepared again; the bytes are
@@ -228,7 +228,7 @@ impl SerializationService {
         }
         let record = read_scene_file(file).map_err(SerializationServiceError::ReadFailed)?;
         let (record, mut left_out) = read_into(&world.load_catalog(), record);
-        let (record, expansion) = Self::expanded(record, prefabs)?;
+        let (record, expansion) = Self::expanded(record, stamps)?;
         left_out.extend(expansion);
         prepare(world, record)
             .map(|prepared| (prepared, left_out))
@@ -243,13 +243,13 @@ impl SerializationService {
     /// # Errors
     ///
     /// [`SerializationServiceError::ReadFailed`] when `file` cannot be read, and
-    /// [`SerializationServiceError::LoadFailed`] when its prefabs cannot be
+    /// [`SerializationServiceError::LoadFailed`] when its stamps cannot be
     /// expanded or the record does not fit `catalog`.
     pub(crate) fn prepare_file_with(
         file: Arc<SceneFile>,
         catalog: &LoadCatalog,
         hold: ReservationHold,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
         if encoding_of(&file) == SNAPSHOT_ENCODING_ID {
             return prepare_snapshot_with(catalog, hold, file)
@@ -258,7 +258,7 @@ impl SerializationService {
         }
         let record = read_scene_file(&file).map_err(SerializationServiceError::ReadFailed)?;
         let (record, mut left_out) = read_into(catalog, record);
-        let (record, expansion) = Self::expanded(record, prefabs)?;
+        let (record, expansion) = Self::expanded(record, stamps)?;
         left_out.extend(expansion);
         prepare_with(catalog, hold, record)
             .map(|prepared| (prepared, left_out))
@@ -273,7 +273,7 @@ impl SerializationService {
     /// # Errors
     ///
     /// [`SerializationServiceError::ReadFailed`] when either file cannot be
-    /// read, and [`SerializationServiceError::LoadFailed`] when the prefabs
+    /// read, and [`SerializationServiceError::LoadFailed`] when the stamps
     /// cannot be expanded, the save does not merge, or the result does not fit
     /// `catalog`.
     pub(crate) fn prepare_game_with(
@@ -281,11 +281,11 @@ impl SerializationService {
         base_file: &SceneFile,
         catalog: &LoadCatalog,
         hold: ReservationHold,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
         let save = read_save_file(save_file).map_err(SerializationServiceError::ReadFailed)?;
         let base = read_scene_file(base_file).map_err(SerializationServiceError::ReadFailed)?;
-        let (base, expanding) = Self::expanded(base, prefabs)?;
+        let (base, expanding) = Self::expanded(base, stamps)?;
         let (record, merging) =
             compose_reporting(&base, &save).map_err(SerializationServiceError::LoadFailed)?;
         let left_out = about_what_loads(&record, expanding.into_iter().chain(merging));
@@ -294,15 +294,15 @@ impl SerializationService {
             .map_err(SerializationServiceError::LoadFailed)
     }
 
-    /// Returns `record` with its prefab instances expanded, and what their merges left out.
+    /// Returns `record` with its imprints expanded, and what their merges left out.
     fn expanded(
         record: SceneRecord,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<(SceneRecord, Vec<ReportEntry>), SerializationServiceError> {
-        if record.instances.is_empty() {
+        if record.imprints.is_empty() {
             return Ok((record, Vec::new()));
         }
-        expand_reporting(&record, prefabs).map_err(SerializationServiceError::LoadFailed)
+        expand_reporting(&record, stamps).map_err(SerializationServiceError::LoadFailed)
     }
 
     /// Brings the scene `file` holds into `world`, beside what is already there.
@@ -315,10 +315,10 @@ impl SerializationService {
         file: &SceneFile,
         world: &mut World,
     ) -> Result<LoadReport, SerializationServiceError> {
-        self.load_world_with(file, world, self.prefabs())
+        self.load_world_with(file, world, self.stamps())
     }
 
-    /// Loads as [`load_world`](Self::load_world), expanding the prefabs `prefabs` reads.
+    /// Loads as [`load_world`](Self::load_world), expanding the stamps `stamps` reads.
     ///
     /// # Errors
     ///
@@ -327,9 +327,9 @@ impl SerializationService {
         &self,
         file: &SceneFile,
         world: &mut World,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<LoadReport, SerializationServiceError> {
-        let (prepared, left_out) = Self::prepare_file(file, world, prefabs)?;
+        let (prepared, left_out) = Self::prepare_file(file, world, stamps)?;
         let mut report = prepared.commit(world, Identity::Keep).report;
         report.entries.extend(left_out);
         Ok(report)
@@ -348,10 +348,10 @@ impl SerializationService {
         file: &SceneFile,
         world: &mut World,
     ) -> Result<LoadReport, SerializationServiceError> {
-        self.replace_world_with(file, world, self.prefabs())
+        self.replace_world_with(file, world, self.stamps())
     }
 
-    /// Replaces as [`replace_world`](Self::replace_world), expanding the prefabs `prefabs` reads.
+    /// Replaces as [`replace_world`](Self::replace_world), expanding the stamps `stamps` reads.
     ///
     /// # Errors
     ///
@@ -360,9 +360,9 @@ impl SerializationService {
         &self,
         file: &SceneFile,
         world: &mut World,
-        prefabs: &dyn PrefabSource,
+        stamps: &dyn StampSource,
     ) -> Result<LoadReport, SerializationServiceError> {
-        let (prepared, left_out) = Self::prepare_file(file, world, prefabs)?;
+        let (prepared, left_out) = Self::prepare_file(file, world, stamps)?;
         let mut report = Self::replace_with(prepared, world);
         report.entries.extend(left_out);
         Ok(report)
@@ -386,7 +386,7 @@ impl SerializationService {
     /// # Errors
     ///
     /// [`SerializationServiceError::ReadFailed`] when `base_file` cannot be read,
-    /// [`SerializationServiceError::LoadFailed`] when its prefabs cannot be
+    /// [`SerializationServiceError::LoadFailed`] when its stamps cannot be
     /// expanded, and [`SerializationServiceError::SaveFailed`] when the save
     /// cannot be captured or encoded.
     pub fn save_game(
@@ -416,8 +416,8 @@ impl SerializationService {
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
         let base = read_scene_file(base_file).map_err(SerializationServiceError::ReadFailed)?;
-        // Against the scene as a world: its prefab instances expanded.
-        let (base, _) = Self::expanded(base, self.prefabs())?;
+        // Against the scene as a world: its imprints expanded.
+        let (base, _) = Self::expanded(base, self.stamps())?;
         let (save, left_out) = capture_save_reporting(world, base_id, &base)
             .map_err(SerializationServiceError::SaveFailed)?;
         let encoding = Self::encoding_for(goal).unwrap_or(&CompactEncoding);
@@ -441,7 +441,7 @@ impl SerializationService {
     ) -> Result<LoadReport, SerializationServiceError> {
         let save = read_save_file(save_file).map_err(SerializationServiceError::ReadFailed)?;
         let base = read_scene_file(base_file).map_err(SerializationServiceError::ReadFailed)?;
-        let (base, expanding) = Self::expanded(base, self.prefabs())?;
+        let (base, expanding) = Self::expanded(base, self.stamps())?;
         let (record, merging) =
             compose_reporting(&base, &save).map_err(SerializationServiceError::LoadFailed)?;
         // Expanding the scene and merging the save each report what they read:
@@ -466,35 +466,35 @@ impl SerializationService {
     }
 }
 
-/// Returns the prefab `id` names in `assets`, decoded once and kept until `assets` invalidates it.
+/// Returns the stamp `id` names in `assets`, decoded once and kept until `assets` invalidates it.
 ///
 /// # Errors
 ///
-/// When `id` names no asset, or one of another type, or a prefab that cannot
+/// When `id` names no asset, or one of another type, or a stamp that cannot
 /// be read or decoded.
-pub fn read_prefab(assets: &mut AssetService, id: AssetUUID) -> Result<SceneRecord, String> {
+pub fn read_stamp(assets: &mut AssetService, id: AssetUUID) -> Result<SceneRecord, String> {
     match assets.index().get_metadata(&id) {
-        Some(metadata) if metadata.kind == kinds::PREFAB => {}
+        Some(metadata) if metadata.kind == kinds::STAMP => {}
         Some(metadata) => {
             return Err(format!(
-                "the asset {id} is a {}, not a prefab",
+                "the asset {id} is a {}, not a stamp",
                 metadata.kind
             ))
         }
         None => return Err(format!("the project holds no asset {id}")),
     }
-    let prefab = assets
-        .load::<PrefabAsset>(&id)
+    let stamp = assets
+        .load::<StampAsset>(&id)
         .map_err(|error| error.to_string())?;
-    Ok(prefab.0.clone())
+    Ok(stamp.0.clone())
 }
 
-/// Returns the identities of every prefab `assets` indexes.
-pub fn prefab_catalog(assets: &AssetService) -> std::collections::BTreeSet<AssetUUID> {
+/// Returns the identities of every stamp `assets` indexes.
+pub fn stamp_catalog(assets: &AssetService) -> std::collections::BTreeSet<AssetUUID> {
     assets
         .index()
         .iter_all()
-        .filter(|metadata| metadata.kind == kinds::PREFAB)
+        .filter(|metadata| metadata.kind == kinds::STAMP)
         .map(|metadata| metadata.uuid)
         .collect()
 }
@@ -503,7 +503,7 @@ pub fn prefab_catalog(assets: &AssetService) -> std::collections::BTreeSet<Asset
 mod tests {
     use khora_core::renderer::api::gpu_scene::Mesh;
     use khora_data::ecs::{Name, Transform};
-    use khora_data::scene::NoPrefabs;
+    use khora_data::scene::NoStamps;
 
     use super::*;
 
@@ -528,15 +528,15 @@ mod tests {
         names
     }
 
-    /// Saving with a prefab source holding no prefab writes the scene as `save_world` does.
+    /// Saving with a stamp source holding no stamp writes the scene as `save_world` does.
     #[test]
-    fn save_world_with_no_prefabs_writes_what_save_world_writes() {
+    fn save_world_with_no_stamps_writes_what_save_world_writes() {
         let world = world_of(&["Hero"]);
         let service = SerializationService::new();
         let goal = SerializationGoal::HumanReadableDebug;
 
         let with = service
-            .save_world_with(&world, goal, &NoPrefabs)
+            .save_world_with(&world, goal, &NoStamps)
             .expect("the world saves");
         let plain = service.save_world(&world, goal).expect("the world saves");
 
@@ -607,7 +607,7 @@ mod tests {
         );
     }
 
-    /// Loading with a prefab source adds the scene beside what the world holds.
+    /// Loading with a stamp source adds the scene beside what the world holds.
     #[test]
     fn load_world_with_adds_the_scene_beside_the_world() {
         let service = SerializationService::new();
@@ -617,13 +617,13 @@ mod tests {
         let mut world = world_of(&["Old"]);
 
         service
-            .load_world_with(&file, &mut world, &NoPrefabs)
+            .load_world_with(&file, &mut world, &NoStamps)
             .expect("the scene loads");
 
         assert_eq!(names(&world), ["Hero", "Old"]);
     }
 
-    /// Replacing with a prefab source leaves only the scene in the world.
+    /// Replacing with a stamp source leaves only the scene in the world.
     #[test]
     fn replace_world_with_leaves_only_the_scene() {
         let service = SerializationService::new();
@@ -633,7 +633,7 @@ mod tests {
         let mut world = world_of(&["Old"]);
 
         service
-            .replace_world_with(&file, &mut world, &NoPrefabs)
+            .replace_world_with(&file, &mut world, &NoStamps)
             .expect("the scene loads");
 
         assert_eq!(names(&world), ["Hero"]);

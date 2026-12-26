@@ -114,40 +114,40 @@ fn a_game_world_refuses_a_damaged_save_whole() {
     );
 }
 
-/// The prefabs a level links to, held in memory by asset id — what the
+/// The stamps a level links to, held in memory by asset id — what the
 /// shipped game's asset service is to `run_default`.
-struct Prefabs(std::collections::HashMap<AssetUUID, khora_sdk::khora_data::scene::SceneRecord>);
+struct Stamps(std::collections::HashMap<AssetUUID, khora_sdk::khora_data::scene::SceneRecord>);
 
-impl khora_sdk::khora_data::scene::PrefabSource for Prefabs {
-    fn prefab(&self, id: AssetUUID) -> Result<khora_sdk::khora_data::scene::SceneRecord, String> {
+impl khora_sdk::khora_data::scene::StampSource for Stamps {
+    fn stamp(&self, id: AssetUUID) -> Result<khora_sdk::khora_data::scene::SceneRecord, String> {
         self.0
             .get(&id)
             .cloned()
-            .ok_or_else(|| format!("no prefab {id:?}"))
+            .ok_or_else(|| format!("no stamp {id:?}"))
     }
 }
 
-/// A level holding a prefab instance — saved with its prefabs, as the editor
+/// A level holding an imprint — saved with its stamps, as the editor
 /// writes it, and loaded the way `run_default` loads it — saves and loads a
 /// game through the `GameWorld` façade like any other level.
 #[test]
-fn a_game_world_saves_a_game_over_a_level_holding_a_prefab_instance() {
-    use khora_sdk::khora_data::scene::{capture_subtree, instantiate_prefab, read_scene_file};
+fn a_game_world_saves_a_game_over_a_level_holding_a_imprint() {
+    use khora_sdk::khora_data::scene::{capture_subtree, lay_stamp, read_scene_file};
 
     let mut crate_world = GameWorld::new();
     let lid = crate_world.spawn((Transform::identity(), Name::new("Crate")));
     crate_world
         .inner_world_mut()
         .mark_authored(lid)
-        .expect("a prefab's entities are authored");
-    let prefab_id = AssetUUID::new_v5("prefabs/crate.kprefab");
+        .expect("a stamp's entities are authored");
+    let stamp_id = AssetUUID::new_v5("stamps/crate.kstamp");
     let record = capture_subtree(crate_world.inner_world(), lid).expect("the crate captures");
-    let prefabs = std::sync::Arc::new(Prefabs([(prefab_id, record)].into_iter().collect()));
+    let stamps = std::sync::Arc::new(Stamps([(stamp_id, record)].into_iter().collect()));
 
     let mut authoring = GameWorld::new();
-    instantiate_prefab(authoring.inner_world_mut(), prefab_id, prefabs.as_ref())
+    lay_stamp(authoring.inner_world_mut(), stamp_id, stamps.as_ref())
         .expect("the crate instantiates");
-    let service = SerializationService::with_prefabs(prefabs.clone());
+    let service = SerializationService::with_stamps(stamps.clone());
     let scene = service
         .save_world(
             authoring.inner_world(),
@@ -155,14 +155,14 @@ fn a_game_world_saves_a_game_over_a_level_holding_a_prefab_instance() {
         )
         .expect("the level saves");
     assert_eq!(
-        read_scene_file(&scene).expect("reads").instances.len(),
+        read_scene_file(&scene).expect("reads").imprints.len(),
         1,
-        "the level links to its prefab"
+        "the level links to its stamp"
     );
     let scene_id = AssetUUID::new_v5("levels/crates.kscene");
 
     let mut world = GameWorld::new();
-    world.set_prefabs(prefabs.clone());
+    world.set_stamps(stamps.clone());
     service
         .load_world(&scene, world.inner_world_mut())
         .expect("the level loads, as run_default loads it");
@@ -173,7 +173,7 @@ fn a_game_world_saves_a_game_over_a_level_holding_a_prefab_instance() {
         .save_game(scene_id, &scene, SerializationGoal::EditorInterchange)
         .expect("the game saves");
     let mut loaded = GameWorld::new();
-    loaded.set_prefabs(prefabs.clone());
+    loaded.set_stamps(stamps.clone());
     loaded.load_game(&save, &scene).expect("the game loads");
     assert_eq!(
         named(&loaded, "Crate").map(|t| t.translation),

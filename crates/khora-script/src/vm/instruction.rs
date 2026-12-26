@@ -494,21 +494,21 @@ pub enum Instruction {
         /// How many fields all its patches name together.
         count: u16,
     },
-    /// Spawns an instance of the prefab in `prefab`, its root at `position`
+    /// Spawns an imprint of the stamp in `stamp`, its root at `position`
     /// facing `facing`.
     ///
     /// `facing` holds `Null` when the call gave none. Each patch of
     /// [`Program::spawns`](super::Program::spawns)`[spawn]` is merged onto the
     /// root, their values following one another from `base`.
-    SpawnPrefab {
-        /// Where the instance root's id goes: reserved now, so what follows
+    SpawnStamp {
+        /// Where the imprint root's id goes: reserved now, so what follows
         /// in the turn can name it.
         dst: Reg,
-        /// The prefab.
-        prefab: Reg,
+        /// The stamp.
+        stamp: Reg,
         /// The root's position.
         position: Reg,
-        /// The root's rotation, or `Null` for the prefab's own.
+        /// The root's rotation, or `Null` for the stamp's own.
         facing: Reg,
         /// Which spawn.
         spawn: u32,

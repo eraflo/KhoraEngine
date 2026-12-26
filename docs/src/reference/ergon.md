@@ -69,7 +69,7 @@ Comments are `// line` and `/* block */`.
 | `Duration`, `Angle` | runs — distinct from `float` and from each other; `2s + 500ms` is `2.5s`, `2s + 90deg` is refused |
 | `T?` | runs — holds a value or `null`; one declared without a value starts `null`; `a ?? b`, `?.`, `if (var x = opt)`, `while (var x = opt)` and `match` unwrap it |
 | `T[]` | runs — `[1, 2, 3]`, `xs[i]`, `xs.Length`, `foreach`, `xs.Push(v)`, `xs.RemoveAt(i)`; one declared without a value starts `[]` |
-| `Prefab`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font` | runs — a reference to an asset of that kind, by its identity, never its path; the value carries its kind and form, so an asset passed where another kind is read (`SetMaterial`, `Spawn`) faults the turn; no literal: a field is `Prefab?`, chosen in the inspector; `==` / `!=` between two of one kind and against `null`, nothing else; shown in `$"…"` as `Asset#` and the first eight hex digits of its identity |
+| `Stamp`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font` | runs — a reference to an asset of that kind, by its identity, never its path; the value carries its kind and form, so an asset passed where another kind is read (`SetMaterial`, `Spawn`) faults the turn; no literal: a field is `Stamp?`, chosen in the inspector; `==` / `!=` between two of one kind and against `null`, nothing else; shown in `$"…"` as `Asset#` and the first eight hex digits of its identity |
 | `Map<K, V>` | checks — no literal, no indexing |
 
 The one implicit conversion: an `int` where a `float` is expected. A
@@ -139,9 +139,9 @@ starts at its type's neutral value — `int` `0`, `float`, `Duration`, `Angle`
 `0.0`, `bool` `false`, `string` `""`, `T?` `null`, `T[]` `[]`, `Vec2`/`Vec3`/`Vec4`
 zero, `Quat` the identity, `Color` white, a struct its own defaults. An `Entity`
 has none: write it `Entity?`, and it starts at `null`. Nor has an asset: write
-`Prefab? bullet;` — or `Sound?`, `Material?`, … — and choose it in the
+`Stamp? bullet;` — or `Sound?`, `Material?`, … — and choose it in the
 inspector's asset slot; it starts at `null`. The asset kinds' names belong to the
-language: `struct Prefab { … }` is refused. A state's data follows the
+language: `struct Stamp { … }` is refused. A state's data follows the
 same rule; a value computed on entering a state is a parameter of `become`.
 
 ## Field attributes
@@ -372,7 +372,7 @@ declared in: `F(b: Mark(2), a: Mark(1))` marks 2 then 1.
 
 `Push`, `RemoveAt`, `Set`, `Add`, `Remove`, `Get`, `Has`, `Raise`'s argument
 itself and an attribute take their arguments in order, unnamed. `Spawn` takes
-its prefab and components in order, and its two placements by label, `at:`
+its stamp and components in order, and its two placements by label, `at:`
 and `facing:` (see [Writing components](#writing-components)).
 
 | Refused | Why |
@@ -475,7 +475,7 @@ behavior Spawner {
 }
 
 behavior Turret {
-    Prefab? shell;
+    Stamp? shell;
     Material? hot;
     every 1s {
         var s = Spawn(shell, RigidBody { mass: 2.0 }, at: Position() + Vec3(0.0, 1.0, 0.0));
@@ -490,7 +490,7 @@ behavior Turret {
 | `e.Add(C { field: v, … })` | attaches `C` with its defaults, then writes the fields named | at the frame's end, when `e` already has a `C` |
 | `e.Remove(C)` | detaches `C` | at the frame's end, when `e` has no `C` |
 | `Spawn(Vec3 position, C1 { … }, …) → Entity` | a new entity at `position`, upright, carrying each component | the whole spawn, when one component refuses its value — no entity is left behind |
-| `Spawn(prefab, C1 { … }, …, at: p, facing: q) → Entity` | a linked instance of `prefab`, its root at `p`; `facing:` turns it, else it keeps the prefab's rotation and scale; each component given merges onto the root's, or is added | the whole instance, when a component refuses its value; a `null` prefab, or one the project does not hold, faults the turn |
+| `Spawn(stamp, C1 { … }, …, at: p, facing: q) → Entity` | a linked imprint of `stamp`, its root at `p`; `facing:` turns it, else it keeps the stamp's rotation and scale; each component given merges onto the root's, or is added | the whole imprint, when a component refuses its value; a `null` stamp, or one the project does not hold, faults the turn |
 | `e.SetMaterial(m)` | gives `e` the material `m`, loaded before it is drawn | a `null` `m` faults the turn |
 
 - The components a script writes are those `engine/components.erg` declares with
@@ -507,16 +507,16 @@ behavior Turret {
 - **`Spawn` returns the entity.** Its id is reserved in the turn: the entity is
   not alive until the frame's end, but what the turn queues after the spawn names
   it, and `b.Get(C)` / `b.Has(C)` read what it was spawned with and written since.
-  A prefab's own components are read from the next frame. Kept in a field, the
+  A stamp's own components are read from the next frame. Kept in a field, the
   entity is the same one next frame; a refused spawn leaves an id no entity ever
   holds. See [Scripting: an entity named before it exists](../concepts/scripting/writing.md#an-entity-named-before-it-exists).
-- In the prefab form the prefab comes first, unnamed, then the components, then
+- In the stamp form the stamp comes first, unnamed, then the components, then
   `at:` (required, a `Vec3`) and `facing:` (a `Quat`); any other label is refused.
   For a strict add or replace, use the verbs on the entity it returns:
-  `s.Add(C { … })` refuses a component the prefab has, `s.Remove(C)` then
+  `s.Add(C { … })` refuses a component the stamp has, `s.Remove(C)` then
   `s.Add(C { … })` replaces it whole.
-- An instance spawned in play is saved in a game save flattened, with its link:
-  it reloads as the prefab was when it was saved. How a save keeps such instances
+- An imprint spawned in play is saved in a game save flattened, with its link:
+  it reloads as the stamp was when it was saved. How a save keeps such imprints
   is being redesigned.
 - **A turn that faults applies nothing** of what it queued in that frame — its
   writes, spawns, removals and events — and the ids it reserved go back unspent.
@@ -595,7 +595,7 @@ behavior Chest {
 
 A project's `component` is a real component: stored in its domain's pages, in a
 packed column, written and read with `Set`, `Add`, `Remove`, `Spawn`, `Get` and
-`Has` like the engine's, saved with scenes, prefabs and game saves.
+`Has` like the engine's, saved with scenes, stamps and game saves.
 
 - `[Domain(D)]` places the data — `Spatial`, `Render`, `Audio`, `Physics`, `Ui`
   or `Script`; without it, `Script`. Only one, and no other attribute.

@@ -18,9 +18,9 @@ use khora_sdk::editor_ui::{EditorRequest, SpawnShape};
 use khora_sdk::khora_core::asset::{AssetUUID, Material, ProceduralMesh};
 use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::khora_core::renderer::api::gpu_scene::Mesh;
-use khora_sdk::khora_data::ecs::{AssetRef, PrefabInstance, World};
+use khora_sdk::khora_data::ecs::{AssetRef, Imprint, World};
 use khora_sdk::khora_data::scene::{
-    capture_subtree, instantiate_prefab, NoPrefabs, PrefabSource, SceneRecord,
+    capture_subtree, lay_stamp, NoStamps, SceneRecord, StampSource,
 };
 
 use super::*;
@@ -321,7 +321,7 @@ fn duplicate_entity_copies_authored_components() {
     ));
     world.add_component(source, Tag::from_iter(["enemy", "spawner"]));
 
-    duplicate_entity(&mut world, source, &mut state, &NoPrefabs);
+    duplicate_entity(&mut world, source, &mut state, &NoStamps);
     let copy = *state
         .selection
         .iter()
@@ -362,7 +362,7 @@ fn duplicate_entity_keeps_a_mesh_made_in_code() {
         made.clone(),
     ));
 
-    duplicate_entity(&mut world, source, &mut state, &NoPrefabs);
+    duplicate_entity(&mut world, source, &mut state, &NoStamps);
     let copy = *state
         .selection
         .iter()
@@ -402,7 +402,7 @@ fn duplicate_entity_rebuilds_the_subtree_without_stealing_children() {
     });
     process_reparents(&mut world, &mut state);
 
-    duplicate_entity(&mut world, parent, &mut state, &NoPrefabs);
+    duplicate_entity(&mut world, parent, &mut state, &NoStamps);
     let copy = *state
         .selection
         .iter()
@@ -510,7 +510,7 @@ fn duplicate_entity_clones_material_ref() {
         mat,
     ));
 
-    duplicate_entity(&mut world, original, &mut state, &NoPrefabs);
+    duplicate_entity(&mut world, original, &mut state, &NoStamps);
 
     let copy = state.single_selected().expect("duplicate selects the copy");
     assert_ne!(copy, original, "duplicate must produce a new entity");
@@ -549,7 +549,7 @@ fn duplicate_entity_clones_mesh_ref() {
         )),
     ));
 
-    duplicate_entity(&mut world, original, &mut state, &NoPrefabs);
+    duplicate_entity(&mut world, original, &mut state, &NoStamps);
 
     let copy = state.single_selected().expect("duplicate selects the copy");
     let copy_mesh = world
@@ -564,20 +564,20 @@ fn duplicate_entity_clones_mesh_ref() {
     );
 }
 
-/// Prefabs held in memory, by asset id.
+/// Stamps held in memory, by asset id.
 struct Library(HashMap<AssetUUID, SceneRecord>);
 
-impl PrefabSource for Library {
-    fn prefab(&self, id: AssetUUID) -> Result<SceneRecord, String> {
+impl StampSource for Library {
+    fn stamp(&self, id: AssetUUID) -> Result<SceneRecord, String> {
         self.0
             .get(&id)
             .cloned()
-            .ok_or_else(|| format!("no prefab {id:?} in the library"))
+            .ok_or_else(|| format!("no stamp {id:?} in the library"))
     }
 }
 
-/// A turret prefab — a root and its barrel — and the barrel's id in it.
-fn turret_prefab() -> (SceneRecord, PersistentId) {
+/// A turret stamp — a root and its barrel — and the barrel's id in it.
+fn turret_stamp() -> (SceneRecord, PersistentId) {
     let mut world = World::new();
     let root = world.spawn((Transform::identity(), Name::new("Turret")));
     let barrel = world.spawn((
@@ -593,26 +593,26 @@ fn turret_prefab() -> (SceneRecord, PersistentId) {
     )
 }
 
-/// Duplicating a prefab instance's root makes a second instance of the same
-/// prefab, not a loose copy: a fresh root carrying the same link, the
+/// Duplicating an imprint's root makes a second imprint of the same
+/// stamp, not a loose copy: a fresh root carrying the same link, the
 /// barrel under the id derived from that root, and the override the
 /// author made on the original's barrel.
 #[test]
-fn duplicate_entity_of_an_instance_root_makes_a_second_instance() {
-    let (record, barrel_in_prefab) = turret_prefab();
-    let prefab = AssetUUID::new();
-    let library = Library(HashMap::from([(prefab, record)]));
+fn duplicate_entity_of_an_imprint_root_makes_a_second_imprint() {
+    let (record, barrel_in_stamp) = turret_stamp();
+    let stamp = AssetUUID::new();
+    let library = Library(HashMap::from([(stamp, record)]));
     let mut world = GameWorld::new();
     let mut state = EditorState::default();
-    let root = instantiate_prefab(world.inner_world_mut(), prefab, &library)
-        .expect("the turret instantiates");
-    let instance = world
+    let root =
+        lay_stamp(world.inner_world_mut(), stamp, &library).expect("the turret instantiates");
+    let imprint = world
         .inner_world()
         .persistent_id(root)
-        .expect("an instance has an id");
+        .expect("an imprint has an id");
     let barrel = world
         .inner_world()
-        .entity_with_id(PersistentId::within(instance, barrel_in_prefab))
+        .entity_with_id(PersistentId::within(imprint, barrel_in_stamp))
         .expect("the barrel");
     world
         .get_component_mut::<Transform>(barrel)
@@ -628,16 +628,16 @@ fn duplicate_entity_of_an_instance_root_makes_a_second_instance() {
         .inner_world()
         .persistent_id(copy)
         .expect("the copy has an id");
-    assert_ne!(copied, instance, "the copy is a new instance");
+    assert_ne!(copied, imprint, "the copy is a new imprint");
     assert!(!copied.is_created(), "the copy is authored");
     assert_eq!(
-        world.get_component::<PrefabInstance>(copy),
-        Some(&PrefabInstance { prefab }),
-        "the copy links to the same prefab"
+        world.get_component::<Imprint>(copy),
+        Some(&Imprint { stamp }),
+        "the copy links to the same stamp"
     );
     let copied_barrel = world
         .inner_world()
-        .entity_with_id(PersistentId::within(copied, barrel_in_prefab))
+        .entity_with_id(PersistentId::within(copied, barrel_in_stamp))
         .expect("the copy's barrel is known by the id derived from the copy's root");
     assert_eq!(
         world.get_component::<Parent>(copied_barrel).map(|p| p.0),
@@ -656,25 +656,25 @@ fn duplicate_entity_of_an_instance_root_makes_a_second_instance() {
     );
 }
 
-/// An instance whose prefab cannot be read — its `.kprefab` deleted,
+/// An imprint whose stamp cannot be read — its `.kstamp` deleted,
 /// or no project open — still duplicates, as a scene with it still saves:
 /// the copy holds the root and its barrel, with the original's values.
 #[test]
-fn duplicate_entity_of_an_instance_whose_prefab_is_gone_still_copies_it() {
-    let (record, barrel_in_prefab) = turret_prefab();
-    let prefab = AssetUUID::new();
-    let library = Library(HashMap::from([(prefab, record)]));
+fn duplicate_entity_of_an_imprint_whose_stamp_is_gone_still_copies_it() {
+    let (record, barrel_in_stamp) = turret_stamp();
+    let stamp = AssetUUID::new();
+    let library = Library(HashMap::from([(stamp, record)]));
     let mut world = GameWorld::new();
     let mut state = EditorState::default();
-    let root = instantiate_prefab(world.inner_world_mut(), prefab, &library)
-        .expect("the turret instantiates");
-    let instance = world
+    let root =
+        lay_stamp(world.inner_world_mut(), stamp, &library).expect("the turret instantiates");
+    let imprint = world
         .inner_world()
         .persistent_id(root)
-        .expect("an instance has an id");
+        .expect("an imprint has an id");
     let barrel = world
         .inner_world()
-        .entity_with_id(PersistentId::within(instance, barrel_in_prefab))
+        .entity_with_id(PersistentId::within(imprint, barrel_in_stamp))
         .expect("the barrel");
     world
         .get_component_mut::<Transform>(barrel)
@@ -683,7 +683,7 @@ fn duplicate_entity_of_an_instance_whose_prefab_is_gone_still_copies_it() {
         .x = 3.0;
     let before = world.inner_world().iter_entities().count();
 
-    duplicate_entity(&mut world, root, &mut state, &NoPrefabs);
+    duplicate_entity(&mut world, root, &mut state, &NoStamps);
 
     assert_eq!(
         world.inner_world().iter_entities().count(),

@@ -149,14 +149,14 @@ impl GameOpening {
         };
         match found {
             Some((uuid, reader)) => {
-                // Its prefab instances come from the shipped prefabs.
-                let prefabs = Arc::new(khora_io::serialization::AssetPrefabs::new(Arc::clone(
+                // Its imprints come from the shipped stamps.
+                let stamps = Arc::new(khora_io::serialization::AssetStamps::new(Arc::clone(
                     &self.assets,
                 )));
                 let ticket = self.loads.file(
                     world.inner_world_mut(),
                     LoadKind::Replace(SceneSource::Fetch(Arc::new(GameScene { reader, uuid }))),
-                    prefabs,
+                    stamps,
                 );
                 if let Some(readiness) = &self.readiness {
                     readiness.wait_for_scene(ticket);

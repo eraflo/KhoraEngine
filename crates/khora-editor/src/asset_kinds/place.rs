@@ -31,7 +31,7 @@ pub(crate) type PlaceFn =
 pub(crate) enum Place {
     /// An entity holding a transform, a name and the kind's reference component.
     Spawn,
-    /// A linked instance of the prefab.
+    /// A linked imprint of the stamp.
     Instantiate,
     /// The scene, opened in place of the one shown.
     OpenScene,

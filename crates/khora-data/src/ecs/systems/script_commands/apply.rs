@@ -26,7 +26,7 @@ use crate::ecs::{
     World,
 };
 use crate::scene::component_registration::registration_of;
-use crate::scene::PrefabSource;
+use crate::scene::StampSource;
 
 use super::json::to_json;
 
@@ -54,11 +54,11 @@ pub enum ApplyError {
     },
     /// No component type goes by that name.
     UnknownComponent(String),
-    /// A prefab could not be brought in: none to read it from, none by that
+    /// A stamp could not be brought in: none to read it from, none by that
     /// identity, or one that does not load.
-    Prefab {
-        /// The prefab.
-        prefab: khora_core::asset::AssetUUID,
+    Stamp {
+        /// The stamp.
+        stamp: khora_core::asset::AssetUUID,
         /// Why.
         reason: String,
     },
@@ -106,7 +106,7 @@ impl std::fmt::Display for ApplyError {
             Self::UnknownComponent(name) => {
                 write!(f, "no component type is named {name}")
             }
-            Self::Prefab { prefab, reason } => write!(f, "the prefab {prefab}: {reason}"),
+            Self::Stamp { stamp, reason } => write!(f, "the stamp {stamp}: {reason}"),
             Self::WouldCycle { entity, parent } => write!(
                 f,
                 "entity {}v{} cannot be parented to {}v{} — it is already above it",
@@ -129,17 +129,17 @@ pub(super) fn apply(
     apply_with(world, command, None)
 }
 
-/// Applies one command as `apply` does, a prefab spawn reading its prefab
-/// from `prefabs` (refused where there are none).
+/// Applies one command as `apply` does, a stamp spawn reading its stamp
+/// from `stamps` (refused where there are none).
 pub(super) fn apply_with(
     world: &mut World,
     command: &WorldCommand,
-    prefabs: Option<&dyn PrefabSource>,
+    stamps: Option<&dyn StampSource>,
 ) -> Result<ColumnWriteReport, ApplyError> {
     if let WorldCommand::WriteColumn { component, batch } = command {
         return write_column(world, component.as_str(), batch);
     }
-    apply_one(world, command, prefabs).map(|()| ColumnWriteReport::default())
+    apply_one(world, command, stamps).map(|()| ColumnWriteReport::default())
 }
 
 /// Writes a batch's rows, its component and fields resolved once.
@@ -206,7 +206,7 @@ fn write_column(
 fn apply_one(
     world: &mut World,
     command: &WorldCommand,
-    prefabs: Option<&dyn PrefabSource>,
+    stamps: Option<&dyn StampSource>,
 ) -> Result<(), ApplyError> {
     match command {
         WorldCommand::SetTranslation { entity, value } => {
@@ -250,22 +250,22 @@ fn apply_one(
             remove_component(world, *entity, component.as_str())
         }
         WorldCommand::WriteColumn { .. } => unreachable!("a column write is applied whole"),
-        WorldCommand::SpawnPrefab {
+        WorldCommand::SpawnStamp {
             entity,
-            prefab,
+            stamp,
             position,
             rotation,
             components,
-        } => super::prefab_spawn::spawn_prefab(
+        } => super::stamp_spawn::spawn_stamp(
             world,
-            prefabs,
+            stamps,
             *entity,
-            *prefab,
+            *stamp,
             (*position, *rotation),
             components,
         ),
         WorldCommand::SetMaterial { entity, material } => {
-            super::prefab_spawn::set_material(world, *entity, *material)
+            super::stamp_spawn::set_material(world, *entity, *material)
         }
     }
 }

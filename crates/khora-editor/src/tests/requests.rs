@@ -24,10 +24,10 @@ fn queued<T>(state: &EditorState, pick: impl Fn(&EditorRequest) -> Option<T>) ->
     state.requests.iter().filter_map(pick).collect()
 }
 
-/// The prefabs queued to spawn, with the entity each is parented under.
-pub(crate) fn prefab_spawns(state: &EditorState) -> Vec<(AssetUUID, Option<EntityId>)> {
+/// The stamps queued to spawn, with the entity each is parented under.
+pub(crate) fn stamp_spawns(state: &EditorState) -> Vec<(AssetUUID, Option<EntityId>)> {
     queued(state, |request| match request {
-        EditorRequest::SpawnPrefab { prefab, parent } => Some((*prefab, *parent)),
+        EditorRequest::SpawnStamp { stamp, parent } => Some((*stamp, *parent)),
         _ => None,
     })
 }

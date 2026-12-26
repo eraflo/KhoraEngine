@@ -24,7 +24,7 @@ use super::{asset, asset_of, build, bullet_uuid, text_of, KINDS};
 /// **An asset is shown as `Asset#` and its UUID's first eight hex digits.**
 #[test]
 fn an_asset_is_shown_by_the_first_eight_hex_digits_of_its_uuid() {
-    let program = build(r#"fn string F(Prefab bullet) { return $"{bullet}"; }"#);
+    let program = build(r#"fn string F(Stamp bullet) { return $"{bullet}"; }"#);
     assert_eq!(
         text_of(&program, "F", &[asset(bullet_uuid())]),
         "Asset#1a2b3c4d"

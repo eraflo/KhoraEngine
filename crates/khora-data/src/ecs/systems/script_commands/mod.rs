@@ -27,7 +27,7 @@ mod applied;
 pub use applied::AppliedWrites;
 mod apply;
 mod json;
-mod prefab_spawn;
+mod stamp_spawn;
 
 pub use apply::ApplyError;
 
@@ -67,7 +67,7 @@ pub fn apply_all_reporting(world: &mut World, buffer: &CommandBuffer) -> ApplyRe
 fn apply_each(
     world: &mut World,
     buffer: &CommandBuffer,
-    prefabs: Option<&dyn crate::scene::PrefabSource>,
+    stamps: Option<&dyn crate::scene::StampSource>,
     mut applied: impl FnMut(usize, &khora_core::script::WorldCommand),
 ) -> ApplyReport {
     use khora_core::script::WorldCommand;
@@ -85,7 +85,7 @@ fn apply_each(
             log::error!("script command ignored: it names an entity whose spawn was refused");
             continue;
         }
-        match apply::apply_with(world, command, prefabs) {
+        match apply::apply_with(world, command, stamps) {
             Ok(rows) => {
                 applied(index, command);
                 report.applied += 1;
@@ -97,7 +97,7 @@ fn apply_each(
                     // A column write refused whole skips every row it carried.
                     WorldCommand::WriteColumn { batch, .. } => report.rows_skipped += batch.len(),
                     WorldCommand::Spawn { entity, .. }
-                    | WorldCommand::SpawnPrefab { entity, .. } => refused.push(*entity),
+                    | WorldCommand::SpawnStamp { entity, .. } => refused.push(*entity),
                     _ => {}
                 }
                 log::error!("script command ignored: {error}");
@@ -117,18 +117,18 @@ fn apply_script_commands(
     // spawns at them; whatever no spawn used is taken back after — every
     // frame, scripts or not, so no reservation outlives the frame.
     world.settle_reservations();
-    let prefabs = runtime
+    let stamps = runtime
         .resources
-        .get::<crate::scene::PrefabLibrary>()
-        .map(|library| &*library.0 as &dyn crate::scene::PrefabSource);
-    apply_buffer(world, deck, prefabs);
+        .get::<crate::scene::StampLibrary>()
+        .map(|library| &*library.0 as &dyn crate::scene::StampSource);
+    apply_buffer(world, deck, stamps);
     world.release_unspent();
 }
 
 fn apply_buffer(
     world: &mut World,
     deck: &mut OutputDeck,
-    prefabs: Option<&dyn crate::scene::PrefabSource>,
+    stamps: Option<&dyn crate::scene::StampSource>,
 ) {
     // A lane that did not run — starved of budget, or absent entirely — leaves
     // no slot. Taking one anyway would fabricate an empty batch and count a
@@ -156,7 +156,7 @@ fn apply_buffer(
         }
     }
     let mut applied = AppliedWrites::default();
-    apply_each(world, &buffer, prefabs, |index, command| {
+    apply_each(world, &buffer, stamps, |index, command| {
         applied.record(index, command)
     });
     // For the behaviors' writeback, after this: a turn's field a later

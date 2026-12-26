@@ -75,10 +75,10 @@ scene's value now — and decides field by field:
 - a field the **game left alone** follows the scene as it is now, so the
   author's later edit reaches every save;
 - an entity the save **created** is added; one it **destroyed** stays gone;
-  a component it **removed** stays removed. A prefab instance a script
+  a component it **removed** stays removed. An imprint a script
   [spawned](./scripting/writing.md#an-entity-named-before-it-exists) is saved as the
-  entities it made, with its link, and loads as the prefab was when the save was
-  taken — how a save keeps such instances is being redesigned.
+  entities it made, with its link, and loads as the stamp was when the save was
+  taken — how a save keeps such imprints is being redesigned.
 
 Two cases cannot be merged, and the load says so in its report instead of
 failing:
@@ -172,9 +172,9 @@ against, so a loader can find the right scene file before loading.
 ## Next steps
 
 - [How-to: save and load scenes](../how-to/save-and-load-scenes.md) — scenes,
-  game saves and prefabs with the real API.
+  game saves and stamps with the real API.
 - [Serialization](./serialization.md) — records by name, persistent ids, the
   load report, encodings.
-- [Prefabs](./prefabs.md) — the other kind of difference a file can hold.
+- [Stamps](./stamps.md) — the other kind of difference a file can hold.
 - [Scripting](./scripting/index.md) — what a script's saved state is, and how a body
   resumes after an edit.

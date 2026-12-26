@@ -22,26 +22,26 @@ use khora_sdk::prelude::ecs::EntityId;
 
 use super::drop::dispatch_asset_drop;
 use crate::tests::gltf_fixture::{file_entry, part_entry};
-use crate::tests::requests::{assignments, placements, prefab_spawns};
+use crate::tests::requests::{assignments, placements, stamp_spawns};
 
 const SHIP: &str = "models/ship.glb";
 const CRATE: &str = "models/crate.obj";
-const TURRET: &str = "prefabs/turret.kprefab";
+const TURRET: &str = "stamps/turret.kstamp";
 
 /// The browser's list for a project holding a `.glb` (the file and its
-/// parts), an OBJ and a `.kprefab`.
+/// parts), an OBJ and a `.kstamp`.
 fn entries() -> Vec<AssetEntry> {
     vec![
         file_entry(SHIP, "mesh"),
-        part_entry(SHIP, "scene", "prefab"),
-        part_entry(SHIP, "scene0", "prefab"),
+        part_entry(SHIP, "scene", "stamp"),
+        part_entry(SHIP, "scene0", "stamp"),
         part_entry(SHIP, "mesh0/prim0", "mesh"),
         part_entry(SHIP, "mesh1/prim0", "mesh"),
         part_entry(SHIP, "material0", "material"),
         part_entry(SHIP, "material1", "material"),
         part_entry(SHIP, "texture0", "texture"),
         file_entry(CRATE, "mesh"),
-        file_entry(TURRET, "prefab"),
+        file_entry(TURRET, "stamp"),
     ]
 }
 
@@ -91,7 +91,7 @@ fn a_gltf_file_dropped_on_the_hierarchy_is_placed_at_the_root() {
     dispatch_asset_drop(&mut state, idx, None);
 
     assert_eq!(placements(&state), [(ship(), ORIGIN, None)]);
-    assert!(prefab_spawns(&state).is_empty(), "no spawn of a part");
+    assert!(stamp_spawns(&state).is_empty(), "no spawn of a part");
 }
 
 /// A glTF file dropped onto a row is placed under that row.
@@ -114,7 +114,7 @@ fn a_gltf_file_without_its_scene_listed_is_placed_by_its_identity() {
     dispatch_asset_drop(&mut state, 0, None);
 
     assert_eq!(placements(&state), [(ship(), ORIGIN, None)]);
-    assert!(prefab_spawns(&state).is_empty());
+    assert!(stamp_spawns(&state).is_empty());
 }
 
 /// **An OBJ dropped onto a row is placed under it**, by its own identity.
@@ -127,7 +127,7 @@ fn an_obj_dropped_on_the_hierarchy_is_placed_by_its_identity() {
     dispatch_asset_drop(&mut state, idx, Some(row()));
 
     assert_eq!(placements(&state), [(crate_mesh, ORIGIN, Some(row()))]);
-    assert!(prefab_spawns(&state).is_empty());
+    assert!(stamp_spawns(&state).is_empty());
 }
 
 /// **A mesh part of a file is placed as that mesh**, by its own identity.
@@ -139,7 +139,7 @@ fn a_mesh_part_dropped_on_the_hierarchy_is_placed_by_its_identity() {
     dispatch_asset_drop(&mut state, idx, None);
 
     assert_eq!(placements(&state), [(part("mesh1/prim0"), ORIGIN, None)]);
-    assert!(prefab_spawns(&state).is_empty());
+    assert!(stamp_spawns(&state).is_empty());
 }
 
 /// A scene part of a file is placed as that scene.
@@ -153,9 +153,9 @@ fn a_scene_part_dropped_on_the_hierarchy_is_placed_by_its_identity() {
     assert_eq!(placements(&state), [(part("scene0"), ORIGIN, None)]);
 }
 
-/// A `.kprefab` dropped onto a row is placed under it, by its own identity.
+/// A `.kstamp` dropped onto a row is placed under it, by its own identity.
 #[test]
-fn a_prefab_file_dropped_on_a_row_is_placed_under_it() {
+fn a_stamp_file_dropped_on_a_row_is_placed_under_it() {
     let mut state = state_with(entries());
     let turret = AssetUUID::new_v5(TURRET);
     let idx = index_of(&state, turret);

@@ -40,8 +40,8 @@ crate::register_asset_kind!(
 );
 
 crate::register_asset_kind!(
-    /// A prefab, `Prefab` in Ergon.
-    pub const PREFAB = "prefab", ergon = "Prefab", icon = Prefab, plural = "Prefabs"
+    /// A stamp, `Stamp` in Ergon.
+    pub const STAMP = "stamp", ergon = "Stamp", icon = Stamp, plural = "Stamps"
 );
 
 crate::register_asset_kind!(

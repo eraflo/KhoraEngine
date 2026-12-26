@@ -38,7 +38,7 @@ const PROBES: &[&str] = &[
     "probe.kscene",
     "probe.kmat",
     "probe.erg",
-    "probe.kprefab",
+    "probe.kstamp",
 ];
 
 /// The asset kinds a loose-files project can decode.
@@ -46,7 +46,7 @@ const PROBES: &[&str] = &[
 /// The SDK's `run_default` test pins the same list for the runtime: both
 /// decode the same assets of one project.
 const DECODABLE: &[&str] = &[
-    "font", "material", "mesh", "prefab", "script", "shader", "sound", "texture",
+    "font", "material", "mesh", "script", "shader", "sound", "stamp", "texture",
 ];
 
 /// The asset kinds among [`PROBES`] that `svc` has a decoder for, sorted.

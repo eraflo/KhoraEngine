@@ -42,7 +42,7 @@ const EXTENSIONS: &[(AssetKind, &[&str])] = &[
         kinds::SCRIPT,
         &[khora_script::modules::EXTENSION, "kscript"],
     ),
-    (kinds::PREFAB, &["kprefab"]),
+    (kinds::STAMP, &["kstamp"]),
 ];
 
 /// The extensions of files that are no asset, which no kind may take.
@@ -183,7 +183,7 @@ mod tests {
             ("kscene", Some(kinds::SCENE)),
             ("kscript", Some(kinds::SCRIPT)),
             ("erg", Some(kinds::SCRIPT)),
-            ("kprefab", Some(kinds::PREFAB)),
+            ("kstamp", Some(kinds::STAMP)),
             ("bin", None),
             ("xyz", None),
             ("MD", None),
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn an_engine_kinds_name_is_no_extension_of_its_own() {
         for ext in [
-            "mesh", "material", "texture", "sound", "font", "prefab", "shader", "script",
+            "mesh", "material", "texture", "sound", "font", "stamp", "shader", "script",
         ] {
             assert_eq!(kind_for_extension(ext), None, "{ext}");
         }
@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn extension_for_kind_names_a_new_file_of_that_kind() {
         assert_eq!(extension_for_kind(kinds::SCENE), "kscene");
-        assert_eq!(extension_for_kind(kinds::PREFAB), "kprefab");
+        assert_eq!(extension_for_kind(kinds::STAMP), "kstamp");
         assert_eq!(extension_for_kind(kinds::MESH), "gltf");
         assert_eq!(extension_for_kind(LOOT), "kloot");
         for (kind, _) in EXTENSIONS {

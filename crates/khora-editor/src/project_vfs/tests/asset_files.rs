@@ -169,7 +169,7 @@ fn a_new_name_no_system_keeps_is_refused_for_every_new_entry() -> Result<()> {
     assert!(pvfs
         .rename_asset("textures/a.png", "textures/a|b.png")
         .is_err());
-    assert!(pvfs.reserve_write("prefabs/lpt1.kprefab").is_err());
+    assert!(pvfs.reserve_write("stamps/lpt1.kstamp").is_err());
     assert!(pvfs
         .write_asset(Path::new("scenes/prn.kscene"), b"x")
         .is_err());

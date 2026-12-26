@@ -619,17 +619,17 @@ fn matching_lists_each_entity_once_across_removes_and_adds() {
     assert_eq!(frame.scan_cost(&["Health"]), 4);
 }
 
-// ─── Prefab spawns ──────────────────────────────────────────────────────────
+// ─── Stamp spawns ──────────────────────────────────────────────────────────
 
-fn prefab_spawn_at(
+fn stamp_spawn_at(
     target: EntityId,
     position: Vec3,
     rotation: Option<Quaternion>,
     components: Vec<(&str, ScriptValue)>,
 ) -> WorldCommand {
-    WorldCommand::SpawnPrefab {
+    WorldCommand::SpawnStamp {
         entity: target,
-        prefab: crate::asset::AssetUUID::from_bytes([0x1a; 16]),
+        stamp: crate::asset::AssetUUID::from_bytes([0x1a; 16]),
         position,
         rotation,
         components: components
@@ -639,15 +639,15 @@ fn prefab_spawn_at(
     }
 }
 
-/// **A prefab spawn's root holds what the call wrote**, each component from
+/// **A stamp spawn's root holds what the call wrote**, each component from
 /// its default row with the patch over it — and nothing the call did not
-/// write: the prefab's own components are read the next frame.
+/// write: the stamp's own components are read the next frame.
 #[test]
-fn a_prefab_spawn_attaches_what_the_call_wrote() {
+fn a_stamp_spawn_attaches_what_the_call_wrote() {
     let mut frame = spawn_working_set();
     let root = entity(20);
 
-    frame.observe(&prefab_spawn_at(
+    frame.observe(&stamp_spawn_at(
         root,
         Vec3::new(1.0, 2.0, 3.0),
         None,
@@ -659,21 +659,21 @@ fn a_prefab_spawn_attaches_what_the_call_wrote() {
     assert!(!frame.has("Health", entity(21)), "no other entity holds it");
 }
 
-/// **A prefab spawn places its root**: its `Transform` holds the spawn's
+/// **A stamp spawn places its root**: its `Transform` holds the spawn's
 /// position, and its rotation when the call gave one.
 #[test]
-fn a_prefab_spawn_places_its_roots_transform() {
+fn a_stamp_spawn_places_its_roots_transform() {
     let mut frame = spawn_working_set();
     let facing = Quaternion::new(0.0, 1.0, 0.0, 0.0);
     let (upright, turned) = (entity(20), entity(21));
 
-    frame.observe(&prefab_spawn_at(
+    frame.observe(&stamp_spawn_at(
         upright,
         Vec3::new(1.0, 2.0, 3.0),
         None,
         Vec::new(),
     ));
-    frame.observe(&prefab_spawn_at(
+    frame.observe(&stamp_spawn_at(
         turned,
         Vec3::new(4.0, 5.0, 6.0),
         Some(facing),
@@ -693,13 +693,13 @@ fn a_prefab_spawn_places_its_roots_transform() {
     assert_eq!(field(&placed, "rotation"), Some(ScriptValue::Quat(facing)));
 }
 
-/// **A `Set` after a prefab spawn merges onto what it wrote.**
+/// **A `Set` after a stamp spawn merges onto what it wrote.**
 #[test]
-fn a_set_after_a_prefab_spawn_merges_onto_what_it_wrote() {
+fn a_set_after_a_stamp_spawn_merges_onto_what_it_wrote() {
     let mut frame = spawn_working_set();
     let root = entity(20);
 
-    frame.observe(&prefab_spawn_at(
+    frame.observe(&stamp_spawn_at(
         root,
         Vec3::ZERO,
         None,

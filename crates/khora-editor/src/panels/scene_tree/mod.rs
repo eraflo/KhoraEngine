@@ -73,16 +73,16 @@ enum EditorAction {
         child: khora_sdk::prelude::ecs::EntityId,
         new_parent: Option<khora_sdk::prelude::ecs::EntityId>,
     },
-    /// Saves the entity and everything under it as a `.kprefab`, at a path
+    /// Saves the entity and everything under it as a `.kstamp`, at a path
     /// the user picks.
-    SaveAsPrefab(khora_sdk::prelude::ecs::EntityId),
+    SaveAsStamp(khora_sdk::prelude::ecs::EntityId),
     /// Saves the entity's inline material as a `.kmat` named by the string,
     /// and makes the entity reference it; nothing without an inline material.
     SaveAsMaterial(khora_sdk::prelude::ecs::EntityId, String),
     /// Drops the asset at `asset_entries[idx]` on the hierarchy, onto the
     /// `target` row if any.
     ///
-    /// A mesh, prefab or scene is placed; a texture or material is assigned.
+    /// A mesh, stamp or scene is placed; a texture or material is assigned.
     DropAsset {
         idx: usize,
         target: Option<khora_sdk::prelude::ecs::EntityId>,

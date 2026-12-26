@@ -13,15 +13,15 @@ or from Rust.
 component Health { int current = 100; int max = 100; }
 
 behavior Spawner {
-    Prefab? barrel;                      // set in the Inspector
+    Stamp? barrel;                      // set in the Inspector
     every 2s {
         Spawn(Position(), Health { current: 50 });
         Spawn(barrel, Health { max: 30 }, at: Position() + Vec3(0.0, 1.0, 0.0));
     }
 }
 ```
-`Spawn` returns the entity at once; it is alive from the frame's end. The prefab form places a linked
-instance; a `null` prefab faults the turn, which then applies nothing.
+`Spawn` returns the entity at once; it is alive from the frame's end. The stamp form places a linked
+imprint; a `null` stamp faults the turn, which then applies nothing.
 
 ## From Rust
 ```rust

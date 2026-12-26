@@ -26,7 +26,7 @@ use super::scene_record::SceneRecord;
 ///
 /// A cell holding an asset of another kind than the world's declaration gives
 /// its field loses it. The record then describes those components as the world
-/// does, so the prefabs it links to are read the same way. Reads nothing of the
+/// does, so the stamps it links to are read the same way. Reads nothing of the
 /// world but `catalog`, so it runs off the frame.
 pub fn read_into(
     catalog: &super::load_catalog::LoadCatalog,
@@ -103,7 +103,7 @@ pub(crate) fn conflicting_fields(from: &DeclaredRecord, to: &DeclaredRecord) -> 
 /// Returns `record`'s cells as `declared` reads them, with what was dropped.
 ///
 /// A cell holding an asset in a field `declared` gives another asset kind loses
-/// that value, reported `Dropped`. A prefab's cells go through it before joining
+/// that value, reported `Dropped`. A stamp's cells go through it before joining
 /// the scene linking to it, whose declarations describe the whole expanded record.
 pub(crate) fn read_as(
     mut record: SceneRecord,
@@ -200,22 +200,22 @@ mod tests {
 
     #[test]
     fn two_kinds_of_asset_conflict_wherever_they_sit() {
-        let (prefab, sound) = (asset(kinds::PREFAB), asset(kinds::SOUND));
-        assert!(kinds_conflict(&prefab, &sound));
+        let (stamp, sound) = (asset(kinds::STAMP), asset(kinds::SOUND));
+        assert!(kinds_conflict(&stamp, &sound));
         assert!(kinds_conflict(
-            &optional(prefab.clone()),
+            &optional(stamp.clone()),
             &optional(sound.clone())
         ));
         assert!(kinds_conflict(
-            &ErgonType::Array(Box::new(optional(prefab.clone()))),
+            &ErgonType::Array(Box::new(optional(stamp.clone()))),
             &ErgonType::Array(Box::new(optional(sound.clone())))
         ));
         let holding = |ty: ErgonType| ErgonType::Struct {
             name: "Look".to_owned(),
             fields: Some(vec![("model".to_owned(), ty)]),
         };
-        assert!(kinds_conflict(&holding(prefab.clone()), &holding(sound)));
-        assert!(!kinds_conflict(&prefab, &optional(prefab.clone())));
+        assert!(kinds_conflict(&holding(stamp.clone()), &holding(sound)));
+        assert!(!kinds_conflict(&stamp, &optional(stamp.clone())));
     }
 
     #[test]

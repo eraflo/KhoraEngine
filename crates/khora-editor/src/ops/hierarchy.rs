@@ -15,7 +15,7 @@
 //! Reparenting, duplicating and deleting entities.
 
 use khora_sdk::editor_ui::*;
-use khora_sdk::khora_data::scene::{copy_subtree, PrefabSource};
+use khora_sdk::khora_data::scene::{copy_subtree, StampSource};
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::GameWorld;
 
@@ -44,15 +44,15 @@ pub fn process_reparents(world: &mut GameWorld, state: &mut EditorState) {
 ///
 /// A copy within the session (`copy_subtree`): the copy carries every
 /// authored component, its references point inside the copy, and it gets new
-/// identities. What only the session holds, a mesh made in code, is kept. A
-/// prefab instance in the subtree is copied as an instance of the same prefab,
-/// read from `prefabs`, with the same overrides. What the copy adapted is
+/// identities. What only the session holds, a mesh made in code, is kept. An
+/// imprint in the subtree is copied as an imprint of the same stamp,
+/// read from `stamps`, with the same overrides. What the copy adapted is
 /// logged as warnings.
 pub fn duplicate_entity(
     world: &mut GameWorld,
     entity: EntityId,
     state: &mut EditorState,
-    prefabs: &dyn PrefabSource,
+    stamps: &dyn StampSource,
 ) {
     let original_parent = world.get_component::<Parent>(entity).map(|p: &Parent| p.0);
     let copy_name = world
@@ -60,7 +60,7 @@ pub fn duplicate_entity(
         .map(|n: &Name| format!("{} (Copy)", n.as_str()))
         .unwrap_or_else(|| "Copy".to_owned());
 
-    let new_entity = match copy_subtree(world.inner_world_mut(), entity, prefabs) {
+    let new_entity = match copy_subtree(world.inner_world_mut(), entity, stamps) {
         Ok((copy, report)) => {
             for entry in &report.entries {
                 log::warn!("duplicate of {entity:?}: {entry}");

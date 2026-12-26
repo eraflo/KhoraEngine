@@ -30,7 +30,7 @@ use khora_data::ecs::{
 };
 use khora_data::scene::loading::{LoadKind, LoadTicket, SceneSource};
 use khora_data::scene::record::{LoadReport, ReportEntry};
-use khora_data::scene::{NoPrefabs, PrefabSource};
+use khora_data::scene::{NoStamps, StampSource};
 use khora_data::AssetStore;
 use khora_io::scene_loads::{LoadOutcome, SceneLoadHub};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
@@ -79,8 +79,8 @@ pub enum DeclaredComponentError {
 /// ```
 pub struct GameWorld {
     world: World,
-    /// Where the prefabs a scene links to are read from, for game saves.
-    prefabs: Option<Arc<dyn PrefabSource + Send + Sync>>,
+    /// Where the stamps a scene links to are read from, for game saves.
+    stamps: Option<Arc<dyn StampSource + Send + Sync>>,
     /// The engine's scene loads, where a game load is filed to be prepared
     /// off the frame; `None` for a world no engine runs.
     loads: Option<Arc<SceneLoadHub>>,
@@ -110,7 +110,7 @@ impl GameWorld {
     pub fn from_world(world: World) -> Self {
         Self {
             world,
-            prefabs: None,
+            stamps: None,
             loads: None,
             loaded_here: HashMap::new(),
             next_ticket: 1,
@@ -133,12 +133,12 @@ impl GameWorld {
         &self.assets
     }
 
-    /// Sets where the prefabs a scene links to are read from, for game saves.
+    /// Sets where the stamps a scene links to are read from, for game saves.
     ///
-    /// A game saved over a level holding prefab instances is compared against
-    /// the level expanded. The engine sets the shipped game's prefabs on its world.
-    pub fn set_prefabs(&mut self, source: Arc<dyn PrefabSource + Send + Sync>) {
-        self.prefabs = Some(source);
+    /// A game saved over a level holding imprints is compared against
+    /// the level expanded. The engine sets the shipped game's stamps on its world.
+    pub fn set_stamps(&mut self, source: Arc<dyn StampSource + Send + Sync>) {
+        self.stamps = Some(source);
     }
 
     /// Files this world's game loads with `loads`, the engine's scene-load hub.
@@ -154,10 +154,10 @@ impl GameWorld {
         self.loads.as_ref()
     }
 
-    /// Returns the serialization service, reading this world's prefabs.
+    /// Returns the serialization service, reading this world's stamps.
     fn serialization(&self) -> SerializationService {
-        match &self.prefabs {
-            Some(source) => SerializationService::with_prefabs(source.clone()),
+        match &self.stamps {
+            Some(source) => SerializationService::with_stamps(source.clone()),
             None => SerializationService::new(),
         }
     }
@@ -595,15 +595,15 @@ impl GameWorld {
             self.loaded_here.insert(ticket, outcome);
             return ticket;
         };
-        let prefabs: Arc<dyn PrefabSource + Send + Sync> = match &self.prefabs {
+        let stamps: Arc<dyn StampSource + Send + Sync> = match &self.stamps {
             Some(source) => Arc::clone(source),
-            None => Arc::new(NoPrefabs),
+            None => Arc::new(NoStamps),
         };
         let kind = LoadKind::Game {
             save: SceneSource::Bytes(Arc::from(save.to_bytes())),
             base: SceneSource::Bytes(Arc::from(base.to_bytes())),
         };
-        loads.file(&mut self.world, kind, prefabs)
+        loads.file(&mut self.world, kind, stamps)
     }
 
     /// Takes the outcome of the load filed as `ticket`; `None` while in flight or once taken.

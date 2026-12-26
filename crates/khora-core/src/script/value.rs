@@ -68,7 +68,7 @@ pub enum ScriptValue {
     Struct(Vec<(String, ScriptValue)>),
     /// The absent optional.
     Null,
-    /// An asset reference — `Prefab`, `Sound`, … — with its kind and form, so
+    /// An asset reference — `Stamp`, `Sound`, … — with its kind and form, so
     /// a value held where no type says its kind still names it.
     ///
     /// Last, so the variants a binary encoding numbers keep their numbers.

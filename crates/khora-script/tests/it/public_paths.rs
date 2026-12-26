@@ -688,7 +688,7 @@ fn fault_variants(x: &khora_script::vm::Fault) {
         khora_script::vm::Fault::InvalidCast { .. } => {}
         khora_script::vm::Fault::IndexOutOfRange { .. } => {}
         khora_script::vm::Fault::NotAnObject { .. } => {}
-        khora_script::vm::Fault::NoPrefab { .. } => {}
+        khora_script::vm::Fault::NoStamp { .. } => {}
     }
 }
 
@@ -762,7 +762,7 @@ fn instruction_variants(x: &khora_script::vm::instruction::Instruction) {
         khora_script::vm::instruction::Instruction::RemoveComponent { .. } => {}
         khora_script::vm::instruction::Instruction::Raise { .. } => {}
         khora_script::vm::instruction::Instruction::SpawnEntity { .. } => {}
-        khora_script::vm::instruction::Instruction::SpawnPrefab { .. } => {}
+        khora_script::vm::instruction::Instruction::SpawnStamp { .. } => {}
         khora_script::vm::instruction::Instruction::SetMaterial { .. } => {}
         khora_script::vm::instruction::Instruction::Await { .. } => {}
         khora_script::vm::instruction::Instruction::LoadSelf { .. } => {}
@@ -785,7 +785,7 @@ fn program_fields(x: &khora_script::vm::program::Program) {
 }
 
 fn spawn_plan_fields(x: &khora_script::vm::program::SpawnPlan) {
-    let _ = (&x.patches, &x.prefab);
+    let _ = (&x.patches, &x.stamp);
 }
 
 fn state_layout_fields(x: &khora_script::vm::program::StateLayout) {

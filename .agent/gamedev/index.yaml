@@ -28,7 +28,7 @@ agents:
 reference:
   - { path: reference/ergon.md,        load: on_demand, tags: [ergon, scripting, behavior, component, system, event, query] }
   - { path: reference/gameplay.md,     load: on_demand, tags: [entities, input, physics, activation, engineapp] }
-  - { path: reference/scene-design.md, load: on_demand, tags: [scene, editor, lighting, materials, prefabs, ui, impeccable] }
+  - { path: reference/scene-design.md, load: on_demand, tags: [scene, editor, lighting, materials, stamps, ui, impeccable] }
 
 skills:
   - { path: skills/research-codebase/SKILL.md, when: RPI phase 1 — understand a problem → docs/research/ }

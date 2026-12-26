@@ -228,7 +228,7 @@ impl AssetBrowserPanel {
         if let Some(payload) = ui.dnd_take_drop_payload() {
             if payload_is_entity(payload) {
                 let entity = unpack_entity(payload);
-                self.queue_save_entity_as_prefab(entity);
+                self.queue_save_entity_as_stamp(entity);
             }
         }
 
@@ -389,7 +389,7 @@ impl AssetBrowserPanel {
             }
         }
         if let Some(entity) = entity_drop {
-            self.queue_save_entity_as_prefab(entity);
+            self.queue_save_entity_as_stamp(entity);
         }
         if let Some(idx) = to_toggle {
             self.toggle_container(idx);

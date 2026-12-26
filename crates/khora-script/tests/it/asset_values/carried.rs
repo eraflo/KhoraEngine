@@ -28,13 +28,13 @@ use super::{asset, asset_of, boundary, build, bullet_uuid, other_uuid, run_fn, s
 #[test]
 fn an_asset_carried_through_a_local_and_a_return_is_the_same_asset() {
     let program = build(
-        "fn Prefab? Keep(Prefab? p) { Prefab? held = p; return held; }
-         fn Prefab? Through(Prefab? p) { return Keep(p); }",
+        "fn Stamp? Keep(Stamp? p) { Stamp? held = p; return held; }
+         fn Stamp? Through(Stamp? p) { return Keep(p); }",
     );
     for function in ["Keep", "Through"] {
         assert_eq!(
             boundary(run_fn(&program, function, &[asset(bullet_uuid())])),
-            ScriptValue::Asset(script_asset(bullet_uuid(), kinds::PREFAB)),
+            ScriptValue::Asset(script_asset(bullet_uuid(), kinds::STAMP)),
             "`{function}`"
         );
         assert_eq!(
@@ -80,16 +80,16 @@ fn a_choice_between_two_assets_returns_the_one_chosen() {
 fn an_asset_crosses_the_bridge_unchanged() {
     assert_eq!(
         boundary(asset(bullet_uuid())),
-        ScriptValue::Asset(script_asset(bullet_uuid(), kinds::PREFAB))
+        ScriptValue::Asset(script_asset(bullet_uuid(), kinds::STAMP))
     );
 }
 
 /// Assets held in a local, an array and a struct field, compared after the
 /// body is cut: `1111` when each still holds the asset it was given.
-const HOLDS: &str = r#"struct Load { Prefab? p; int n = 0; }
-fn int Score(Prefab? a, Prefab? b) {
-    Prefab? x = a;
-    Prefab?[] xs = [a, b, null];
+const HOLDS: &str = r#"struct Load { Stamp? p; int n = 0; }
+fn int Score(Stamp? a, Stamp? b) {
+    Stamp? x = a;
+    Stamp?[] xs = [a, b, null];
     Load l = Load { p: b };
     int n = 0;
     int i = 0;
@@ -139,11 +139,11 @@ fn an_asset_held_across_a_fuel_cut_survives_a_freeze() {
 /// `Guard.Hold` holding assets across an `await`; `bonus` is the edit.
 fn guard(bonus: &str) -> String {
     format!(
-        "struct Load {{ Prefab? p; int n = 0; }}
+        "struct Load {{ Stamp? p; int n = 0; }}
          behavior Guard {{
-             async int Hold(Prefab? a, Prefab? b) {{
-                 Prefab? x = a;
-                 Prefab?[] xs = [a, b, null];
+             async int Hold(Stamp? a, Stamp? b) {{
+                 Stamp? x = a;
+                 Stamp?[] xs = [a, b, null];
                  Load l = Load {{ p: b }};
                  await 1.0s;
                  int n = {bonus};
@@ -190,7 +190,7 @@ fn a_body_holding_assets_is_rebuilt_across_an_edit() {
 }
 
 /// **An entity a body held is not rebuilt into an asset local**: the edit
-/// that retypes the local `Prefab?` restarts the body — whose parameter
+/// that retypes the local `Stamp?` restarts the body — whose parameter
 /// still takes the entity — rather than lay it out again with an entity
 /// where an asset is declared.
 #[test]
@@ -223,7 +223,7 @@ fn an_entity_held_is_not_rebuilt_into_an_asset_local() {
     let edited = build(
         "behavior Guard {
              async int Hold(Entity? a) {
-                 Prefab? x = null;
+                 Stamp? x = null;
                  await 1.0s;
                  int n = 10;
                  if (x == null) { n = 11; }
@@ -232,7 +232,7 @@ fn an_entity_held_is_not_rebuilt_into_an_asset_local() {
          }",
     );
     let tier = resume(&frozen, old.fingerprint(), &edited).map(|(_, tier)| tier);
-    assert_eq!(tier, Ok(ResumeTier::Restarted), "an entity is no prefab");
+    assert_eq!(tier, Ok(ResumeTier::Restarted), "an entity is no stamp");
 }
 
 /// `Guard.Hold`, taking a `param` and holding `local` across an `await`;

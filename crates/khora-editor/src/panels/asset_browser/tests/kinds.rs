@@ -125,19 +125,19 @@ fn the_sidebar_lists_the_kinds_the_project_holds() {
     assert_eq!(icons, [Icon::Pen, Icon::Cube, Icon::Sparkles, Icon::Box]);
 }
 
-/// **A kind filter keeps that kind only**: a prefab is no scene, and a
-/// scene no prefab; no filter keeps every tile.
+/// **A kind filter keeps that kind only**: a stamp is no scene, and a
+/// scene no stamp; no filter keeps every tile.
 #[test]
 fn a_kind_filter_keeps_that_kind_only() {
     let mut panel = browsing(vec![
-        file_entry("prefabs/crate.kprefab", "prefab"),
+        file_entry("stamps/crate.kstamp", "stamp"),
         file_entry("scenes/main.kscene", "scene"),
         file_entry("meshes/barrel.obj", "mesh"),
         file_entry("loot/amulet.relic", "relic"),
     ]);
 
-    panel.filter_by_kind(Some(kinds::PREFAB));
-    assert_eq!(tile_names(&panel), ["crate.kprefab"]);
+    panel.filter_by_kind(Some(kinds::STAMP));
+    assert_eq!(tile_names(&panel), ["crate.kstamp"]);
 
     panel.filter_by_kind(Some(kinds::SCENE));
     assert_eq!(tile_names(&panel), ["main.kscene"]);
@@ -148,7 +148,7 @@ fn a_kind_filter_keeps_that_kind_only() {
     panel.filter_by_kind(None);
     assert_eq!(
         tile_names(&panel),
-        ["crate.kprefab", "main.kscene", "barrel.obj", "amulet.relic"]
+        ["crate.kstamp", "main.kscene", "barrel.obj", "amulet.relic"]
     );
 }
 

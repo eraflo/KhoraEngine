@@ -185,35 +185,35 @@ fn setting_a_material_on_a_despawned_entity_changes_nothing() {
     assert_eq!(material_asset(&world, kept), Some(stone));
 }
 
-/// **A material set on a prefab spawn's root, in the same batch, lands on
-/// the instance's root** — the spawn applies first.
+/// **A material set on a stamp spawn's root, in the same batch, lands on
+/// the imprint's root** — the spawn applies first.
 #[test]
-fn setting_a_material_on_a_prefab_spawns_root_in_the_same_batch() {
+fn setting_a_material_on_a_stamp_spawns_root_in_the_same_batch() {
     use std::collections::HashMap;
     use std::sync::Arc;
 
     use khora_core::math::Vec3;
 
     use crate::ecs::Name;
-    use crate::scene::{capture_subtree, PrefabLibrary, PrefabSource, SceneRecord};
+    use crate::scene::{capture_subtree, SceneRecord, StampLibrary, StampSource};
 
     struct One(HashMap<AssetUUID, SceneRecord>);
-    impl PrefabSource for One {
-        fn prefab(&self, id: AssetUUID) -> Result<SceneRecord, String> {
+    impl StampSource for One {
+        fn stamp(&self, id: AssetUUID) -> Result<SceneRecord, String> {
             self.0.get(&id).cloned().ok_or_else(|| "none".to_owned())
         }
     }
 
-    let prefab = AssetUUID::new();
+    let stamp = AssetUUID::new();
     let mut source = World::new();
-    let root_in_prefab = source.spawn((Transform::identity(), Name("Crate".to_owned())));
-    source.mark_authored(root_in_prefab).expect("authored");
-    let record = capture_subtree(&source, root_in_prefab).expect("captures");
+    let root_in_stamp = source.spawn((Transform::identity(), Name("Crate".to_owned())));
+    source.mark_authored(root_in_stamp).expect("authored");
+    let record = capture_subtree(&source, root_in_stamp).expect("captures");
     let mut runtime = Runtime::default();
     runtime
         .resources
-        .insert(PrefabLibrary(Arc::new(One(HashMap::from([(
-            prefab, record,
+        .insert(StampLibrary(Arc::new(One(HashMap::from([(
+            stamp, record,
         )])))));
     let mut world = World::new();
     let root = world.reserver().reserve();
@@ -221,9 +221,9 @@ fn setting_a_material_on_a_prefab_spawns_root_in_the_same_batch() {
 
     let mut deck = OutputDeck::new();
     deck.slot::<CommandBuffer>().extend(vec![
-        WorldCommand::SpawnPrefab {
+        WorldCommand::SpawnStamp {
             entity: root,
-            prefab,
+            stamp,
             position: Vec3::ZERO,
             rotation: None,
             components: Vec::new(),

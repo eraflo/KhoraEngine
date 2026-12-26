@@ -288,13 +288,13 @@ fn differences(base_id: AssetUUID, base: &SceneRecord, now: &SceneRecord) -> Sav
         removed,
         changes: SceneRecord {
             entities,
-            instances: Vec::new(),
+            imprints: Vec::new(),
             declared: described(&changes.pages, &now.declared),
             pages: changes.pages,
         },
         before: SceneRecord {
             entities: before_entities,
-            instances: Vec::new(),
+            imprints: Vec::new(),
             declared: described(&before.pages, &base.declared),
             pages: before.pages,
         },
@@ -426,7 +426,7 @@ fn composed(
     }
     let record = SceneRecord {
         entities,
-        instances: Vec::new(),
+        imprints: Vec::new(),
         declared: described(&pages.pages, read.declarations()),
         pages: pages.pages,
     };
@@ -472,7 +472,7 @@ pub fn promote(base: &SceneRecord, save: &SaveRecord) -> SceneRecord {
     }
     SceneRecord {
         entities: base.entities.clone(),
-        instances: Vec::new(),
+        imprints: Vec::new(),
         declared: described(&pages.pages, read.declarations()),
         pages: pages.pages,
     }

@@ -40,9 +40,9 @@ use crate::ecs::{
     AudioListener, Children, ColumnTicks, Component, ComponentKey, ComponentPage, FieldKind, Light,
     Name, PageIndex, Parent, SemanticDomain, Transform, World,
 };
-use crate::scene::prefab::{instantiate_prefab, PrefabSource};
 use crate::scene::save::{capture_save, compose, prepare_game};
 use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
+use crate::scene::stamp::{lay_stamp, StampSource};
 use crate::scene::{apply, capture_subtree, capture_world, Identity, SceneRecord};
 
 /// `keys` as a page lists them.
@@ -253,11 +253,11 @@ fn every_page_holds_components_of_one_domain() {
     }
 }
 
-/// A prefab source knowing one prefab, whatever id it is asked for.
-struct OnePrefab(SceneRecord);
+/// A stamp source knowing one stamp, whatever id it is asked for.
+struct OneStamp(SceneRecord);
 
-impl PrefabSource for OnePrefab {
-    fn prefab(&self, _: AssetUUID) -> Result<SceneRecord, String> {
+impl StampSource for OneStamp {
+    fn stamp(&self, _: AssetUUID) -> Result<SceneRecord, String> {
         Ok(self.0.clone())
     }
 }
@@ -335,11 +335,11 @@ fn lamps_made_every_way(world: &mut World) -> Vec<(&'static str, EntityId)> {
         .commit(world, Identity::Fresh);
     made.push(("a snapshot", loaded_lamp(world, &restored.entities)));
 
-    let prefab = capture_subtree(&authored, holder).expect("the prefab is captured");
-    let instance = instantiate_prefab(world, AssetUUID::new(), &OnePrefab(prefab))
-        .expect("the prefab is instantiated");
-    let members = world.get::<Children>(instance).expect("it holds the lamp");
-    made.push(("a prefab instance", members.0[0]));
+    let stamp = capture_subtree(&authored, holder).expect("the stamp is captured");
+    let imprint =
+        lay_stamp(world, AssetUUID::new(), &OneStamp(stamp)).expect("the stamp is instantiated");
+    let members = world.get::<Children>(imprint).expect("it holds the lamp");
+    made.push(("an imprint", members.0[0]));
 
     // The scene knows the lamp without its ear, which it was given in play.
     authored

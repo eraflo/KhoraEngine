@@ -67,9 +67,9 @@ pub struct ProjectVfs {
     /// Moves on every write and every reindex: what was read from the
     /// project's files before is stale once it moves.
     generation: std::sync::atomic::AtomicU64,
-    /// The catalog a script's prefab `Spawn` is checked against, kept to the
+    /// The catalog a script's stamp `Spawn` is checked against, kept to the
     /// index: refilled at every reindex.
-    prefab_catalog: Option<khora_sdk::khora_data::scene::PrefabCatalog>,
+    stamp_catalog: Option<khora_sdk::khora_data::scene::StampCatalog>,
     /// The engine's index hub, which this project's reindexes are filed
     /// with; `None` reindexes on the frame.
     indexes: Option<Arc<khora_sdk::IndexHub>>,
@@ -153,7 +153,7 @@ impl ProjectVfs {
             file_loader,
             registry,
             generation: std::sync::atomic::AtomicU64::new(0),
-            prefab_catalog: None,
+            stamp_catalog: None,
             indexes: None,
             awaiting: None,
             next: None,
@@ -204,7 +204,7 @@ impl ProjectVfs {
             file_loader,
             registry,
             generation: std::sync::atomic::AtomicU64::new(0),
-            prefab_catalog: None,
+            stamp_catalog: None,
             indexes: None,
             awaiting: None,
             next: None,
@@ -244,10 +244,10 @@ impl ProjectVfs {
         self.asset_service = Arc::clone(shared);
     }
 
-    /// Keeps `catalog` to this project's prefabs from now on.
-    pub fn follow_prefab_catalog(&mut self, catalog: khora_sdk::khora_data::scene::PrefabCatalog) {
-        catalog.replace(khora_sdk::prefab_catalog(&self.assets()));
-        self.prefab_catalog = Some(catalog);
+    /// Keeps `catalog` to this project's stamps from now on.
+    pub fn follow_stamp_catalog(&mut self, catalog: khora_sdk::khora_data::scene::StampCatalog) {
+        catalog.replace(khora_sdk::stamp_catalog(&self.assets()));
+        self.stamp_catalog = Some(catalog);
     }
 
     /// Moves on every write and every reindex: what was read from the
@@ -282,8 +282,8 @@ impl ProjectVfs {
             .context("Failed to rebuild project asset index")?;
         self.assets().reindex(&bytes)?;
         self.freeze_derived_ids();
-        if let Some(catalog) = &self.prefab_catalog {
-            catalog.replace(khora_sdk::prefab_catalog(&self.assets()));
+        if let Some(catalog) = &self.stamp_catalog {
+            catalog.replace(khora_sdk::stamp_catalog(&self.assets()));
         }
         self.moved_on();
         Ok(())
@@ -309,13 +309,13 @@ impl ProjectVfs {
 
     /// Takes in a reindex that landed in the engine's asset service.
     ///
-    /// Refills the prefab catalog from the new index and moves the project's generation.
+    /// Refills the stamp catalog from the new index and moves the project's generation.
     /// Follows the registry's file, which the engine read to build the index,
     /// then freezes the derived UUIDs it now lists, saving the registry if any.
     pub(crate) fn index_landed(&mut self) {
         self.freeze_derived_ids();
-        if let Some(catalog) = &self.prefab_catalog {
-            catalog.replace(khora_sdk::prefab_catalog(&self.assets()));
+        if let Some(catalog) = &self.stamp_catalog {
+            catalog.replace(khora_sdk::stamp_catalog(&self.assets()));
         }
         self.moved_on();
     }
@@ -662,17 +662,17 @@ impl ProjectVfs {
             .is_some_and(|source| matches!(source, khora_sdk::AssetSource::Sub { .. }))
     }
 
-    /// Reads the record of the prefab known as `id`.
+    /// Reads the record of the stamp known as `id`.
     ///
-    /// A `.kprefab` file is read afresh each time, as the editor rewrites it
-    /// in place; a prefab inside another file (a glTF scene) is decoded
+    /// A `.kstamp` file is read afresh each time, as the editor rewrites it
+    /// in place; a stamp inside another file (a glTF scene) is decoded
     /// through the asset service, whose cache the file's hot reload clears.
-    pub fn prefab_record(
+    pub fn stamp_record(
         &mut self,
         id: AssetUUID,
     ) -> std::result::Result<khora_sdk::khora_data::scene::SceneRecord, String> {
         if self.is_part_of_a_file(id) {
-            return khora_sdk::read_prefab(&mut self.assets(), id);
+            return khora_sdk::read_stamp(&mut self.assets(), id);
         }
         let bytes = self
             .assets()

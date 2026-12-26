@@ -33,8 +33,8 @@ each step stands on the ones before it.
 2. **A round of bug fixes** in the base: audio, UI images, game saves.
 3. **The core of the ECS.** One row per semantic domain, and markers put on and
    taken off without moving their entity ([Data and the ECS](./concepts/ecs.md)).
-4. **Layered saves and a new prefab model.** A save becomes a sheet laid over
-   the scene, and a prefab a stamp with parameters.
+4. **Layered saves, then stamps with parameters.** A save becomes a sheet laid
+   over the scene, and a stamp is given knobs each of its imprints can turn.
 5. **Ergon.** Scripts become a kind of asset like the others; then enums, a
    complete `await`, sounds and input bindings from a script.
 6. **A trial game** in `examples/sandbox`, all its gameplay in Ergon: the real
@@ -167,11 +167,11 @@ further than deltas. See [Serialization](./concepts/serialization.md) and
 - ~~Game saves~~ — a save holds what the game changed against its scene, plus the
   runtime state declared `resumable`; loading is a three-way merge, so an edit to
   the scene since the save reaches every value the game left alone
-- ~~Prefab links~~ — an instance stays linked to its prefab and is saved as the
-  link plus its overrides; a prefab edit reaches every field an instance did not
-  override ([Prefabs](./concepts/prefabs.md))
-- ~~Overrides in the inspector~~ — the editor shows which fields of an instance
-  override its prefab, and reverts or applies them
+- ~~Stamp links~~ — an imprint stays linked to its stamp and is saved as the
+  link plus its overrides; a stamp edit reaches every field an imprint did not
+  override ([Stamps](./concepts/stamps.md))
+- ~~Overrides in the inspector~~ — the editor shows which fields of an imprint
+  override its stamp, and reverts or applies them
 
 ### Maturation, optimization, packaging
 - #94 Extensive performance profiling and optimization

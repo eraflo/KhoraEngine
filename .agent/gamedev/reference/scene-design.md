@@ -5,12 +5,12 @@ subagents to apply it). For any visual/design decision, use `/impeccable`. Refer
 [`../sdk-guide.md`](../sdk-guide.md).
 
 ## Scope
-Composing scenes in the editor (entities, lights, cameras), materials, environment and sky, prefabs,
+Composing scenes in the editor (entities, lights, cameras), materials, environment and sky, stamps,
 HUD and menu UI, loading and saving scenes.
 
 ## Key API
 - **Editor**: Scene Tree (*Add*), Inspector (components, materials, a behavior's fields), Asset Browser
-  (drag a `.kprefab` to place an instance), `Ctrl+S` to save the `.kscene`.
+  (drag a `.kstamp` to place an imprint), `Ctrl+S` to save the `.kscene`.
 - **Lights**: `Light::directional()` / `Light::point()` / `Light::spot()`, configured through
   `LightType` (intensity, range, `shadow_enabled`, bias).
 - **Materials**: `StandardMaterial` (PBR `base_color`, `roughness`, `metallic`, `alpha_mode`),
@@ -21,7 +21,7 @@ HUD and menu UI, loading and saving scenes.
   draws nothing and is reported, never panics.
 - **Environment**: `EnvironmentMap::from_asset(uuid)` inserted in `provide` selects the IBL map; without
   it the procedural sky is baked.
-- **Prefabs**: `.kprefab` files; instances stay linked, overrides per field; *Apply* writes the prefab.
+- **Stamps**: `.kstamp` files; imprints stay linked, overrides per field; *Apply* writes the stamp.
 - **Scenes in code**: `SerializationService` + `SerializationGoal` (the encoding, never the content); see
   [`load-scene`](../skills/load-scene/SKILL.md).
 

@@ -91,7 +91,7 @@ pub enum ProblemSource {
     /// Scope: the open scene. They leave with it: a new scene, another load
     /// landing; a project change keeps the scene a user chose, and its own.
     Load,
-    /// What the last save of a scene or a prefab left out of its file: each
+    /// What the last save of a scene or a stamp left out of its file: each
     /// value only the session holds, such as a mesh made in code.
     ///
     /// Scope: the project open, whose file was saved.

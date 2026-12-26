@@ -362,12 +362,12 @@ fn optional(ty: ErgonType) -> ErgonType {
     ErgonType::Optional(Box::new(ty))
 }
 
-/// Declares `Gun { Prefab? bullet; Sound? shot; int rounds; }` in `world`.
+/// Declares `Gun { Stamp? bullet; Sound? shot; int rounds; }` in `world`.
 fn declare_gun(world: &mut World) -> ComponentKey {
     let fields = [
         (
             "bullet",
-            optional(ErgonType::Asset(kinds::PREFAB)),
+            optional(ErgonType::Asset(kinds::STAMP)),
             ScriptValue::Null,
         ),
         (
@@ -405,11 +405,11 @@ fn array(ty: ErgonType) -> ErgonType {
     ErgonType::Array(Box::new(ty))
 }
 
-/// Declares `Armory { Sound[] shots; Prefab?[] spawns; }` in `world`.
+/// Declares `Armory { Sound[] shots; Stamp?[] spawns; }` in `world`.
 fn declare_armory(world: &mut World) -> ComponentKey {
     let types = [
         ("shots", array(ErgonType::Asset(kinds::SOUND))),
-        ("spawns", array(optional(ErgonType::Asset(kinds::PREFAB)))),
+        ("spawns", array(optional(ErgonType::Asset(kinds::STAMP)))),
     ];
     let layout = PackedLayout::typed(
         types

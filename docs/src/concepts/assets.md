@@ -37,7 +37,7 @@ The VFS's table is the **asset index** (`AssetIndex`): for each uuid, its
 **metadata** (`AssetMetadata`) — its **kind** (`AssetKind`, from its extension), where
 its bytes are (`AssetSource`), its direct dependencies and its tags. A kind is a
 registered name, the one word the index, Ergon and the editor share: `mesh`,
-`material`, `texture`, `sound`, `font`, `prefab`, `scene`, `shader`, `script`. A
+`material`, `texture`, `sound`, `font`, `stamp`, `scene`, `shader`, `script`. A
 game adds one with `register_asset_kind!`
 ([How-to: add an asset kind](../how-to/add-an-asset-kind.md)). A file of no kind is not indexed: a
 README, or a glTF's `.bin`, which is its glTF's **external file**, read by the
@@ -147,7 +147,7 @@ each names one uuid:
   every field, `Material::hash_content`). Two equal primitives, or two equal
   materials, share one copy. These uuids are never saved: they are computed
   again on load and on every edit. A kind no reference can carry (a texture, a
-  font, a sound, a prefab) has `NoLocalSource`, and a file naming a local form
+  font, a sound, a stamp) has `NoLocalSource`, and a file naming a local form
   of it is refused;
 - `AssetRef::Made(uuid)` names a value built in code by the store's entry it
   was put in. No file holds it, so a scene leaves it out and reports it not
@@ -250,7 +250,7 @@ over every registration checks that each component naming assets is a holder,
 which catches a component registered by hand without its registration. A
 component a script declares has no Rust type to scan: `declared_references`
 reads every declared field an asset can sit in: one typed with an asset kind at
-any depth of optionals, arrays and structs (`Prefab?`, `Sound[]`,
+any depth of optionals, arrays and structs (`Stamp?`, `Sound[]`,
 `Loot{icon:Texture?}`), and one whose shape is not written (`any`, a struct read
 without its fields, an untyped field). A script value holding an asset says
 what it names: its uuid, its kind and its form (`ScriptAsset`, twenty bytes), so
@@ -325,8 +325,8 @@ JSON alone, when the index is built, without reading a buffer or an image:
 
 | Label | Asset |
 |---|---|
-| `scene` | the default scene (else the first) — a prefab |
-| `scene{i}` | scene *i* — a prefab |
+| `scene` | the default scene (else the first) — a stamp |
+| `scene{i}` | scene *i* — a stamp |
 | `mesh{m}/prim{p}` | primitive *p* of mesh *m*, in the mesh's own space |
 | `material{i}` | material *i*, as a `StandardMaterial` |
 | `material_default` | glTF's default material, for primitives without one — listed only when one uses it |
@@ -335,8 +335,8 @@ JSON alone, when the index is built, without reading a buffer or an image:
 Labels follow the file's order, like the glTF indices they come from. A file is
 opened once and kept, shared by every part extracted from it, until it changes.
 
-**A scene is a prefab.** Placed in a level, a glTF scene is a
-[prefab instance](./prefabs.md): one entity per node, each showing its
+**A scene is a stamp.** Placed in a level, a glTF scene is an
+[imprint](./stamps.md): one entity per node, each showing its
 primitives' mesh and material parts, the level keeping the link and the
 designer's overrides. An override is kept against the member it was made on, so
 a member's identity must survive a re-export. It comes from the node's **path of
@@ -405,11 +405,11 @@ same in development and in a pack. A material's textures need no resolving: the
 material stores their uuids.
 
 The list is deduplicated and sorted, so the index is the same bytes from run to
-run. The other types return an empty list — scenes, prefabs and meshes among
-them. A scene holding [prefab instances](./prefabs.md) keeps each as a link to
-the prefab's uuid, and that link is **not** recorded as a dependency: the
-serialization service reads each prefab when it expands the scene, but the index
-cannot tell which scenes use a prefab. Adding an extractor is one match arm. To
+run. The other types return an empty list — scenes, stamps and meshes among
+them. A scene holding [imprints](./stamps.md) keeps each as a link to
+the stamp's uuid, and that link is **not** recorded as a dependency: the
+serialization service reads each stamp when it expands the scene, but the index
+cannot tell which scenes use a stamp. Adding an extractor is one match arm. To
 keep the scan fast, bytes are read only for a type that has an extractor:
 textures and sounds are never opened.
 
@@ -524,7 +524,7 @@ three:
   font) is wanted while its residency wants it: named, or depended on by another
   copy;
 - **the store** — a decoded or built value (a `Mesh`, a material, a `CpuTexture`,
-  a prefab) is wanted while something names it (a component, a resource, a
+  a stamp) is wanted while something names it (a component, a resource, a
   script field, or a value they name in turn) or a device copy made
   from it is held, in flight or kept superseded. It falls asleep after its last
   device copy is freed, and leaves the store as a `Gone`;

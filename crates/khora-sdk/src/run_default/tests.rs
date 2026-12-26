@@ -59,13 +59,13 @@ const PROBES: &[&str] = &[
     "probe.kscene",
     "probe.kmat",
     "probe.erg",
-    "probe.kprefab",
+    "probe.kstamp",
 ];
 
 /// The asset kinds a loose-files project can decode. The editor's
 /// `ProjectVfs` test pins the same list.
 const DECODABLE: &[&str] = &[
-    "font", "material", "mesh", "prefab", "script", "shader", "sound", "texture",
+    "font", "material", "mesh", "script", "shader", "sound", "stamp", "texture",
 ];
 
 /// The most frames a piece of work filed off the frame may take to land.
@@ -1515,22 +1515,22 @@ fn the_runtime_compiles_its_scripts_by_ticket() {
     );
 }
 
-/// **The prefabs a loose game's scripts spawn are those its directory holds.**
+/// **The stamps a loose game's scripts spawn are those its directory holds.**
 ///
 /// The catalog a script's `Spawn` is checked against was filled at boot from
 /// the asset service as it was then, empty for loose files; once the open
 /// landed, it follows the service the open swaps in, as it holds a packed
-/// game's prefabs from the start.
+/// game's stamps from the start.
 #[test]
-fn a_loose_runtime_spawns_the_prefabs_its_directory_holds() {
-    use crate::khora_data::scene::PrefabCatalog;
+fn a_loose_runtime_spawns_the_stamps_its_directory_holds() {
+    use crate::khora_data::scene::StampCatalog;
 
-    const PREFAB: &str = "prefabs/crate.kprefab";
-    let game = GameDir::new("prefab-catalog");
-    game.asset(PREFAB, b"prefab bytes");
+    const STAMP: &str = "stamps/crate.kstamp";
+    let game = GameDir::new("stamp-catalog");
+    game.asset(STAMP, b"stamp bytes");
     game.asset(DEFAULT_SCENE, &scene_bytes(&["Hero"]));
     let exe_dir = game.packed(&[
-        (PREFAB, b"prefab bytes".as_slice()),
+        (STAMP, b"stamp bytes".as_slice()),
         (DEFAULT_SCENE, scene_bytes(&["Hero"]).as_slice()),
     ]);
 
@@ -1548,21 +1548,21 @@ fn a_loose_runtime_spawns_the_prefabs_its_directory_holds() {
                 .lock()
                 .expect("the service's lock")
                 .index()
-                .get_metadata(&AssetUUID::new_v5(PREFAB))
+                .get_metadata(&AssetUUID::new_v5(STAMP))
                 .is_some(),
-            "{kind}: the service does not index the prefab"
+            "{kind}: the service does not index the stamp"
         );
 
-        let catalog: PrefabCatalog = resource(&engine, "the prefab catalog");
+        let catalog: StampCatalog = resource(&engine, "the stamp catalog");
         assert!(
-            catalog.holds(AssetUUID::new_v5(PREFAB)),
-            "{kind}: the service serves the prefab, and a script may not spawn it"
+            catalog.holds(AssetUUID::new_v5(STAMP)),
+            "{kind}: the service serves the stamp, and a script may not spawn it"
         );
     }
 }
 
-/// The bytes of a prefab holding one authored entity named `name`.
-fn prefab_bytes(name: &str) -> Vec<u8> {
+/// The bytes of a stamp holding one authored entity named `name`.
+fn stamp_bytes(name: &str) -> Vec<u8> {
     use crate::khora_data::scene::{capture_subtree, write_scene_file, CompactEncoding};
 
     let mut world = GameWorld::new();
@@ -1570,66 +1570,63 @@ fn prefab_bytes(name: &str) -> Vec<u8> {
     world
         .inner_world_mut()
         .mark_authored(entity)
-        .expect("a prefab's entities are authored");
-    let record = capture_subtree(world.inner_world(), entity).expect("the prefab captures");
+        .expect("a stamp's entities are authored");
+    let record = capture_subtree(world.inner_world(), entity).expect("the stamp captures");
     write_scene_file(&record, &CompactEncoding)
-        .expect("the prefab writes")
+        .expect("the stamp writes")
         .to_bytes()
 }
 
-/// The bytes of a scene holding one instance of the prefab at `prefab`, whose
+/// The bytes of a scene holding one imprint of the stamp at `stamp`, whose
 /// bytes are `bytes`.
-fn scene_with_an_instance(prefab: &str, bytes: &[u8]) -> Vec<u8> {
-    use crate::khora_data::scene::{instantiate_prefab, read_scene_file, PrefabSource};
+fn scene_with_an_imprint(stamp: &str, bytes: &[u8]) -> Vec<u8> {
+    use crate::khora_data::scene::{lay_stamp, read_scene_file, StampSource};
 
     struct One(AssetUUID, crate::khora_data::scene::SceneRecord);
-    impl PrefabSource for One {
-        fn prefab(&self, id: AssetUUID) -> Result<crate::khora_data::scene::SceneRecord, String> {
+    impl StampSource for One {
+        fn stamp(&self, id: AssetUUID) -> Result<crate::khora_data::scene::SceneRecord, String> {
             (id == self.0)
                 .then(|| self.1.clone())
-                .ok_or_else(|| format!("no prefab {id:?}"))
+                .ok_or_else(|| format!("no stamp {id:?}"))
         }
     }
-    let file = crate::SceneFile::from_bytes(bytes).expect("the prefab reads");
-    let record = read_scene_file(&file).expect("the prefab's record");
-    let prefabs = Arc::new(One(AssetUUID::new_v5(prefab), record));
+    let file = crate::SceneFile::from_bytes(bytes).expect("the stamp reads");
+    let record = read_scene_file(&file).expect("the stamp's record");
+    let stamps = Arc::new(One(AssetUUID::new_v5(stamp), record));
 
     let mut world = GameWorld::new();
-    instantiate_prefab(
+    lay_stamp(
         world.inner_world_mut(),
-        AssetUUID::new_v5(prefab),
-        prefabs.as_ref(),
+        AssetUUID::new_v5(stamp),
+        stamps.as_ref(),
     )
-    .expect("the prefab instantiates");
-    SerializationService::with_prefabs(prefabs)
+    .expect("the stamp instantiates");
+    SerializationService::with_stamps(stamps)
         .save_world(world.inner_world(), SerializationGoal::EditorInterchange)
         .expect("the scene saves")
         .to_bytes()
 }
 
-/// **The default scene's prefab instances are read from the game's prefabs.**
+/// **The default scene's imprints are read from the game's stamps.**
 ///
 /// Loose or packed: a loose game's scene is filed once its open landed, so its
-/// instances are expanded from the directory the open swapped in, not from the
+/// imprints are expanded from the directory the open swapped in, not from the
 /// empty service the engine booted with.
 #[test]
-fn the_default_scene_expands_its_prefab_instances_from_the_games_prefabs() {
-    const PREFAB: &str = "prefabs/crate.kprefab";
-    let game = GameDir::new("scene-prefabs");
-    let prefab = prefab_bytes("Crate");
-    let scene = scene_with_an_instance(PREFAB, &prefab);
-    game.asset(PREFAB, &prefab);
+fn the_default_scene_expands_its_imprints_from_the_games_stamps() {
+    const STAMP: &str = "stamps/crate.kstamp";
+    let game = GameDir::new("scene-stamps");
+    let stamp = stamp_bytes("Crate");
+    let scene = scene_with_an_imprint(STAMP, &stamp);
+    game.asset(STAMP, &stamp);
     game.asset(DEFAULT_SCENE, &scene);
-    let exe_dir = game.packed(&[
-        (PREFAB, prefab.as_slice()),
-        (DEFAULT_SCENE, scene.as_slice()),
-    ]);
+    let exe_dir = game.packed(&[(STAMP, stamp.as_slice()), (DEFAULT_SCENE, scene.as_slice())]);
 
     for (kind, dir) in [("loose", game.path()), ("packed", exe_dir.as_path())] {
         let mut engine = runtime_engine(dir, opening(DEFAULT_SCENE));
         frames_until(
             &mut engine,
-            &format!("the {kind} scene's instance did not land"),
+            &format!("the {kind} scene's imprint did not land"),
             |engine| names(engine) == ["Crate"],
         );
     }

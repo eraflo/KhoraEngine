@@ -11,29 +11,29 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
 - Editor: `crates/khora-editor/src/` — `app/` (`EditorApp`, play-mode → engine-mode), `panels/`
   (`workbench.rs` dock host, `scene_tree/`, `asset_browser/`, `viewport/`, `control_plane/`, console,
   command palette), `chrome/` (title bar, spine, status bar — all branding), `widgets/` (editor-only
-  widgets; `widgets/inspector/` = cards, tabs, field `walker.rs`, `instance_band.rs`, add-component),
-  `ops/` (pure ECS ops: hierarchy, inspect, spawn, scene tree, `prefab_overrides/`), `commands/` (take the
-  `EditorRequest`s queued on `EditorState::requests`: menu, scene, prefab, material, asset file ops), `scene_io/` (project-relative save/
+  widgets; `widgets/inspector/` = cards, tabs, field `walker.rs`, `imprint_band.rs`, add-component),
+  `ops/` (pure ECS ops: hierarchy, inspect, spawn, scene tree, `stamp_overrides/`), `commands/` (take the
+  `EditorRequest`s queued on `EditorState::requests`: menu, scene, stamp, material, asset file ops), `scene_io/` (project-relative save/
   load, Play snapshot/restore), `gizmo/`, `project_vfs/`, `hot_reload.rs`.
 - Editor UI types: `crates/khora-core/src/ui/editor/` (gizmos, viewport, panels, theme).
 - UI lanes / layout: `crates/khora-lanes/src/ui/`, `crates/khora-infra/src/ui/{taffy,egui}/`.
 - SDK surface: `khora_sdk::editor_ui` / `tool_ui` re-exports (panels import from the SDK only).
 
-## Prefab overrides (inspector)
-- Types (`khora-core/src/ui/editor/state.rs`): `InspectedEntity::prefab: Option<InspectedPrefab>`
-  (`root`, `prefab`, `prefab_path`, `is_root`, `components: Vec<ComponentOverride>`, `removed`,
-  `prefab_json`, `prefab_declared`, `override_count()`), `ComponentOverride { type_name, added, fields }`,
-  `PrefabApplyScope::{Field, Component, Instance}` queued as `EditorRequest::ApplyToPrefab`
+## Stamp overrides (inspector)
+- Types (`khora-core/src/ui/editor/state.rs`): `InspectedEntity::stamp: Option<InspectedImprint>`
+  (`root`, `stamp`, `stamp_path`, `is_root`, `components: Vec<ComponentOverride>`, `removed`,
+  `stamp_json`, `stamp_declared`, `override_count()`), `ComponentOverride { type_name, added, fields }`,
+  `StampApplyScope::{Field, Component, Imprint}` queued as `EditorRequest::ApplyToStamp`
   on `EditorState::requests`, the one typed queue every panel asks the app through.
-- Detect / revert: `ops/prefab_overrides/mod.rs` (`json_overrides`, `reverted`, `revert_instance`).
-  Apply: `commands/prefab.rs` → `khora_data::scene::apply_to_prefab`. Instance-wide revert:
-  `revert_prefab_instance` in `app/mod.rs`.
-- UI: `widgets/inspector/instance_band.rs` (one line under the header: prefab link + "Apply all" /
-  "Revert all"), `card.rs` (component Apply/Revert, `Icon::ApplyToPrefab` / `Icon::Revert`), `walker.rs`
-  + `tabs.rs` (per-field Revert, "Revert to prefab" menu).
-- **Never overrides:** the instance root's `Transform.translation` / `rotation` (they place the instance)
-  and the `PrefabInstance` link itself (also the root's `Parent`) — excluded in both the editor
-  (`PLACEMENT`, `LINK`) and `prefab/overrides.rs`.
+- Detect / revert: `ops/stamp_overrides/mod.rs` (`json_overrides`, `reverted`, `revert_imprint`).
+  Apply: `commands/stamp.rs` → `khora_data::scene::apply_to_stamp`. Imprint-wide revert:
+  `revert_to_stamp` in `app/mod.rs`.
+- UI: `widgets/inspector/imprint_band.rs` (one line under the header: stamp link + "Apply all" /
+  "Revert all"), `card.rs` (component Apply/Revert, `Icon::ApplyToStamp` / `Icon::Revert`), `walker.rs`
+  + `tabs.rs` (per-field Revert, "Revert to stamp" menu).
+- **Never overrides:** the imprint root's `Transform.translation` / `rotation` (they place the imprint)
+  and the `Imprint` link itself (also the root's `Parent`) — excluded in both the editor
+  (`PLACEMENT`, `LINK`) and `stamp/overrides.rs`.
 
 ## Asset kinds in the editor
 - A kind's look is the kind's own: `icon` and `plural` keys of `register_asset_kind!`, read by
@@ -59,10 +59,10 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   cards read-only; `orphaned = declared_by.is_none()`), `apply_declared_edit`
   (`PropertyEdit::{SetDeclaredField, AddDeclared, RemoveDeclared}` → `PackedLayout::admit` +
   `row_mut().write_fields` / `add_runtime_component` / `remove_component_by_key`), `addable_declared`,
-  prefab rows (`paired_rows`, `conformed` — the prefab's row read under the world's current declaration —
+  stamp rows (`paired_rows`, `conformed` — the stamp's row read under the world's current declaration —
   `field_overrides`, `rebound_fields`), `system_of` (the hierarchy names a system's entity `system:Name`).
   Types in `khora-core/src/ui/editor/declared.rs` (`DeclaredCard`, `DeclaredFieldView`) and
-  `addable_component.rs` (`AddableComponent`, `ComponentOrigin`); `InspectedEntity::declared`, `InspectedPrefab::prefab_declared`,
+  `addable_component.rs` (`AddableComponent`, `ComponentOrigin`); `InspectedEntity::declared`, `InspectedImprint::stamp_declared`,
   `EditorState::addable_components` (filled by `extract_inspected`; the add menu never queries the world).
 - UI: `widgets/inspector/declared/` (`mod.rs` cards + provenance line + header actions; `fields.rs` widgets by
   `ErgonType` — Duration in s, Angle in deg (stored rad), `T?` Set / *Set to none*, arrays, structs, entity

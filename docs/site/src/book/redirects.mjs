@@ -28,6 +28,14 @@ export const BOOK_REDIRECTS = [
     ['concepts/scripting.html', 'concepts/scripting/index.md'],
 ];
 
+/** The pages renamed since: each path one was served at, and the page it is now. */
+export const RENAMED_PAGES = [
+    ['concepts/prefabs.html', 'concepts/stamps.md'],
+    ['concepts/prefabs/index.html', 'concepts/stamps.md'],
+    ['how-to/work-with-prefabs.html', 'how-to/work-with-stamps.md'],
+    ['how-to/work-with-prefabs/index.html', 'how-to/work-with-stamps.md'],
+];
+
 /**
  * The URL path mdBook served a page at, relative to the base.
  *
@@ -62,20 +70,21 @@ export function servedAtOldPath(path) {
 
 /**
  * Every redirect the build writes: one per page of SUMMARY.md whose old path
- * the site does not serve itself, and those of {@link BOOK_REDIRECTS}.
+ * the site does not serve itself, and those of `moved`.
  *
  * @param {ReturnType<import('./summary.mjs').parseSummary>} summary
  * @param {string} base The site base, no trailing `/`.
+ * @param {string[][]} moved Old paths and the page each leads to.
  * @returns {Array<{from: string, to: string}>} `from` relative to the base, `to` absolute.
  * @throws {Error} When two redirects claim one old path.
  */
-export function redirectsFromSummary(summary, base) {
+export function redirectsFromSummary(summary, base, moved = BOOK_REDIRECTS) {
     const pages = summaryPaths(summary);
     const listed = new Set(pages);
     const redirects = pages
         .filter((path) => !servedAtOldPath(path))
         .map((path) => ({ from: oldPath(path), to: route(path, base) }));
-    for (const [from, page] of BOOK_REDIRECTS) {
+    for (const [from, page] of moved) {
         if (!listed.has(page)) throw new Error(`the redirect from ${from} leads to ${page}, not in SUMMARY.md`);
         redirects.push({ from, to: route(page, base) });
     }
@@ -152,7 +161,7 @@ export function bookRedirects({ summary, base }) {
         name: 'khora-book-redirects',
         hooks: {
             'astro:build:done': ({ dir, logger }) => {
-                const written = writeRedirects(fileURLToPath(dir), redirectsFromSummary(summary, base));
+                const written = writeRedirects(fileURLToPath(dir), redirectsFromSummary(summary, base, [...BOOK_REDIRECTS, ...RENAMED_PAGES]));
                 logger.info(`wrote ${written} redirects from the book's old .html URLs`);
             },
         },

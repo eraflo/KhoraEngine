@@ -83,11 +83,11 @@ fn every_kind(someone: khora_core::ecs::entity::EntityId) -> PackedLayout {
         field("spare", &optional(ErgonType::Int), ScriptValue::Null),
         field(
             "bullet",
-            &optional(ErgonType::Asset(kinds::PREFAB)),
+            &optional(ErgonType::Asset(kinds::STAMP)),
             ScriptValue::Asset(khora_core::script::ScriptAsset::new(
                 khora_core::asset::NamedAsset::asset(
-                    AssetUUID::new_v5("prefabs/bullet.kprefab"),
-                    kinds::PREFAB,
+                    AssetUUID::new_v5("stamps/bullet.kstamp"),
+                    kinds::STAMP,
                 ),
             )),
         ),

@@ -128,7 +128,7 @@ impl Session {
     }
 
     /// [`Session::new`], with `prepare` adding to the runtime what the
-    /// engine's bootstrap would — a prefab library, a prefab catalog.
+    /// engine's bootstrap would — a stamp library, a stamp catalog.
     pub(crate) fn with_runtime(
         world: World,
         project: Project,
@@ -215,7 +215,7 @@ impl Session {
         let mut view = self.project();
         view.delta_seconds = delta;
         let mut deck = OutputDeck::new();
-        // Where a spawn takes its entity's id, and the prefabs it may name —
+        // Where a spawn takes its entity's id, and the stamps it may name —
         // the runtime's catalog, or none to check against — as the flows
         // publish them.
         let frame = LaneFrame {
@@ -223,12 +223,12 @@ impl Session {
             reservations: khora_data::flow::ReservationView {
                 reserver: self.world.reserver(),
             },
-            prefabs: khora_data::flow::PrefabCatalogView {
-                prefabs: self
+            stamps: khora_data::flow::StampCatalogView {
+                stamps: self
                     .runtime
                     .resources
-                    .get::<khora_data::scene::PrefabCatalog>()
-                    .map(khora_data::scene::PrefabCatalog::snapshot),
+                    .get::<khora_data::scene::StampCatalog>()
+                    .map(khora_data::scene::StampCatalog::snapshot),
             },
             level: self.level,
         };

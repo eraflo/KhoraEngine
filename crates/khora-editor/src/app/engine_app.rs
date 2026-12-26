@@ -112,16 +112,16 @@ impl EngineApp for EditorApp {
             picked_project: None,
             problems: None,
             script_catalog: None,
-            prefab_view: None,
-            play_prefabs: Arc::default(),
-            prefab_catalog: khora_sdk::khora_data::scene::PrefabCatalog::new(),
+            stamp_view: None,
+            play_stamps: Arc::default(),
+            stamp_catalog: khora_sdk::khora_data::scene::StampCatalog::new(),
             shared_assets: Arc::new(Mutex::new(khora_sdk::AssetService::empty())),
             scene_loads: None,
         }
     }
 
     /// Provides what the engine reads of the editor: its state, its camera,
-    /// the viewport override, the open project's prefabs and assets.
+    /// the viewport override, the open project's stamps and assets.
     fn provide(&self, runtime: &mut Runtime) {
         // The physics family runs at the project's `physics.step`, read before
         // the families are registered, at the trust decided of the project
@@ -142,14 +142,14 @@ impl EngineApp for EditorApp {
         // Editor viewport override — RenderFlow reads it as fallback
         // when no scene Camera is active (Editing mode).
         runtime.resources.insert(self.viewport_override.clone());
-        // What a script's prefab `Spawn` reads: the open project's prefabs,
+        // What a script's stamp `Spawn` reads: the open project's stamps,
         // and the catalog its turn is checked against.
         runtime
             .resources
-            .insert(khora_sdk::khora_data::scene::PrefabLibrary(
-                self.play_prefabs.clone(),
+            .insert(khora_sdk::khora_data::scene::StampLibrary(
+                self.play_stamps.clone(),
             ));
-        runtime.resources.insert(self.prefab_catalog.clone());
+        runtime.resources.insert(self.stamp_catalog.clone());
         // What the engine's asset resolver loads the scene's meshes,
         // materials and textures through: the open project's assets.
         runtime.services.insert(Arc::clone(&self.shared_assets));
@@ -260,9 +260,9 @@ impl EngineApp for EditorApp {
             self.picked_project = Some(picked);
         }
 
-        commands::save_queued_prefabs(self.project_vfs.as_ref(), world, &self.editor_state);
-        commands::spawn_queued_prefabs(self.project_vfs.as_ref(), world, &self.editor_state);
-        commands::apply_queued_instances(self.project_vfs.as_ref(), world, &self.editor_state);
+        commands::save_queued_stamps(self.project_vfs.as_ref(), world, &self.editor_state);
+        commands::spawn_queued_stamps(self.project_vfs.as_ref(), world, &self.editor_state);
+        commands::apply_queued_imprints(self.project_vfs.as_ref(), world, &self.editor_state);
         commands::save_queued_materials(self.project_vfs.as_ref(), world, &self.editor_state);
         commands::run_queued_asset_file_ops(self.project_vfs.as_ref(), &self.editor_state);
         commands::place_queued_assets(self.project_vfs.as_ref(), world, &self.editor_state);
@@ -404,7 +404,7 @@ impl EngineApp for EditorApp {
             if self.opening.is_none() {
                 self.project_vfs = landed;
                 commands::forget_history(&self.command_history);
-                self.prefab_view = None;
+                self.stamp_view = None;
             }
         }
         if let Some(pvfs) = self.project_vfs.as_ref() {
@@ -438,10 +438,10 @@ impl EngineApp for EditorApp {
             project.as_deref(),
             &mut self.startup_hold,
         );
-        // And its prefabs: what a game in play spawns, and what its `Spawn`
+        // And its stamps: what a game in play spawns, and what its `Spawn`
         // is checked against.
-        self.play_prefabs
-            .follow(self.project_vfs.as_ref(), &self.prefab_catalog);
+        self.play_stamps
+            .follow(self.project_vfs.as_ref(), &self.stamp_catalog);
         // And its assets: the engine resolves the scene's references through
         // them. A project opened since the last frame moves in here.
         if let Some(Ok(mut pvfs)) = self.project_vfs.as_ref().map(|pvfs| pvfs.lock()) {

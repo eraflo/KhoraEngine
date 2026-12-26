@@ -23,7 +23,7 @@ use crate::ecs::{FieldKind, PackedLayout, Tick, World};
 /// Appends to `out` every asset named by a field of a declared component in `world`.
 ///
 /// A field typed with an asset kind names its value's uuid as that kind,
-/// through optionals and arrays (`Prefab?`, `Sound[]`, `Prefab?[]`); a `null`
+/// through optionals and arrays (`Stamp?`, `Sound[]`, `Stamp?[]`); a `null`
 /// names nothing.
 pub fn declared_references(world: &World, out: &mut Vec<NamedAsset>) {
     collect_rows(world, None, out);

@@ -21,7 +21,7 @@ pub(crate) enum Open {
     External,
     /// Loads the scene into the world.
     LoadScene,
-    /// Places an instance of the prefab in the scene.
+    /// Places an imprint of the stamp in the scene.
     Instantiate,
     /// Opens the script in the script editor.
     Script,

@@ -165,9 +165,9 @@ The editor uses `SerializationService` for all scene operations. As of v0.4 it g
 |---|---|
 | **Open project** | `ProjectVfs::open` recursively scans `<project>/assets/`, builds the in-memory UUID index, registers all decoders, arms a filesystem watcher. The asset browser reads off the resulting VFS. |
 | **New scene** | Editor creates an empty world, ready for editing. A scene still opening or being restored is withdrawn, and the new scene has no file yet: `Ctrl+S` asks for one. |
-| **Save scene** (`Ctrl+S`) | Encoded with `SerializationGoal::EditorInterchange` (compact, records by name), prefab instances written as [links](#prefabs), and written via `AssetWriter` so the new file enters the VFS index immediately. The scene's file is named inside its project (`SceneInProject`: the project's `assets/` and the file's key under it), never by a bare path: a save of a scene of another project than the one open is refused and writes nothing. A scene with no file — a new one, one opened from outside the project, or any once its project is let go — is saved as **Save scene as** does. |
-| **Save scene as** | Same, with a new path. The file picked is a scene file, by its extension in any case (`.kscene`, as the kind registry names a scene's), so the scene's file is only ever a scene: a name with no extension is saved as the `.kscene` of that name, as a file dialog adds it (`levels/forest` saves `levels/forest.kscene`), and a name with another kind's extension or an unknown one is refused, the log saying why. A file of another kind is never written over: **Save scene as** onto `textures/wall.png` writes nothing. A path inside the project's `assets/` — however it names the project's folder or a folder in it: through a link, a relative `--project`, or in another case where file names ignore case — is saved through the project (`ProjectVfs::in_project`, the one test the editor makes of it), named as its folders and file are spelled on disk, so it gets the identity a save there gives and opens again as the scene the index lists. Whether it is inside is decided on the path resolved. A path under `assets/` the project cannot keep is **refused**, and nothing is written, neither in the project nor beside it: a new name that is no [portable name](formats.md#asset-identity-registry) (ending with a dot or a space, a device name such as `nul.kscene`, a `:`…), never trimmed to fit, or a link in `assets/` leading out of them. The log says why. A path **outside** the project's `assets/` is refused too: a scene is saved in its project, where the index, the identity registry and Build Game see it, and never elsewhere; with no project open, nothing is saved. The dialog starts in the project's `assets/`. The file picked becomes the scene's only once the save landed: a save refused or failed changes nothing, the scene keeps the file it had and the Problems tab what it listed. Opening a scene and saving a prefab as tell inside from outside the same way. |
-| **Load scene** | Double-click a `.kscene` in the asset browser, or File → Open. Project-internal paths route through `AssetService::load_raw` (UUID-keyed); prefab links expand from the project's prefabs, and the file becomes the one a save writes to. A file outside the project is read through a guard, without prefabs, and has no file a save writes to. A file that cannot be loaded leaves the open scene as it was. |
+| **Save scene** (`Ctrl+S`) | Encoded with `SerializationGoal::EditorInterchange` (compact, records by name), imprints written as [links](#stamps), and written via `AssetWriter` so the new file enters the VFS index immediately. The scene's file is named inside its project (`SceneInProject`: the project's `assets/` and the file's key under it), never by a bare path: a save of a scene of another project than the one open is refused and writes nothing. A scene with no file — a new one, one opened from outside the project, or any once its project is let go — is saved as **Save scene as** does. |
+| **Save scene as** | Same, with a new path. The file picked is a scene file, by its extension in any case (`.kscene`, as the kind registry names a scene's), so the scene's file is only ever a scene: a name with no extension is saved as the `.kscene` of that name, as a file dialog adds it (`levels/forest` saves `levels/forest.kscene`), and a name with another kind's extension or an unknown one is refused, the log saying why. A file of another kind is never written over: **Save scene as** onto `textures/wall.png` writes nothing. A path inside the project's `assets/` — however it names the project's folder or a folder in it: through a link, a relative `--project`, or in another case where file names ignore case — is saved through the project (`ProjectVfs::in_project`, the one test the editor makes of it), named as its folders and file are spelled on disk, so it gets the identity a save there gives and opens again as the scene the index lists. Whether it is inside is decided on the path resolved. A path under `assets/` the project cannot keep is **refused**, and nothing is written, neither in the project nor beside it: a new name that is no [portable name](formats.md#asset-identity-registry) (ending with a dot or a space, a device name such as `nul.kscene`, a `:`…), never trimmed to fit, or a link in `assets/` leading out of them. The log says why. A path **outside** the project's `assets/` is refused too: a scene is saved in its project, where the index, the identity registry and Build Game see it, and never elsewhere; with no project open, nothing is saved. The dialog starts in the project's `assets/`. The file picked becomes the scene's only once the save landed: a save refused or failed changes nothing, the scene keeps the file it had and the Problems tab what it listed. Opening a scene and saving a stamp as tell inside from outside the same way. |
+| **Load scene** | Double-click a `.kscene` in the asset browser, or File → Open. Project-internal paths route through `AssetService::load_raw` (UUID-keyed); stamp links expand from the project's stamps, and the file becomes the one a save writes to. A file outside the project is read through a guard, without stamps, and has no file a save writes to. A file that cannot be loaded leaves the open scene as it was. |
 | **Play / Stop** | World snapshot + restore via `SerializationService` with `FastestLoad` — a schema-bound snapshot, in memory. |
 
 ### Switching projects
@@ -225,16 +225,16 @@ The Assets panel in the bottom dock is a real file explorer over `<project>/asse
 
 Empty folders are shown, so **New Folder** produces a usable target immediately. **Renaming a folder** moves the identity of every asset inside it, nested folders included, in one save of the registry; a registry that cannot be saved moves the folder back. A rename in case only (`Tex` to `tex`) is a rename too, where file names ignore case; a folder renamed so keeps the identities of the files trashed from it, which a restore brings back under the new spelling. A name typed in a rename box, a new folder or a new script is held to the portable name rule, the same on every system so a project moves between them: no `..`, `\`, `:`, control character or `<>"|?*`, no empty part, no name ending with a dot or a space, no Windows device name (`CON`, `NUL`, `COM1`, `LPT1`…, with any extension). Such a name is refused before anything moves, never changed to fit, the log naming the part refused. A file that already has such a name, made on another system, is not held to it: it can be renamed to a portable name, moved or deleted (see [Formats — paths the editor accepts](./formats.md#asset-identity-registry)). An entry a crash left under a rename's temporary name is put back when the project opens, or listed in the Problems panel when its name is taken. **Delete goes to the OS recycle bin** (via the `trash` crate), so a mistaken delete is reversible from the system trash rather than lost: the file keeps its identity in the project's identity registry, so restored at its path it gets it back, and every reference to it resolves again. A new file made at that path is another asset, with an identity of its own (see [Formats — asset identity registry](./formats.md#asset-identity-registry)).
 
-**What the editor names by path follows its file.** After a rename or a move in the browser — of the file, or of a folder holding it — the scene `Ctrl+S` writes to, a scene still opening, the asset inspected and its tile, the requests queued that name a path, and what waits for a reindex (a reveal, a scene to open) name the file by its new key, so a save writes the renamed file and never makes the old one again. After a delete, what named the file, or a file of the folder deleted, is forgotten: the open scene has no file, so `Ctrl+S` asks where, as **Save scene as** does, and never makes the trashed file again; a material saved and waiting for the index to be assigned to its entity is assigned to none. One place takes what each operation moved or trashed and rewrites them all (`follow_key_changes`, `commands/asset_ops.rs`). The browser's own keys follow through the same route: each change is added to `EditorState::key_changes`, which the browser takes as it draws. The folder shown follows a rename or a move of itself or of a folder above it, the tree opened down to it; trashed with a folder above it or by itself, it gives way to the nearest folder above it left (`KeyChange::follow_folder`). The folders open, a folder being renamed and an entry a delete asks about follow too. The Inspector's prefab view and the asset pickers read the index again once it moved.
+**What the editor names by path follows its file.** After a rename or a move in the browser — of the file, or of a folder holding it — the scene `Ctrl+S` writes to, a scene still opening, the asset inspected and its tile, the requests queued that name a path, and what waits for a reindex (a reveal, a scene to open) name the file by its new key, so a save writes the renamed file and never makes the old one again. After a delete, what named the file, or a file of the folder deleted, is forgotten: the open scene has no file, so `Ctrl+S` asks where, as **Save scene as** does, and never makes the trashed file again; a material saved and waiting for the index to be assigned to its entity is assigned to none. One place takes what each operation moved or trashed and rewrites them all (`follow_key_changes`, `commands/asset_ops.rs`). The browser's own keys follow through the same route: each change is added to `EditorState::key_changes`, which the browser takes as it draws. The folder shown follows a rename or a move of itself or of a folder above it, the tree opened down to it; trashed with a folder above it or by itself, it gives way to the nearest folder above it left (`KeyChange::follow_folder`). The folders open, a folder being renamed and an entry a delete asks about follow too. The Inspector's stamp view and the asset pickers read the index again once it moved.
 
-**While the identity registry is unread** (refused for its size, or a merge left conflict markers in it), Rename, Move, Delete, Duplicate and New Script are refused, and so is a scene, material or prefab saved to a path where no file is: the log says why, and that the file is to be mended. A material or a prefab saved over a file that is there is refused too, as its id is written into the prefab or assigned to the entity, and the id a renamed file holds is unknown meanwhile. Saving a scene over a file that is there still works. See [Trust — files of the project root](../concepts/trust.md#files-of-the-project-root).
+**While the identity registry is unread** (refused for its size, or a merge left conflict markers in it), Rename, Move, Delete, Duplicate and New Script are refused, and so is a scene, material or stamp saved to a path where no file is: the log says why, and that the file is to be mended. A material or a stamp saved over a file that is there is refused too, as its id is written into the stamp or assigned to the entity, and the id a renamed file holds is unknown meanwhile. Saving a scene over a file that is there still works. See [Trust — files of the project root](../concepts/trust.md#files-of-the-project-root).
 
 **Drag & drop.** Drag a tile onto a folder in the tree to **move** it (the move is mediated by the editor, so the identity registry freezes the UUID and references survive). Drag a tile into the **3D viewport** or onto the **hierarchy** to use it. What an asset does is its kind's, declared once (`AssetKindEditor`, `asset_kinds/`): a kind that **places** makes something at the drop point (in the hierarchy, at the origin, under the row dropped on); one that **assigns** gives itself to the entity (the row dropped on, else the selection), and is offered *Assign to selected* in its tile's menu; one that does neither is not dropped.
 
 | Kind | Double-click | Dropped into the scene | Dropped on an entity |
 |---|---|---|---|
 | mesh | opens the file | a glTF file with a default scene instantiates it; any other mesh spawns one entity with a default material | — |
-| prefab (a `.kprefab`, a glTF's scene) | places an instance | a linked instance, under the row | — |
+| stamp (a `.kstamp`, a glTF's scene) | places an imprint | a linked imprint, under the row | — |
 | scene | loads it | loads it | — |
 | material | opens the file | — | references it |
 | texture | opens the file | — | an inline standard material with it as base colour |
@@ -246,30 +246,30 @@ A drag remembers which version of the asset list it started from — the **asset
 epoch**, moved whenever the list changes: a project opened, a file added,
 renamed, moved or deleted, a change seen on disk. If the list
 changed during the drag, the drop does nothing (logged at debug level) rather
-than land a different asset that now sits where the dragged one was. The stamp
+than land a different asset that now sits where the dragged one was. The drag
 keeps 8 bits of the epoch, so it would mistake a list changed 256 times during
 one drag for the one it started from.
 
-### Prefabs
+### Stamps
 
-A `.kprefab` holds an entity and everything under it; an instance placed in a
-scene stays **linked** to it. See [Prefabs](../concepts/prefabs.md) for the model
-and [Work with prefabs](../how-to/work-with-prefabs.md) for the steps.
+A `.kstamp` holds an entity and everything under it; an imprint placed in a
+scene stays **linked** to it. See [Stamps](../concepts/stamps.md) for the model
+and [Work with stamps](../how-to/work-with-stamps.md) for the steps.
 
 | Action | How |
 |---|---|
-| Make a prefab | Scene Tree → right-click an entity → **Save as Prefab…**, or drag the entity onto an Asset Browser folder |
-| Place an instance | double-click the prefab, drag it into the viewport (at the root), or onto a Scene Tree entity (as its child) |
-| Duplicate an instance | another instance of the same prefab |
-| See overrides | the Inspector's instance band, the dot on each overriding field, the note on each card |
-| Revert | the arrow at a field's end, right-click → Revert to prefab, a card's revert icon, **Revert all** |
-| Apply | right-click → Apply to prefab, a card's apply icon, **Apply all** — every other open instance follows at once |
+| Make a stamp | Scene Tree → right-click an entity → **Save as Stamp…**, or drag the entity onto an Asset Browser folder |
+| Place an imprint | double-click the stamp, drag it into the viewport (at the root), or onto a Scene Tree entity (as its child) |
+| Duplicate an imprint | another imprint of the same stamp |
+| See overrides | the Inspector's imprint band, the dot on each overriding field, the note on each card |
+| Revert | the arrow at a field's end, right-click → Revert to stamp, a card's revert icon, **Revert all** |
+| Apply | right-click → Apply to stamp, a card's apply icon, **Apply all** — every other open imprint follows at once |
 
-**Save as Prefab…** follows the rule of **Save scene as** ([Scene I/O](#05--scene-io)), through the same decision: a prefab is saved in its project, where the index and its instances find it, and only as a `.kprefab`. The dialog starts in the project's `assets/`; a name with no extension is saved as the `.kprefab` of that name; a path outside them, a path there the project refuses, a file of another kind or of none, or any with no project open writes nothing, and the log says why.
+**Save as Stamp…** follows the rule of **Save scene as** ([Scene I/O](#05--scene-io)), through the same decision: a stamp is saved in its project, where the index and its imprints find it, and only as a `.kstamp`. The dialog starts in the project's `assets/`; a name with no extension is saved as the `.kstamp` of that name; a path outside them, a path there the project refuses, a file of another kind or of none, or any with no project open writes nothing, and the log says why.
 
 <div class="kp-figure-frame">
 
-{{#include ../images/editor/inspector-prefab.svg}}
+{{#include ../images/editor/inspector-stamp.svg}}
 
 </div>
 
@@ -394,7 +394,7 @@ JSON: its fields in declaration order, each drawn by its Ergon type.
 | `string` | text field |
 | `Vec2`/`Vec3`/`Vec4`, `Quat`, `Color` | one scrubber per axis; a colour swatch |
 | `Entity` | a slot naming the entity — drop one from the Hierarchy |
-| `Prefab`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font` | a slot naming the asset, its folder beside it — drop one of that kind from the Asset Browser, or click it to pick one; right-click → *Choose…*, *Reveal in Assets*; an asset gone from the project reads `missing · …` in amber |
+| `Stamp`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font` | a slot naming the asset, its folder beside it — drop one of that kind from the Asset Browser, or click it to pick one; right-click → *Choose…*, *Reveal in Assets*; an asset gone from the project reads `missing · …` in amber |
 | `T?` | the value, or `none` with **Set** (an asset or entity slot shows its own `none`); right-click → *Set to none* |
 | `T[]` | a row per item, **+ Add item** (for assets, it opens the picker); right-click an item to move or remove it |
 | struct | a nested block, a row per field |
@@ -433,7 +433,7 @@ the value; a value it refuses is logged and the row stays as it was.
 | Editing | no state companion — there is no run to show |
 | A system | its one entity is listed in the Hierarchy as `system:Name`; its card is read-only |
 | No module declares it any more | the card stays, flagged in amber, editable and removable — its data is kept until you decide |
-| A prefab instance | declared fields are compared with the prefab's field by field: the same dots, reverts and applies as a Rust component's. The prefab's values are read as the scripts declare the component now, so a field added since the prefab was saved is no override |
+| An imprint | declared fields are compared with the stamp's field by field: the same dots, reverts and applies as a Rust component's. The stamp's values are read as the scripts declare the component now, so a field added since the stamp was saved is no override |
 
 ## 08 — Gizmos and selection
 
@@ -656,7 +656,7 @@ The editor is an application built on the SDK — it implements `EngineApp` and
 | `crates/khora-editor/src/project_vfs/` | The live asset index — VFS, watcher and identity registry; `asset_files.rs`, the asset browser's file operations |
 | `crates/khora-editor/src/project_scripts/` | Mounting the open project's scripts, and unmounting them |
 | `crates/khora-editor/src/panels/problems/` | The Problems tab; `view.rs` is its pure view model, and re-exports the `.erg` tile badge of `widgets/tile_badge.rs` |
-| `crates/khora-editor/src/ops/declared.rs` | Declared components as the Inspector reads and writes them — cards, edits, the add menu, prefab rows |
+| `crates/khora-editor/src/ops/declared.rs` | Declared components as the Inspector reads and writes them — cards, edits, the add menu, stamp rows |
 | `crates/khora-editor/src/widgets/inspector/declared/` | The declared cards and their typed field widgets |
 
 `EditorState` — selection, mode, the queued `EditorRequest`s — is **not** in the editor

@@ -107,7 +107,7 @@ implementation in the same change.
 | DataSystems (transform propagation, ECS upkeep) | `khora_data::ecs::systems` |
 | Residencies (meshes, images, materials on the GPU) | `khora_data::residency` (`register_residency!`) |
 | Frame graph and pass slots | `khora_data::render` (`register_pass!`) |
-| Scene records, encodings, saves, prefabs | `khora_data::scene` |
+| Scene records, encodings, saves, stamps | `khora_data::scene` |
 | DCC, GORNA rounds, the arbiter, the governor | `khora_control` (`dcc_service/`, `gorna/`, `governor/`) |
 | Scheduler and worker pool | `khora_control::scheduler`, `khora_control::worker_pool` |
 | Families and their lanes | `khora_lanes::<family>` (`render`, `shadows`, `physics`, `audio`, `ui`, `script`, `loading`, `skybox`, `overlay`) |

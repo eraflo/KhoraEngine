@@ -40,7 +40,7 @@ const MESH_REF: &str = "AssetRef<Mesh>";
 /// The name a material reference is saved and registered under.
 const MATERIAL_REF: &str = "AssetRef<Box<dyn Material>>";
 
-/// A declared component holding a prefab and a sound, as a script declares it.
+/// A declared component holding a stamp and a sound, as a script declares it.
 const GUN: &str = "Gun";
 
 /// The registration named `name`.
@@ -126,10 +126,10 @@ fn optional_asset(kind: AssetKind) -> ErgonType {
     ErgonType::Optional(Box::new(ErgonType::Asset(kind)))
 }
 
-/// Declares `Gun { Prefab? bullet; Sound? shot; }` in `world`.
+/// Declares `Gun { Stamp? bullet; Sound? shot; }` in `world`.
 fn declare_gun(world: &mut World) {
     let fields = [
-        ("bullet", optional_asset(kinds::PREFAB)),
+        ("bullet", optional_asset(kinds::STAMP)),
         ("shot", optional_asset(kinds::SOUND)),
     ];
     let layout = PackedLayout::typed(
@@ -251,7 +251,7 @@ fn with_one_field_changed(value: &serde_json::Value) -> Vec<serde_json::Value> {
 }
 
 /// Every form a file holds — a project asset, procedural meshes of each
-/// primitive, inline materials of each type, a declared component's prefab
+/// primitive, inline materials of each type, a declared component's stamp
 /// and sound — saves and loads back equal in every encoding, nothing adapted.
 #[test]
 fn every_asset_ref_form_round_trips_through_each_encoding() {
@@ -275,8 +275,8 @@ fn every_asset_ref_form_round_trips_through_each_encoding() {
                 "bullet",
                 ScriptValue::Asset(khora_core::script::ScriptAsset::new(
                     khora_core::asset::NamedAsset::asset(
-                        AssetUUID::new_v5("prefabs/bullet.kprefab"),
-                        khora_core::asset::kinds::PREFAB,
+                        AssetUUID::new_v5("stamps/bullet.kstamp"),
+                        khora_core::asset::kinds::STAMP,
                     ),
                 )),
             ),

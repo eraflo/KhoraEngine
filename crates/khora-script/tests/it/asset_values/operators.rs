@@ -25,9 +25,9 @@ use super::{asset, asset_of, build, bullet_uuid, other_uuid, refused_at, run_fn,
 #[test]
 fn two_assets_of_one_kind_compare_by_identity() {
     let program = build(
-        "fn bool Same(Prefab? a, Prefab? b) { return a == b; }
-         fn bool Differ(Prefab? a, Prefab? b) { return a != b; }
-         fn bool SameBare(Prefab a, Prefab b) { return a == b; }",
+        "fn bool Same(Stamp? a, Stamp? b) { return a == b; }
+         fn bool Differ(Stamp? a, Stamp? b) { return a != b; }
+         fn bool SameBare(Stamp a, Stamp b) { return a == b; }",
     );
     let (one, two) = (asset(bullet_uuid()), asset(other_uuid()));
     assert_eq!(run_fn(&program, "Same", &[one, one]), Value::Bool(true));
@@ -81,16 +81,16 @@ fn equality_type_checks_for_every_kind() {
     }
 }
 
-/// **Two different kinds do not compare**: a prefab is never a sound, so
+/// **Two different kinds do not compare**: a stamp is never a sound, so
 /// the comparison is refused rather than always false — naming both.
 #[test]
 fn two_kinds_do_not_compare() {
     for op in ["==", "!="] {
         let place = format!("a {op} b");
         refused_at(
-            &format!("fn bool F(Prefab? a, Sound? b) {{ return {place}; }}"),
+            &format!("fn bool F(Stamp? a, Sound? b) {{ return {place}; }}"),
             &place,
-            &["Prefab", "Sound"],
+            &["Stamp", "Sound"],
         );
     }
     refused_at(
@@ -104,9 +104,9 @@ fn two_kinds_do_not_compare() {
 #[test]
 fn an_asset_does_not_compare_with_an_entity() {
     refused_at(
-        "fn bool F(Prefab? a, Entity? e) { return a == e; }",
+        "fn bool F(Stamp? a, Entity? e) { return a == e; }",
         "a == e",
-        &["Prefab", "Entity"],
+        &["Stamp", "Entity"],
     );
 }
 
@@ -121,9 +121,9 @@ fn arithmetic_and_ordering_are_refused() {
             "int"
         };
         refused_at(
-            &format!("fn {result} F(Prefab a, Prefab b) {{ return {place}; }}"),
+            &format!("fn {result} F(Stamp a, Stamp b) {{ return {place}; }}"),
             &place,
-            &["Prefab"],
+            &["Stamp"],
         );
     }
 }
@@ -134,24 +134,24 @@ fn arithmetic_and_ordering_are_refused() {
 fn an_asset_of_one_kind_is_not_taken_for_another() {
     refused_at(
         "fn void Play(Sound? s) { }
-         fn void F(Prefab? p) { Play(p); }",
+         fn void F(Stamp? p) { Play(p); }",
         "Play(p)",
-        &["Sound", "Prefab"],
+        &["Sound", "Stamp"],
     );
     refused_at(
-        "fn void F(Prefab? p) { Material? m = p; }",
+        "fn void F(Stamp? p) { Material? m = p; }",
         "Material? m = p;",
-        &["Material", "Prefab"],
+        &["Material", "Stamp"],
     );
     refused_at(
-        "fn void F(Prefab? p) { Entity? e = p; }",
+        "fn void F(Stamp? p) { Entity? e = p; }",
         "Entity? e = p;",
-        &["Entity", "Prefab"],
+        &["Entity", "Stamp"],
     );
     refused_at(
-        "fn void F(Entity? e) { Prefab? p = e; }",
-        "Prefab? p = e;",
-        &["Prefab", "Entity"],
+        "fn void F(Entity? e) { Stamp? p = e; }",
+        "Stamp? p = e;",
+        &["Stamp", "Entity"],
     );
 }
 
@@ -160,9 +160,9 @@ fn an_asset_of_one_kind_is_not_taken_for_another() {
 #[test]
 fn an_optional_asset_is_not_taken_for_a_bare_one() {
     refused_at(
-        "fn void Use(Prefab p) { }
-         fn void F(Prefab? p) { Use(p); }",
+        "fn void Use(Stamp p) { }
+         fn void F(Stamp? p) { Use(p); }",
         "Use(p)",
-        &["Prefab"],
+        &["Stamp"],
     );
 }

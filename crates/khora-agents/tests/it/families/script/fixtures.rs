@@ -17,7 +17,7 @@
 //! `InputSource` as the agent lends one.
 //!
 //! The lane reads three Views: the script flow's, the reservations' and the
-//! prefab catalog's. A frame here publishes all three, the last two at what
+//! stamp catalog's. A frame here publishes all three, the last two at what
 //! an empty world publishes when a test gives none.
 //!
 //! A run of the bare lane is asked for a fuel, not a time: it is lent the
@@ -42,7 +42,7 @@ use khora_core::lane::io::{Budget, FrameId, InputSource, OutputSink};
 use khora_core::lane::LaneReport;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::{EngineContext, Runtime};
-use khora_data::flow::{PrefabCatalogView, ReservationView, ScriptView};
+use khora_data::flow::{ReservationView, ScriptView, StampCatalogView};
 use khora_lanes::script::{BudgetedScriptLane, ScriptFamily, ScriptRuntime};
 
 use crate::protocol::pin_with;
@@ -106,19 +106,19 @@ pub fn fresh_reservations() -> ReservationView {
 }
 
 /// The catalog a runtime without one publishes.
-pub fn no_prefabs() -> PrefabCatalogView {
-    PrefabCatalogView { prefabs: None }
+pub fn no_stamps() -> StampCatalogView {
+    StampCatalogView { stamps: None }
 }
 
-/// Publishes `view` on `bus`, and the reservations and the prefab catalog an
+/// Publishes `view` on `bus`, and the reservations and the stamp catalog an
 /// empty world publishes when the bus holds none yet.
 pub fn publish_script_views(bus: &mut LaneBus, view: ScriptView) {
     bus.publish(view);
     if bus.get::<ReservationView>().is_none() {
         bus.publish(fresh_reservations());
     }
-    if bus.get::<PrefabCatalogView>().is_none() {
-        bus.publish(no_prefabs());
+    if bus.get::<StampCatalogView>().is_none() {
+        bus.publish(no_stamps());
     }
 }
 
@@ -180,8 +180,8 @@ pub struct LaneFrame<'a> {
     pub view: &'a ScriptView,
     /// The reserver spawns take their ids from.
     pub reservations: ReservationView,
-    /// The prefabs a spawn may name.
-    pub prefabs: PrefabCatalogView,
+    /// The stamps a spawn may name.
+    pub stamps: StampCatalogView,
     /// The level the lane runs at, by strategy.
     pub level: StrategyId,
 }
@@ -193,7 +193,7 @@ impl<'a> LaneFrame<'a> {
         Self {
             view,
             reservations: fresh_reservations(),
-            prefabs: no_prefabs(),
+            stamps: no_stamps(),
             level: StrategyId::Balanced,
         }
     }
@@ -204,7 +204,7 @@ impl<'a> LaneFrame<'a> {
         bus.set_frame(FRAME);
         bus.publish(self.view.clone());
         bus.publish(self.reservations.clone());
-        bus.publish(self.prefabs.clone());
+        bus.publish(self.stamps.clone());
         bus
     }
 }

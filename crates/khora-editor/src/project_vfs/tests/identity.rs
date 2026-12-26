@@ -532,7 +532,7 @@ fn a_new_file_made_at_a_trashed_files_path_gets_a_new_identity() -> Result<()> {
 }
 
 /// **A file written anew at a trashed file's path gets a new identity**:
-/// a scene, a material or a prefab saved there, whose id is known before
+/// a scene, a material or a stamp saved there, whose id is known before
 /// the write, is another asset too.
 #[test]
 fn a_file_written_anew_at_a_trashed_files_path_gets_a_new_identity() -> Result<()> {
@@ -578,7 +578,7 @@ fn a_file_written_over_a_renamed_asset_keeps_its_identity() -> Result<()> {
 ///
 /// A pull renamed `textures/c.png` to `textures/z.png` in another clone: `z`
 /// holds `c`'s default now, so a file made at `textures/c.png` gets another.
-/// The id a prefab save writes into the file is the one the file is indexed by.
+/// The id a stamp save writes into the file is the one the file is indexed by.
 #[test]
 fn the_id_known_before_a_new_file_is_written_is_its_id_after_a_pull() -> Result<()> {
     let project = TempProject::new("written-id-after-pull")?;
@@ -728,7 +728,7 @@ fn a_folder_renamed_in_another_case_only_keeps_its_assets() -> Result<()> {
 ///
 /// The registry is refused at the restricted trust, so the frozen identity
 /// of `materials/b.kmat` is unknown: the id a slot gives there, which a
-/// material's assignment or a prefab's own id is written as, must be the one
+/// material's assignment or a stamp's own id is written as, must be the one
 /// the file holds once the registry reads, or the slot refused.
 #[test]
 fn a_write_reserved_while_the_registry_is_unread_holds_the_files_identity() -> Result<()> {
@@ -777,19 +777,19 @@ fn a_write_reserved_while_the_registry_is_unread_holds_the_files_identity() -> R
 
 /// **A reserved write over a file is refused while the registry is unread**: the id it holds is unknown.
 ///
-/// A prefab writes that id into itself, a material is assigned by it; a
+/// A stamp writes that id into itself, a material is assigned by it; a
 /// plain write over the file still lands.
 #[test]
 fn a_reserved_write_over_a_file_is_refused_while_the_registry_is_unread() -> Result<()> {
     let project = TempProject::new("unread-reserve-over")?;
     project.refuse_registry()?;
-    let prefab = project.put("prefabs/crate.kprefab", b"first")?;
+    let stamp = project.put("stamps/crate.kstamp", b"first")?;
     let mut pvfs = project.open()?;
 
-    refused_for_the_unread_registry("reserve", pvfs.reserve_write("prefabs/crate.kprefab"));
-    assert_eq!(std::fs::read(&prefab)?, b"first");
-    pvfs.write_asset(Path::new("prefabs/crate.kprefab"), b"second")?;
-    assert_eq!(std::fs::read(&prefab)?, b"second");
+    refused_for_the_unread_registry("reserve", pvfs.reserve_write("stamps/crate.kstamp"));
+    assert_eq!(std::fs::read(&stamp)?, b"first");
+    pvfs.write_asset(Path::new("stamps/crate.kstamp"), b"second")?;
+    assert_eq!(std::fs::read(&stamp)?, b"second");
     Ok(())
 }
 

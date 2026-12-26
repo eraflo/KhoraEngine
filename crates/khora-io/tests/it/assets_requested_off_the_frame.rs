@@ -696,7 +696,7 @@ fn a_change_to_another_asset_while_a_decode_is_pending_files_nothing_more() {
 // ─── Synchronous loads ──────────────────────────────────────────────────────
 
 /// **A synchronous load answers at once while a request for the asset is
-/// pending**, for the host code and the prefabs that need an answer within
+/// pending**, for the host code and the stamps that need an answer within
 /// the frame; the request then answers the loaded handle, and the decode
 /// landing after changes nothing a reader sees.
 #[test]

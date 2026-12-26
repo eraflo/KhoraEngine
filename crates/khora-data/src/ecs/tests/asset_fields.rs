@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A declared field holding an asset reference — `Prefab? bullet;` — as the
+//! A declared field holding an asset reference — `Stamp? bullet;` — as the
 //! world stores it: out of line, as a `Value`, typed by its kind.
 
 use khora_core::asset::{kinds, AssetKind, AssetUUID};
@@ -25,10 +25,10 @@ fn optional(kind: AssetKind) -> ErgonType {
     ErgonType::Optional(Box::new(ErgonType::Asset(kind)))
 }
 
-/// `Gun { Prefab? bullet; Sound? shot; }`, typed as a script declares it.
+/// `Gun { Stamp? bullet; Sound? shot; }`, typed as a script declares it.
 fn gun_layout() -> PackedLayout {
     let fields = [
-        ("bullet", optional(kinds::PREFAB)),
+        ("bullet", optional(kinds::STAMP)),
         ("shot", optional(kinds::SOUND)),
     ];
     PackedLayout::typed(
@@ -46,7 +46,7 @@ fn gun_layout() -> PackedLayout {
 }
 
 fn bullet() -> AssetUUID {
-    AssetUUID::new_v5("prefabs/bullet.kprefab")
+    AssetUUID::new_v5("stamps/bullet.kstamp")
 }
 
 /// **An asset field is stored out of line, as a `Value`**, bare or optional, of every kind.
@@ -76,16 +76,16 @@ fn an_asset_field_is_stored_as_a_value() {
 #[test]
 fn an_asset_field_admits_a_reference_or_null_and_nothing_else() {
     let layout = gun_layout();
-    assert_eq!(layout.ty(0), Some(&optional(kinds::PREFAB)));
+    assert_eq!(layout.ty(0), Some(&optional(kinds::STAMP)));
     assert_eq!(
         layout.admit(
             0,
             &ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-                khora_core::asset::NamedAsset::asset(bullet(), kinds::PREFAB)
+                khora_core::asset::NamedAsset::asset(bullet(), kinds::STAMP)
             ))
         ),
         Some(ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-            khora_core::asset::NamedAsset::asset(bullet(), kinds::PREFAB)
+            khora_core::asset::NamedAsset::asset(bullet(), kinds::STAMP)
         )))
     );
     assert_eq!(layout.admit(0, &ScriptValue::Null), Some(ScriptValue::Null));
@@ -94,7 +94,7 @@ fn an_asset_field_admits_a_reference_or_null_and_nothing_else() {
             index: 2,
             generation: 0,
         }),
-        ScriptValue::Str("prefabs/bullet.kprefab".to_owned()),
+        ScriptValue::Str("stamps/bullet.kstamp".to_owned()),
         ScriptValue::Int(1),
     ] {
         assert_eq!(layout.admit(0, &other), None, "refuses {other:?}");
@@ -113,19 +113,18 @@ fn a_layout_keeps_each_type_given_and_leaves_only_an_untyped_field_untyped() {
         },
         PackedField {
             name: "bullet".to_owned(),
-            kind: FieldKind::of(&optional(kinds::PREFAB)),
+            kind: FieldKind::of(&optional(kinds::STAMP)),
             default: ScriptValue::Null,
         },
     ];
-    let layout =
-        PackedLayout::with_types(fields.clone(), vec![None, Some(optional(kinds::PREFAB))])
-            .expect("a valid layout");
+    let layout = PackedLayout::with_types(fields.clone(), vec![None, Some(optional(kinds::STAMP))])
+        .expect("a valid layout");
     assert_eq!(layout.ty(0), None, "`rounds` is untyped");
-    assert_eq!(layout.ty(1), Some(&optional(kinds::PREFAB)));
+    assert_eq!(layout.ty(1), Some(&optional(kinds::STAMP)));
     assert_eq!(layout.slot_of("bullet"), Some(1));
 
-    let typed = PackedLayout::typed(fields, vec![ErgonType::Int, optional(kinds::PREFAB)])
+    let typed = PackedLayout::typed(fields, vec![ErgonType::Int, optional(kinds::STAMP)])
         .expect("a valid layout");
     assert_eq!(typed.ty(0), Some(&ErgonType::Int));
-    assert_eq!(typed.ty(1), Some(&optional(kinds::PREFAB)));
+    assert_eq!(typed.ty(1), Some(&optional(kinds::STAMP)));
 }

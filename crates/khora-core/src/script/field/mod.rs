@@ -41,7 +41,7 @@ pub enum ErgonType {
     /// `Entity`
     Entity,
     /// An asset reference of one registered kind a script holds, by its
-    /// Ergon name: `Prefab`, `Sound`, `Font`, …
+    /// Ergon name: `Stamp`, `Sound`, `Font`, …
     Asset(AssetKind),
     /// An engine type, by its Ergon name: `Vec3`, `Quat`, `Color`.
     Engine(&'static str),

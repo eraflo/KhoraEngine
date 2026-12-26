@@ -320,9 +320,9 @@ fn a_spawn_through_the_scripting_agent_takes_its_id_from_the_worlds_reserver() {
         bus.publish(ReservationView {
             reserver: world.reserver(),
         });
-        // No catalog to check a prefab against, as a runtime without one
+        // No catalog to check a stamp against, as a runtime without one
         // publishes.
-        bus.publish(crate::families::script::fixtures::no_prefabs());
+        bus.publish(crate::families::script::fixtures::no_stamps());
         let mut deck = OutputDeck::new();
         // What the engine handed over is taken in first, as the boundary does.
         crate::families::script::script_intake::run_intake(&runtime);

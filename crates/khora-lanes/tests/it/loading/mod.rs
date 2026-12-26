@@ -56,7 +56,7 @@ use khora_data::residency::CopyRequest;
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
 };
-use khora_data::scene::NoPrefabs;
+use khora_data::scene::NoStamps;
 use khora_lanes::loading::{PacedLane, RushLane};
 use khora_script::reload::ScriptReload;
 use khora_script::toolchain::{
@@ -289,7 +289,7 @@ fn scene(ticket: u64) -> SceneLoadRequest {
     SceneLoadRequest {
         ticket: LoadTicket(ticket),
         kind: LoadKind::Replace(SceneSource::Bytes(Arc::from(&b"scene"[..]))),
-        prefabs: Arc::new(NoPrefabs),
+        stamps: Arc::new(NoStamps),
         hold: None,
     }
 }

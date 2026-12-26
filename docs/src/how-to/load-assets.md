@@ -80,7 +80,7 @@ let hull_entity = khora_sdk::Vessel::new(world)
 
 The labels (`scene`, `mesh{m}/prim{p}`, `material{i}`, `texture{i}`, …) are listed
 in [Assets — glTF files](../concepts/assets.md#gltf-files). To place a glTF's
-scene as a tree of entities, place it as a prefab from the editor.
+scene as a tree of entities, place it as a stamp from the editor.
 
 ## Reference a texture on a material
 

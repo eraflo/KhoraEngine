@@ -25,7 +25,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail};
 use khora_core::asset::{AlphaMode, AssetUUID, Material, StandardMaterial};
 use khora_core::math::{LinearRgba, Mat4};
-use khora_data::scene::PrefabAsset;
+use khora_data::scene::StampAsset;
 
 use super::gltf::{merge, parse_gltf, read_primitive};
 use super::gltf_checks::ElementCaps;
@@ -71,8 +71,8 @@ pub fn list_gltf_sub_assets(bytes: &[u8]) -> anyhow::Result<Vec<SubAssetEntry>> 
         label,
         type_name: type_name.to_owned(),
     };
-    let mut entries = vec![entry("scene".to_owned(), "prefab")];
-    entries.extend((0..document.scenes().len()).map(|i| entry(format!("scene{i}"), "prefab")));
+    let mut entries = vec![entry("scene".to_owned(), "stamp")];
+    entries.extend((0..document.scenes().len()).map(|i| entry(format!("scene{i}"), "stamp")));
     for mesh in document.meshes() {
         for primitive in mesh.primitives() {
             entries.push(entry(
@@ -291,7 +291,7 @@ impl AssetContainer for GltfContainer {
             }
             Label::Scene(scene) => {
                 let record = scene_record(document, scene, container, &opened.file_stem)?;
-                Ok(Box::new(PrefabAsset(record)))
+                Ok(Box::new(StampAsset(record)))
             }
         }
     }
@@ -382,7 +382,7 @@ impl Label {
     /// Returns the index type of the sub-asset this label names.
     fn type_name(self) -> &'static str {
         match self {
-            Self::Scene(_) => "prefab",
+            Self::Scene(_) => "stamp",
             Self::Primitive { .. } => "mesh",
             Self::Material(_) => "material",
             Self::Texture(_) => "texture",

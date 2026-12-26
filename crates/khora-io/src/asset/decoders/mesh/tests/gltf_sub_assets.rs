@@ -129,8 +129,8 @@ fn two_material_file() -> GltfBuilder {
 
 /// The sub-assets of [`two_material_file`], in the lister's order.
 const TWO_MATERIAL_SUBS: [(&str, &str); 8] = [
-    ("scene", "prefab"),
-    ("scene0", "prefab"),
+    ("scene", "stamp"),
+    ("scene0", "stamp"),
     ("mesh0/prim0", "mesh"),
     ("mesh0/prim1", "mesh"),
     ("mesh1/prim0", "mesh"),
@@ -319,8 +319,8 @@ fn lister_adds_material_default_after_the_materials_when_a_primitive_has_none() 
     assert_eq!(
         list(&b.build()),
         entries(&[
-            ("scene", "prefab"),
-            ("scene0", "prefab"),
+            ("scene", "stamp"),
+            ("scene0", "stamp"),
             ("mesh0/prim0", "mesh"),
             ("mesh0/prim1", "mesh"),
             ("material0", "material"),
@@ -354,9 +354,9 @@ fn lister_lists_the_default_scene_then_every_scene() {
     assert_eq!(
         list(&b.build()),
         entries(&[
-            ("scene", "prefab"),
-            ("scene0", "prefab"),
-            ("scene1", "prefab"),
+            ("scene", "stamp"),
+            ("scene0", "stamp"),
+            ("scene1", "stamp"),
             ("mesh0/prim0", "mesh"),
             ("material0", "material"),
         ])
@@ -372,7 +372,7 @@ fn lister_lists_one_scene_for_a_file_without_scenes() {
     assert_eq!(
         list(&b.build()),
         entries(&[
-            ("scene", "prefab"),
+            ("scene", "stamp"),
             ("mesh0/prim0", "mesh"),
             ("material_default", "material"),
         ])
@@ -396,8 +396,8 @@ fn lister_reads_neither_buffers_nor_images() {
     assert_eq!(
         list(&json),
         entries(&[
-            ("scene", "prefab"),
-            ("scene0", "prefab"),
+            ("scene", "stamp"),
+            ("scene0", "stamp"),
             ("mesh0/prim0", "mesh"),
             ("material0", "material"),
             ("texture0", "texture"),

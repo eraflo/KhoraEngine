@@ -390,11 +390,11 @@ impl FrameComponents {
                     self.write((component.clone(), *entity), Some(merged(start, value)));
                 }
             }
-            // A prefab instance's root, as far as the turn knows it: where it
+            // An imprint's root, as far as the turn knows it: where it
             // stands, its turn when one is given, and what the call wrote over
-            // each component's default row. The prefab's own values are read
-            // from the frame after, once the instance exists.
-            WorldCommand::SpawnPrefab {
+            // each component's default row. The stamp's own values are read
+            // from the frame after, once the imprint exists.
+            WorldCommand::SpawnStamp {
                 entity,
                 position,
                 rotation,

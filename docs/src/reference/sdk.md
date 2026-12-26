@@ -187,7 +187,7 @@ does **not** live here — it flows through the `LaneBus` and `OutputDeck`.
 
 Not everything with a service-style API is in `runtime.services`. The
 `DccService` and the `TelemetryService` are owned by `EngineCore`. The `SerializationService` is not
-registered at all: it holds nothing but where prefabs are read from, so it is
+registered at all: it holds nothing but where stamps are read from, so it is
 constructed where it is needed (see [Saving and loading](#saving-and-loading)).
 
 Among what the engine installs at boot: `Arc<Activation>` (below),
@@ -202,7 +202,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 
 | Group | Methods |
 |---|---|
-| Lifecycle | `new`, `from_world`, `set_prefabs`, `set_scene_loads`, `scene_loads` |
+| Lifecycle | `new`, `from_world`, `set_stamps`, `set_scene_loads`, `scene_loads` |
 | Entities | `spawn`, `despawn`, `spawn_camera`, `spawn_entity`, `iter_entities` |
 | Components | `add_component`, `remove_component`, `get_component`, `get_component_mut`, `get_transform`, `get_transform_mut` |
 | Script components | `add_declared_component(entity, name, fields)` — attaches a component an Ergon script declares (a behavior, a `component`) by name; refused with `DeclaredComponentError` for a Rust component, a behavior's state or a system's component |
@@ -247,12 +247,12 @@ a save file lives is the game's decision — the engine hands back bytes and nam
 no folder. Asking for `FastestLoad` writes a game save compactly, because a
 snapshot cannot hold the runtime state a save exists to keep.
 
-The engine calls `set_prefabs` on the world it hands to `setup` when an
+The engine calls `set_stamps` on the world it hands to `setup` when an
 `Arc<Mutex<AssetService>>` is in `runtime.services` at boot (put there by the
 bootstrap closure or `open_game_assets`; one inserted in `provide` comes too
-late), so a level holding [prefab instances](../concepts/prefabs.md) is compared
+late), so a level holding [imprints](../concepts/stamps.md) is compared
 against the level expanded. A world you construct yourself starts without a
-prefab source.
+stamp source.
 
 **A scene** is the whole world, written down. Construct a
 `SerializationService` and pass it the inner `World`:
@@ -263,9 +263,9 @@ let file = service.save_world(world.inner_world(), SerializationGoal::HumanReada
 let report = service.replace_world(&file, world.inner_world_mut())?; // or load_world, beside what is there
 ```
 
-`SerializationService::with_prefabs(source)` writes prefab instances as links
-and expands them on load; without a source, instances are saved expanded and a
-scene that links to prefabs cannot be loaded. Every load returns a `LoadReport`
+`SerializationService::with_stamps(source)` writes imprints as links
+and expands them on load; without a source, imprints are saved expanded and a
+scene that links to stamps cannot be loaded. Every load returns a `LoadReport`
 listing what it adapted — a renamed field, a defaulted one, a retired component —
 and fails with `SerializationServiceError` rather than leave a half-loaded world.
 The `SerializationGoal` chooses the encoding, never the contents; see

@@ -25,7 +25,7 @@ use khora_core::lane::level::Level;
 use khora_core::lane::LaneError;
 use khora_core::lane::LaneReport;
 use khora_core::Stopwatch;
-use khora_data::flow::{PrefabCatalogView, ReservationView, ScriptView};
+use khora_data::flow::{ReservationView, ScriptView, StampCatalogView};
 use khora_macros::LaneInputs;
 use khora_script::native::Host;
 
@@ -98,10 +98,10 @@ impl khora_core::lane::Lane for BudgetedScriptLane {
         let mut host = Host::new()
             .with_arena(runtime.take_arena())
             .with_reserver(Arc::clone(&inputs.reservations.reserver));
-        // A prefab spawn naming none the project holds faults its turn; with
+        // A stamp spawn naming none the project holds faults its turn; with
         // no catalog to check against, any is let through to the applier.
-        if let Some(prefabs) = inputs.prefabs.prefabs.as_ref() {
-            host = host.with_prefabs(Arc::clone(prefabs));
+        if let Some(stamps) = inputs.stamps.stamps.as_ref() {
+            host = host.with_stamps(Arc::clone(stamps));
         }
         // Once for the frame, not once per behavior: input is a fact about
         // the frame, and every behavior in it must see the same one.
@@ -161,9 +161,9 @@ pub struct ScriptInputs<'f> {
     /// Where a spawn takes its entity's id.
     #[bus]
     pub reservations: &'f ReservationView,
-    /// The prefabs a spawn may name.
+    /// The stamps a spawn may name.
     #[bus]
-    pub prefabs: &'f PrefabCatalogView,
+    pub stamps: &'f StampCatalogView,
     /// The scripting world, locked while the behaviours run.
     #[locked]
     pub runtime: Locked<'f, ScriptRuntime>,

@@ -12,7 +12,7 @@ placeholders with your project's real state.)
 - <one line per core gameplay/aesthetic pillar>
 
 ## Entities & scenes
-- <key entities, scene files, prefabs>
+- <key entities, scene files, stamps>
 
 ## Scripts
 - <Ergon modules, the behaviors/components/systems/events they declare, the actions they read>

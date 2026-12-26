@@ -28,14 +28,14 @@ use crate::{ops, scene_io};
 mod asset_ops;
 pub(crate) mod history;
 mod material;
-mod prefab;
 mod saved_in_project;
 mod scene;
+mod stamp;
 mod transport;
 
 pub use asset_ops::assign_queued_assets;
 pub(crate) use asset_ops::indexed_asset;
-pub(crate) use prefab::spawn_prefab;
+pub(crate) use stamp::spawn_stamp;
 // For the asset browser's tests: the app follows key changes through the file operations.
 #[cfg(test)]
 pub(crate) use asset_ops::follow_key_changes;
@@ -44,12 +44,12 @@ pub use asset_ops::run_queued_asset_file_ops;
 pub use history::CommandHistory;
 pub use material::apply_after_index;
 pub use material::save_queued_materials;
-pub use prefab::apply_queued_instances;
-pub use prefab::save_queued_prefabs;
-pub use prefab::spawn_queued_prefabs;
 pub use scene::build_game_refused;
 pub(crate) use scene::pick_project_folder;
 pub(crate) use scene::run_build_game;
+pub use stamp::apply_queued_imprints;
+pub use stamp::save_queued_stamps;
+pub use stamp::spawn_queued_stamps;
 // The bool form, for tests: the editor saves through the reporting one.
 #[cfg(test)]
 pub use scene::save_scene_dispatch;
@@ -309,7 +309,7 @@ pub(crate) fn stop_play(
         khora_sdk::khora_data::scene::loading::LoadKind::Replace(
             khora_sdk::khora_data::scene::loading::SceneSource::Bytes(Arc::from(snapshot)),
         ),
-        Arc::new(khora_sdk::khora_data::scene::NoPrefabs),
+        Arc::new(khora_sdk::khora_data::scene::NoStamps),
     );
     state.restoring = Some(ticket);
     log::info!("Play mode: stopped - restoring the scene");

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The names the language gives asset kinds — `Prefab`, `Sound`, … — kept
+//! The names the language gives asset kinds — `Stamp`, `Sound`, … — kept
 //! for the asset types: no struct, component or behavior takes one.
 
 use crate::ast::Item;
@@ -38,7 +38,7 @@ impl Checker {
         self.error_note(
             format!("`{name}` is a type of the language"),
             span,
-            "it names a reference to an asset — `Prefab?`, `Sound?`, … — so no struct, component or behavior can take it",
+            "it names a reference to an asset — `Stamp?`, `Sound?`, … — so no struct, component or behavior can take it",
         );
     }
 }

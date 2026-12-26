@@ -101,7 +101,7 @@ pub enum WorldCommand {
     /// Creates an entity carrying the given components.
     ///
     /// The components are named one by one, as the script wrote them; an
-    /// entity made from a prefab is a [`WorldCommand::SpawnPrefab`].
+    /// entity made from a stamp is a [`WorldCommand::SpawnStamp`].
     ///
     /// The entity's id is reserved in the turn that queued this, from the
     /// world's [`EntityReserver`](crate::ecs::EntityReserver), so the commands
@@ -118,16 +118,16 @@ pub enum WorldCommand {
         /// Everything else it should carry.
         components: Vec<(ComponentName, ScriptValue)>,
     },
-    /// Brings a prefab into the world as a linked instance whose root sits at
+    /// Brings a stamp into the world as a linked imprint whose root sits at
     /// an id reserved in the turn.
-    SpawnPrefab {
-        /// The id reserved for the instance's root.
+    SpawnStamp {
+        /// The id reserved for the imprint's root.
         entity: EntityId,
-        /// The prefab, by its asset identity.
-        prefab: AssetUUID,
+        /// The stamp, by its asset identity.
+        stamp: AssetUUID,
         /// Where to place the root.
         position: Vec3,
-        /// How to orient the root, or `None` to keep the prefab's rotation.
+        /// How to orient the root, or `None` to keep the stamp's rotation.
         rotation: Option<Quaternion>,
         /// Components merged onto the root's, or added when it has none.
         components: Vec<(ComponentName, ScriptValue)>,
@@ -195,7 +195,7 @@ impl WorldCommand {
             | Self::AddComponent { entity, .. }
             | Self::RemoveComponent { entity, .. }
             | Self::SetMaterial { entity, .. } => Some(*entity),
-            Self::Spawn { .. } | Self::SpawnPrefab { .. } => None,
+            Self::Spawn { .. } | Self::SpawnStamp { .. } => None,
             Self::WriteColumn { .. } => None,
         }
     }
@@ -247,7 +247,7 @@ impl WorldCommand {
                 }
             }
             // A spawn writes over nothing: its entity did not exist.
-            Self::Translate { .. } | Self::Spawn { .. } | Self::SpawnPrefab { .. } => {}
+            Self::Translate { .. } | Self::Spawn { .. } | Self::SpawnStamp { .. } => {}
         }
     }
 }

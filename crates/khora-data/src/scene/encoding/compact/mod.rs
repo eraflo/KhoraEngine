@@ -31,7 +31,7 @@ use super::EncodingError;
 use crate::scene::declared::{declaration_from_record, declaration_to_record};
 use crate::scene::record::{EntityRef, Record, VariantPayload};
 use crate::scene::save::{RemovedComponents, SaveRecord};
-use crate::scene::scene_record::{InstanceRecord, PageRecord, SceneRecord};
+use crate::scene::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 
 /// The layout version this module writes and reads.
 ///
@@ -108,13 +108,13 @@ pub(super) fn encode(record: &SceneRecord) -> Vec<u8> {
             }
         }
     }
-    // Each instance: its root, its prefab, then its differences as a save is
+    // Each imprint: its root, its stamp, then its differences as a save is
     // written, behind their length.
-    write_varint(&mut body, record.instances.len() as u64);
-    for instance in &record.instances {
-        body.extend_from_slice(&instance.root.to_bits().to_le_bytes());
-        body.extend_from_slice(instance.prefab.as_bytes());
-        let delta = encode_save(&instance.delta);
+    write_varint(&mut body, record.imprints.len() as u64);
+    for imprint in &record.imprints {
+        body.extend_from_slice(&imprint.root.to_bits().to_le_bytes());
+        body.extend_from_slice(imprint.stamp.as_bytes());
+        let delta = encode_save(&imprint.delta);
         write_varint(&mut body, delta.len() as u64);
         body.extend(delta);
     }
@@ -424,9 +424,9 @@ pub(super) fn decode_save(bytes: &[u8]) -> Result<SaveRecord, EncodingError> {
     })
 }
 
-/// Whether a record being read may link to prefabs.
+/// Whether a record being read may link to stamps.
 ///
-/// A scene or a prefab may; the differences a save or an instance holds may
+/// A scene or a stamp may; the differences a save or an imprint holds may
 /// not, which also keeps a file from nesting links inside links without end.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Links {
@@ -531,26 +531,22 @@ fn decode_record(bytes: &[u8], links: Links) -> Result<SceneRecord, EncodingErro
             columns,
         });
     }
-    let mut instances = Vec::new();
+    let mut imprints = Vec::new();
     if version >= 2 {
-        // An instance is a root, a prefab and a length at least.
+        // An imprint is a root, a stamp and a length at least.
         let count = input.count(8 + 16 + 1)?;
         if count > 0 && links == Links::Refused {
             return Err(error(
-                "differences that link to prefabs: only a scene or a prefab may".to_owned(),
+                "differences that link to stamps: only a scene or a stamp may".to_owned(),
             ));
         }
-        instances.reserve(count);
+        imprints.reserve(count);
         for _ in 0..count {
             let root = PersistentId::from_bits(input.u64_le()?);
-            let prefab = AssetUUID::from_bytes(input.array()?);
+            let stamp = AssetUUID::from_bytes(input.array()?);
             let len = input.count(1)?;
             let delta = decode_save(input.take(len)?)?;
-            instances.push(InstanceRecord {
-                root,
-                prefab,
-                delta,
-            });
+            imprints.push(ImprintRecord { root, stamp, delta });
         }
     }
     let mut declared = Vec::new();
@@ -572,7 +568,7 @@ fn decode_record(bytes: &[u8], links: Links) -> Result<SceneRecord, EncodingErro
     Ok(SceneRecord {
         entities,
         pages,
-        instances,
+        imprints,
         declared,
     })
 }

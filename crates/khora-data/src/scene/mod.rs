@@ -35,7 +35,6 @@ pub mod load_catalog;
 pub mod loading;
 mod page_plan;
 pub mod positional;
-pub mod prefab;
 pub mod record;
 mod resolver;
 pub mod retired;
@@ -45,6 +44,7 @@ pub mod schema;
 mod session_only_read;
 pub mod snapshot;
 mod staged_value;
+pub mod stamp;
 
 pub use component_registration::*;
 pub use material_registration::*;
@@ -61,16 +61,16 @@ pub use encoding::{
 };
 pub use file::{encoding_of, read_scene_file, write_scene_file, SceneFileReadError};
 pub use load_catalog::{CatalogDeclared, LoadCatalog};
-pub use prefab::{
-    apply_to_prefab, apply_to_prefab_reporting, collapse, copy_subtree, expand, expand_reporting,
-    instance_of, instantiate_prefab, instantiate_prefab_at, instantiate_subtree, prefab_world,
-    serialize_prefab, serialize_prefab_reporting, serialize_subtree, serialize_subtree_reporting,
-    InstanceOf, NoPrefabs, PrefabApply, PrefabAsset, PrefabCatalog, PrefabLibrary, PrefabSource,
-};
 pub use retired::{is_retired, RetiredComponent};
 pub use save::{
     about_what_loads, capture_save, capture_save_reporting, compose, compose_reporting,
     prepare_game, prepare_game_with, promote, read_save_file, write_save_file, RemovedComponents,
     SaveRecord,
 };
-pub use scene_record::{InstanceRecord, PageRecord, SceneRecord};
+pub use scene_record::{ImprintRecord, PageRecord, SceneRecord};
+pub use stamp::{
+    apply_to_stamp, apply_to_stamp_reporting, collapse, copy_subtree, expand, expand_reporting,
+    imprint_of, instantiate_subtree, lay_stamp, lay_stamp_at, serialize_stamp,
+    serialize_stamp_reporting, serialize_subtree, serialize_subtree_reporting, stamp_world,
+    ImprintOf, NoStamps, StampApply, StampAsset, StampCatalog, StampLibrary, StampSource,
+};

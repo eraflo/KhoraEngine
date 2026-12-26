@@ -47,8 +47,8 @@ pub enum SaveError {
     Unguarded(String),
     /// The scene a game save is taken against could not be read.
     Base(String),
-    /// A prefab an instance links to could not be read.
-    Prefab(String),
+    /// A stamp an imprint links to could not be read.
+    Stamp(String),
 }
 
 impl std::fmt::Display for SaveError {
@@ -58,7 +58,7 @@ impl std::fmt::Display for SaveError {
             Self::NoSuchEntity(entity) => write!(f, "no entity {entity:?}"),
             Self::Encoding(error) => write!(f, "{error}"),
             Self::Base(error) => write!(f, "the scene the save is taken against: {error}"),
-            Self::Prefab(error) => write!(f, "{error}"),
+            Self::Stamp(error) => write!(f, "{error}"),
             Self::Unguarded(component) => write!(
                 f,
                 "`{component}` has a schema no fingerprint can guard: it cannot be snapshotted"
@@ -298,7 +298,7 @@ fn capture(
     )?;
     Ok(SceneRecord {
         entities: ids,
-        instances: Vec::new(),
+        imprints: Vec::new(),
         declared: declarations_in(&pages),
         pages: pages
             .into_iter()
@@ -438,7 +438,7 @@ pub(super) fn capture_pages<'w, V>(
                 continue;
             }
             // The subtree root's parent is outside the subtree: left out, so
-            // the instance is placed wherever it is made.
+            // the imprint is placed wherever it is made.
             // Each value is written before the row is placed: the writer
             // tells whether it holds what only this session holds.
             let mut written: Vec<(Saved<'w>, V)> = Vec::with_capacity(saved.len());
@@ -564,7 +564,7 @@ mod tests {
         );
     }
 
-    /// A prefab captured from a subtree leaves out a value only the session
+    /// A stamp captured from a subtree leaves out a value only the session
     /// holds, and reports it `NotSaved` on its member.
     #[test]
     fn capture_subtree_reporting_leaves_out_and_reports_a_session_only_value() {
@@ -589,7 +589,7 @@ mod tests {
                 .pages
                 .iter()
                 .any(|page| page.components.iter().any(|name| name == "AssetRef<Mesh>")),
-            "the prefab holds the mesh made in code"
+            "the stamp holds the mesh made in code"
         );
         assert_eq!(
             left_out,

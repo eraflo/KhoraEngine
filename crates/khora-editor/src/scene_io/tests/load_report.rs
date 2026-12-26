@@ -78,16 +78,16 @@ fn assert_reports_the_near_plane(report: &LoadReport, id: PersistentId) {
 }
 
 /// Opens the scene file at `path`, outside any project, into `world` as
-/// the editor opens it: read from disk without prefabs, filed with the
+/// the editor opens it: read from disk without stamps, filed with the
 /// engine's scene load hub, landed at a boundary. The load's outcome.
 fn open_from_disk(world: &mut GameWorld, path: &Path) -> khora_sdk::LoadOutcome {
-    let (source, prefabs) = scene_on_disk(path, &crate::project_vfs::ProjectReads::default(), None);
+    let (source, stamps) = scene_on_disk(path, &crate::project_vfs::ProjectReads::default(), None);
     let runtime = crate::tests::scene_loads::runtime();
     crate::tests::scene_loads::load(
         &runtime,
         world,
         khora_sdk::khora_data::scene::loading::LoadKind::Replace(source),
-        prefabs,
+        stamps,
     )
 }
 

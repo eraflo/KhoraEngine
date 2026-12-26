@@ -23,7 +23,7 @@ use khora_sdk::khora_core::problems::ProblemSource;
 use khora_sdk::khora_core::problems::{Problem, ProblemSeverity};
 use khora_sdk::khora_data::scene::loading::{SceneFetch, SceneSource};
 use khora_sdk::khora_data::scene::record::ReportEntry;
-use khora_sdk::khora_data::scene::{NoPrefabs, PrefabSource};
+use khora_sdk::khora_data::scene::{NoStamps, StampSource};
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::prelude::math::{LinearRgba, Vec3};
 #[cfg(test)]
@@ -92,11 +92,11 @@ pub(crate) fn save_scene_in_project_reporting(
     rel_path: &Path,
     goal: SerializationGoal,
 ) -> Option<Vec<ReportEntry>> {
-    // Prefab instances are written as links to their prefabs, read through
-    // the project's shared reader: no lock held while a prefab decodes, the
+    // Imprints are written as links to their stamps, read through
+    // the project's shared reader: no lock held while a stamp decodes, the
     // files as they are now.
-    let service = SerializationService::with_prefabs(std::sync::Arc::new(
-        khora_sdk::ReaderPrefabs::new(pvfs.assets().reader()),
+    let service = SerializationService::with_stamps(std::sync::Arc::new(
+        khora_sdk::ReaderStamps::new(pvfs.assets().reader()),
     ));
     let saved = service.save_world_reporting(world.inner_world(), goal);
     let (scene_file, left_out) = match saved {
@@ -188,10 +188,10 @@ pub fn load_scene_in_project_with_report(
         }
     };
 
-    // Prefab instances are expanded from their prefabs as they are now.
+    // Imprints are expanded from their stamps as they are now.
     let service = SerializationService::new();
-    let prefabs = khora_sdk::ReaderPrefabs::new(pvfs.assets().reader());
-    let loaded = service.replace_world_with(&scene_file, world.inner_world_mut(), &prefabs);
+    let stamps = khora_sdk::ReaderStamps::new(pvfs.assets().reader());
+    let loaded = service.replace_world_with(&scene_file, world.inner_world_mut(), &stamps);
     match loaded {
         Ok(report) => {
             log_report(rel_path_fwd_slash, &report);
@@ -245,7 +245,7 @@ impl SceneFetch for SceneOnDisk {
 }
 
 /// Returns where a load reads the project scene at `rel_path_fwd_slash` from,
-/// and the prefabs it links to.
+/// and the stamps it links to.
 ///
 /// Its bytes are read off the frame; a scene missing from the index is
 /// indexed again once. `None`, logged, when the project holds no such scene.
@@ -253,7 +253,7 @@ pub(crate) fn scene_in_project(
     pvfs: &mut ProjectVfs,
     rel_path_fwd_slash: &str,
     choice: u64,
-) -> Option<(SceneSource, std::sync::Arc<dyn PrefabSource + Send + Sync>)> {
+) -> Option<(SceneSource, std::sync::Arc<dyn StampSource + Send + Sync>)> {
     // Registry-aware: a renamed scene keeps its frozen UUID.
     let uuid = pvfs.resolve_uuid(rel_path_fwd_slash);
     if pvfs.assets().reader().index().get_metadata(&uuid).is_none() {
@@ -281,16 +281,14 @@ pub(crate) fn scene_in_project(
         }
     }
     let reader = pvfs.assets().reader();
-    let prefabs = std::sync::Arc::new(khora_sdk::ReaderPrefabs::new(std::sync::Arc::clone(
-        &reader,
-    )));
+    let stamps = std::sync::Arc::new(khora_sdk::ReaderStamps::new(std::sync::Arc::clone(&reader)));
     Some((
         SceneSource::Fetch(std::sync::Arc::new(ProjectScene { reader, uuid })),
-        prefabs,
+        stamps,
     ))
 }
 
-/// Returns where a load reads the scene file at `path`, outside the project's `assets/`, from; it links to no prefabs.
+/// Returns where a load reads the scene file at `path`, outside the project's `assets/`, from; it links to no stamps.
 ///
 /// A file under `project_root`, the open project's, is read through a guard
 /// over that root at the project's trust; any other file through a guard over
@@ -300,7 +298,7 @@ pub fn scene_on_disk(
     path: &Path,
     reads: &crate::project_vfs::ProjectReads,
     project_root: Option<&Path>,
-) -> (SceneSource, std::sync::Arc<dyn PrefabSource + Send + Sync>) {
+) -> (SceneSource, std::sync::Arc<dyn StampSource + Send + Sync>) {
     let in_project =
         project_root.and_then(|root| khora_sdk::fs::relative_to(path, root).map(|rel| (root, rel)));
     let fetch = match in_project {
@@ -322,7 +320,7 @@ pub fn scene_on_disk(
     };
     (
         SceneSource::Fetch(std::sync::Arc::new(fetch)),
-        std::sync::Arc::new(NoPrefabs),
+        std::sync::Arc::new(NoStamps),
     )
 }
 

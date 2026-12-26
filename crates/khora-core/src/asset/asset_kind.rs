@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "font", "material", "mesh", "prefab", "scene", "script", "shader", "sound",
+                "font", "material", "mesh", "scene", "script", "shader", "sound", "stamp",
                 "texture"
             ]
         );
@@ -270,7 +270,7 @@ mod tests {
             (kinds::TEXTURE, "texture"),
             (kinds::SOUND, "sound"),
             (kinds::FONT, "font"),
-            (kinds::PREFAB, "prefab"),
+            (kinds::STAMP, "stamp"),
             (kinds::SCENE, "scene"),
             (kinds::SHADER, "shader"),
             (kinds::SCRIPT, "script"),
@@ -294,9 +294,9 @@ mod tests {
                 ("font", "Font"),
                 ("material", "Material"),
                 ("mesh", "Mesh"),
-                ("prefab", "Prefab"),
                 ("scene", "Scene"),
                 ("sound", "Sound"),
+                ("stamp", "Stamp"),
                 ("texture", "Texture"),
             ]
         );
@@ -316,7 +316,7 @@ mod tests {
         for name in ["md", "audio", "bin", "blob", "", "Mesh", "MESH", "sounds"] {
             assert_eq!(AssetKind::named(name), None, "{name:?}");
         }
-        for name in ["Shader", "Audio", "Script", "", "mesh", "Prefab?", "Entity"] {
+        for name in ["Shader", "Audio", "Script", "", "mesh", "Stamp?", "Entity"] {
             assert_eq!(AssetKind::from_ergon_name(name), None, "{name:?}");
         }
     }
@@ -379,7 +379,7 @@ mod tests {
             kinds::TEXTURE,
             kinds::SOUND,
             kinds::FONT,
-            kinds::PREFAB,
+            kinds::STAMP,
             kinds::SCENE,
             kinds::SHADER,
             kinds::SCRIPT,
@@ -395,7 +395,7 @@ mod tests {
                 ("texture", Icon::Image, Some("Textures")),
                 ("sound", Icon::Music, Some("Sounds")),
                 ("font", Icon::Pen, Some("Fonts")),
-                ("prefab", Icon::Prefab, Some("Prefabs")),
+                ("stamp", Icon::Stamp, Some("Stamps")),
                 ("scene", Icon::Film, Some("Scenes")),
                 ("shader", Icon::Zap, Some("Shaders")),
                 ("script", Icon::Code, Some("Scripts")),

@@ -21,7 +21,7 @@ Components live in `crates/khora-data/src/ecs/components/`. The `#[derive(Compon
    }
    ```
 2. **Choose a provenance** (`ComponentProvenance`): `Authored` (default — saved, offered in
-   "+ Add Component"), `ToolAuthored` (saved, set by a tool action, e.g. `Parent`, `PrefabInstance`),
+   "+ Add Component"), `ToolAuthored` (saved, set by a tool action, e.g. `Parent`, `Imprint`),
    `Derived` (recomputed from authored state — never saved), `Runtime` (per-run state — never saved).
    For `Runtime` state a **game save** must keep so play resumes, add `resumable`
    (`#[component(domain = Physics, provenance = Runtime, resumable)]` — a decision about how the domain

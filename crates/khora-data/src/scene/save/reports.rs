@@ -25,7 +25,7 @@ use crate::scene::scene_record::SceneRecord;
 /// Returns the entries of `entries` about what `record` loads, each once, in order.
 ///
 /// An adaptation in something a later step discarded (an entity the save
-/// destroyed, a component it removed, a member an instance deleted) is not news
+/// destroyed, a component it removed, a member an imprint deleted) is not news
 /// and is dropped. [`ReportKind::RemovedFromScene`] is always kept, and
 /// [`ReportKind::Retired`] wherever its entity loads, as is a whole component
 /// [`ReportKind::Dropped`] (a value only a session holds, read from a file).

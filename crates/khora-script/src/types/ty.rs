@@ -45,8 +45,8 @@ pub enum Ty {
     Angle,
     /// An ECS entity handle. Never null — `Entity?` is `Optional(Entity)`.
     Entity,
-    /// An asset reference of one kind — `Prefab`, `Sound`, … Never null, as
-    /// [`Entity`](Self::Entity): `Prefab?` is `Optional(Asset(Prefab))`.
+    /// An asset reference of one kind — `Stamp`, `Sound`, … Never null, as
+    /// [`Entity`](Self::Entity): `Stamp?` is `Optional(Asset(Stamp))`.
     Asset(khora_core::asset::AssetKind),
     /// An engine math or handle type: `Vec3`, `Quat`, `Color`, …
     Engine(&'static str),

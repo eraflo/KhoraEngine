@@ -136,13 +136,13 @@ world's `instance_id` in the key is what keeps two worlds apart.
 Which Flows cache is an audit of their inputs. `AudioFlow`, `RenderFlow` and
 `ShadowFlow` cache. The others project every frame: `PhysicsFlow` (the simulation
 writes every frame), `UiFlow` (the target's size is not in its View),
-`ScriptFlow`, `PrefabCatalogFlow` and `ReservationFlow`. `ScriptFlow` is the read
+`ScriptFlow`, `StampCatalogFlow` and `ReservationFlow`. `ScriptFlow` is the read
 half of the bridge between scripts and the world (`script_commands` is the write
 half): everything a behavior may read of the world this frame is in its View —
 the time, the input, each instance's fields and place, the columns scripts read
 — and a component it does not project, no script reaches. What else a script
-learns comes as mail (a collision, an event) or from the ids and prefabs the
-`ReservationFlow` and `PrefabCatalogFlow` publish.
+learns comes as mail (a collision, an event) or from the ids and stamps the
+`ReservationFlow` and `StampCatalogFlow` publish.
 
 ### Layer 2 — the field-SoA substrate, and why it is the lever
 

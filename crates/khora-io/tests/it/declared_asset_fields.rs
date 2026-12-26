@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A declared component holding asset references — `Prefab? bullet;`, one
+//! A declared component holding asset references — `Stamp? bullet;`, one
 //! field of each kind — through the serialization service: saved under every
 //! record goal and loaded into a world that never declared it, snapshotted
 //! and restored, and kept by a game save.
@@ -35,7 +35,7 @@ use khora_io::serialization::SerializationService;
 
 /// The fields of `Armory`: one optional asset of each kind, named after it.
 const FIELDS: [(&str, AssetKind); 6] = [
-    ("bullet", kinds::PREFAB),
+    ("bullet", kinds::STAMP),
     ("shot", kinds::SOUND),
     ("skin", kinds::MATERIAL),
     ("hull", kinds::MESH),
@@ -253,7 +253,7 @@ fn a_fastest_load_snapshot_restores_asset_fields() {
         &mut world,
         entity,
         "bullet",
-        held(AssetUUID::new_v5("assets/other"), kinds::PREFAB),
+        held(AssetUUID::new_v5("assets/other"), kinds::STAMP),
     );
     set(&mut world, entity, "shot", ScriptValue::Null);
 
@@ -275,7 +275,7 @@ fn a_game_save_keeps_asset_fields_the_game_changed() {
         .unwrap_or_else(|e| panic!("the scene save failed: {e:?}"));
     let entity = world.entity_with_id(id).expect("alive");
     let other = AssetUUID::new_v5("assets/other");
-    set(&mut world, entity, "bullet", held(other, kinds::PREFAB));
+    set(&mut world, entity, "bullet", held(other, kinds::STAMP));
     set(&mut world, entity, "shot", ScriptValue::Null);
 
     let save_file = service
@@ -293,7 +293,7 @@ fn a_game_save_keeps_asset_fields_the_game_changed() {
     let entity = fresh.entity_with_id(id).expect("the entity is back");
     assert_eq!(
         field_of(&fresh, entity, "Armory", "bullet"),
-        Some(held(other, kinds::PREFAB)),
+        Some(held(other, kinds::STAMP)),
         "the asset the game chose"
     );
     assert_eq!(
@@ -330,7 +330,7 @@ fn armory_with_bullet_of(kind: AssetKind) -> PackedLayout {
 }
 
 /// **A snapshot restores no asset into a field retyped to another kind**:
-/// a prefab taken on Play does not come back as the `Sound?` the field
+/// a stamp taken on Play does not come back as the `Sound?` the field
 /// became while playing — the field starts at `null`, as the hot reload
 /// that retyped it left it, and the load says so.
 #[test]
@@ -363,12 +363,12 @@ fn a_snapshot_restores_no_asset_into_a_field_retyped_to_another_kind() {
     assert_eq!(
         field_of(&world, entity, "Armory", "bullet"),
         Some(ScriptValue::Null),
-        "a prefab is no sound: report {report:?}"
+        "a stamp is no sound: report {report:?}"
     );
 }
 
 /// **A scene loads no asset into a field the world declares of another
-/// kind**: the file's `Prefab? bullet` read onto a world whose `bullet` is
+/// kind**: the file's `Stamp? bullet` read onto a world whose `bullet` is
 /// `Sound?` leaves it `null`, and the load says so.
 #[test]
 fn a_scene_loads_no_asset_into_a_field_declared_of_another_kind() {
@@ -394,7 +394,7 @@ fn a_scene_loads_no_asset_into_a_field_declared_of_another_kind() {
     assert_eq!(
         field_of(&fresh, entity, "Armory", "bullet"),
         Some(ScriptValue::Null),
-        "a prefab is no sound: report {report:?}"
+        "a stamp is no sound: report {report:?}"
     );
     assert!(
         report
@@ -406,7 +406,7 @@ fn a_scene_loads_no_asset_into_a_field_declared_of_another_kind() {
 }
 
 /// **A field saved `null` and retyped since reports nothing**: `null` is a
-/// value of every optional, so a `Prefab? bullet` left unset loads into a
+/// value of every optional, so a `Stamp? bullet` left unset loads into a
 /// `Sound? bullet` losing nothing — the load has nothing to say about it.
 /// Reporting it `Dropped` would flag every entity that never chose an asset.
 #[test]
@@ -437,32 +437,32 @@ fn a_null_asset_field_retyped_to_another_kind_reports_nothing() {
     assert!(report.entries.is_empty(), "nothing was lost: {report:?}");
 }
 
-/// Prefabs held in memory, by asset id.
+/// Stamps held in memory, by asset id.
 #[derive(Clone, Default)]
-struct Prefabs(std::collections::HashMap<AssetUUID, khora_data::scene::SceneRecord>);
+struct Stamps(std::collections::HashMap<AssetUUID, khora_data::scene::SceneRecord>);
 
-impl khora_data::scene::PrefabSource for Prefabs {
-    fn prefab(&self, id: AssetUUID) -> Result<khora_data::scene::SceneRecord, String> {
+impl khora_data::scene::StampSource for Stamps {
+    fn stamp(&self, id: AssetUUID) -> Result<khora_data::scene::SceneRecord, String> {
         self.0
             .get(&id)
             .cloned()
-            .ok_or_else(|| format!("no prefab {id}"))
+            .ok_or_else(|| format!("no stamp {id}"))
     }
 }
 
-/// The asset an `Armory` prefab's `bullet` held while it was a `Sound?`.
+/// The asset an `Armory` stamp's `bullet` held while it was a `Sound?`.
 fn the_old_sound() -> AssetUUID {
     AssetUUID::new_v5("assets/old-sound")
 }
 
-/// A scene saved while `Armory.bullet` was a `Sound?` — an instance of the
-/// `Armory` prefab `prefab`, as that prefab was then (`bullet` the old
-/// sound, left as the prefab had it), and an entity of the scene's own
+/// A scene saved while `Armory.bullet` was a `Sound?` — an imprint of the
+/// `Armory` stamp `stamp`, as that stamp was then (`bullet` the old
+/// sound, left as the stamp had it), and an entity of the scene's own
 /// holding an `Armory`, so the scene's file declares the component — and
-/// the prefab as it is now: re-saved since, under `Prefab? bullet`, holding
-/// the prefab `chosen("bullet")`. The scene file, the prefabs as they are
-/// now, and the instance root's id.
-fn a_scene_older_than_its_prefab(prefab: AssetUUID) -> (SceneFile, Prefabs, PersistentId) {
+/// the stamp as it is now: re-saved since, under `Stamp? bullet`, holding
+/// the stamp `chosen("bullet")`. The scene file, the stamps as they are
+/// now, and the imprint root's id.
+fn a_scene_older_than_its_stamp(stamp: AssetUUID) -> (SceneFile, Stamps, PersistentId) {
     let (mut then, id) = armory(true);
     let key = then.components().key_named("Armory").expect("registered");
     then.relayout(key, armory_with_bullet_of(kinds::SOUND))
@@ -474,79 +474,75 @@ fn a_scene_older_than_its_prefab(prefab: AssetUUID) -> (SceneFile, Prefabs, Pers
         "bullet",
         held(the_old_sound(), kinds::SOUND),
     );
-    let mut prefabs_then = Prefabs::default();
-    prefabs_then.0.insert(
-        prefab,
-        khora_data::scene::capture_subtree(&then, root).expect("the prefab captures"),
+    let mut stamps_then = Stamps::default();
+    stamps_then.0.insert(
+        stamp,
+        khora_data::scene::capture_subtree(&then, root).expect("the stamp captures"),
     );
 
     let mut scene = World::new();
-    let instance = khora_data::scene::instantiate_prefab(&mut scene, prefab, &prefabs_then)
-        .unwrap_or_else(|e| panic!("the prefab instantiates: {e:?}"));
-    let instance = scene.persistent_id(instance).expect("an id");
+    let imprint = khora_data::scene::lay_stamp(&mut scene, stamp, &stamps_then)
+        .unwrap_or_else(|e| panic!("the stamp instantiates: {e:?}"));
+    let imprint = scene.persistent_id(imprint).expect("an id");
     let key = scene.components().key_named("Armory").expect("registered");
     let own = scene.spawn(Transform::from_translation(Vec3::new(2.0, 0.0, 0.0)));
     scene
         .add_runtime_component(own, key, &ScriptValue::Struct(Vec::new()))
         .expect("attaches");
     scene.mark_authored(own).expect("authored");
-    let file = SerializationService::with_prefabs(std::sync::Arc::new(prefabs_then))
+    let file = SerializationService::with_stamps(std::sync::Arc::new(stamps_then))
         .save_world(&scene, SerializationGoal::EditorInterchange)
         .unwrap_or_else(|e| panic!("the scene saves: {e:?}"));
 
     let (now, id) = armory(true);
-    let mut prefabs_now = Prefabs::default();
-    prefabs_now.0.insert(
-        prefab,
+    let mut stamps_now = Stamps::default();
+    stamps_now.0.insert(
+        stamp,
         khora_data::scene::capture_subtree(&now, now.entity_with_id(id).expect("alive"))
-            .expect("the prefab captures"),
+            .expect("the stamp captures"),
     );
-    (on_disk(&file), prefabs_now, instance)
+    (on_disk(&file), stamps_now, imprint)
 }
 
-/// **An instance keeps the asset its prefab holds** when its scene was saved
-/// while the field had another kind: the prefab, re-saved since under
-/// `Prefab? bullet`, holds a prefab, and the world declares `Prefab? bullet`
+/// **An imprint keeps the asset its stamp holds** when its scene was saved
+/// while the field had another kind: the stamp, re-saved since under
+/// `Stamp? bullet`, holds a stamp, and the world declares `Stamp? bullet`
 /// as the script now does — the scene's stale `Sound?` declaration is no
-/// reason to drop what the prefab's own declaration says it is.
+/// reason to drop what the stamp's own declaration says it is.
 #[test]
-fn an_instance_keeps_the_asset_its_prefab_holds_under_a_scene_declaring_another_kind() {
-    let prefab = AssetUUID::new_v5("prefabs/armory");
-    let (file, prefabs, instance) = a_scene_older_than_its_prefab(prefab);
+fn an_imprint_keeps_the_asset_its_stamp_holds_under_a_scene_declaring_another_kind() {
+    let stamp = AssetUUID::new_v5("stamps/armory");
+    let (file, stamps, imprint) = a_scene_older_than_its_stamp(stamp);
     let (mut world, _) = armory(false);
-    let report = SerializationService::with_prefabs(std::sync::Arc::new(prefabs))
+    let report = SerializationService::with_stamps(std::sync::Arc::new(stamps))
         .load_world(&file, &mut world)
         .unwrap_or_else(|e| panic!("the scene loads: {e:?}"));
-    let root = world
-        .entity_with_id(instance)
-        .expect("the instance is back");
+    let root = world.entity_with_id(imprint).expect("the imprint is back");
     assert_eq!(
         field_of(&world, root, "Armory", "bullet"),
         Some(chosen_value("bullet")),
-        "the prefab's `Prefab? bullet` into the world's `Prefab? bullet`: report {report:?}"
+        "the stamp's `Stamp? bullet` into the world's `Stamp? bullet`: report {report:?}"
     );
 }
 
-/// **An instance puts no asset its prefab holds into a field its scene
+/// **An imprint puts no asset its stamp holds into a field its scene
 /// declares of another kind**: loaded into a world that never declared
-/// `Armory`, the scene's `Sound? bullet` is registered — and the prefab its
-/// prefab now holds must not land in it, as a scene's own `Prefab?` value
+/// `Armory`, the scene's `Sound? bullet` is registered — and the stamp its
+/// stamp now holds must not land in it, as a scene's own `Stamp?` value
 /// does not.
 #[test]
-fn an_instance_puts_no_prefab_into_a_field_its_scene_declares_a_sound() {
-    let prefab = AssetUUID::new_v5("prefabs/armory");
-    let (file, prefabs, instance) = a_scene_older_than_its_prefab(prefab);
+fn an_imprint_puts_no_stamp_into_a_field_its_scene_declares_a_sound() {
+    let stamp = AssetUUID::new_v5("stamps/armory");
+    let (file, stamps, imprint) = a_scene_older_than_its_stamp(stamp);
     let mut world = World::new();
-    let report = SerializationService::with_prefabs(std::sync::Arc::new(prefabs))
+    let report = SerializationService::with_stamps(std::sync::Arc::new(stamps))
         .load_world(&file, &mut world)
         .unwrap_or_else(|e| panic!("the scene loads: {e:?}"));
-    let root = world
-        .entity_with_id(instance)
-        .expect("the instance is back");
+    let root = world.entity_with_id(imprint).expect("the imprint is back");
     let ty = type_of(&world, "Armory", "bullet");
     let value = field_of(&world, root, "Armory", "bullet");
     assert!(
         !(ty == Some(optional(kinds::SOUND)) && value == Some(chosen_value("bullet"))),
-        "a prefab in a `Sound?` field: {ty:?} = {value:?}, report {report:?}"
+        "a stamp in a `Sound?` field: {ty:?} = {value:?}, report {report:?}"
     );
 }

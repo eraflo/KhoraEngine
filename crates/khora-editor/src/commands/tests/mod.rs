@@ -22,12 +22,12 @@ mod load_problems;
 mod material;
 mod menu_requests;
 mod play_edits_of_declared_fields;
-mod prefab;
-mod prefab_apply;
-mod prefab_apply_of_declared_fields;
 mod save_problems;
 mod scene_loads;
 mod scene_save_as;
+mod stamp;
+mod stamp_apply;
+mod stamp_apply_of_declared_fields;
 mod transport;
 mod writes_index_off_the_frame;
 

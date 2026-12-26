@@ -23,7 +23,7 @@ engine's language.
 What that means today:
 
 - **Memory-safe.** A script reaches only its own values and what the engine
-  hands it; a mistake (an index out of range, a `null` prefab) stops that turn
+  hands it; a mistake (an index out of range, a `null` stamp) stops that turn
   and undoes it, never the game.
 - **Bounded.** A script runs on **fuel**, a count of instructions the frame can
   afford, and stops only at clean places in its code, its **safepoints** — so
@@ -135,7 +135,7 @@ language can say.
 | `FixedUpdate()` / `_physics_process` | `FixedUpdate(float dt)` |
 | `[SerializeField]` / `@export` | every field — the Inspector edits it |
 | `GetComponent<T>()` / `get_node` | `e.Get(T)` — a copy; write with `e.Set(T { … })` |
-| `Instantiate(prefab)` / `instantiate()` | `Spawn(prefab, at: p)` — returns the new entity |
+| `Instantiate(stamp)` / `instantiate()` | `Spawn(stamp, at: p)` — returns the new entity |
 | coroutines, `yield return new WaitForSeconds` / `await` timers | `async` members and `await 0.5s`; `every 2s { … }`, `after 1s { … }` |
 | `SendMessage` / signals | `event`s, raised on an entity — heard on the next frame |
 | a state machine you write by hand | `state` blocks and `become` |

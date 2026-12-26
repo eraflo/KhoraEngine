@@ -23,8 +23,8 @@ use crate::ecs::entity::EntityId;
 use std::collections::HashSet;
 
 pub use super::inspected::{
-    ComponentJson, ComponentOverride, InspectedEntity, InspectedPrefab, PrefabApplyScope,
-    PropertyEdit,
+    ComponentJson, ComponentOverride, InspectedEntity, InspectedImprint, PropertyEdit,
+    StampApplyScope,
 };
 
 /// The active gizmo tool in the viewport toolbar.

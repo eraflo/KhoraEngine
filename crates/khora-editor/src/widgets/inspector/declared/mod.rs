@@ -29,12 +29,12 @@ use std::collections::HashMap;
 
 use khora_sdk::editor_ui::{
     DeclaredCard, DeclaredCardKind, EditorRequest, EditorState, FontFamilyHint, InspectedEntity,
-    InspectedPrefab, PrefabApplyScope, PropertyEdit, SceneNode, TextAlign, UiBuilder, UiTheme,
+    InspectedImprint, PropertyEdit, SceneNode, StampApplyScope, TextAlign, UiBuilder, UiTheme,
 };
 use khora_sdk::khora_core::script::ScriptValue;
 use khora_sdk::prelude::ecs::EntityId;
 
-use super::card::{render_card, CardAction, CardHead, CardPrefab};
+use super::card::{render_card, CardAction, CardHead, CardStamp};
 use super::display::icon_for_domain_tag;
 use super::walker::{FieldAction, Marks};
 use crate::widgets::{Column, Painter};
@@ -80,34 +80,34 @@ pub fn scene_names(roots: &[SceneNode]) -> HashMap<EntityId, String> {
     names
 }
 
-/// Returns the prefab's fields of the declared component `name`.
-fn prefab_fields<'p>(
-    prefab: &'p InspectedPrefab,
+/// Returns the stamp's fields of the declared component `name`.
+fn stamp_fields<'p>(
+    stamp: &'p InspectedImprint,
     name: &str,
 ) -> Option<&'p [(String, ScriptValue)]> {
-    prefab
-        .prefab_declared
+    stamp
+        .stamp_declared
         .iter()
         .find(|(component, _)| component == name)
         .map(|(_, fields)| fields.as_slice())
 }
 
-/// Returns the prefab's value of the field `field` of `name`.
-fn prefab_field<'p>(
-    prefab: &'p InspectedPrefab,
+/// Returns the stamp's value of the field `field` of `name`.
+fn stamp_field<'p>(
+    stamp: &'p InspectedImprint,
     name: &str,
     field: &str,
 ) -> Option<&'p ScriptValue> {
-    prefab_fields(prefab, name)?
+    stamp_fields(stamp, name)?
         .iter()
         .find(|(known, _)| known == field)
         .map(|(_, value)| value)
 }
 
-/// Returns the edits that bring `name` back to its prefab's: each overridden
-/// field set back — or, where the instance added it, the component taken off.
-fn reverted(entity: EntityId, name: &str, prefab: &InspectedPrefab) -> Vec<PropertyEdit> {
-    let added = prefab
+/// Returns the edits that bring `name` back to its stamp's: each overridden
+/// field set back — or, where the imprint added it, the component taken off.
+fn reverted(entity: EntityId, name: &str, stamp: &InspectedImprint) -> Vec<PropertyEdit> {
+    let added = stamp
         .components
         .iter()
         .any(|component| component.type_name == name && component.added);
@@ -117,7 +117,7 @@ fn reverted(entity: EntityId, name: &str, prefab: &InspectedPrefab) -> Vec<Prope
             component: name.to_owned(),
         }];
     }
-    prefab
+    stamp
         .fields_of(name)
         .iter()
         .filter_map(|path| {
@@ -126,16 +126,16 @@ fn reverted(entity: EntityId, name: &str, prefab: &InspectedPrefab) -> Vec<Prope
                 entity,
                 component: name.to_owned(),
                 field: field.clone(),
-                value: prefab_field(prefab, name, field)?.clone(),
+                value: stamp_field(stamp, name, field)?.clone(),
             })
         })
         .collect()
 }
 
-/// Returns the edits that restore `name`, which the instance removed: added
-/// again, each field given the prefab's value.
-pub fn restored(entity: EntityId, name: &str, prefab: &InspectedPrefab) -> Vec<PropertyEdit> {
-    let Some(fields) = prefab_fields(prefab, name) else {
+/// Returns the edits that restore `name`, which the imprint removed: added
+/// again, each field given the stamp's value.
+pub fn restored(entity: EntityId, name: &str, stamp: &InspectedImprint) -> Vec<PropertyEdit> {
+    let Some(fields) = stamp_fields(stamp, name) else {
         return Vec::new();
     };
     let mut edits = vec![PropertyEdit::AddDeclared {
@@ -166,7 +166,7 @@ pub fn render_declared_cards(
 ) {
     let (ui, theme) = (&mut *p.ui, p.theme);
     let entity = inspected.entity;
-    let prefab = inspected.prefab.as_ref();
+    let stamp = inspected.stamp.as_ref();
     // What every asset slot of the cards names and offers: the browser's
     // list as it stands this frame, and the epoch a drag of it is stamped
     // with.
@@ -181,20 +181,20 @@ pub fn render_declared_cards(
         reveal: None,
     });
     for card in &inspected.declared {
-        let overridden: Vec<Vec<String>> = prefab
-            .map(|prefab| prefab.fields_of(&card.name).to_vec())
+        let overridden: Vec<Vec<String>> = stamp
+            .map(|stamp| stamp.fields_of(&card.name).to_vec())
             .unwrap_or_default();
-        let card_prefab = prefab.map(|prefab| CardPrefab {
+        let card_stamp = stamp.map(|stamp| CardStamp {
             overrides: overridden.len(),
-            added: prefab
+            added: stamp
                 .components
                 .iter()
                 .any(|component| component.type_name == card.name && component.added),
-            can_apply: !prefab.read_only,
+            can_apply: !stamp.read_only,
         });
         let icon = icon_for_domain_tag(Some(card.domain.index() as u8));
         let mut marks =
-            Marks::new(&overridden).read_only(prefab.is_some_and(|prefab| prefab.read_only));
+            Marks::new(&overridden).read_only(stamp.is_some_and(|stamp| stamp.read_only));
         let mut changed: Vec<(String, ScriptValue)> = Vec::new();
         let action = render_card(
             &mut Painter {
@@ -208,7 +208,7 @@ pub fn render_declared_cards(
                 icon,
                 category: kind_tag(card.kind),
                 removable: !card.read_only,
-                prefab: card_prefab.filter(|_| !card.read_only),
+                stamp: card_stamp.filter(|_| !card.read_only),
             },
             state,
             &mut |body| {
@@ -258,7 +258,7 @@ pub fn render_declared_cards(
                 FieldAction::Revert(path) => {
                     let value = path
                         .first()
-                        .and_then(|field| Some((field, prefab_field(prefab?, &card.name, field)?)));
+                        .and_then(|field| Some((field, stamp_field(stamp?, &card.name, field)?)));
                     if let Some((field, value)) = value {
                         edits.push(PropertyEdit::SetDeclaredField {
                             entity,
@@ -269,9 +269,9 @@ pub fn render_declared_cards(
                     }
                 }
                 FieldAction::Apply(path) => {
-                    state.push_request(EditorRequest::ApplyToPrefab {
+                    state.push_request(EditorRequest::ApplyToStamp {
                         entity,
-                        scope: PrefabApplyScope::Field {
+                        scope: StampApplyScope::Field {
                             type_name: card.name.clone(),
                             path,
                         },
@@ -285,14 +285,14 @@ pub fn render_declared_cards(
                 component: card.name.clone(),
             }),
             Some(CardAction::Revert) => {
-                if let Some(prefab) = prefab {
-                    edits.extend(reverted(entity, &card.name, prefab));
+                if let Some(stamp) = stamp {
+                    edits.extend(reverted(entity, &card.name, stamp));
                 }
             }
             Some(CardAction::Apply) => {
-                state.push_request(EditorRequest::ApplyToPrefab {
+                state.push_request(EditorRequest::ApplyToStamp {
                     entity,
-                    scope: PrefabApplyScope::Component {
+                    scope: StampApplyScope::Component {
                         type_name: card.name.clone(),
                     },
                 });

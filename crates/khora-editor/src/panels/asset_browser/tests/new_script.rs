@@ -515,7 +515,7 @@ fn a_script_named_like_an_engine_component_still_compiles_in_the_engine() {
 fn a_script_named_like_an_asset_kind_still_compiles() {
     let mut refused = Vec::new();
     for typed in [
-        "prefab", "sound", "material", "mesh", "texture", "scene", "font",
+        "stamp", "sound", "material", "mesh", "texture", "scene", "font",
     ] {
         let (mut panel, state) = browsing(a_small_project());
         panel.start_new_script("scripts");

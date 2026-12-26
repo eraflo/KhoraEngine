@@ -196,8 +196,8 @@ pub(super) fn render_node(
             pending.set(Some(EditorAction::Duplicate(entity)));
             menu.close_menu();
         }
-        if menu.button("Save as Prefab…") {
-            pending.set(Some(EditorAction::SaveAsPrefab(entity)));
+        if menu.button("Save as Stamp…") {
+            pending.set(Some(EditorAction::SaveAsStamp(entity)));
             menu.close_menu();
         }
         if menu.button("Save Material as .kmat") {

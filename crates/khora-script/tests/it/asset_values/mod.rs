@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Asset references: `Prefab? bullet;`.
+//! Asset references: `Stamp? bullet;`.
 //!
-//! Six kinds, each a type of its own — `Prefab`, `Sound`, `Material`, `Mesh`,
+//! Six kinds, each a type of its own — `Stamp`, `Sound`, `Material`, `Mesh`,
 //! `Texture`, `Scene` — recognised before a struct of that name could be,
 //! wherever a type is written. The value is the asset's identity, its
 //! `AssetUUID`; the kind is static, the type's alone.
@@ -38,7 +38,7 @@ use khora_script::{compile_module, Arena, CompileOutcome, Diagnostic, Host, Memo
 
 /// The six spellings, each with the kind its fields declare.
 const KINDS: [&str; 7] = [
-    "Prefab", "Sound", "Material", "Mesh", "Texture", "Scene", "Font",
+    "Stamp", "Sound", "Material", "Mesh", "Texture", "Scene", "Font",
 ];
 
 fn compile(source: &str) -> CompileOutcome {
@@ -129,10 +129,10 @@ fn script_asset(uuid: AssetUUID, kind: AssetKind) -> ScriptAsset {
     ScriptAsset::new(NamedAsset::asset(uuid, kind))
 }
 
-/// The prefab `uuid` as a register holds it, through the engine's bridge — the
+/// The stamp `uuid` as a register holds it, through the engine's bridge — the
 /// way a field the inspector set reaches a script.
 fn asset(uuid: AssetUUID) -> Value {
-    asset_of(uuid, kinds::PREFAB)
+    asset_of(uuid, kinds::STAMP)
 }
 
 /// The asset `uuid` of `kind` as a register holds it, through the engine's bridge.

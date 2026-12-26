@@ -43,7 +43,7 @@ pub const ENGINE_MODULE: &str = khora_io::script::mirror::MIRROR_MODULE;
 /// Returns whether `name` is the engine's, so no script may declare a type by it.
 ///
 /// The engine's names are its components' (current, former or retired), its
-/// asset kinds' (`Prefab`, `Sound`, …) and the events it raises (`Touched`, …),
+/// asset kinds' (`Stamp`, `Sound`, …) and the events it raises (`Touched`, …),
 /// which every module has in scope. The match is exact, as Ergon names are.
 pub fn is_engine_name(name: &str) -> bool {
     is_component_or_event_name(name)

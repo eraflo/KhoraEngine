@@ -7,7 +7,7 @@
 //     http://www.apache.org/licenses/LICENSE-2.0
 
 //! The JSON walker that draws a component's fields, a widget per shape of
-//! value, marking the rows that override the prefab.
+//! value, marking the rows that override the stamp.
 
 use khora_sdk::editor_ui::{Icon, UiBuilder, UiTheme};
 use khora_sdk::khora_core::problems::{Problem, ProblemSeverity};
@@ -31,13 +31,13 @@ use super::renderers::{
 /// What a field row asks of its component, beyond its own value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldAction {
-    /// Put the prefab's value back at this path.
+    /// Put the stamp's value back at this path.
     Revert(Vec<String>),
-    /// Write this path's value into the prefab.
+    /// Write this path's value into the stamp.
     Apply(Vec<String>),
 }
 
-/// The fields of a component that override its prefab, and what the rows
+/// The fields of a component that override its stamp, and what the rows
 /// that show them were asked to do.
 ///
 /// A row is marked when the field it shows is overridden, or holds one that
@@ -45,8 +45,8 @@ pub enum FieldAction {
 #[derive(Default)]
 pub struct Marks<'a> {
     overridden: &'a [Vec<String>],
-    /// Whether a marked row offers to apply its field to the prefab: an
-    /// imported prefab takes no changes.
+    /// Whether a marked row offers to apply its field to the stamp: an
+    /// imported stamp takes no changes.
     no_apply: bool,
     path: Vec<String>,
     /// The component's own problems on this entity, each painted under the
@@ -92,7 +92,7 @@ impl<'a> Marks<'a> {
         }
     }
 
-    /// Returns the same marks, offering no Apply when `read_only`: the prefab
+    /// Returns the same marks, offering no Apply when `read_only`: the stamp
     /// of an imported file.
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.no_apply = read_only;
@@ -128,7 +128,7 @@ impl<'a> Marks<'a> {
     }
 
     /// Marks the row of the top-level `field`, drawn at `top`, when it
-    /// overrides the prefab's.
+    /// overrides the stamp's.
     ///
     /// For a card whose rows another walker draws.
     pub(crate) fn mark_field(
@@ -146,7 +146,7 @@ impl<'a> Marks<'a> {
     }
 
     /// Marks the slot of a component that is itself a reference, drawn at
-    /// `top`, when its `form` overrides the prefab's.
+    /// `top`, when its `form` overrides the stamp's.
     ///
     /// A local value's fields are marked on their own rows: its slot is
     /// marked only when the form itself differs.
@@ -201,11 +201,11 @@ impl<'a> Marks<'a> {
         let actions = &mut self.actions;
         let no_apply = self.no_apply;
         ui.context_menu_last(&mut |menu| {
-            if menu.button("Revert to prefab") {
+            if menu.button("Revert to stamp") {
                 actions.push(FieldAction::Revert(path.clone()));
                 menu.close_menu();
             }
-            if !no_apply && menu.button("Apply to prefab") {
+            if !no_apply && menu.button("Apply to stamp") {
                 actions.push(FieldAction::Apply(path.clone()));
                 menu.close_menu();
             }
@@ -213,7 +213,7 @@ impl<'a> Marks<'a> {
     }
 }
 
-/// Renders a component's value, marking the rows that override its prefab;
+/// Renders a component's value, marking the rows that override its stamp;
 /// returns whether a leaf changed.
 ///
 /// What the marked rows were asked is gathered in `marks`. On `true` the
@@ -467,7 +467,7 @@ fn render_asset_slot(
         Held::Local(variant) => Some(variant.to_owned()),
         _ => None,
     };
-    // The form the reference is in: what a prefab override of a component
+    // The form the reference is in: what a stamp override of a component
     // that is itself a reference is listed under.
     let form = value
         .as_object()

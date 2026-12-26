@@ -27,15 +27,15 @@ use khora_core::script::ScriptValue;
 use khora_data::ecs::{FieldKind, SemanticDomain, Transform};
 use khora_data::scene::record::{ReportEntry, ReportKind};
 use khora_data::scene::{
-    capture_save, capture_subtree, collapse, compose_reporting, expand_reporting,
-    instantiate_prefab, prepare_game, SaveRecord,
+    capture_save, capture_subtree, collapse, compose_reporting, expand_reporting, lay_stamp,
+    prepare_game, SaveRecord,
 };
 
 use super::declared_components::{
     attach, declare, declare_both, field, field_of, health_fields, mood_fields, set_field,
 };
-use super::prefab_sample::{save, Library};
 use super::renames::Stamina;
+use super::stamp_sample::{save, Library};
 use super::*;
 
 /// A scene played: the scene as captured, the save of the run, and the
@@ -521,7 +521,7 @@ fn a_change_to_an_entity_the_scene_lost_is_reported_only_as_removed_from_scene()
     );
 }
 
-/// The prefab `Pack`: one entity holding a `Stamina`, its file written under
+/// The stamp `Pack`: one entity holding a `Stamina`, its file written under
 /// `Stamina.reserve`'s former name `points`.
 fn pack_written_before_the_rename() -> SceneRecord {
     let mut world = World::new();
@@ -549,18 +549,18 @@ fn says_points_was_renamed(report: &[ReportEntry]) -> bool {
     })
 }
 
-/// Coverage: **expanding an instance reports what reading its prefab
-/// adapted.** A scene holds an instance of `Pack`, whose file predates the
+/// Coverage: **expanding an imprint reports what reading its stamp
+/// adapted.** A scene holds an imprint of `Pack`, whose file predates the
 /// field's rename: expanding it reads `points` as `reserve`, and says so.
 #[test]
-fn expanding_an_instance_reports_what_reading_its_prefab_adapted() {
+fn expanding_an_imprint_reports_what_reading_its_stamp_adapted() {
     let pack_id = AssetUUID::new();
     let library = Library::default().with(pack_id, pack_written_before_the_rename());
     let mut scene = World::new();
-    instantiate_prefab(&mut scene, pack_id, &library)
+    lay_stamp(&mut scene, pack_id, &library)
         .unwrap_or_else(|e| panic!("the pack instantiates: {e}"));
     let record = save(&scene, &library);
-    assert!(!record.instances.is_empty(), "the scene links to the pack");
+    assert!(!record.imprints.is_empty(), "the scene links to the pack");
 
     let (_, report) =
         expand_reporting(&record, &library).unwrap_or_else(|e| panic!("expands: {e}"));
@@ -570,20 +570,20 @@ fn expanding_an_instance_reports_what_reading_its_prefab_adapted() {
     );
 }
 
-/// **Expanding a nested instance reports what reading its prefab adapted.**
-/// A scene holds a `Crate`, a prefab holding an instance of `Pack`, whose file
+/// **Expanding a nested imprint reports what reading its stamp adapted.**
+/// A scene holds a `Crate`, a stamp holding an imprint of `Pack`, whose file
 /// predates the field's rename. Expanding the scene reads `points` as
 /// `reserve` in the nested pack, as it does for a pack in the scene itself,
 /// and says so.
 #[test]
-fn expanding_a_nested_instance_reports_what_reading_its_prefab_adapted() {
+fn expanding_a_nested_imprint_reports_what_reading_its_stamp_adapted() {
     let pack_id = AssetUUID::new();
     let library = Library::default().with(pack_id, pack_written_before_the_rename());
 
     let mut outer = World::new();
     let root = outer.spawn(Transform::identity());
     outer.mark_authored(root).expect("authored");
-    let nested = instantiate_prefab(&mut outer, pack_id, &library)
+    let nested = lay_stamp(&mut outer, pack_id, &library)
         .unwrap_or_else(|e| panic!("the pack instantiates: {e}"));
     outer.set_parent(nested, Some(root));
     let crate_record = collapse(
@@ -592,14 +592,14 @@ fn expanding_a_nested_instance_reports_what_reading_its_prefab_adapted() {
     )
     .unwrap_or_else(|e| panic!("the crate collapses: {e}"));
     assert!(
-        !crate_record.instances.is_empty(),
+        !crate_record.imprints.is_empty(),
         "the crate links to the pack"
     );
     let crate_id = AssetUUID::new();
     let library = library.with(crate_id, crate_record);
 
     let mut scene = World::new();
-    instantiate_prefab(&mut scene, crate_id, &library)
+    lay_stamp(&mut scene, crate_id, &library)
         .unwrap_or_else(|e| panic!("the crate instantiates: {e}"));
     let record = save(&scene, &library);
 

@@ -32,9 +32,9 @@ where
     from_value(&written).unwrap_or_else(|e| panic!("reads back from {written:?}: {e}"))
 }
 
-/// The script value naming the prefab `uuid`.
-fn prefab(uuid: AssetUUID) -> ScriptValue {
-    ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kinds::PREFAB)))
+/// The script value naming the stamp `uuid`.
+fn stamp(uuid: AssetUUID) -> ScriptValue {
+    ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(uuid, kinds::STAMP)))
 }
 
 fn entity(index: u32, generation: u32) -> EntityId {
@@ -290,7 +290,7 @@ fn script_asset(uuid: AssetUUID, kind: AssetKind, form: ReferenceForm) -> Script
 fn an_asset_reference_is_an_asset_value_wherever_it_sits() {
     let bullet = script_asset(
         AssetUUID::from_bytes([0x1a; 16]),
-        kinds::PREFAB,
+        kinds::STAMP,
         ReferenceForm::Asset,
     );
     let asset = ScriptValue::Asset(bullet);
@@ -322,7 +322,7 @@ fn a_bare_uuid_writes_as_its_text_and_reads_back_from_text_or_an_asset() {
     for uuid in [
         AssetUUID::from_bytes([0; 16]),
         AssetUUID::from_bytes([0xff; 16]),
-        AssetUUID::new_v5("prefabs/bullet.kprefab"),
+        AssetUUID::new_v5("stamps/bullet.kstamp"),
     ] {
         let text = ScriptValue::Str(uuid.to_string());
         assert_eq!(to_value(&uuid).expect("writes"), text);
@@ -347,7 +347,7 @@ fn an_asset_reference_round_trips() {
     for asset in [
         script_asset(
             AssetUUID::from_bytes([0; 16]),
-            kinds::PREFAB,
+            kinds::STAMP,
             ReferenceForm::Asset,
         ),
         script_asset(
@@ -379,7 +379,7 @@ fn an_asset_reference_round_trips() {
 /// hold one, alone or named.
 #[test]
 fn a_script_value_holding_an_asset_round_trips() {
-    let value = prefab(AssetUUID::from_bytes([0x42; 16]));
+    let value = stamp(AssetUUID::from_bytes([0x42; 16]));
     assert_eq!(round_trip(&value), value);
     let named = vec![("bullet".to_owned(), value)];
     assert_eq!(round_trip(&named), named);
@@ -406,7 +406,7 @@ fn an_asset_is_read_only_from_an_asset_value() {
     assert!(from_value::<AssetUUID>(&ScriptValue::Entity(entity(1, 0))).is_err());
     assert!(from_value::<AssetUUID>(&ScriptValue::Int(3)).is_err());
     assert!(from_value::<AssetUUID>(&ScriptValue::Str("bullet".to_owned())).is_err());
-    assert!(from_value::<EntityId>(&prefab(uuid)).is_err());
+    assert!(from_value::<EntityId>(&stamp(uuid)).is_err());
 }
 
 /// **The engine's math types round trip** — a script value already holds

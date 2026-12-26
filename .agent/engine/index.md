@@ -55,10 +55,10 @@ during Research and Implement. Replaces the former per-domain "expert" agents.
 | [`physics`](./reference/physics.md) | Rapier3D, rigid bodies, colliders, CCD, the physics family/flow. |
 | [`audio`](./reference/audio.md) | CPAL devices, the audio family (spatial mixing), audio flow. |
 | [`math`](./reference/math.md) | `khora_core::math`, explicit SIMD, numerical correctness. |
-| [`ecs-data`](./reference/ecs-data.md) | CRPECS, storage, queries, SoA/AGDF layout, component registration, residencies — and **persistence**: scene records, `PersistentId`, encodings/snapshot, atomic load + `LoadReport`, game saves, prefab links. |
+| [`ecs-data`](./reference/ecs-data.md) | CRPECS, storage, queries, SoA/AGDF layout, component registration, residencies — and **persistence**: scene records, `PersistentId`, encodings/snapshot, atomic load + `LoadReport`, game saves, stamp links. |
 | [`scripting`](./reference/scripting.md) | Ergon — the language, VM, fuel/safepoints, resume tiers, hot-reload, the script family, script state in saves. |
 | [`control-gorna`](./reference/control-gorna.md) | DCC, GORNA protocol/replay, the arbiter, cost book, frame governor, the scheduler (layers, waves), adaptation modes. |
-| [`editor-ui-ux`](./reference/editor-ui-ux.md) | khora-editor panels, inspector (prefab overrides), gizmos, dock, scene I/O — design via `/impeccable`. |
+| [`editor-ui-ux`](./reference/editor-ui-ux.md) | khora-editor panels, inspector (stamp overrides), gizmos, dock, scene I/O — design via `/impeccable`. |
 | [`api-ux`](./reference/api-ux.md) | khora-sdk public ergonomics, builder/type-state, game save/load surface, shipped-game seal. |
 | [`documentation`](./reference/documentation.md) | The docs site (Astro Starlight over `docs/src`), its workflow, rustdoc, figures. |
 | [`deprecation`](./reference/deprecation.md) | API modernization, dead-code removal. |

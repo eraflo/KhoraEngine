@@ -217,7 +217,7 @@ fn a_fixed_field_no_longer_shows_what_the_load_found_unusable() {
             domain: None,
             value: camera_json(&world, entity),
         }],
-        prefab: None,
+        stamp: None,
         declared: Vec::new(),
     };
     let theme = theme();

@@ -99,10 +99,10 @@ fn a_component_field_of_each_asset_kind_is_declared_and_starts_null() {
 /// written with.
 #[test]
 fn an_asset_field_may_default_to_null() {
-    let program = build("behavior Gun { Prefab? bullet = null; }");
+    let program = build("behavior Gun { Stamp? bullet = null; }");
     assert_eq!(
         field_of(declared(&program, "Gun"), "bullet"),
-        (optional_asset("Prefab"), ScriptValue::Null)
+        (optional_asset("Stamp"), ScriptValue::Null)
     );
 }
 

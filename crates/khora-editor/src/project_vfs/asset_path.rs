@@ -319,7 +319,7 @@ mod tests {
         ] {
             let got = new_name_from(name, "fallback");
             assert_eq!(got, made, "{name:?}");
-            for file in [got.clone(), format!("{got}.kprefab")] {
+            for file in [got.clone(), format!("{got}.kstamp")] {
                 assert!(check_new_name(&file).is_ok(), "{name:?} gives {file:?}");
             }
         }

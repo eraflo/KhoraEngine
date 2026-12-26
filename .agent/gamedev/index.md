@@ -47,7 +47,7 @@ On-demand knowledge per domain. Load the one the task touches; consult it during
 |---|---|
 | [`ergon`](./reference/ergon.md) | Ergon — behaviors, components, systems, events, queries, input actions. |
 | [`gameplay`](./reference/gameplay.md) | Gameplay across Ergon and Rust: entities, input, physics, which families run. |
-| [`scene-design`](./reference/scene-design.md) | Scenes in the editor, lighting, materials, prefabs, game UI — design via `/impeccable`. |
+| [`scene-design`](./reference/scene-design.md) | Scenes in the editor, lighting, materials, stamps, game UI — design via `/impeccable`. |
 
 ## Skills — [`skills/`](./skills/)
 

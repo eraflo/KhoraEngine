@@ -151,16 +151,16 @@ impl Machine {
                 host.components.observe(&command);
                 host.commands.push(command);
             }
-            Instruction::SpawnPrefab {
+            Instruction::SpawnStamp {
                 dst,
-                prefab,
+                stamp,
                 position,
                 facing,
                 spawn,
                 base,
                 ..
             } => {
-                let prefab = self.spawned_prefab(program, host, prefab, spawn)?;
+                let stamp = self.spawned_stamp(program, host, stamp, spawn)?;
                 let at = match self.read(position)? {
                     Value::Vec3(at) => at,
                     other => return Err(mismatch("Vec3", other)),
@@ -174,9 +174,9 @@ impl Machine {
                 // Reserved last: a spawn that faults takes no id.
                 let entity = host.reserver.reserve();
                 self.write(dst, Value::Entity(entity))?;
-                let command = WorldCommand::SpawnPrefab {
+                let command = WorldCommand::SpawnStamp {
                     entity,
-                    prefab,
+                    stamp,
                     position: at,
                     rotation,
                     components,
@@ -297,42 +297,42 @@ impl Machine {
         Ok(())
     }
 
-    /// Reads the prefab in `prefab`, refusing `null` and a prefab the host
+    /// Reads the stamp in `stamp`, refusing `null` and a stamp the host
     /// does not hold.
-    fn spawned_prefab(
+    fn spawned_stamp(
         &self,
         program: &Program,
         host: &Host,
-        prefab: Reg,
+        stamp: Reg,
         spawn: u32,
     ) -> Result<AssetUUID, Fault> {
         let what = || {
             program
                 .spawns
                 .get(spawn as usize)
-                .and_then(|plan| plan.prefab.as_deref())
-                .unwrap_or("this prefab")
+                .and_then(|plan| plan.stamp.as_deref())
+                .unwrap_or("this stamp")
         };
-        let prefab = match self.read(prefab)? {
-            Value::Asset(prefab) if prefab.kind() == kinds::PREFAB => prefab,
-            Value::Asset(other) => return Err(kind_mismatch("Prefab", other)),
+        let stamp = match self.read(stamp)? {
+            Value::Asset(stamp) if stamp.kind() == kinds::STAMP => stamp,
+            Value::Asset(other) => return Err(kind_mismatch("Stamp", other)),
             Value::Null => {
-                return Err(Fault::NoPrefab {
+                return Err(Fault::NoStamp {
                     message: format!("{} is `null`", what()),
                 })
             }
-            other => return Err(mismatch("Prefab", other)),
+            other => return Err(mismatch("Stamp", other)),
         };
         if host
-            .prefabs
+            .stamps
             .as_ref()
-            .is_some_and(|prefabs| !prefabs.contains(&prefab.uuid()))
+            .is_some_and(|stamps| !stamps.contains(&stamp.uuid()))
         {
-            return Err(Fault::NoPrefab {
-                message: format!("{} names no prefab", what()),
+            return Err(Fault::NoStamp {
+                message: format!("{} names no stamp", what()),
             });
         }
-        Ok(prefab.uuid())
+        Ok(stamp.uuid())
     }
 
     /// Reads the components of spawn `spawn`, their values following one

@@ -27,7 +27,7 @@ fn an_engine_components_name_is_the_engines() {
 
 #[test]
 fn an_asset_kinds_name_is_the_engines() {
-    for name in ["Prefab", "Sound", "Material", "Mesh", "Texture", "Scene"] {
+    for name in ["Stamp", "Sound", "Material", "Mesh", "Texture", "Scene"] {
         assert!(is_engine_name(name), "`{name}`");
     }
 }

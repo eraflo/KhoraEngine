@@ -1324,7 +1324,7 @@ const SHIPPED: &[Row] = &[
     Row {
         construct: "an asset field starts at `null`",
         source: "behavior Gun {
-                     Prefab? bullet;
+                     Stamp? bullet;
                      bool Unset() { return bullet == null; }
                  }",
         entry: "Gun.Unset",
@@ -1347,7 +1347,7 @@ const SHIPPED: &[Row] = &[
     },
     Row {
         construct: "a bare asset field",
-        source: "behavior Gun { Prefab bullet; }",
+        source: "behavior Gun { Stamp bullet; }",
         entry: "Gun.Update",
         args: &[],
         expect: Expect::Rejected("`bullet`"),

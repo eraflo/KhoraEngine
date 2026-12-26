@@ -266,7 +266,7 @@ fn a_save_as_names_a_scene_file_by_its_extension() {
     );
 
     let before = scene_path(&state);
-    for picked in ["forest.txt", "forest.kprefab"] {
+    for picked in ["forest.txt", "forest.kstamp"] {
         let landed = save_scene_as(Some(&project.vfs), &world, &state, &scenes.join(picked));
         assert!(!landed, "{picked} is said saved");
         assert!(!scenes.join(picked).exists(), "{picked} was written");

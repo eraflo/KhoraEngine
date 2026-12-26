@@ -26,8 +26,8 @@ use khora_core::lane::{Lease, Staged};
 pub use khora_core::scene::LoadTicket;
 
 use super::apply::Prepared;
-use super::prefab::PrefabSource;
 use super::record::ReportEntry;
+use super::stamp::StampSource;
 
 /// Where a scene load's bytes come from, fetched off the frame.
 pub trait SceneFetch: Send + Sync {
@@ -80,8 +80,8 @@ pub struct SceneLoadRequest {
     pub ticket: LoadTicket,
     /// What the load does, and what it reads.
     pub kind: LoadKind,
-    /// Where the prefabs the scene links to are read from.
-    pub prefabs: Arc<dyn PrefabSource + Send + Sync>,
+    /// Where the stamps the scene links to are read from.
+    pub stamps: Arc<dyn StampSource + Send + Sync>,
     /// The ids the load reserves are held by, when the host gave one; a new
     /// hold from the world's reserver otherwise.
     pub hold: Option<ReservationHold>,
@@ -94,7 +94,7 @@ impl Clone for SceneLoadRequest {
         Self {
             ticket: self.ticket,
             kind: self.kind.clone(),
-            prefabs: Arc::clone(&self.prefabs),
+            stamps: Arc::clone(&self.stamps),
             hold: None,
         }
     }
@@ -128,7 +128,7 @@ pub struct PreparedLoad {
     /// Whether it replaces everything the world holds.
     pub replaces: bool,
     /// The load prepared, and what reading its file adapted before the
-    /// prepare (prefab expansion, merges); why not, when it failed.
+    /// prepare (stamp expansion, merges); why not, when it failed.
     pub outcome: Result<(Prepared, Vec<ReportEntry>), String>,
     /// What to file again should it be abandoned.
     pub refile: Option<Refile>,

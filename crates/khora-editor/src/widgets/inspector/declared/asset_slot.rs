@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! An asset slot: the entity slot's twin, for a field typed by a kind of
-//! asset (`Prefab? bullet;`). A drag it would refuse leaves it as it was.
+//! asset (`Stamp? bullet;`). A drag it would refuse leaves it as it was.
 //! See the book: design/editor.md, "Inspector (right, 320 px)".
 
 use std::cell::RefCell;

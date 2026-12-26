@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::khora_data::scene::loading::{LoadKind, SceneFetch, SceneSource};
-use khora_sdk::khora_data::scene::NoPrefabs;
+use khora_sdk::khora_data::scene::NoStamps;
 use khora_sdk::prelude::ecs::{Name, Transform};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::prelude::AssetUUID;
@@ -209,7 +209,7 @@ fn a_slow_load_never_lengthens_a_frame() {
             .expect("bootstrapped")
             .inner_world_mut(),
         LoadKind::Replace(SceneSource::Fetch(Arc::clone(&fetch) as Arc<dyn SceneFetch>)),
-        Arc::new(NoPrefabs),
+        Arc::new(NoStamps),
     );
 
     // Every frame from the one that files, until the read was held for

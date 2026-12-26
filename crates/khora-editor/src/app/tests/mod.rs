@@ -18,25 +18,25 @@ mod project_opens_behind_the_film;
 mod trust_gates_the_project_open;
 mod trust_view;
 
-/// The inspector's view of the inspected entity against its instance's
-/// prefab, kept across frames: it follows what the world says the entity
+/// The inspector's view of the inspected entity against its imprint's
+/// stamp, kept across frames: it follows what the world says the entity
 /// belongs to.
-mod prefab_view {
+mod stamp_view {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     use khora_sdk::editor_ui::{EditorRequest, EditorState, InspectedEntity};
-    use khora_sdk::khora_data::ecs::{PrefabInstance, World};
+    use khora_sdk::khora_data::ecs::{Imprint, World};
     use khora_sdk::khora_data::scene::{capture_subtree, write_scene_file, CompactEncoding};
     use khora_sdk::prelude::ecs::*;
     use khora_sdk::prelude::math::Vec3;
     use khora_sdk::{GameWorld, MetricsRegistry};
 
-    use super::super::{attach_prefab_view, PrefabView};
-    use crate::commands::spawn_queued_prefabs;
+    use super::super::{attach_stamp_view, StampView};
+    use crate::commands::spawn_queued_stamps;
     use crate::project_vfs::ProjectVfs;
 
-    /// A project on disk holding a turret prefab — a root and a barrel —
+    /// A project on disk holding a turret stamp — a root and a barrel —
     /// removed when the test ends.
     struct Project {
         root: PathBuf,
@@ -65,11 +65,11 @@ mod prefab_view {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).expect("an old project is removed");
         }
-        let prefabs = dir.join("assets").join("prefabs");
-        std::fs::create_dir_all(&prefabs).expect("the prefab folder");
-        let file = write_scene_file(&record, &CompactEncoding).expect("the prefab writes");
-        std::fs::write(prefabs.join("turret.kprefab"), file.to_bytes())
-            .expect("the prefab is written");
+        let stamps = dir.join("assets").join("stamps");
+        std::fs::create_dir_all(&stamps).expect("the stamp folder");
+        let file = write_scene_file(&record, &CompactEncoding).expect("the stamp writes");
+        std::fs::write(stamps.join("turret.kstamp"), file.to_bytes())
+            .expect("the stamp is written");
         let vfs = ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new()))
             .expect("the project opens");
         Project {
@@ -81,7 +81,7 @@ mod prefab_view {
     /// A frame's inspection of `entity`: the view attached to a fresh
     /// inspected entity, as `extract_inspected` leaves it each frame.
     fn inspect(
-        view: &mut Option<PrefabView>,
+        view: &mut Option<StampView>,
         project: &Project,
         world: &GameWorld,
         entity: EntityId,
@@ -91,42 +91,42 @@ mod prefab_view {
                 entity,
                 name: String::new(),
                 components_json: Vec::new(),
-                prefab: None,
+                stamp: None,
                 declared: Vec::new(),
             }),
             ..EditorState::default()
         };
-        attach_prefab_view(view, Some(&project.vfs), world, &mut state);
+        attach_stamp_view(view, Some(&project.vfs), world, &mut state);
         state
             .inspected
-            .and_then(|inspected| inspected.prefab)
+            .and_then(|inspected| inspected.stamp)
             .is_some()
     }
 
-    /// The barrel the author moves out of its instance, under an entity of
-    /// the scene, is no part of the instance any more — on the next frame,
+    /// The barrel the author moves out of its imprint, under an entity of
+    /// the scene, is no part of the imprint any more — on the next frame,
     /// though neither the selection nor the project's files changed.
     #[test]
-    fn a_member_moved_out_of_its_instance_loses_its_prefab_view() {
-        let project = project("prefab-view-reparent");
+    fn a_member_moved_out_of_its_imprint_loses_its_stamp_view() {
+        let project = project("stamp-view-reparent");
         let mut world = GameWorld::new();
         let state = Arc::new(Mutex::new(EditorState::default()));
         let turret = project
             .vfs
             .lock()
             .expect("the project")
-            .resolve_uuid("prefabs/turret.kprefab");
+            .resolve_uuid("stamps/turret.kstamp");
         state
             .lock()
             .expect("the editor state")
-            .push_request(EditorRequest::SpawnPrefab {
-                prefab: turret,
+            .push_request(EditorRequest::SpawnStamp {
+                stamp: turret,
                 parent: None,
             });
-        spawn_queued_prefabs(Some(&project.vfs), &mut world, &state);
+        spawn_queued_stamps(Some(&project.vfs), &mut world, &state);
         let root = world
             .iter_entities()
-            .find(|e| world.get_component::<PrefabInstance>(*e).is_some())
+            .find(|e| world.get_component::<Imprint>(*e).is_some())
             .expect("the turret spawns");
         let barrel = world
             .iter_entities()
@@ -148,34 +148,34 @@ mod prefab_view {
         );
         assert!(
             !inspect(&mut view, &project, &world, barrel),
-            "moved out of the instance, the barrel is still seen as its member"
+            "moved out of the imprint, the barrel is still seen as its member"
         );
     }
 
     /// An edit that leaves the hierarchy and the project's files as they
-    /// were keeps the prefab's expansion: it is not read again. The prefab's
+    /// were keeps the stamp's expansion: it is not read again. The stamp's
     /// file taken away behind the project's back shows it — the view stays.
     #[test]
-    fn a_component_edit_keeps_the_prefab_view() {
-        let project = project("prefab-view-kept");
+    fn a_component_edit_keeps_the_stamp_view() {
+        let project = project("stamp-view-kept");
         let mut world = GameWorld::new();
         let state = Arc::new(Mutex::new(EditorState::default()));
         let turret = project
             .vfs
             .lock()
             .expect("the project")
-            .resolve_uuid("prefabs/turret.kprefab");
+            .resolve_uuid("stamps/turret.kstamp");
         state
             .lock()
             .expect("the editor state")
-            .push_request(EditorRequest::SpawnPrefab {
-                prefab: turret,
+            .push_request(EditorRequest::SpawnStamp {
+                stamp: turret,
                 parent: None,
             });
-        spawn_queued_prefabs(Some(&project.vfs), &mut world, &state);
+        spawn_queued_stamps(Some(&project.vfs), &mut world, &state);
         let root = world
             .iter_entities()
-            .find(|e| world.get_component::<PrefabInstance>(*e).is_some())
+            .find(|e| world.get_component::<Imprint>(*e).is_some())
             .expect("the turret spawns");
         let mut view = None;
         assert!(inspect(&mut view, &project, &world, root), "the root");
@@ -188,18 +188,18 @@ mod prefab_view {
             project
                 .root
                 .join("assets")
-                .join("prefabs")
-                .join("turret.kprefab"),
+                .join("stamps")
+                .join("turret.kstamp"),
         )
-        .expect("the prefab file is taken away");
+        .expect("the stamp file is taken away");
 
         assert!(
             !inspect(&mut None, &project, &world, root),
-            "a view built afresh cannot read the prefab"
+            "a view built afresh cannot read the stamp"
         );
         assert!(
             inspect(&mut view, &project, &world, root),
-            "the prefab was read again for an edit that changed nothing it depends on"
+            "the stamp was read again for an edit that changed nothing it depends on"
         );
     }
 }

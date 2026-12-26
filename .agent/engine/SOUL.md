@@ -60,7 +60,7 @@ points to the on-demand [`reference/`](./reference/) doc for that crate's domain
 |---|---|---|
 | `khora-core` | Traits and contracts: the lane contract (`Lane`, `LaneFamily`, typed I/O, bus, deck), `Agent` + `register_agent!`, places and layers, GORNA protocol types, `Residency`, backend traits, math. Depends on nothing. | math |
 | `khora-macros` | Proc macros: `#[derive(Component)]`, the lane derives (`LaneInputs`/`LaneOutputs`), `#[ergon_fn]` (path crate, not a member). | ecs-data |
-| `khora-data` | CRPECS ECS, component storage, SoA/AGDF layout, Flows, DataSystems, residencies, pass slots, scene persistence (records, snapshot, prefabs, game saves). | ecs-data |
+| `khora-data` | CRPECS ECS, component storage, SoA/AGDF layout, Flows, DataSystems, residencies, pass slots, scene persistence (records, snapshot, stamps, game saves). | ecs-data |
 | `khora-control` | DCC, GORNA rounds and the arbiter, cost book, frame governor, the scheduler (lending, layers, waves), Substrate Pass. | control-gorna |
 | `khora-script` | **Ergon** — the gameplay language: lexer, parser, bytecode, VM, hot-reload. Suspends at named safepoints (statement start, loop head, function entry, after a call returns) so the DCC can bound a frame; overdraft past the budget is bounded by `Program::max_overdraft`. Runs only while the scripting family (`khora_core::script::SCRIPT`) is on; the editor switches it off while editing. Depends on core + macros only, so it is testable without booting an engine. | scripting |
 | `khora-lanes` | The families, one folder each (`family.rs`, its lanes, `registration.rs`): render, shadows, skybox, overlay (grid / wireframe / gizmo), ui, physics, audio, script, loading. | per-domain |

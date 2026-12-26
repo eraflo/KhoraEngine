@@ -22,9 +22,9 @@ use super::*;
 fn a_declared_component_lists_its_asset_fields() {
     let mut world = World::new();
     let gun = declare_gun(&mut world);
-    let bullet = AssetUUID::new_v5("prefabs/bullet.kprefab");
+    let bullet = AssetUUID::new_v5("stamps/bullet.kstamp");
     let shot = AssetUUID::new_v5("sounds/shot.ogg");
-    let rocket = AssetUUID::new_v5("prefabs/rocket.kprefab");
+    let rocket = AssetUUID::new_v5("stamps/rocket.kstamp");
     spawn_gun(
         &mut world,
         gun,
@@ -32,7 +32,7 @@ fn a_declared_component_lists_its_asset_fields() {
             (
                 "bullet",
                 ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-                    khora_core::asset::NamedAsset::asset(bullet, kinds::PREFAB),
+                    khora_core::asset::NamedAsset::asset(bullet, kinds::STAMP),
                 )),
             ),
             (
@@ -50,7 +50,7 @@ fn a_declared_component_lists_its_asset_fields() {
         &[(
             "bullet",
             ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-                khora_core::asset::NamedAsset::asset(rocket, kinds::PREFAB),
+                khora_core::asset::NamedAsset::asset(rocket, kinds::STAMP),
             )),
         )],
     );
@@ -62,9 +62,9 @@ fn a_declared_component_lists_its_asset_fields() {
     assert_eq!(
         out.into_iter().collect::<HashSet<_>>(),
         HashSet::from([
-            named(bullet, kinds::PREFAB),
+            named(bullet, kinds::STAMP),
             named(shot, kinds::SOUND),
-            named(rocket, kinds::PREFAB),
+            named(rocket, kinds::STAMP),
         ])
     );
 }
@@ -90,7 +90,7 @@ fn a_declared_array_lists_each_asset_it_holds() {
     let armory = declare_armory(&mut world);
     let shot = AssetUUID::new_v5("sounds/shot.ogg");
     let echo = AssetUUID::new_v5("sounds/echo.ogg");
-    let rocket = AssetUUID::new_v5("prefabs/rocket.kprefab");
+    let rocket = AssetUUID::new_v5("stamps/rocket.kstamp");
     let entity = world.spawn(Transform::identity());
     world
         .add_runtime_component(
@@ -112,7 +112,7 @@ fn a_declared_array_lists_each_asset_it_holds() {
                     "spawns".to_owned(),
                     ScriptValue::Array(vec![
                         ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-                            khora_core::asset::NamedAsset::asset(rocket, kinds::PREFAB),
+                            khora_core::asset::NamedAsset::asset(rocket, kinds::STAMP),
                         )),
                         ScriptValue::Null,
                     ]),
@@ -134,7 +134,7 @@ fn a_declared_array_lists_each_asset_it_holds() {
         HashSet::from([
             named(shot, kinds::SOUND),
             named(echo, kinds::SOUND),
-            named(rocket, kinds::PREFAB),
+            named(rocket, kinds::STAMP),
         ])
     );
 }

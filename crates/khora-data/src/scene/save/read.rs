@@ -42,7 +42,7 @@ pub(super) fn as_read(
     register_all(&mut world, under);
     let whole = SceneRecord {
         entities,
-        instances: Vec::new(),
+        imprints: Vec::new(),
         pages: record.pages.clone(),
         declared: record.declared.clone(),
     };
@@ -121,7 +121,7 @@ impl Read {
         let unreadable = |record: &SceneRecord, failure: LoadFailure| {
             let record = SceneRecord {
                 entities: everyone.clone(),
-                instances: Vec::new(),
+                imprints: Vec::new(),
                 pages: record.pages.clone(),
                 declared: record.declared.clone(),
             };

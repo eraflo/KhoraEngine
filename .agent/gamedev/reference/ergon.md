@@ -5,7 +5,7 @@ the scripting family, hot-reloaded while the game runs. The complete language is
 `docs/src/reference/ergon.md`; this page is what an agent keeps at hand.
 
 ## Scope
-Behaviors, the game's own components, systems, events, queries, input actions, spawning, prefabs.
+Behaviors, the game's own components, systems, events, queries, input actions, spawning, stamps.
 
 ## Where scripts live
 - `assets/scripts/**/*.erg` — the only folder compiled. An `.erg` anywhere else is reported, never run.
@@ -21,7 +21,7 @@ Behaviors, the game's own components, systems, events, queries, input actions, s
 | Item | Is |
 |---|---|
 | `behavior Name { … }` | A component of that name (its fields), with a state companion `Name#state`. Attached by adding the component: in the editor's Inspector, or `GameWorld::add_declared_component(e, "Name", &[…])`. |
-| `[Domain(D)] component Name { … }` | A real component the project declares: stored in domain `D` (`Spatial`, `Render`, `Audio`, `Physics`, `Ui`, `Script` — default), saved with scenes, prefabs and game saves. **This is how a game declares components** — never `#[derive(Component)]`. |
+| `[Domain(D)] component Name { … }` | A real component the project declares: stored in domain `D` (`Spatial`, `Render`, `Audio`, `Physics`, `Ui`, `Script` — default), saved with scenes, stamps and game saves. **This is how a game declares components** — never `#[derive(Component)]`. |
 | `system Name { … }` | A behavior with no subject, run once a frame on its own entity; works through queries. |
 | `event Name(T a, …);` | A declared message: `target.Raise(Name(…))`, handled by `on Name(T a, …) { … }`, delivered next frame. |
 | `struct Name { … }` | A value type. |
@@ -42,8 +42,8 @@ Behaviors, the game's own components, systems, events, queries, input actions, s
   `Position()` reads the own entity as the frame began.
 - Components: `e.Set(C { field: v })`, `e.Add(C { … })`, `e.Remove(C)`, `e.Get(C)` → `C?`, `e.Has(C)`.
   A script sees its own writes within the frame.
-- `Spawn(Vec3 pos, C { … }, …)` → `Entity`; `Spawn(prefab, C { … }, at: p, facing: q)` places a linked
-  prefab instance (a `Prefab?` field set in the Inspector).
+- `Spawn(Vec3 pos, C { … }, …)` → `Entity`; `Spawn(stamp, C { … }, at: p, facing: q)` places a linked
+  imprint (a `Stamp?` field set in the Inspector).
 - Queries: `foreach (Entity e, Health h) with A without B { … }`; `ref C` writes back, in a system only.
 - Input: `Pressed("action")`, `JustPressed("action")` — actions, never keys. Actions are bound in Rust
   (`InputMap`, [`../sdk-guide.md`](../sdk-guide.md) §8).

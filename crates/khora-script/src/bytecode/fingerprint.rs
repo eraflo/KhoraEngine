@@ -486,16 +486,16 @@ impl Hash {
                 self.number(u64::from(*argc));
                 self.text(program.string(*event).unwrap_or_default());
             }
-            I::SpawnPrefab {
+            I::SpawnStamp {
                 dst,
-                prefab,
+                stamp,
                 position,
                 facing,
                 spawn,
                 base,
                 count,
             } => {
-                self.op("SpawnPrefab", &[*dst, *prefab, *position, *facing, *base]);
+                self.op("SpawnStamp", &[*dst, *stamp, *position, *facing, *base]);
                 self.number(u64::from(*count));
                 let patches = program
                     .spawns

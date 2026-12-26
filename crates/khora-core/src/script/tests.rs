@@ -295,7 +295,7 @@ fn script_asset(bytes: [u8; 16], kind: AssetKind) -> ScriptAsset {
 /// **An asset reference is named `asset`**, whatever its kind.
 #[test]
 fn an_asset_value_reports_its_type_as_asset() {
-    let asset = script_asset([0x1a; 16], kinds::PREFAB);
+    let asset = script_asset([0x1a; 16], kinds::STAMP);
     assert_eq!(ScriptValue::Asset(asset).type_name(), "asset");
 }
 
@@ -303,7 +303,7 @@ fn an_asset_value_reports_its_type_as_asset() {
 /// shape, an entity and `null` included.
 #[test]
 fn as_asset_reads_an_asset_and_declines_the_rest() {
-    let asset = script_asset([0x2b; 16], kinds::PREFAB);
+    let asset = script_asset([0x2b; 16], kinds::STAMP);
     assert_eq!(ScriptValue::Asset(asset).as_asset(), Some(asset));
     assert_eq!(ScriptValue::Entity(entity(1)).as_asset(), None);
     assert_eq!(ScriptValue::Null.as_asset(), None);
@@ -872,32 +872,32 @@ fn mixed_writes_are_counted_one_per_command_and_row() {
     );
 }
 
-fn prefab_spawn(index: u32) -> WorldCommand {
-    WorldCommand::SpawnPrefab {
+fn stamp_spawn(index: u32) -> WorldCommand {
+    WorldCommand::SpawnStamp {
         entity: entity(index),
-        prefab: crate::asset::AssetUUID::from_bytes([0x1a; 16]),
+        stamp: crate::asset::AssetUUID::from_bytes([0x1a; 16]),
         position: Vec3::ZERO,
         rotation: None,
         components: vec![("Name".into(), ScriptValue::Str("Bullet".to_owned()))],
     }
 }
 
-/// **A prefab spawn acts on no existing entity**, as a spawn does: the root
+/// **A stamp spawn acts on no existing entity**, as a spawn does: the root
 /// it carries is reserved, and nothing lives at it until the boundary
-/// instantiates the prefab there. It overwrites nothing.
+/// instantiates the stamp there. It overwrites nothing.
 #[test]
-fn a_prefab_spawn_names_no_entity() {
-    let spawn = prefab_spawn(40);
+fn a_stamp_spawn_names_no_entity() {
+    let spawn = stamp_spawn(40);
     assert_eq!(spawn.entity(), None);
     assert!(targets_of(&spawn).is_empty());
 }
 
-/// Two prefab spawns are two entities, not a lost write.
+/// Two stamp spawns are two entities, not a lost write.
 #[test]
-fn spawning_a_prefab_twice_is_not_a_conflict() {
+fn spawning_a_stamp_twice_is_not_a_conflict() {
     let mut buffer = CommandBuffer::new();
-    buffer.push(prefab_spawn(40));
-    buffer.push(prefab_spawn(40));
+    buffer.push(stamp_spawn(40));
+    buffer.push(stamp_spawn(40));
 
     assert!(buffer.conflicts().is_empty());
     assert_eq!(buffer.len(), 2);

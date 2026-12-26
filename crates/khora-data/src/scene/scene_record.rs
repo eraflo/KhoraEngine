@@ -28,15 +28,15 @@ use super::declared::DeclaredRecord;
 use super::record::Record;
 use super::save::SaveRecord;
 
-/// Everything a scene, a prefab or a save holds.
+/// Everything a scene, a stamp or a save holds.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneRecord {
     /// Every entity in capture order, including one with no component worth saving.
     pub entities: Vec<PersistentId>,
     /// The pages their components are stored in.
     pub pages: Vec<PageRecord>,
-    /// The prefab instances kept as links; their entities are not in `pages`.
-    pub instances: Vec<InstanceRecord>,
+    /// The imprints kept as links; their entities are not in `pages`.
+    pub imprints: Vec<ImprintRecord>,
     /// The declarations, sorted by name, of the run-time-declared components `pages` hold.
     ///
     /// No registration knows such a component, so the record describes it.
@@ -45,17 +45,17 @@ pub struct SceneRecord {
 
 /// Written as `{"entities": [..], "pages": [{"rows": [..], "columns": {"Name": [..]}}]}`.
 ///
-/// Columns are keyed by component name in signature order; `instances` and
+/// Columns are keyed by component name in signature order; `imprints` and
 /// `declared` appear only when not empty. See the book: reference/formats.md, "The scene record".
 impl Serialize for SceneRecord {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let linked = !self.instances.is_empty();
+        let linked = !self.imprints.is_empty();
         let described = !self.declared.is_empty();
         let mut map = serializer.serialize_map(Some(2 + linked as usize + described as usize))?;
         map.serialize_entry("entities", &Ids(&self.entities))?;
         map.serialize_entry("pages", &self.pages)?;
         if linked {
-            map.serialize_entry("instances", &self.instances)?;
+            map.serialize_entry("imprints", &self.imprints)?;
         }
         if described {
             map.serialize_entry("declared", &self.declared)?;
@@ -72,7 +72,7 @@ impl<'de> Deserialize<'de> for SceneRecord {
             entities: Vec<u64>,
             pages: Vec<RawPage>,
             #[serde(default)]
-            instances: Vec<InstanceRecord>,
+            imprints: Vec<ImprintRecord>,
             #[serde(default)]
             declared: Vec<DeclaredRecord>,
         }
@@ -80,22 +80,22 @@ impl<'de> Deserialize<'de> for SceneRecord {
         Ok(SceneRecord {
             entities: ids_from(raw.entities),
             pages: pages_from(raw.pages),
-            instances: raw.instances,
+            imprints: raw.imprints,
             declared: raw.declared,
         })
     }
 }
 
-/// A prefab instance kept as a link: the prefab, its root's identity, its differences.
+/// An imprint kept as a link: the stamp, its root's identity, its differences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct InstanceRecord {
-    /// The instance root's identity; every entity of the instance is known
-    /// by it and by its own id in the prefab.
+pub struct ImprintRecord {
+    /// The imprint root's identity; every entity of the imprint is known
+    /// by it and by its own id in the stamp.
     pub root: PersistentId,
-    /// The prefab the instance was made from.
-    pub prefab: AssetUUID,
-    /// The instance's differences from its prefab, as expanded under `root`.
+    /// The stamp the imprint was made from.
+    pub stamp: AssetUUID,
+    /// The imprint's differences from its stamp, as expanded under `root`.
     pub delta: SaveRecord,
 }
 
@@ -166,9 +166,9 @@ fn pages_from(raw: Vec<RawPage>) -> Vec<PageRecord> {
         .collect()
 }
 
-/// Reads a record that cannot link to prefabs: a save's or an instance's differences.
+/// Reads a record that cannot link to stamps: a save's or an imprint's differences.
 ///
-/// Refusing `instances` there keeps a file from nesting links without end.
+/// Refusing `imprints` there keeps a file from nesting links without end.
 pub(super) fn plain_record<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<SceneRecord, D::Error> {
@@ -184,7 +184,7 @@ pub(super) fn plain_record<'de, D: Deserializer<'de>>(
     Ok(SceneRecord {
         entities: ids_from(raw.entities),
         pages: pages_from(raw.pages),
-        instances: Vec::new(),
+        imprints: Vec::new(),
         declared: raw.declared,
     })
 }

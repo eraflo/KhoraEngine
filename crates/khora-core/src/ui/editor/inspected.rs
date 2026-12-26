@@ -18,8 +18,8 @@
 use crate::asset::AssetUUID;
 use crate::ecs::entity::EntityId;
 
-pub use super::prefab_apply_scope::PrefabApplyScope;
 pub use super::property_edit::PropertyEdit;
+pub use super::stamp_apply_scope::StampApplyScope;
 
 /// Snapshot of one component on an inspected entity, as JSON.
 ///
@@ -47,44 +47,44 @@ pub struct InspectedEntity {
     pub name: String,
     /// Every component on this entity, captured as JSON.
     pub components_json: Vec<ComponentJson>,
-    /// The prefab instance the entity belongs to, and how it differs from
-    /// its prefab — `None` for an entity that is no part of an instance.
-    pub prefab: Option<InspectedPrefab>,
+    /// The imprint the entity belongs to, and how it differs from
+    /// its stamp — `None` for an entity that is no part of an imprint.
+    pub stamp: Option<InspectedImprint>,
     /// Every component a script declared on this entity, as a typed card —
     /// read from its layout, not through JSON.
     pub declared: Vec<super::declared::DeclaredCard>,
 }
 
-/// What an inspected entity overrides of the prefab of its instance.
+/// What an inspected entity overrides of the stamp of its imprint.
 #[derive(Debug, Clone)]
-pub struct InspectedPrefab {
-    /// The root of the innermost instance holding the entity.
+pub struct InspectedImprint {
+    /// The root of the innermost imprint holding the entity.
     pub root: EntityId,
-    /// The prefab that instance links to.
-    pub prefab: AssetUUID,
-    /// The prefab's file, relative to the project's `assets/`, where known.
-    pub prefab_path: Option<String>,
-    /// Whether the inspected entity is the instance root itself.
+    /// The stamp that imprint links to.
+    pub stamp: AssetUUID,
+    /// The stamp's file, relative to the project's `assets/`, where known.
+    pub stamp_path: Option<String>,
+    /// Whether the inspected entity is the imprint root itself.
     pub is_root: bool,
-    /// Each component that differs from the prefab's: added by the
-    /// instance, or with the paths of its overridden fields.
+    /// Each component that differs from the stamp's: added by the
+    /// imprint, or with the paths of its overridden fields.
     pub components: Vec<ComponentOverride>,
-    /// The components the prefab gives the entity and the instance removed,
+    /// The components the stamp gives the entity and the imprint removed,
     /// by type name.
     pub removed: Vec<String>,
-    /// The prefab's value of each component the prefab gives the entity, by
+    /// The stamp's value of each component the stamp gives the entity, by
     /// type name — what a revert writes back.
-    pub prefab_json: Vec<(String, serde_json::Value)>,
-    /// The prefab's fields of each declared component the prefab gives the
+    pub stamp_json: Vec<(String, serde_json::Value)>,
+    /// The stamp's fields of each declared component the stamp gives the
     /// entity, by component name — what a revert writes back.
-    pub prefab_declared: Vec<(String, Vec<(String, crate::script::ScriptValue)>)>,
-    /// Whether the prefab takes no changes, being part of an imported file (a glTF scene).
+    pub stamp_declared: Vec<(String, Vec<(String, crate::script::ScriptValue)>)>,
+    /// Whether the stamp takes no changes, being part of an imported file (a glTF scene).
     ///
-    /// The editor never writes it; its instance's changes stay on the instance.
+    /// The editor never writes it; its imprint's changes stay on the imprint.
     pub read_only: bool,
 }
 
-impl InspectedPrefab {
+impl InspectedImprint {
     /// Returns how many overrides the entity carries.
     ///
     /// Counts overridden fields, added components and removed components.
@@ -112,15 +112,15 @@ impl InspectedPrefab {
     }
 }
 
-/// One component of an instance member that differs from the prefab's.
+/// One component of an imprint member that differs from the stamp's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentOverride {
     /// The component's registered type name.
     pub type_name: String,
-    /// Whether the instance added the component: the prefab does not give
+    /// Whether the imprint added the component: the stamp does not give
     /// it to this member.
     pub added: bool,
-    /// The paths of the fields whose values differ from the prefab's, from
+    /// The paths of the fields whose values differ from the stamp's, from
     /// the component's root.
     pub fields: Vec<Vec<String>>,
 }

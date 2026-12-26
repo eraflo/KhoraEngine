@@ -514,7 +514,7 @@ fn widening_tells_an_int_converted_inexactly_at_any_depth() {
 
 /// Each asset kind with the spelling Ergon writes its type with.
 const ASSET_SPELLINGS: [(AssetKind, &str); 7] = [
-    (kinds::PREFAB, "Prefab"),
+    (kinds::STAMP, "Stamp"),
     (kinds::SOUND, "Sound"),
     (kinds::MATERIAL, "Material"),
     (kinds::MESH, "Mesh"),
@@ -600,9 +600,9 @@ fn an_asset_type_is_written_as_its_spelling() {
 /// record keeps — and read back from it.
 #[test]
 fn an_asset_type_is_saved_as_its_spelling() {
-    let ty = ErgonType::Optional(Box::new(asset(kinds::PREFAB)));
+    let ty = ErgonType::Optional(Box::new(asset(kinds::STAMP)));
     let text = serde_json::to_string(&ty).expect("serializes");
-    assert_eq!(text, "\"asset<prefab>?\"");
+    assert_eq!(text, "\"asset<stamp>?\"");
     assert_eq!(serde_json::from_str::<ErgonType>(&text).expect("reads"), ty);
 }
 
@@ -619,7 +619,7 @@ fn an_asset_type_admits_an_asset_reference_and_nothing_else() {
                 index: 1,
                 generation: 0,
             }),
-            ScriptValue::Str("bullet.kprefab".to_owned()),
+            ScriptValue::Str("bullet.kstamp".to_owned()),
             ScriptValue::Int(0),
             ScriptValue::Struct(Vec::new()),
             ScriptValue::Null,
@@ -642,10 +642,10 @@ fn an_asset_type_admits_an_asset_reference_and_nothing_else() {
 /// and a `string` field refuse an asset reference.
 #[test]
 fn another_type_refuses_an_asset_reference() {
-    let reference = asset_value([0x6d; 16], kinds::PREFAB);
+    let reference = asset_value([0x6d; 16], kinds::STAMP);
     assert!(!ErgonType::Entity.admits(&reference));
     assert!(!ErgonType::Str.admits(&reference));
-    assert!(!ErgonType::named_struct("Prefab").admits(&reference));
+    assert!(!ErgonType::named_struct("Stamp").admits(&reference));
     assert!(!ErgonType::Engine("Vec3").admits(&reference));
 }
 
@@ -677,7 +677,7 @@ fn kinds_parsed(spelling: &str) -> Option<String> {
 #[test]
 fn ergon_asset_types_name_registered_kinds() {
     for (spelling, parsed) in [
-        ("Prefab?[]", "asset:prefab?[]"),
+        ("Stamp?[]", "asset:stamp?[]"),
         ("Sound?", "asset:sound?"),
         ("Font?", "asset:font?"),
         ("Loot{a:Mesh?}", "Loot{a:asset:mesh?}"),

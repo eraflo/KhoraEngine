@@ -36,11 +36,11 @@ has a viable scene to start from. See
 
 Two kinds of file have no folder of their own:
 
-- **Prefabs** (`.kprefab`) are written wherever the author saves them — the
+- **Stamps** (`.kstamp`) are written wherever the author saves them — the
   asset browser's current folder, or the location picked in the save dialog
-  when a subtree is saved from the scene tree. A prefab is a scene file of a
+  when a subtree is saved from the scene tree. A stamp is a scene file of a
   subtree; scenes link to it by its asset id, which survives a move or rename
-  made in the editor (the editor freezes it in `.khora/asset-registry.ron`). See [Prefabs](../concepts/prefabs.md).
+  made in the editor (the editor freezes it in `.khora/asset-registry.ron`). See [Stamps](../concepts/stamps.md).
 - **Game saves** have no convention at all. `GameWorld::save_game` returns a
   `SceneFile` (magic bytes `KHORASAV`) and the game decides where its bytes go;
   the engine names no folder and no extension. A save holds only the
@@ -138,7 +138,7 @@ all read it.
 | Scene | `.scene`, `.kscene` |
 | Font | `.ttf`, `.otf` |
 | Script | `.erg` (Ergon), `.kscript` |
-| Prefab | `.kprefab` |
+| Stamp | `.kstamp` |
 
 An extension the table does not list is the registered kind named like it,
 lower-cased, when that kind has no row in the table: a game that declares the

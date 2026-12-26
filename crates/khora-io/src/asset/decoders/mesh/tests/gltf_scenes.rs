@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A glTF scene is a prefab: a root, one entity per node with its local
+//! A glTF scene is a stamp: a root, one entity per node with its local
 //! transform and parent, each showing its primitives' mesh and material
 //! sub-assets. Entities are keyed by their name path from the scene's root,
 //! so a re-exported file — nodes reordered, a material edited — is the same
-//! prefab, and an instance's overrides stay on the node they were made on.
+//! stamp, and an imprint's overrides stay on the node they were made on.
 
 use std::collections::HashSet;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -29,11 +29,9 @@ use khora_core::ecs::PersistentId;
 use khora_core::math::{LinearRgba, Quaternion};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::scene::{SceneFile, SerializationGoal};
-use khora_data::ecs::{AssetRef, Name, Parent, PrefabInstance, Transform, World};
+use khora_data::ecs::{AssetRef, Imprint, Name, Parent, Transform, World};
 use khora_data::scene::record::ReportKind;
-use khora_data::scene::{
-    apply, instantiate_prefab, read_scene_file, Identity, PrefabAsset, SceneRecord,
-};
+use khora_data::scene::{apply, lay_stamp, read_scene_file, Identity, SceneRecord, StampAsset};
 use khora_telemetry::MetricsRegistry;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -42,7 +40,7 @@ use super::gltf_builder::{primitive, with_material, GltfBuilder};
 use super::*;
 use crate::asset::decoders::mesh::GltfContainer;
 use crate::asset::{AssetContainer, AssetIdRegistry, AssetService};
-use crate::serialization::{AssetPrefabs, SerializationService};
+use crate::serialization::{AssetStamps, SerializationService};
 
 // ─── Fixtures ───────────────────────────────────────────────────────────
 
@@ -169,10 +167,10 @@ fn try_scene(bytes: &[u8], path: &str, label: &str) -> anyhow::Result<SceneRecor
     let opened = container
         .open(bytes, Path::new(path))
         .unwrap_or_else(|e| panic!("the glTF opens: {e:#}"));
-    let extracted = container.extract(opened.as_ref(), file_uuid(path), label, "prefab")?;
+    let extracted = container.extract(opened.as_ref(), file_uuid(path), label, "stamp")?;
     Ok(extracted
-        .downcast::<PrefabAsset>()
-        .expect("a scene sub-asset is a PrefabAsset")
+        .downcast::<StampAsset>()
+        .expect("a scene sub-asset is a StampAsset")
         .0)
 }
 
@@ -813,7 +811,7 @@ fn a_node_reached_twice_is_refused() {
         if let Ok(opened) = container.open(&bytes, Path::new(FILE)) {
             assert!(
                 container
-                    .extract(opened.as_ref(), file_uuid(FILE), "scene", "prefab")
+                    .extract(opened.as_ref(), file_uuid(FILE), "scene", "stamp")
                     .is_err(),
                 "{case}: a node reached twice was imported"
             );
@@ -894,7 +892,7 @@ fn cameras_skins_weights_and_lights_are_skipped() {
     assert_eq!(with_extras, plain);
 }
 
-// ─── Through the asset service, as a prefab ─────────────────────────────
+// ─── Through the asset service, as a stamp ─────────────────────────────
 
 /// A project on disk: `<tmp>/assets/…`.
 struct Project {
@@ -970,17 +968,17 @@ fn assert_colour(actual: LinearRgba, expected: [f32; 4], what: &str) {
     );
 }
 
-/// The scene sub-asset loads, through the service, as the prefab record of
+/// The scene sub-asset loads, through the service, as the stamp record of
 /// the scene.
 #[test]
-fn the_scene_sub_asset_loads_as_a_prefab_through_the_service() {
+fn the_scene_sub_asset_loads_as_a_stamp_through_the_service() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
     let record = assets
         .lock()
         .expect("the asset service")
-        .load::<PrefabAsset>(&sub("scene"))
-        .unwrap_or_else(|e| panic!("the scene loads as a prefab: {e:#}"))
+        .load::<StampAsset>(&sub("scene"))
+        .unwrap_or_else(|e| panic!("the scene loads as a stamp: {e:#}"))
         .0
         .clone();
     assert_eq!(
@@ -994,57 +992,54 @@ fn the_scene_sub_asset_loads_as_a_prefab_through_the_service() {
     );
 }
 
-/// The scene sub-asset reads as a prefab through the shared reader, which the
-/// editor reads every prefab through.
+/// The scene sub-asset reads as a stamp through the shared reader, which the
+/// editor reads every stamp through.
 #[test]
-fn the_scene_sub_asset_reads_as_a_prefab_through_the_shared_reader() {
+fn the_scene_sub_asset_reads_as_a_stamp_through_the_shared_reader() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
-    let reader = crate::serialization::ReaderPrefabs::new(
-        assets.lock().expect("the asset service").reader(),
-    );
-    let read = khora_data::scene::PrefabSource::prefab(&reader, sub("scene"))
-        .unwrap_or_else(|e| panic!("the scene reads as a prefab: {e}"));
-    let through_service = khora_data::scene::PrefabSource::prefab(
-        &AssetPrefabs::new(Arc::clone(&assets)),
-        sub("scene"),
-    )
-    .expect("the service reads it");
+    let reader =
+        crate::serialization::ReaderStamps::new(assets.lock().expect("the asset service").reader());
+    let read = khora_data::scene::StampSource::stamp(&reader, sub("scene"))
+        .unwrap_or_else(|e| panic!("the scene reads as a stamp: {e}"));
+    let through_service =
+        khora_data::scene::StampSource::stamp(&AssetStamps::new(Arc::clone(&assets)), sub("scene"))
+            .expect("the service reads it");
     assert_eq!(read, through_service);
 }
 
-/// A level with one instance of the glTF's default scene, as dropped in the
-/// editor, and the instance root's identity.
+/// A level with one imprint of the glTF's default scene, as dropped in the
+/// editor, and the imprint root's identity.
 fn level(assets: &Arc<Mutex<AssetService>>) -> (World, PersistentId) {
-    let prefabs = AssetPrefabs::new(Arc::clone(assets));
+    let stamps = AssetStamps::new(Arc::clone(assets));
     let mut world = World::new();
-    let root = instantiate_prefab(&mut world, sub("scene"), &prefabs)
+    let root = lay_stamp(&mut world, sub("scene"), &stamps)
         .unwrap_or_else(|e| panic!("the scene instantiates: {e}"));
-    let instance = id(&world, root);
-    (world, instance)
+    let imprint = id(&world, root);
+    (world, imprint)
 }
 
 /// Instantiating the scene sub-asset spawns its root, linked to the scene,
-/// and each node under it, keyed within the instance.
+/// and each node under it, keyed within the imprint.
 #[test]
 fn instantiating_the_scene_spawns_its_root_and_nodes_linked_to_the_scene() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
-    let (world, instance) = level(&assets);
+    let (world, imprint) = level(&assets);
 
     assert_eq!(world.iter_entities().count(), 3, "the root and two nodes");
-    let root = at(&world, instance);
+    let root = at(&world, imprint);
     assert_eq!(
-        world.get::<PrefabInstance>(root).map(|link| link.prefab),
+        world.get::<Imprint>(root).map(|link| link.stamp),
         Some(sub("scene")),
         "the root links to the scene sub-asset"
     );
-    assert_eq!(name_of(&world, instance), FILE_STEM);
+    assert_eq!(name_of(&world, imprint), FILE_STEM);
 
-    let a = PersistentId::within(instance, key("A[0]"));
-    let b = PersistentId::within(instance, key("A[0]/B[0]"));
+    let a = PersistentId::within(imprint, key("A[0]"));
+    let b = PersistentId::within(imprint, key("A[0]/B[0]"));
     assert_eq!(name_of(&world, a), "A");
-    assert_eq!(parent_of(&world, a), Some(instance));
+    assert_eq!(parent_of(&world, a), Some(imprint));
     assert_eq!(mesh_of(&world, a), Some(sub("mesh0/prim0")));
     assert_eq!(material_of(&world, a), Some(sub("material0")));
     assert_eq!(name_of(&world, b), "B");
@@ -1053,28 +1048,28 @@ fn instantiating_the_scene_spawns_its_root_and_nodes_linked_to_the_scene() {
     assert_eq!(material_of(&world, b), Some(sub("material1")));
 }
 
-/// The service saving with the project's prefabs.
+/// The service saving with the project's stamps.
 fn service(assets: &Arc<Mutex<AssetService>>) -> SerializationService {
-    SerializationService::with_prefabs(Arc::new(AssetPrefabs::new(Arc::clone(assets))))
+    SerializationService::with_stamps(Arc::new(AssetStamps::new(Arc::clone(assets))))
 }
 
-/// Saving a level holding the glTF's instance writes a link to the scene
+/// Saving a level holding the glTF's imprint writes a link to the scene
 /// sub-asset, and none of the nodes.
 #[test]
-fn a_saved_level_keeps_the_gltf_instance_as_a_link() {
+fn a_saved_level_keeps_the_gltf_imprint_as_a_link() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
-    let (world, instance) = level(&assets);
+    let (world, imprint) = level(&assets);
 
     let file = service(&assets)
         .save_world(&world, SerializationGoal::EditorInterchange)
         .expect("the level saves");
     let record = read_scene_file(&file).expect("the level reads");
-    assert_eq!(record.instances.len(), 1, "the instance is a link");
-    assert_eq!(record.instances[0].prefab, sub("scene"));
-    assert_eq!(record.instances[0].root, instance);
+    assert_eq!(record.imprints.len(), 1, "the imprint is a link");
+    assert_eq!(record.imprints[0].stamp, sub("scene"));
+    assert_eq!(record.imprints[0].root, imprint);
     for node in [key("A[0]"), key("A[0]/B[0]")] {
-        let member = PersistentId::within(instance, node);
+        let member = PersistentId::within(imprint, node);
         assert!(
             !record.pages.iter().any(|page| page.rows.contains(&member)),
             "the level holds a node's row: {node:?}"
@@ -1085,8 +1080,8 @@ fn a_saved_level_keeps_the_gltf_instance_as_a_link() {
 /// The level, saved with a designer's override on `B`: its translation
 /// moved to (7, 7, 7).
 fn level_with_override_on_b(assets: &Arc<Mutex<AssetService>>) -> (SceneFile, PersistentId) {
-    let (mut world, instance) = level(assets);
-    let b = at(&world, PersistentId::within(instance, key("A[0]/B[0]")));
+    let (mut world, imprint) = level(assets);
+    let b = at(&world, PersistentId::within(imprint, key("A[0]/B[0]")));
     world
         .get_mut::<Transform>(b)
         .expect("B is placed")
@@ -1094,7 +1089,7 @@ fn level_with_override_on_b(assets: &Arc<Mutex<AssetService>>) -> (SceneFile, Pe
     let file = service(assets)
         .save_world(&world, SerializationGoal::EditorInterchange)
         .expect("the level saves");
-    (file, instance)
+    (file, imprint)
 }
 
 /// A re-exported glTF keeps a designer's override on the same node; what the
@@ -1105,7 +1100,7 @@ fn level_with_override_on_b(assets: &Arc<Mutex<AssetService>>) -> (SceneFile, Pe
 fn a_reexported_gltf_keeps_a_designer_override_on_the_same_node() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
-    let (file, instance) = level_with_override_on_b(&assets);
+    let (file, imprint) = level_with_override_on_b(&assets);
 
     project.write(
         &TwoNodes {
@@ -1129,8 +1124,8 @@ fn a_reexported_gltf_keeps_a_designer_override_on_the_same_node() {
         .replace_world(&file, &mut world)
         .unwrap_or_else(|e| panic!("the level loads: {e}"));
 
-    let a = PersistentId::within(instance, key("A[0]"));
-    let b = PersistentId::within(instance, key("A[0]/B[0]"));
+    let a = PersistentId::within(imprint, key("A[0]"));
+    let b = PersistentId::within(imprint, key("A[0]/B[0]"));
     let t = transform_of(&world, b);
     assert_translation(&t, [7.0, 7.0, 7.0], "B keeps its override");
     assert_rotation(t.rotation, B_ROTATION, "B");
@@ -1158,7 +1153,7 @@ fn a_reexported_gltf_keeps_a_designer_override_on_the_same_node() {
 fn a_renamed_node_orphans_its_override_and_the_load_reports_it() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
-    let (file, instance) = level_with_override_on_b(&assets);
+    let (file, imprint) = level_with_override_on_b(&assets);
 
     project.write(
         &TwoNodes {
@@ -1177,8 +1172,8 @@ fn a_renamed_node_orphans_its_override_and_the_load_reports_it() {
         .replace_world(&file, &mut world)
         .unwrap_or_else(|e| panic!("the level loads: {e}"));
 
-    let old_b = PersistentId::within(instance, key("A[0]/B[0]"));
-    let bee = PersistentId::within(instance, key("A[0]/Bee[0]"));
+    let old_b = PersistentId::within(imprint, key("A[0]/B[0]"));
+    let bee = PersistentId::within(imprint, key("A[0]/Bee[0]"));
     assert!(
         world.entity_with_id(old_b).is_none(),
         "the node under its old name is gone"
@@ -1326,10 +1321,10 @@ fn import_scene(bytes: &[u8], path: &str, label: &str) -> anyhow::Result<SceneRe
     let dir = tempfile::tempdir().expect("a temp dir");
     let container = GltfContainer::new(dir.path());
     let opened = container.open(bytes, Path::new(path))?;
-    let extracted = container.extract(opened.as_ref(), file_uuid(path), label, "prefab")?;
+    let extracted = container.extract(opened.as_ref(), file_uuid(path), label, "stamp")?;
     Ok(extracted
-        .downcast::<PrefabAsset>()
-        .expect("a scene sub-asset is a PrefabAsset")
+        .downcast::<StampAsset>()
+        .expect("a scene sub-asset is a StampAsset")
         .0)
 }
 
@@ -1429,25 +1424,25 @@ fn a_deep_node_chain_imports_in_time_proportional_to_its_depth() {
     );
 }
 
-// ─── A glTF scene inside a prefab ───────────────────────────────────────
+// ─── A glTF scene inside a stamp ───────────────────────────────────────
 
-/// A `.kprefab` holding a glTF scene instance keeps the link: it instantiates
+/// A `.kstamp` holding a glTF scene imprint keeps the link: it instantiates
 /// the nodes as the re-exported file has them.
 #[test]
-fn a_prefab_holding_a_gltf_instance_expands_the_file_as_it_is_now() {
+fn a_stamp_holding_a_gltf_imprint_expands_the_file_as_it_is_now() {
     let project = Project::with_file(&TwoNodes::default().glb());
     let assets = project.open();
-    let prefabs = AssetPrefabs::new(Arc::clone(&assets));
+    let stamps = AssetStamps::new(Arc::clone(&assets));
     let mut world = World::new();
     let car = world.spawn((Name::new("Car"), Transform::identity()));
     world.mark_authored(car).expect("authored");
-    let body = instantiate_prefab(&mut world, sub("scene"), &prefabs).expect("the scene");
+    let body = lay_stamp(&mut world, sub("scene"), &stamps).expect("the scene");
     assert!(world.set_parent(body, Some(car)));
 
-    let car_uuid = file_uuid("props/car.kprefab");
-    let bytes = khora_data::scene::serialize_prefab(&world, car, car_uuid, &prefabs)
-        .expect("the car saves");
-    let path = project.assets.join("props/car.kprefab");
+    let car_uuid = file_uuid("props/car.kstamp");
+    let bytes =
+        khora_data::scene::serialize_stamp(&world, car, car_uuid, &stamps).expect("the car saves");
+    let path = project.assets.join("props/car.kstamp");
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
     std::fs::write(&path, bytes).expect("the car is written");
     project.write(
@@ -1459,9 +1454,9 @@ fn a_prefab_holding_a_gltf_instance_expands_the_file_as_it_is_now() {
     );
 
     let assets = project.open();
-    let prefabs = AssetPrefabs::new(Arc::clone(&assets));
+    let stamps = AssetStamps::new(Arc::clone(&assets));
     let mut level = World::new();
-    instantiate_prefab(&mut level, car_uuid, &prefabs)
+    lay_stamp(&mut level, car_uuid, &stamps)
         .unwrap_or_else(|e| panic!("the car instantiates: {e}"));
     let named = |name: &str| {
         level

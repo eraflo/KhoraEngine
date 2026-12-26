@@ -163,7 +163,7 @@ with *Assign to selected*, it gives that entity the reference. In the Inspector,
 the reference is a slot listing the project's files of the kind. Opening a file
 opens the system's application for it.
 
-A kind that does something else (a prefab is instantiated, a scene opened)
+A kind that does something else (a stamp is instantiated, a scene opened)
 declares it with an `AssetKindEditor`, in `khora-editor/src/asset_kinds/`.
 
 ## Check it worked

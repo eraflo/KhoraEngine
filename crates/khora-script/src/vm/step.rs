@@ -153,7 +153,7 @@ impl Machine {
             | Instruction::SetMaterial { .. }
             | Instruction::Raise { .. }
             | Instruction::SpawnEntity { .. }
-            | Instruction::SpawnPrefab { .. } => self.step_command(instruction, program, host),
+            | Instruction::SpawnStamp { .. } => self.step_command(instruction, program, host),
             Instruction::WriteRow { .. } => self.step_write_row(instruction, program, host),
 
             Instruction::Format {

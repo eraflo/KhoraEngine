@@ -43,7 +43,7 @@ const FILES_AT: [usize; 3] = [1, 3, 5];
 /// around and before their file, among other files.
 fn listing() -> Vec<AssetEntry> {
     vec![
-        part_entry(SHIP, "scene", "prefab"),
+        part_entry(SHIP, "scene", "stamp"),
         file_entry(CRATE, "mesh"),
         part_entry(SHIP, "mesh0/prim0", "mesh"),
         file_entry(SHIP, "mesh"),

@@ -24,12 +24,12 @@ use khora_core::math::Vec3;
 use khora_data::ecs::{Name, Transform};
 use khora_data::scene::record::{Record, ReportEntry, ReportKind};
 use khora_data::scene::{
-    apply_to_prefab, capture_save, capture_subtree, compose_reporting, expand_reporting,
-    instantiate_prefab, is_retired, prepare_game, read_save_file, write_save_file, InstanceOf,
-    PrefabApply, RemovedComponents, SaveRecord,
+    apply_to_stamp, capture_save, capture_subtree, compose_reporting, expand_reporting, is_retired,
+    lay_stamp, prepare_game, read_save_file, write_save_file, ImprintOf, RemovedComponents,
+    SaveRecord, StampApply,
 };
 
-use super::prefab_sample::{save, Library};
+use super::stamp_sample::{save, Library};
 use super::*;
 
 /// The two retired names, as files hold them.
@@ -216,7 +216,7 @@ fn a_game_save_holding_a_script_state_loads_without_it_and_reports_it() {
 }
 
 /// Whether `record` names `name` anywhere a load reads a component name: a
-/// page, or an instance's differences — its changes, its before-image, what
+/// page, or an imprint's differences — its changes, its before-image, what
 /// it removed.
 fn names_anywhere(record: &SceneRecord, name: &str) -> bool {
     let in_pages = |record: &SceneRecord| {
@@ -226,10 +226,10 @@ fn names_anywhere(record: &SceneRecord, name: &str) -> bool {
             .any(|page| page.components.iter().any(|c| c == name))
     };
     in_pages(record)
-        || record.instances.iter().any(|instance| {
-            in_pages(&instance.delta.changes)
-                || in_pages(&instance.delta.before)
-                || instance
+        || record.imprints.iter().any(|imprint| {
+            in_pages(&imprint.delta.changes)
+                || in_pages(&imprint.delta.before)
+                || imprint
                     .delta
                     .removed
                     .iter()
@@ -237,9 +237,9 @@ fn names_anywhere(record: &SceneRecord, name: &str) -> bool {
         })
 }
 
-/// A prefab file written while its root and its lamp each ran a script: the
+/// A stamp file written while its root and its lamp each ran a script: the
 /// root placed and named, the lamp under it, each with a script cell beside
-/// its placement. With the lamp's id in the prefab.
+/// its placement. With the lamp's id in the stamp.
 fn scripted_post() -> (SceneRecord, PersistentId) {
     let mut world = World::new();
     let root = world.spawn((Transform::identity(), Name::new("Post")));
@@ -258,21 +258,21 @@ fn scripted_post() -> (SceneRecord, PersistentId) {
     (record, lamp_id)
 }
 
-/// **An old prefab's instance loads.** A prefab file written while its
+/// **An old stamp's imprint loads.** A stamp file written while its
 /// entities ran a script, read from every encoding: a scene holding an
-/// instance of it expands and loads, each member holding nothing under the
+/// imprint of it expands and loads, each member holding nothing under the
 /// retired name and reported retired once; the scene written again names it
-/// nowhere — neither in its pages nor in the instance's differences.
+/// nowhere — neither in its pages nor in the imprint's differences.
 #[test]
-fn a_prefab_holding_a_script_loads_its_instance_without_it_and_reports_each_member_once() {
+fn a_stamp_holding_a_script_loads_its_imprint_without_it_and_reports_each_member_once() {
     let (post, lamp) = scripted_post();
     for (encoding_name, encoding) in every_encoding() {
-        let prefab = AssetUUID::new();
-        let library = Library::default().with(prefab, through(&post, encoding_name, encoding));
+        let stamp = AssetUUID::new();
+        let library = Library::default().with(stamp, through(&post, encoding_name, encoding));
         let mut placing = World::new();
-        let placed = instantiate_prefab(&mut placing, prefab, &library)
+        let placed = lay_stamp(&mut placing, stamp, &library)
             .unwrap_or_else(|e| panic!("{encoding_name}: the old post instantiates: {e}"));
-        let instance = placing.persistent_id(placed).expect("the root has an id");
+        let imprint = placing.persistent_id(placed).expect("the root has an id");
         let scene = save(&placing, &library);
 
         let (expanded, expanding) = expand_reporting(&scene, &library)
@@ -286,8 +286,8 @@ fn a_prefab_holding_a_script_loads_its_instance_without_it_and_reports_each_memb
             .collect();
 
         for (member, what) in [
-            (instance, "root"),
-            (PersistentId::within(instance, lamp), "lamp"),
+            (imprint, "root"),
+            (PersistentId::within(imprint, lamp), "lamp"),
         ] {
             let entity = world
                 .entity_with_id(member)
@@ -310,42 +310,42 @@ fn a_prefab_holding_a_script_loads_its_instance_without_it_and_reports_each_memb
     }
 }
 
-/// **An old instance's differences load.** A scene written while an
-/// instance's lamp ran a script holds that script in the instance's changes
+/// **An old imprint's differences load.** A scene written while an
+/// imprint's lamp ran a script holds that script in the imprint's changes
 /// and its before-image, beside the lamp's move, and names the retired two
 /// among what the game removed from the root. The scene expands and loads:
 /// the lamp moved, holds nothing under the retired name, and is reported
 /// retired once; written again, the scene names neither.
 #[test]
-fn an_instance_whose_differences_name_a_script_loads_without_it() {
+fn an_imprint_whose_differences_name_a_script_loads_without_it() {
     let (mut post, lamp) = scripted_post();
-    // The prefab, as it is now: no script.
+    // The stamp, as it is now: no script.
     for page in &mut post.pages {
         if let Some(at) = page.components.iter().position(|c| c == LEGACY[0]) {
             page.components.remove(at);
             page.columns.remove(at);
         }
     }
-    let prefab = AssetUUID::new();
-    let library = Library::default().with(prefab, post);
+    let stamp = AssetUUID::new();
+    let library = Library::default().with(stamp, post);
     let mut placing = World::new();
-    let placed = instantiate_prefab(&mut placing, prefab, &library).expect("the post instantiates");
-    let instance = placing.persistent_id(placed).expect("the root has an id");
-    let lamp_id = PersistentId::within(instance, lamp);
+    let placed = lay_stamp(&mut placing, stamp, &library).expect("the post instantiates");
+    let imprint = placing.persistent_id(placed).expect("the root has an id");
+    let lamp_id = PersistentId::within(imprint, lamp);
     let lamp_entity = placing.entity_with_id(lamp_id).expect("the lamp");
     placing
         .get_mut::<Transform>(lamp_entity)
         .expect("placed")
         .translation = Vec3::new(4.0, 5.0, 6.0);
     let mut scene = save(&placing, &library);
-    assert_eq!(scene.instances.len(), 1, "the scene links to the post");
-    let delta = &mut scene.instances[0].delta;
+    assert_eq!(scene.imprints.len(), 1, "the scene links to the post");
+    let delta = &mut scene.imprints[0].delta;
     let page = isolate(&mut delta.changes, lamp_id, "Transform");
     add_column(&mut delta.changes, page, LEGACY[0], script_cell());
     let page = isolate(&mut delta.before, lamp_id, "Transform");
     add_column(&mut delta.before, page, LEGACY[0], script_cell());
     delta.removed.push(RemovedComponents {
-        entity: instance,
+        entity: imprint,
         components: LEGACY.iter().map(|name| (*name).to_owned()).collect(),
     });
 
@@ -377,7 +377,7 @@ fn an_instance_whose_differences_name_a_script_loads_without_it() {
             "{encoding_name}: the lamp's script is reported retired once: {report:?}"
         );
         assert!(
-            world.entity_with_id(instance).is_some(),
+            world.entity_with_id(imprint).is_some(),
             "{encoding_name}: the root loaded"
         );
         let again = save(&world, &library);
@@ -517,33 +517,33 @@ fn a_game_save_removing_a_script_and_its_state_loads() {
     );
 }
 
-/// **Applying an override to an old prefab leaves no retired cell.** The
-/// lamp of an instance of a prefab written while its entities ran a script
-/// is moved and renamed, and that applied to the prefab — as one field, as
-/// one component, as the whole instance: the prefab that comes out holds
-/// nothing under the retired name, as a prefab written from a world, or by
-/// applying the whole instance, does not.
+/// **Applying an override to an old stamp leaves no retired cell.** The
+/// lamp of an imprint of a stamp written while its entities ran a script
+/// is moved and renamed, and that applied to the stamp — as one field, as
+/// one component, as the whole imprint: the stamp that comes out holds
+/// nothing under the retired name, as a stamp written from a world, or by
+/// applying the whole imprint, does not.
 #[test]
-fn applying_an_override_to_an_old_prefab_writes_no_retired_cell() {
+fn applying_an_override_to_an_old_stamp_writes_no_retired_cell() {
     let (post, lamp) = scripted_post();
-    let prefab = AssetUUID::new();
-    let library = Library::default().with(prefab, post);
+    let stamp = AssetUUID::new();
+    let library = Library::default().with(stamp, post);
     let mut world = World::new();
-    let root = instantiate_prefab(&mut world, prefab, &library).expect("the old post instantiates");
-    let instance = world.persistent_id(root).expect("the root has an id");
+    let root = lay_stamp(&mut world, stamp, &library).expect("the old post instantiates");
+    let imprint = world.persistent_id(root).expect("the root has an id");
     let lamp_entity = world
-        .entity_with_id(PersistentId::within(instance, lamp))
+        .entity_with_id(PersistentId::within(imprint, lamp))
         .expect("the lamp");
     *world.get_mut::<Name>(lamp_entity).expect("named") = Name::new("Beacon");
     world
         .get_mut::<Transform>(lamp_entity)
         .expect("placed")
         .translation = Vec3::new(0.0, 2.0, 0.0);
-    let of = InstanceOf { root, prefab };
+    let of = ImprintOf { root, stamp };
 
     for (what, case) in [
         (
-            PrefabApply::Field {
+            StampApply::Field {
                 entity: lamp_entity,
                 component: "Transform".into(),
                 path: vec!["translation".into()],
@@ -551,19 +551,19 @@ fn applying_an_override_to_an_old_prefab_writes_no_retired_cell() {
             "one field",
         ),
         (
-            PrefabApply::Component {
+            StampApply::Component {
                 entity: lamp_entity,
                 component: "Name".into(),
             },
             "one component",
         ),
-        (PrefabApply::Instance, "the whole instance"),
+        (StampApply::Imprint, "the whole imprint"),
     ] {
-        let written = apply_to_prefab(&world, &of, &what, &library)
+        let written = apply_to_stamp(&world, &of, &what, &library)
             .unwrap_or_else(|e| panic!("{case}: the apply is refused: {e}"));
         assert!(
             !names_anywhere(&written, LEGACY[0]),
-            "{case}: the prefab written back still holds the retired script: {:?}",
+            "{case}: the stamp written back still holds the retired script: {:?}",
             written.pages
         );
     }

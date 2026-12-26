@@ -122,10 +122,10 @@ pub enum Fault {
         /// What was found.
         found: &'static str,
     },
-    /// A `Spawn` named no prefab: `null`, or an identity the project holds
-    /// no prefab by.
-    NoPrefab {
-        /// What is wrong, naming the prefab as the call wrote it.
+    /// A `Spawn` named no stamp: `null`, or an identity the project holds
+    /// no stamp by.
+    NoStamp {
+        /// What is wrong, naming the stamp as the call wrote it.
         message: String,
     },
 }

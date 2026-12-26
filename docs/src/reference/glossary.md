@@ -95,9 +95,9 @@ in `khora-control/src/gorna/arbiter/`. See [The arbiter](../concepts/arbiter.md)
 ### Asset reference (Ergon)
 
 A value naming an asset by its identity (`AssetUUID`), never its path, typed by
-its kind: `Prefab`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font`, or a
+its kind: `Stamp`, `Sound`, `Material`, `Mesh`, `Texture`, `Scene`, `Font`, or a
 kind a game registers with an Ergon name. A field
-holding one is optional — `Prefab? bullet;` — and is chosen in the Inspector's
+holding one is optional — `Stamp? bullet;` — and is chosen in the Inspector's
 asset slot. A script compares it, passes it, and hands it to what uses its kind:
 `Spawn(bullet, at: p)`, `e.SetMaterial(m)`. See
 [Ergon — values and types](./ergon.md#values-and-types).
@@ -576,9 +576,9 @@ live entity (not as a component). Unlike an `EntityId`, it does not depend on
 where the entity sits in one running world. Two namespaces share its 64 bits:
 **authored** ids, random, given to entities the editor creates so concurrent
 edits on two branches do not collide; and **created** ids, numbered by the world
-for entities the game or code spawns. Entities inside a
-[prefab instance](#prefab--prefab-instance--override) derive theirs from the
-instance root's id. A **named** id, `PersistentId::named(text)`, is derived from
+for entities the game or code spawns. Entities inside an
+[imprint](#stamp--imprint--override) derive theirs from the
+imprint root's id. A **named** id, `PersistentId::named(text)`, is derived from
 a text under a namespace of its own, fixed forever, and lives in the authored
 namespace: a [system](#system-ergon)'s entity is `named("system:Name")`, the same
 in every save. See [Data and the ECS](../concepts/ecs.md) and
@@ -599,19 +599,6 @@ vocabulary. The editor turns it into two things every frame, in `before_frame`:
 the families off (scripting, physics and audio while editing, none otherwise),
 through the [Activation](#activation), and a time scale (`0` while paused, `1`
 otherwise). See [Editor — Play mode](./editor.md#04--play-mode).
-
-### Prefab / prefab instance / override
-
-A **prefab** is a subtree written down as a scene file (`.kprefab`). A **prefab
-instance** is a copy of it in a scene that stays *linked*: its root carries a
-`PrefabInstance` naming the prefab, and a scene record keeps the instance as that
-link plus its differences rather than as whole entities. Loading expands the
-prefab as it is now, so a prefab edit reaches every instance. An **override** is
-one of those differences — a field value that differs, a component added or
-removed. The editor's inspector marks overrides, reverts them, and applies a
-field, a component or the whole instance's overrides back into the prefab. A
-script places one while the game runs with `Spawn(prefab, at: p)`. See [Prefabs](../concepts/prefabs.md) and
-[How-to: work with prefabs](../how-to/work-with-prefabs.md).
 
 ### Query (Ergon)
 
@@ -744,7 +731,7 @@ See [Scripting](../concepts/scripting/index.md).
 A scene written down page by page, as CRPECS stores it: each page record is a
 signature (component names), the [`PersistentId`](#persistentid)s of its rows,
 and a column of values per component — values by name, never the memory a
-column occupies. A record also lists the prefab instances it keeps as links.
+column occupies. A record also lists the imprints it keeps as links.
 A record is applied back atomically: everything is read and staged before the
 world changes, so a file that fails to load leaves the world untouched. See
 [Serialization](../concepts/serialization.md).
@@ -815,6 +802,19 @@ returns. The name comes from the source's structure — what a statement says, n
 where it sits — so an edit elsewhere in the function leaves it unchanged, and a
 frame frozen at a site can be found again in edited code. Each site records the
 locals in scope there, by name and type. See [Resume tier](#resume-tier).
+
+### Stamp / imprint / override
+
+A **stamp** is a subtree written down as a scene file (`.kstamp`). An
+**imprint** is a copy of it in a scene that stays *linked*: its root carries an
+`Imprint` naming the stamp, and a scene record keeps the imprint as that
+link plus its differences rather than as whole entities. Loading expands the
+stamp as it is now, so a stamp edit reaches every imprint. An **override** is
+one of those differences — a field value that differs, a component added or
+removed. The editor's inspector marks overrides, reverts them, and applies a
+field, a component or the whole imprint's overrides back into the stamp. A
+script places one while the game runs with `Spawn(stamp, at: p)`. See [Stamps](../concepts/stamps.md) and
+[How-to: work with stamps](../how-to/work-with-stamps.md).
 
 ### Strategy / StrategyId
 

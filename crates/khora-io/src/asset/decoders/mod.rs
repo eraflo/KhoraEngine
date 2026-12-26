@@ -22,16 +22,16 @@ pub mod audio;
 pub mod font;
 pub mod material;
 pub mod mesh;
-pub mod prefab;
 pub mod script;
 pub mod shader;
+pub mod stamp;
 pub mod texture;
 
 pub use audio::*;
 pub use font::*;
 pub use material::*;
 pub use mesh::*;
-pub use prefab::*;
 pub use script::*;
 pub use shader::*;
+pub use stamp::*;
 pub use texture::*;

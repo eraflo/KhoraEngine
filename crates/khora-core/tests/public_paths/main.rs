@@ -917,15 +917,15 @@ fn world_command_variants(x: &khora_core::script::command::WorldCommand) {
         khora_core::script::command::WorldCommand::SetScale { .. } => {}
         khora_core::script::command::WorldCommand::SetParent { .. } => {}
         khora_core::script::command::WorldCommand::Spawn { .. } => {}
-        khora_core::script::command::WorldCommand::SpawnPrefab {
+        khora_core::script::command::WorldCommand::SpawnStamp {
             entity,
-            prefab,
+            stamp,
             position,
             rotation,
             components,
         } => {
             let _: &khora_core::ecs::entity::EntityId = entity;
-            let _: &khora_core::asset::AssetUUID = prefab;
+            let _: &khora_core::asset::AssetUUID = stamp;
             let _: &khora_core::math::Vec3 = position;
             let _: &Option<khora_core::math::Quaternion> = rotation;
             let _: &Vec<(
@@ -1688,7 +1688,7 @@ fn module_asset_paths_still_resolve() {
         khora_core::asset::kinds::TEXTURE,
         khora_core::asset::kinds::SOUND,
         khora_core::asset::kinds::FONT,
-        khora_core::asset::kinds::PREFAB,
+        khora_core::asset::kinds::STAMP,
         khora_core::asset::kinds::SCENE,
         khora_core::asset::kinds::SHADER,
         khora_core::asset::kinds::SCRIPT,

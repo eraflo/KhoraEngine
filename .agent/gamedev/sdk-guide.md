@@ -305,7 +305,7 @@ Call `landed` from `update` each frame while a ticket is held.
   (`SerializationService::new().save_base(&save)`). `FastestLoad` is written compact for a save.
 - The engine names no save folder; the game picks one.
 - A **scene** (`.kscene`) is the whole world: `SerializationService::new().save_world(world.inner_world(), goal)`
-  and `replace_world` / `load_world`. A scene linking prefabs needs `SerializationService::with_prefabs(source)`.
+  and `replace_world` / `load_world`. A scene linking stamps needs `SerializationService::with_stamps(source)`.
   Detail: [`skills/load-scene`](./skills/load-scene/SKILL.md).
 
 ## 11 — Re-exports worth knowing

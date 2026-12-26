@@ -168,8 +168,8 @@ fn apply_error_variants(x: &khora_data::ecs::systems::script_commands::ApplyErro
         khora_data::ecs::systems::script_commands::ApplyError::NotAttached { .. } => {}
         khora_data::ecs::systems::script_commands::ApplyError::AlreadyAttached { .. } => {}
         khora_data::ecs::systems::script_commands::ApplyError::UnknownComponent(..) => {}
-        khora_data::ecs::systems::script_commands::ApplyError::Prefab { prefab, reason } => {
-            let _: (&khora_core::asset::AssetUUID, &String) = (prefab, reason);
+        khora_data::ecs::systems::script_commands::ApplyError::Stamp { stamp, reason } => {
+            let _: (&khora_core::asset::AssetUUID, &String) = (stamp, reason);
         }
         khora_data::ecs::systems::script_commands::ApplyError::WouldCycle { .. } => {}
         khora_data::ecs::systems::script_commands::ApplyError::Rejected { .. } => {}
@@ -1103,10 +1103,10 @@ fn module_assets_paths_still_resolve() {
     saved_local_source_items::<Mesh, khora_core::asset::ProceduralMesh>();
     saved_local_source_items::<Box<dyn Material>, khora_core::asset::InlineMaterial>();
     saved_local_source_items::<Mesh, NoLocalSource>();
-    let _ = type_name::<khora_data::scene::PrefabAsset>();
-    let _ = type_name::<khora_data::scene::prefab::PrefabAsset>();
-    is_clone::<khora_data::scene::PrefabAsset>();
-    is_debug::<khora_data::scene::PrefabAsset>();
+    let _ = type_name::<khora_data::scene::StampAsset>();
+    let _ = type_name::<khora_data::scene::stamp::StampAsset>();
+    is_clone::<khora_data::scene::StampAsset>();
+    is_debug::<khora_data::scene::StampAsset>();
     is_clone::<khora_data::assets::SoundData>();
     is_debug::<khora_data::assets::SoundData>();
     is_default::<khora_data::assets::SoundData>();
@@ -2496,7 +2496,7 @@ fn save_error_variants(x: &khora_data::scene::SaveError) {
         khora_data::scene::SaveError::NoSuchEntity(..) => {}
         khora_data::scene::SaveError::Unguarded(..) => {}
         khora_data::scene::SaveError::Base(..) => {}
-        khora_data::scene::SaveError::Prefab(..) => {}
+        khora_data::scene::SaveError::Stamp(..) => {}
     }
 }
 

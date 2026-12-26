@@ -20,7 +20,7 @@
 pub struct SubAssetEntry {
     /// The sub-asset's name in its container, hashed with the container's uuid into its own.
     pub label: String,
-    /// The sub-asset's index type (`"mesh"`, `"material"`, `"texture"`, `"prefab"`).
+    /// The sub-asset's index type (`"mesh"`, `"material"`, `"texture"`, `"stamp"`).
     pub type_name: String,
 }
 

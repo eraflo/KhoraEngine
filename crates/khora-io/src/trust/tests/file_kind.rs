@@ -60,7 +60,7 @@ fn a_file_kind_follows_the_type_its_extension_names() {
         ("a.scene", FileKind::Text),
         ("a.mat", FileKind::Text),
         ("a.kscript", FileKind::Text),
-        ("a.kprefab", FileKind::Text),
+        ("a.kstamp", FileKind::Text),
         ("a.gif", FileKind::Texture),
         ("a.exr", FileKind::Texture),
         ("a.ktx2", FileKind::Other),

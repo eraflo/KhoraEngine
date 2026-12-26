@@ -114,7 +114,7 @@ mod tests {
             is_regular(&ScriptValue::Asset(crate::script::ScriptAsset::new(
                 crate::asset::NamedAsset::asset(
                     crate::asset::AssetUUID::from_bytes([7; 16]),
-                    crate::asset::kinds::PREFAB,
+                    crate::asset::kinds::STAMP,
                 )
             ))),
             "an asset reference is a regular value, carried like an entity"

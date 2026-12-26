@@ -443,8 +443,8 @@ fn apply_action(
                 });
             }
         }
-        EditorAction::SaveAsPrefab(entity) => {
-            state_guard.push_request(EditorRequest::SaveAsPrefab { entity });
+        EditorAction::SaveAsStamp(entity) => {
+            state_guard.push_request(EditorRequest::SaveAsStamp { entity });
         }
         EditorAction::SaveAsMaterial(entity, name) => {
             state_guard.push_request(EditorRequest::SaveAsMaterial { entity, name });

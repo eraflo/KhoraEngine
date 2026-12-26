@@ -50,15 +50,15 @@ fn write_atomic_makes_the_folder_and_replaces_the_file_whole() {
 #[test]
 fn a_write_spelled_in_another_case_keeps_the_name_the_file_has() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("turret.kprefab"), b"old").unwrap();
-    let other_case = dir.path().join("Turret.kprefab");
+    std::fs::write(dir.path().join("turret.kstamp"), b"old").unwrap();
+    let other_case = dir.path().join("Turret.kstamp");
     if !other_case.exists() {
         return; // The file system tells case apart: two files, nothing to keep.
     }
     write_atomic(&other_case, b"new").unwrap();
-    assert_eq!(listed(dir.path()), vec!["turret.kprefab"]);
+    assert_eq!(listed(dir.path()), vec!["turret.kstamp"]);
     assert_eq!(
-        std::fs::read(dir.path().join("turret.kprefab")).unwrap(),
+        std::fs::read(dir.path().join("turret.kstamp")).unwrap(),
         b"new"
     );
 }

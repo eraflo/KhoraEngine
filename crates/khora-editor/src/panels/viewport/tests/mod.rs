@@ -33,11 +33,11 @@ use super::ViewportPanel;
 use crate::camera::EditorCamera;
 use crate::drag_payload::pack_asset_drag;
 use crate::tests::gltf_fixture::{file_entry, part_entry};
-use crate::tests::requests::{assignments, placements, prefab_spawns};
+use crate::tests::requests::{assignments, placements, stamp_spawns};
 
 const SHIP: &str = "models/ship.glb";
 const CRATE: &str = "models/crate.obj";
-const TURRET: &str = "prefabs/turret.kprefab";
+const TURRET: &str = "stamps/turret.kstamp";
 const EPOCH: u64 = 1;
 
 /// A frame of the viewport: its image shown over a 640 × 480 panel, the
@@ -169,19 +169,19 @@ impl UiBuilder for DropUi {
 }
 
 /// The browser's list for a project holding a `.glb` (the file and its
-/// parts), an OBJ and a `.kprefab`.
+/// parts), an OBJ and a `.kstamp`.
 fn entries() -> Vec<AssetEntry> {
     vec![
         file_entry(SHIP, "mesh"),
-        part_entry(SHIP, "scene", "prefab"),
-        part_entry(SHIP, "scene0", "prefab"),
+        part_entry(SHIP, "scene", "stamp"),
+        part_entry(SHIP, "scene0", "stamp"),
         part_entry(SHIP, "mesh0/prim0", "mesh"),
         part_entry(SHIP, "mesh1/prim0", "mesh"),
         part_entry(SHIP, "material0", "material"),
         part_entry(SHIP, "material1", "material"),
         part_entry(SHIP, "texture0", "texture"),
         file_entry(CRATE, "mesh"),
-        file_entry(TURRET, "prefab"),
+        file_entry(TURRET, "stamp"),
     ]
 }
 
@@ -243,7 +243,7 @@ fn a_gltf_file_dropped_on_the_viewport_is_placed_by_its_identity() {
 
     let state = state.lock().expect("the editor state");
     assert_eq!(placed(&state), [(ship(), None)]);
-    assert!(prefab_spawns(&state).is_empty(), "no spawn of a part");
+    assert!(stamp_spawns(&state).is_empty(), "no spawn of a part");
 }
 
 /// A glTF file whose scene the index does not list is placed by its own
@@ -254,7 +254,7 @@ fn a_gltf_file_without_its_scene_listed_is_placed_by_its_identity_in_the_viewpor
 
     let state = state.lock().expect("the editor state");
     assert_eq!(placed(&state), [(ship(), None)]);
-    assert!(prefab_spawns(&state).is_empty());
+    assert!(stamp_spawns(&state).is_empty());
 }
 
 /// **An OBJ dropped onto the viewport is placed by its own identity**, at
@@ -266,7 +266,7 @@ fn an_obj_dropped_on_the_viewport_is_placed_by_its_identity() {
 
     let state = state.lock().expect("the editor state");
     assert_eq!(placed(&state), [(crate_mesh, None)]);
-    assert!(prefab_spawns(&state).is_empty());
+    assert!(stamp_spawns(&state).is_empty());
 }
 
 /// **A mesh part dropped onto the viewport is placed as that mesh**, by its
@@ -279,9 +279,9 @@ fn a_mesh_part_dropped_on_the_viewport_is_placed_by_its_identity() {
     assert_eq!(placed(&state), [(part("mesh0/prim0"), None)]);
 }
 
-/// A `.kprefab` dropped onto the viewport is placed by its own identity.
+/// A `.kstamp` dropped onto the viewport is placed by its own identity.
 #[test]
-fn a_prefab_file_dropped_on_the_viewport_is_placed_by_its_identity() {
+fn a_stamp_file_dropped_on_the_viewport_is_placed_by_its_identity() {
     let turret = AssetUUID::new_v5(TURRET);
     let state = drop_on_viewport(entries(), turret);
 

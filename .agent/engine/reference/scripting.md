@@ -119,7 +119,7 @@ switches it off while editing.
 - **The agent chooses a level; the lane does the work.** The script family (`ScriptFamily`,
   `khora-lanes/src/script/family.rs`; registration in `khora-lanes/src/script/registration.rs`)
   is a `LaneAgent` like every family. `BudgetedScriptLane` is typed: `#[bus] ScriptView,
-  ReservationView, PrefabCatalogView`, `#[locked] ScriptRuntime`, `#[budget] Option<Budget>` (`None`
+  ReservationView, StampCatalogView`, `#[locked] ScriptRuntime`, `#[budget] Option<Budget>` (`None`
   until the agent is lent one: the lane then runs its level at its own price), outputs `#[deck]
   CommandBuffer, BehaviorWriteback`. Two levels (`levels.rs`): `LowPower` "critical" (fuel capped at the
   critical demand, `share` = the critical share) and `Balanced` "whole", the default. The frame length

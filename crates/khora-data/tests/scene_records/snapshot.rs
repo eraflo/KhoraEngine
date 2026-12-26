@@ -31,10 +31,10 @@ use super::declared_components::assert_same_rows;
 use super::declared_components::{
     attach, declare_behavior, entity_field, field, field_of, with_fields, NO_ONE,
 };
-use super::prefab_apply_session_only::Rigging;
 use super::renames::{Beacon, Stamina};
 use super::round_trip::SUPERSEDED;
 use super::sample::{sample_world, GUARD};
+use super::stamp_apply_session_only::Rigging;
 use super::*;
 
 /// `world` written as a snapshot, then read back as a file on disk would be.

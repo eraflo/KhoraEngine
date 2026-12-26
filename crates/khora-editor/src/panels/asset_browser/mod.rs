@@ -543,24 +543,24 @@ impl AssetBrowserPanel {
         );
     }
 
-    /// Queues saving `entity`'s subtree as a `.kprefab` in the current folder,
+    /// Queues saving `entity`'s subtree as a `.kstamp` in the current folder,
     /// named after the entity.
-    fn queue_save_entity_as_prefab(&self, entity: khora_sdk::prelude::ecs::EntityId) {
+    fn queue_save_entity_as_stamp(&self, entity: khora_sdk::prelude::ecs::EntityId) {
         let folder = self.current_folder.clone().unwrap_or_default();
         if let Ok(mut state) = self.state.lock() {
             let name = entity_display_name(&state.scene_roots, entity)
                 .unwrap_or_else(|| format!("Entity_{}", entity.index));
-            let stem = crate::project_vfs::new_name_from(&name, "prefab");
+            let stem = crate::project_vfs::new_name_from(&name, "stamp");
             let rel_path = if folder.is_empty() {
-                format!("{stem}.kprefab")
+                format!("{stem}.kstamp")
             } else {
-                format!("{folder}/{stem}.kprefab")
+                format!("{folder}/{stem}.kstamp")
             };
-            state.push_request(EditorRequest::SaveAsPrefabAt {
+            state.push_request(EditorRequest::SaveAsStampAt {
                 entity,
                 path: rel_path,
             });
-            log::info!("Asset browser: entity '{name}' dropped — creating prefab in '{folder}'");
+            log::info!("Asset browser: entity '{name}' dropped — creating stamp in '{folder}'");
         }
     }
 
@@ -581,11 +581,11 @@ impl AssetBrowserPanel {
             }
             Open::Instantiate => {
                 if let Ok(mut state) = self.state.lock() {
-                    state.push_request(EditorRequest::SpawnPrefab {
-                        prefab: asset.uuid,
+                    state.push_request(EditorRequest::SpawnStamp {
+                        stamp: asset.uuid,
                         parent: None,
                     });
-                    log::info!("Asset browser: spawning prefab '{}'", asset.name);
+                    log::info!("Asset browser: spawning stamp '{}'", asset.name);
                 }
             }
             Open::Script => {

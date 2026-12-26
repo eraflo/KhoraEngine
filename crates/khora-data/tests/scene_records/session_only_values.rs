@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Values only the session holds (a mesh made in code): a prefab file leaves
+//! Values only the session holds (a mesh made in code): a stamp file leaves
 //! them out and says so, and a file holding one anyway is refused it.
 
 use khora_core::asset::AssetUUID;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_data::ecs::{AssetRef, Name, Transform};
 use khora_data::scene::record::{ReportEntry, ReportKind};
-use khora_data::scene::{serialize_prefab_reporting, serialize_subtree_reporting, NoPrefabs};
+use khora_data::scene::{serialize_stamp_reporting, serialize_subtree_reporting, NoStamps};
 
 use super::*;
 
@@ -42,16 +42,16 @@ fn forge_made(record: &mut SceneRecord, id: PersistentId) {
     }
 }
 
-/// A crate prefab: a root and one member drawn with an authored mesh, by its
-/// ids in the prefab.
+/// A crate stamp: a root and one member drawn with an authored mesh, by its
+/// ids in the stamp.
 struct Crate {
     record: SceneRecord,
     member: PersistentId,
     mesh: AssetRef<Mesh>,
 }
 
-/// Returns the crate prefab, captured from a world of its own.
-fn crate_prefab() -> Crate {
+/// Returns the crate stamp, captured from a world of its own.
+fn crate_stamp() -> Crate {
     let mut world = World::new();
     let mesh = AssetRef::<Mesh>::Asset(AssetUUID::new());
     let root = world.spawn((Transform::identity(), Name::new("Crate")));
@@ -66,23 +66,23 @@ fn crate_prefab() -> Crate {
     }
 }
 
-/// A level holding an instance of `prefab`, the instance's lid given a mesh
+/// A level holding an imprint of `stamp`, the imprint's lid given a mesh
 /// made in code: the world, the level, the lid and the mesh it was given.
 fn level_with_made_lid(
     lid: PersistentId,
-    prefab: AssetUUID,
-    library: &dyn khora_data::scene::PrefabSource,
+    stamp: AssetUUID,
+    library: &dyn khora_data::scene::StampSource,
 ) -> (World, EntityId, EntityId, AssetRef<Mesh>) {
     let mut world = World::new();
     let level = world.spawn((Transform::identity(), Name::new("Level")));
     world.mark_authored(level).expect("authored");
-    let root = khora_data::scene::instantiate_prefab(&mut world, prefab, library)
-        .expect("the crate instantiates");
+    let root =
+        khora_data::scene::lay_stamp(&mut world, stamp, library).expect("the crate instantiates");
     world.set_parent(root, Some(level));
-    let instance = world.persistent_id(root).expect("an id");
+    let imprint = world.persistent_id(root).expect("an id");
     let lid = world
-        .entity_with_id(PersistentId::within(instance, lid))
-        .expect("the instance's lid");
+        .entity_with_id(PersistentId::within(imprint, lid))
+        .expect("the imprint's lid");
     let made = AssetRef::<Mesh>::Made(AssetUUID::new());
     assert!(
         world.set_component(lid, made.clone()),
@@ -91,10 +91,10 @@ fn level_with_made_lid(
     (world, level, lid, made)
 }
 
-/// A prefab file written from a subtree holding a mesh made in code leaves the
-/// mesh out and reports it, whether it is written as a prefab or a copy.
+/// A stamp file written from a subtree holding a mesh made in code leaves the
+/// mesh out and reports it, whether it is written as a stamp or a copy.
 #[test]
-fn a_prefab_file_reports_the_mesh_made_in_code_it_leaves_out() {
+fn a_stamp_file_reports_the_mesh_made_in_code_it_leaves_out() {
     let mut world = World::new();
     let root = world.spawn((
         Transform::identity(),
@@ -103,12 +103,12 @@ fn a_prefab_file_reports_the_mesh_made_in_code_it_leaves_out() {
     ));
     let id = world.mark_authored(root).expect("authored");
 
-    let (_, as_prefab) = serialize_prefab_reporting(&world, root, AssetUUID::new(), &NoPrefabs)
-        .expect("the prefab is written");
+    let (_, as_stamp) = serialize_stamp_reporting(&world, root, AssetUUID::new(), &NoStamps)
+        .expect("the stamp is written");
     let (_, as_copy) =
-        serialize_subtree_reporting(&world, root, &NoPrefabs).expect("the subtree is written");
+        serialize_subtree_reporting(&world, root, &NoStamps).expect("the subtree is written");
 
-    assert_eq!(as_prefab, [mesh_left_out(id)], "written as a prefab");
+    assert_eq!(as_stamp, [mesh_left_out(id)], "written as a stamp");
     assert_eq!(as_copy, [mesh_left_out(id)], "written as a copy");
 }
 
@@ -210,7 +210,7 @@ fn copying_a_subtree_keeps_its_mesh_made_in_code() {
     world.mark_authored(root).expect("authored");
 
     let (copy, report) =
-        khora_data::scene::copy_subtree(&mut world, root, &NoPrefabs).expect("the subtree copies");
+        khora_data::scene::copy_subtree(&mut world, root, &NoStamps).expect("the subtree copies");
 
     assert_ne!(copy, root, "the copy is another entity");
     assert_eq!(
@@ -370,36 +370,36 @@ fn a_game_save_replacing_an_authored_mesh_with_one_made_in_code_loads_without_a_
     );
 }
 
-/// A prefab file whose member names a mesh made in code (by hand: no save
+/// A stamp file whose member names a mesh made in code (by hand: no save
 /// writes one) is instantiated with that member, without the mesh.
 #[test]
-fn a_prefab_member_naming_a_mesh_made_in_code_is_instantiated_without_it() {
-    let mut prefab = crate_prefab();
-    forge_made(&mut prefab.record, prefab.member);
+fn a_stamp_member_naming_a_mesh_made_in_code_is_instantiated_without_it() {
+    let mut stamp = crate_stamp();
+    forge_made(&mut stamp.record, stamp.member);
     let id = AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
     let mut world = World::new();
 
-    let root = khora_data::scene::instantiate_prefab(&mut world, id, &library)
-        .expect("the prefab instantiates");
+    let root =
+        khora_data::scene::lay_stamp(&mut world, id, &library).expect("the stamp instantiates");
 
-    let instance = world.persistent_id(root).expect("an id");
+    let imprint = world.persistent_id(root).expect("an id");
     let lid = world
-        .entity_with_id(PersistentId::within(instance, prefab.member))
+        .entity_with_id(PersistentId::within(imprint, stamp.member))
         .expect("the member is instantiated");
     assert_eq!(world.get::<AssetRef<Mesh>>(lid), None);
     assert_eq!(world.get::<Name>(lid).map(Name::as_str), Some("Lid"));
 }
 
-/// Copying a level that holds a prefab instance whose member was given a
+/// Copying a level that holds an imprint whose member was given a
 /// mesh made in code keeps that mesh on the copy's member, the copy an
-/// instance of the same prefab.
+/// imprint of the same stamp.
 #[test]
-fn copying_an_instance_keeps_a_mesh_made_in_code_on_its_member() {
-    let prefab = crate_prefab();
+fn copying_an_imprint_keeps_a_mesh_made_in_code_on_its_member() {
+    let stamp = crate_stamp();
     let id = AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
-    let (mut world, level, _, made) = level_with_made_lid(prefab.member, id, &library);
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
+    let (mut world, level, _, made) = level_with_made_lid(stamp.member, id, &library);
 
     let (copy, report) =
         khora_data::scene::copy_subtree(&mut world, level, &library).expect("the level copies");
@@ -409,13 +409,13 @@ fn copying_an_instance_keeps_a_mesh_made_in_code_on_its_member() {
         .expect("the copy has its crate")
         .0[0];
     assert_eq!(
-        world.get::<khora_data::ecs::PrefabInstance>(copied_root),
-        Some(&khora_data::ecs::PrefabInstance { prefab: id }),
-        "the copied crate is no longer an instance"
+        world.get::<khora_data::ecs::Imprint>(copied_root),
+        Some(&khora_data::ecs::Imprint { stamp: id }),
+        "the copied crate is no longer an imprint"
     );
-    let instance = world.persistent_id(copied_root).expect("an id");
+    let imprint = world.persistent_id(copied_root).expect("an id");
     let lid = world
-        .entity_with_id(PersistentId::within(instance, prefab.member))
+        .entity_with_id(PersistentId::within(imprint, stamp.member))
         .expect("the copy's lid");
     assert_eq!(
         world.get::<AssetRef<Mesh>>(lid),
@@ -426,74 +426,74 @@ fn copying_an_instance_keeps_a_mesh_made_in_code_on_its_member() {
     assert!(report.is_clean(), "the copy reported {:?}", report.entries);
 }
 
-/// A scene saved from a level whose prefab instance member was given a mesh
+/// A scene saved from a level whose imprint member was given a mesh
 /// made in code reports it `NotSaved`, and a load of the scene gives the
 /// member back without a mesh, as a game save does.
 #[test]
-fn a_scene_saved_over_an_instance_member_made_in_code_loads_it_without_a_mesh() {
-    let prefab = crate_prefab();
+fn a_scene_saved_over_an_imprint_member_made_in_code_loads_it_without_a_mesh() {
+    let stamp = crate_stamp();
     let id = AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
-    let (world, _, lid, _) = level_with_made_lid(prefab.member, id, &library);
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
+    let (world, _, lid, _) = level_with_made_lid(stamp.member, id, &library);
     let lid_id = world.persistent_id(lid).expect("an id");
 
     let (captured, left_out) =
         khora_data::scene::capture_world_reporting(&world).expect("the scene captures");
     let scene = khora_data::scene::collapse(&captured, &library).expect("the scene collapses");
-    let loaded = super::prefab_sample::open(&scene, &library);
+    let loaded = super::stamp_sample::open(&scene, &library);
 
     assert_eq!(left_out, [mesh_left_out(lid_id)]);
     let lid = loaded.entity_with_id(lid_id).expect("the lid loads");
     assert_eq!(
         loaded.get::<AssetRef<Mesh>>(lid),
         None,
-        "the lid took the prefab's mesh back, {:?}",
-        prefab.mesh
+        "the lid took the stamp's mesh back, {:?}",
+        stamp.mesh
     );
 }
 
-/// Applying a whole instance to its prefab, a member holding a mesh made in
-/// code, never strips the prefab's own mesh from that member: no file can
+/// Applying a whole imprint to its stamp, a member holding a mesh made in
+/// code, never strips the stamp's own mesh from that member: no file can
 /// hold the made one, and the apply says nothing of it.
 #[test]
-fn applying_an_instance_with_a_mesh_made_in_code_keeps_the_prefabs_mesh() {
-    let prefab = crate_prefab();
+fn applying_an_imprint_with_a_mesh_made_in_code_keeps_the_stamps_mesh() {
+    let stamp = crate_stamp();
     let id = AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
-    let (world, _, lid, _) = level_with_made_lid(prefab.member, id, &library);
-    let instance = khora_data::scene::instance_of(&world, lid, &library).expect("an instance");
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
+    let (world, _, lid, _) = level_with_made_lid(stamp.member, id, &library);
+    let imprint = khora_data::scene::imprint_of(&world, lid, &library).expect("an imprint");
 
-    let applied = khora_data::scene::apply_to_prefab(
+    let applied = khora_data::scene::apply_to_stamp(
         &world,
-        &instance,
-        &khora_data::scene::PrefabApply::Instance,
+        &imprint,
+        &khora_data::scene::StampApply::Imprint,
         &library,
     )
-    .expect("the instance applies");
+    .expect("the imprint applies");
 
     assert!(
-        slot_of(&applied, prefab.member, "AssetRef<Mesh>").is_some(),
-        "the prefab's lid lost its mesh {:?}, with no report",
-        prefab.mesh
+        slot_of(&applied, stamp.member, "AssetRef<Mesh>").is_some(),
+        "the stamp's lid lost its mesh {:?}, with no report",
+        stamp.mesh
     );
 }
 
-/// A scene whose prefab instance overrides a member's mesh with one made in
+/// A scene whose imprint overrides a member's mesh with one made in
 /// code (by hand: no save writes one) loads that member without the made
 /// mesh, and the load reports it `Dropped` on the member.
 #[test]
-fn an_instance_override_naming_a_mesh_made_in_code_is_reported_dropped() {
-    let prefab = crate_prefab();
+fn an_imprint_override_naming_a_mesh_made_in_code_is_reported_dropped() {
+    let stamp = crate_stamp();
     let id = AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
-    let (mut world, _, lid, _) = level_with_made_lid(prefab.member, id, &library);
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
+    let (mut world, _, lid, _) = level_with_made_lid(stamp.member, id, &library);
     let overridden = AssetRef::<Mesh>::Asset(AssetUUID::new());
     assert!(world.set_component(lid, overridden), "the lid is remeshed");
     let lid_id = world.persistent_id(lid).expect("an id");
     let mut scene =
         khora_data::scene::collapse(&capture_world(&world).expect("captures"), &library)
             .expect("the scene collapses");
-    let delta = &mut scene.instances[0].delta.changes;
+    let delta = &mut scene.imprints[0].delta.changes;
     forge_made(delta, lid_id);
 
     let (expanded, report) =
@@ -785,8 +785,8 @@ fn a_game_save_file_naming_a_script_asset_made_in_code_drops_it() {
     );
 }
 
-/// A prefab whose member holds a project mesh in its `Stash`, by its ids.
-fn stash_prefab() -> Crate {
+/// A stamp whose member holds a project mesh in its `Stash`, by its ids.
+fn stash_stamp() -> Crate {
     use khora_core::asset::ReferenceForm;
     let mut world = World::new();
     declare_stash(&mut world);
@@ -811,24 +811,24 @@ fn stash_prefab() -> Crate {
     }
 }
 
-/// **A scene whose prefab instance overrides a member's script asset with
+/// **A scene whose imprint overrides a member's script asset with
 /// one made in code (by hand: no save writes one) loads the member without
 /// it**, and the load reports it `Dropped` on the member.
 #[test]
-fn an_instance_override_naming_a_script_asset_made_in_code_is_reported_dropped() {
+fn an_imprint_override_naming_a_script_asset_made_in_code_is_reported_dropped() {
     use khora_core::asset::ReferenceForm;
-    let prefab = stash_prefab();
+    let stamp = stash_stamp();
     let id = AssetUUID::new();
-    let library = super::prefab_sample::Library::default().with(id, prefab.record.clone());
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
     let mut world = World::new();
     let level = world.spawn((Transform::identity(), Name::new("Level")));
     world.mark_authored(level).expect("authored");
-    let root = khora_data::scene::instantiate_prefab(&mut world, id, &library)
-        .expect("the crate instantiates");
+    let root =
+        khora_data::scene::lay_stamp(&mut world, id, &library).expect("the crate instantiates");
     world.set_parent(root, Some(level));
-    let instance = world.persistent_id(root).expect("an id");
-    let lid_id = PersistentId::within(instance, prefab.member);
-    let lid = world.entity_with_id(lid_id).expect("the instance's lid");
+    let imprint = world.persistent_id(root).expect("an id");
+    let lid_id = PersistentId::within(imprint, stamp.member);
+    let lid = world.entity_with_id(lid_id).expect("the imprint's lid");
     super::declared_components::set_field(
         &mut world,
         lid,
@@ -841,7 +841,7 @@ fn an_instance_override_naming_a_script_asset_made_in_code_is_reported_dropped()
             .expect("the scene collapses");
     assert_eq!(
         forge_made_script_assets(value_mut(
-            &mut scene.instances[0].delta.changes,
+            &mut scene.imprints[0].delta.changes,
             lid_id,
             "Stash"
         )),

@@ -423,7 +423,7 @@ fn copying_an_entity_keeps_a_made_reference_field() {
     let (mut world, entities) = world_of(std::slice::from_ref(&made));
 
     let (copy, report) =
-        khora_data::scene::copy_subtree(&mut world, entities[0], &khora_data::scene::NoPrefabs)
+        khora_data::scene::copy_subtree(&mut world, entities[0], &khora_data::scene::NoStamps)
             .expect("the entity copies");
 
     assert_eq!(

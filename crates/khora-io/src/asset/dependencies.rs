@@ -188,7 +188,7 @@ mod tests {
                 kinds::TEXTURE,
                 kinds::FONT,
                 kinds::SHADER,
-                kinds::PREFAB,
+                kinds::STAMP,
                 kinds::SCENE,
                 kinds::MESH,
                 kinds::SOUND,

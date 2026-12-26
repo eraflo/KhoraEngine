@@ -159,14 +159,14 @@ whose header reads `KHORASAV`, and where it goes is the game's decision. A save
 never uses the snapshot encoding: asked for `FastestLoad`, it is written
 compactly.
 
-## Scenes that link to prefabs
+## Scenes that link to stamps
 
-A scene the editor saved holds its [prefab instances](../concepts/prefabs.md) as
-links. Loading it needs the prefabs: a shipped game's world has them, but a
+A scene the editor saved holds its [imprints](../concepts/stamps.md) as
+links. Loading it needs the stamps: a shipped game's world has them, but a
 service you build yourself must be given a source with
-`SerializationService::with_prefabs`. A service from `new()` refuses a scene
-that links to a prefab — see
-[Work with prefabs](./work-with-prefabs.md#load-scenes-that-link-to-prefabs-from-code).
+`SerializationService::with_stamps`. A service from `new()` refuses a scene
+that links to a stamp — see
+[Work with stamps](./work-with-stamps.md#load-scenes-that-link-to-stamps-from-code).
 
 ## Keep old saves readable when you rename
 
@@ -214,7 +214,7 @@ truncated or outdated file is reported through the `Result` rather than panickin
 
 - [Serialization](../concepts/serialization.md) — records, pages, atomic loading.
 - [Scenes and game saves](../concepts/saves.md) — what a save holds and how it merges.
-- [Work with prefabs](./work-with-prefabs.md) — make, place, override, apply.
+- [Work with stamps](./work-with-stamps.md) — make, place, override, apply.
 - [File formats](../reference/formats.md) — the header, the three encodings and the snapshot.
 - [Spawn entities and move them](./spawn-and-transform.md) — build the scene you save.
 - [`SerializationService` reference](../reference/sdk.md) — goals and error types.

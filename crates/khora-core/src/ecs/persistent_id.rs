@@ -34,8 +34,8 @@ use serde::{Deserialize, Serialize};
 /// The bit that marks the created namespace.
 const CREATED: u64 = 1 << 63;
 
-/// The namespace ids within prefab instances are derived in. Fixed for
-/// ever: changing it would re-key every instance in every saved scene.
+/// The namespace ids within imprints are derived in. Fixed for
+/// ever: changing it would re-key every imprint in every saved scene.
 const WITHIN: uuid::Uuid = uuid::Uuid::from_u128(0x6b68_6f72_615f_7769_7468_696e_5f69_6430);
 
 /// The namespace named ids are derived in. Fixed for ever: changing it would
@@ -57,14 +57,14 @@ impl PersistentId {
         Self::authored(uuid::Uuid::new_v4().as_u64_pair().0)
     }
 
-    /// Returns the identity of a prefab's `inner` entity inside the instance rooted at `instance`.
+    /// Returns the identity of a stamp's `inner` entity inside the imprint rooted at `imprint`.
     ///
-    /// Authored, the same on every load, different for every instance and
-    /// inner entity. Nested instances compose:
-    /// `within(within(instance, nested_root), inner)`.
-    pub fn within(instance: PersistentId, inner: PersistentId) -> PersistentId {
+    /// Authored, the same on every load, different for every imprint and
+    /// inner entity. Nested imprints compose:
+    /// `within(within(imprint, nested_root), inner)`.
+    pub fn within(imprint: PersistentId, inner: PersistentId) -> PersistentId {
         let mut bytes = [0u8; 16];
-        bytes[..8].copy_from_slice(&instance.0.to_le_bytes());
+        bytes[..8].copy_from_slice(&imprint.0.to_le_bytes());
         bytes[8..].copy_from_slice(&inner.0.to_le_bytes());
         Self::authored(uuid::Uuid::new_v5(&WITHIN, &bytes).as_u64_pair().0)
     }
@@ -165,54 +165,54 @@ mod tests {
         );
     }
 
-    /// An entity inside a prefab instance is known by the instance's root and its own
-    /// id in the prefab.
+    /// An entity inside an imprint is known by the imprint's root and its own
+    /// id in the stamp.
     ///
     /// The derived id is the same however often it is asked for — that is what lets a
-    /// reference into an instance survive a reload — and it is authored: a scene's
-    /// author placed the instance.
+    /// reference into an imprint survive a reload — and it is authored: a scene's
+    /// author placed the imprint.
     #[test]
-    fn an_id_within_an_instance_is_stable_and_authored() {
-        let instance = PersistentId::authored(0x1234_5678_9abc_def0);
+    fn an_id_within_an_imprint_is_stable_and_authored() {
+        let imprint = PersistentId::authored(0x1234_5678_9abc_def0);
         for inner in [
             PersistentId::authored(0),
             PersistentId::authored(7),
             PersistentId::authored(TOP_BIT - 1),
             PersistentId::created(3),
         ] {
-            let derived = PersistentId::within(instance, inner);
-            assert_eq!(derived, PersistentId::within(instance, inner));
+            let derived = PersistentId::within(imprint, inner);
+            assert_eq!(derived, PersistentId::within(imprint, inner));
             assert!(!derived.is_created(), "{derived:?} reads as created");
             assert_eq!(derived.to_bits() & TOP_BIT, 0);
-            assert_ne!(derived, instance, "a member is not the instance root");
-            assert_ne!(derived, inner, "a member is not the prefab's own entity");
+            assert_ne!(derived, imprint, "a member is not the imprint root");
+            assert_ne!(derived, inner, "a member is not the stamp's own entity");
         }
     }
 
-    /// Two instances of one prefab never share an id, and two entities of one instance
+    /// Two imprints of one stamp never share an id, and two entities of one imprint
     /// never do.
     ///
-    /// Neither the instance nor the inner id may be dropped from the derivation. Order
-    /// matters too — the instance root and the inner id are not interchangeable.
+    /// Neither the imprint nor the inner id may be dropped from the derivation. Order
+    /// matters too — the imprint root and the inner id are not interchangeable.
     #[test]
-    fn ids_within_instances_are_distinct_per_instance_and_per_entity() {
+    fn ids_within_imprints_are_distinct_per_imprint_and_per_entity() {
         let mut seen = std::collections::HashSet::new();
-        let instances: Vec<PersistentId> = (1..=16)
+        let imprints: Vec<PersistentId> = (1..=16)
             .map(|n| PersistentId::authored(n * 0x0101_0101_0101))
             .collect();
         let inners: Vec<PersistentId> = (1..=16)
             .map(|n| PersistentId::authored(n * 0x7777_0000_1111))
             .collect();
-        for instance in &instances {
+        for imprint in &imprints {
             for inner in &inners {
-                let derived = PersistentId::within(*instance, *inner);
+                let derived = PersistentId::within(*imprint, *inner);
                 assert!(
                     seen.insert(derived),
-                    "{derived:?} is derived twice ({instance:?}, {inner:?})"
+                    "{derived:?} is derived twice ({imprint:?}, {inner:?})"
                 );
             }
         }
-        for id in instances.iter().chain(&inners) {
+        for id in imprints.iter().chain(&inners) {
             assert!(!seen.contains(id), "a derived id collides with {id:?}");
         }
 
@@ -220,13 +220,13 @@ mod tests {
         assert_ne!(PersistentId::within(a, b), PersistentId::within(b, a));
     }
 
-    /// A nested instance's members are derived twice: from the outer instance to the
+    /// A nested imprint's members are derived twice: from the outer imprint to the
     /// nested root, then from the nested root to the member.
     ///
-    /// The composition is an id of its own — not the member's id in the outer instance,
-    /// nor in the nested prefab alone.
+    /// The composition is an id of its own — not the member's id in the outer imprint,
+    /// nor in the nested stamp alone.
     #[test]
-    fn ids_within_nested_instances_compose() {
+    fn ids_within_nested_imprints_compose() {
         let outer = PersistentId::authored(0xaaaa);
         let nested_root = PersistentId::authored(0xbbbb);
         let member = PersistentId::authored(0xcccc);
@@ -306,16 +306,16 @@ mod tests {
 
     /// **Named identities have a namespace of their own.**
     ///
-    /// A text whose bytes are the very bytes a prefab member's id is derived from does
+    /// A text whose bytes are the very bytes a stamp member's id is derived from does
     /// not name that member.
     #[test]
-    fn a_named_id_is_not_derived_in_the_prefab_namespace() {
+    fn a_named_id_is_not_derived_in_the_stamp_namespace() {
         let half = u64::from_le_bytes(*b"aaaaaaaa");
-        let instance = PersistentId::authored(half);
+        let imprint = PersistentId::authored(half);
         let inner = PersistentId::authored(half);
         assert_ne!(
             PersistentId::named("aaaaaaaaaaaaaaaa"),
-            PersistentId::within(instance, inner)
+            PersistentId::within(imprint, inner)
         );
     }
 }

@@ -22,19 +22,19 @@ use khora_core::lane::{OutputDeck, Reserve};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
-use khora_data::scene::PrefabCatalog;
+use khora_data::scene::StampCatalog;
 use khora_telemetry::MetricsRegistry;
 
 use crate::asset::pack_key::stamped_pack_key;
 use crate::asset::signing::PackKey;
 use crate::asset::{AssetService, FileLoader, IndexHub, IndexOutcome};
-use crate::serialization::prefab_catalog;
+use crate::serialization::stamp_catalog;
 use crate::trust::{FileGuard, ProjectTrustState, Refusals};
 
 /// Takes every project index the reserve holds into the runtime's asset service.
 ///
 /// Files each outcome in the runtime's `IndexHub`, and makes the runtime's
-/// `PrefabCatalog` follow the new index. Nothing without a hub or a reserve.
+/// `StampCatalog` follow the new index. Nothing without a hub or a reserve.
 pub(crate) fn take_in_indexes(runtime: &Runtime) {
     let (Some(hub), Some(reserve)) = (
         runtime.resources.get::<Arc<IndexHub>>(),
@@ -50,23 +50,23 @@ pub(crate) fn take_in_indexes(runtime: &Runtime) {
         }
         let outcome = take_in(runtime, indexed, stamped_pack_key());
         match &outcome {
-            Ok(()) => follow_prefabs(runtime),
+            Ok(()) => follow_stamps(runtime),
             Err(why) => log::warn!("project index {}: {why}", ticket.0),
         }
         hub.land(ticket, outcome);
     }
 }
 
-/// Makes the runtime's prefab catalog, when it has one, the prefabs its asset service indexes now.
-fn follow_prefabs(runtime: &Runtime) {
+/// Makes the runtime's stamp catalog, when it has one, the stamps its asset service indexes now.
+fn follow_stamps(runtime: &Runtime) {
     let (Some(catalog), Some(service)) = (
-        runtime.resources.get::<PrefabCatalog>(),
+        runtime.resources.get::<StampCatalog>(),
         runtime.services.get::<Arc<Mutex<AssetService>>>(),
     ) else {
         return;
     };
     let service = service.lock_recovered();
-    catalog.replace(prefab_catalog(&service));
+    catalog.replace(stamp_catalog(&service));
 }
 
 /// Builds or reindexes the runtime's asset service from `indexed`.

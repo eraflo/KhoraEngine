@@ -36,7 +36,7 @@ inventory::submit! {
 
 inventory::submit! {
     AssetKindEditor {
-        kind: kinds::PREFAB,
+        kind: kinds::STAMP,
         open: Open::Instantiate,
         place: Some(Place::Instantiate),
         assign: None,
@@ -122,7 +122,7 @@ fn place_mesh(
         .and_then(|pvfs| pvfs.lock().ok())
         .is_some_and(|pvfs| pvfs.assets().index().get_metadata(&scene).is_some());
     if scene_indexed {
-        crate::commands::spawn_prefab(project_vfs, world, scene, placement.parent);
+        crate::commands::spawn_stamp(project_vfs, world, scene, placement.parent);
         return None;
     }
     let name = crate::commands::indexed_asset(project_vfs, placement.asset)

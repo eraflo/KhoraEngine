@@ -1266,7 +1266,7 @@ fn a_stop_filed_as_the_project_opens_restores_nothing_of_the_former_project() {
     let ticket = hub.file(
         opening.world.inner_world_mut(),
         LoadKind::Replace(SceneSource::Bytes(Arc::from(scene_holding("Former")))),
-        Arc::new(khora_sdk::khora_data::scene::NoPrefabs),
+        Arc::new(khora_sdk::khora_data::scene::NoStamps),
     );
     opening.state().restoring = Some(ticket);
 

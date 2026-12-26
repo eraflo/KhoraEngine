@@ -94,8 +94,8 @@ impl Compiler {
         }
     }
 
-    /// Compiles `Spawn(position, C1 { … }, …)`, or the prefab form when the first
-    /// argument is a prefab.
+    /// Compiles `Spawn(position, C1 { … }, …)`, or the stamp form when the first
+    /// argument is a stamp.
     pub(super) fn compile_spawn(
         &mut self,
         args: &[Expr],
@@ -105,9 +105,9 @@ impl Compiler {
         if args
             .first()
             .and_then(|first| self.type_of(first))
-            .is_some_and(crate::types::prefab_spawn::is_prefab)
+            .is_some_and(crate::types::stamp_spawn::is_stamp)
         {
-            return self.compile_prefab_spawn(args, labels, span);
+            return self.compile_stamp_spawn(args, labels, span);
         }
         let Some((position, components)) = args.split_first() else {
             self.error("`Spawn` takes a position", span);
@@ -146,12 +146,12 @@ impl Compiler {
         (dst, Shape::Other)
     }
 
-    /// Compiles `Spawn(prefab, C1 { … }, …, at: position, facing: rotation)`.
+    /// Compiles `Spawn(stamp, C1 { … }, …, at: position, facing: rotation)`.
     ///
     /// Every argument is evaluated in the order written, each into the register
     /// the instruction reads it from; a missing `facing:` is `null`, the
-    /// prefab's own turn.
-    fn compile_prefab_spawn(
+    /// stamp's own turn.
+    fn compile_stamp_spawn(
         &mut self,
         args: &[Expr],
         labels: &[Option<crate::ast::Label>],
@@ -163,8 +163,8 @@ impl Compiler {
                 .and_then(Option::as_ref)
                 .map(|label| label.name.as_str())
         };
-        let Some(prefab) = args.first() else {
-            self.error("`Spawn` of a prefab needs its prefab", span);
+        let Some(stamp) = args.first() else {
+            self.error("`Spawn` of a stamp needs its stamp", span);
             return self.constant(Value::Unit, Shape::Other);
         };
         let mut literals: Vec<Literal<'_>> = Vec::new();
@@ -173,17 +173,17 @@ impl Compiler {
                 continue;
             }
             let Some(component) = literal(argument) else {
-                self.error("`Spawn` takes component literals after its prefab", span);
+                self.error("`Spawn` takes component literals after its stamp", span);
                 return self.constant(Value::Unit, Shape::Other);
             };
             literals.push(component);
         }
         if !(1..args.len()).any(|at| label(at) == Some("at")) {
-            self.error("`Spawn` of a prefab needs `at:`", span);
+            self.error("`Spawn` of a stamp needs `at:`", span);
             return self.constant(Value::Unit, Shape::Other);
         }
 
-        // The instance's root, named at once: below the mark, it outlives the
+        // The imprint's root, named at once: below the mark, it outlives the
         // spawn's own registers.
         let dst = self.registers.temp();
         let mark = self.registers.mark();
@@ -196,7 +196,7 @@ impl Compiler {
             .chain((1..count).map(|_| self.registers.temp()))
             .collect();
 
-        self.place(prefab, held);
+        self.place(stamp, held);
         let mut fields = slots.into_iter();
         let mut turned = false;
         let mut components = literals.iter();
@@ -231,14 +231,14 @@ impl Compiler {
             .iter()
             .map(|&(component, fields)| self.component_patch(component, fields))
             .collect();
-        let named = match prefab {
+        let named = match stamp {
             Expr::Ident { name, .. } => Some(format!("`{name}`")),
             _ => None,
         };
         let spawn = self.push_spawn(patches, named);
-        self.emit(Instruction::SpawnPrefab {
+        self.emit(Instruction::SpawnStamp {
             dst,
-            prefab: held,
+            stamp: held,
             position,
             facing,
             spawn,
@@ -249,10 +249,10 @@ impl Compiler {
         (dst, Shape::Other)
     }
 
-    /// Records a spawn's patches — and what a fault calls its prefab — and
+    /// Records a spawn's patches — and what a fault calls its stamp — and
     /// returns its index.
-    fn push_spawn(&mut self, patches: Vec<u32>, prefab: Option<String>) -> u32 {
-        self.program.spawns.push(SpawnPlan { patches, prefab });
+    fn push_spawn(&mut self, patches: Vec<u32>, stamp: Option<String>) -> u32 {
+        self.program.spawns.push(SpawnPlan { patches, stamp });
         (self.program.spawns.len() - 1) as u32
     }
 

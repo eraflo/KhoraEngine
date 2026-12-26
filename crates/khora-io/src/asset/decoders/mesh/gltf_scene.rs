@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A glTF scene as a prefab record: one entity per node under a root, each
+//! A glTF scene as a stamp record: one entity per node under a root, each
 //! showing its primitives' mesh and material sub-assets.
 //!
 //! A member is keyed by its node's path of names (`Body[0]/Wheel[1]`), not its

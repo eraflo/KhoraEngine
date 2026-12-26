@@ -35,7 +35,7 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::record::{LoadReport, ReportEntry};
-use khora_data::scene::{LoadCatalog, LoadFailure, PrefabSource, Prepared};
+use khora_data::scene::{LoadCatalog, LoadFailure, Prepared, StampSource};
 
 use crate::serialization::{SerializationService, SerializationServiceError};
 
@@ -93,13 +93,13 @@ impl SceneLoadHub {
     /// Files `kind` to be loaded into `world`, and returns the ticket its outcome lands under.
     ///
     /// Prepared off the frame against `world`'s catalogue as it is now, its ids
-    /// held from the slots `world` freed; the prefabs it links to are read from
-    /// `prefabs`. A load the backlog refuses lands an error at once.
+    /// held from the slots `world` freed; the stamps it links to are read from
+    /// `stamps`. A load the backlog refuses lands an error at once.
     pub fn file(
         &self,
         world: &mut World,
         kind: LoadKind,
-        prefabs: Arc<dyn PrefabSource + Send + Sync>,
+        stamps: Arc<dyn StampSource + Send + Sync>,
     ) -> LoadTicket {
         self.publish(world);
         let ticket = LoadTicket(self.next.fetch_add(1, Ordering::Relaxed));
@@ -108,7 +108,7 @@ impl SceneLoadHub {
         self.requests.send(SceneLoadRequest {
             ticket,
             kind,
-            prefabs,
+            stamps,
             hold: Some(world.hold_freed()),
         });
         // Refused by a full backlog: the request, and its hold, are gone.
@@ -245,7 +245,7 @@ impl SceneLoading for SceneLoadHub {
         // A fetch or a decoder that panics fails this load alone: its outcome
         // is filed, so the loads filed after it are not held back for it.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            prepare(&request.kind, &target.catalog, hold, &*request.prefabs)
+            prepare(&request.kind, &target.catalog, hold, &*request.stamps)
         }))
         .unwrap_or_else(|panic| {
             let why = panic
@@ -281,16 +281,16 @@ fn prepare(
     kind: &LoadKind,
     catalog: &LoadCatalog,
     hold: khora_core::ecs::ReservationHold,
-    prefabs: &dyn PrefabSource,
+    stamps: &dyn StampSource,
 ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
     match kind {
         LoadKind::Add(source) | LoadKind::Replace(source) => {
             let file = Arc::new(read(source)?);
-            SerializationService::prepare_file_with(file, catalog, hold, prefabs)
+            SerializationService::prepare_file_with(file, catalog, hold, stamps)
         }
         LoadKind::Game { save, base } => {
             let (save, base) = (read(save)?, read(base)?);
-            SerializationService::prepare_game_with(&save, &base, catalog, hold, prefabs)
+            SerializationService::prepare_game_with(&save, &base, catalog, hold, stamps)
         }
     }
 }

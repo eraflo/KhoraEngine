@@ -10,8 +10,8 @@ at once or not at all, and how the engine picks an encoding. For the steps, see
 see [File formats](../reference/formats.md).
 
 Two pages build on this one: [Scenes and game saves](./saves.md) — a save is the
-game's difference from its scene — and [Prefabs](./prefabs.md) — an instance is a
-link and its difference from the prefab.
+game's difference from its scene — and [Stamps](./stamps.md) — an imprint is a
+link and its difference from the stamp.
 
 ---
 
@@ -115,9 +115,9 @@ a layout the data layer adapts at runtime is never written to disk.
 </div>
 
 Entities are referenced by **persistent id**, not by their runtime index. An
-authored entity's id is random and scene-scoped; an entity inside a prefab
-instance has an id derived from the instance's root and its own id in the prefab
-(see [Prefabs](./prefabs.md#identity-inside-an-instance)); any other entity draws
+authored entity's id is random and scene-scoped; an entity inside an 
+imprint has an id derived from the imprint's root and its own id in the stamp
+(see [Stamps](./stamps.md#identity-inside-an-imprint)); any other entity draws
 from the *created* namespace — and only when something needs its identity: a
 save, a lookup. Spawning entities nobody saves draws no identity. A reference
 inside a component — a `Parent`, a target — is saved as the persistent id it
@@ -133,7 +133,7 @@ names, and loading binds it back to the entity that id now belongs to.
 |---|---|---|
 | What it is | an index and a generation into the entity store | 64 bits; the top bit says which namespace |
 | Authored entity | changes on every load | random 63 bits, chosen once, kept by every save |
-| Inside a prefab instance | changes on every load | derived: `within(instance root, id in the prefab)` |
+| Inside an imprint | changes on every load | derived: `within(imprint root, id in the stamp)` |
 | Created at runtime | changes on every load | the next free number in the *created* namespace, given the first time it is needed |
 | A script system's entity | changes on every load | named: `PersistentId::named("system:Name")`, the same in every save |
 | In a save | never | every row and every entity reference |
@@ -148,7 +148,7 @@ A component's **provenance** decides where it is written:
 | Provenance | In a scene | In a game save | Examples |
 |---|---|---|---|
 | `Authored` | yes | when the game changed it | `Transform`, `Name`, a behavior (`Guard`) |
-| `ToolAuthored` | yes | when the game changed it | `Parent`, `PrefabInstance` |
+| `ToolAuthored` | yes | when the game changed it | `Parent`, `Imprint` |
 | `Derived` | no — rebuilt on load | no | `Children`, `GlobalTransform` |
 | `Runtime` | no | only if `resumable` | a behavior's state companion `Guard#state`; a system's component and its companion (all resumable) |
 
@@ -173,13 +173,13 @@ hold one, and the save code knows no component by name.
 |---|---|
 | Scene (`save_world`; `save_world_reporting` returns the report) | left out: the entity is saved without it, reported `NotSaved` on that entity |
 | Game save (`save_game`; `save_game_reporting`) | left out, reported, as from a scene |
-| Prefab (`capture_subtree`, `serialize_prefab`, `serialize_subtree`; each has a `_reporting` form) | left out, reported, on the member holding it |
+| Stamp (`capture_subtree`, `serialize_stamp`, `serialize_subtree`; each has a `_reporting` form) | left out, reported, on the member holding it |
 | Snapshot (`FastestLoad`, Play/Stop) | kept: read back in the same session, where the store still holds the mesh |
 
 Every save that leaves a value out says so. Each reporting form returns the
 entries beside the file; the plain form returns the file alone, and
 `GameWorld::save_game` logs the entries it drops. The editor puts what its last
-save of a scene or a prefab left out in the Problems tab, under its own source
+save of a scene or a stamp left out in the Problems tab, under its own source
 (`ProblemSource::Save`), on the entity that holds it; a save that leaves
 nothing out clears the list.
 
@@ -195,8 +195,8 @@ wrote it.
 
 ## Atomic loading
 
-Loading is two steps — after a first one for scenes that link to prefabs, which
-are [expanded](./prefabs.md) from the prefabs as they are now. **Prepare** reads
+Loading is two steps — after a first one for scenes that link to stamps, which
+are [expanded](./stamps.md) from the stamps as they are now. **Prepare** reads
 the whole record, reserves the entities and stages every value, touching nothing
 the world shows. **Commit** then places the staged rows. A file that fails at any
 point of prepare leaves the world exactly as it was, and the caller gets the reason
@@ -210,7 +210,7 @@ uses the same split: the new scene is staged before the old one is removed.
 
 </div>
 <ol class="kp-steps-text">
-<li><strong>Names and shapes.</strong> A record still linking prefabs is refused. Page by page, each column's length is checked and each component's name resolved; an unknown name refuses the load.</li>
+<li><strong>Names and shapes.</strong> A record still linking stamps is refused. Page by page, each column's length is checked and each component's name resolved; an unknown name refuses the load.</li>
 <li><strong>The plan, checked.</strong> An entity recorded twice, a row whose entity is not listed, a component twice in a page, an entity holding one component in two pages: each refuses the load.</li>
 <li><strong>Ids reserved.</strong> One entity id per saved entity, held for this load, not alive, handed to no one else.</li>
 <li><strong>Values staged.</strong> Fields read by name, references bound to the reserved ids or to nowhere, every adaptation reported.</li>
@@ -235,7 +235,7 @@ their off-the-frame forms do (below). When the world's components changed betwee
 prepare and commit, the commit prepares the load again from that source, the way
 it was first prepared — a scene, a game or a snapshot — and it lands as a load
 prepared at that moment would. Where it was prepared, with the world or off the
-frame, makes no difference. `apply` and a prefab instance prepare and commit
+frame, makes no difference. `apply` and an imprint prepare and commit
 under one borrow of the world: nothing can change the components in between, so
 they keep no source.
 
@@ -249,12 +249,12 @@ again; a slot freed later by a despawn comes back with its generation moved on.
 
 ### What a composed load reports
 
-A load can be several reads in one: a scene's prefab links expanded, then a game
+A load can be several reads in one: a scene's stamp links expanded, then a game
 save merged over it. Each read reports, and the reports are joined so that each
 entry says something about what finally loads, once:
 
 - an entry about an entity, or an entity's component, that the final record does
-  not hold is left out — a prefab's member the instance deleted, a component the
+  not hold is left out — a stamp's member the imprint deleted, a component the
   save removed;
 - a `Retired` entry stays if its entity loads, and `RemovedFromScene` always
   stays: it is about what does not load;
@@ -263,8 +263,8 @@ entry says something about what finally loads, once:
 
 `DeadReference` and `Unusable` are reported by the final prepare only, where the
 value lands, not by the reads before it. A field's path is the path inside the
-value (`translation.x`, `lights[2]`); an entity inside a prefab instance is named
-by its instance id.
+value (`translation.x`, `lights[2]`); an entity inside an imprint is named
+by its imprint id.
 
 ### Loading while frames run
 
@@ -281,7 +281,7 @@ load.
 A tool or a game that loads a scene while frames run **files** it with the
 **`SceneLoadHub`** (`khora-io/src/scene_loads.rs`):
 
-- `file(world, kind, prefabs)` returns a `LoadTicket`. The `kind` is
+- `file(world, kind, stamps)` returns a `LoadTicket`. The `kind` is
   `LoadKind::Add` (beside what is there), `LoadKind::Replace` (instead of it) or
   `LoadKind::Game` (a game save over its scene), each from bytes at hand or
   fetched off the frame;
@@ -371,7 +371,7 @@ never a project's only copy.
 `FastestLoad` falls back to a compact record where a snapshot cannot hold: a world
 holding a component no fingerprint can guard is saved as a compact record, with a
 warning, and `save_game` under `FastestLoad` writes a compact record. A snapshot is
-taken before prefab instances are collapsed into links, so it holds them expanded.
+taken before imprints are collapsed into links, so it holds them expanded.
 
 ## One service, one file format
 
@@ -387,12 +387,12 @@ between, so it sits on the same side of the line as asset loading.
 | `load_game(world, save, base)` | the scene as it is now, with the save merged on top |
 | `save_base(save)` | which scene a save was taken against |
 
-A service made with `SerializationService::with_prefabs(source)` saves prefab
-instances as links and reads the prefabs a scene links to. One made with `new()`
-reads none: it saves instances expanded, keeping the ids that tie them to their
-instance, and refuses a scene that links to a prefab. A prefab that cannot be read
+A service made with `SerializationService::with_stamps(source)` saves 
+imprints as links and reads the stamps a scene links to. One made with `new()`
+reads none: it saves imprints expanded, keeping the ids that tie them to their
+imprint, and refuses a scene that links to a stamp. A stamp that cannot be read
 is saved expanded too, and linked again once it is back. `save_world_with`,
-`load_world_with` and `replace_world_with` take a prefab source per call. Every
+`load_world_with` and `replace_world_with` take a stamp source per call. Every
 load returns its report.
 
 Every file is a fixed 49-byte header followed by the payload: a magic number
@@ -501,7 +501,7 @@ the record lists each such component's name, domain, whether it is resumable, an
 its fields. Its values are written field by field, by name, each field the tagged
 value it is (`"current": {"Int": 42}`): a cell says what it holds whatever
 declaration reads it, so records saved under two declarations of one component — a
-prefab saved before its scene, a game saved before its scene was — still merge. A
+stamp saved before its scene, a game saved before its scene was — still merge. A
 game save is compared under the declarations of the world it is taken from. Each
 declared field also records its Ergon type — a struct with its fields — so a value
 of another type (text saved for what is now an `int?`) is dropped, reported, never
@@ -516,7 +516,7 @@ saved in a field declared `Mesh` and read into a field now declared `Sound`
 cannot be caught by its shape, only by the declared types, and it is: two asset
 kinds that differ, anywhere inside an optional, an array or a struct, are a
 clash. The value is dropped, reported `Dropped`, and the field keeps its
-default. This is checked when a record is read into a world, when a prefab is
+default. This is checked when a record is read into a world, when a stamp is
 expanded into the record linking it (its cells read as the linking record
 declares them), and when values are staged, for every load, snapshots and game
 saves included.
@@ -561,7 +561,7 @@ above. The language side of the same table is in
 ## Play-mode snapshots
 
 Pressing Play snapshots the world: a `save_world` into memory under `FastestLoad`,
-by a service with no prefab source — the same build writes and reads it, so the
+by a service with no stamp source — the same build writes and reads it, so the
 positional form is safe. Pressing Stop files the snapshot with the `SceneLoadHub`
 as a `Replace`; it is prepared off the frame and lands at a later frame's boundary,
 atomically, every persistent id kept and every runtime `EntityId` fresh (so the
@@ -593,7 +593,7 @@ against generation *g* is current iff the world's is still *g*. A load that is n
 is prepared again from the source it keeps — every load does, wherever it was
 prepared — against the world as it is, so the commit that follows is of a current
 load; a failure there adds nothing and reports `NotLoaded`. The loads that keep
-no source, `apply`'s and a prefab instance's, are prepared and committed under one
+no source, `apply`'s and an imprint's, are prepared and committed under one
 exclusive borrow of the world: nothing runs in between to move *g*, so they are
 current by construction (were one not, its commit would add nothing rather than
 land stale values). A current load's commit brings every reserved id to life and places
@@ -616,7 +616,7 @@ name an entity spawned later.
   goal and load a scene with the real service API.
 - [Scenes and game saves](./saves.md) — the game's difference from its scene,
   and the three-way merge that loads it.
-- [Prefabs](./prefabs.md) — links, overrides, derived ids.
+- [Stamps](./stamps.md) — links, overrides, derived ids.
 - [File formats](../reference/formats.md) — the header, the record, the encodings.
 - [Data and the ECS](./ecs.md) — pages, and the component model the mirror is
   generated from.

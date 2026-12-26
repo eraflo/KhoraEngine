@@ -466,15 +466,15 @@ fn a_declaration_written_before_resumable_reads_as_not_resumable() {
     assert_eq!(&read.name, STATE);
 }
 
-/// **A prefab of a played entity keeps its behavior, never its state**: a
-/// prefab is authored, so made from a guard mid-play it holds `Guard` and
+/// **A stamp of a played entity keeps its behavior, never its state**: a
+/// stamp is authored, so made from a guard mid-play it holds `Guard` and
 /// declares only it.
 #[test]
-fn a_prefab_made_mid_play_keeps_the_behavior_and_never_its_state() {
+fn a_stamp_made_mid_play_keeps_the_behavior_and_never_its_state() {
     let game = played();
     let guard = twin(&game.world, game.guard);
-    let prefab = khora_data::scene::capture_subtree(&game.world, guard).expect("captures");
-    assert!(lists(&prefab, GUARD), "the prefab keeps the behavior");
-    assert!(!lists(&prefab, STATE), "the prefab never keeps its state");
-    assert_eq!(declared_names(&prefab), vec![GUARD]);
+    let stamp = khora_data::scene::capture_subtree(&game.world, guard).expect("captures");
+    assert!(lists(&stamp, GUARD), "the stamp keeps the behavior");
+    assert!(!lists(&stamp, STATE), "the stamp never keeps its state");
+    assert_eq!(declared_names(&stamp), vec![GUARD]);
 }

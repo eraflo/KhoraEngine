@@ -53,7 +53,7 @@ pub fn save_scene_dispatch(
 
 /// Names the file at `picked` as a scene of the project `project_vfs` opens; `None`, logged, when it is none.
 ///
-/// Refused as a prefab's Save As is ([`saved_in_project`]): no project open,
+/// Refused as a stamp's Save As is ([`saved_in_project`]): no project open,
 /// a file outside the project's `assets/`, a path under the assets the
 /// project refuses, or a file that is no `.kscene` by its extension, in any
 /// case (a texture's `wall.png` is never written over). A name with no
@@ -101,7 +101,7 @@ pub(crate) fn save_scene_reporting(
     )
 }
 
-/// Asks to report what a save of a scene or a prefab left out, as the `Save` problems.
+/// Asks to report what a save of a scene or a stamp left out, as the `Save` problems.
 ///
 /// Replaces what the last save reported; a save that left nothing out clears it.
 pub(crate) fn report_save(state: &mut EditorState, world: &GameWorld, left_out: &[ReportEntry]) {
@@ -114,7 +114,7 @@ pub(crate) fn report_save(state: &mut EditorState, world: &GameWorld, left_out: 
 /// The load lands at a later frame's boundary, where [`land_scene_loads`]
 /// finishes it; a scene of the project becomes the scene a save writes to. A
 /// scene outside the project's `assets/` is read from its path
-/// through a guard, without prefabs: the project root's, at the project's
+/// through a guard, without stamps: the project root's, at the project's
 /// trust; any other folder's as a downloaded file, reporting to `reads`'
 /// refusals, the run's. A path under the assets the project refuses
 /// ([`InProject::Refused`]) opens nothing, and says why. `None` when nothing
@@ -147,11 +147,11 @@ pub fn open_scene_dispatch(
             });
         }
     }
-    let (source, prefabs) = opened.unwrap_or_else(|| scene_io::scene_on_disk(abs, reads, None));
+    let (source, stamps) = opened.unwrap_or_else(|| scene_io::scene_on_disk(abs, reads, None));
     let ticket = loads.file(
         world.inner_world_mut(),
         khora_sdk::khora_data::scene::loading::LoadKind::Replace(source),
-        prefabs,
+        stamps,
     );
     if let Ok(mut state) = editor_state.lock() {
         state.opening.push(SceneOpening {

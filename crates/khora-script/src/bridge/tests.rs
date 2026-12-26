@@ -35,7 +35,7 @@ macro_rules! define_samples {
                 ScriptValue::Asset(khora_core::script::ScriptAsset::new(
                     khora_core::asset::NamedAsset::asset(
                         khora_core::asset::AssetUUID::from_bytes([7; 16]),
-                        khora_core::asset::kinds::PREFAB,
+                        khora_core::asset::kinds::STAMP,
                     ),
                 )),
                 ScriptValue::Vec2(Vec2::new(1.0, 2.0)),

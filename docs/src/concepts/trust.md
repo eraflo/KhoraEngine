@@ -140,7 +140,7 @@ the **project root**, under a cap of its own kind:
   changes), the project still opens, each asset under its path's identity, and
   the editor never writes over the file, which would lose the identities it
   holds. Renaming, moving or trashing an asset, and making a file where no file
-  is (a new script, a duplicate, a scene, material or prefab saved to a new
+  is (a new script, a duplicate, a scene, material or stamp saved to a new
   path), are refused meanwhile, saying why: the identity a rename freezes could
   not be kept, nor could a new file drop the identity a trashed file keeps at
   its path, which it would take once the registry reads, and the asset's

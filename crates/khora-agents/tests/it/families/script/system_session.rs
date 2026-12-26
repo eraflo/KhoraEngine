@@ -44,7 +44,7 @@ use khora_script::reload::ScriptReload;
 use khora_script::vm::Program;
 
 use super::behavior_session::{compile, declared_in, key, stage_declarations, Project, PLENTY};
-use super::fixtures::{no_prefabs, quote_lane, run_lane, LaneFrame};
+use super::fixtures::{no_stamps, quote_lane, run_lane, LaneFrame};
 
 /// One running session over a world, its scripts on or off as the test
 /// switches them.
@@ -226,7 +226,7 @@ impl SystemSession {
                 reservations: khora_data::flow::ReservationView {
                     reserver: self.world.reserver(),
                 },
-                prefabs: no_prefabs(),
+                stamps: no_stamps(),
                 level: StrategyId::Balanced,
             };
             run_lane(frame, &mut self.scripts, self.fuel, &mut deck);

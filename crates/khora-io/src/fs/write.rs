@@ -51,7 +51,7 @@ pub fn write_atomic_with(
 ) -> std::io::Result<()> {
     make_parent(path)?;
     // A rename takes the new name: onto `path` as spelled, a case-insensitive
-    // system would rename `turret.kprefab` to `Turret.kprefab`.
+    // system would rename `turret.kstamp` to `Turret.kstamp`.
     let target = real_path(path);
     // A rename replaces a read-only file on Unix, where writing into it is refused.
     if std::fs::metadata(&target).is_ok_and(|meta| meta.permissions().readonly()) {

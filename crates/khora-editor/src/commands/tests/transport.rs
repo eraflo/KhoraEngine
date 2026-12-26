@@ -463,7 +463,7 @@ fn play_is_refused_while_a_scene_is_opening() {
         LoadKind::Replace(SceneSource::Bytes(Arc::from(
             crate::scene_io::snapshot_scene(&opened),
         ))),
-        Arc::new(khora_sdk::khora_data::scene::NoPrefabs),
+        Arc::new(khora_sdk::khora_data::scene::NoStamps),
     );
     state
         .lock()

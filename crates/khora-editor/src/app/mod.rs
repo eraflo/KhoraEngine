@@ -32,11 +32,11 @@ use crate::commands::CommandHistory;
 
 use crate::input::InputState;
 use crate::ops;
-use crate::ops::prefab_overrides::{inspect_against, revert_instance};
-use crate::project_prefabs::ProjectPrefabs;
+use crate::ops::stamp_overrides::{inspect_against, revert_imprint};
+use crate::project_stamps::ProjectStamps;
 use crate::project_vfs::ProjectVfs;
 use khora_sdk::khora_data::ecs::World;
-use khora_sdk::khora_data::scene::{instance_of, prefab_world, InstanceOf};
+use khora_sdk::khora_data::scene::{imprint_of, stamp_world, ImprintOf};
 
 mod engine_app;
 mod layout;
@@ -108,14 +108,14 @@ pub struct EditorApp {
     /// What the project's scripts declare, as the engine lists it — the
     /// names the panels keep a new script clear of.
     script_catalog: Option<Arc<khora_sdk::khora_core::script::ScriptCatalog>>,
-    /// The inspected entity's instance and its prefab's values, kept while
+    /// The inspected entity's imprint and its stamp's values, kept while
     /// the selection and the project's files stay the same.
-    prefab_view: Option<PrefabView>,
-    /// The prefabs a game in play spawns from: the open project's.
-    play_prefabs: Arc<crate::play_prefabs::PlayPrefabs>,
-    /// The open project's prefabs, as a script's `Spawn` is checked against
+    stamp_view: Option<StampView>,
+    /// The stamps a game in play spawns from: the open project's.
+    play_stamps: Arc<crate::play_stamps::PlayStamps>,
+    /// The open project's stamps, as a script's `Spawn` is checked against
     /// them — shared with the runtime.
-    prefab_catalog: khora_sdk::khora_data::scene::PrefabCatalog,
+    stamp_catalog: khora_sdk::khora_data::scene::StampCatalog,
     /// The asset service the engine resolves the scene's asset references through.
     ///
     /// The open project serves its assets through it (see
@@ -229,20 +229,20 @@ impl EditorApp {
             other => Err(other),
         });
         for entity in duplicates {
-            // A duplicated prefab instance stays one: its prefab is read to
+            // A duplicated imprint stays one: its stamp is read to
             // derive the copy's members from the copy's new root.
             match self.project_vfs.as_deref() {
                 Some(pvfs) => ops::duplicate_entity(
                     world,
                     entity,
                     &mut state,
-                    &crate::project_prefabs::ProjectPrefabs(pvfs),
+                    &crate::project_stamps::ProjectStamps(pvfs),
                 ),
                 None => ops::duplicate_entity(
                     world,
                     entity,
                     &mut state,
-                    &khora_sdk::khora_data::scene::NoPrefabs,
+                    &khora_sdk::khora_data::scene::NoStamps,
                 ),
             }
         }
@@ -256,17 +256,17 @@ impl EditorApp {
         }
 
         let reverts = state.take_requests(|request| match request {
-            EditorRequest::RevertPrefab { entity } => Ok(entity),
+            EditorRequest::RevertToStamp { entity } => Ok(entity),
             other => Err(other),
         });
         for entity in reverts {
-            revert_prefab_instance(self.project_vfs.as_deref(), world, entity, &mut state);
+            revert_to_stamp(self.project_vfs.as_deref(), world, entity, &mut state);
         }
 
         ops::extract_scene_tree(world, &mut state);
         ops::extract_inspected(world, &mut state);
-        attach_prefab_view(
-            &mut self.prefab_view,
+        attach_stamp_view(
+            &mut self.stamp_view,
             self.project_vfs.as_deref(),
             world,
             &mut state,
@@ -366,10 +366,10 @@ impl khora_sdk::PhaseProvider for EditorApp {
     }
 }
 
-/// What decides which instance an entity belongs to.
+/// What decides which imprint an entity belongs to.
 ///
 /// The entity, the project files' generation, and its ancestors with the
-/// prefab each links to: a reparent, an unlink or a prefab rewritten changes it.
+/// stamp each links to: a reparent, an unlink or a stamp rewritten changes it.
 #[derive(Clone, PartialEq)]
 struct ViewKey {
     entity: EntityId,
@@ -377,7 +377,7 @@ struct ViewKey {
     ancestry: Vec<(EntityId, Option<khora_sdk::khora_core::asset::AssetUUID>)>,
 }
 
-/// Returns `entity` and its ancestors, each with the prefab it links to.
+/// Returns `entity` and its ancestors, each with the stamp it links to.
 fn ancestry(
     world: &GameWorld,
     entity: EntityId,
@@ -390,8 +390,8 @@ fn ancestry(
             break;
         }
         let link = inner
-            .get::<khora_sdk::khora_data::ecs::PrefabInstance>(at)
-            .map(|link| link.prefab);
+            .get::<khora_sdk::khora_data::ecs::Imprint>(at)
+            .map(|link| link.stamp);
         chain.push((at, link));
         current = inner
             .get::<khora_sdk::khora_data::ecs::Parent>(at)
@@ -401,24 +401,24 @@ fn ancestry(
     chain
 }
 
-/// The inspected entity's instance and its prefab expanded under the instance root.
+/// The inspected entity's imprint and its stamp expanded under the imprint root.
 ///
 /// Valid for one selection under one generation of the project's files.
-struct PrefabView {
+struct StampView {
     key: ViewKey,
-    found: Option<(InstanceOf, World)>,
+    found: Option<(ImprintOf, World)>,
     path: Option<String>,
-    /// Whether the prefab is a part of an imported file, which takes no
+    /// Whether the stamp is a part of an imported file, which takes no
     /// changes.
     read_only: bool,
 }
 
-/// Sees the inspected entity against its instance's prefab, if it belongs to one.
+/// Sees the inspected entity against its imprint's stamp, if it belongs to one.
 ///
-/// The prefab is read once per selection and project generation; the
+/// The stamp is read once per selection and project generation; the
 /// comparison runs every frame, so an edit shows its override at once.
-fn attach_prefab_view(
-    view: &mut Option<PrefabView>,
+fn attach_stamp_view(
+    view: &mut Option<StampView>,
     project_vfs: Option<&Mutex<ProjectVfs>>,
     world: &GameWorld,
     state: &mut EditorState,
@@ -437,32 +437,32 @@ fn attach_prefab_view(
         ancestry: ancestry(world, inspected.entity),
     };
     if view.as_ref().map(|view| &view.key) != Some(&key) {
-        let prefabs = ProjectPrefabs(pvfs);
+        let stamps = ProjectStamps(pvfs);
         let inner = world.inner_world();
-        let found = instance_of(inner, inspected.entity, &prefabs).and_then(|instance| {
-            prefab_world(inner, &instance, &prefabs)
+        let found = imprint_of(inner, inspected.entity, &stamps).and_then(|imprint| {
+            stamp_world(inner, &imprint, &stamps)
                 .ok()
-                .map(|scratch| (instance, scratch))
+                .map(|scratch| (imprint, scratch))
         });
         let (path, read_only) = found
             .as_ref()
-            .and_then(|(instance, _)| {
+            .and_then(|(imprint, _)| {
                 let vfs = pvfs.lock().ok()?;
                 Some((
-                    vfs.rel_path_of(instance.prefab),
-                    vfs.is_part_of_a_file(instance.prefab),
+                    vfs.rel_path_of(imprint.stamp),
+                    vfs.is_part_of_a_file(imprint.stamp),
                 ))
             })
             .unwrap_or((None, false));
-        *view = Some(PrefabView {
+        *view = Some(StampView {
             key,
             found,
             path,
             read_only,
         });
     }
-    let Some(PrefabView {
-        found: Some((instance, scratch)),
+    let Some(StampView {
+        found: Some((imprint, scratch)),
         path,
         read_only,
         ..
@@ -470,16 +470,17 @@ fn attach_prefab_view(
     else {
         return;
     };
-    inspected.prefab = inspect_against(world.inner_world(), inspected.entity, instance, scratch)
-        .map(|mut prefab| {
-            prefab.prefab_path = path.clone();
-            prefab.read_only = *read_only;
-            prefab
-        });
+    inspected.stamp = inspect_against(world.inner_world(), inspected.entity, imprint, scratch).map(
+        |mut stamp| {
+            stamp.stamp_path = path.clone();
+            stamp.read_only = *read_only;
+            stamp
+        },
+    );
 }
 
-/// Takes the instance `entity` belongs to back to its prefab's values.
-fn revert_prefab_instance(
+/// Takes the imprint `entity` belongs to back to its stamp's values.
+fn revert_to_stamp(
     project_vfs: Option<&Mutex<ProjectVfs>>,
     world: &GameWorld,
     entity: EntityId,
@@ -488,18 +489,18 @@ fn revert_prefab_instance(
     let Some(pvfs) = project_vfs else {
         return;
     };
-    let prefabs = ProjectPrefabs(pvfs);
+    let stamps = ProjectStamps(pvfs);
     let inner = world.inner_world();
-    let Some(instance) = instance_of(inner, entity, &prefabs) else {
+    let Some(imprint) = imprint_of(inner, entity, &stamps) else {
         return;
     };
-    match prefab_world(inner, &instance, &prefabs) {
+    match stamp_world(inner, &imprint, &stamps) {
         Ok(scratch) => {
-            for edit in revert_instance(inner, &instance, &scratch) {
+            for edit in revert_imprint(inner, &imprint, &scratch) {
                 state.push_edit(edit);
             }
         }
-        Err(e) => log::error!("Failed to read the prefab to revert to: {e}"),
+        Err(e) => log::error!("Failed to read the stamp to revert to: {e}"),
     }
 }
 

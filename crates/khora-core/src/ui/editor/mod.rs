@@ -32,7 +32,6 @@ mod menu_action;
 pub mod overlay;
 pub mod panel;
 mod panel_location;
-mod prefab_apply_scope;
 mod property_edit;
 mod radial_gradient;
 mod request;
@@ -40,6 +39,7 @@ mod scene_in_project;
 mod scene_opening;
 pub mod shell;
 mod spawn_shape;
+mod stamp_apply_scope;
 pub mod state;
 mod text_align;
 mod transport;
@@ -65,8 +65,8 @@ pub use shell::EditorShell;
 pub use spawn_shape::SpawnShape;
 pub use state::{
     AssetEntry, ComponentJson, ComponentOverride, EditorMode, EditorState, EntityIcon, GizmoMode,
-    InspectedEntity, InspectedPrefab, LogEntry, LogLevel, PlayMode, PrefabApplyScope, PropertyEdit,
-    QuarantinedAsset, SceneNode, StatusBarData, TrustSummary,
+    InspectedEntity, InspectedImprint, LogEntry, LogLevel, PlayMode, PropertyEdit,
+    QuarantinedAsset, SceneNode, StampApplyScope, StatusBarData, TrustSummary,
 };
 pub use transport::Transport;
 pub use trust_answer::TrustAnswer;

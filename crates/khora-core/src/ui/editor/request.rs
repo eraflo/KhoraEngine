@@ -14,7 +14,7 @@
 
 //! What the editor's panels ask of the editor app, queued on its state.
 
-use super::{AssetFileOp, MenuAction, PrefabApplyScope, SpawnShape, Transport, TrustAnswer};
+use super::{AssetFileOp, MenuAction, SpawnShape, StampApplyScope, Transport, TrustAnswer};
 use crate::asset::AssetUUID;
 use crate::ecs::entity::EntityId;
 use crate::problems::Problem;
@@ -62,20 +62,20 @@ pub enum EditorRequest {
         /// The component's registered type name, such as `"Camera"`.
         type_name: String,
     },
-    /// Brings an entity's whole prefab instance back to its prefab's values.
-    RevertPrefab {
-        /// Any member of the instance.
+    /// Brings an entity's whole imprint back to its stamp's values.
+    RevertToStamp {
+        /// Any member of the imprint.
         entity: EntityId,
     },
-    /// Writes an override of the inspected entity into its prefab.
-    ApplyToPrefab {
+    /// Writes an override of the inspected entity into its stamp.
+    ApplyToStamp {
         /// The entity whose override is applied.
         entity: EntityId,
         /// What of it is applied.
-        scope: PrefabApplyScope,
+        scope: StampApplyScope,
     },
-    /// Saves an entity as a `.kprefab`, asking for the file through a dialog.
-    SaveAsPrefab {
+    /// Saves an entity as a `.kstamp`, asking for the file through a dialog.
+    SaveAsStamp {
         /// The entity to save.
         entity: EntityId,
     },
@@ -94,7 +94,7 @@ pub enum EditorRequest {
         /// The problems the load found.
         problems: Vec<Problem>,
     },
-    /// Reports what the last save of a scene or a prefab left out, as the `Save` problems.
+    /// Reports what the last save of a scene or a stamp left out, as the `Save` problems.
     ///
     /// An empty list clears them (a save that left nothing out).
     ReportSaveProblems {
@@ -106,18 +106,18 @@ pub enum EditorRequest {
         /// The scene file's absolute path.
         path: String,
     },
-    /// Spawns a prefab as a linked instance.
+    /// Spawns a stamp as a linked imprint.
     ///
-    /// A `.kprefab`, a glTF scene sub-asset, or a glTF file standing for its
+    /// A `.kstamp`, a glTF scene sub-asset, or a glTF file standing for its
     /// default scene.
-    SpawnPrefab {
-        /// The prefab's identity.
-        prefab: AssetUUID,
-        /// The entity to parent the instance's root under, `None` for the scene's root.
+    SpawnStamp {
+        /// The stamp's identity.
+        stamp: AssetUUID,
+        /// The entity to parent the imprint's root under, `None` for the scene's root.
         parent: Option<EntityId>,
     },
-    /// Saves an entity as a `.kprefab` at a path chosen beforehand, with no dialog.
-    SaveAsPrefabAt {
+    /// Saves an entity as a `.kstamp` at a path chosen beforehand, with no dialog.
+    SaveAsStampAt {
         /// The entity whose subtree is saved.
         entity: EntityId,
         /// The file's forward-slash path under `<project>/assets/`.
@@ -127,7 +127,7 @@ pub enum EditorRequest {
     },
     /// Places an asset dropped into the scene, as its kind's editor says.
     ///
-    /// A mesh spawns, a prefab is instantiated, a scene opens: whatever the
+    /// A mesh spawns, a stamp is instantiated, a scene opens: whatever the
     /// kind's place verb makes, at a point, under a parent.
     PlaceAsset {
         /// The asset's identity.
@@ -177,14 +177,14 @@ impl EditorRequest {
             | Self::DuplicateEntity { .. }
             | Self::Reparent { .. }
             | Self::AddComponent { .. }
-            | Self::RevertPrefab { .. }
-            | Self::ApplyToPrefab { .. }
-            | Self::SaveAsPrefab { .. }
+            | Self::RevertToStamp { .. }
+            | Self::ApplyToStamp { .. }
+            | Self::SaveAsStamp { .. }
             | Self::SaveAsMaterial { .. }
             | Self::ReportLoadProblems { .. }
             | Self::ReportSaveProblems { .. }
-            | Self::SpawnPrefab { .. }
-            | Self::SaveAsPrefabAt { .. }
+            | Self::SpawnStamp { .. }
+            | Self::SaveAsStampAt { .. }
             | Self::PlaceAsset { .. }
             | Self::AssignAsset { .. }
             | Self::RevealAsset { .. }

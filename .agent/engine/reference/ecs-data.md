@@ -7,7 +7,7 @@ and §7 (components).
 ## Scope
 CRPECS internals, component storage and queries, the AGDF layout learner, component registration, the
 read-only Flow / DataSystem machinery — and **persistence**: scene records, identities, encodings, the
-snapshot, atomic loads, game saves and prefab links.
+snapshot, atomic loads, game saves and stamp links.
 
 ## Key files
 - ECS: `crates/khora-data/src/ecs/` (`world/`, `storage.rs`, `soa.rs`, `query/`, `query_plan.rs`, `bitset.rs`).
@@ -39,11 +39,11 @@ snapshot, atomic loads, game saves and prefab links.
   impl for every `Serialize` type; `reference_collector/` the serializer that walks a value;
   `AssetReferenceRegistration` + `ReferenceScan` + `holders()`, `declared_references`).
 - Persistence: `crates/khora-data/src/scene/` — `record/` (`Record`, `LoadReport` in `report.rs`),
-  `scene_record.rs` (`SceneRecord`, `PageRecord`, `InstanceRecord`), `capture.rs`, `apply.rs`
-  (`prepare`/`Prepared`/`Identity`), `encoding/`, `snapshot/`, `save.rs` (`SaveRecord`), `prefab/`,
+  `scene_record.rs` (`SceneRecord`, `PageRecord`, `ImprintRecord`), `capture.rs`, `apply.rs`
+  (`prepare`/`Prepared`/`Identity`), `encoding/`, `snapshot/`, `save.rs` (`SaveRecord`), `stamp/`,
   `file.rs` (`SceneFileReadError`), `retired.rs`.
 - Identity: `crates/khora-core/src/ecs/persistent_id.rs` (`PersistentId`).
-- Service: `crates/khora-io/src/serialization.rs` (`SerializationService`); prefab sources `asset_prefabs.rs` (`AssetPrefabs`), `reader_prefabs.rs`.
+- Service: `crates/khora-io/src/serialization.rs` (`SerializationService`); stamp sources `asset_stamps.rs` (`AssetStamps`), `reader_stamps.rs`.
 
 ## Hard rules
 - `#[derive(Component)]` for every component (auto `SerializableX` + `From` + `inventory` registration).
@@ -85,7 +85,7 @@ snapshot, atomic loads, game saves and prefab links.
   `row`/`row_mut`, `remove_component_by_key`; `ecs/packed/`, `ecs/world/runtime.rs`) live in their domain's
   pages and migrate by key (`ecs/world/migration.rs`); `move_component_domain` moves every row to another
   domain, `relayout` keeps a value by name where its kind is unchanged or an int widens to a float exactly.
-  A record holding one describes it (`SceneRecord.declared`, `scene/declared.rs`): scenes, prefabs, game saves,
+  A record holding one describes it (`SceneRecord.declared`, `scene/declared.rs`): scenes, stamps, game saves,
   compact v3 (v2 when none), snapshot v2 (fields by name, mapped onto the live declaration on restore). Cells are
   **self-typed** (each field a serde-tagged `ScriptValue`), so the table only registers a missing component; a
   cell is mapped by name and by value. Saves are compared under one declaration (`save::as_read(.., under)`).
@@ -136,8 +136,8 @@ A game save additionally keeps `resumable` components.
 **`PersistentId`** — 64 bits, top bit = namespace:
 - *authored* — random 63 bits (`random_authored`), so two branches adding entities do not collide;
 - *created* — `created(n)`, numbered by the world for entities the game or code spawned;
-- *within an instance* — `within(root, inner)`: UUIDv5 over both, under the fixed `WITHIN` namespace.
-  Nested instances compose. Never change `WITHIN`.
+- *within an imprint* — `within(root, inner)`: UUIDv5 over both, under the fixed `WITHIN` namespace.
+  Nested imprints compose. Never change `WITHIN`.
 
 **Goal → encoding** (`SerializationService::encoding_for`, header id in the file):
 
@@ -229,7 +229,7 @@ resource or a component whose `names_assets()` is true (`AssetReferenceRegistrat
 `holds_references`). The trace traces every variant of every enum, one inside a variant of another
 included (a traced variant leading to an enum with a variant left is chosen again): it retries a variant
 whose payload refused a placeholder, sets aside one that refused every placeholder or recursed without
-end, and is complete only when every variant was traced. A field applied alone to a prefab (`PrefabApply::Field`) is refused
+end, and is complete only when every variant was traced. A field applied alone to a stamp (`StampApply::Field`) is refused
 only when what it writes holds a `Made` (read back through the component's registration); a whole
 component keeps the component rule. Each `AssetRef<A>` component is a holder (`register_asset_ref!`); a
 resource registers `AssetReferenceRegistration::resource::<T>` (`EnvironmentMap`, `Serialize`).
@@ -254,7 +254,7 @@ record's own `declared` table — then read onto the world's declaration by name
 or registered from the file at `commit`. A file declaration named like a Rust component fails the load. The
 `LoadReport` lists every adaptation (`ReportKind`); callers should show it (the editor puts it in its
 Problems tab as `ProblemSource::Load`). A value a component's own `check` finds unusable is loaded as written
-and reported `Unusable` — judged on the value that lands (a game save's merge or a prefab override may fix it).
+and reported `Unusable` — judged on the value that lands (a game save's merge or a stamp override may fix it).
 `SerializationService::{load_world, replace_world}` — `replace_world` stages before despawning anything.
 
 **Game saves** (`save.rs`). A scene holds what was authored; a `SaveRecord` holds, against its `base`
@@ -264,20 +264,20 @@ scene (`AssetUUID`), what play changed: `changes` + `before` (the scene's value 
 so a later scene edit reaches every value the game left alone. A scene's removal wins
 (`RemovedFromScene`). `promote` folds a save's observed values back into a scene as authored.
 
-**Prefab links** (`prefab/`). An instance root carries `PrefabInstance { prefab: AssetUUID }`
-(`ToolAuthored`); members are keyed `within(root, inner)`. A record keeps an instance as an
-`InstanceRecord { root, prefab, delta: SaveRecord }` — `collapse` on save, `expand` on load (the prefab as
-it is now, then the delta on top). A linked scene needs a `PrefabSource` (`AssetPrefabs` reads them
-through `AssetService`); without one, `NoPrefabs` makes the load fail, and saves are written expanded. A
-missing prefab or a prefab containing itself refuses the load; an unreadable prefab at save time is saved
-expanded with its link kept. A `.kprefab` is a compact scene file of the subtree (`serialize_subtree`,
-`serialize_prefab` — never a link to itself). Spawn with `instantiate_prefab` (linked) or
+**Stamp links** (`stamp/`). An imprint root carries `Imprint { stamp: AssetUUID }`
+(`ToolAuthored`); members are keyed `within(root, inner)`. A record keeps an imprint as an
+`ImprintRecord { root, stamp, delta: SaveRecord }` — `collapse` on save, `expand` on load (the stamp as
+it is now, then the delta on top). A linked scene needs a `StampSource` (`AssetStamps` reads them
+through `AssetService`); without one, `NoStamps` makes the load fail, and saves are written expanded. A
+missing stamp or a stamp containing itself refuses the load; an unreadable stamp at save time is saved
+expanded with its link kept. A `.kstamp` is a compact scene file of the subtree (`serialize_subtree`,
+`serialize_stamp` — never a link to itself). Spawn with `lay_stamp` (linked) or
 `instantiate_subtree`.
 
-**Inspector overrides** (apply / revert). Data side: `prefab/overrides.rs` (`instance_of`, `prefab_world`,
-`apply_to_prefab`, `PrefabApply`). Editor side: `khora-editor/src/ops/prefab_overrides/mod.rs`
-(`json_overrides`, `reverted`, `revert_instance`) and `commands/prefab.rs`. The root's `translation` /
-`rotation` and the `PrefabInstance` link are never overrides. UX: [`editor-ui-ux.md`](./editor-ui-ux.md).
+**Inspector overrides** (apply / revert). Data side: `stamp/overrides.rs` (`imprint_of`, `stamp_world`,
+`apply_to_stamp`, `StampApply`). Editor side: `khora-editor/src/ops/stamp_overrides/mod.rs`
+(`json_overrides`, `reverted`, `revert_imprint`) and `commands/stamp.rs`. The root's `translation` /
+`rotation` and the `Imprint` link are never overrides. UX: [`editor-ui-ux.md`](./editor-ui-ux.md).
 
 ## Traps
 - A component with `provenance = Derived | Runtime` found in a scene is skipped (`NotSaved`), not an error.

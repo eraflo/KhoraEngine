@@ -9,7 +9,7 @@ Deep history lives in git and `docs/plans/`.
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
 - **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): a round of bug fixes; the ECS core
-  (per-domain pages decided, then tags without migration); layered saves and stamps; Ergon; a trial game; the SDK,
+  (per-domain pages decided, then tags without migration); layered saves and stamps (a prefab is now a **stamp**, its copy an **imprint**); Ergon; a trial game; the SDK,
   a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
@@ -107,7 +107,7 @@ Deep history lives in git and `docs/plans/`.
 - **2026-10-25 — unusable component values**: `#[component(check = …)]`, `try_*` math constructors, one
   list of shining lights (`render::shining_lights`).
 - **2026-10-04 — persistence redesign**: records by name, `PersistentId`, atomic loads, game saves as
-  three-way merges, prefab links, Ergon resume tiers. Detail: `reference/ecs-data.md`, `reference/scripting.md`.
+  three-way merges, stamp links, Ergon resume tiers. Detail: `reference/ecs-data.md`, `reference/scripting.md`.
 - **2026-07 — editor**: dock (`DockTree`), scrolling, keyboard API, deterministic scene tree, modal
   confirmations, `ComponentProvenance`; stable asset identity (`.khora/asset-registry.ron`, decision 12).
 

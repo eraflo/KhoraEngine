@@ -72,10 +72,10 @@ mod engine;
 mod game_assets;
 mod game_seal;
 mod game_world;
-pub mod prefabs;
 mod run_default;
 mod runtime_config;
 pub mod scripts;
+pub mod stamps;
 mod traits;
 mod unregistered_asset;
 mod unregistered_reason;
@@ -179,7 +179,7 @@ pub use khora_io::asset::{
 pub use khora_io::fs;
 pub use khora_io::scene_loads::{install_scene_loading, LoadOutcome, SceneLoadHub};
 pub use khora_io::serialization::{
-    prefab_catalog, read_prefab, ReaderPrefabs, SerializationService, SerializationServiceError,
+    read_stamp, stamp_catalog, ReaderStamps, SerializationService, SerializationServiceError,
 };
 /// The logical name of a shader file under a project's assets — what an
 /// overlay of it replaces.

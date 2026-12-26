@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a save or a prefab instance keeps of an entity whose components are spread
+//! What a save or an imprint keeps of an entity whose components are spread
 //! over several domains, whichever of them were added, changed or removed.
 
 use khora_core::asset::AssetUUID;
@@ -24,11 +24,11 @@ use khora_data::ecs::{
     Transform,
 };
 use khora_data::scene::{
-    capture_save, compose, instantiate_prefab, prepare_game, read_save_file, write_save_file,
+    capture_save, compose, lay_stamp, prepare_game, read_save_file, write_save_file,
 };
 
 use super::declared_components::{attach, declare_behavior, field, set_field, with_fields};
-use super::prefab_sample::{open, save, turret, Library};
+use super::stamp_sample::{open, save, turret, Library};
 use super::*;
 
 /// A behavior, stored in a fourth domain.
@@ -199,15 +199,15 @@ fn a_scene_saved_again_after_a_load_is_the_same_bytes() {
 }
 
 #[test]
-fn a_prefab_instance_keeps_any_edits_over_several_domains() {
+fn an_imprint_keeps_any_edits_over_several_domains() {
     let turret = turret();
-    let prefab = AssetUUID::new();
-    let library = Library::default().with(prefab, turret.record);
+    let stamp = AssetUUID::new();
+    let library = Library::default().with(stamp, turret.record);
     for seed in 0..60 {
         let mut rng = Lcg(seed);
         let mut world = World::new();
         declare_patrol(&mut world);
-        instantiate_prefab(&mut world, prefab, &library).expect("the turret instantiates");
+        lay_stamp(&mut world, stamp, &library).expect("the turret instantiates");
         for step in 0..1 + rng.below(30) {
             edit(&mut world, &mut rng, step);
         }

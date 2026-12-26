@@ -35,7 +35,7 @@ Front door for building a game **with** Khora. Read [`../SOUL.md`](../SOUL.md) f
 
 ## Domain knowledge → [`../reference/`](../reference/)
 `ergon` (the language) · `gameplay` (entities, input, physics, families) · `scene-design` (scenes,
-lighting, materials, prefabs, UI).
+lighting, materials, stamps, UI).
 
 ## Always
 - Gameplay in Ergon; Rust on `khora-sdk` only — a family is the one case for `khora-core`,

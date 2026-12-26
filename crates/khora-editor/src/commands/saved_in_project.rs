@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Where a Save As of a scene or a prefab writes: a file of its kind under the open project's assets, or nowhere.
+//! Where a Save As of a scene or a stamp writes: a file of its kind under the open project's assets, or nowhere.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -28,7 +28,7 @@ use crate::project_vfs::{InProject, ProjectVfs};
 /// ([`extension_for_kind`](khora_sdk::extension_for_kind)), as a file dialog
 /// adds it: `levels/forest` saves a scene as `levels/forest.kscene`. Refused:
 /// no project open ([`no_project`]), a file outside the project's `assets/` (a
-/// scene or a prefab is saved in its project, never elsewhere), a path under
+/// scene or a stamp is saved in its project, never elsewhere), a path under
 /// the assets the project refuses ([`InProject::Refused`]), or a file its
 /// extension, in any case, does not make a `kind`: another kind's, such as a
 /// texture's `wall.png`, which is never written over, or one of no kind.
@@ -66,7 +66,7 @@ pub(crate) fn saved_in_project(
     Some((pvfs.assets_root.clone(), key))
 }
 
-/// Returns why a `what` (a scene, a prefab) is not saved with no project open.
+/// Returns why a `what` (a scene, a stamp) is not saved with no project open.
 pub(crate) fn no_project(what: &str) -> String {
     format!("no project is open, and a {what} is saved under a project's assets")
 }
@@ -142,11 +142,11 @@ mod tests {
 
         let named = saved_in_project(
             Some(&project.1),
-            &assets.join("prefabs").join("crate.kprefab"),
-            kinds::PREFAB,
+            &assets.join("stamps").join("crate.kstamp"),
+            kinds::STAMP,
         );
 
-        assert_eq!(named, Some((assets, "prefabs/crate.kprefab".to_owned())));
+        assert_eq!(named, Some((assets, "stamps/crate.kstamp".to_owned())));
     }
 
     /// A name picked with no extension takes the kind's, as a file dialog adds it.
@@ -181,7 +181,7 @@ mod tests {
         let project = project("other-kind");
         let assets = project.0.join("assets");
 
-        for picked in ["wall.png", "crate.kprefab", "notes.txt", "level.scn"] {
+        for picked in ["wall.png", "crate.kstamp", "notes.txt", "level.scn"] {
             assert_eq!(
                 saved_in_project(Some(&project.1), &assets.join(picked), kinds::SCENE),
                 None,
@@ -196,18 +196,14 @@ mod tests {
         let project = project("outside");
 
         assert_eq!(
-            saved_in_project(
-                Some(&project.1),
-                &project.0.join("a.kprefab"),
-                kinds::PREFAB
-            ),
+            saved_in_project(Some(&project.1), &project.0.join("a.kstamp"), kinds::STAMP),
             None
         );
         assert_eq!(
             saved_in_project(
                 None,
-                &project.0.join("assets").join("a.kprefab"),
-                kinds::PREFAB
+                &project.0.join("assets").join("a.kstamp"),
+                kinds::STAMP
             ),
             None
         );
@@ -216,7 +212,7 @@ mod tests {
     /// Why nothing is saved with no project open names what is not saved.
     #[test]
     fn no_project_names_what_is_not_saved() {
-        assert!(no_project("prefab").contains("a prefab is saved"));
+        assert!(no_project("stamp").contains("a stamp is saved"));
     }
 
     /// The dialog starts in the project's assets folder; with no project, nowhere.

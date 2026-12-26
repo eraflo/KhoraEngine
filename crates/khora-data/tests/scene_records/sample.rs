@@ -28,8 +28,8 @@ use khora_core::script::{
 use khora_core::ui::types::{UiFlexDirection, UiRect, UiVal};
 use khora_data::ecs::{
     ActiveEvents, AssetRef, AudioListener, AudioSource, BodyMotion, Camera, Collider, FieldKind,
-    GlobalTransform, KinematicCharacterController, Light, Name, PackedField, PrefabInstance,
-    RigidBody, Tag, Transform, World,
+    GlobalTransform, Imprint, KinematicCharacterController, Light, Name, PackedField, RigidBody,
+    Tag, Transform, World,
 };
 use khora_data::flow::companion::companion_row;
 use khora_data::ui::{
@@ -239,12 +239,12 @@ pub fn sample_world() -> (World, Sample) {
             ..KinematicCharacterController::default()
         },
     );
-    // A tool's mark: the body is the root of a prefab instance.
+    // A tool's mark: the body is the root of an imprint.
     add(
         &mut world,
         body,
-        PrefabInstance {
-            prefab: AssetUUID::new_v5("prefabs/crate.kprefab"),
+        Imprint {
+            stamp: AssetUUID::new_v5("stamps/crate.kstamp"),
         },
     );
     // Runtime: observed by the physics writeback, never recorded.

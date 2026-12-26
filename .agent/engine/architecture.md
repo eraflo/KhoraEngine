@@ -79,17 +79,17 @@ The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, 
 | `AudioDevice`, `AudioMixBus` | `audio/` | `CpalAudioDevice`, `DefaultMixBus` |
 | `LayoutSystem` | `ui/layout.rs` | `TaffyLayoutSystem` |
 | `Stored` | `asset/stored.rs` | every type an `Assets<T>` / `AssetHandle<T>` holds |
-| `Asset` (kind), `LocalSource` | `asset/mod.rs`, `asset/local_source.rs` (`NoLocalSource`: `asset/no_local_source.rs`) | `Mesh`, `Box<dyn Material>`, `CpuTexture`, `Font`, `SoundData`, `PrefabAsset`; local sources `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
+| `Asset` (kind), `LocalSource` | `asset/mod.rs`, `asset/local_source.rs` (`NoLocalSource`: `asset/no_local_source.rs`) | `Mesh`, `Box<dyn Material>`, `CpuTexture`, `Font`, `SoundData`, `StampAsset`; local sources `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
 | `SavedLocalSource<A>` | `khora-data/src/assets/saved_local_source.rs` | `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
 | `Component` | `khora-data/src/ecs/component.rs` | `#[derive(Component)]` |
-| `Flow` | `khora-data/src/flow/mod.rs` | `RenderFlow`, `ShadowFlow`, `PhysicsFlow`, `AudioFlow`, `UiFlow`, `ScriptFlow`, `ReservationFlow`, `PrefabCatalogFlow` |
+| `Flow` | `khora-data/src/flow/mod.rs` | `RenderFlow`, `ShadowFlow`, `PhysicsFlow`, `AudioFlow`, `UiFlow`, `ScriptFlow`, `ReservationFlow`, `StampCatalogFlow` |
 | `AssetDecoder<A>` | `khora-io/src/asset/decoder.rs` | one per format in `khora-io/src/asset/decoders/` |
 
 ## 4 — Standard components
 
 `Transform`, `GlobalTransform`, `Camera`, `Light`, `AssetRef<Mesh>`, `AssetRef<Box<dyn Material>>`, `RigidBody`, `Collider`,
-`AudioSource`, `AudioListener`, `Parent`/`Children`, `Name`, `Tag`, `PrefabInstance` (instance root →
-prefab link, `ToolAuthored`), and the UI set (`UiTransform`, `UiColor`, `UiText`,
+`AudioSource`, `AudioListener`, `Parent`/`Children`, `Name`, `Tag`, `Imprint` (imprint root →
+stamp link, `ToolAuthored`), and the UI set (`UiTransform`, `UiColor`, `UiText`,
 `UiImage`, `UiBorder`). Each carries a `SemanticDomain` and a `ComponentProvenance`. A behavior is not a
 Rust component: its script declares `Guard` (authored) and its state companion `Guard#state` (`Runtime` +
 `resumable` — kept by game saves, never by scenes), registered while the engine runs.

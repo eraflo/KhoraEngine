@@ -102,7 +102,7 @@ pub fn run_queued_asset_file_ops(
 /// queued that name a path, and what waits for a reindex in `pvfs`
 /// ([`ProjectVfs::follow_key_change`]). The holders of a key outside `state`,
 /// the asset browser's shown folder, follow them from
-/// `EditorState::key_changes`, where each is added. The prefab view and the
+/// `EditorState::key_changes`, where each is added. The stamp view and the
 /// asset picker read the index again once its generation moves.
 pub(crate) fn follow_key_changes(
     pvfs: &mut ProjectVfs,
@@ -143,19 +143,19 @@ fn followed_request(request: EditorRequest, change: &KeyChange) -> Option<Editor
         EditorRequest::RevealAsset { path } => change
             .follow(&path)
             .map(|path| EditorRequest::RevealAsset { path }),
-        EditorRequest::SaveAsPrefabAt { entity, path } => {
-            // A folder's path ends in `/`: the prefab takes the entity's name.
+        EditorRequest::SaveAsStampAt { entity, path } => {
+            // A folder's path ends in `/`: the stamp takes the entity's name.
             let (key, slash) = match path.strip_suffix('/') {
                 Some(folder) => (folder, "/"),
                 None => (path.as_str(), ""),
             };
             match change.follow(key) {
-                Some(key) => Some(EditorRequest::SaveAsPrefabAt {
+                Some(key) => Some(EditorRequest::SaveAsStampAt {
                     entity,
                     path: format!("{key}{slash}"),
                 }),
                 None => {
-                    log::warn!("The prefab is not saved: '{path}' went to the recycle bin");
+                    log::warn!("The stamp is not saved: '{path}' went to the recycle bin");
                     None
                 }
             }
@@ -282,7 +282,7 @@ fn place_asset(
             }
         },
         Some(Place::Instantiate) => {
-            super::spawn_prefab(project_vfs, world, uuid, placement.parent);
+            super::spawn_stamp(project_vfs, world, uuid, placement.parent);
             None
         }
         Some(Place::OpenScene) => {

@@ -132,15 +132,15 @@ fn only_changed_declared_rows_are_scanned() {
     let mut world = World::new();
     let gun = declare_gun(&mut world);
     world.observe(gun);
-    let bullet = AssetUUID::new_v5("prefabs/bullet.kprefab");
-    let rocket = AssetUUID::new_v5("prefabs/rocket.kprefab");
+    let bullet = AssetUUID::new_v5("stamps/bullet.kstamp");
+    let rocket = AssetUUID::new_v5("stamps/rocket.kstamp");
     spawn_gun(
         &mut world,
         gun,
         &[(
             "bullet",
             ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-                khora_core::asset::NamedAsset::asset(bullet, kinds::PREFAB),
+                khora_core::asset::NamedAsset::asset(bullet, kinds::STAMP),
             )),
         )],
     );
@@ -151,7 +151,7 @@ fn only_changed_declared_rows_are_scanned() {
         &[(
             "bullet",
             ScriptValue::Asset(khora_core::script::ScriptAsset::new(
-                khora_core::asset::NamedAsset::asset(rocket, kinds::PREFAB),
+                khora_core::asset::NamedAsset::asset(rocket, kinds::STAMP),
             )),
         )],
     );
@@ -160,7 +160,7 @@ fn only_changed_declared_rows_are_scanned() {
     declared_references_changed(&world, seen, &mut since);
     assert_eq!(
         since.into_iter().collect::<HashSet<_>>(),
-        HashSet::from([named(rocket, kinds::PREFAB)]),
+        HashSet::from([named(rocket, kinds::STAMP)]),
         "only the row written since the tick is read"
     );
 
@@ -168,7 +168,7 @@ fn only_changed_declared_rows_are_scanned() {
     declared_references_changed(&world, Tick(0), &mut every);
     assert_eq!(
         every.into_iter().collect::<HashSet<_>>(),
-        HashSet::from([named(bullet, kinds::PREFAB), named(rocket, kinds::PREFAB)]),
+        HashSet::from([named(bullet, kinds::STAMP), named(rocket, kinds::STAMP)]),
         "since `Tick(0)`, every row is read"
     );
 }

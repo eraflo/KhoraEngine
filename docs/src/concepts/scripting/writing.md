@@ -52,14 +52,14 @@ yet, handed to no one else — and the spawn's command carries it; what the turn
 queues after it names it as any other entity:
 
 ```text
-var b = Spawn(bullet, Damage { amount: 3 }, at: muzzle); // the instance's root
+var b = Spawn(bullet, Damage { amount: 3 }, at: muzzle); // the imprint's root
 if (var d = b.Get(Damage)) { Log($"armed: {d.amount}"); }  // read in the same turn
 b.Raise(Fired());                                          // queued after the spawn
 ```
 
 The turn reads what it spawned from its working set: the components it gave
-the spawn, its `Transform`, and every write after it. A prefab's own components
-are read from the next frame, once the instance exists.
+the spawn, its `Transform`, and every write after it. A stamp's own components
+are read from the next frame, once the imprint exists.
 
 At Maintenance the ids are settled before the commands apply, and a spawn
 commits its id only when **every** component accepts its value; one refusal
@@ -89,7 +89,7 @@ out, and keeps as many ready as the last frame spent.
 
 ### A faulted turn leaves nothing
 
-A turn that faults — an index out of range, a `null` prefab, the watchdog —
+A turn that faults — an index out of range, a `null` stamp, the watchdog —
 takes back everything it queued **in that frame**: its commands, its column
 writes, the events it raised, its working-set writes, and the ids of its spawns,
 released unspent. The world is left as if the turn had not run this frame, as a

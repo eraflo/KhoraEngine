@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! A Rust component's references at depth — a list's item, a map's value —
-//! and on a prefab instance: the walker draws each as a slot, writes a drop
+//! and on an imprint: the walker draws each as a slot, writes a drop
 //! at its own path, and keeps the override marks of the rows it draws.
 
 use std::cell::RefCell;
@@ -102,11 +102,11 @@ fn dropping(at: usize) -> Input {
     }
 }
 
-/// Every context menu open, the author clicking "Revert to prefab".
+/// Every context menu open, the author clicking "Revert to stamp".
 fn reverting() -> Input {
     Input {
         context_menu_open: true,
-        clicks: vec!["Revert to prefab".to_owned()],
+        clicks: vec!["Revert to stamp".to_owned()],
         ..Input::default()
     }
 }
@@ -135,7 +135,7 @@ impl Walked {
 }
 
 /// Walks `value`, a component holding references at `paths` whose fields at
-/// `overridden` differ from its prefab, the pointer bringing `input`.
+/// `overridden` differ from its stamp, the pointer bringing `input`.
 fn walk(
     value: &mut Value,
     paths: &[AssetPath],
@@ -300,12 +300,12 @@ fn a_drop_on_a_local_rust_reference_replaces_it_with_the_asset() {
     assert_eq!(value, asset_json(uuid(CRATE)));
 }
 
-// ─── On a prefab instance ───────────────────────────────────────────────────
+// ─── On an imprint ───────────────────────────────────────────────────
 
-/// **A reference field overriding its prefab keeps its row's marks**: its
+/// **A reference field overriding its stamp keeps its row's marks**: its
 /// slot's row offers to revert the field.
 #[test]
-fn a_rust_reference_field_overriding_its_prefab_marks_its_slot() {
+fn a_rust_reference_field_overriding_its_stamp_marks_its_slot() {
     let mut value = json!({ "texture": asset_json(uuid(BRICK)) });
     let paths = [path(
         &[AssetStep::Field("texture"), AssetStep::Some],
@@ -320,11 +320,11 @@ fn a_rust_reference_field_overriding_its_prefab_marks_its_slot() {
     assert_eq!(walked.actions, [FieldAction::Revert(keys(&["texture"]))]);
 }
 
-/// **A component that is a reference, overriding its prefab, keeps the mark
+/// **A component that is a reference, overriding its stamp, keeps the mark
 /// of its row**: the slot drawn in place of the variant's rows still offers
 /// to revert what differs, as the uuid's row did before it was a slot.
 #[test]
-fn a_whole_component_reference_overriding_its_prefab_marks_its_slot() {
+fn a_whole_component_reference_overriding_its_stamp_marks_its_slot() {
     let mut value = asset_json(uuid(CRATE));
     let paths = [path(&[], "mesh")];
     let walked = walk(&mut value, &paths, &[keys(&["Asset"])], reverting());

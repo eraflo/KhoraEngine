@@ -347,10 +347,10 @@ fn start_dcc_and_telemetry(runtime: &mut Runtime) -> (DccService, EventReceiver,
 }
 
 /// Creates the game world, given the scene loads hub, the engine's asset
-/// store and the shipped prefabs where `runtime` holds them.
+/// store and the shipped stamps where `runtime` holds them.
 fn create_game_world(runtime: &mut Runtime) -> GameWorld {
-    // The prefabs are read from the app's asset service, so a game saved over
-    // a level holding prefab instances compares against the level expanded.
+    // The stamps are read from the app's asset service, so a game saved over
+    // a level holding imprints compares against the level expanded.
     let mut game_world = GameWorld::new();
     // A mesh made in code is published where the resolver and the GPU
     // residency read it.
@@ -368,10 +368,10 @@ fn create_game_world(runtime: &mut Runtime) -> GameWorld {
         .get::<Arc<Mutex<khora_io::asset::AssetService>>>()
         .cloned()
     {
-        game_world.set_prefabs(Arc::new(khora_io::serialization::AssetPrefabs::new(
+        game_world.set_stamps(Arc::new(khora_io::serialization::AssetStamps::new(
             assets.clone(),
         )));
-        crate::prefabs::install(runtime, assets);
+        crate::stamps::install(runtime, assets);
     }
     game_world
 }

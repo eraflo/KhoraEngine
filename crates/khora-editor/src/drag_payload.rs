@@ -72,7 +72,7 @@ pub(crate) fn unpack_asset_drag(payload: u64, current_epoch: u64) -> Option<u32>
 
 /// Packs an `EntityId` into a drag payload: generation high, index low.
 ///
-/// The asset browser takes these drops too: an entity dropped there becomes a prefab.
+/// The asset browser takes these drops too: an entity dropped there becomes a stamp.
 pub(crate) fn pack_entity(e: khora_sdk::prelude::ecs::EntityId) -> u64 {
     ((e.generation as u64) << 32) | (e.index as u64)
 }
@@ -167,7 +167,7 @@ mod tests {
     }
 
     /// A dock tab dropped on the tree or the asset browser is not a reparent
-    /// or a prefab request: its payload names no entity.
+    /// or a stamp request: its payload names no entity.
     #[test]
     fn a_dock_tab_payload_is_never_taken_for_an_entity() {
         assert!(

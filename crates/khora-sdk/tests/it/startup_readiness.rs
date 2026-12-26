@@ -38,7 +38,7 @@ use khora_sdk::khora_core::asset::{IndexKind, IndexTicket};
 use khora_sdk::khora_core::problems::{ProblemSeverity, ProblemSource, Problems};
 use khora_sdk::khora_core::scene::LoadTicket;
 use khora_sdk::khora_data::scene::loading::{LoadKind, SceneSource};
-use khora_sdk::khora_data::scene::NoPrefabs;
+use khora_sdk::khora_data::scene::NoStamps;
 use khora_sdk::prelude::ecs::{Name, Transform};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::scripts::{CompileHub, CompileTicket};
@@ -236,7 +236,7 @@ fn file_scene<A: EngineApp>(engine: &mut EngineCore<A>) -> LoadTicket {
             .expect("bootstrapped")
             .inner_world_mut(),
         LoadKind::Add(SceneSource::Bytes(scene_bytes())),
-        Arc::new(NoPrefabs),
+        Arc::new(NoStamps),
     )
 }
 

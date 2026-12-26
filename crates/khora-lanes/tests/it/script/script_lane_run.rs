@@ -38,7 +38,7 @@ use khora_core::lane::io::{Budget, FrameId, InputSource, OutputSink};
 use khora_core::lane::LaneReport;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::Runtime;
-use khora_data::flow::{PrefabCatalogView, ReservationView, ScriptView};
+use khora_data::flow::{ReservationView, ScriptView, StampCatalogView};
 use khora_lanes::script::{BudgetedScriptLane, ScriptRuntime};
 
 /// The longest time a run is lent: what "all the fuel it wants" buys.
@@ -53,8 +53,8 @@ pub struct LaneFrame<'a> {
     pub view: &'a ScriptView,
     /// The reserver spawns take their ids from; a fresh one when `None`.
     pub reservations: Option<ReservationView>,
-    /// The prefabs a spawn may name; no catalog when `None`.
-    pub prefabs: Option<PrefabCatalogView>,
+    /// The stamps a spawn may name; no catalog when `None`.
+    pub stamps: Option<StampCatalogView>,
     /// The level the lane runs at, by strategy.
     pub level: StrategyId,
 }
@@ -65,7 +65,7 @@ impl<'a> LaneFrame<'a> {
         Self {
             view,
             reservations: None,
-            prefabs: None,
+            stamps: None,
             level: StrategyId::Balanced,
         }
     }
@@ -114,9 +114,9 @@ fn bus_of(frame: &LaneFrame<'_>) -> LaneBus {
     }));
     bus.publish(
         frame
-            .prefabs
+            .stamps
             .clone()
-            .unwrap_or(PrefabCatalogView { prefabs: None }),
+            .unwrap_or(StampCatalogView { stamps: None }),
     );
     bus
 }

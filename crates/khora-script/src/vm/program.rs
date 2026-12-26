@@ -456,15 +456,15 @@ pub struct Patch {
     pub fields: Vec<String>,
 }
 
-/// One `Spawn`: what it writes on the entity it makes, and its prefab's name.
+/// One `Spawn`: what it writes on the entity it makes, and its stamp's name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpawnPlan {
     /// The components written, as indices in [`Program::patches`], in the order written.
     pub patches: Vec<u32>,
-    /// What a fault calls the prefab, `` `bullet` ``, when a variable names it.
+    /// What a fault calls the stamp, `` `bullet` ``, when a variable names it.
     ///
-    /// `None` for a prefab any other expression gives, and for a spawn at a position.
-    pub prefab: Option<String>,
+    /// `None` for a stamp any other expression gives, and for a spawn at a position.
+    pub stamp: Option<String>,
 }
 
 /// A struct as the running program knows it.

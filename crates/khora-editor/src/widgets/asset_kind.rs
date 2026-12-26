@@ -17,7 +17,7 @@
 
 use khora_sdk::khora_core::asset::AssetKind;
 
-/// Returns the word a sentence names an asset of `kind` by: its name, `"prefab"`, `"sound"`, …
+/// Returns the word a sentence names an asset of `kind` by: its name, `"stamp"`, `"sound"`, …
 pub fn asset_kind_noun(kind: AssetKind) -> &'static str {
     kind.name()
 }
@@ -33,7 +33,7 @@ mod tests {
     #[test]
     fn each_asset_kind_is_named_by_its_noun() {
         let named: Vec<&str> = [
-            kinds::PREFAB,
+            kinds::STAMP,
             kinds::SOUND,
             kinds::MATERIAL,
             kinds::MESH,
@@ -46,7 +46,7 @@ mod tests {
         .collect();
         assert_eq!(
             named,
-            ["prefab", "sound", "material", "mesh", "texture", "scene", "font"]
+            ["stamp", "sound", "material", "mesh", "texture", "scene", "font"]
         );
     }
 }

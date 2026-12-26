@@ -14,7 +14,7 @@ you never edit. You do **not** explain how code works (that is `codebase-analyze
 0. Query the code graph first (graphify — the `mcp__graphify__*` tools: `query_graph`, `get_node`,
    `get_neighbors`, `shortest_path`, `affected`); read raw files only for the lines it located. Fall back
    to searching when the graph is absent or lacks the symbol.
-1. Resolve symbols for the task's keywords, and the same for scripts (`assets/scripts/**/*.erg`), scenes (`.kscene`/`.kprefab`),
+1. Resolve symbols for the task's keywords, and the same for scripts (`assets/scripts/**/*.erg`), scenes (`.kscene`/`.kstamp`),
    assets, `project.json` and `Cargo.toml`.
 3. Map to a game project's shape: `assets/scripts/` (gameplay), `assets/scenes/`, other assets, `src/`
    (native code, when present) and the `khora_sdk` surface it calls (`EngineApp`, `GameWorld`, `Vessel`,

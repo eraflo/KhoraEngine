@@ -200,7 +200,7 @@ impl World {
         let mut cached = self.load_catalog.lock_recovered();
         match &*cached {
             // Built once per change of the components, so a load in a frame
-            // (a prefab a script spawns) pays nothing more.
+            // (a stamp a script spawns) pays nothing more.
             Some(catalog) if catalog.generation() == generation => Arc::clone(catalog),
             _ => {
                 let catalog = Arc::new(crate::scene::LoadCatalog::of(

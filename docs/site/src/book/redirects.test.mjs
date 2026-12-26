@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { listPages } from './loader.mjs';
 import {
     BOOK_REDIRECTS,
+    RENAMED_PAGES,
     oldPath,
     redirectPage,
     redirectsFromSummary,
@@ -42,6 +43,18 @@ test("the redirects mdBook served are kept", () => {
     assert.equal(redirects.get('open_questions.html'), `${BASE}/open-questions/`);
     assert.equal(redirects.get('concepts/scripting.html'), `${BASE}/concepts/scripting/`);
     assert.equal(BOOK_REDIRECTS.length, 2);
+});
+
+test('a renamed page is reached from each path it was served at', () => {
+    const redirects = new Map(
+        redirectsFromSummary(SUMMARY, BASE, RENAMED_PAGES).map(({ from, to }) => [from, to]),
+    );
+    for (const old of ['concepts/prefabs.html', 'concepts/prefabs/index.html']) {
+        assert.equal(redirects.get(old), `${BASE}/concepts/stamps/`, old);
+    }
+    for (const old of ['how-to/work-with-prefabs.html', 'how-to/work-with-prefabs/index.html']) {
+        assert.equal(redirects.get(old), `${BASE}/how-to/work-with-stamps/`, old);
+    }
 });
 
 test('an old path is the page with .html, its route the folder', () => {

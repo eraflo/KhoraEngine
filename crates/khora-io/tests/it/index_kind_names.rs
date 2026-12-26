@@ -28,7 +28,7 @@ const FILES: [(&str, &str); 9] = [
     ("textures/a.png", "texture"),
     ("sounds/a.ogg", "sound"),
     ("fonts/a.ttf", "font"),
-    ("prefabs/a.kprefab", "prefab"),
+    ("stamps/a.kstamp", "stamp"),
     ("scenes/a.kscene", "scene"),
     ("shaders/a.wgsl", "shader"),
     ("scripts/a.erg", "script"),

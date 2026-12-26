@@ -177,7 +177,7 @@ pub(crate) fn addable_declared(world: &World, entity: EntityId) -> Vec<AddableCo
 }
 
 /// Returns the declared components a scene keeps that `entity` holds, each with
-/// its fields — what a prefab instance is compared with its prefab by.
+/// its fields — what an imprint is compared with its stamp by.
 pub(crate) fn authored_rows(world: &World, entity: EntityId) -> Vec<DeclaredRow> {
     let mut rows: Vec<DeclaredRow> = world
         .components()
@@ -257,14 +257,14 @@ pub(crate) fn conformed(
         .collect()
 }
 
-/// Returns the fields of `live` whose values differ from `prefab`'s, by name.
+/// Returns the fields of `live` whose values differ from `stamp`'s, by name.
 pub(crate) fn field_overrides(
     live: &[(String, ScriptValue)],
-    prefab: &[(String, ScriptValue)],
+    stamp: &[(String, ScriptValue)],
 ) -> Vec<String> {
     live.iter()
         .filter(|(name, value)| {
-            prefab
+            stamp
                 .iter()
                 .find(|(known, _)| known == name)
                 .is_none_or(|(_, was)| was != value)
@@ -281,20 +281,20 @@ pub fn field_of<'a>(fields: &'a [(String, ScriptValue)], field: &str) -> Option<
         .map(|(_, value)| value)
 }
 
-/// One declared component of an instance member beside its prefab's: the
-/// member's row and the prefab's, either absent where it lacks one.
+/// One declared component of an imprint member beside its stamp's: the
+/// member's row and the stamp's, either absent where it lacks one.
 pub struct PairedRow {
     /// The component's name.
     pub name: String,
     /// The member's fields.
     pub live: Option<Vec<(String, ScriptValue)>>,
-    /// The prefab's fields, entities named as `world` names them.
-    pub prefab: Option<Vec<(String, ScriptValue)>>,
+    /// The stamp's fields, entities named as `world` names them.
+    pub stamp: Option<Vec<(String, ScriptValue)>>,
 }
 
 /// Pairs by name the declared components a scene keeps of `member` and of `twin`.
 ///
-/// `twin` is its counterpart in the prefab's `scratch` expansion, whose rows
+/// `twin` is its counterpart in the stamp's `scratch` expansion, whose rows
 /// are read as `world` declares them now.
 pub(crate) fn paired_rows(
     world: &World,
@@ -303,14 +303,14 @@ pub(crate) fn paired_rows(
     twin: EntityId,
 ) -> Vec<PairedRow> {
     let live = authored_rows(world, member);
-    let prefab: Vec<DeclaredRow> = authored_rows(scratch, twin)
+    let stamp: Vec<DeclaredRow> = authored_rows(scratch, twin)
         .into_iter()
         .map(|(name, fields)| {
             let fields = conformed(world, &name, rebound_fields(&fields, scratch, world));
             (name, fields)
         })
         .collect();
-    let mut names: Vec<&String> = live.iter().chain(&prefab).map(|(name, _)| name).collect();
+    let mut names: Vec<&String> = live.iter().chain(&stamp).map(|(name, _)| name).collect();
     names.sort();
     names.dedup();
     let row_of = |rows: &[DeclaredRow], name: &str| {
@@ -323,7 +323,7 @@ pub(crate) fn paired_rows(
         .map(|name| PairedRow {
             name: name.clone(),
             live: row_of(&live, name),
-            prefab: row_of(&prefab, name),
+            stamp: row_of(&stamp, name),
         })
         .collect()
 }

@@ -51,7 +51,7 @@ impl Instruction {
             | Self::WriteRow { count, .. }
             | Self::Format { count, .. }
             | Self::SpawnEntity { count, .. }
-            | Self::SpawnPrefab { count, .. } => 1 + u64::from(*count),
+            | Self::SpawnStamp { count, .. } => 1 + u64::from(*count),
             Self::Become { writes, .. } => 1 + u64::from(*writes),
             // Queuing an event is priced as an engine function doing it would be.
             Self::Raise { .. } => 4,

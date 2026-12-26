@@ -1,6 +1,6 @@
 ---
 name: load-scene
-description: Loads or saves a scene, or a player's game save, from a Khora game's Rust through the SDK. Use when persisting player progress, loading a level from code, or working with scenes that link prefabs.
+description: Loads or saves a scene, or a player's game save, from a Khora game's Rust through the SDK. Use when persisting player progress, loading a level from code, or working with scenes that link stamps.
 ---
 
 # Load / save a scene, save the game
@@ -21,9 +21,9 @@ Two documents, both `SceneFile`s:
 - **While frames run, file the load**: `world.file_load_game(&save, &level)` returns a `LoadTicket`; the
   load is prepared off the frame and lands at a frame boundary; `world.take_load_outcome(ticket)`
   returns it once landed. The synchronous `load_game`, `load_world` and `replace_world` are for `setup`.
-- **Prefabs**: a scene from the editor holds prefab instances as links. The world the engine hands to
-  `setup` has a prefab source when an `AssetService` was opened before boot (`open_game_assets`); a
-  `SerializationService` you build needs `SerializationService::with_prefabs(source)` — `new()` refuses
+- **Stamps**: a scene from the editor holds imprints as links. The world the engine hands to
+  `setup` has a stamp source when an `AssetService` was opened before boot (`open_game_assets`); a
+  `SerializationService` you build needs `SerializationService::with_stamps(source)` — `new()` refuses
   a scene that links one.
 
 ## Steps
@@ -45,10 +45,10 @@ Two documents, both `SceneFile`s:
        log::warn!("{entry}");
    }
    ```
-5. **Spawn a prefab at runtime**: from a script, `Spawn(prefab, …, at: p)` (preferred); from Rust,
-   `khora_sdk::khora_data::scene::instantiate_prefab(world.inner_world_mut(), prefab_id, &source)` or
+5. **Spawn a stamp at runtime**: from a script, `Spawn(stamp, …, at: p)` (preferred); from Rust,
+   `khora_sdk::khora_data::scene::lay_stamp(world.inner_world_mut(), stamp_id, &source)` or
    `khora_sdk::instantiate_subtree(world.inner_world_mut(), &bytes, &source)`, each taking a
-   `&dyn PrefabSource` (`khora_sdk::khora_data::scene::{PrefabSource, NoPrefabs}`).
+   `&dyn StampSource` (`khora_sdk::khora_data::scene::{StampSource, NoStamps}`).
 
 ## Rules
 - Save and scene bytes are untrusted input: bounded reads, every `Result` handled, no `unwrap()`.

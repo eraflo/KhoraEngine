@@ -38,7 +38,7 @@ pub enum SerializationGoal {
     /// of Khora read them all.
     LongTermStability,
 
-    /// A structured format for editor operations, prefabs and tool interchange.
+    /// A structured format for editor operations, stamps and tool interchange.
     EditorInterchange,
 
     /// A portable, schema-less binary format (MessagePack), for non-Rust tools.

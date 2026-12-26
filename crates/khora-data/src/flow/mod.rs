@@ -23,13 +23,13 @@ pub mod companion;
 mod flow_context;
 pub mod physics;
 mod physics_step_result;
-pub mod prefab_catalog;
 mod registration;
 pub mod render;
 pub mod reservations;
 pub mod script;
 mod selection;
 pub mod shadow;
+pub mod stamp_catalog;
 pub mod ui;
 
 pub use audio::{
@@ -37,13 +37,13 @@ pub use audio::{
 };
 pub use flow_context::FlowContext;
 pub use physics::{PhysicsFlow, PhysicsStepResult, PhysicsView};
-pub use prefab_catalog::{PrefabCatalogFlow, PrefabCatalogView};
 pub use registration::*;
 pub use render::RenderFlow;
 pub use reservations::{ReservationFlow, ReservationView};
 pub use script::{ScriptArrival, ScriptFlow, ScriptInstance, ScriptProgram, ScriptView};
 pub use selection::Selection;
 pub use shadow::{ShadowFlow, ShadowMatrices, ShadowView};
+pub use stamp_catalog::{StampCatalogFlow, StampCatalogView};
 pub use ui::UiFlow;
 
 use khora_core::Runtime;

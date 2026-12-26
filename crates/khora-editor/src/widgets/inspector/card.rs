@@ -23,19 +23,19 @@ use crate::widgets::{Column, Painter};
 
 const HEADER_H: f32 = 32.0;
 
-/// How a component stands against the prefab of the instance its entity
+/// How a component stands against the stamp of the imprint its entity
 /// belongs to.
-pub struct CardPrefab {
-    /// How many of its fields override the prefab's.
+pub struct CardStamp {
+    /// How many of its fields override the stamp's.
     pub overrides: usize,
-    /// Whether the instance added the component: the prefab does not give it.
+    /// Whether the imprint added the component: the stamp does not give it.
     pub added: bool,
-    /// Whether the prefab takes changes: an imported one (a glTF scene) does
+    /// Whether the stamp takes changes: an imported one (a glTF scene) does
     /// not, so the card offers no Apply.
     pub can_apply: bool,
 }
 
-impl CardPrefab {
+impl CardStamp {
     fn differs(&self) -> bool {
         self.added || self.overrides > 0
     }
@@ -61,9 +61,9 @@ impl CardPrefab {
 pub enum CardAction {
     /// Take the component off the entity.
     Remove,
-    /// Bring the prefab's value back — or take an added component off.
+    /// Bring the stamp's value back — or take an added component off.
     Revert,
-    /// Write the component into the prefab.
+    /// Write the component into the stamp.
     Apply,
 }
 
@@ -79,8 +79,8 @@ pub struct CardHead<'a> {
     pub category: &'a str,
     /// Whether the header offers to remove the component.
     pub removable: bool,
-    /// How the component stands against the entity's prefab, if it is an instance's.
-    pub prefab: Option<CardPrefab>,
+    /// How the component stands against the entity's stamp, if it is an imprint's.
+    pub stamp: Option<CardStamp>,
 }
 
 /// Renders one component as a collapsible group in `column`, `body` drawing its content;
@@ -102,7 +102,7 @@ pub(crate) fn render_card(
         icon,
         category,
         removable,
-        prefab,
+        stamp,
     } = head;
     let Column {
         x: card_x,
@@ -136,12 +136,12 @@ pub(crate) fn render_card(
     };
     let mut right = card_x + card_w - 12.0 - tag_w;
 
-    // ── How it stands against the prefab ──
+    // ── How it stands against the stamp ──
     // A quiet note left of the category tag, at rest; the actions take its
     // place on hover, so the header never holds both.
-    let differs = prefab.as_ref().is_some_and(CardPrefab::differs);
+    let differs = stamp.as_ref().is_some_and(CardStamp::differs);
     if !head.contains_pointer {
-        if let Some(note) = prefab.as_ref().and_then(CardPrefab::note) {
+        if let Some(note) = stamp.as_ref().and_then(CardStamp::note) {
             let size = theme.font_size_caption - 1.5;
             ui.paint_text_styled(
                 [right, y + (HEADER_H - size) * 0.5 - 1.0],
@@ -176,7 +176,7 @@ pub(crate) fn render_card(
             }
         }
 
-        let can_apply = prefab.as_ref().is_some_and(|prefab| prefab.can_apply);
+        let can_apply = stamp.as_ref().is_some_and(|stamp| stamp.can_apply);
         if differs && can_apply {
             let rect = [right - size, top, size, size];
             right -= size + 2.0;
@@ -184,7 +184,7 @@ pub(crate) fn render_card(
                 ui,
                 &format!("card-apply-{card_id}"),
                 rect,
-                Icon::ApplyToPrefab,
+                Icon::ApplyToStamp,
                 theme.primary,
                 theme,
             ) {

@@ -61,7 +61,7 @@ pub fn extract_inspected(world: &GameWorld, state: &mut EditorState) {
         entity,
         name,
         components_json,
-        prefab: None,
+        stamp: None,
         declared: declared_cards(inner_world, entity, state.play_mode != PlayMode::Editing),
     });
     state.addable_components = addable_components(world, entity);

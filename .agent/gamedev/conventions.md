@@ -13,7 +13,7 @@ How to structure a game built with the Khora Engine. Pairs with [`RULES.md`](./R
 │   ├── scenes/             # *.kscene (default.kscene is written on first open)
 │   ├── scripts/            # **/*.erg — the only folder compiled
 │   ├── textures/ meshes/ audio/ shaders/
-│   └── …                   # prefabs (*.kprefab) wherever they are saved
+│   └── …                   # stamps (*.kstamp) wherever they are saved
 ├── Cargo.toml, src/        # only with native code (hub: Add Native Code)
 └── dist/<target>/          # Build Game output — generated
 ```

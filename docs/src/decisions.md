@@ -87,7 +87,7 @@ Choices we made, and what we said no to. The global ledger.
 
 ### Serialization
 - **Yes:** files as **records by name** — components by registered name, fields by name, entities by `PersistentId` — page-shaped; three record encodings and a snapshot, chosen by a `SerializationGoal`; `#[derive(Component)]` generates the mirror; renames declared with `formerly`, removals declared as retired; every adaptation reported in a `LoadReport`; loads atomic (prepare, then commit); the snapshot as a **cache** bound to the schema that wrote it, never a project's only copy; play mode uses the snapshot, the editor the compact encoding.
-- **Yes:** a **game save is a difference** against its scene, loaded by a three-way merge with the scene as it is now; a **prefab instance is a link** and its difference from the prefab, with member ids derived from the instance; runtime state that resumes a game declared `resumable`; lifecycle facts (`spawned`, a fault) recorded, not guessed.
+- **Yes:** a **game save is a difference** against its scene, loaded by a three-way merge with the scene as it is now; an **imprint is a link** and its difference from the stamp, with member ids derived from the instance; runtime state that resumes a game declared `resumable`; lifecycle facts (`spawned`, a fault) recorded, not guessed.
 - **Yes:** older scene files upgraded **once** and the old readers deleted — a self-describing format needs no permanent legacy code.
 - **No:** reflection-based serialization; positional saves; raw page memory on disk; hand-written payload migrations; a "serialization agent"; preserving physics state across play mode (in v1).
 

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use khora_sdk::editor_ui::{
     ComponentOverride, DeclaredCard, DeclaredCardKind, DeclaredFieldView, EntityIcon,
-    InspectedPrefab, PropertyEdit, SceneNode,
+    InspectedImprint, PropertyEdit, SceneNode,
 };
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::math::Vec3;
@@ -72,14 +72,14 @@ fn node(index: u32, name: &str, children: Vec<SceneNode>) -> SceneNode {
     }
 }
 
-/// An instance member whose `Lantern` overrides `glow` against a prefab
-/// lighting it at `glow` 2, `label` "post"; `added` when the instance added
+/// An imprint member whose `Lantern` overrides `glow` against a stamp
+/// lighting it at `glow` 2, `label` "post"; `added` when the imprint added
 /// it.
-fn lantern_prefab(added: bool) -> InspectedPrefab {
-    InspectedPrefab {
+fn lantern_stamp(added: bool) -> InspectedImprint {
+    InspectedImprint {
         root: entity(1),
-        prefab: AssetUUID::new(),
-        prefab_path: None,
+        stamp: AssetUUID::new(),
+        stamp_path: None,
         is_root: true,
         components: vec![ComponentOverride {
             type_name: "Lantern".to_owned(),
@@ -91,8 +91,8 @@ fn lantern_prefab(added: bool) -> InspectedPrefab {
             },
         }],
         removed: Vec::new(),
-        prefab_json: Vec::new(),
-        prefab_declared: if added {
+        stamp_json: Vec::new(),
+        stamp_declared: if added {
             Vec::new()
         } else {
             vec![(
@@ -231,7 +231,7 @@ fn every_entity_of_the_scene_tree_is_named() {
 
 #[test]
 fn reverting_a_card_sets_back_only_its_overridden_fields() {
-    let edits = reverted(entity(1), "Lantern", &lantern_prefab(false));
+    let edits = reverted(entity(1), "Lantern", &lantern_stamp(false));
     assert_eq!(
         said(&edits),
         said(&[PropertyEdit::SetDeclaredField {
@@ -245,7 +245,7 @@ fn reverting_a_card_sets_back_only_its_overridden_fields() {
 
 #[test]
 fn reverting_an_added_card_takes_it_off() {
-    let edits = reverted(entity(1), "Lantern", &lantern_prefab(true));
+    let edits = reverted(entity(1), "Lantern", &lantern_stamp(true));
     assert_eq!(
         said(&edits),
         said(&[PropertyEdit::RemoveDeclared {
@@ -256,8 +256,8 @@ fn reverting_an_added_card_takes_it_off() {
 }
 
 #[test]
-fn restoring_a_removed_card_adds_it_with_the_prefabs_fields() {
-    let edits = said(&restored(entity(1), "Lantern", &lantern_prefab(false)));
+fn restoring_a_removed_card_adds_it_with_the_stamps_fields() {
+    let edits = said(&restored(entity(1), "Lantern", &lantern_stamp(false)));
     assert_eq!(edits.len(), 3, "{edits:?}");
     assert_eq!(
         edits[0],

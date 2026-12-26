@@ -13,12 +13,12 @@
 // limitations under the License.
 
 //! The drop requests carrying an asset's identity, processed against a
-//! project on disk: a glTF scene spawned as a linked instance of its nodes, a
+//! project on disk: a glTF scene spawned as a linked imprint of its nodes, a
 //! file or a part of a file placed or assigned by its own identity.
 
 use khora_sdk::khora_core::asset::{AssetUUID, Material, StandardMaterial};
 use khora_sdk::khora_core::renderer::api::gpu_scene::Mesh;
-use khora_sdk::khora_data::ecs::{AssetRef, PrefabInstance};
+use khora_sdk::khora_data::ecs::{AssetRef, Imprint};
 
 use super::super::*;
 use crate::tests::gltf_fixture::{GltfProject, HULL_COLOR, MAST_COLOR, SHIP_GLTF, TRIANGLE_OBJ};
@@ -101,7 +101,7 @@ fn target(world: &mut GameWorld) -> EntityId {
 /// **Spawning a glTF file's scene places each of its nodes, each in its own
 /// material.**
 ///
-/// One linked instance whose root is named after the scene, and under it `Hull`
+/// One linked imprint whose root is named after the scene, and under it `Hull`
 /// and `Mast`, each with its primitive's mesh and its own material — and those
 /// materials decode to the colours the file gives them.
 #[test]
@@ -113,24 +113,24 @@ fn spawning_a_gltf_scene_places_its_nodes_each_in_its_own_material() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::SpawnPrefab {
-            prefab: scene,
+        .push_request(EditorRequest::SpawnStamp {
+            stamp: scene,
             parent: None,
         });
 
-    spawn_queued_prefabs(Some(&project.vfs), &mut world, &state);
+    spawn_queued_stamps(Some(&project.vfs), &mut world, &state);
 
     let roots: Vec<(EntityId, AssetUUID)> = world
         .iter_entities()
         .filter_map(|e| {
             world
-                .get_component::<PrefabInstance>(e)
-                .map(|link| (e, link.prefab))
+                .get_component::<Imprint>(e)
+                .map(|link| (e, link.stamp))
         })
         .collect();
-    assert_eq!(roots.len(), 1, "one instance: {roots:?}");
-    let (root, prefab) = roots[0];
-    assert_eq!(prefab, scene, "the instance links to the file's scene");
+    assert_eq!(roots.len(), 1, "one imprint: {roots:?}");
+    let (root, stamp) = roots[0];
+    assert_eq!(stamp, scene, "the imprint links to the file's scene");
     assert_eq!(
         world
             .get_component::<Name>(root)
@@ -183,18 +183,18 @@ fn a_gltf_scene_dropped_on_a_row_hangs_under_it() {
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::SpawnPrefab {
-            prefab: project.sub(SHIP, "scene"),
+        .push_request(EditorRequest::SpawnStamp {
+            stamp: project.sub(SHIP, "scene"),
             parent: Some(row),
         });
 
-    spawn_queued_prefabs(Some(&project.vfs), &mut world, &state);
+    spawn_queued_stamps(Some(&project.vfs), &mut world, &state);
 
     let ship = named(&world, "Ship");
     assert_eq!(
         world.get_component::<Parent>(ship).map(|p| p.0),
         Some(row),
-        "the instance's root hangs under the row"
+        "the imprint's root hangs under the row"
     );
 }
 
@@ -267,20 +267,20 @@ fn placing_a_mesh_file_names_it_after_its_file() {
     );
 }
 
-/// The roots of the linked instances in `world`, with the prefab each links to.
-fn instances(world: &GameWorld) -> Vec<(EntityId, AssetUUID)> {
+/// The roots of the linked imprints in `world`, with the stamp each links to.
+fn imprints(world: &GameWorld) -> Vec<(EntityId, AssetUUID)> {
     world
         .iter_entities()
         .filter_map(|e| {
             world
-                .get_component::<PrefabInstance>(e)
-                .map(|link| (e, link.prefab))
+                .get_component::<Imprint>(e)
+                .map(|link| (e, link.stamp))
         })
         .collect()
 }
 
 /// **A glTF file placed in the scene instantiates its default scene**: one
-/// linked instance of the file's `scene` part, never one mesh of the file.
+/// linked imprint of the file's `scene` part, never one mesh of the file.
 #[test]
 fn placing_a_gltf_file_instantiates_its_scene() {
     let project = ship_project("place-gltf-file");
@@ -297,12 +297,12 @@ fn placing_a_gltf_file_instantiates_its_scene() {
 
     place_queued_assets(Some(&project.vfs), &mut world, &state);
 
-    let roots = instances(&world);
-    assert_eq!(roots.len(), 1, "one instance: {roots:?}");
+    let roots = imprints(&world);
+    assert_eq!(roots.len(), 1, "one imprint: {roots:?}");
     assert_eq!(
         roots[0].1,
         project.sub(SHIP, "scene"),
-        "the instance links to the file's scene"
+        "the imprint links to the file's scene"
     );
     let file_meshes = world
         .iter_entities()
@@ -336,7 +336,7 @@ fn placing_a_gltf_file_on_a_row_hangs_its_scene_under_it() {
     assert_eq!(
         world.get_component::<Parent>(ship).map(|p| p.0),
         Some(row),
-        "the instance's root hangs under the row"
+        "the imprint's root hangs under the row"
     );
 }
 
@@ -385,7 +385,7 @@ fn placing_a_gltf_file_without_a_scene_spawns_it_as_one_mesh() {
         world.get_component::<AssetRef<Mesh>>(spawned).cloned(),
         Some(AssetRef::<Mesh>::Asset(file))
     );
-    assert!(instances(&world).is_empty(), "no instance of a scene");
+    assert!(imprints(&world).is_empty(), "no imprint of a scene");
 }
 
 /// A scene part of a glTF placed in the scene instantiates that scene.
@@ -406,8 +406,8 @@ fn placing_a_scene_part_instantiates_it() {
 
     place_queued_assets(Some(&project.vfs), &mut world, &state);
 
-    let linked: Vec<AssetUUID> = instances(&world).into_iter().map(|(_, p)| p).collect();
-    assert_eq!(linked, [scene], "one instance of the part");
+    let linked: Vec<AssetUUID> = imprints(&world).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(linked, [scene], "one imprint of the part");
 }
 
 // ─── Assigning a material or a texture ──────────────────────────────────────
@@ -520,19 +520,19 @@ fn assigning_an_image_file_gives_an_inline_material_on_it() {
     assert_eq!(inline_base_color_texture(&world, entity), Some(texture));
 }
 
-// ─── A glTF scene instance against its file ────────────────────────────────
+// ─── A glTF scene imprint against its file ────────────────────────────────
 
-/// Spawns `project`'s `SHIP` scene into `world` as one linked instance.
+/// Spawns `project`'s `SHIP` scene into `world` as one linked imprint.
 fn spawn_ship(project: &GltfProject, world: &mut GameWorld) {
     let state = Arc::new(Mutex::new(EditorState::default()));
     state
         .lock()
         .expect("the editor state")
-        .push_request(EditorRequest::SpawnPrefab {
-            prefab: project.sub(SHIP, "scene"),
+        .push_request(EditorRequest::SpawnStamp {
+            stamp: project.sub(SHIP, "scene"),
             parent: None,
         });
-    spawn_queued_prefabs(Some(&project.vfs), world, &state);
+    spawn_queued_stamps(Some(&project.vfs), world, &state);
 }
 
 /// The material asset `entity` of `world` wears, by identity.
@@ -543,14 +543,14 @@ fn material_of(world: &GameWorld, entity: EntityId, what: &str) -> AssetUUID {
     }
 }
 
-/// **Applying an override to a glTF scene instance never writes over the glTF
+/// **Applying an override to a glTF scene imprint never writes over the glTF
 /// file.**
 ///
-/// The file is an import the editor reads, not a prefab file it owns — a prefab
+/// The file is an import the editor reads, not a stamp file it owns — a stamp
 /// file written in its place would destroy the model.
 #[test]
 fn applying_to_a_gltf_scene_never_writes_over_the_gltf_file() {
-    use khora_sdk::editor_ui::PrefabApplyScope;
+    use khora_sdk::editor_ui::StampApplyScope;
 
     let project = ship_project("apply-to-gltf-scene");
     let mut world = GameWorld::new();
@@ -562,14 +562,14 @@ fn applying_to_a_gltf_scene_never_writes_over_the_gltf_file() {
         .translation
         .y = 9.0;
     let state = Arc::new(Mutex::new(EditorState::default()));
-    (state.lock().expect("the editor state")).push_request(EditorRequest::ApplyToPrefab {
+    (state.lock().expect("the editor state")).push_request(EditorRequest::ApplyToStamp {
         entity: hull,
-        scope: PrefabApplyScope::Component {
+        scope: StampApplyScope::Component {
             type_name: "Transform".to_owned(),
         },
     });
 
-    apply_queued_instances(Some(&project.vfs), &world, &state);
+    apply_queued_imprints(Some(&project.vfs), &world, &state);
 
     let on_disk = std::fs::read(project.path(SHIP)).expect("the glTF is still there");
     assert!(
@@ -580,15 +580,15 @@ fn applying_to_a_gltf_scene_never_writes_over_the_gltf_file() {
     );
 }
 
-/// **A saved scene holding a glTF instance comes back with each node in its own
+/// **A saved scene holding a glTF imprint comes back with each node in its own
 /// material.**
 ///
 /// Save, then load into a fresh world — `Hull` and `Mast` return under the
 /// scene's root, each wearing its own material of the file, whose colours
 /// decode as the file gives them.
 #[test]
-fn a_saved_gltf_instance_reloads_with_each_node_in_its_own_material() {
-    let project = ship_project("save-reload-gltf-instance");
+fn a_saved_gltf_imprint_reloads_with_each_node_in_its_own_material() {
+    let project = ship_project("save-reload-gltf-imprint");
     let mut world = GameWorld::new();
     spawn_ship(&project, &mut world);
     {
@@ -633,13 +633,13 @@ fn a_saved_gltf_instance_reloads_with_each_node_in_its_own_material() {
     }
 }
 
-/// **A glTF renamed through the project keeps its instances.**
+/// **A glTF renamed through the project keeps its imprints.**
 ///
 /// The scene saved before the rename loads after it with both nodes — the
 /// file's identity, and so its parts', survives the rename.
 #[test]
-fn a_saved_gltf_instance_reloads_after_its_file_is_renamed() {
-    let project = ship_project("rename-gltf-instance");
+fn a_saved_gltf_imprint_reloads_after_its_file_is_renamed() {
+    let project = ship_project("rename-gltf-imprint");
     let mut world = GameWorld::new();
     spawn_ship(&project, &mut world);
     {
@@ -674,7 +674,7 @@ fn a_saved_gltf_instance_reloads_after_its_file_is_renamed() {
 }
 
 /// **A glTF scene that cannot be decoded spawns nothing**: its buffer file is
-/// missing, the spawn fails, and the world holds no half-placed instance.
+/// missing, the spawn fails, and the world holds no half-placed imprint.
 #[test]
 fn a_gltf_scene_that_cannot_decode_spawns_nothing() {
     let broken = SHIP_GLTF.replace(
@@ -732,7 +732,7 @@ fn placing_a_mesh_selects_it() {
 }
 
 /// **A glTF scene placed in the scene leaves the selection as it was**, as
-/// an instantiated prefab always has.
+/// an instantiated stamp always has.
 #[test]
 fn placing_a_gltf_scene_leaves_the_selection() {
     let project = ship_project("place-gltf-selection-kept");
@@ -752,7 +752,7 @@ fn placing_a_gltf_scene_leaves_the_selection() {
     place_queued_assets(Some(&project.vfs), &mut world, &state);
 
     assert_eq!(
-        instances(&world).len(),
+        imprints(&world).len(),
         1,
         "the premise: the scene is placed"
     );

@@ -152,9 +152,9 @@ fn icon_variants(x: &khora_core::ui::editor::icons::Icon) {
         khora_core::ui::editor::icons::Icon::Refresh => {}
         khora_core::ui::editor::icons::Icon::Github => {}
         khora_core::ui::editor::icons::Icon::ArrowLeft => {}
-        khora_core::ui::editor::icons::Icon::Prefab => {}
+        khora_core::ui::editor::icons::Icon::Stamp => {}
         khora_core::ui::editor::icons::Icon::Revert => {}
-        khora_core::ui::editor::icons::Icon::ApplyToPrefab => {}
+        khora_core::ui::editor::icons::Icon::ApplyToStamp => {}
         khora_core::ui::editor::icons::Icon::Box => {}
         khora_core::ui::editor::icons::Icon::Dot => {}
         khora_core::ui::editor::icons::Icon::Circle => {}
@@ -210,21 +210,21 @@ fn editor_request_variants(x: &khora_core::ui::editor::EditorRequest) {
             entity: _,
             type_name: _,
         } => {}
-        R::RevertPrefab { entity: _ } => {}
-        R::ApplyToPrefab {
+        R::RevertToStamp { entity: _ } => {}
+        R::ApplyToStamp {
             entity: _,
             scope: _,
         } => {}
-        R::SaveAsPrefab { entity: _ } => {}
+        R::SaveAsStamp { entity: _ } => {}
         R::SaveAsMaterial { entity: _, name: _ } => {}
         R::ReportLoadProblems { problems: _ } => {}
         R::ReportSaveProblems { problems: _ } => {}
         R::OpenScene { path: _ } => {}
-        R::SpawnPrefab {
-            prefab: _,
+        R::SpawnStamp {
+            stamp: _,
             parent: _,
         } => {}
-        R::SaveAsPrefabAt { entity: _, path: _ } => {}
+        R::SaveAsStampAt { entity: _, path: _ } => {}
         R::PlaceAsset {
             asset: _,
             point: _,
@@ -364,7 +364,7 @@ fn inspected_entity_fields(x: &khora_core::ui::editor::state::InspectedEntity) {
         &x.entity,
         &x.name,
         &x.components_json,
-        &x.prefab,
+        &x.stamp,
         &x.declared,
     );
 }
@@ -403,16 +403,16 @@ fn property_edit_variants(x: &khora_core::ui::editor::state::PropertyEdit) {
     }
 }
 
-fn inspected_prefab_fields(x: &khora_core::ui::editor::state::InspectedPrefab) {
+fn inspected_stamp_fields(x: &khora_core::ui::editor::state::InspectedImprint) {
     let _ = &x.read_only;
     let _ = (
         &x.root,
-        &x.prefab,
-        &x.prefab_path,
+        &x.stamp,
+        &x.stamp_path,
         &x.is_root,
         &x.components,
         &x.removed,
-        &x.prefab_json,
+        &x.stamp_json,
     );
 }
 
@@ -420,11 +420,11 @@ fn component_override_fields(x: &khora_core::ui::editor::state::ComponentOverrid
     let _ = (&x.type_name, &x.added, &x.fields);
 }
 
-fn prefab_apply_scope_variants(x: &khora_core::ui::editor::state::PrefabApplyScope) {
+fn stamp_apply_scope_variants(x: &khora_core::ui::editor::state::StampApplyScope) {
     match x {
-        khora_core::ui::editor::state::PrefabApplyScope::Field { .. } => {}
-        khora_core::ui::editor::state::PrefabApplyScope::Component { .. } => {}
-        khora_core::ui::editor::state::PrefabApplyScope::Instance => {}
+        khora_core::ui::editor::state::StampApplyScope::Field { .. } => {}
+        khora_core::ui::editor::state::StampApplyScope::Component { .. } => {}
+        khora_core::ui::editor::state::StampApplyScope::Imprint => {}
     }
 }
 
@@ -1172,16 +1172,16 @@ fn module_ui_paths_still_resolve() {
     let _ = inspected_entity_fields as fn(&khora_core::ui::editor::state::InspectedEntity);
     is_debug::<khora_core::ui::editor::state::InspectedEntity>();
     is_clone::<khora_core::ui::editor::state::InspectedEntity>();
-    let _ = type_name::<khora_core::ui::editor::state::InspectedPrefab>();
+    let _ = type_name::<khora_core::ui::editor::state::InspectedImprint>();
     same_type(
-        PhantomData::<khora_core::ui::editor::InspectedPrefab>,
-        PhantomData::<khora_core::ui::editor::state::InspectedPrefab>,
+        PhantomData::<khora_core::ui::editor::InspectedImprint>,
+        PhantomData::<khora_core::ui::editor::state::InspectedImprint>,
     );
-    let _ = inspected_prefab_fields as fn(&khora_core::ui::editor::state::InspectedPrefab);
-    let _ = khora_core::ui::editor::state::InspectedPrefab::override_count;
-    let _ = khora_core::ui::editor::state::InspectedPrefab::fields_of;
-    is_debug::<khora_core::ui::editor::state::InspectedPrefab>();
-    is_clone::<khora_core::ui::editor::state::InspectedPrefab>();
+    let _ = inspected_stamp_fields as fn(&khora_core::ui::editor::state::InspectedImprint);
+    let _ = khora_core::ui::editor::state::InspectedImprint::override_count;
+    let _ = khora_core::ui::editor::state::InspectedImprint::fields_of;
+    is_debug::<khora_core::ui::editor::state::InspectedImprint>();
+    is_clone::<khora_core::ui::editor::state::InspectedImprint>();
     let _ = type_name::<khora_core::ui::editor::state::ComponentOverride>();
     same_type(
         PhantomData::<khora_core::ui::editor::ComponentOverride>,
@@ -1191,15 +1191,15 @@ fn module_ui_paths_still_resolve() {
     is_debug::<khora_core::ui::editor::state::ComponentOverride>();
     is_clone::<khora_core::ui::editor::state::ComponentOverride>();
     is_partial_eq::<khora_core::ui::editor::state::ComponentOverride>();
-    let _ = type_name::<khora_core::ui::editor::state::PrefabApplyScope>();
+    let _ = type_name::<khora_core::ui::editor::state::StampApplyScope>();
     same_type(
-        PhantomData::<khora_core::ui::editor::PrefabApplyScope>,
-        PhantomData::<khora_core::ui::editor::state::PrefabApplyScope>,
+        PhantomData::<khora_core::ui::editor::StampApplyScope>,
+        PhantomData::<khora_core::ui::editor::state::StampApplyScope>,
     );
-    let _ = prefab_apply_scope_variants as fn(&khora_core::ui::editor::state::PrefabApplyScope);
-    is_debug::<khora_core::ui::editor::state::PrefabApplyScope>();
-    is_clone::<khora_core::ui::editor::state::PrefabApplyScope>();
-    is_partial_eq::<khora_core::ui::editor::state::PrefabApplyScope>();
+    let _ = stamp_apply_scope_variants as fn(&khora_core::ui::editor::state::StampApplyScope);
+    is_debug::<khora_core::ui::editor::state::StampApplyScope>();
+    is_clone::<khora_core::ui::editor::state::StampApplyScope>();
+    is_partial_eq::<khora_core::ui::editor::state::StampApplyScope>();
     let _ = type_name::<khora_core::ui::editor::state::LogEntry>();
     let _ = type_name::<khora_core::ui::editor::LogEntry>();
     same_type(

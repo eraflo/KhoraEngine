@@ -1,7 +1,7 @@
 # File formats
 
 The on-disk formats Khora reads and writes: the `.kscene` scene file, the
-`.kprefab` prefab, the game save, the `.pack` asset archive, and the `.kmat`
+`.kstamp` stamp, the game save, the `.pack` asset archive, and the `.kmat`
 material file. This page is structure and facts —
 for *why* the formats are shaped this way see
 [Serialization](../concepts/serialization.md) and [Assets](../concepts/assets.md);
@@ -22,7 +22,7 @@ The header is a fixed `SceneHeader` (defined in
 
 | Field | Type | Bytes | Notes |
 |---|---|---|---|
-| `magic_bytes` | `[u8; 8]` | 8 | `"KHORASCN"` for a scene or prefab (`HEADER_MAGIC_BYTES`), `"KHORASAV"` for a game save (`SAVE_MAGIC_BYTES`). |
+| `magic_bytes` | `[u8; 8]` | 8 | `"KHORASCN"` for a scene or stamp (`HEADER_MAGIC_BYTES`), `"KHORASAV"` for a game save (`SAVE_MAGIC_BYTES`). |
 | `format_version` | `u8` | 1 | `SCENE_FORMAT_VERSION`, currently `2`. |
 | `encoding_id` | `[u8; 32]` | 32 | Null-padded UTF-8 encoding ID, e.g. `"KH_COMPACT_V2"`. |
 | `payload_length` | `u64` | 8 | Length of the payload that follows, in bytes (little-endian). |
@@ -52,11 +52,11 @@ What every encoding holds is the same `SceneRecord`
 - `entities` — the persistent id of every saved entity, in order.
 - `pages` — one per component signature: the component **names**, the ids of
   the rows, and one column of values per component, row-aligned.
-- `instances` — the [prefab instances](../concepts/prefabs.md) the record keeps
-  collapsed: each an `InstanceRecord { root, prefab, delta }` — the root's
-  persistent id, the prefab's asset UUID, and the instance's differences from
-  the prefab as a game save records them. Text and MessagePack read the key as
-  optional: a record without instances may leave it out.
+- `imprints` — the [imprints](../concepts/stamps.md) the record keeps
+  collapsed: each an `ImprintRecord { root, stamp, delta }` — the root's
+  persistent id, the stamp's asset UUID, and the imprint's differences from
+  the stamp as a game save records them. Text and MessagePack read the key as
+  optional: a record without imprints may leave it out.
 
 Components are saved **by name** — the name their `Component` derive registers —
 and their values field by field, by name. Entity references are saved as
@@ -231,12 +231,12 @@ name once. A table of **symbols** (component, struct, field, enum and variant
 names) and a table of **shapes** (a struct's name and field names, or an enum's
 name and a variant's) come first; every value after them refers to its shape or
 name by index. The entities and the pages follow, each page column by column —
-the order CRPECS stores them in — and last the prefab instances: each its root
-(`u64` LE), its prefab (16-byte UUID), then its delta behind its length, in the
+the order CRPECS stores them in — and last the imprints: each its root
+(`u64` LE), its stamp (16-byte UUID), then its delta behind its length, in the
 game save layout below. A record holding components a script declares is written as
 layout `3`, which ends with their declarations — a count, then each as one value:
 its name, domain and fields (name, kind, Ergon type, default). Any other record is still written
-as layout `2`, byte for byte. Layout `1`, which has no instances, still reads.
+as layout `2`, byte for byte. Layout `1`, which has no imprints, still reads.
 
 <div class="kp-figure-frame">
 
@@ -259,12 +259,12 @@ above hold whichever one wrote the file.
 > Choosing a *goal* is a developer decision; choosing an *encoding* is an engine
 > decision.
 
-## `.kprefab` — prefab
+## `.kstamp` — stamp
 
-A prefab is a scene file — the same header, magic `KHORASCN` — whose record holds
+A stamp is a scene file — the same header, magic `KHORASCN` — whose record holds
 one subtree: the entity it was made from and everything under it. The editor
-writes it in the compact encoding. A prefab may itself hold instances of other
-prefabs, but never of itself, at any depth. See [Prefabs](../concepts/prefabs.md).
+writes it in the compact encoding. A stamp may itself hold imprints of other
+stamps, but never of itself, at any depth. See [Stamps](../concepts/stamps.md).
 
 ## Game save
 
@@ -405,7 +405,7 @@ keeps its `AssetUUID::new_v5(rel_path)` default, so pre-registry projects and te
 are unaffected. The first time an asset is renamed or moved in the editor, its
 *current* UUID is frozen into the registry — so it keeps that UUID forever,
 regardless of any future path change. A rename therefore rewrites nothing: scenes,
-prefabs, and `.kmat` files on disk and the open scene all keep resolving through the
+stamps, and `.kmat` files on disk and the open scene all keep resolving through the
 unchanged UUID. Renaming or moving a folder freezes and moves the identity of
 every file inside it at once (`AssetIdRegistry::rename_folder`); the entry of a
 file of that folder in the recycle bin stays at its path, for a restore there.
@@ -453,7 +453,7 @@ written. The rule depends on the path's role (`crates/khora-editor/src/project_v
   is the null device, and a write there is lost). The asset browser's rename boxes
   check the name typed by this rule before asking, and every name the editor makes
   for you is one it accepts: a new script's (`aux` gives `Aux2.erg`, as a taken name
-  does), a prefab's or a material's named after an entity (`con` gives `con_`), a
+  does), a stamp's or a material's named after an entity (`con` gives `con_`), a
   built game's binary. A duplicate whose ` copy` name is no new name is refused.
 
 The folders of a path are filed as spelled on disk, whatever case the path gives them,
@@ -480,7 +480,7 @@ index does (see [Assets — dependency tracking](../concepts/assets.md#dependenc
 is: the asset keeps its frozen identity, so a file restored at its path gets it back,
 and every reference to it resolves again. That entry is kept, stale, until a new file
 takes the path. A new file made at a path where no file is — a script or a file made
-in the asset browser, a duplicate, a scene, material or prefab saved there — is
+in the asset browser, a duplicate, a scene, material or stamp saved there — is
 another asset: the editor drops the entry first and saves the registry, so the new
 file never takes the trashed file's identity (`AssetIdRegistry::resolve_unfrozen`
 gives the id it gets, before it is written). A file written over keeps its identity:
@@ -488,7 +488,7 @@ it is the same asset, even named in another case where file names ignore case
 (`Steel.kmat` over `steel.kmat`). Every editor write lands on the file found under the
 name it has. A write whose id the editor needs is reserved first
 (`ProjectVfs::reserve_write`): the registry's file followed, and the id the file will
-hold given, which a prefab writes into itself and a material saved from an entity is
+hold given, which a stamp writes into itself and a material saved from an entity is
 assigned by; the write then lands on that file with that id, or is refused when the
 project changed in between. A write that needs no id, a scene saved, is
 `ProjectVfs::write_asset`. A file brought in from outside the editor (a copy in the file
@@ -516,10 +516,10 @@ quarantined until the file changes): the index goes on with every asset under it
 path's identity, a registry so loaded (`AssetIdRegistry::unread`,
 `is_read() == false`) never writes over the file, the editor refuses meanwhile a
 rename, a move, a trash and every new file at a path where no file is (a script or
-a file made in the asset browser, a duplicate, a scene, material or prefab saved
+a file made in the asset browser, a duplicate, a scene, material or stamp saved
 there: it could not drop a trashed file's entry, so would take it once the registry
 reads), and every reserved write, over a file or not: the id a renamed file holds is
-unknown, so a prefab saved over itself or a material saved and assigned would name
+unknown, so a stamp saved over itself or a material saved and assigned would name
 another. A scene written over is still saved, and a pack build fails rather than ship
 a renamed asset under another identity.
 

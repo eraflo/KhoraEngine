@@ -19,10 +19,10 @@
 //! in GORNA strategy negotiation.
 
 pub mod asset;
-mod asset_prefabs;
+mod asset_stamps;
 pub mod fs;
 pub mod profiles;
-mod reader_prefabs;
+mod reader_stamps;
 pub mod scene_loads;
 pub mod script;
 pub mod serialization;

@@ -22,7 +22,7 @@ use khora_core::asset::{kinds, AssetKind, Material};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_data::assets::{AssetValueRegistration, SoundData};
-use khora_data::scene::PrefabAsset;
+use khora_data::scene::StampAsset;
 
 /// Each kind a value of which an asset reference names is bound, once, to its
 /// value type; a scene (poured into the world) and a script (an Ergon module)
@@ -43,7 +43,7 @@ fn each_value_type_names_its_kind() {
         (kinds::TEXTURE, TypeId::of::<CpuTexture>()),
         (kinds::SOUND, TypeId::of::<SoundData>()),
         (kinds::FONT, TypeId::of::<Font>()),
-        (kinds::PREFAB, TypeId::of::<PrefabAsset>()),
+        (kinds::STAMP, TypeId::of::<StampAsset>()),
     ] {
         assert_eq!(
             bindings.get(&kind).map(Vec::as_slice),

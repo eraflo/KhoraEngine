@@ -30,7 +30,7 @@ use khora_core::lane::level::Impact;
 use khora_core::script::{BehaviorWriteback, CommandBuffer};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
-use khora_data::flow::{PrefabCatalogView, ReservationView, ScriptView};
+use khora_data::flow::{ReservationView, ScriptView, StampCatalogView};
 use khora_lanes::script::ScriptRuntime;
 
 use super::fixtures::{runtime_with, script_agent, script_registration};
@@ -112,7 +112,7 @@ fn the_script_lane_reads_its_views_locks_the_scripting_world_and_writes_both_slo
     for (view, name) in [
         (TypeId::of::<ScriptView>(), "ScriptView"),
         (TypeId::of::<ReservationView>(), "ReservationView"),
-        (TypeId::of::<PrefabCatalogView>(), "PrefabCatalogView"),
+        (TypeId::of::<StampCatalogView>(), "StampCatalogView"),
     ] {
         assert!(
             reads(SourceKind::Bus, view),

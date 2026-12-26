@@ -30,7 +30,7 @@ use crate::tests::requests::reveals;
 
 /// The path an asset slot asks the browser to reveal: forward slashes, under
 /// `assets/`.
-const ROCKET: &str = "prefabs/weapons/rocket.kprefab";
+const ROCKET: &str = "stamps/weapons/rocket.kstamp";
 
 fn entry(path: &str, kind: &str) -> AssetEntry {
     AssetEntry {
@@ -69,7 +69,7 @@ fn browsing(entries: Vec<AssetEntry>) -> (AssetBrowserPanel, Arc<Mutex<EditorSta
 fn a_revealed_asset_is_selected_in_its_opened_folder_and_inspected() {
     let (mut panel, state) = browsing(vec![
         entry("sounds/alarm.wav", "sound"),
-        entry(ROCKET, "prefab"),
+        entry(ROCKET, "stamp"),
     ]);
     state
         .lock()
@@ -89,8 +89,8 @@ fn a_revealed_asset_is_selected_in_its_opened_folder_and_inspected() {
         "the entity is no longer selected"
     );
     assert_eq!(panel.selected_index, Some(1));
-    assert_eq!(panel.current_folder.as_deref(), Some("prefabs/weapons"));
-    for folder in ["", "prefabs", "prefabs/weapons"] {
+    assert_eq!(panel.current_folder.as_deref(), Some("stamps/weapons"));
+    for folder in ["", "stamps", "stamps/weapons"] {
         assert_eq!(
             panel.expanded_folders.get(folder),
             Some(&true),
@@ -132,9 +132,9 @@ fn an_asset_listed_from_the_projects_index_is_revealed_by_its_forward_slash_path
     if root.exists() {
         std::fs::remove_dir_all(&root)?;
     }
-    let weapons = root.join("assets").join("prefabs").join("weapons");
+    let weapons = root.join("assets").join("stamps").join("weapons");
     std::fs::create_dir_all(&weapons)?;
-    std::fs::write(weapons.join("rocket.kprefab"), b"prefab bytes")?;
+    std::fs::write(weapons.join("rocket.kstamp"), b"stamp bytes")?;
 
     let entries = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
         .map(|pvfs| collect_asset_entries(&pvfs));
@@ -142,7 +142,7 @@ fn an_asset_listed_from_the_projects_index_is_revealed_by_its_forward_slash_path
     let entries = entries?;
     let at = entries
         .iter()
-        .position(|entry| entry.name == "rocket.kprefab")
+        .position(|entry| entry.name == "rocket.kstamp")
         .ok_or_else(|| anyhow::anyhow!("rocket is not indexed: {entries:?}"))?;
 
     let (mut panel, state) = browsing(entries);
@@ -165,6 +165,6 @@ fn an_asset_listed_from_the_projects_index_is_revealed_by_its_forward_slash_path
             .map(|asset| asset.rel_path.as_str())
             .collect::<Vec<_>>()
     );
-    assert_eq!(panel.current_folder.as_deref(), Some("prefabs/weapons"));
+    assert_eq!(panel.current_folder.as_deref(), Some("stamps/weapons"));
     Ok(())
 }

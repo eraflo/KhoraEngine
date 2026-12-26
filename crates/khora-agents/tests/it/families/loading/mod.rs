@@ -60,7 +60,7 @@ use khora_data::residency::{CopyRequest, MadeCopy};
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
-use khora_data::scene::NoPrefabs;
+use khora_data::scene::NoStamps;
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 use khora_lanes::loading::LOADING;
@@ -288,7 +288,7 @@ fn scene(ticket: u64) -> SceneLoadRequest {
     SceneLoadRequest {
         ticket: LoadTicket(ticket),
         kind: LoadKind::Replace(SceneSource::Bytes(Arc::from(&b"scene"[..]))),
-        prefabs: Arc::new(NoPrefabs),
+        stamps: Arc::new(NoStamps),
         hold: None,
     }
 }
@@ -944,7 +944,7 @@ fn a_load_in_flight_at_shutdown_gives_its_ids_back() {
     let _ticket = hub.file(
         &mut world,
         LoadKind::Replace(SceneSource::Fetch(Arc::clone(&fetch) as Arc<dyn SceneFetch>)),
-        Arc::new(NoPrefabs),
+        Arc::new(NoStamps),
     );
 
     let deadline = Instant::now() + SETTLE;
