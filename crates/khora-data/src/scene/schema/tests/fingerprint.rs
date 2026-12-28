@@ -60,6 +60,7 @@ fn traced_once_traces_into_its_cell_and_keeps_it() {
         },
         names_assets: false,
         asset_paths: Vec::new(),
+        typing: Typing::new(schema, &[]),
     };
 
     assert_eq!(traced_once::<Pinned>(&cell, "Pinned", &[]), &expected);

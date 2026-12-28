@@ -618,6 +618,10 @@ when *f* holds *p*, and to the world's one *nowhere* id otherwise. *Nowhere* is
 reserved once per world and never alive, so a reference cut at load never comes to
 name an entity spawned later.
 
+Two versions of one scene, edited on two branches, are merged by entity and by
+value rather than by line: see
+[Two people, one scene](../how-to/save-and-load-scenes.md#two-people-one-scene).
+
 ## Next steps
 
 - [How-to: save and load scenes](../how-to/save-and-load-scenes.md) — save with a

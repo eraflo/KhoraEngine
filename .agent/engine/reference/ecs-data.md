@@ -283,6 +283,16 @@ each piece is put into the level's component, read whole by today's type, taken 
 `formerly`). `was` is kept for a rule that computes and for a value naming an entity (its digest is taken again when
 an imprint is copied, `stamp/rekey.rs`). `steps_to_leaf` cuts an inspector path at its leaf. A new math type that is saved goes in `WHOLE_STRUCTS`.
 
+**Two versions of one scene** (`merge/`). `merge_scenes(base, ours, theirs)`: records in, a record and its `MergeConflict`s
+out, no World, no stamp. Not a `Sheet::over`, which gives one side reason: a three-way of its own on the sheet's pieces
+(`walk`, `leaf_mut`, `Merging`, `is_broken`, `undo_loops`, `place`). What neither rule settles keeps ours and says so;
+what one side erased and the other changed is kept, whole (`fate.rs`). An imprint merges as its link and its sheet, part
+by part (`sheets.rs`). The invariant: without a conflict, the merge is the same to the byte whoever is `ours`, so
+nothing there may choose by side (a tie is cut by digest or by value). No stamp is read: what only a stamp tells is
+settled and reported by the load (a member the scene lists beside its imprint, `stamp/claimed.rs`; two members hung
+from each other, `sheet/reading.rs`). A value is compared in one form whatever its file (`schema/typing.rs`).
+`khora-editor merge` is its Git driver (`khora-editor/src/merge_driver.rs`).
+
 **Stamp links** (`stamp/`). An imprint root carries `Imprint { stamp: AssetUUID }`
 (`ToolAuthored`); members are keyed `within(root, inner)` and carry `Member { root, slot }`, written by the
 expansion (`tie_to`), left out of scenes and stamps, kept by a snapshot: `imprint_of(world, entity)` reads no stamp.

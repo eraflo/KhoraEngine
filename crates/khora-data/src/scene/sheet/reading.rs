@@ -25,7 +25,7 @@ use super::leaf_path::LeafPath;
 use super::leaves::leaf_mut;
 use super::names_today::{today_of, Today};
 use super::script_columns::ScriptColumns;
-use super::{Digest, RemovedComponents, Sheet, TraitColumn};
+use super::{named_by, undo_loops, Digest, RemovedComponents, Sheet, TraitColumn, PARENT};
 use crate::scene::apply::LoadFailure;
 use crate::scene::asset_kinds::read_as;
 use crate::scene::component_registration::{registration_named, Kept};
@@ -219,7 +219,7 @@ fn said(
     column.rows.iter().map(entry).collect()
 }
 
-fn unknown(column: &TraitColumn) -> LoadFailure {
+pub(in crate::scene) fn unknown(column: &TraitColumn) -> LoadFailure {
     let named = column.rows.first().map_or_else(
         || "a sheet".to_owned(),
         |id| format!("entity {:#x}", id.to_bits()),
@@ -241,18 +241,28 @@ fn read_values(
     report: &mut Vec<ReportEntry>,
 ) -> Result<(), LoadFailure> {
     let read = |columns: &[TraitColumn], held: fn(&TraitColumn) -> &[Record]| {
-        let whole = mended(columns, level, held, &HashSet::new());
+        let looped = closing_loops(columns, held);
+        let whole = mended(columns, level, held, |row| !looped.contains(row));
         let mut gone = HashSet::new();
-        let (read, said) = part_as_read(&whole, &below.declared).or_else(|failure| {
+        let (read, mut said) = part_as_read(&whole, &below.declared).or_else(|failure| {
             gone = of_no_variant(columns, level, held);
             if gone.is_empty() {
                 return Err(failure);
             }
-            let whole = mended(columns, level, held, &gone);
+            let is_kept = |row: &Row| !looped.contains(row) && !gone.contains(row);
+            let whole = mended(columns, level, held, is_kept);
             part_as_read(&whole, &below.declared)
         })?;
+        let mut pages = read.pages;
+        if !looped.is_empty() {
+            // Read apart from the moves they close a loop with, which are undone once laid.
+            let apart = mended(columns, level, held, |row| looped.contains(row));
+            let (read, of_apart) = part_as_read(&apart, &below.declared)?;
+            pages.extend(read.pages);
+            said.extend(of_apart);
+        }
         let mut values: HashMap<Owner, Record> = HashMap::new();
-        for page in read.pages {
+        for page in pages {
             for (name, column) in page.components.iter().zip(page.columns) {
                 let owners = page.rows.iter().map(|id| (*id, name.clone()));
                 values.extend(owners.zip(column));
@@ -316,6 +326,31 @@ fn read_values(
     Ok(())
 }
 
+/// Returns the rows that hang an entity where the others already hang it from itself.
+///
+/// One of each loop. No world gave such a sheet: a merge of two did.
+fn closing_loops(columns: &[TraitColumn], held: fn(&TraitColumn) -> &[Record]) -> HashSet<Row> {
+    let mut parents = HashMap::new();
+    let mut rows = HashMap::new();
+    for (at, column) in columns.iter().enumerate() {
+        if column.component != PARENT {
+            continue;
+        }
+        for (id, parent) in column.rows.iter().zip(held(column)) {
+            parents.extend(named_by(parent).map(|parent| (*id, parent)));
+            rows.insert(*id, (at, *id));
+        }
+    }
+    let mut entities: Vec<PersistentId> = parents.keys().copied().collect();
+    entities.sort();
+    let moved = parents.keys().copied().collect();
+    let closing = undo_loops(&entities, &mut parents, moved, |_| None);
+    closing
+        .iter()
+        .filter_map(|id| rows.get(id).copied())
+        .collect()
+}
+
 /// Returns the rows whose value, of those `held` gives, is of a variant its enum does not have.
 ///
 /// Each is read alone in the level's component: only asked once reading them together failed.
@@ -348,18 +383,18 @@ fn of_no_variant(
 }
 
 /// Returns the level's components `columns` have a place in, holding what `held` gives of
-/// each column there, but for the rows `left_out`.
+/// each column there, for the rows `is_kept` says.
 fn mended(
     columns: &[TraitColumn],
     level: &Level<'_>,
     held: fn(&TraitColumn) -> &[Record],
-    left_out: &HashSet<Row>,
+    is_kept: impl Fn(&Row) -> bool,
 ) -> SceneRecord {
     let mut entities: Vec<PersistentId> = Vec::new();
     let mut components: HashMap<PersistentId, Vec<(String, Record)>> = HashMap::new();
     for (at, column) in columns.iter().enumerate() {
         for (id, value) in column.rows.iter().zip(held(column)) {
-            if left_out.contains(&(at, *id)) {
+            if !is_kept(&(at, *id)) {
                 continue;
             }
             let name = column.component.as_str();

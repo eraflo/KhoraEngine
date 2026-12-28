@@ -36,6 +36,7 @@ pub mod load_catalog;
 mod load_failure;
 mod loaded;
 pub mod loading;
+pub mod merge;
 mod page_plan;
 mod pages;
 pub mod positional;
@@ -69,6 +70,7 @@ pub use encoding::{
 };
 pub use file::{encoding_of, read_scene_file, write_scene_file, SceneFileReadError};
 pub use load_catalog::{CatalogDeclared, LoadCatalog};
+pub use merge::{merge_scenes, MergeConflict, MergeConflictKind, SceneMerge};
 pub use reconcile::Reconciliation;
 pub use retired::{is_retired, RetiredComponent};
 pub use save::{

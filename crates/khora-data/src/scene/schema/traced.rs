@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use serde::de::DeserializeOwned;
 
-use super::{schema_of, AssetPath, TraceSummary};
+use super::{schema_of, AssetPath, TraceSummary, Typing};
 
 /// What a type's trace says, kept once traced: see [`traced_once`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct Traced {
     pub names_assets: bool,
     /// Where a value of the type holds asset references, each with the kind it names.
     pub asset_paths: Vec<AssetPath>,
+    /// What a value looks like at any place inside the type.
+    pub(crate) typing: Typing,
 }
 
 /// Returns what `T`'s trace says, traced once into `cell`.
@@ -57,6 +59,7 @@ pub fn traced_once<'c, T: DeserializeOwned>(
             summary: TraceSummary::of(&schema),
             names_assets: schema.names_assets(),
             asset_paths: schema.asset_paths(root_fields),
+            typing: Typing::new(schema, root_fields),
         }
     })
 }

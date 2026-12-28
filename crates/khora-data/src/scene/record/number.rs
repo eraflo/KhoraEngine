@@ -20,7 +20,7 @@ use super::Record;
 
 /// What a number record holds, whatever width it was written at.
 #[derive(Clone, Copy)]
-pub(super) enum Number {
+pub(in crate::scene) enum Number {
     Signed(i64),
     Unsigned(u64),
     Single(f32),
@@ -31,7 +31,7 @@ pub(super) enum Number {
 }
 
 impl Number {
-    pub(super) fn of(record: &Record) -> Option<Self> {
+    pub(in crate::scene) fn of(record: &Record) -> Option<Self> {
         match *record {
             Record::I64(v) => Some(Self::Signed(v)),
             Record::U64(v) => Some(Self::Unsigned(v)),
@@ -42,7 +42,7 @@ impl Number {
         }
     }
 
-    pub(super) fn is_float(self) -> bool {
+    pub(in crate::scene) fn is_float(self) -> bool {
         matches!(self, Self::Single(_) | Self::Double(_) | Self::Decimal(_))
     }
 
@@ -50,7 +50,7 @@ impl Number {
     ///
     /// Floats qualify only when integral: a fraction dropped on the way to an
     /// integer field is data lost.
-    pub(super) fn integer(self) -> Option<i128> {
+    pub(in crate::scene) fn integer(self) -> Option<i128> {
         // 2^64 bounds every integer field; beyond it `as` would saturate and
         // pass a wrong value off as exact.
         const LIMIT: f64 = 18_446_744_073_709_551_616.0;
@@ -64,7 +64,7 @@ impl Number {
     }
 
     /// Returns it as an `f64`, if that loses nothing.
-    pub(super) fn double(self) -> Option<f64> {
+    pub(in crate::scene) fn double(self) -> Option<f64> {
         match self {
             Self::Single(v) => Some(f64::from(v)),
             Self::Double(v) | Self::Decimal(v) => Some(v),
@@ -74,7 +74,7 @@ impl Number {
     }
 
     /// Returns it as an `f32`, if that loses nothing.
-    pub(super) fn single(self) -> Option<f32> {
+    pub(in crate::scene) fn single(self) -> Option<f32> {
         match self {
             Self::Single(v) => Some(v),
             Self::Double(v) => {

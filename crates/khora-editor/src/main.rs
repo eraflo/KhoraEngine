@@ -42,6 +42,7 @@ mod gizmo;
 mod hot_reload;
 mod input;
 mod log_capture;
+mod merge_driver;
 mod ops;
 mod panels;
 mod picking;

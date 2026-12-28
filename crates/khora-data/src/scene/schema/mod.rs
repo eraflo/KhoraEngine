@@ -36,6 +36,7 @@ mod trace;
 mod trace_summary;
 mod traced;
 mod tracer;
+mod typing;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -52,6 +53,7 @@ use path_walk::PathWalk;
 pub(crate) use payload::Payload;
 pub use trace_summary::TraceSummary;
 pub use traced::{traced_once, Traced};
+pub(crate) use typing::Typing;
 
 /// A container's identity within one trace: its serde name and its visitor's type.
 ///

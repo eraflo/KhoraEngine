@@ -14,11 +14,14 @@
 
 //! Where a path an older build wrote leads in a component as this build names it.
 
+use khora_core::ecs::entity::EntityId;
+
 use super::compose::Apart;
 use super::leaf_path::{LeafPath, LeafStep};
 use super::leaves::{fields_mut, variant_mut};
-use crate::scene::component_registration::ComponentRegistration;
-use crate::scene::record::{Record, ReportKind};
+use crate::ecs::{Name, World};
+use crate::scene::component_registration::{component_to_record, ComponentRegistration};
+use crate::scene::record::{EntityRef, Record, ReferenceWriter, ReportKind};
 
 /// Where a path leads today.
 pub(super) enum Today {
@@ -70,6 +73,41 @@ pub(super) fn today_of(
         path: today,
         renamed,
     })
+}
+
+/// Returns where `path` leads in the component `registration` describes, with no level to
+/// tell: read in the component's default.
+///
+/// As it is written when the default is of another variant, or there is none.
+pub(in crate::scene) fn path_today(
+    registration: &ComponentRegistration,
+    path: &LeafPath,
+) -> LeafPath {
+    struct Nobody;
+    impl ReferenceWriter for Nobody {
+        fn write_entity(&mut self, _: EntityId) -> EntityRef {
+            EntityRef::Outside
+        }
+    }
+    let is_current = |name: &str| {
+        let mut fields = registration.shape.fields().iter();
+        fields.any(|field| field.name == name)
+    };
+    match path.0.as_slice() {
+        [] => return path.clone(),
+        [LeafStep::Field(name)] if is_current(name) => return path.clone(),
+        _ => {}
+    }
+    let mut world = World::new();
+    let entity = world.spawn(Name::default());
+    let default = (registration.create_default)(&mut world, entity).ok();
+    let default =
+        default.and_then(|()| component_to_record(registration, &world, entity, &mut Nobody));
+    let today = default.and_then(|default| today_of(Some(registration), path, &default.ok()?));
+    match today {
+        Some(Today::At { path, .. }) => path,
+        _ => path.clone(),
+    }
 }
 
 /// Returns whether `step` goes on from `path` in `component`.

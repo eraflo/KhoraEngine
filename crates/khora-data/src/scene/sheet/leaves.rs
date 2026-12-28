@@ -53,7 +53,7 @@ enum Place<'r> {
 /// and the two values, newtypes taken off.
 ///
 /// `rules` are the component's: a field they keep whole is a leaf.
-pub(super) fn walk<'r>(
+pub(in crate::scene) fn walk<'r>(
     rules: &[FieldMerge],
     below: &'r Record,
     now: &'r Record,
@@ -65,7 +65,10 @@ pub(super) fn walk<'r>(
 /// Returns the value at `path` in `component`, newtypes taken off.
 ///
 /// `None` when the component has no such field, or is of another variant.
-pub(super) fn leaf_mut<'r>(component: &'r mut Record, path: &LeafPath) -> Option<&'r mut Record> {
+pub(in crate::scene) fn leaf_mut<'r>(
+    component: &'r mut Record,
+    path: &LeafPath,
+) -> Option<&'r mut Record> {
     match place_mut(component, path)? {
         Place::Value(value) => Some(bare_mut(value)),
         Place::Fields(_) => None,
@@ -191,7 +194,7 @@ pub(super) fn rule_at<'m>(rules: &'m [FieldMerge], path: &LeafPath) -> Option<&'
 }
 
 /// Returns `record` without the newtypes around it, but one that carries its own rule.
-pub(super) fn bare(record: &Record) -> &Record {
+pub(in crate::scene) fn bare(record: &Record) -> &Record {
     match record {
         Record::Newtype { name, value } if !carries_a_rule(name) => bare(value),
         _ => record,
@@ -208,7 +211,8 @@ fn bare_mut(record: &mut Record) -> &mut Record {
     }
 }
 
-fn carries_a_rule(name: &str) -> bool {
+/// Returns whether the newtype `name` says itself how it merges.
+pub(in crate::scene) fn carries_a_rule(name: &str) -> bool {
     name == COUNTER || name == BEST
 }
 

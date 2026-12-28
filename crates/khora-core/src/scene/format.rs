@@ -39,6 +39,17 @@ pub enum SceneFileError {
     InvalidMagicBytes,
 }
 
+impl std::fmt::Display for SceneFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TooShort => "the file is cut short",
+            Self::InvalidMagicBytes => "neither a scene nor a game save",
+        })
+    }
+}
+
+impl std::error::Error for SceneFileError {}
+
 /// The fixed-size header at the beginning of every Khora scene file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneHeader {

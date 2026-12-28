@@ -451,7 +451,11 @@ fn same_components(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
 }
 
 /// Returns whether the engine cannot use `merged` for a reason neither of `sides` has.
-fn is_broken(registration: &ComponentRegistration, merged: &Record, sides: [&Record; 2]) -> bool {
+pub(in crate::scene) fn is_broken(
+    registration: &ComponentRegistration,
+    merged: &Record,
+    sides: [&Record; 2],
+) -> bool {
     let Some(problems) = unusable(registration, merged) else {
         // One side alone may be past reading too: then neither is better.
         return unusable(registration, sides[0]).is_some();

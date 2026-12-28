@@ -38,6 +38,7 @@ use super::sheet::{about, named_by};
 use crate::ecs::{Imprint, Member, SerializableImprint, SerializableMember};
 
 mod catalog;
+mod claimed;
 mod follow;
 mod laying;
 mod loops;
@@ -51,6 +52,7 @@ mod stamp_asset;
 mod subtree;
 
 pub use catalog::StampCatalog;
+use claimed::Claimed;
 pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
 pub use laying::{lay_stamp, lay_stamp_at};
 use loops::{hung_in, undo_moves};
@@ -69,7 +71,7 @@ pub use subtree::{
 };
 
 /// The registered name of the component linking an imprint root to its stamp.
-const LINK: &str = "Imprint";
+pub(super) const LINK: &str = "Imprint";
 
 /// The registered name of the component tying a member to its imprint.
 const MEMBER: &str = "Member";
@@ -282,16 +284,29 @@ fn expand_in(
     let mut newer = Vec::new();
     // What each member an imprint moved hangs from in its stamp.
     let mut hung = HashMap::new();
+    let mut stamped = Vec::with_capacity(record.imprints.len());
     for imprint in &record.imprints {
         let (base, inside) = stamp_under(imprint.stamp, imprint.root, stamps, stack)?;
+        report.extend(inside);
+        stamped.push((imprint, base));
+    }
+    let mut claimed = Claimed::of(record, &stamped);
+    for (imprint, base) in stamped {
+        if claimed.takes(imprint, &mut report) {
+            continue;
+        }
         // Read as the record linking to it declares its components: that
         // record's declarations describe every cell once expanded.
         let (base, rekinded) = super::asset_kinds::read_as(base, &record.declared);
         let (composed, left_out) = imprint.sheet.read_over(&base)?;
-        report.extend(inside);
         report.extend(rekinded);
         report.extend(left_out);
         hung.extend(hung_in(&base, &imprint.sheet));
+        let mut members = rows_of(&composed);
+        if !claimed.is_empty() {
+            let before = rows_of(&base);
+            claimed.give_way(imprint.root, &mut rows, [&before, &members], &mut report);
+        }
         sources.push(base);
         // One whose sheet is newer than its stamp describes the others' cells too.
         let from = if imprint.sheet.redeclared.is_empty() {
@@ -300,7 +315,6 @@ fn expand_in(
             &mut newer
         };
         from.push(composed.clone());
-        let mut members = rows_of(&composed);
         let root = members.entry(imprint.root).or_default();
         root.retain(|(name, _)| name != LINK);
         root.push((LINK.to_owned(), link_to(imprint.stamp)));
@@ -310,10 +324,13 @@ fn expand_in(
 
     let mut entities = Vec::new();
     let mut seen = HashSet::new();
-    for id in &record.entities {
-        lay(*id, &mut laid_out, &mut seen, &mut entities);
+    for id in claimed.left_of(record) {
+        lay(id, &mut laid_out, &mut seen, &mut entities);
     }
     for imprint in &record.imprints {
+        if claimed.has(imprint.root) {
+            continue;
+        }
         lay(imprint.root, &mut laid_out, &mut seen, &mut entities);
     }
     undo_moves(&entities, &mut rows, &hung, &mut report);

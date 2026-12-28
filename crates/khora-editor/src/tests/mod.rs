@@ -16,6 +16,7 @@
 
 pub(crate) mod followed_stamps;
 pub(crate) mod gltf_fixture;
+mod merge_driver;
 pub(crate) mod painted;
 pub(crate) mod project_index;
 pub(crate) mod requests;

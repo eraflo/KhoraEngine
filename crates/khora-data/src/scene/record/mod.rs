@@ -39,6 +39,7 @@ mod watch;
 
 pub use de::{from_record, ReferenceReader};
 pub use digest::Digest;
+pub(in crate::scene) use number::Number;
 pub(crate) use own_record::{OwnRecord, OWN_RECORD_NAME};
 pub(crate) use reference_form::{under_variant, uuid_in, variant_of};
 pub use reference_form::{ASSET_VARIANT, MADE_VARIANT};

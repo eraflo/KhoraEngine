@@ -15,6 +15,7 @@ contract.
 <name>/
 ├── project.json           # project descriptor (see "project.json schema")
 ├── README.md
+├── .gitattributes         # scenes and stamps are merged by the editor (merge=khora)
 ├── .gitignore             # target/, the lock files (.khora/*.lock, dist/*.lock), IDE folders, OS and editor scratch files
 ├── src/                   # native Rust extensions (created empty; see tier 2)
 └── assets/                # runtime data (loaded by the engine)

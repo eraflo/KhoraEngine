@@ -170,6 +170,64 @@ service you build yourself must be given a source with
 that links to a stamp — see
 [Work with stamps](./work-with-stamps.md#load-scenes-that-link-to-stamps-from-code).
 
+## Two people, one scene
+
+You move a tree while a teammate, on another branch, dims the lamp beside it.
+Git cannot put the two together: a scene file is not lines of text. The editor
+can, because it knows entities and values. A project the hub creates already
+asks Git to call it, with two lines in `.gitattributes`:
+
+```text
+*.kscene -text -diff merge=khora
+*.kstamp -text -diff merge=khora
+```
+
+An older project needs the same two lines, added by hand. Then each person says
+once, on their machine, which program `khora` is. Git never takes that from a
+project, as it would let a project run a program of its choice:
+
+```bash
+git config --global merge.khora.name "Khora scene merge"
+git config --global merge.khora.driver '"/path/to/khora-editor" merge %O %A %B %P'
+```
+
+From then on, `git merge`, `git rebase` and `git pull` merge scenes and stamps.
+Without this step Git keeps your file as it was and marks it as a conflict.
+
+**What merges by itself.** Everything only one of you changed: two entities, two
+components of one entity, two fields of one component, two members of one
+[imprint](../concepts/stamps.md), entities both of you added. So does a field
+declared `merge = "relative"` or `"highest"`, by [its rule](../concepts/saves.md).
+Two people who each merge the other's branch end with the same file.
+
+**What is a conflict.** The two changes cannot both stand, so one is kept and Git
+is told:
+
+| What happened | What is kept |
+|---|---|
+| You both changed the same value | Yours |
+| One erased an entity, the other changed it or something under it | The entity, with all that was under it |
+| One took a component off, the other changed it | The component |
+| The two changes together make a value the component's check refuses | Your component, whole |
+| Your move and theirs hang two entities under each other | Your move |
+| One changed a script's field, the other gave that field a type the value has no form in | The new type; the value is lost, and the line says so |
+| One detached an [imprint](../concepts/stamps.md), the other changed it | What you did to it |
+
+Git prints one line for each, naming the entity, the component and the field:
+
+```text
+[WARN] khora_editor::merge_driver: levels/forest.kscene: "Lamp" (0x1c0f3a5e77d20b41), `PointLight.intensity`: both changed it, ours is kept
+```
+
+The file is whole and opens in the editor even then. Open it, set what you
+want, save, and `git add` it. During a `git rebase`, *ours* is the branch you
+rebase onto, as everywhere in Git.
+
+**What a merge does not see.** It reads the three versions of the file and never
+the stamps they link to, which may be in the middle of the same merge. An entity
+you hung under a member of an imprint your teammate erased comes back as a root,
+and the editor says so when it opens the scene.
+
 ## Keep old saves readable when you rename
 
 Rename a component or a field and say what it was called; saves written before the

@@ -34,6 +34,7 @@ mod registrations;
 mod renamed_variants;
 mod root_fields;
 mod trace_summary;
+mod typing;
 mod whose_older_name;
 
 use std::collections::{BTreeMap, HashMap};

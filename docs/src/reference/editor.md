@@ -635,6 +635,23 @@ You typically run the editor against your project folder:
 cargo run -p khora-editor -- --project /path/to/my_project
 ```
 
+The same program merges two versions of a scene or a stamp for Git, without
+opening a window ([Two people, one scene](../how-to/save-and-load-scenes.md#two-people-one-scene)):
+
+```bash
+khora-editor merge <base> <ours> <theirs> [<path>]
+```
+
+| Argument | What it is |
+|---|---|
+| `<base>` | The version both started from. An empty file is none. |
+| `<ours>` | Our version. The merged scene is written over it, in the encoding it had. |
+| `<theirs>` | Theirs. |
+| `<path>` | The file's own path in the repository, to name it in messages and to find its project. The files are read under that project's [trust](../concepts/trust.md); with no project found, or none decided, as a restricted one's. |
+
+It exits with `0` when all merged, and `1` when something conflicts, each conflict
+logged as a warning, or when a file is refused: `<ours>` is then left untouched.
+
 Inside the editor, you author scenes. Each scene is one `.kscene` file. Spawn entities by dragging a vessel from the Assets panel into the viewport, or by right-clicking in the hierarchy → Add Entity. Edit components in the Inspector. Save with `Ctrl+S`.
 
 To preview your scene in play mode, press the Play button. Your `EngineApp::update` runs every frame, exactly as in your shipping game.

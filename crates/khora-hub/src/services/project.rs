@@ -97,6 +97,9 @@ pub fn create_project(name: &str, parent: &Path, engine_version: &str) -> Result
     std::fs::write(root.join(".gitignore"), default_gitignore())
         .context("Failed to write .gitignore")?;
 
+    std::fs::write(root.join(".gitattributes"), default_gitattributes())
+        .context("Failed to write .gitattributes")?;
+
     std::fs::write(root.join("README.md"), default_readme(name, engine_version))
         .context("Failed to write README.md")?;
 
@@ -149,6 +152,13 @@ pub(crate) fn init_git(root: &Path, project_name: &str, git: &GitInit) -> Result
         git::add_remote_and_push(root, remote_url, *push)?;
     }
     Ok(())
+}
+
+fn default_gitattributes() -> &'static str {
+    "# Scenes and stamps are merged by the editor (`khora-editor merge`), once each\n\
+     # user has named it: see the how-to \"Save and load scenes\", \"Two people, one scene\"\n\
+     *.kscene -text -diff merge=khora\n\
+     *.kstamp -text -diff merge=khora\n"
 }
 
 fn default_gitignore() -> &'static str {
@@ -564,6 +574,87 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// **A new project's scenes and stamps are merged by the editor.**
+    ///
+    /// Git reads it in the `.gitattributes`: the two are no text, and have their own merge driver.
+    #[test]
+    fn a_new_project_names_the_scene_merge_driver() -> Result<()> {
+        let parent = std::env::temp_dir().join(format!(
+            "khora-hub-new-project-gitattributes-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent)?;
+
+        let written = create_project("Lantern", &parent, "0.3.0").and_then(|root| {
+            let attributes = std::fs::read_to_string(root.join(".gitattributes"))?;
+            Ok((attributes, checked_attributes(&root)?))
+        });
+        let _ = std::fs::remove_dir_all(&parent);
+
+        let (attributes, checked) = written?;
+        for line in [
+            "*.kscene -text -diff merge=khora",
+            "*.kstamp -text -diff merge=khora",
+        ] {
+            assert!(
+                attributes.lines().any(|held| held == line),
+                "`{line}` is not there:\n{attributes}"
+            );
+        }
+        let Some(checked) = checked else {
+            log::warn!("no `git` here: what it reads in the attributes is not checked");
+            return Ok(());
+        };
+        for said in [
+            "assets/scenes/level.kscene: merge: khora",
+            "assets/scenes/level.kscene: text: unset",
+            "assets/crate.kstamp: merge: khora",
+            "assets/crate.kstamp: diff: unset",
+            "assets/scripts/main.erg: merge: unspecified",
+        ] {
+            assert!(checked.lines().any(|line| line == said), "{checked}");
+        }
+        Ok(())
+    }
+
+    /// What Git reads in the attributes of the project at `root`; `None` with no `git` here.
+    ///
+    /// The machine's own settings play no part, nor those of a hook the tests run in.
+    fn checked_attributes(root: &Path) -> Result<Option<String>> {
+        if !git::git_available() {
+            return Ok(None);
+        }
+        let git = |args: &[&str]| -> Result<String> {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .env("GIT_CONFIG_GLOBAL", root.join("no-such-config"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_ATTR_NOSYSTEM", "1")
+                .env("XDG_CONFIG_HOME", root.join("no-such-folder"))
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()?;
+            let said = String::from_utf8_lossy(&output.stderr);
+            anyhow::ensure!(output.status.success(), "git {args:?} failed: {said}");
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        };
+        git(&["init", "--quiet"])?;
+        let checked = git(&[
+            "check-attr",
+            "merge",
+            "text",
+            "diff",
+            "--",
+            "assets/scenes/level.kscene",
+            "assets/crate.kstamp",
+            "assets/scripts/main.erg",
+        ])?;
+        Ok(Some(checked))
     }
 
     /// **The hub reads a project's files under the strict caps**: it never

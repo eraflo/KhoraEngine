@@ -23,7 +23,7 @@ use crate::scene::record::{same, Record};
 
 /// How one leaf merges.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Merging {
+pub(in crate::scene) enum Merging {
     /// The sheet's value.
     Keep,
     /// The level's, plus what the sheet added; held to the ends given.
@@ -38,7 +38,7 @@ impl Merging {
     /// Returns how `value` merges at `path` of a component that declares `rules`.
     ///
     /// A type that carries its rule keeps it wherever it is.
-    pub(super) fn of(rules: &[FieldMerge], path: &LeafPath, value: &Record) -> Self {
+    pub(in crate::scene) fn of(rules: &[FieldMerge], path: &LeafPath, value: &Record) -> Self {
         match value {
             Record::Struct { name, .. } if name == GAUGE => return Self::Gauge,
             Record::Newtype { name, .. } if name == COUNTER => return Self::Relative(None),
@@ -56,7 +56,7 @@ impl Merging {
     }
 
     /// Returns whether it computes with the level's former value.
-    pub(super) fn needs_the_former(self) -> bool {
+    pub(in crate::scene) fn needs_the_former(self) -> bool {
         matches!(self, Self::Relative(_) | Self::Gauge)
     }
 
@@ -65,7 +65,7 @@ impl Merging {
     /// The flag says the two disagree and the sheet's was kept. A rule that
     /// cannot compute keeps the sheet's: `was` unknown, a value that is no
     /// number, a result that is not finite.
-    pub(super) fn merged(
+    pub(in crate::scene) fn merged(
         self,
         was: Option<&Record>,
         held: &Record,

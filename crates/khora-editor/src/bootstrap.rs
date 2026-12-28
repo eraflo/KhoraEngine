@@ -41,8 +41,13 @@ pub fn load_logo_icon() -> WindowIcon {
 }
 
 /// Runs the editor until its window closes; `--project <path>` names the project to open.
+///
+/// `merge` first on the command line merges a scene for Git instead, and ends the process.
 pub fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|command| command == "merge") {
+        std::process::exit(crate::merge_driver::run(&args[2..]));
+    }
     let project = args
         .windows(2)
         .find(|w| w[0] == "--project")
