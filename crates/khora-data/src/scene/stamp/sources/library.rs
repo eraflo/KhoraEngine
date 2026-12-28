@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use super::StampSource;
+use super::super::StampSource;
 
 /// Where the frame boundary reads the stamps a script spawns: a `Runtime`
 /// resource. Without one, every stamp spawn is refused.

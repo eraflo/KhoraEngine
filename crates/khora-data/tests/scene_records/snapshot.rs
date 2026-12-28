@@ -40,7 +40,8 @@ use super::*;
 
 /// `world` written as a snapshot, then read back as a file on disk would be.
 pub fn snapshot_of(world: &World) -> SceneFile {
-    let file = write_snapshot(world).unwrap_or_else(|e| panic!("the snapshot failed: {e}"));
+    let file = write_snapshot(world, &khora_data::scene::NoStamps)
+        .unwrap_or_else(|e| panic!("the snapshot failed: {e}"));
     SceneFile::from_bytes(&file.to_bytes()).expect("a snapshot file parses")
 }
 

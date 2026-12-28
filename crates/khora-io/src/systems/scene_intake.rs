@@ -43,7 +43,7 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
     // in: one prepared again holds back those filed after it.
     let mut turn = hub.in_turn(reserve.take::<PreparedLoad>()).into_iter();
     while let Some(load) = turn.next() {
-        match land(load, world) {
+        match land(load, world, hub) {
             Some((ticket, outcome)) => hub.land(ticket, outcome),
             None => {
                 hub.wait_again(turn);
@@ -59,10 +59,11 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
 /// Commits `load` into `world`, and returns the ticket and the outcome to file.
 ///
 /// `None` when it was filed again: prepared against components the world
-/// changed since.
+/// changed since, or stamps the world's imprints have left.
 fn land(
     load: PreparedLoad,
     world: &mut World,
+    hub: &SceneLoadHub,
 ) -> Option<(khora_data::scene::loading::LoadTicket, LoadOutcome)> {
     let ticket = load.ticket;
     let (prepared, left_out) = match load.outcome {
@@ -75,7 +76,8 @@ fn land(
             return Some((ticket, Err(SerializationServiceError::LoadFailed(failure))));
         }
     };
-    if prepared.is_for(world) && !prepared.is_current(world) {
+    let is_current = prepared.is_current(world) && !hub.is_outdated(ticket);
+    if prepared.is_for(world) && !is_current {
         // Prepared again off the frame rather than on it, and never after a
         // replace emptied the world.
         PreparedLoad {
@@ -88,7 +90,8 @@ fn land(
         return None;
     }
     let mut report = if load.replaces && prepared.is_for(world) {
-        SerializationService::replace_with(prepared, world)
+        let revisions = hub.revisions();
+        SerializationService::replace_with(prepared, world, |stamps| revisions.restore(stamps))
     } else {
         // A load prepared for another world adds nothing and says so.
         prepared.commit(world, Identity::Keep).report

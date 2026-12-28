@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! Applying an imprint's overrides to its stamp against a project on
-//! disk: the stamp's file is rewritten, the override is gone from the
-//! imprint that made it, and the stamp's other imprints take the value.
+//! disk: the stamp's file is rewritten, and at a frame's boundary its imprints
+//! follow it — the one applied overrides nothing there, the others take it.
 
 use std::path::{Path, PathBuf};
 
@@ -31,23 +31,26 @@ use khora_sdk::{MetricsRegistry, SceneFile};
 use super::super::*;
 use crate::ops::stamp_overrides::inspect_stamp;
 use crate::project_stamps::ProjectStamps;
+use crate::tests::followed_stamps;
 
 const TURRET: &str = "stamps/turret.kstamp";
-const LEVEL: &str = "scenes/level.kscene";
+pub(super) const LEVEL: &str = "scenes/level.kscene";
 
 /// The turret stamp's entities, by their ids in it.
-struct TurretIds {
-    root: PersistentId,
-    barrel: PersistentId,
-    sight: PersistentId,
+pub(super) struct TurretIds {
+    pub(super) root: PersistentId,
+    pub(super) barrel: PersistentId,
+    pub(super) sight: PersistentId,
 }
 
 /// A project on disk holding a turret stamp — a lit root, a barrel raised
-/// one unit, a sight — as `TURRET`, removed when the test ends.
-struct Project {
-    root: PathBuf,
-    vfs: Arc<Mutex<ProjectVfs>>,
-    ids: TurretIds,
+/// one unit, a sight — as `TURRET`, removed when the test ends; and the runtime
+/// of the engine whose editor opened it.
+pub(super) struct Project {
+    pub(super) root: PathBuf,
+    pub(super) vfs: Arc<Mutex<ProjectVfs>>,
+    pub(super) runtime: khora_sdk::Runtime,
+    pub(super) ids: TurretIds,
 }
 
 impl Drop for Project {
@@ -56,7 +59,7 @@ impl Drop for Project {
     }
 }
 
-fn project(name: &str) -> Project {
+pub(super) fn project(name: &str) -> Project {
     let mut world = World::new();
     let root = world.spawn((Transform::identity(), Name::new("Turret"), Light::point()));
     let barrel = world.spawn((
@@ -87,15 +90,17 @@ fn project(name: &str) -> Project {
     std::fs::write(stamps.join("turret.kstamp"), file.to_bytes()).expect("the stamp is written");
     let vfs =
         ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new())).expect("the project opens");
+    let vfs = Arc::new(Mutex::new(vfs));
     Project {
         root: dir,
-        vfs: Arc::new(Mutex::new(vfs)),
+        runtime: followed_stamps::runtime_over(&vfs),
+        vfs,
         ids,
     }
 }
 
 impl Project {
-    fn turret_file(&self) -> PathBuf {
+    pub(super) fn turret_file(&self) -> PathBuf {
         self.root
             .join("assets")
             .join("stamps")
@@ -103,7 +108,7 @@ impl Project {
     }
 
     /// The turret stamp as its file holds it now, opened in its own ids.
-    fn turret_on_disk(&self) -> World {
+    pub(super) fn turret_on_disk(&self) -> World {
         let bytes = std::fs::read(self.turret_file()).expect("the stamp file reads");
         let record = read_scene_file(&SceneFile::from_bytes(&bytes).expect("a scene file"))
             .expect("the stamp reads");
@@ -113,20 +118,35 @@ impl Project {
         world
     }
 
-    fn inspect(&self, world: &GameWorld, entity: EntityId) -> InspectedImprint {
+    /// Applies `scope` of `entity`'s imprint, and plays frames until the imprints followed.
+    pub(super) fn apply(&self, world: &mut GameWorld, entity: EntityId, scope: StampApplyScope) {
+        super::apply_and_follow(&self.vfs, &self.runtime, world, entity, scope);
+    }
+
+    /// Writes the turret's file as `edit` leaves it, from outside the editor.
+    pub(super) fn edit_turret_file(&self, edit: impl FnOnce(&mut World)) {
+        let mut world = self.turret_on_disk();
+        edit(&mut world);
+        let root = world.entity_with_id(self.ids.root).expect("the root");
+        let record = capture_subtree(&world, root).expect("the turret captures");
+        let file = write_scene_file(&record, &CompactEncoding).expect("the stamp writes");
+        std::fs::write(self.turret_file(), file.to_bytes()).expect("the stamp is written");
+    }
+
+    pub(super) fn inspect(&self, world: &GameWorld, entity: EntityId) -> InspectedImprint {
         inspect_stamp(world, entity, &ProjectStamps(&self.vfs))
             .unwrap_or_else(|| panic!("{entity:?} belongs to no imprint"))
     }
 }
 
 /// A turret imprint spawned from the project, by its root.
-struct PlacedImprint {
-    root: EntityId,
-    id: PersistentId,
+pub(super) struct PlacedImprint {
+    pub(super) root: EntityId,
+    pub(super) id: PersistentId,
 }
 
 impl PlacedImprint {
-    fn member(&self, world: &GameWorld, inner: PersistentId) -> EntityId {
+    pub(super) fn member(&self, world: &GameWorld, inner: PersistentId) -> EntityId {
         world
             .inner_world()
             .entity_with_id(PersistentId::within(self.id, inner))
@@ -136,7 +156,11 @@ impl PlacedImprint {
 
 /// Spawns `count` turrets from the project into `world`, as dropping the
 /// stamp does.
-fn spawn_turrets(project: &Project, world: &mut GameWorld, count: usize) -> Vec<PlacedImprint> {
+pub(super) fn spawn_turrets(
+    project: &Project,
+    world: &mut GameWorld,
+    count: usize,
+) -> Vec<PlacedImprint> {
     let state = Arc::new(Mutex::new(EditorState::default()));
     for _ in 0..count {
         let turret = project
@@ -168,34 +192,14 @@ fn spawn_turrets(project: &Project, world: &mut GameWorld, count: usize) -> Vec<
     imprints
 }
 
-/// Queues `scope` for `entity` and runs the command; the request is drained.
-fn apply_to_stamp(project: &Project, world: &GameWorld, entity: EntityId, scope: StampApplyScope) {
-    let state = Arc::new(Mutex::new(EditorState::default()));
-    (state.lock().expect("the editor state"))
-        .push_request(EditorRequest::ApplyToStamp { entity, scope });
-
-    apply_queued_imprints(Some(&project.vfs), world, &state);
-
-    // The apply leaves one request of its own: what it reports, as a save does.
-    assert!(
-        !state
-            .lock()
-            .expect("the editor state")
-            .requests
-            .iter()
-            .any(|request| matches!(request, EditorRequest::ApplyToStamp { .. })),
-        "the request is drained"
-    );
-}
-
-fn transform_mut(world: &mut GameWorld, entity: EntityId) -> &mut Transform {
+pub(super) fn transform_mut(world: &mut GameWorld, entity: EntityId) -> &mut Transform {
     world
         .get_component_mut::<Transform>(entity)
         .expect("placed")
         .into_inner()
 }
 
-fn translation(world: &World, id: PersistentId) -> Vec3 {
+pub(super) fn translation(world: &World, id: PersistentId) -> Vec3 {
     let entity = world.entity_with_id(id).expect("the entity is there");
     world.get::<Transform>(entity).expect("placed").translation
 }
@@ -216,9 +220,8 @@ fn applying_a_field_rewrites_the_stamp_file() {
     transform_mut(&mut world, barrel).translation.x = 5.0;
     transform_mut(&mut world, barrel).scale = Vec3::new(2.0, 2.0, 2.0);
 
-    apply_to_stamp(
-        &project,
-        &world,
+    project.apply(
+        &mut world,
         barrel,
         StampApplyScope::Field {
             type_name: "Transform".to_owned(),
@@ -259,9 +262,8 @@ fn applying_a_component_rewrites_the_stamp_file() {
         .add_component(sight, Tag::from_iter(["armed"]))
         .expect("a tag attaches");
 
-    apply_to_stamp(
-        &project,
-        &world,
+    project.apply(
+        &mut world,
         sight,
         StampApplyScope::Component {
             type_name: "Tag".to_owned(),
@@ -297,7 +299,7 @@ fn applying_the_imprint_rewrites_the_stamp_file() {
         .remove_component::<Light>(turret.root)
         .expect("the light comes off");
 
-    apply_to_stamp(&project, &world, barrel, StampApplyScope::Imprint);
+    project.apply(&mut world, barrel, StampApplyScope::Imprint);
 
     let stamp = project.turret_on_disk();
     let stamp_root = stamp
@@ -316,8 +318,8 @@ fn applying_the_imprint_rewrites_the_stamp_file() {
     assert_eq!(project.inspect(&world, barrel).override_count(), 0);
 }
 
-/// The other turret of the level, which the author never touched, takes the
-/// applied push when the level is opened again through the project.
+/// The other turret of a saved level, which the author never touched, takes the
+/// applied push when the level is opened in another session.
 #[test]
 fn another_imprint_takes_the_applied_value_when_its_scene_is_opened() {
     let project = project("stamp-apply-propagates");
@@ -333,9 +335,8 @@ fn another_imprint_takes_the_applied_value_when_its_scene_is_opened() {
         );
     }
 
-    apply_to_stamp(
-        &project,
-        &world,
+    project.apply(
+        &mut world,
         barrel,
         StampApplyScope::Field {
             type_name: "Transform".to_owned(),
@@ -345,7 +346,8 @@ fn another_imprint_takes_the_applied_value_when_its_scene_is_opened() {
 
     let mut opened = GameWorld::new();
     {
-        let mut pvfs = project.vfs.lock().expect("the project");
+        let mut pvfs = ProjectVfs::open(project.root.clone(), Arc::new(MetricsRegistry::new()))
+            .expect("the project opens again");
         assert!(
             scene_io::load_scene_in_project(&mut pvfs, &mut opened, LEVEL),
             "the level opens"
@@ -369,7 +371,7 @@ fn applying_from_an_entity_outside_any_imprint_writes_nothing() {
     spawn_turrets(&project, &mut world, 1);
     let lone = world.spawn((Transform::identity(), Name::new("Lone")));
 
-    apply_to_stamp(&project, &world, lone, StampApplyScope::Imprint);
+    project.apply(&mut world, lone, StampApplyScope::Imprint);
 
     assert_eq!(
         std::fs::read(project.turret_file()).expect("the stamp file reads"),
@@ -378,28 +380,10 @@ fn applying_from_an_entity_outside_any_imprint_writes_nothing() {
     );
 }
 
-/// Queues `scope` for `entity`, runs the command, and applies the edits it
-/// leaves for the next frame — the other imprints' rebase.
-fn apply_and_rebase(
-    project: &Project,
-    world: &mut GameWorld,
-    entity: EntityId,
-    scope: StampApplyScope,
-) {
-    let state = Arc::new(Mutex::new(EditorState::default()));
-    (state.lock().expect("the editor state"))
-        .push_request(EditorRequest::ApplyToStamp { entity, scope });
-
-    apply_queued_imprints(Some(&project.vfs), world, &state);
-
-    let mut state = state.lock().expect("the editor state");
-    crate::ops::apply_edits(world, &mut state);
-}
-
-/// The other turret in the editor takes the applied push at once, not on
-/// its next load — and keeps the scale it overrides itself.
+/// **Applying reaches the other imprints at a boundary**, not in the command: the
+/// other turret takes the applied push, and keeps the scale it overrides itself.
 #[test]
-fn another_live_imprint_takes_the_applied_value_and_keeps_its_own_overrides() {
+fn applying_reaches_the_other_imprints() {
     let project = project("stamp-apply-rebase-value");
     let mut world = GameWorld::new();
     let turrets = spawn_turrets(&project, &mut world, 2);
@@ -408,15 +392,19 @@ fn another_live_imprint_takes_the_applied_value_and_keeps_its_own_overrides() {
     transform_mut(&mut world, barrel).translation.x = 5.0;
     transform_mut(&mut world, other).scale = Vec3::new(3.0, 3.0, 3.0);
 
-    apply_and_rebase(
-        &project,
-        &mut world,
-        barrel,
-        StampApplyScope::Field {
-            type_name: "Transform".to_owned(),
-            path: path(&["translation"]),
-        },
+    let push = StampApplyScope::Field {
+        type_name: "Transform".to_owned(),
+        path: path(&["translation"]),
+    };
+    super::apply_to_stamp(&project.vfs, &world, barrel, push);
+    assert_eq!(
+        transform_mut(&mut world, other).translation,
+        Vec3::new(0.0, 1.0, 0.0),
+        "the command writes a file, and no other imprint"
     );
+
+    followed_stamps::hear_writes(&project.vfs);
+    followed_stamps::settle(&project.runtime, &mut world);
 
     let other_transform = *world.get_component::<Transform>(other).expect("placed");
     assert_eq!(other_transform.translation, Vec3::new(5.0, 1.0, 0.0));
@@ -439,8 +427,7 @@ fn another_live_imprint_keeps_whole_a_position_it_moved_along_one_axis() {
     transform_mut(&mut world, barrel).translation.x = 5.0;
     transform_mut(&mut world, other).translation.y = 4.0;
 
-    apply_and_rebase(
-        &project,
+    project.apply(
         &mut world,
         barrel,
         StampApplyScope::Field {
@@ -465,8 +452,7 @@ fn another_live_imprint_keeps_whole_a_position_it_moved_along_one_axis() {
     );
 }
 
-/// A component applied to the stamp reaches the other turret at once: its
-/// sight, which never removed the tag, does not come to override the stamp
+/// A component applied to the stamp reaches the other turret: its sight, which never removed the tag, does not come to override the stamp
 /// by lacking it.
 #[test]
 fn another_live_imprint_takes_an_applied_component() {
@@ -480,8 +466,7 @@ fn another_live_imprint_takes_an_applied_component() {
         .add_component(sight, Tag::from_iter(["armed"]))
         .expect("a tag attaches");
 
-    apply_and_rebase(
-        &project,
+    project.apply(
         &mut world,
         sight,
         StampApplyScope::Component {
@@ -498,8 +483,7 @@ fn another_live_imprint_takes_an_applied_component() {
     assert_eq!(inspected.override_count(), 0);
 }
 
-/// A component the applied imprint took off leaves the other turret at
-/// once: its root, which never added the light, does not come to override
+/// A component the applied imprint took off leaves the other turret: its root, which never added the light, does not come to override
 /// the stamp by keeping it.
 #[test]
 fn another_live_imprint_loses_a_component_the_stamp_no_longer_has() {
@@ -511,12 +495,7 @@ fn another_live_imprint_loses_a_component_the_stamp_no_longer_has() {
         .remove_component::<Light>(turrets[0].root)
         .expect("the light comes off");
 
-    apply_and_rebase(
-        &project,
-        &mut world,
-        turrets[0].root,
-        StampApplyScope::Imprint,
-    );
+    project.apply(&mut world, turrets[0].root, StampApplyScope::Imprint);
 
     let inspected = project.inspect(&world, turrets[1].root);
     assert!(
@@ -528,8 +507,7 @@ fn another_live_imprint_loses_a_component_the_stamp_no_longer_has() {
 }
 
 /// A turret nested in a tower is an imprint of the turret like any other:
-/// a component applied from a turret of the scene reaches the tower's turret
-/// at once.
+/// a component applied from a turret of the scene reaches the tower's turret.
 #[test]
 fn a_nested_live_imprint_takes_an_applied_component() {
     let project = project("stamp-apply-rebase-nested");
@@ -597,8 +575,7 @@ fn a_nested_live_imprint_takes_an_applied_component() {
         .add_component(sight, Tag::from_iter(["armed"]))
         .expect("a tag attaches");
 
-    apply_and_rebase(
-        &project,
+    project.apply(
         &mut world,
         sight,
         StampApplyScope::Component {

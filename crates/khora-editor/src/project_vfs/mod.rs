@@ -34,6 +34,7 @@ use khora_sdk::{
 mod asset_files;
 mod asset_path;
 mod in_project;
+mod open_stamps;
 mod reached;
 mod write_slot;
 
@@ -70,6 +71,11 @@ pub struct ProjectVfs {
     /// The catalog a script's stamp `Spawn` is checked against, kept to the
     /// index: refilled at every reindex.
     stamp_catalog: Option<khora_sdk::khora_data::scene::StampCatalog>,
+    /// The revisions the scene's imprints were laid from: the engine's once
+    /// [`Self::read_stamps_through`] gave them.
+    stamp_revisions: Arc<khora_sdk::khora_data::scene::StampRevisions>,
+    /// The era of those revisions this project is open in: a later one is another project's.
+    stamp_era: u64,
     /// The engine's index hub, which this project's reindexes are filed
     /// with; `None` reindexes on the frame.
     indexes: Option<Arc<khora_sdk::IndexHub>>,
@@ -154,6 +160,8 @@ impl ProjectVfs {
             registry,
             generation: std::sync::atomic::AtomicU64::new(0),
             stamp_catalog: None,
+            stamp_revisions: Arc::default(),
+            stamp_era: 0,
             indexes: None,
             awaiting: None,
             next: None,
@@ -205,6 +213,8 @@ impl ProjectVfs {
             registry,
             generation: std::sync::atomic::AtomicU64::new(0),
             stamp_catalog: None,
+            stamp_revisions: Arc::default(),
+            stamp_era: 0,
             indexes: None,
             awaiting: None,
             next: None,
@@ -242,12 +252,6 @@ impl ProjectVfs {
             target.adopt_decode_requests(&mut own);
         }
         self.asset_service = Arc::clone(shared);
-    }
-
-    /// Keeps `catalog` to this project's stamps from now on.
-    pub fn follow_stamp_catalog(&mut self, catalog: khora_sdk::khora_data::scene::StampCatalog) {
-        catalog.replace(khora_sdk::stamp_catalog(&self.assets()));
-        self.stamp_catalog = Some(catalog);
     }
 
     /// Moves on every write and every reindex: what was read from the
@@ -660,27 +664,6 @@ impl ProjectVfs {
             .get_metadata(&id)
             .and_then(|metadata| metadata.default_source())
             .is_some_and(|source| matches!(source, khora_sdk::AssetSource::Sub { .. }))
-    }
-
-    /// Reads the record of the stamp known as `id`.
-    ///
-    /// A `.kstamp` file is read afresh each time, as the editor rewrites it
-    /// in place; a stamp inside another file (a glTF scene) is decoded
-    /// through the asset service, whose cache the file's hot reload clears.
-    pub fn stamp_record(
-        &mut self,
-        id: AssetUUID,
-    ) -> std::result::Result<khora_sdk::khora_data::scene::SceneRecord, String> {
-        if self.is_part_of_a_file(id) {
-            return khora_sdk::read_stamp(&mut self.assets(), id);
-        }
-        let bytes = self
-            .assets()
-            .load_raw(&id)
-            .map_err(|error| format!("{error:#}"))?;
-        let file =
-            khora_sdk::SceneFile::from_bytes(&bytes).map_err(|error| format!("{error:?}"))?;
-        khora_sdk::khora_data::scene::read_scene_file(&file).map_err(|error| error.to_string())
     }
 }
 

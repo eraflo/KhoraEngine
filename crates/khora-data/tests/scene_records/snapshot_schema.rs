@@ -19,11 +19,13 @@
 use khora_core::asset::{AssetUUID, InlineMaterial, LocalSource};
 use khora_data::scene::positional::{from_positional, to_positional};
 use khora_data::scene::record::{EntityRef, RecordError, ReferenceReader, ReferenceWriter};
+use khora_data::scene::registration_of;
 use khora_data::scene::schema::schema_of;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::renames::SerializableStamina;
+use super::renames::{Beacon, SerializableStamina};
+use super::sheet_reading::Ledger;
 use super::*;
 
 struct NoRefs;
@@ -323,7 +325,7 @@ fn an_inline_material_of_every_type_round_trips_through_a_snapshot() {
             )))
         })
         .collect();
-    let file = write_snapshot(&src).expect("written");
+    let file = write_snapshot(&src, &khora_data::scene::NoStamps).expect("written");
     let mut dst = World::new();
     let applied = prepare_snapshot(&mut dst, file.clone())
         .unwrap_or_else(|e| panic!("refused: {e}"))
@@ -353,70 +355,45 @@ fn an_inline_material_of_every_type_round_trips_through_a_snapshot() {
 fn the_same_world_snapshots_to_the_same_bytes() {
     use khora_data::scene::snapshot::write_snapshot;
     let (world, _) = super::sample::sample_world();
-    let a = write_snapshot(&world).expect("written").to_bytes();
-    let b = write_snapshot(&world).expect("written").to_bytes();
+    let a = write_snapshot(&world, &khora_data::scene::NoStamps)
+        .expect("written")
+        .to_bytes();
+    let b = write_snapshot(&world, &khora_data::scene::NoStamps)
+        .expect("written")
+        .to_bytes();
     assert_eq!(a, b);
 }
 
 // --- Adversarial payloads ---------------------------------------------------
 
-fn varint(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
-}
-
-fn file_with(payload: Vec<u8>) -> khora_core::scene::SceneFile {
-    use khora_data::scene::snapshot::write_snapshot;
-    let mut file = write_snapshot(&World::new()).expect("written");
-    file.header.payload_length = payload.len() as u64;
-    file.payload = payload;
-    file
-}
-
 /// One component listed twice in the table, a page naming both entries: the
 /// same component twice in a page, refused.
 #[test]
 fn one_component_through_two_table_entries_is_refused() {
-    use khora_data::ecs::Name;
-    use khora_data::scene::snapshot::prepare_snapshot;
+    use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
     let mut src = World::new();
-    let e = src.spawn(Name::new("x"));
-    let id = src.persistent_id(e).expect("an id");
-    let reg = saved_registrations()
-        .find(|reg| reg.type_name == "Name")
-        .expect("Name is registered");
-    let mut payload = vec![1];
-    varint(&mut payload, 2);
-    for _ in 0..2 {
-        varint(&mut payload, 4);
-        payload.extend_from_slice(b"Name");
-        payload.extend_from_slice(&(reg.traced)().summary.fingerprint.to_le_bytes());
+    src.spawn((Beacon::default(), Ledger::default()));
+    let mut file = write_snapshot(&src, &khora_data::scene::NoStamps).expect("written");
+    // The entry of `Ledger` made one of `Beacon`, whose name is as long.
+    let print = |name: &str| {
+        let reg = registration_of(name).expect("registered");
+        (reg.traced)().summary.fingerprint.to_le_bytes()
+    };
+    for (from, to) in [
+        (b"Ledger".as_slice(), b"Beacon".as_slice()),
+        (&print("Ledger"), &print("Beacon")),
+    ] {
+        let mut windows = file.payload.windows(from.len());
+        let at = windows.position(|window| window == from);
+        let at = at.expect("the table lists `Ledger`");
+        file.payload[at..at + to.len()].copy_from_slice(to);
     }
-    varint(&mut payload, 1);
-    payload.extend_from_slice(&id.to_bits().to_le_bytes());
-    varint(&mut payload, 1);
-    varint(&mut payload, 2);
-    varint(&mut payload, 0);
-    varint(&mut payload, 1);
-    varint(&mut payload, 1);
-    payload.extend_from_slice(&id.to_bits().to_le_bytes());
-    for _ in 0..2 {
-        varint(&mut payload, 2);
-        payload.extend_from_slice(&[1, b'a']);
-    }
+
     let mut dst = World::new();
     let before = dst.iter_entities().count();
-    let refused = prepare_snapshot(&mut dst, file_with(payload))
-        .err()
-        .expect("refused");
-    assert!(refused.message.contains("Name"), "{}", refused.message);
+    let refused = prepare_snapshot(&mut dst, file).err().expect("refused");
+    let message = refused.message;
+    assert!(message.contains("`Beacon` appears twice"), "{message}");
     assert_eq!(dst.iter_entities().count(), before);
 }
 

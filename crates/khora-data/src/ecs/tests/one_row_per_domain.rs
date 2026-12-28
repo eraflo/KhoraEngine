@@ -37,7 +37,7 @@ use super::{total_rows, Position, RenderId, RenderLayer, RenderTag, Velocity};
 use crate::ecs::query::Without;
 use crate::ecs::{
     AudioListener, Children, ColumnTicks, Component, ComponentKey, ComponentPage, FieldKind, Light,
-    Name, PageIndex, Parent, SemanticDomain, Transform, World,
+    Member, Name, PageIndex, Parent, SemanticDomain, Transform, World,
 };
 use crate::scene::save::{capture_save, compose, prepare_game};
 use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
@@ -329,7 +329,8 @@ fn lamps_made_every_way(world: &mut World) -> Vec<(&'static str, EntityId)> {
     let loaded = apply(world, &scene, Identity::Fresh).expect("the scene loads");
     made.push(("a scene load", loaded_lamp(world, &loaded.entities)));
 
-    let snapshot = write_snapshot(&authored).expect("the snapshot is written");
+    let snapshot =
+        write_snapshot(&authored, &crate::scene::NoStamps).expect("the snapshot is written");
     let restored = prepare_snapshot(world, snapshot)
         .expect("the snapshot is read")
         .commit(world, Identity::Fresh);
@@ -365,13 +366,20 @@ fn an_entity_is_stored_alike_however_it_was_made() {
     let (_, bundled) = lamps[0];
 
     for (how, lamp) in &lamps {
+        // A part of an imprint is tied to it, in the row of its other components.
+        let tied = *how == "an imprint";
+        assert_eq!(world.get::<Member>(*lamp).is_some(), tied, "made by {how}");
         for domain in SemanticDomain::ALL {
             let expected = match domain {
-                SemanticDomain::Spatial => Some(signature(&[
-                    ComponentKey::of::<Transform>(),
-                    ComponentKey::of::<Name>(),
-                    ComponentKey::of::<Parent>(),
-                ])),
+                SemanticDomain::Spatial => {
+                    let mut keys = vec![
+                        ComponentKey::of::<Transform>(),
+                        ComponentKey::of::<Name>(),
+                        ComponentKey::of::<Parent>(),
+                    ];
+                    keys.extend(tied.then(ComponentKey::of::<Member>));
+                    Some(signature(&keys))
+                }
                 SemanticDomain::Render => Some(vec![ComponentKey::of::<Light>()]),
                 // The marker it holds there is its row's: the page names none.
                 SemanticDomain::Audio => Some(Vec::new()),
@@ -383,11 +391,13 @@ fn an_entity_is_stored_alike_however_it_was_made() {
             };
             let keys = page(*lamp).map(|id| world.storage.pages[id].keys.clone());
             assert_eq!(keys, expected, "made by {how}: its {domain:?} components");
-            assert_eq!(
-                page(*lamp),
-                page(bundled),
-                "made by {how}: its {domain:?} page"
-            );
+            if !(tied && domain == SemanticDomain::Spatial) {
+                assert_eq!(
+                    page(*lamp),
+                    page(bundled),
+                    "made by {how}: its {domain:?} page"
+                );
+            }
         }
         assert_eq!(world.get::<Name>(*lamp).map(Name::as_str), Some("lamp"));
         assert!(

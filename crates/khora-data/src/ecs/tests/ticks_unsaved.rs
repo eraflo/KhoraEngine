@@ -74,8 +74,10 @@ fn a_snapshot_is_the_same_whatever_the_ticks() {
     assert_eq!(transform_summary(&late, late_entity), Tick(41));
     assert_eq!(transform_summary(&early, early_entity), Tick(1));
 
-    let late_file = write_snapshot(&late).expect("the late world is snapshotted");
-    let early_file = write_snapshot(&early).expect("the early world is snapshotted");
+    let late_file =
+        write_snapshot(&late, &crate::scene::NoStamps).expect("the late world is snapshotted");
+    let early_file =
+        write_snapshot(&early, &crate::scene::NoStamps).expect("the early world is snapshotted");
     assert_eq!(
         late_file.payload, early_file.payload,
         "no tick is in a snapshot"
@@ -120,7 +122,7 @@ fn a_scene_load_restores_no_tick() {
 #[test]
 fn a_snapshot_load_restores_no_tick() {
     let (source, _) = one_transform_at(41, true);
-    let file = write_snapshot(&source).expect("the world is snapshotted");
+    let file = write_snapshot(&source, &crate::scene::NoStamps).expect("the world is snapshotted");
 
     let mut world = loader();
     prepare_snapshot(&mut world, file.clone())

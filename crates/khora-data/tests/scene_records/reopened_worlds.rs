@@ -69,7 +69,8 @@ fn reopened(world: &World) -> [World; 2] {
     )
     .expect("the scene opens again");
     let mut from_snapshot = World::new();
-    let file = write_snapshot(world).expect("the world is snapshotted");
+    let file =
+        write_snapshot(world, &khora_data::scene::NoStamps).expect("the world is snapshotted");
     prepare_snapshot(&mut from_snapshot, file)
         .expect("the snapshot is read back")
         .commit(&mut from_snapshot, Identity::Keep);

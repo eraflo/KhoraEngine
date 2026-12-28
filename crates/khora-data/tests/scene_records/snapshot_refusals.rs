@@ -242,6 +242,39 @@ fn a_snapshot_of_another_layout_version_is_refused() {
     assert_eq!(observed(&world), before);
 }
 
+/// The snapshot of one entity named `a`, as layout `version`, 1 or 2, was written.
+fn in_older_layout(version: u8) -> SceneFile {
+    let id = PersistentId::authored(7).to_bits().to_le_bytes();
+    let reg = registration_of("Name").expect("registered");
+    let mut payload = vec![version, 1, 4];
+    payload.extend_from_slice(b"Name");
+    // Layout 1 had no entry kind.
+    payload.extend_from_slice(&[0][..usize::from(version - 1)]);
+    payload.extend_from_slice(&(reg.traced)().summary.fingerprint.to_le_bytes());
+    payload.push(1);
+    payload.extend_from_slice(&id);
+    // One page of one component, the table's first, and one row.
+    payload.extend_from_slice(&[1, 1, 0, 1]);
+    payload.extend_from_slice(&id);
+    payload.extend_from_slice(&[2, 1, b'a']);
+    with_payload(&snapshot_of(&World::new()), payload)
+}
+
+/// A snapshot is this build's own cache: a file of an older layout is refused,
+/// saying so, not read.
+#[test]
+fn a_snapshot_of_an_older_layout_is_refused() {
+    for version in [1, 2] {
+        assert_refused(
+            &in_older_layout(version),
+            &format!("layout {version}"),
+            "an older layout",
+        );
+    }
+    let written = snapshot_of(&named_world("Saved"));
+    assert_eq!(written.payload[0], 3, "the layout written");
+}
+
 /// `prepare_snapshot` reads snapshots only: a file in a record encoding is
 /// refused, not guessed at.
 #[test]

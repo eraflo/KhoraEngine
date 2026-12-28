@@ -204,7 +204,7 @@ chooses what a full channel does.
 | When full | For | Channels |
 |---|---|---|
 | `DropOldest`: the oldest item leaves | streams where the recent matters more than the complete | input (2 048), collisions (4 096), script events (4 096), asset changes (4 096) |
-| `Reject`: the new item is refused | requests a consumer must answer in order | asset requests (4 096), the project index (64), scene loads (64), script compiles (1 024) |
+| `Reject`: the new item is refused | requests a consumer must answer in order | asset requests (4 096), the project index (64), scene loads (64), stamps to follow (1), script compiles (1 024) |
 
 Nothing is lost silently. What a full channel lost is counted by `dropped`; what a
 reader skipped or threw away on purpose, by `discarded`. A reader left behind by a

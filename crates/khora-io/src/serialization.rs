@@ -191,7 +191,7 @@ impl SerializationService {
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
         let encoding = match Self::encoding_for(goal) {
             Some(encoding) => encoding,
-            None => match write_snapshot(world) {
+            None => match write_snapshot(world, stamps) {
                 // A snapshot keeps every value: it leaves nothing out.
                 Ok(file) => return Ok((file, Vec::new())),
                 // A component no fingerprint can guard is never snapshotted:
@@ -390,19 +390,28 @@ impl SerializationService {
         stamps: &dyn StampSource,
     ) -> Result<LoadReport, SerializationServiceError> {
         let (prepared, left_out) = Self::prepare_file(file, world, stamps)?;
-        let mut report = Self::replace_with(prepared, world);
+        let restore = |laid| stamps.restore(laid);
+        let mut report = Self::replace_with(prepared, world, restore);
         report.entries.extend(left_out);
         Ok(report)
     }
 
-    /// Empties `world`, then commits `prepared` into it, keeping every
-    /// recorded identity.
-    pub(crate) fn replace_with(prepared: Prepared, world: &mut World) -> LoadReport {
+    /// Empties `world`, then commits `prepared` into it, keeping every recorded identity.
+    ///
+    /// `restore` takes the stamps a snapshot's imprints were laid from.
+    pub(crate) fn replace_with(
+        mut prepared: Prepared,
+        world: &mut World,
+        restore: impl FnOnce(Vec<(AssetUUID, SceneRecord)>),
+    ) -> LoadReport {
         let old: Vec<_> = world.iter_entities().collect();
         for entity in old {
             world.despawn(entity);
         }
-        prepared.commit(world, Identity::Keep).report
+        let laid = prepared.take_stamps();
+        let report = prepared.commit(world, Identity::Keep).report;
+        restore(laid);
+        report
     }
 
     /// Saves the game `world` is running, as its differences from the level `base_file` holds.
@@ -473,7 +482,8 @@ impl SerializationService {
         let (record, left_out) = Self::merged(save_file, level, base_file, self.stamps())?;
         let prepared =
             prepare_game(world, record).map_err(SerializationServiceError::LoadFailed)?;
-        let mut report = Self::replace_with(prepared, world);
+        let restore = |laid| self.stamps().restore(laid);
+        let mut report = Self::replace_with(prepared, world, restore);
         report.entries.extend(left_out);
         Ok(report)
     }

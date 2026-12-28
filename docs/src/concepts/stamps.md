@@ -16,8 +16,8 @@ the two straight through saves and edits. For the clicks, see
 A stamp is a `.kstamp` file: a scene file — compact encoding — holding one
 subtree. Placing it in a scene does not paste that subtree in. The scene keeps
 the imprint **collapsed**: a link to the stamp, and the imprint's
-differences from it. Loading the scene **expands** each link from the stamp
-*as it is now*; saving collapses it back.
+differences from it. Loading the scene **expands** each link from the stamp;
+saving collapses it back.
 
 <div class="kp-figure-frame">
 
@@ -25,15 +25,10 @@ differences from it. Loading the scene **expands** each link from the stamp
 
 </div>
 
-So a stamp edit reaches every imprint on its next load — every field the
-imprint did not override — and a scene full of guards stays small: each guard
-is a link and a handful of values.
-
-The stamp's own copy in memory is only a cache of its file. An imprint links
-to it by uuid, which keeps nothing alive: once nothing names the stamp, its copy
-sleeps and is freed like any asset nothing wants (see
-[Assets — what stays in memory](./assets.md#what-stays-in-memory)), and the next
-use — a load, a save collapsing an imprint, a revert — reads the file again.
+So a stamp edit reaches every imprint — every field the imprint did not
+override — in the scenes that are closed, when they load, and in the one that is
+running, [between two frames](#an-edited-stamp-reaches-its-imprints). And a scene
+full of guards stays small: each guard is a link and a handful of values.
 
 ## Identity inside an imprint
 
@@ -54,6 +49,87 @@ stamp gives `within(within(guard, lantern), flame)`. A reference to an
 imprint's member — a script holding the guard's shield — survives the
 stamp being edited, because the id depends only on where the member sits,
 not on what the stamp looks like today.
+
+In a running world, an imprint's root carries the component `Imprint`, naming the
+stamp, and each entity under it a `Member`: the root of its imprint, and its id in the
+stamp. So the engine knows what belongs to an imprint without opening the stamp. A
+member you drag elsewhere in the scene stays a member. A part you duplicate on its
+own is not one: it is a plain entity. Neither component is saved in a scene, where
+the link already says it.
+
+**Detaching** an imprint takes both off: its entities stay, plain ones from then on, and
+no edit of the stamp reaches them. Only a whole imprint is detached, not one that is
+part of another; an imprint inside the one detached goes on alone.
+
+## An edited stamp reaches its imprints
+
+Save a stamp while a scene that uses it is open, or running, and its imprints follow.
+No reload is asked, and nothing you selected or named is lost.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/stamp-followed.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>The guards stand on revision 1.</strong> Both were laid from the stamp as it was then, and the engine holds that revision. Guard B has a health of its own, 150.</li>
+<li><strong>The file is saved.</strong> A helmet is added, the health goes to 120. The revision held is marked as behind its file; the guards do not move yet. A scene saved now loses nothing.</li>
+<li><strong>Compared, off the frame.</strong> The two revisions are compared once per stamp, however many imprints there are: a helmet more, and a health from 100 to 120.</li>
+<li><strong>Every imprint, at one boundary.</strong> Between two frames all the guards take the helmet. A takes 120, B keeps 150. The entities stay the same ones.</li>
+<li><strong>Or the file does not read.</strong> The guards stay on the last revision that read, and the Problems tab names the file. Saved whole, they follow it.</li>
+</ol>
+</figure>
+
+**One revision per stamp.** The engine holds, for each stamp in use, the revision the
+world's imprints were laid from (`StampRevisions`). Whatever lays an imprint, saves one
+or shows its overrides reads that revision, never the file directly. Otherwise a stamp
+edited a second ago would look like a difference of every imprint: a member just added
+to it would be saved as one the scene had deleted.
+
+**What moves.** Only what differs between the two revisions is written, by the rules of
+[overrides](#overrides): what an imprint made its own stays. A stamp inside a stamp
+counts: the outer imprints follow too. When the edit takes away something an imprint had
+changed — a member, or a component — the change goes with it, and the Problems tab
+says so. What you hung yourself under a member that goes stays, at the root of the scene.
+
+**The same as opening the scene again.** Following gives the world that saving the scene
+and opening it beside the new files would give, without touching the entities that stay.
+One case is settled that way, at once for the whole scene: two imprints, each with a part
+hung under the other's, that the edit would hang from one another.
+
+**All or nothing.** Every imprint of every edited stamp moves at the same boundary, or
+none does: no frame shows half of them. A stamp that does not read, contains itself or
+names a component this build does not know is set aside, reported, and does not hold
+the others back. It is tried again when a file of the project changes or the project's index is built
+again: what it lacked — a stamp made beside it, say — may be there then.
+
+**A stamp that is part of a file.** The scene of a glTF is a stamp too, with an id of its
+own. Exported again, the glTF is what changes: the engine takes every stamp read from
+that file as changed with it.
+
+**Play, then Stop.** Stop brings back the world as it was at Play, on the revisions of
+that moment. The snapshot carries them, so a stamp edited while playing is followed
+once more after Stop.
+
+### The rule, written down
+
+Write *S₀* for the revision held, *S₁* for the file, and *W* for the world's entities of
+one imprint. ⊖ and ⊕ are those of a [sheet](./saves.md#a-sheet-over-a-level). Following
+the stamp gives
+
+> *W′* = (*W* ⊖ *S₀*) ⊕ *S₁*
+
+1. *Nothing of the imprint's own is lost.* What *W* changed is in *W* ⊖ *S₀*, and laying it over
+   *S₁* follows the sheet's rules, conflicts included.
+2. *An imprint left alone becomes the stamp.* If *W* = *S₀*, the sheet is empty and *W′* = *S₁*.
+3. *A file put back is undone.* For an imprint left alone, going from *S₀* to *S₁* and back
+   gives *S₀*.
+4. *It costs what differs.* Let *D* be the components on which *S₀* and *S₁* differ. Outside
+   *D*, both revisions hold the same value, so ⊕ gives back what *W* already holds: neither
+   read nor written. The work on the frame is in proportion to |*D*| times the number of
+   imprints, not to the size of the stamp. When an entity comes, goes, or hangs elsewhere, the
+   parents and the order of the whole imprint are read as well.
 
 ## Overrides
 
@@ -110,9 +186,12 @@ The inspector shows an imprint against its stamp:
 
 Every override can go two ways. **Revert** throws it away and takes the
 stamp's value. **Apply** writes it into the stamp file — one field, one
-component, or the whole imprint at once — and every other open imprint of
-that stamp is brought onto the new stamp immediately, keeping its own
-overrides.
+component, or the whole imprint at once — and every imprint of that stamp then
+follows the file, as after any other edit of it, keeping its own overrides.
+
+Apply is refused while the file is newer than the revision the imprint stands on: writing
+the whole imprint would put older values back over the edit. It passes once the imprints
+have followed, a few frames later — or once the file reads again.
 
 Applying the whole imprint never writes where it stands — the root's
 placement and every member's parent belong to the imprint. A component or a
@@ -130,7 +209,8 @@ A link is only as good as the file it names:
 - **Saving** never fails for that reason: an imprint whose stamp cannot be
   read is written whole, as plain entities, and the save reports it
   (`WrittenWhole`, on its root). The other imprints stay links. It becomes a link
-  again the next time it is saved with its stamp readable.
+  again the next time it is saved with its stamp readable. Until then it does not
+  follow its stamp: nothing says what in it the file changed.
 
 ## Next steps
 

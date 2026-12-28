@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! Applying an imprint's declared field to its stamp, against a project on
-//! disk, as for a Rust component's: the stamp's file takes the value, the
-//! override is gone from the imprint, and the other imprints follow.
+//! disk, as for a Rust component's: the stamp's file takes the value, and at a
+//! frame's boundary the imprints follow it.
 
 use std::path::PathBuf;
 
@@ -68,10 +68,12 @@ fn declare_lantern(world: &mut World) -> ComponentKey {
 }
 
 /// A project on disk holding a lamp-post stamp — a root lit by a
-/// `Lantern` of `glow` 2 — as `POST`, removed when the test ends.
+/// `Lantern` of `glow` 2 — as `POST`, removed when the test ends; and the runtime
+/// of the engine whose editor opened it.
 struct Project {
     root: PathBuf,
     vfs: Arc<Mutex<ProjectVfs>>,
+    runtime: khora_sdk::Runtime,
 }
 
 impl Drop for Project {
@@ -106,9 +108,11 @@ fn project(name: &str) -> Project {
     std::fs::write(stamps.join("post.kstamp"), file.to_bytes()).expect("the stamp is written");
     let vfs =
         ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new())).expect("the project opens");
+    let vfs = Arc::new(Mutex::new(vfs));
     Project {
         root: dir,
-        vfs: Arc::new(Mutex::new(vfs)),
+        runtime: crate::tests::followed_stamps::runtime_over(&vfs),
+        vfs,
     }
 }
 
@@ -130,6 +134,11 @@ impl Project {
             .find(|entity| world.declared_row(*entity, key).is_some())
             .expect("the root holds a lantern");
         world.declared_row(root, key).expect("the root's lantern")
+    }
+
+    /// Applies `scope` of `entity`'s imprint, and plays frames until the imprints followed.
+    fn apply(&self, world: &mut GameWorld, entity: EntityId, scope: StampApplyScope) {
+        apply_and_follow(&self.vfs, &self.runtime, world, entity, scope);
     }
 
     fn inspect(&self, world: &GameWorld, entity: EntityId) -> InspectedImprint {
@@ -199,24 +208,6 @@ fn field_of(
         .map(|(_, value)| value)
 }
 
-/// Queues `scope` for `entity`, runs the command, and applies the edits it
-/// leaves for the next frame — the other imprints' rebase.
-fn apply_and_rebase(
-    project: &Project,
-    world: &mut GameWorld,
-    entity: EntityId,
-    scope: StampApplyScope,
-) {
-    let state = Arc::new(Mutex::new(EditorState::default()));
-    (state.lock().expect("the editor state"))
-        .push_request(EditorRequest::ApplyToStamp { entity, scope });
-
-    apply_queued_imprints(Some(&project.vfs), world, &state);
-
-    let mut state = state.lock().expect("the editor state");
-    crate::ops::apply_edits(world, &mut state);
-}
-
 fn glow_scope() -> StampApplyScope {
     StampApplyScope::Field {
         type_name: "Lantern".to_owned(),
@@ -249,7 +240,7 @@ fn applying_a_declared_field_writes_it_into_the_stamp_and_clears_its_override() 
         "both fields override the stamp"
     );
 
-    apply_and_rebase(&project, &mut world, post, glow_scope());
+    project.apply(&mut world, post, glow_scope());
 
     assert_eq!(
         project.lantern_on_disk(),
@@ -266,8 +257,8 @@ fn applying_a_declared_field_writes_it_into_the_stamp_and_clears_its_override() 
     );
 }
 
-/// **The other imprints follow an applied declared field** at once — and
-/// keep what they override themselves.
+/// **The other imprints follow an applied declared field**, and keep what they
+/// override themselves.
 #[test]
 fn another_live_imprint_takes_an_applied_declared_field() {
     let project = project("stamp-apply-declared-rebase");
@@ -282,7 +273,7 @@ fn another_live_imprint_takes_an_applied_declared_field() {
         ScriptValue::Str("own".to_owned()),
     );
 
-    apply_and_rebase(&project, &mut world, post, glow_scope());
+    project.apply(&mut world, post, glow_scope());
 
     assert_eq!(
         field_of(&world, key, other, "glow"),
@@ -324,7 +315,7 @@ fn declare_spark(world: &mut World) -> ComponentKey {
 }
 
 /// **A declared component applied to the stamp reaches the other
-/// imprints** at once, with the applied values — the stamp gained it, so
+/// imprints**, with the applied values — the stamp gained it, so
 /// every imprint that had it not gains it too.
 #[test]
 fn another_live_imprint_gains_an_applied_declared_component() {
@@ -341,8 +332,7 @@ fn another_live_imprint_gains_an_applied_declared_component() {
         )
         .expect("a spark attaches to the post");
 
-    apply_and_rebase(
-        &project,
+    project.apply(
         &mut world,
         post,
         StampApplyScope::Component {
@@ -358,17 +348,17 @@ fn another_live_imprint_gains_an_applied_declared_component() {
     assert_eq!(project.inspect(&world, other).override_count(), 0);
 }
 
-/// **A declared component the stamp lost leaves the other imprints** that
-/// did not make it their own — and stays on one that did.
+/// **A declared component the stamp lost leaves every other imprint**, one that
+/// had set a value of it included: a value alone does not hold a component up.
 #[test]
-fn a_declared_component_removed_from_the_stamp_leaves_the_untouched_imprints() {
+fn a_declared_component_removed_from_the_stamp_leaves_the_other_imprints() {
     let project = project("stamp-apply-declared-lost");
     let (mut world, key, roots) = posts(&project, 3);
     let (post, untouched, owned) = (roots[0], roots[1], roots[2]);
     set(&mut world, key, owned, "glow", ScriptValue::Float(9.0));
     assert!(world.inner_world_mut().remove_component_by_key(post, key));
 
-    apply_and_rebase(&project, &mut world, post, StampApplyScope::Imprint);
+    project.apply(&mut world, post, StampApplyScope::Imprint);
 
     assert_eq!(
         world.inner_world().declared_row(untouched, key),
@@ -376,8 +366,8 @@ fn a_declared_component_removed_from_the_stamp_leaves_the_untouched_imprints() {
         "the untouched post loses its lantern with the stamp"
     );
     assert_eq!(
-        field_of(&world, key, owned, "glow"),
-        Some(ScriptValue::Float(9.0)),
-        "the post that set its own glow keeps its lantern"
+        world.inner_world().declared_row(owned, key),
+        None,
+        "the post that set its own glow loses its lantern too"
     );
 }

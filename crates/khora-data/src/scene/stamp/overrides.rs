@@ -25,18 +25,21 @@ use khora_core::ecs::PersistentId;
 use super::super::apply::{apply, Identity, LoadFailure};
 use super::super::capture::{capture_subtree_in_session, capture_subtree_reporting, SaveError};
 use super::super::component_registration::registration_of;
+use super::super::encoding::CompactEncoding;
+use super::super::file::write_scene_file;
 use super::super::record::{
     EntityRef, Record, RecordError, ReferenceReader, ReportEntry, VariantPayload,
 };
 use super::super::save::scene_as_read;
 use super::super::scene_record::SceneRecord;
 use super::rekey::{members, remap_value};
-use super::sources::{Except, ReadOnce};
+use super::sources::Except;
+use super::sources::ReadOnce;
 use super::{
     collapse, expand, failed, read_stamp, record_from, rows_of, stamp_under, Stack, StampSource,
-    LINK,
+    LINK, MEMBER,
 };
-use crate::ecs::{Imprint, Parent, World};
+use crate::ecs::World;
 
 /// The fields of a root's `Transform` that place the imprint in its scene
 /// rather than describe the stamp: never applied with the whole imprint.
@@ -77,37 +80,6 @@ pub enum StampApply {
     Imprint,
 }
 
-/// Returns the innermost imprint whose members include `entity`, if any.
-///
-/// The imprint root is `entity` itself or one of its ancestors.
-pub fn imprint_of(world: &World, entity: EntityId, stamps: &dyn StampSource) -> Option<ImprintOf> {
-    let id = world.persistent_id(entity)?;
-    let stamps = ReadOnce::new(stamps);
-    let mut seen = HashSet::new();
-    let mut current = Some(entity);
-    while let Some(candidate) = current {
-        if !seen.insert(candidate) {
-            return None;
-        }
-        if let Some(link) = world.get::<Imprint>(candidate) {
-            let root = world.persistent_id(candidate)?;
-            let holds = members(link.stamp, root, &stamps, &mut Stack::new())
-                .is_ok_and(|members| members.iter().any(|(_, member)| *member == id));
-            if holds {
-                return Some(ImprintOf {
-                    root: candidate,
-                    stamp: link.stamp,
-                });
-            }
-        }
-        current = world
-            .get::<Parent>(candidate)
-            .map(|parent| parent.0)
-            .filter(|parent| world.contains(*parent));
-    }
-    None
-}
-
 /// Returns a scratch world holding `imprint`'s stamp expanded under the root's identity.
 ///
 /// Each member is found there by its persistent id, with the stamp's values.
@@ -145,9 +117,9 @@ pub fn stamp_world(
 /// See the book: concepts/stamps.md, "Seeing and editing overrides".
 ///
 /// # Errors
-/// The imprint's root is not alive, the stamp cannot be read, the imprint
-/// cannot be captured, an entity is not part of the imprint, or a parent would
-/// name an entity outside the stamp.
+/// The imprint's root is not alive, the stamp cannot be read, its file is newer
+/// than what the imprint was laid from, the imprint cannot be captured, an entity
+/// is not part of the imprint, or a parent would name an entity outside the stamp.
 pub fn apply_to_stamp(
     world: &World,
     imprint: &ImprintOf,
@@ -187,6 +159,7 @@ pub fn apply_to_stamp_reporting(
     // The stamp in its own ids, expanded, and where each member of the live
     // imprint sits in it.
     let record = read_stamp(imprint.stamp, &stamps, &Stack::new()).map_err(unread)?;
+    refuse_a_newer_file(imprint.stamp, &record, &stamps)?;
     // As this build reads it — today's names and types, nothing retired — so
     // what is written back is the stamp as it now is, whatever was applied.
     let (local, _) = scene_as_read(&expand(&record, &stamps).map_err(unread)?, &record.declared)
@@ -263,6 +236,13 @@ pub fn apply_to_stamp_reporting(
             .ok_or_else(|| SaveError::Stamp(format!("{entity:?} is not part of the imprint")))?;
         Ok((live, local))
     };
+    if let StampApply::Field { component, .. } | StampApply::Component { component, .. } = what {
+        if component == MEMBER {
+            return Err(SaveError::Stamp(
+                "what ties a member to its imprint is not the stamp's to hold".to_owned(),
+            ));
+        }
+    }
     match what {
         StampApply::Field {
             entity,
@@ -314,7 +294,7 @@ pub fn apply_to_stamp_reporting(
                 let applied: Vec<(String, Record)> = components
                     .into_iter()
                     .filter(|(name, _)| name != LINK || !is_root)
-                    .filter(|(name, _)| name != "Parent")
+                    .filter(|(name, _)| name != "Parent" && name != MEMBER)
                     .collect();
                 let keep_placement = target
                     .iter()
@@ -360,6 +340,39 @@ pub fn apply_to_stamp_reporting(
         },
     )?;
     Ok((record, reported))
+}
+
+/// Refuses to write over the file of `stamp` when it is not the `laid` one the imprint stands on.
+fn refuse_a_newer_file(
+    stamp: AssetUUID,
+    laid: &SceneRecord,
+    stamps: &dyn StampSource,
+) -> Result<(), SaveError> {
+    let filed = stamps.stamp_now(stamp).map_err(SaveError::Stamp)?;
+    if is_same_file(laid, &filed)? {
+        return Ok(());
+    }
+    Err(SaveError::Stamp(
+        "its file changed since the imprint was laid from it: apply once the imprint follows it"
+            .to_owned(),
+    ))
+}
+
+/// Returns whether both records are written as the same file.
+///
+/// # Errors
+/// One of them cannot be written.
+fn is_same_file(a: &SceneRecord, b: &SceneRecord) -> Result<bool, SaveError> {
+    // Written only when they look different: a NaN is not equal to itself.
+    if a == b {
+        return Ok(true);
+    }
+    let bytes = |record| {
+        write_scene_file(record, &CompactEncoding)
+            .map(|file| file.to_bytes())
+            .map_err(|error| SaveError::Encoding(error.to_string()))
+    };
+    Ok(bytes(a)? == bytes(b)?)
 }
 
 /// Returns whether `value` holds, anywhere in it, a reference to no entity.

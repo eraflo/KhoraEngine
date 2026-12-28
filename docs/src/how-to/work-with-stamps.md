@@ -71,9 +71,13 @@ Reverting takes the stamp's value as it is now.
 | one component | hover its card header → the apply icon |
 | every override of this imprint | **Apply all** in the imprint band |
 
-Apply writes the stamp file. Every other imprint of that stamp open in the
-editor moves onto the new stamp at once — keeping its own overrides — and
-every scene that links to it gets the change on its next load.
+Apply writes the stamp file. Every imprint of that stamp in the open scene
+follows within a few frames — keeping its own overrides — and every other scene
+that links to it gets the change on its next load.
+
+The same goes for a stamp edited any other way: saved again from another
+entity, rewritten by a tool, brought back by Git, or a glTF exported again. You
+do not reload the scene.
 
 Apply refuses what cannot belong to a stamp: a value naming an entity outside
 it (a parent that is not one of its members, a reference to something else in
@@ -113,9 +117,9 @@ named at once — the turn can keep it, `Set` it, `Raise` on it. A slot left at
 `none`, or a stamp removed from the project, faults the turn, and the turn then
 applies nothing. See [Writing components](../reference/ergon.md#writing-components).
 
-An imprint spawned in play is gone at Stop, like everything play made. A game
-save keeps it as entities with their link; how a save keeps such imprints, and
-whether they follow a later edit of the stamp, is being redesigned.
+An imprint spawned in play is gone at Stop, like everything play made. While it
+is there, it follows its stamp's file like any other. A game save keeps it as a
+link and its differences, so correcting the stamp corrects it in every save.
 
 ## Load scenes that link to stamps from code
 
@@ -140,6 +144,15 @@ a scene that links to one, and leaves the world untouched.
 
 ## When something goes wrong
 
+- **"the imprints of … stay as they are"** in the Problems tab — the
+  stamp's file was edited, and does not read. The imprints keep the last version
+  that did. Repair the file: they follow it, and the problem goes.
+- **"its file changed since the imprint was laid from it"** on Apply — the
+  stamp was edited and its imprints have not followed yet. Apply again a moment
+  later, or repair the file if it does not read.
+- **"the stamp took away … this imprint had changed"**, a warning on an entity — the
+  edited stamp no longer has the member or the component, so the change made to it on
+  this imprint went too. The warning goes with the next follow, or with the entity.
 - **"the stamp … cannot be read"** on load — the file a link names is missing
   or broken. Nothing was loaded. Restore the file, or open the scene in a build
   of the project that still has it.

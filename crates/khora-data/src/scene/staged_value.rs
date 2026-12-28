@@ -14,6 +14,8 @@
 
 //! A typed component read from a save, waiting to be added.
 
+use std::any::TypeId;
+
 use super::component_registration::PendingComponent;
 use crate::ecs::{AnyVec, World};
 use khora_core::ecs::entity::EntityId;
@@ -31,5 +33,13 @@ impl<T: crate::ecs::Component> PendingComponent for StagedValue<T> {
             .add_component(entity, self.0)
             .map(|_| ())
             .map_err(|error| format!("{error:?}"))
+    }
+
+    fn replace(self: Box<Self>, world: &mut World, entity: EntityId) -> Result<(), String> {
+        if world.component_cell(entity, TypeId::of::<T>()).is_none() {
+            return self.commit(world, entity);
+        }
+        world.set_component(entity, self.0);
+        Ok(())
     }
 }

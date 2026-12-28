@@ -354,6 +354,7 @@ they leave (`ProblemSource`, `khora-core/src/problems.rs`):
 |---|---|---|
 | Compile, Relayout, Registration, Placement | the scripts mounted | with each compile, scan or mount |
 | Running, Data | the world as it is now | as soon as it is so no more |
+| Imprints | the stamps the world's imprints follow | as the next follow lands, the refused stamp is repaired, or the entity goes; another project is opened |
 | Load | the open scene | with it: a new scene, another load landing |
 | Save, Leftover | the project open | as the next open resolves, whether it lands or fails |
 | Startup, Security | the run | a file released or read again |

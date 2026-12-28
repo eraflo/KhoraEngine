@@ -248,7 +248,11 @@ pub(super) fn capture_subtree_in_session(
 /// Returns `roots` and everything under them, breadth first, children in `Children` order.
 ///
 /// Each entity once: a list repeating a child, or naming an ancestor, does not loop.
-fn descend(world: &World, roots: Vec<EntityId>, seen: &mut HashSet<EntityId>) -> Vec<EntityId> {
+pub(super) fn descend(
+    world: &World,
+    roots: Vec<EntityId>,
+    seen: &mut HashSet<EntityId>,
+) -> Vec<EntityId> {
     let mut entities: Vec<EntityId> = roots
         .into_iter()
         .filter(|root| seen.insert(*root))

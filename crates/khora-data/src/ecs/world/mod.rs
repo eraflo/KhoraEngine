@@ -309,21 +309,34 @@ impl World {
     }
 
     /// Returns the column holding `entity`'s component `type_id`, and its row there.
+    ///
+    /// `None` when the entity is not alive or lacks the component.
     pub(crate) fn component_cell(
         &self,
         entity: EntityId,
         type_id: TypeId,
     ) -> Option<(&dyn crate::ecs::AnyVec, usize)> {
+        self.cell(entity, ComponentKey::Rust(type_id))
+    }
+
+    /// Returns the column holding `entity`'s component `key`, Rust or declared, and its row there.
+    ///
+    /// `None` when the entity is not alive or lacks the component.
+    pub(crate) fn cell(
+        &self,
+        entity: EntityId,
+        key: ComponentKey,
+    ) -> Option<(&dyn crate::ecs::AnyVec, usize)> {
         let (id, metadata) = self.entities.get(entity.index as usize)?;
         if *id != entity {
             return None;
         }
-        let domain = self.storage.registry.get_domain(type_id)?;
+        let domain = self.storage.registry.domain_of(key)?;
         let location = metadata.as_ref()?.locations.get(domain)?;
         self.storage
             .pages
             .get(location.page_id as usize)?
-            .cell(ComponentKey::Rust(type_id), location.row_index as usize)
+            .cell(key, location.row_index as usize)
     }
 
     /// Writes one row for `entity` in each domain `signature` names a component of.

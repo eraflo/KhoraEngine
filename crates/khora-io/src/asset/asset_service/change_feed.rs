@@ -32,6 +32,10 @@ pub(in crate::asset) struct ChangeFeed {
     changes: Channel<AssetChanged>,
     /// Set when `changes` dropped an announcement it had no room for.
     lost: AtomicBool,
+    /// Set with `lost`, until the stamps held are told: they are read, never served.
+    all_unsure: AtomicBool,
+    /// Set when the index was replaced, until the stamps held are told.
+    reindexed: AtomicBool,
     /// What the replaced services served and this one has not decoded.
     ///
     /// The engine may still hold those copies, none a last good copy of this
@@ -46,6 +50,8 @@ impl Default for ChangeFeed {
         Self {
             changes: Channel::bounded(CHANGE_BACKLOG, WhenFull::DropOldest),
             lost: AtomicBool::new(false),
+            all_unsure: AtomicBool::new(false),
+            reindexed: AtomicBool::new(false),
             inherited: Mutex::default(),
             reloading: HashSet::new(),
         }
@@ -64,7 +70,23 @@ impl ChangeFeed {
         self.changes.send(AssetChanged(uuid));
         if self.changes.dropped() != dropped {
             self.lost.store(true, Ordering::Relaxed);
+            self.all_unsure.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Returns, once, whether announcements were lost: any asset may have changed.
+    pub(in crate::asset) fn take_all_unsure(&self) -> bool {
+        self.all_unsure.swap(false, Ordering::Relaxed)
+    }
+
+    /// Notes that the index was replaced.
+    pub(in crate::asset) fn note_reindexed(&self) {
+        self.reindexed.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns, once, whether the index was replaced.
+    pub(in crate::asset) fn take_reindexed(&self) -> bool {
+        self.reindexed.swap(false, Ordering::Relaxed)
     }
 
     /// Takes every asset announced since the last take.

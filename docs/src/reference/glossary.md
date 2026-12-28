@@ -816,7 +816,8 @@ A **stamp** is a subtree written down as a scene file (`.kstamp`). An
 **imprint** is a copy of it in a scene that stays *linked*: its root carries an
 `Imprint` naming the stamp, and a scene record keeps the imprint as that
 link plus its differences rather than as whole entities. Loading expands the
-stamp as it is now, so a stamp edit reaches every imprint. An **override** is
+stamp again, and a running world's imprints follow its file, so a stamp edit
+reaches every imprint. An **override** is
 one of those differences — a field value that differs, a component added or
 removed. The editor's inspector marks overrides, reverts them, and applies a
 field, a component or the whole imprint's overrides back into the stamp. A

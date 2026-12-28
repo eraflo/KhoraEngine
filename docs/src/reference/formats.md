@@ -89,7 +89,7 @@ identified by a versioned ID:
 | Compact | `KH_COMPACT_V2` | Binary, page-shaped, column-major; component and field names stored once in symbol and shape tables | Small and fast; the editor's working format. |
 | Text | `KH_TEXT_V2` | Pretty-printed JSON | Human-readable, diffable. |
 | MessagePack | `KH_MSGPACK_V2` | MessagePack, fields by name | Portable; readable by any MessagePack library. |
-| Snapshot | `KH_SNAPSHOT_V1` | Positional, no names; every component listed with its schema fingerprint | The fastest load, readable only by the schema that wrote it. |
+| Snapshot | `KH_SNAPSHOT_V1` | Positional, no names; every component listed with its schema fingerprint | The fastest load, readable only by the schema that wrote it. Its payload starts with its layout version, `3`; after the entity list come the stamps its imprints were laid from, each a uuid and a compact scene file. |
 
 `SerializationGoal` (in `khora-core::scene`) has **six** variants. The goal →
 encoding mapping is made in `SerializationService::save_world`:

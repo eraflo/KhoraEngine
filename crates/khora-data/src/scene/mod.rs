@@ -33,10 +33,14 @@ pub mod file;
 pub mod inspector_json;
 mod kept;
 pub mod load_catalog;
+mod load_failure;
+mod loaded;
 pub mod loading;
 mod page_plan;
 mod pages;
 pub mod positional;
+mod prepared;
+pub mod reconcile;
 pub mod record;
 mod resolver;
 pub mod retired;
@@ -46,6 +50,7 @@ pub mod schema;
 mod session_only_read;
 pub mod sheet;
 pub mod snapshot;
+mod staged_declared;
 mod staged_value;
 pub mod stamp;
 
@@ -64,6 +69,7 @@ pub use encoding::{
 };
 pub use file::{encoding_of, read_scene_file, write_scene_file, SceneFileReadError};
 pub use load_catalog::{CatalogDeclared, LoadCatalog};
+pub use reconcile::Reconciliation;
 pub use retired::{is_retired, RetiredComponent};
 pub use save::{
     about_what_loads, capture_save, capture_save_reporting, compose, compose_reporting,
@@ -75,8 +81,10 @@ pub use sheet::{
     Sheet, TraitColumn,
 };
 pub use stamp::{
-    apply_to_stamp, apply_to_stamp_reporting, collapse, collapse_reporting, copy_subtree, expand,
-    expand_reporting, imprint_of, instantiate_subtree, lay_stamp, lay_stamp_at, serialize_stamp,
-    serialize_stamp_reporting, serialize_subtree, serialize_subtree_reporting, stamp_world,
-    ImprintOf, NoStamps, StampApply, StampAsset, StampCatalog, StampLibrary, StampSource,
+    apply_to_stamp, apply_to_stamp_reporting, collapse, collapse_reporting, copy_subtree,
+    detach_imprint, expand, expand_reporting, imprint_of, instantiate_subtree, lay_stamp,
+    lay_stamp_at, serialize_stamp, serialize_stamp_reporting, serialize_subtree,
+    serialize_subtree_reporting, stamp_world, FollowOutcome, FollowRequest, ImprintOf, LaidStamps,
+    NoStamps, PreparedFollow, StampApply, StampAsset, StampCatalog, StampLibrary, StampRevisions,
+    StampSource,
 };

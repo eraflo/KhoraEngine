@@ -116,6 +116,8 @@ pub struct EditorApp {
     /// The open project's stamps, as a script's `Spawn` is checked against
     /// them — shared with the runtime.
     stamp_catalog: khora_sdk::khora_data::scene::StampCatalog,
+    /// The stamps the scene's imprints were laid from, as the project reads them.
+    stamp_revisions: Arc<khora_sdk::khora_data::scene::StampRevisions>,
     /// The asset service the engine resolves the scene's asset references through.
     ///
     /// The open project serves its assets through it (see
@@ -368,37 +370,14 @@ impl khora_sdk::PhaseProvider for EditorApp {
 
 /// What decides which imprint an entity belongs to.
 ///
-/// The entity, the project files' generation, and its ancestors with the
-/// stamp each links to: a reparent, an unlink or a stamp rewritten changes it.
+/// The entity, the imprint it is part of, the project files' generation and that of
+/// the stamps held: a detach, a stamp rewritten or followed changes it.
 #[derive(Clone, PartialEq)]
 struct ViewKey {
     entity: EntityId,
     generation: u64,
-    ancestry: Vec<(EntityId, Option<khora_sdk::khora_core::asset::AssetUUID>)>,
-}
-
-/// Returns `entity` and its ancestors, each with the stamp it links to.
-fn ancestry(
-    world: &GameWorld,
-    entity: EntityId,
-) -> Vec<(EntityId, Option<khora_sdk::khora_core::asset::AssetUUID>)> {
-    let inner = world.inner_world();
-    let mut chain = Vec::new();
-    let mut current = Some(entity);
-    while let Some(at) = current {
-        if chain.iter().any(|(seen, _)| *seen == at) {
-            break;
-        }
-        let link = inner
-            .get::<khora_sdk::khora_data::ecs::Imprint>(at)
-            .map(|link| link.stamp);
-        chain.push((at, link));
-        current = inner
-            .get::<khora_sdk::khora_data::ecs::Parent>(at)
-            .map(|parent| parent.0)
-            .filter(|parent| inner.contains(*parent));
-    }
-    chain
+    revisions: u64,
+    imprint: Option<ImprintOf>,
 }
 
 /// The inspected entity's imprint and its stamp expanded under the imprint root.
@@ -430,16 +409,19 @@ fn attach_stamp_view(
     let Some(pvfs) = project_vfs else {
         return;
     };
-    let generation = pvfs.lock().map(|vfs| vfs.generation()).unwrap_or(0);
+    let inner = world.inner_world();
+    let (generation, revisions) = pvfs.lock().map_or((0, 0), |vfs| {
+        (vfs.generation(), vfs.stamps().revisions.generation())
+    });
     let key = ViewKey {
         entity: inspected.entity,
         generation,
-        ancestry: ancestry(world, inspected.entity),
+        revisions,
+        imprint: imprint_of(inner, inspected.entity),
     };
     if view.as_ref().map(|view| &view.key) != Some(&key) {
         let stamps = ProjectStamps(pvfs);
-        let inner = world.inner_world();
-        let found = imprint_of(inner, inspected.entity, &stamps).and_then(|imprint| {
+        let found = key.imprint.and_then(|imprint| {
             stamp_world(inner, &imprint, &stamps)
                 .ok()
                 .map(|scratch| (imprint, scratch))
@@ -491,7 +473,7 @@ fn revert_to_stamp(
     };
     let stamps = ProjectStamps(pvfs);
     let inner = world.inner_world();
-    let Some(imprint) = imprint_of(inner, entity, &stamps) else {
+    let Some(imprint) = imprint_of(inner, entity) else {
         return;
     };
     match stamp_world(inner, &imprint, &stamps) {

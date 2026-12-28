@@ -1331,7 +1331,8 @@ mod by_arrival {
         let entity = world.spawn(AssetRef::<Mesh>::Asset(uuid));
         gpu.land_mesh(uuid, create_plane(1.0, 0.0));
         gpu.frame(&mut world);
-        let snapshot = write_snapshot(&world).expect("the world is snapshotted");
+        let snapshot =
+            write_snapshot(&world, &crate::scene::NoStamps).expect("the world is snapshotted");
 
         world.despawn(entity);
         gpu.frame(&mut world);

@@ -186,7 +186,8 @@ fn the_marker_of_a_simulated_body_is_never_saved() {
     let of_marker = |column: &TraitColumn| column.component == "Simulated";
     assert!(!sheet.traits.iter().any(of_marker));
 
-    let snapshot = write_snapshot(&rig.world).expect("the world is snapshotted");
+    let snapshot =
+        write_snapshot(&rig.world, &khora_data::scene::NoStamps).expect("the world is snapshotted");
     let mut restored = World::new();
     prepare_snapshot(&mut restored, snapshot)
         .unwrap_or_else(|error| panic!("the snapshot is refused: {error}"))

@@ -186,6 +186,7 @@ fn sharing_another_projects_assets_announces_what_the_previous_one_served() -> R
 #[test]
 fn a_gltf_scene_is_a_stamp_record_of_the_project() -> Result<()> {
     use khora_sdk::khora_data::ecs::{AssetRef, Name};
+    use khora_sdk::khora_data::scene::StampSource;
 
     let root = std::env::temp_dir().join(format!(
         "khora-editor-project-gltf-stamp-{}",
@@ -201,7 +202,7 @@ fn a_gltf_scene_is_a_stamp_record_of_the_project() -> Result<()> {
     let file = AssetUUID::new_v5("models/ship.gltf");
     let scene = AssetUUID::sub_asset(file, "scene");
     let record = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .map(|mut pvfs| pvfs.stamp_record(scene));
+        .map(|pvfs| pvfs.stamps().stamp(scene));
     let _ = std::fs::remove_dir_all(&root);
     let record = record?.map_err(|e| anyhow::anyhow!("the scene reads: {e}"))?;
 

@@ -66,7 +66,7 @@ pub struct CompileWork;
 impl Work for CompileWork {
     type Family = LoadingFamily;
     const NAME: &'static str = "compiles";
-    const AFTER: &'static [&'static str] = &["scenes"];
+    const AFTER: &'static [&'static str] = &["follows"];
     type Inputs<'f> = CompileInputs<'f>;
     type Outputs = CompileOutputs;
 

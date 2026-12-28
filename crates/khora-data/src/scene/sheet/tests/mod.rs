@@ -20,7 +20,7 @@ mod declared;
 mod digest;
 mod entities;
 mod fixtures;
-mod laws;
+pub(in crate::scene) mod laws;
 mod leaves;
 mod loops;
 mod lost_work;
@@ -40,40 +40,40 @@ use crate::scene::record::{same, Record, ReportEntry, ReportKind};
 use crate::scene::{apply, capture_world, Identity, SceneRecord};
 
 /// The identity of the entity a test calls `n`.
-fn id(n: u64) -> PersistentId {
+pub(in crate::scene) fn id(n: u64) -> PersistentId {
     PersistentId::authored(n)
 }
 
 /// Spawns the entity `n` holding `bundle`.
-fn place(world: &mut World, n: u64, bundle: impl ComponentBundle) -> EntityId {
+pub(in crate::scene) fn place(world: &mut World, n: u64, bundle: impl ComponentBundle) -> EntityId {
     let entity = world.spawn(bundle);
     world.set_persistent_id(entity, id(n));
     entity
 }
 
 /// The entity `n` of `world`.
-fn at(world: &World, n: u64) -> EntityId {
+pub(in crate::scene) fn at(world: &World, n: u64) -> EntityId {
     world
         .entity_with_id(id(n))
         .unwrap_or_else(|| panic!("no entity {n}"))
 }
 
 /// The record of a world `build` fills.
-fn level(build: impl FnOnce(&mut World)) -> SceneRecord {
+pub(in crate::scene) fn level(build: impl FnOnce(&mut World)) -> SceneRecord {
     let mut world = World::new();
     build(&mut world);
     capture_world(&world).expect("the world captures")
 }
 
 /// `record` loaded into a world of its own.
-fn opened(record: &SceneRecord) -> World {
+pub(in crate::scene) fn opened(record: &SceneRecord) -> World {
     let mut world = World::new();
     apply(&mut world, record, Identity::Keep).expect("the record loads");
     world
 }
 
 /// The record of `record`'s world once `edit` changed it.
-fn edited(record: &SceneRecord, edit: impl FnOnce(&mut World)) -> SceneRecord {
+pub(in crate::scene) fn edited(record: &SceneRecord, edit: impl FnOnce(&mut World)) -> SceneRecord {
     let mut world = opened(record);
     edit(&mut world);
     capture_world(&world).expect("the world captures")
@@ -125,7 +125,9 @@ fn parent(record: &SceneRecord, entity: PersistentId) -> Option<PersistentId> {
 }
 
 /// The children of each parent of `record` in its order, the roots under `None`.
-fn children(record: &SceneRecord) -> HashMap<Option<PersistentId>, Vec<PersistentId>> {
+pub(in crate::scene) fn children(
+    record: &SceneRecord,
+) -> HashMap<Option<PersistentId>, Vec<PersistentId>> {
     let mut children: HashMap<_, Vec<_>> = HashMap::new();
     for entity in &record.entities {
         let under = parent(record, *entity);
@@ -135,7 +137,9 @@ fn children(record: &SceneRecord) -> HashMap<Option<PersistentId>, Vec<Persisten
 }
 
 /// The entities `children` holds, listed as a capture lists them: the roots, then breadth first.
-fn listed(children: &HashMap<Option<PersistentId>, Vec<PersistentId>>) -> Vec<PersistentId> {
+pub(in crate::scene) fn listed(
+    children: &HashMap<Option<PersistentId>, Vec<PersistentId>>,
+) -> Vec<PersistentId> {
     let mut entities = children.get(&None).cloned().unwrap_or_default();
     let mut next = 0;
     while next < entities.len() {
@@ -148,7 +152,11 @@ fn listed(children: &HashMap<Option<PersistentId>, Vec<PersistentId>>) -> Vec<Pe
 }
 
 /// `record` with the children of `under` in the order `ordered` gives.
-fn ordered(record: &SceneRecord, under: Option<u64>, ordered: &[u64]) -> SceneRecord {
+pub(in crate::scene) fn ordered(
+    record: &SceneRecord,
+    under: Option<u64>,
+    ordered: &[u64],
+) -> SceneRecord {
     let mut children = children(record);
     let ordered: Vec<PersistentId> = ordered.iter().map(|n| id(*n)).collect();
     let former = children.insert(under.map(id), ordered.clone());
@@ -165,7 +173,7 @@ fn ordered(record: &SceneRecord, under: Option<u64>, ordered: &[u64]) -> SceneRe
 }
 
 /// The children of `under` in `record`, by the numbers the tests give them.
-fn order_under(record: &SceneRecord, under: Option<u64>) -> Vec<u64> {
+pub(in crate::scene) fn order_under(record: &SceneRecord, under: Option<u64>) -> Vec<u64> {
     children(record)
         .remove(&under.map(id))
         .unwrap_or_default()
@@ -199,14 +207,19 @@ fn difference(a: &SceneRecord, b: &SceneRecord) -> Option<String> {
 
 /// Asserts two records hold the same world.
 #[track_caller]
-fn assert_same_world(a: &SceneRecord, b: &SceneRecord) {
+pub(in crate::scene) fn assert_same_world(a: &SceneRecord, b: &SceneRecord) {
     if let Some(difference) = difference(a, b) {
         panic!("the two worlds differ: {difference}");
     }
 }
 
 /// What a report says of entity `n`, `component` and `path` empty for the whole of either.
-fn entry(n: u64, component: &str, path: &str, kind: ReportKind) -> ReportEntry {
+pub(in crate::scene) fn entry(
+    n: u64,
+    component: &str,
+    path: &str,
+    kind: ReportKind,
+) -> ReportEntry {
     ReportEntry {
         entity: Some(id(n)),
         component: (!component.is_empty()).then(|| component.to_owned()),

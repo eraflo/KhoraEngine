@@ -16,14 +16,14 @@
 
 use khora_core::asset::AssetUUID;
 
-use super::super::scene_record::SceneRecord;
-use super::StampSource;
+use super::super::super::scene_record::SceneRecord;
+use super::super::StampSource;
 
 /// A source that refuses one stamp — the one being written: a stamp never
 /// links to itself, so an imprint of it inside it is written whole.
-pub(super) struct Except<'a> {
-    pub(super) source: &'a dyn StampSource,
-    pub(super) written: AssetUUID,
+pub(in crate::scene::stamp) struct Except<'a> {
+    pub(in crate::scene::stamp) source: &'a dyn StampSource,
+    pub(in crate::scene::stamp) written: AssetUUID,
 }
 
 impl StampSource for Except<'_> {
@@ -32,5 +32,12 @@ impl StampSource for Except<'_> {
             return Err(format!("{id} is the stamp being written"));
         }
         self.source.stamp(id)
+    }
+
+    fn stamp_now(&self, id: AssetUUID) -> Result<SceneRecord, String> {
+        if id == self.written {
+            return self.stamp(id);
+        }
+        self.source.stamp_now(id)
     }
 }

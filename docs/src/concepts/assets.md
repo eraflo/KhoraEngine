@@ -100,9 +100,9 @@ done by the `loading` family's lane, which runs under the budget like every othe
 family (see [Agents and Lanes](./agents-and-lanes.md)), so a burst of decodes
 competes for the frame instead of stealing it.
 
-The `loading` family loads more than assets: project indexes, scene loads and
-script compiles go through it too. Each is a **kind of work** registered for the
-family (`IndexWork`, `SceneWork`, `CompileWork`, `DecodeWork`, and, registered
+The `loading` family loads more than assets: project indexes, scene loads, stamps
+to follow and script compiles go through it too. Each is a **kind of work** registered for the
+family (`IndexWork`, `SceneWork`, `FollowWork`, `CompileWork`, `DecodeWork`, and, registered
 by the render domain, `GpuCopyWork`, which writes a mesh to the GPU, see
 [Residency](./residency.md#copies-made-off-the-frame)), with its own
 requests, its own loader and its own price per unit; its lanes do whatever kinds

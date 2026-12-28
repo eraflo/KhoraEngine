@@ -171,6 +171,31 @@ impl AssetService {
         self.feed.take(&self.served)
     }
 
+    /// Returns which of the stamps `known` may have changed, given the assets `changed`.
+    ///
+    /// One is read, never served, so its change may come under another name: that of
+    /// the file it is a part of, none when announcements were lost, or none when a
+    /// reindex took it off the project. Tells too whether the index was replaced.
+    pub(crate) fn take_changed_stamps(
+        &self,
+        known: Vec<AssetUUID>,
+        changed: &HashSet<AssetUUID>,
+    ) -> (Vec<AssetUUID>, bool) {
+        let (all, reindexed) = (self.feed.take_all_unsure(), self.feed.take_reindexed());
+        let index = &self.reader.index;
+        let stamps = known.into_iter().filter(|stamp| {
+            let listed = index.get_metadata(stamp);
+            let within = match listed.and_then(|metadata| metadata.default_source()) {
+                Some(AssetSource::Sub { container, .. }) => Some(container),
+                _ => None,
+            };
+            all || changed.contains(stamp)
+                || within.is_some_and(|file| changed.contains(file))
+                || (reindexed && listed.is_none())
+        });
+        (stamps.collect(), reindexed)
+    }
+
     /// Returns the stream of assets whose bytes changed, sent by [`invalidate`](Self::invalidate).
     ///
     /// Drained by its single consumer, the `asset_reload` `DataSystem`.

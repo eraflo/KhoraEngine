@@ -379,7 +379,7 @@ fn a_saved_stamp_joins_the_catalog_once_indexed() {
         .vfs
         .lock()
         .expect("the project")
-        .follow_stamp_catalog(catalog.clone());
+        .follow_stamps(catalog.clone(), Arc::default());
     let state = editor_over(&project);
     let mut world = GameWorld::new();
     let turret = world.spawn((Transform::identity(), Name::new("Turret")));

@@ -141,6 +141,14 @@ impl GameWorld {
         self.stamps = Some(source);
     }
 
+    /// Returns where the stamps a scene links to are read from; a source of none when none was set.
+    pub fn stamps(&self) -> Arc<dyn StampSource + Send + Sync> {
+        match &self.stamps {
+            Some(source) => Arc::clone(source),
+            None => Arc::new(NoStamps),
+        }
+    }
+
     /// Files this world's game loads with `loads`, the engine's scene-load hub.
     ///
     /// They are then prepared off the frame and land at a later frame's
@@ -604,10 +612,7 @@ impl GameWorld {
             self.loaded_here.insert(ticket, outcome);
             return ticket;
         };
-        let stamps: Arc<dyn StampSource + Send + Sync> = match &self.stamps {
-            Some(source) => Arc::clone(source),
-            None => Arc::new(NoStamps),
-        };
+        let stamps = self.stamps();
         let kind = LoadKind::Game {
             save: SceneSource::Bytes(Arc::from(save.to_bytes())),
             level,

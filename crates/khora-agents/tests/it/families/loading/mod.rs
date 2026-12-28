@@ -60,7 +60,7 @@ use khora_data::residency::{CopyRequest, MadeCopy};
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
-use khora_data::scene::NoStamps;
+use khora_data::scene::{FollowRequest, NoStamps, PreparedFollow};
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 use khora_lanes::loading::LOADING;
@@ -217,16 +217,19 @@ fn install_idle_indexing(runtime: &mut Runtime) {
         .insert(Arc::new(WatchedIndexing::default()) as Arc<dyn AssetIndexing>);
 }
 
-/// Installs in `runtime` an idle GPU copy request channel: the family's
-/// lanes take it whatever kind of load a test files.
-fn install_idle_copies(runtime: &mut Runtime) {
+/// Installs in `runtime` an idle GPU copy request channel and an idle follow
+/// request channel: the family's lanes take them whatever kind of load a test files.
+fn install_idle_copies_and_follows(runtime: &mut Runtime) {
+    runtime
+        .resources
+        .insert(Channel::<FollowRequest>::bounded(1, WhenFull::Reject));
     runtime
         .resources
         .insert(Channel::<CopyRequest<Gpu>>::bounded(8, WhenFull::Reject));
 }
 
 /// A runtime as the engine wires the `loading` family over watched loaders:
-/// the five request channels, the four loaders, the reserve — and
+/// the six request channels, the four loaders, the reserve — and
 /// `activation`, when given. It holds no asset store and no device.
 struct Wired {
     runtime: Arc<Runtime>,
@@ -255,7 +258,7 @@ fn wired(activation: Option<Arc<Activation>>) -> Wired {
     let decoding = Arc::new(EchoDecoding::default());
     let mut runtime = Runtime::new();
     install_idle_indexing(&mut runtime);
-    install_idle_copies(&mut runtime);
+    install_idle_copies_and_follows(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -412,6 +415,7 @@ fn the_loading_family_registers_two_lanes_in_the_background() {
         "::IndexRequest",
         "::DecodeRequest",
         "::SceneLoadRequest",
+        "::FollowRequest",
         "::CompileRequest",
     ] {
         let found: Vec<&Mailbox> = khora_script::inventory::iter::<Mailbox>
@@ -454,6 +458,7 @@ fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stag
         );
         for taken in [
             TypeId::of::<Channel<SceneLoadRequest>>(),
+            TypeId::of::<Channel<FollowRequest>>(),
             TypeId::of::<Channel<CompileRequest>>(),
             TypeId::of::<Channel<DecodeRequest>>(),
             TypeId::of::<Channel<CopyRequest<Gpu>>>(),
@@ -480,10 +485,11 @@ fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stag
             .iter()
             .map(|output| (output.kind, output.ty))
             .collect();
-        assert_eq!(outputs.len(), 7, "{name}: {:?}", declaration.outputs());
+        assert_eq!(outputs.len(), 8, "{name}: {:?}", declaration.outputs());
         for staged in [
             TypeId::of::<Decoded>(),
             TypeId::of::<PreparedLoad>(),
+            TypeId::of::<PreparedFollow>(),
             TypeId::of::<ScriptReload>(),
             TypeId::of::<ScriptDeclarations>(),
             TypeId::of::<CompileDone>(),
@@ -547,7 +553,7 @@ fn the_loading_lanes_read_the_indexer() {
 }
 
 /// **The loading family reads the pipeline system through the GPU copies
-/// kind**: its lanes contend for their five request channels, their four
+/// kind**: its lanes contend for their six request channels, their four
 /// loaders, the asset store and the GPU reach the render domain's kind
 /// declares — the device, the pipeline system and the shared samplers — and
 /// nothing else: each channel locked, the rest read, no deck slot. A read
@@ -557,6 +563,7 @@ fn the_loading_family_reads_the_pipeline_system_through_the_gpu_copies_kind() {
     let channels: HashSet<TypeId> = HashSet::from([
         TypeId::of::<Channel<IndexRequest>>(),
         TypeId::of::<Channel<SceneLoadRequest>>(),
+        TypeId::of::<Channel<FollowRequest>>(),
         TypeId::of::<Channel<CompileRequest>>(),
         TypeId::of::<Channel<DecodeRequest>>(),
         TypeId::of::<Channel<CopyRequest<Gpu>>>(),
@@ -606,7 +613,7 @@ fn a_filed_index_is_built_off_the_frame_into_the_reserve() {
     let indexing = Arc::new(WatchedIndexing::default());
     let reserve = Reserve::new();
     let mut runtime = Runtime::new();
-    install_idle_copies(&mut runtime);
+    install_idle_copies_and_follows(&mut runtime);
     runtime.resources.insert(indexes.clone());
     runtime
         .resources
@@ -910,7 +917,7 @@ fn a_load_in_flight_at_shutdown_gives_its_ids_back() {
     install_scene_loading(&mut runtime);
     // The family's other kinds, idle: its lanes read every loader.
     install_idle_indexing(&mut runtime);
-    install_idle_copies(&mut runtime);
+    install_idle_copies_and_follows(&mut runtime);
     runtime
         .resources
         .insert(Channel::<CompileRequest>::bounded(8, WhenFull::DropOldest));

@@ -20,6 +20,7 @@
 mod compile_work;
 mod decode_work;
 mod family;
+mod follow_work;
 mod index_work;
 mod inputs;
 mod paced;
@@ -31,6 +32,7 @@ mod work;
 pub use compile_work::*;
 pub use decode_work::*;
 pub use family::*;
+pub use follow_work::*;
 pub use index_work::*;
 pub use inputs::*;
 pub use paced::*;

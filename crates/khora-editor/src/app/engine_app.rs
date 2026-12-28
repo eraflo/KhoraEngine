@@ -115,6 +115,7 @@ impl EngineApp for EditorApp {
             stamp_view: None,
             play_stamps: Arc::default(),
             stamp_catalog: khora_sdk::khora_data::scene::StampCatalog::new(),
+            stamp_revisions: Arc::default(),
             shared_assets: Arc::new(Mutex::new(khora_sdk::AssetService::empty())),
             scene_loads: None,
         }
@@ -150,6 +151,9 @@ impl EngineApp for EditorApp {
                 self.play_stamps.clone(),
             ));
         runtime.resources.insert(self.stamp_catalog.clone());
+        // The one set of stamps the scene's imprints stand on: the engine's
+        // loads, saves and follows, and the project's own reads.
+        runtime.resources.insert(Arc::clone(&self.stamp_revisions));
         // What the engine's asset resolver loads the scene's meshes,
         // materials and textures through: the open project's assets.
         runtime.services.insert(Arc::clone(&self.shared_assets));
@@ -440,8 +444,11 @@ impl EngineApp for EditorApp {
         );
         // And its stamps: what a game in play spawns, and what its `Spawn`
         // is checked against.
-        self.play_stamps
-            .follow(self.project_vfs.as_ref(), &self.stamp_catalog);
+        self.play_stamps.follow(
+            self.project_vfs.as_ref(),
+            &self.stamp_catalog,
+            &self.stamp_revisions,
+        );
         // And its assets: the engine resolves the scene's references through
         // them. A project opened since the last frame moves in here.
         if let Some(Ok(mut pvfs)) = self.project_vfs.as_ref().map(|pvfs| pvfs.lock()) {

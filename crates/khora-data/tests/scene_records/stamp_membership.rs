@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Which imprint an entity belongs to, and what its stamp says of it: the
-//! inspector's view of an imprint, read against the stamp as it is now.
+//! inspector's view of an imprint, read against the stamp it is given.
 
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
@@ -92,8 +92,7 @@ fn towered() -> Towered {
 }
 
 /// The root of an imprint and each entity the stamp put inside it belong
-/// to that imprint: the root found from itself, the barrel and the sight
-/// found through their parent.
+/// to that imprint: the root by its link, the barrel and the sight as members.
 #[test]
 fn an_imprint_root_and_its_members_belong_to_the_imprint() {
     let placed = placed();
@@ -112,7 +111,7 @@ fn an_imprint_root_and_its_members_belong_to_the_imprint() {
 
     for (what, member) in [("root", placed.root), ("barrel", barrel), ("sight", sight)] {
         assert_eq!(
-            imprint_of(&placed.world, member, &placed.library),
+            imprint_of(&placed.world, member),
             expected,
             "the {what} belongs to the turret imprint"
         );
@@ -135,17 +134,17 @@ fn a_nested_member_belongs_to_its_innermost_imprint() {
     });
 
     assert_eq!(
-        imprint_of(&towered.world, barrel, &towered.library),
+        imprint_of(&towered.world, barrel),
         turret,
         "the nested barrel is the turret's"
     );
     assert_eq!(
-        imprint_of(&towered.world, towered.turret_root, &towered.library),
+        imprint_of(&towered.world, towered.turret_root),
         turret,
         "the nested turret's root is the turret's own"
     );
     assert_eq!(
-        imprint_of(&towered.world, towered.tower_root, &towered.library),
+        imprint_of(&towered.world, towered.tower_root),
         Some(ImprintOf {
             root: towered.tower_root,
             stamp: towered.tower_stamp,
@@ -170,7 +169,7 @@ fn an_entity_the_author_hung_under_a_member_is_not_part_of_the_imprint() {
     placed.world.set_parent(muzzle, Some(sight));
     placed.world.mark_authored(muzzle).expect("authored");
     assert_eq!(
-        imprint_of(&placed.world, muzzle, &placed.library),
+        imprint_of(&placed.world, muzzle),
         None,
         "an author's entity under the sight"
     );
@@ -186,14 +185,14 @@ fn an_entity_the_author_hung_under_a_member_is_not_part_of_the_imprint() {
     towered.world.set_parent(flag, Some(barrel));
     towered.world.mark_authored(flag).expect("authored");
     assert_eq!(
-        imprint_of(&towered.world, flag, &towered.library),
+        imprint_of(&towered.world, flag),
         None,
         "an author's entity under a nested member belongs neither to the turret nor to the tower"
     );
 }
 
 /// An entity that is no part of a stamp belongs to no imprint — a plain
-/// one, and one an imprint hangs under: the walk goes up, never down.
+/// one, and one an imprint hangs under.
 #[test]
 fn a_plain_entity_belongs_to_no_imprint() {
     let mut placed = placed();
@@ -207,9 +206,9 @@ fn a_plain_entity_belongs_to_no_imprint() {
     placed.world.mark_authored(base).expect("authored");
     placed.world.set_parent(placed.root, Some(base));
 
-    assert_eq!(imprint_of(&placed.world, lone, &placed.library), None);
+    assert_eq!(imprint_of(&placed.world, lone), None);
     assert_eq!(
-        imprint_of(&placed.world, base, &placed.library),
+        imprint_of(&placed.world, base),
         None,
         "the parent of an imprint root is not inside the imprint"
     );

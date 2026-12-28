@@ -40,14 +40,14 @@ const ENTITIES: usize = 8;
 const EDITS: usize = 24;
 
 /// Where the numbers of the entities the player and the author add start.
-const PLAYERS: u64 = 10_000;
-const AUTHORS: u64 = 20_000;
+pub(in crate::scene) const PLAYERS: u64 = 10_000;
+pub(in crate::scene) const AUTHORS: u64 = 20_000;
 
 /// The components that carry no rule but `Keep`, field by field.
 const KEPT: [&str; 4] = ["Name", "SheetPack", "Transform", "Light"];
 
 /// Runs `law` on each case's own numbers, naming the seed of the one that fails.
-fn for_each_case(law: impl Fn(&mut Rng)) {
+pub(in crate::scene) fn for_each_case(law: impl Fn(&mut Rng)) {
     for seed in 1..=CASES {
         let case = AssertUnwindSafe(|| law(&mut Rng::new(seed)));
         if let Err(panic) = catch_unwind(case) {
@@ -232,7 +232,7 @@ fn shuffled(rng: &mut Rng, record: &SceneRecord) -> SceneRecord {
 }
 
 /// A level of a few trees.
-fn random_level(rng: &mut Rng, cameras: bool) -> SceneRecord {
+pub(in crate::scene) fn random_level(rng: &mut Rng, cameras: bool) -> SceneRecord {
     let count = 1 + rng.below(ENTITIES);
     let grown = level(|world| {
         for n in 1..=count as u64 {
@@ -247,7 +247,12 @@ fn random_level(rng: &mut Rng, cameras: bool) -> SceneRecord {
 }
 
 /// `record` with a few changes of any kind, the entities it gains numbered from `first`.
-fn random_edit(rng: &mut Rng, record: &SceneRecord, first: u64, cameras: bool) -> SceneRecord {
+pub(in crate::scene) fn random_edit(
+    rng: &mut Rng,
+    record: &SceneRecord,
+    first: u64,
+    cameras: bool,
+) -> SceneRecord {
     let changed = edited(record, |world| {
         for step in 0..rng.below(EDITS + 1) as u64 {
             let Some(entity) = any_entity(rng, world) else {

@@ -20,10 +20,10 @@
 //! `crate::scene` paths, re-exported below.
 
 use khora_core::scene::SceneFile;
-use khora_data::ecs::{Name, World};
+use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
 use khora_data::scene::{
-    apply, capture_world, read_scene_file, write_scene_file, CompactEncoding,
+    apply, capture_world, read_scene_file, registration_of, write_scene_file, CompactEncoding,
     ComponentRegistration, Identity, SaveError,
 };
 use khora_macros::Component;
@@ -91,18 +91,6 @@ fn versioned() -> Versioned {
     }
 }
 
-fn varint(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
-}
-
 /// The registration says its schema is incomplete.
 #[test]
 fn the_registration_knows_its_schema_is_incomplete() {
@@ -115,51 +103,43 @@ fn the_registration_knows_its_schema_is_incomplete() {
 fn a_snapshot_of_an_unguarded_component_is_refused() {
     let mut world = World::new();
     world.spawn(Name::new("plain"));
-    write_snapshot(&world).expect("a world without it is snapshotted");
+    write_snapshot(&world, &khora_data::scene::NoStamps)
+        .expect("a world without it is snapshotted");
     world.spawn(versioned());
-    match write_snapshot(&world) {
+    match write_snapshot(&world, &khora_data::scene::NoStamps) {
         Err(SaveError::Unguarded(name)) => assert_eq!(name, "Versioned"),
         other => panic!("not refused as unguarded: {other:?}"),
     }
 }
 
-/// A snapshot naming it — written by hand, under its current fingerprint —
+/// A snapshot naming it — a file altered to, under its current fingerprint —
 /// is refused, naming it, the world unchanged.
 #[test]
 fn a_snapshot_holding_an_unguarded_component_is_not_loaded() {
     let mut src = World::new();
-    let entity = src.spawn(Name::new("x"));
-    let id = src.persistent_id(entity).expect("an id");
-
-    let mut payload = vec![1];
-    varint(&mut payload, 1);
-    varint(&mut payload, "Versioned".len() as u64);
-    payload.extend_from_slice(b"Versioned");
-    payload.extend_from_slice(&(registration().traced)().summary.fingerprint.to_le_bytes());
-    varint(&mut payload, 1);
-    payload.extend_from_slice(&id.to_bits().to_le_bytes());
-    varint(&mut payload, 1); // one page
-    varint(&mut payload, 1); // one column
-    varint(&mut payload, 0);
-    varint(&mut payload, 1); // one row
-    payload.extend_from_slice(&id.to_bits().to_le_bytes());
-    let mut value = vec![5];
-    value.extend_from_slice(b"1.2.3");
-    value.extend_from_slice(&2.5f32.to_le_bytes());
-    varint(&mut payload, value.len() as u64);
-    payload.extend_from_slice(&value);
-
-    let mut file: SceneFile = write_snapshot(&World::new()).expect("written");
-    file.header.payload_length = payload.len() as u64;
-    file.payload = payload;
+    src.spawn(Transform::identity());
+    let mut file: SceneFile = write_snapshot(&src, &khora_data::scene::NoStamps).expect("written");
+    // The entry of `Transform` made one of `Versioned`, whose name is as long.
+    let print = |reg: &ComponentRegistration| (reg.traced)().summary.fingerprint.to_le_bytes();
+    let written = registration_of("Transform").expect("registered");
+    for (from, to) in [
+        (b"Transform".as_slice(), b"Versioned".as_slice()),
+        (&print(written), &print(registration())),
+    ] {
+        let mut windows = file.payload.windows(from.len());
+        let at = windows.position(|window| window == from);
+        let at = at.expect("the table lists `Transform`");
+        file.payload[at..at + to.len()].copy_from_slice(to);
+    }
 
     let mut dst = World::new();
     dst.spawn(Name::new("already here"));
     let before = dst.iter_entities().count();
-    let refused = prepare_snapshot(&mut dst, file.clone())
+    let refused = prepare_snapshot(&mut dst, file)
         .err()
         .expect("an unguarded component is refused");
     assert!(refused.message.contains("Versioned"), "{}", refused.message);
+    assert!(refused.message.contains("schema"), "{}", refused.message);
     assert_eq!(dst.iter_entities().count(), before);
 }
 

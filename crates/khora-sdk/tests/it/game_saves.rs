@@ -17,6 +17,7 @@
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_sdk::khora_data::ecs::AssetRef;
 use khora_sdk::khora_data::scene::record::ReportKind;
+use khora_sdk::khora_data::scene::StampSource;
 use khora_sdk::prelude::ecs::{Name, Transform};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::prelude::AssetUUID;
@@ -302,7 +303,7 @@ fn a_mesh_made_in_code_gives_the_level_its_own_back() {
 /// shipped game's asset service is to `run_default`.
 struct Stamps(std::collections::HashMap<AssetUUID, khora_sdk::khora_data::scene::SceneRecord>);
 
-impl khora_sdk::khora_data::scene::StampSource for Stamps {
+impl StampSource for Stamps {
     fn stamp(&self, id: AssetUUID) -> Result<khora_sdk::khora_data::scene::SceneRecord, String> {
         self.0
             .get(&id)
@@ -346,7 +347,11 @@ fn a_game_world_saves_a_game_over_a_level_holding_an_imprint() {
     let scene_id = AssetUUID::new_v5("levels/crates.kscene");
 
     let mut world = GameWorld::new();
+    let id = AssetUUID::new();
+    assert!(world.stamps().stamp(id).is_err(), "none before one is set");
     world.set_stamps(stamps.clone());
+    let set: std::sync::Arc<dyn StampSource + Send + Sync> = stamps.clone();
+    assert!(std::sync::Arc::ptr_eq(&world.stamps(), &set));
     service
         .load_world(&scene, world.inner_world_mut())
         .expect("the level loads, as run_default loads it");

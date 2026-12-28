@@ -21,6 +21,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 
 use super::super::apply::LoadFailure;
+use super::super::reconcile::Slots;
 use super::super::record::{EntityRef, Record, VariantPayload};
 use super::super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::super::sheet::{ChildOrder, Digest, Placed, RemovedComponents, Sheet, TraitColumn};
@@ -73,6 +74,31 @@ pub(super) fn members(
     }
     stack.pop();
     Ok(all)
+}
+
+/// Adds to `slots` where each member of an imprint of `stamp` rooted at `root` is.
+///
+/// A nested imprint's root is a member of the outer one.
+pub(super) fn slots(
+    stamp: AssetUUID,
+    root: PersistentId,
+    stamps: &dyn StampSource,
+    stack: &mut Stack,
+    slots: &mut Slots,
+) -> Result<(), LoadFailure> {
+    let record = read_stamp(stamp, stamps, stack)?;
+    let stamp_root = record.entities[0];
+    let own = record.entities.iter().filter(|id| **id != stamp_root);
+    slots
+        .of
+        .extend(own.map(|id| (rekeyed(*id, stamp_root, root), (root, *id))));
+    stack.push(stamp);
+    for nested in &record.imprints {
+        let nested_root = rekeyed(nested.root, stamp_root, root);
+        self::slots(nested.stamp, nested_root, stamps, stack, slots)?;
+    }
+    stack.pop();
+    Ok(())
 }
 
 /// Returns the re-keying that moves an imprint of `stamp` from `from` to `to`.

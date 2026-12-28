@@ -20,17 +20,30 @@ use crate::project_vfs::ProjectVfs;
 
 /// The project's stamps, read through its VFS: a stamp is the scene file its asset id names.
 ///
-/// Locks the VFS for each read, so it can be handed to a load or a save that does not hold it.
+/// Each as the scene's imprints were laid from it. Locks the VFS to find a stamp, not while it is
+/// read, so it can be handed to a load or a save that does not hold it.
 pub struct ProjectStamps<'a>(pub &'a std::sync::Mutex<ProjectVfs>);
+
+impl ProjectStamps<'_> {
+    fn stamps(&self) -> std::result::Result<khora_sdk::khora_data::scene::LaidStamps, String> {
+        let project = self.0.lock();
+        let project = project.map_err(|_| "the project VFS is poisoned".to_owned())?;
+        Ok(project.stamps())
+    }
+}
 
 impl khora_sdk::khora_data::scene::StampSource for ProjectStamps<'_> {
     fn stamp(
         &self,
         id: AssetUUID,
     ) -> std::result::Result<khora_sdk::khora_data::scene::SceneRecord, String> {
-        self.0
-            .lock()
-            .map_err(|_| "the project VFS is poisoned".to_owned())?
-            .stamp_record(id)
+        self.stamps()?.stamp(id)
+    }
+
+    fn stamp_now(
+        &self,
+        id: AssetUUID,
+    ) -> std::result::Result<khora_sdk::khora_data::scene::SceneRecord, String> {
+        self.stamps()?.stamp_now(id)
     }
 }

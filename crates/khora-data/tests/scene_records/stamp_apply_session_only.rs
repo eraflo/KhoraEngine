@@ -79,7 +79,7 @@ fn crate_with_made_lid(id: AssetUUID) -> (Library, World, EntityId) {
 fn apply_to_stamp_reporting_reports_a_mesh_made_in_code_it_cannot_write() {
     let id = AssetUUID::new();
     let (library, world, lid) = crate_with_made_lid(id);
-    let imprint = imprint_of(&world, lid, &library).expect("an imprint");
+    let imprint = imprint_of(&world, lid).expect("an imprint");
 
     let (_, left_out) = apply_to_stamp_reporting(&world, &imprint, &StampApply::Imprint, &library)
         .expect("the imprint applies");
@@ -101,7 +101,7 @@ fn apply_to_stamp_reporting_reports_a_mesh_made_in_code_it_cannot_write() {
 fn applying_a_mesh_made_in_code_alone_is_refused_as_session_only() {
     let id = AssetUUID::new();
     let (library, world, lid) = crate_with_made_lid(id);
-    let imprint = imprint_of(&world, lid, &library).expect("an imprint");
+    let imprint = imprint_of(&world, lid).expect("an imprint");
 
     let refused = apply_to_stamp_reporting(
         &world,
@@ -153,7 +153,7 @@ fn applying_an_authored_field_beside_a_made_one_writes_it() {
             spares: vec![AssetRef::Made(AssetUUID::new())],
         },
     ));
-    let imprint = imprint_of(&world, lid, &library).expect("an imprint");
+    let imprint = imprint_of(&world, lid).expect("an imprint");
 
     let (applied, _) = apply_to_stamp_reporting(
         &world,

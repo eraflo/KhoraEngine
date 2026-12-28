@@ -304,12 +304,13 @@ pub(crate) fn stop_play(
             (id, problem.clone())
         })
         .collect();
+    let stamps = world.stamps();
     let ticket = loads.file(
         world.inner_world_mut(),
         khora_sdk::khora_data::scene::loading::LoadKind::Replace(
             khora_sdk::khora_data::scene::loading::SceneSource::Bytes(Arc::from(snapshot)),
         ),
-        Arc::new(khora_sdk::khora_data::scene::NoStamps),
+        stamps,
     );
     state.restoring = Some(ticket);
     log::info!("Play mode: stopped - restoring the scene");

@@ -14,6 +14,7 @@
 
 //! Test support shared by the editor's test modules.
 
+pub(crate) mod followed_stamps;
 pub(crate) mod gltf_fixture;
 pub(crate) mod painted;
 pub(crate) mod project_index;

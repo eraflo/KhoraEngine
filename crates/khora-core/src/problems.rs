@@ -96,6 +96,12 @@ pub enum ProblemSource {
     ///
     /// Scope: the project open, whose file was saved.
     Save,
+    /// The stamps whose edited file the live imprints could not follow, and
+    /// what following the others adapted.
+    ///
+    /// Scope: the world as it is now. One leaves once its stamp is followed,
+    /// or no imprint uses it.
+    Imprints,
     /// The engine's startup: the work it waited on that had not landed when
     /// its wait timed out.
     ///

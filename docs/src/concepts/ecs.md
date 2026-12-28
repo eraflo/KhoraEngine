@@ -142,7 +142,7 @@ with it on your behalf:
 | Provenance | Example | Offered in *Add Component* | Copied when an entity is duplicated | Saved |
 |---|---|---|---|---|
 | `Authored` (default) | `Transform`, `Collider` | yes | yes | in scenes |
-| `ToolAuthored` | `Parent`, set by dragging in the scene tree | no | yes | in scenes |
+| `ToolAuthored` | `Parent`, set by dragging in the scene tree; `Imprint` and `Member`, set by laying a [stamp](./stamps.md) | no | yes | in scenes |
 | `Derived` | `GlobalTransform`, recomputed from `Transform` and `Parent` | no | no | never |
 | `Runtime` | `PhysicsDebugData` | no | no | in game saves, if `resumable` |
 

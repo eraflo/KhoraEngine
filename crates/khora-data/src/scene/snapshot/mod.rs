@@ -20,19 +20,24 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 use khora_core::scene::SceneFile;
 use khora_core::script::{ErgonType, ScriptValue};
 
-use super::apply::{failure, prepare_pages, to_register, LoadFailure, Loaded, Prepared};
+use super::apply::{failure, prepare_pages, to_register, LoadFailure, Prepared};
 use super::capture::{capture_pages, scene_entities, SaveError, Saved, SessionValues};
 use super::component_registration::{ComponentRegistration, Kept};
 use super::declared::{kind_name, kind_named, nowhere, plan_fields, DeclaredLoad};
-use super::file::{check_format, encoding_of, scene_file};
+use super::encoding::CompactEncoding;
+use super::file::{check_format, encoding_of, read_scene_file, scene_file, write_scene_file};
+use super::loaded::Loaded;
 use super::page_plan::PagePlan;
 use super::positional::{from_positional, to_positional, write_varint};
 use super::record::{LoadReport, RecordError};
+use super::scene_record::SceneRecord;
 use super::session_only_read::SessionOnlyRead;
+use super::stamp;
 use crate::ecs::{ComponentKey, PackedField, SemanticDomain, World};
 
 /// The id a scene header names the snapshot encoding by.
@@ -40,22 +45,27 @@ pub const SNAPSHOT_ENCODING_ID: &str = "KH_SNAPSHOT_V1";
 
 /// The payload layout this module writes and reads.
 ///
-/// Version 2 adds the components declared while the engine runs, with their
-/// fields; version 1 still reads.
-const VERSION: u8 = 2;
+/// A snapshot is a cache of the build that wrote it: no other layout is read.
+const VERSION: u8 = 3;
 
-/// A table entry naming a Rust component, guarded by its fingerprint; layout 1's only kind.
+/// A table entry naming a Rust component, guarded by its fingerprint.
 const RUST_ENTRY: u8 = 0;
 /// A table entry describing a component declared while the engine runs.
 const DECLARED_ENTRY: u8 = 1;
 
 /// Writes every entity a scene of `world` holds, with its saved components, as a snapshot.
 ///
+/// The stamps its imprints were laid from go with it, as `stamps` gives them: one it
+/// cannot give is left out, and read from its file once the snapshot is back.
+///
 /// # Errors
 ///
 /// A component whose schema cannot be traced in full ([`SaveError::Unguarded`]),
 /// or a value that cannot be written by position.
-pub fn write_snapshot(world: &World) -> Result<SceneFile, SaveError> {
+pub fn write_snapshot(
+    world: &World,
+    stamps: &dyn super::StampSource,
+) -> Result<SceneFile, SaveError> {
     let entities = scene_entities(world);
     let (ids, pages) = capture_pages(
         world,
@@ -154,6 +164,16 @@ pub fn write_snapshot(world: &World) -> Result<SceneFile, SaveError> {
     write_varint(&mut payload, ids.len() as u64);
     for id in &ids {
         payload.extend_from_slice(&id.to_bits().to_le_bytes());
+    }
+    let laid = stamp::laid_in(world, stamps);
+    write_varint(&mut payload, laid.len() as u64);
+    for (id, record) in &laid {
+        let file = write_scene_file(record, &CompactEncoding)
+            .map_err(|error| SaveError::Encoding(error.to_string()))?
+            .to_bytes();
+        payload.extend_from_slice(id.as_bytes());
+        write_varint(&mut payload, file.len() as u64);
+        payload.extend_from_slice(&file);
     }
     write_varint(&mut payload, pages.len() as u64);
     for page in &pages {
@@ -293,6 +313,7 @@ fn prepare_parsed(
             }
         },
     )?;
+    prepared.stamps = snapshot.stamps;
     let used: Vec<String> = declared.keys().cloned().collect();
     prepared.set_register(to_register(&declared, used.iter().map(String::as_str)));
     Ok(prepared)
@@ -331,6 +352,8 @@ struct Snapshot<'p> {
     table: Vec<Entry>,
     entities: Vec<PersistentId>,
     pages: Vec<SnapshotPage<'p>>,
+    /// The stamps its imprints were laid from.
+    stamps: Vec<(AssetUUID, SceneRecord)>,
 }
 
 impl<'p> Snapshot<'p> {
@@ -342,9 +365,9 @@ impl<'p> Snapshot<'p> {
             at: 0,
         };
         let version = input.byte()?;
-        if !(1..=VERSION).contains(&version) {
+        if version != VERSION {
             return Err(format!(
-                "snapshot layout {version}, this engine reads up to {VERSION}"
+                "snapshot layout {version}, this engine reads layout {VERSION}"
             ));
         }
 
@@ -353,13 +376,7 @@ impl<'p> Snapshot<'p> {
         let mut table = Vec::with_capacity(count);
         for _ in 0..count {
             let name = input.text()?;
-            // Layout 1 lists Rust components only, with no entry kind.
-            let kind = if version == 1 {
-                RUST_ENTRY
-            } else {
-                input.byte()?
-            };
-            table.push(match kind {
+            table.push(match input.byte()? {
                 RUST_ENTRY => Entry::Rust(registration_for(name, input.u64_le()?)?),
                 DECLARED_ENTRY => {
                     let domain = SemanticDomain::ALL
@@ -413,6 +430,19 @@ impl<'p> Snapshot<'p> {
             entities.push(PersistentId::from_bits(input.u64_le()?));
         }
 
+        // An id, and a file's length.
+        let count = input.count(17)?;
+        let mut stamps = Vec::with_capacity(count);
+        for _ in 0..count {
+            let id = input.uuid()?;
+            let len = input.count(1)?;
+            let record = SceneFile::from_bytes(input.take(len)?)
+                .map_err(|error| format!("{error:?}"))
+                .and_then(|file| read_scene_file(&file).map_err(|error| error.to_string()))
+                .map_err(|error| format!("the stamp {id} it was laid from: {error}"))?;
+            stamps.push((id, record));
+        }
+
         let count = input.count(3)?;
         let mut pages = Vec::with_capacity(count);
         for _ in 0..count {
@@ -462,6 +492,7 @@ impl<'p> Snapshot<'p> {
             table,
             entities,
             pages,
+            stamps,
         })
     }
 }
@@ -550,6 +581,12 @@ impl<'p> Input<'p> {
         let mut array = [0; 8];
         array.copy_from_slice(self.take(8)?);
         Ok(u64::from_le_bytes(array))
+    }
+
+    fn uuid(&mut self) -> Result<AssetUUID, String> {
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(self.take(16)?);
+        Ok(AssetUUID::from_bytes(bytes))
     }
 
     fn varint(&mut self) -> Result<u64, String> {

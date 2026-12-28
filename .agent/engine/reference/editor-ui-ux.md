@@ -26,14 +26,15 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   `StampApplyScope::{Field, Component, Imprint}` queued as `EditorRequest::ApplyToStamp`
   on `EditorState::requests`, the one typed queue every panel asks the app through.
 - Detect / revert: `ops/stamp_overrides/mod.rs` (`json_overrides`, `reverted`, `revert_imprint`).
-  Apply: `commands/stamp.rs` → `khora_data::scene::apply_to_stamp`. Imprint-wide revert:
+  Apply: `commands/stamp.rs` → `khora_data::scene::apply_to_stamp`, which writes the file alone: the engine's
+  `imprint_follow` brings the imprints on. The project's stamps are read through `ProjectVfs::stamps()`. Imprint-wide revert:
   `revert_to_stamp` in `app/mod.rs`.
 - UI: `widgets/inspector/imprint_band.rs` (one line under the header: stamp link + "Apply all" /
   "Revert all"), `card.rs` (component Apply/Revert, `Icon::ApplyToStamp` / `Icon::Revert`), `walker.rs`
   + `tabs.rs` (per-field Revert, "Revert to stamp" menu).
 - **Never overrides:** the imprint root's `Transform.translation` / `rotation` (they place the imprint)
-  and the `Imprint` link itself (also the root's `Parent`) — excluded in both the editor
-  (`PLACEMENT`, `LINK`) and `stamp/overrides.rs`.
+  and the links themselves, `Imprint` and `Member` (also the root's `Parent`) — excluded in both the editor
+  (`PLACEMENT`, `LINKS`) and `stamp/overrides.rs`.
 
 ## Asset kinds in the editor
 - A kind's look is the kind's own: `icon` and `plural` keys of `register_asset_kind!`, read by

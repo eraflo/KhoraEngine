@@ -117,12 +117,12 @@ fn hints_leave_a_scene_record_as_it_is_without_them() {
 #[test]
 fn hints_leave_a_snapshot_byte_identical() {
     let mut src = declared_world();
-    let plain = write_snapshot(&src.world)
+    let plain = write_snapshot(&src.world, &khora_data::scene::NoStamps)
         .unwrap_or_else(|e| panic!("the snapshot failed: {e}"))
         .to_bytes();
 
     give_hints(&mut src.world);
-    let hinted = write_snapshot(&src.world)
+    let hinted = write_snapshot(&src.world, &khora_data::scene::NoStamps)
         .unwrap_or_else(|e| panic!("the snapshot failed: {e}"))
         .to_bytes();
 

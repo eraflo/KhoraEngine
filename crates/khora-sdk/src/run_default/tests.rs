@@ -471,6 +471,12 @@ pub(crate) fn scene_bytes(entities: &[&str]) -> Vec<u8> {
 /// The bytes of a scene holding [`WATCHMAN`], running the `Counter` its
 /// scripts under `scripts` declare. The scene carries the declaration.
 fn scene_with_a_counter(scripts: &Path) -> Vec<u8> {
+    scene_running(scripts, "Counter", &[])
+}
+
+/// The bytes of a scene holding [`WATCHMAN`] running `behavior`, declared under
+/// `scripts`, with `fields` as its values.
+fn scene_running(scripts: &Path, behavior: &str, fields: &[(&str, ScriptValue)]) -> Vec<u8> {
     use khora_io::script::declarations::{apply_declarations, DeclaredComponents};
     use khora_io::script::project_compiler::ProjectCompiler;
 
@@ -482,13 +488,13 @@ fn scene_with_a_counter(scripts: &Path) -> Vec<u8> {
         &compiled.declarations,
     );
     assert!(
-        report.registered.contains(&"Counter".to_owned()),
-        "the counter's module declares `Counter`: {report:?}"
+        report.registered.contains(&behavior.to_owned()),
+        "the scripts declare `{behavior}`: {report:?}"
     );
     let entity = world.spawn((Transform::identity(), Name::new(WATCHMAN)));
     world
-        .add_declared_component(entity, "Counter", &[])
-        .expect("`Counter` attaches");
+        .add_declared_component(entity, behavior, fields)
+        .expect("the behaviour attaches");
     world
         .inner_world_mut()
         .mark_authored(entity)
@@ -1630,6 +1636,127 @@ fn the_default_scene_expands_its_imprints_from_the_games_stamps() {
             |engine| names(engine) == ["Crate"],
         );
     }
+}
+
+/// A behaviour laying the stamp `egg` in the world every few frames.
+const NEST: &str = "behavior Nest {
+    Stamp? egg;
+    int ticks = 0;
+    void Update(float dt) {
+        ticks += 1;
+        if (ticks % 5 == 1) { Spawn(egg, at: Vec3(1.0, 0.0, 0.0)); }
+    }
+}";
+
+/// The names the imprints of the running world bear, each once, and how many imprints there are.
+fn imprint_names<A: EngineApp>(engine: &mut EngineCore<A>) -> (Vec<String>, usize) {
+    use crate::khora_data::ecs::Imprint;
+
+    let world = engine.game_world_mut().expect("bootstrapped");
+    let mut names: Vec<String> = world
+        .query::<(&Imprint, &Name)>()
+        .map(|(_, name)| name.as_str().to_owned())
+        .collect();
+    let count = names.len();
+    names.sort();
+    names.dedup();
+    (names, count)
+}
+
+/// **A script's spawns and a scene lay one revision of a stamp**, whatever its
+/// file became in between. Announced, the edit reaches all of them in one frame.
+#[test]
+fn a_script_and_a_scene_lay_one_revision_of_a_stamp_whose_file_changed() {
+    use crate::khora_core::asset::{kinds, NamedAsset};
+    use crate::khora_core::script::ScriptAsset;
+    use crate::khora_data::scene::loading::{LoadKind, SceneSource};
+    use crate::khora_data::scene::StampLibrary;
+
+    const STAMP: &str = "stamps/crate.kstamp";
+    let stamp = AssetUUID::new_v5(STAMP);
+    let game = GameDir::new("one-stamp-revision");
+    game.asset(STAMP, &stamp_bytes("Crate"));
+    game.asset("scripts/nest.erg", NEST.as_bytes());
+    let egg = ScriptValue::Asset(ScriptAsset::new(NamedAsset::asset(stamp, kinds::STAMP)));
+    let scripts = game.path().join("assets").join("scripts");
+    game.asset(
+        DEFAULT_SCENE,
+        &scene_running(&scripts, "Nest", &[("egg", egg)]),
+    );
+    let mut engine = runtime_engine(game.path(), opening(DEFAULT_SCENE));
+    frames_until(&mut engine, "the script spawned no crate", |engine| {
+        imprint_names(engine) == (vec!["Crate".to_owned()], 1)
+    });
+
+    game.asset(STAMP, &stamp_bytes("Crate Mk2"));
+    let resources = &engine.runtime().resources;
+    let library = resources.get::<StampLibrary>().expect("the stamp library");
+    let library = Arc::clone(&library.0);
+    let hub: Arc<SceneLoadHub> = resource(&engine, "the scene loads");
+    let scene = scene_with_an_imprint(STAMP, &stamp_bytes("Crate"));
+    let ticket = hub.file(
+        engine
+            .game_world_mut()
+            .expect("bootstrapped")
+            .inner_world_mut(),
+        LoadKind::Add(SceneSource::Bytes(Arc::from(scene))),
+        library,
+    );
+    let mut landed = false;
+    frames_until(&mut engine, "the scene or a spawn did not land", |engine| {
+        let (names, count) = imprint_names(engine);
+        assert_eq!(names, ["Crate"], "two revisions of one stamp are laid");
+        if let Some(outcome) = hub.take_outcome(ticket) {
+            outcome.expect("the scene loads");
+            landed = true;
+        }
+        landed && count >= 4
+    });
+
+    served(&engine)
+        .lock()
+        .expect("the service's lock")
+        .invalidate(&stamp);
+    frames_until(&mut engine, "the edit reached no imprint", |engine| {
+        let (names, _) = imprint_names(engine);
+        assert_eq!(names.len(), 1, "two revisions side by side: {names:?}");
+        names == ["Crate Mk2"]
+    });
+}
+
+/// **A game saved and loaded beside a newer stamp lays the revision the world
+/// stands on**, the edit announced but not followed; then the imprints follow it.
+#[test]
+fn a_game_loaded_beside_a_newer_stamp_lays_the_revision_its_world_stands_on() {
+    const STAMP: &str = "stamps/crate.kstamp";
+    let game = GameDir::new("game-beside-a-newer-stamp");
+    let scene = scene_with_an_imprint(STAMP, &stamp_bytes("Crate"));
+    game.asset(STAMP, &stamp_bytes("Crate"));
+    game.asset(DEFAULT_SCENE, &scene);
+    let mut engine = runtime_engine(game.path(), opening(DEFAULT_SCENE));
+    let one = |name: &str| (vec![name.to_owned()], 1);
+    frames_until(&mut engine, "the scene did not land", |engine| {
+        imprint_names(engine) == one("Crate")
+    });
+
+    game.asset(STAMP, &stamp_bytes("Crate Mk2"));
+    served(&engine)
+        .lock()
+        .expect("the service's lock")
+        .invalidate(&AssetUUID::new_v5(STAMP));
+    let level = AssetUUID::new_v5(DEFAULT_SCENE);
+    let base = crate::SceneFile::from_bytes(&scene).expect("the scene reads");
+    let world = engine.game_world_mut().expect("bootstrapped");
+    let save = world
+        .save_game(level, &base, SerializationGoal::EditorInterchange)
+        .expect("the game saves");
+    world
+        .load_game(&save, level, &base)
+        .expect("the game loads");
+    assert_eq!(imprint_names(&mut engine), one("Crate"));
+    frames_until(&mut engine, "the edit was not followed", |engine| {
+        imprint_names(engine) == one("Crate Mk2")
+    });
 }
 
 /// The runtime app, watched: whether a ticket was in flight each time the

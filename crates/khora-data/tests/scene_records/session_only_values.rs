@@ -499,7 +499,7 @@ fn applying_an_imprint_with_a_mesh_made_in_code_keeps_the_stamps_mesh() {
     let id = AssetUUID::new();
     let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
     let (world, _, lid, _) = level_with_made_lid(stamp.member, id, &library);
-    let imprint = khora_data::scene::imprint_of(&world, lid, &library).expect("an imprint");
+    let imprint = khora_data::scene::imprint_of(&world, lid).expect("an imprint");
 
     let applied = khora_data::scene::apply_to_stamp(
         &world,

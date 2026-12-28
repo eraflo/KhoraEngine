@@ -39,10 +39,11 @@ use std::path::Path;
 
 /// Serializes the whole world in memory, for Stop to restore.
 ///
-/// Returns an empty `Vec` on failure: Stop then leaves the live state in
+/// The stamps its imprints were laid from go with it, so that an edit of one made
+/// while playing reaches them once restored. Returns an empty `Vec` on failure: Stop then leaves the live state in
 /// place, better than a panic mid-play.
 pub fn snapshot_scene(world: &GameWorld) -> Vec<u8> {
-    let svc = SerializationService::new();
+    let svc = SerializationService::with_stamps(world.stamps());
     match svc.save_world(world.inner_world(), SerializationGoal::FastestLoad) {
         Ok(scene) => scene.to_bytes(),
         Err(e) => {
@@ -92,12 +93,9 @@ pub(crate) fn save_scene_in_project_reporting(
     rel_path: &Path,
     goal: SerializationGoal,
 ) -> Option<Vec<ReportEntry>> {
-    // Imprints are written as links to their stamps, read through
-    // the project's shared reader: no lock held while a stamp decodes, the
-    // files as they are now.
-    let service = SerializationService::with_stamps(std::sync::Arc::new(
-        khora_sdk::ReaderStamps::new(pvfs.assets().reader()),
-    ));
+    // Imprints are written as links to their stamps, against the stamps
+    // they were laid from: a file edited since overrides nothing.
+    let service = SerializationService::with_stamps(std::sync::Arc::new(pvfs.stamps()));
     let saved = service.save_world_reporting(world.inner_world(), goal);
     let (scene_file, left_out) = match saved {
         Ok(saved) => saved,
@@ -188,10 +186,8 @@ pub fn load_scene_in_project_with_report(
         }
     };
 
-    // Imprints are expanded from their stamps as they are now.
-    let service = SerializationService::new();
-    let stamps = khora_sdk::ReaderStamps::new(pvfs.assets().reader());
-    let loaded = service.replace_world_with(&scene_file, world.inner_world_mut(), &stamps);
+    let service = SerializationService::with_stamps(std::sync::Arc::new(pvfs.stamps()));
+    let loaded = service.replace_world(&scene_file, world.inner_world_mut());
     match loaded {
         Ok(report) => {
             log_report(rel_path_fwd_slash, &report);
@@ -281,7 +277,7 @@ pub(crate) fn scene_in_project(
         }
     }
     let reader = pvfs.assets().reader();
-    let stamps = std::sync::Arc::new(khora_sdk::ReaderStamps::new(std::sync::Arc::clone(&reader)));
+    let stamps = std::sync::Arc::new(pvfs.stamps());
     Some((
         SceneSource::Fetch(std::sync::Arc::new(ProjectScene { reader, uuid })),
         stamps,

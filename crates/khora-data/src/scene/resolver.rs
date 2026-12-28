@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
-use super::apply::Loaded;
+use super::loaded::Loaded;
 use super::record::{EntityRef, RecordError, ReferenceReader, ReportEntry, ReportKind};
 
 /// Resolves the references a record holds to the ids reserved for this load.

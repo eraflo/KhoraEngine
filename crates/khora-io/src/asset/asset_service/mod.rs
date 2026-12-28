@@ -76,6 +76,8 @@ pub struct AssetService {
     pub(super) served: HashSet<AssetUUID>,
     /// The assets whose bytes changed, for the engine to replace its copies.
     pub(super) feed: ChangeFeed,
+    /// The file each asset the index lists no more was last listed at.
+    pub(super) unlisted: HashMap<AssetUUID, String>,
     /// The assets, by uuid and type, whose last decode as that type failed.
     ///
     /// Forgotten for an asset when its file, or a file it reads, changes, and
@@ -141,6 +143,7 @@ impl AssetService {
             containers: Containers::default(),
             served: HashSet::new(),
             feed: ChangeFeed::default(),
+            unlisted: HashMap::new(),
             failed: HashSet::new(),
             queue: DecodeQueue::default(),
             inserters: HashMap::new(),
@@ -378,11 +381,31 @@ impl AssetService {
     pub fn reindex(&mut self, index_bytes: &[u8]) -> Result<()> {
         let new_index =
             AssetIndex::new(index_bytes).context("Failed to decode replacement VFS index bytes")?;
-        self.reader_mut().index = Arc::new(new_index);
+        let former = std::mem::replace(&mut self.reader_mut().index, Arc::new(new_index));
+        let index = &self.reader.index;
+        self.unlisted
+            .retain(|uuid, _| index.get_metadata(uuid).is_none());
+        let gone = former.iter_all().filter(|metadata| {
+            let uuid = &metadata.uuid;
+            index.get_metadata(uuid).is_none()
+        });
+        self.unlisted.extend(gone.map(|metadata| {
+            let file = khora_core::asset::asset_key(&metadata.source_path);
+            (metadata.uuid, file)
+        }));
         self.failed.clear();
+        self.feed.note_reindexed();
         // Every decode in flight read the old index.
         self.queue.outdate_all();
         Ok(())
+    }
+
+    /// Returns the file of the asset `uuid`, as the index lists it, or last did.
+    pub(crate) fn file_of(&self, uuid: &AssetUUID) -> Option<String> {
+        let listed = self.reader.index.get_metadata(uuid);
+        listed
+            .map(|metadata| khora_core::asset::asset_key(&metadata.source_path))
+            .or_else(|| self.unlisted.get(uuid).cloned())
     }
 
     /// Returns whether the last decode of `uuid`, as any type, failed and nothing changed since.

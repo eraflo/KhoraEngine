@@ -515,9 +515,9 @@ behavior Turret {
   For a strict add or replace, use the verbs on the entity it returns:
   `s.Add(C { … })` refuses a component the stamp has, `s.Remove(C)` then
   `s.Add(C { … })` replaces it whole.
-- An imprint spawned in play is saved in a game save flattened, with its link:
-  it reloads as the stamp was when it was saved. How a save keeps such imprints
-  is being redesigned.
+- An imprint spawned in play is saved in a game save as a link and its differences, as in a
+  scene; running, it follows its stamp's file. See
+  [Stamps](../concepts/stamps.md#an-edited-stamp-reaches-its-imprints).
 - **A turn that faults applies nothing** of what it queued in that frame — its
   writes, spawns, removals and events — and the ids it reserved go back unspent.
 - `Set`, `Add`, `Remove`, `Get`, `Has`, `Spawn` and `SetMaterial` are reserved: no

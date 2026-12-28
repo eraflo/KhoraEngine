@@ -330,7 +330,7 @@ fn applying_to_a_nested_imprint_writes_the_inner_stamp() {
     let nested = PersistentId::within(id(&world, tower_root), tower.turret_root);
     let barrel = entity(&world, PersistentId::within(nested, turret.barrel));
     transform_mut(&mut world, barrel).translation.x = 7.0;
-    let imprint = imprint_of(&world, barrel, &library).expect("the barrel is the turret's");
+    let imprint = imprint_of(&world, barrel).expect("the barrel is the turret's");
     assert_eq!(imprint.stamp, turret_stamp);
 
     let written = apply_to_stamp(

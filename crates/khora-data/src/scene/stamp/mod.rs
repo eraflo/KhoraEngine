@@ -23,47 +23,56 @@ use std::collections::{HashMap, HashSet};
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
-use khora_core::scene::SceneFile;
 
-use super::apply::{apply, prepare_given, readings, Applied, Identity, LoadFailure};
-use super::capture::{capture_subtree_in_session, capture_subtree_reporting, SaveError};
+use super::apply::LoadFailure;
+use super::capture::SaveError;
 use super::declared::described;
-use super::encoding::CompactEncoding;
 use super::entity_refs::parent_in;
-use super::file::{read_scene_file, write_scene_file};
 use super::pages::{components_of, owned, Pages};
 use super::record::{
     to_record, EntityRef, LoadReport, Record, ReferenceWriter, ReportEntry, ReportKind,
 };
 use super::save::{about_what_loads, sheet_between};
 use super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
-use super::session_only_read::SessionOnlyRead;
-use super::sheet::{about, Sheet};
-use crate::ecs::{Imprint, SerializableImprint, World};
+use super::sheet::{about, named_by};
+use crate::ecs::{Imprint, Member, SerializableImprint, SerializableMember};
 
 mod catalog;
-mod except;
-mod library;
+mod follow;
+mod laying;
 mod loops;
+mod membership;
 mod overrides;
 mod rekey;
+mod revisions;
 mod siblings;
 mod sources;
 mod stamp_asset;
+mod subtree;
 
 pub use catalog::StampCatalog;
-pub use library::StampLibrary;
+pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
+pub use laying::{lay_stamp, lay_stamp_at};
 use loops::{hung_in, undo_moves};
-pub use overrides::{
-    apply_to_stamp, apply_to_stamp_reporting, imprint_of, stamp_world, ImprintOf, StampApply,
-};
+pub(super) use membership::laid_in;
+pub use membership::{detach_imprint, imprint_of};
+pub use overrides::{apply_to_stamp, apply_to_stamp_reporting, stamp_world, ImprintOf, StampApply};
 use rekey::{members, moved_record, rekeyed};
+pub use revisions::StampRevisions;
 use siblings::{children_of, orders, restore};
-use sources::{Except, ReadOnce};
+use sources::{AsFiled, ReadOnce};
+pub use sources::{LaidStamps, StampLibrary};
 pub use stamp_asset::StampAsset;
+pub use subtree::{
+    copy_subtree, instantiate_subtree, serialize_stamp, serialize_stamp_reporting,
+    serialize_subtree, serialize_subtree_reporting,
+};
 
 /// The registered name of the component linking an imprint root to its stamp.
 const LINK: &str = "Imprint";
+
+/// The registered name of the component tying a member to its imprint.
+const MEMBER: &str = "Member";
 
 /// Where the stamps a record links to are read from.
 pub trait StampSource {
@@ -71,7 +80,27 @@ pub trait StampSource {
     ///
     /// # Errors
     /// Why the stamp cannot be read.
+    ///
+    /// Read through a running world's [`LaidStamps`], the revision its imprints
+    /// were laid from, whatever the file holds since.
     fn stamp(&self, id: AssetUUID) -> Result<SceneRecord, String>;
+
+    /// Returns the record of the stamp `id` as its file stands now.
+    ///
+    /// Read off the frame, or by a save: it may wait for the file.
+    ///
+    /// # Errors
+    /// Why the stamp cannot be read.
+    fn stamp_now(&self, id: AssetUUID) -> Result<SceneRecord, String> {
+        self.stamp(id)
+    }
+
+    /// Takes the stamps a restored snapshot's imprints were laid from.
+    ///
+    /// Nothing to do for a source that holds no revision.
+    fn restore(&self, stamps: Vec<(AssetUUID, SceneRecord)>) {
+        let _ = stamps;
+    }
 }
 
 /// A source with no stamp at all: every link is missing.
@@ -112,18 +141,40 @@ fn read_stamp(
     Ok(record)
 }
 
-fn link_to(stamp: AssetUUID) -> Record {
-    struct NoEntities;
-    impl ReferenceWriter for NoEntities {
-        fn write_entity(&mut self, _entity: EntityId) -> EntityRef {
-            EntityRef::Outside
-        }
+/// Writes every entity as the one it holds.
+struct Only(EntityRef);
+
+impl ReferenceWriter for Only {
+    fn write_entity(&mut self, _entity: EntityId) -> EntityRef {
+        self.0
     }
+}
+
+fn link_to(stamp: AssetUUID) -> Record {
+    let link = SerializableImprint::from(Imprint { stamp });
+    to_record(&link, &mut Only(EntityRef::Outside)).unwrap_or(Record::Asset(stamp))
+}
+
+/// Returns the `Member` tying the stamp's own entity `slot` to the imprint rooted at `root`.
+fn tie_to(root: PersistentId, slot: PersistentId) -> Option<Record> {
+    let member = Member {
+        slot,
+        ..Member::default()
+    };
     to_record(
-        &SerializableImprint::from(Imprint { stamp }),
-        &mut NoEntities,
+        &SerializableMember::from(member),
+        &mut Only(EntityRef::Id(root)),
     )
-    .unwrap_or(Record::Asset(stamp))
+    .ok()
+}
+
+/// Returns the root a `Member` ties its entity to.
+fn tied_to(member: &Record) -> Option<PersistentId> {
+    let Record::Struct { fields, .. } = member else {
+        return None;
+    };
+    let (_, root) = fields.iter().find(|(name, _)| name == "root")?;
+    named_by(root)
 }
 
 fn linked(value: &Record) -> Option<AssetUUID> {
@@ -166,6 +217,16 @@ fn stamp_under(
     let mut rows = rows_of(&expanded);
     if let Some(components) = rows.get_mut(&root) {
         components.retain(|(name, _)| name != LINK);
+    }
+    // Over whatever the file says: only where an entity is laid tells what
+    // imprint it is part of. A nested imprint wrote its own members' already.
+    for slot in &record.entities {
+        let components = rows.entry(map[slot]).or_default();
+        components.retain(|(name, _)| name != MEMBER);
+        if *slot != stamp_root {
+            let tie = tie_to(root, *slot);
+            components.extend(tie.map(|tie| (MEMBER.to_owned(), tie)));
+        }
     }
     Ok((
         record_from(expanded.entities.clone(), rows, &[&expanded]),
@@ -348,12 +409,16 @@ pub fn collapse_reporting(
     stamps: &dyn StampSource,
     left_out: &[ReportEntry],
 ) -> Result<(SceneRecord, Vec<ReportEntry>), SaveError> {
-    let names_a_link = |page: &PageRecord| page.components.iter().any(|name| name == LINK);
-    if !record.pages.iter().any(names_a_link) {
+    let ties = |page: &PageRecord| {
+        let mut names = page.components.iter();
+        names.any(|name| name == LINK || name == MEMBER)
+    };
+    if !record.pages.iter().any(ties) {
         return Ok((record.clone(), Vec::new()));
     }
     let stamps = ReadOnce::new(stamps);
-    let rows = rows_of(record);
+    let mut rows = rows_of(record);
+    untie_strangers(&mut rows);
     let position: HashMap<PersistentId, usize> = record
         .entities
         .iter()
@@ -361,16 +426,19 @@ pub fn collapse_reporting(
         .map(|(at, id)| (*id, at))
         .collect();
     let mut report = Vec::new();
-    let mut whole = |root: PersistentId, failure: LoadFailure| {
+    let written_whole = |root: PersistentId, failure: LoadFailure| {
         let reason = failure.message;
-        report.push(about(root, None, ReportKind::WrittenWhole { reason }));
+        about(root, None, ReportKind::WrittenWhole { reason })
     };
     let mut copies: Vec<Copy> = Vec::new();
     for root in &record.entities {
         let Some(stamp) = rows.get(root).and_then(|held| link_of(held)) else {
             continue;
         };
-        match members(stamp, *root, &stamps, &mut Stack::new()) {
+        // Compared with the stamp as it was laid, whatever its file holds since:
+        // only one whose file does not read is not linked to.
+        let filed = members(stamp, *root, &AsFiled(&stamps), &mut Stack::new());
+        match filed.and_then(|_| members(stamp, *root, &stamps, &mut Stack::new())) {
             Ok(members) => copies.push(Copy {
                 root: *root,
                 stamp,
@@ -380,11 +448,12 @@ pub fn collapse_reporting(
                     .filter(|id| position.contains_key(id))
                     .collect(),
             }),
-            Err(failure) => whole(*root, failure),
+            Err(failure) => report.push(written_whole(*root, failure)),
         }
     }
     if copies.is_empty() {
-        return Ok((record.clone(), report));
+        let whole = record_from(record.entities.clone(), rows, &[record]);
+        return Ok((whole, report));
     }
     // Outermost only: an imprint inside another is part of its differences.
     let nested: HashSet<PersistentId> = copies
@@ -393,6 +462,8 @@ pub fn collapse_reporting(
         .copied()
         .collect();
     copies.retain(|copy| !nested.contains(&copy.root));
+    // An imprint inside one written whole is a link that says itself what it is part of.
+    let holders: HashSet<PersistentId> = report.iter().filter_map(|entry| entry.entity).collect();
 
     let scene = children_of(&record.entities, &rows);
     let mut taken: HashSet<PersistentId> = HashSet::new();
@@ -401,9 +472,9 @@ pub fn collapse_reporting(
         // Expanded only to compare the imprint against: nothing is loaded
         // from it, so what reading it adapted is not reported.
         let base = match stamp_under(copy.stamp, copy.root, &stamps, &mut Stack::new()) {
-            Ok((base, _)) => base,
+            Ok((base, _)) => untied(&base),
             Err(failure) => {
-                whole(copy.root, failure);
+                report.push(written_whole(copy.root, failure));
                 continue;
             }
         };
@@ -414,6 +485,13 @@ pub fn collapse_reporting(
             .collect();
         if let Some(components) = now.get_mut(&copy.root) {
             components.retain(|(name, _)| name != LINK);
+        }
+        for (id, components) in &mut now {
+            components.retain(|(name, value)| {
+                name != MEMBER
+                    || (*id == copy.root
+                        && tied_to(value).is_some_and(|holder| holders.contains(&holder)))
+            });
         }
         let mut in_order: Vec<PersistentId> = copy.members.iter().copied().collect();
         in_order.sort_by_key(|id| position[id]);
@@ -456,6 +534,29 @@ pub fn collapse_reporting(
     Ok((collapsed, report))
 }
 
+/// Takes off the `Member` of each entity tied to a root `rows` holds no imprint at.
+fn untie_strangers(rows: &mut HashMap<PersistentId, Vec<(String, Record)>>) {
+    let roots: HashSet<PersistentId> = rows
+        .iter()
+        .filter(|(_, held)| link_of(held).is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    for components in rows.values_mut() {
+        components.retain(|(name, value)| {
+            name != MEMBER || tied_to(value).is_some_and(|root| roots.contains(&root))
+        });
+    }
+}
+
+/// Returns `record` without any `Member`: laying an imprint writes them again.
+fn untied(record: &SceneRecord) -> SceneRecord {
+    let mut rows = rows_of(record);
+    for components in rows.values_mut() {
+        components.retain(|(name, _)| name != MEMBER);
+    }
+    record_from(record.entities.clone(), rows, &[record])
+}
+
 /// An imprint found in a record, and those of its members the record holds.
 struct Copy {
     root: PersistentId,
@@ -469,232 +570,5 @@ fn link_of(components: &[(String, Record)]) -> Option<AssetUUID> {
     linked(link)
 }
 
-/// Brings `record` into `world` through `bring`, under fresh ids.
-///
-/// Returns its entities' new ids, in its order, and what the load adapted. Plain
-/// entities and imprint roots take new authored ids; members take the ids derived
-/// from their imprint's new root.
-fn bring_fresh(
-    world: &mut World,
-    record: &SceneRecord,
-    stamps: &dyn StampSource,
-    bring: fn(&mut World, &SceneRecord, Identity) -> Result<Applied, LoadFailure>,
-) -> Result<(Vec<PersistentId>, LoadReport), LoadFailure> {
-    let stamps = ReadOnce::new(stamps);
-    let mut map: HashMap<PersistentId, PersistentId> = record
-        .entities
-        .iter()
-        .chain(record.pages.iter().flat_map(|page| page.rows.iter()))
-        .chain(record.imprints.iter().map(|imprint| &imprint.root))
-        .map(|id| (*id, PersistentId::random_authored()))
-        .collect();
-    let fresh = moved_record(record, &mut map, &stamps, &mut Stack::new())?;
-    let expanded = expand(&fresh, &stamps)?;
-    let applied = bring(world, &expanded, Identity::Keep)?;
-    Ok((fresh.entities, applied.report))
-}
-
-/// Brings `stamp` into `world` as a new linked imprint and returns its root.
-///
-/// The root takes a fresh authored id; members take ids derived from it.
-///
-/// # Errors
-/// The stamp cannot be expanded; `world` is then left as it was.
-pub fn lay_stamp(
-    world: &mut World,
-    stamp: AssetUUID,
-    stamps: &dyn StampSource,
-) -> Result<EntityId, LoadFailure> {
-    let root = PersistentId::random_authored();
-    let expanded = expand(&one_imprint(root, stamp), stamps)?;
-    apply(world, &expanded, Identity::Keep)?;
-    world
-        .entity_with_id(root)
-        .ok_or_else(|| failed(format!("the stamp {stamp} brought no root")))
-}
-
-/// Brings `record`, a copy made within this session, into `world`, atomically.
-///
-/// A value only the session holds (a mesh made in code) is kept, as a snapshot
-/// keeps it: the record never left the session.
-fn apply_in_session(
-    world: &mut World,
-    record: &SceneRecord,
-    identity: Identity,
-) -> Result<Applied, LoadFailure> {
-    let (catalog, hold) = readings(world, record.entities.len());
-    let prepared = prepare_given(
-        &catalog,
-        hold,
-        record,
-        super::kept::Kept::Scene,
-        None,
-        SessionOnlyRead::Kept,
-    )?;
-    Ok(prepared.commit(world, identity))
-}
-
-/// Returns a record holding only an unchanged imprint of `stamp` rooted at `root`.
-fn one_imprint(root: PersistentId, stamp: AssetUUID) -> SceneRecord {
-    SceneRecord {
-        declared: Vec::new(),
-        entities: vec![root],
-        pages: Vec::new(),
-        imprints: vec![ImprintRecord {
-            root,
-            stamp,
-            sheet: Sheet::default(),
-        }],
-    }
-}
-
-/// Brings `stamp` into `world` as a new linked imprint rooted at the reserved `entity`.
-///
-/// The root takes a fresh created identity, its members ids within it.
-/// Returns every entity of the imprint, in the stamp's order.
-///
-/// # Errors
-/// `entity` is not an id the world's reserver handed out and nothing committed,
-/// or the stamp cannot be expanded. `world` is then left as it was.
-pub fn lay_stamp_at(
-    world: &mut World,
-    entity: EntityId,
-    stamp: AssetUUID,
-    stamps: &dyn StampSource,
-) -> Result<Vec<EntityId>, LoadFailure> {
-    world.settle_reservations();
-    let reserved = world.nowhere_entity() != Some(entity)
-        && !world.contains(entity)
-        && world.reserver().is_handed(entity);
-    if !reserved {
-        return Err(failed(format!(
-            "{entity:?} is no id this world reserved for a spawn"
-        )));
-    }
-    // A created identity, as every entity the game brings into being has.
-    let root = world.next_created_id();
-    let expanded = expand(&one_imprint(root, stamp), stamps)?;
-    let prepared = super::apply::prepare_at(world, &expanded, (root, entity))?;
-    let made = prepared.reserved();
-    prepared.commit(world, Identity::Keep);
-    world.count_created_ids();
-    // Committed: no spawn may take it again, and the frame's end does not
-    // give it back.
-    world.reserver().take_handed(entity);
-    Ok(made)
-}
-
-/// Returns `root` and everything under it as the bytes of a scene file.
-///
-/// An imprint inside is written as a link to its stamp, read from
-/// `stamps`, or whole when the stamp cannot be read.
-///
-/// # Errors
-/// The subtree cannot be captured or collapsed, or the file cannot be encoded.
-pub fn serialize_subtree(
-    world: &World,
-    root: EntityId,
-    stamps: &dyn StampSource,
-) -> Result<Vec<u8>, SaveError> {
-    serialize_subtree_reporting(world, root, stamps).map(|(bytes, _)| bytes)
-}
-
-/// Does [`serialize_subtree`] for the file of the stamp `written`.
-///
-/// An imprint of `written`, or of a stamp containing it, is written whole,
-/// never as a link to the file it is written into.
-///
-/// # Errors
-/// As [`serialize_subtree`].
-pub fn serialize_stamp(
-    world: &World,
-    root: EntityId,
-    written: AssetUUID,
-    stamps: &dyn StampSource,
-) -> Result<Vec<u8>, SaveError> {
-    serialize_stamp_reporting(world, root, written, stamps).map(|(bytes, _)| bytes)
-}
-
-/// Does [`serialize_subtree`], and returns what the file left out and the imprints written whole.
-///
-/// # Errors
-/// As [`serialize_subtree`].
-pub fn serialize_subtree_reporting(
-    world: &World,
-    root: EntityId,
-    stamps: &dyn StampSource,
-) -> Result<(Vec<u8>, Vec<ReportEntry>), SaveError> {
-    let (record, mut report) = capture_subtree_reporting(world, root)?;
-    let (record, whole) = collapse_reporting(&record, stamps, &report)?;
-    report.extend(whole);
-    write_scene_file(&record, &CompactEncoding)
-        .map(|file| (file.to_bytes(), report))
-        .map_err(|error| SaveError::Encoding(error.to_string()))
-}
-
-/// Does [`serialize_stamp`], and returns what the file left out.
-///
-/// # Errors
-/// As [`serialize_stamp`].
-pub fn serialize_stamp_reporting(
-    world: &World,
-    root: EntityId,
-    written: AssetUUID,
-    stamps: &dyn StampSource,
-) -> Result<(Vec<u8>, Vec<ReportEntry>), SaveError> {
-    serialize_subtree_reporting(
-        world,
-        root,
-        &Except {
-            source: stamps,
-            written,
-        },
-    )
-}
-
-/// Copies `root` and everything under it within `world`, and returns the copy's root and its report.
-///
-/// The copy takes fresh ids, and an imprint inside it is copied as an
-/// imprint of the same stamp, read from `stamps`. It never leaves the
-/// session, so it keeps what only the session holds (a mesh made in code), as
-/// a snapshot does; [`serialize_subtree`], which writes a file, leaves it out.
-///
-/// # Errors
-/// The subtree cannot be captured or brought in; `world` is then left as it was.
-pub fn copy_subtree(
-    world: &mut World,
-    root: EntityId,
-    stamps: &dyn StampSource,
-) -> Result<(EntityId, LoadReport), LoadFailure> {
-    let record =
-        capture_subtree_in_session(world, root).map_err(|error| failed(error.to_string()))?;
-    // An imprint inside is copied as an imprint of the same stamp.
-    let record = collapse(&record, stamps).map_err(|error| failed(error.to_string()))?;
-    let (ids, report) = bring_fresh(world, &record, stamps, apply_in_session)?;
-    let copy = ids
-        .first()
-        .and_then(|root| world.entity_with_id(*root))
-        .ok_or_else(|| failed("the subtree holds no entity".to_owned()))?;
-    Ok((copy, report))
-}
-
-/// Brings a subtree written by [`serialize_subtree`] into `world` and returns its root.
-///
-/// Plain entities and imprint roots take new authored ids; an imprint's
-/// members take the ids derived from its new root.
-///
-/// # Errors
-/// The bytes are not a scene file, its record does not read or cannot be
-/// brought in, or it holds no entity. `world` is then left as it was.
-pub fn instantiate_subtree(
-    world: &mut World,
-    bytes: &[u8],
-    stamps: &dyn StampSource,
-) -> Result<EntityId, LoadFailure> {
-    let file = SceneFile::from_bytes(bytes).map_err(|error| failed(format!("{error:?}")))?;
-    let record = read_scene_file(&file).map_err(|error| failed(error.to_string()))?;
-    let (ids, _) = bring_fresh(world, &record, stamps, apply)?;
-    ids.first()
-        .and_then(|root| world.entity_with_id(*root))
-        .ok_or_else(|| failed("the stamp holds no entity".to_owned()))
-}
+#[cfg(test)]
+mod tests;

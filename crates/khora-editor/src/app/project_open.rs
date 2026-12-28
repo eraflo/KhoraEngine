@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use khora_sdk::editor_ui::AssetEntry;
 use khora_sdk::editor_ui::{EditorRequest, SceneInProject, TrustAnswer};
 use khora_sdk::khora_core::scene::LoadTicket;
+use khora_sdk::khora_data::scene::StampRevisions;
 use khora_sdk::{GameWorld, Runtime};
 
 use crate::project_vfs::ProjectVfs;
@@ -26,10 +27,11 @@ use crate::{git, hot_reload, scene_io};
 
 /// The sources of the problems the editor files of the project it holds: they leave with the project.
 ///
-/// What a rename left aside, and what the last save of a file of the
-/// project left out. What the last load reported (`Load`) describes the open
+/// The stamps its imprints could not follow, what a rename left aside, and
+/// what the last save of a file of the project left out. What the last load reported (`Load`) describes the open
 /// scene and leaves with it, as every scope says on `ProblemSource`.
-const PROJECT_SOURCES: [khora_sdk::khora_core::problems::ProblemSource; 2] = [
+const PROJECT_SOURCES: [khora_sdk::khora_core::problems::ProblemSource; 3] = [
+    khora_sdk::khora_core::problems::ProblemSource::Imprints,
     khora_sdk::khora_core::problems::ProblemSource::Leftover,
     khora_sdk::khora_core::problems::ProblemSource::Save,
 ];
@@ -419,6 +421,10 @@ pub(crate) fn land_opened_project(
         }
     };
     pvfs.index_with(Arc::clone(indexes));
+    // Before any scene of it is filed: its imprints are laid from them.
+    if let Some(revisions) = runtime.resources.get::<Arc<StampRevisions>>() {
+        pvfs.read_stamps_through(Arc::clone(revisions));
+    }
     reclaim_leftovers(&mut pvfs, runtime);
     let entries: Vec<AssetEntry> = hot_reload::collect_asset_entries(&pvfs);
     let dirs = pvfs.list_dirs();

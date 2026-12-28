@@ -284,15 +284,34 @@ each piece is put into the level's component, read whole by today's type, taken 
 an imprint is copied, `stamp/rekey.rs`). `steps_to_leaf` cuts an inspector path at its leaf. A new math type that is saved goes in `WHOLE_STRUCTS`.
 
 **Stamp links** (`stamp/`). An imprint root carries `Imprint { stamp: AssetUUID }`
-(`ToolAuthored`); members are keyed `within(root, inner)`. A record keeps an imprint as an
+(`ToolAuthored`); members are keyed `within(root, inner)` and carry `Member { root, slot }`, written by the
+expansion (`tie_to`), left out of scenes and stamps, kept by a snapshot: `imprint_of(world, entity)` reads no stamp.
+`detach_imprint` takes both off an outermost imprint. A record keeps an imprint as an
 `ImprintRecord { root, stamp, sheet: Sheet }` — `collapse` on save, `expand` on load (the stamp as
-it is now, then the sheet on top). Its `orders` are of the whole scene (`stamp/siblings.rs`), restored once for all
+the source gives it, then the sheet on top). Its `orders` are of the whole scene (`stamp/siblings.rs`), restored once for all
 imprints. A linked scene needs a `StampSource` (`AssetStamps` reads them
 through `AssetService`); without one, `NoStamps` makes the load fail, and saves are written expanded. A
 missing stamp or a stamp containing itself refuses the load; an imprint whose stamp is unreadable at save time is
 written whole, its link kept, reported `WrittenWhole` (`collapse_reporting`). A `.kstamp` is a compact scene file of the subtree (`serialize_subtree`,
 `serialize_stamp` — never a link to itself). Spawn with `lay_stamp` (linked) or
 `instantiate_subtree`.
+
+**One revision per stamp** (`stamp/revisions.rs`, `StampRevisions`, an `Arc` runtime resource). A running world reads
+its stamps through `LaidStamps { source, revisions }`: `stamp` is the revision its imprints were laid from,
+`stamp_now` the file. Never hand a running world's lay, save or inspection a raw source: a file edited since would read
+as differences of every imprint. A save collapses against the held one; `apply_to_stamp` refuses a newer file.
+**Following** (`stamp/follow/`; `khora-io/src/systems/imprint_follow.rs` at `Boundary`, after `scene_intake`):
+`asset_reload` calls `note_changed`, `file_follow` files a `FollowRequest`, the `loading` family prepares it (kind
+"follows"), `commit` moves every imprint at once, or nothing. `scene/reconcile/` (`Reconciliation::between`, `commit`)
+does `(W ⊖ from) ⊕ to` where the two records differ, and keeps every surviving `EntityId`; an untouched imprint takes
+steps computed off the frame. The invariant: a follow gives the world that `collapse` then `expand` beside the new files
+would open as. Entities of the world's own under a member that goes become roots; two imprints that close a loop
+together take that whole path (`follow/whole.rs`). An imprint whose stamps are not all held (it was written whole) is
+left alone until a save links it again; one inside it follows by itself. What could not follow is `ProblemSource::Imprints`,
+tried again at the next change or reindex. A stamp is read, never served by the asset service: `take_changed_stamps`
+maps a changed file, a lost announcement or a reindex to the stamps held. A scene load leases the revisions'
+generation with the catalogue's: one read before a follow is filed again. A snapshot (layout 3) carries the revisions its
+imprints stand on (`Prepared::take_stamps`); a replace restores them, stale, and the follow brings them on.
 
 **Inspector overrides** (apply / revert). Data side: `stamp/overrides.rs` (`imprint_of`, `stamp_world`,
 `apply_to_stamp`, `StampApply`). Editor side: `khora-editor/src/ops/stamp_overrides/mod.rs`

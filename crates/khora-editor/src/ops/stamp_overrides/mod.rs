@@ -33,9 +33,9 @@ use khora_sdk::prelude::ecs::EntityId;
 use khora_sdk::{ComponentRegistration, GameWorld};
 use serde_json::Value;
 
-/// The component that links an imprint root to its stamp: the link, not
-/// a value of the imprint.
-const LINK: &str = "Imprint";
+/// The components that link an imprint to its stamp, its root and its
+/// members: the links, not values of the imprint.
+const LINKS: [&str; 2] = ["Imprint", "Member"];
 
 /// The fields of an imprint root's `Transform` that place the imprint in
 /// its scene rather than describe the stamp: no override of it.
@@ -238,7 +238,7 @@ pub fn inspect_stamp(
     entity: EntityId,
     stamps: &dyn StampSource,
 ) -> Option<InspectedImprint> {
-    let imprint = imprint_of(world.inner_world(), entity, stamps)?;
+    let imprint = imprint_of(world.inner_world(), entity)?;
     let scratch = stamp_world(world.inner_world(), &imprint, stamps).ok()?;
     inspect_against(world.inner_world(), entity, &imprint, &scratch)
 }
@@ -262,7 +262,10 @@ pub(crate) fn inspect_against(
     let mut stamp_json = Vec::new();
     for reg in inventory::iter::<ComponentRegistration> {
         // What the engine derives is rebuilt, never authored: no override.
-        if !reg.is_saved() || reg.type_name == LINK || (is_root && reg.type_name == "Parent") {
+        if !reg.is_saved()
+            || LINKS.contains(&reg.type_name)
+            || (is_root && reg.type_name == "Parent")
+        {
             continue;
         }
         let live = (reg.to_json)(world, entity);
@@ -354,7 +357,10 @@ pub fn revert_imprint(world: &World, imprint: &ImprintOf, scratch: &World) -> Ve
         };
         let is_root = member == imprint.root;
         for reg in inventory::iter::<ComponentRegistration> {
-            if !reg.is_saved() || reg.type_name == LINK || (is_root && reg.type_name == "Parent") {
+            if !reg.is_saved()
+                || LINKS.contains(&reg.type_name)
+                || (is_root && reg.type_name == "Parent")
+            {
                 continue;
             }
             let type_name = reg.type_name.to_owned();

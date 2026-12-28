@@ -19,6 +19,7 @@ pub mod asset_index_intake;
 pub mod asset_intake;
 pub mod asset_reload;
 pub mod asset_resolver;
+pub mod imprint_follow;
 pub mod scene_intake;
 pub mod script_compile_intake;
 pub mod shader_hot_reload;

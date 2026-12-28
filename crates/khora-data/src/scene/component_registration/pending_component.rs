@@ -29,4 +29,11 @@ pub trait PendingComponent: Send {
     ///
     /// When the world cannot add the component to `entity`, with the world's reason.
     fn commit(self: Box<Self>, world: &mut World, entity: EntityId) -> Result<(), String>;
+
+    /// Writes the component over the one `entity` holds, or adds it.
+    ///
+    /// # Errors
+    ///
+    /// As [`commit`](Self::commit).
+    fn replace(self: Box<Self>, world: &mut World, entity: EntityId) -> Result<(), String>;
 }

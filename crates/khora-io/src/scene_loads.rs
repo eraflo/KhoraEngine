@@ -35,7 +35,9 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::record::{LoadReport, ReportEntry};
-use khora_data::scene::{LoadCatalog, LoadFailure, Prepared, StampSource};
+use khora_data::scene::{
+    FollowRequest, LoadCatalog, LoadFailure, Prepared, StampRevisions, StampSource,
+};
 
 use crate::serialization::{SerializationService, SerializationServiceError};
 
@@ -65,6 +67,8 @@ struct Tickets {
     /// Withdrawn while in flight: prepared, they land nothing.
     cancelled: HashSet<LoadTicket>,
     landed: HashMap<LoadTicket, LoadOutcome>,
+    /// The revisions' generation each load in flight read its stamps at.
+    read_at: HashMap<LoadTicket, u64>,
 }
 
 /// The scene loads in flight: the requests filed, what they are prepared
@@ -78,15 +82,18 @@ pub struct SceneLoadHub {
     target: Mutex<Option<Arc<Target>>>,
     // Whole after every write: read through the poison.
     tickets: Mutex<Tickets>,
+    /// The stamps the world's imprints were laid from.
+    revisions: Arc<StampRevisions>,
 }
 
 impl SceneLoadHub {
-    fn new() -> Self {
+    fn new(revisions: Arc<StampRevisions>) -> Self {
         Self {
             requests: Channel::bounded(LOAD_BACKLOG, WhenFull::Reject),
             next: AtomicU64::new(1),
             target: Mutex::new(None),
             tickets: Mutex::new(Tickets::default()),
+            revisions,
         }
     }
 
@@ -141,6 +148,7 @@ impl SceneLoadHub {
             if !tickets.pending.remove(&ticket) {
                 return;
             }
+            tickets.read_at.remove(&ticket);
             let waiting = tickets.waiting.remove(&ticket);
             if waiting.is_none() {
                 tickets.cancelled.insert(ticket);
@@ -212,7 +220,21 @@ impl SceneLoadHub {
     pub(crate) fn land(&self, ticket: LoadTicket, outcome: LoadOutcome) {
         let mut tickets = self.tickets.lock_recovered();
         tickets.pending.remove(&ticket);
+        tickets.read_at.remove(&ticket);
         tickets.landed.insert(ticket, outcome);
+    }
+
+    /// Returns whether the load `ticket` read a stamp's revision that gave way since.
+    ///
+    /// Landed, its imprints would stand on another revision than the world's.
+    pub(crate) fn is_outdated(&self, ticket: LoadTicket) -> bool {
+        let read_at = self.tickets.lock_recovered().read_at.get(&ticket).copied();
+        read_at.is_some_and(|read_at| read_at != self.revisions.generation())
+    }
+
+    /// Returns the stamps the world's imprints were laid from.
+    pub fn revisions(&self) -> &Arc<StampRevisions> {
+        &self.revisions
     }
 
     fn target(&self) -> Option<Arc<Target>> {
@@ -229,6 +251,16 @@ impl SceneLoading for SceneLoadHub {
             requests: self.requests.clone(),
             request: again,
         });
+        // Withdrawn already: nothing is read for it, its stamps are of no use.
+        if self.tickets.lock_recovered().cancelled.contains(&ticket) {
+            let prepared = PreparedLoad {
+                ticket,
+                replaces,
+                outcome: Err("the load was withdrawn".to_owned()),
+                refile: None,
+            };
+            return (prepared, None);
+        }
         let Some(target) = self.target() else {
             let prepared = PreparedLoad {
                 ticket,
@@ -242,6 +274,7 @@ impl SceneLoading for SceneLoadHub {
             .hold
             .take()
             .unwrap_or_else(|| target.reserver.hold());
+        let read_at = self.revisions.generation();
         // A fetch or a decoder that panics fails this load alone: its outcome
         // is filed, so the loads filed after it are not held back for it.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -261,11 +294,21 @@ impl SceneLoading for SceneLoadHub {
         if let Err(message) = &outcome {
             log::warn!("scene load {}: {message}", ticket.0);
         }
-        // A change of the world's components before the boundary turns it
-        // down, and it is prepared again against them.
+        {
+            let mut tickets = self.tickets.lock_recovered();
+            if tickets.pending.contains(&ticket) {
+                tickets.read_at.insert(ticket, read_at);
+            }
+        }
+        // A change of the world's components, or of the stamps its imprints
+        // stand on, before the boundary turns it down: it is prepared again.
         let prepared_against = target.catalog.generation();
         let generation = Arc::clone(&target.generation);
-        let lease = Lease::new(move || generation.load(Ordering::Acquire) == prepared_against);
+        let revisions = Arc::clone(&self.revisions);
+        let lease = Lease::new(move || {
+            generation.load(Ordering::Acquire) == prepared_against
+                && revisions.generation() == read_at
+        });
         let prepared = PreparedLoad {
             ticket,
             replaces,
@@ -326,13 +369,25 @@ fn failed(message: String) -> LoadFailure {
 
 /// Installs in `runtime` a [`SceneLoadHub`], its request channel and its [`SceneLoading`].
 ///
-/// The hub is held as `Arc<SceneLoadHub>` for the hosts that file loads.
-/// Replaces nothing installed.
+/// The hub is held as `Arc<SceneLoadHub>` for the hosts that file loads. With it come
+/// the [`StampRevisions`] its loads lay imprints from, a host's own when it
+/// installed one, and the channel their follows are filed on. Replaces nothing installed.
 pub fn install_scene_loading(runtime: &mut Runtime) {
     if runtime.resources.get::<Arc<SceneLoadHub>>().is_some() {
         return;
     }
-    let hub = Arc::new(SceneLoadHub::new());
+    let revisions = match runtime.resources.get::<Arc<StampRevisions>>() {
+        Some(own) => Arc::clone(own),
+        None => {
+            let revisions = Arc::new(StampRevisions::new());
+            runtime.resources.insert(Arc::clone(&revisions));
+            revisions
+        }
+    };
+    // One follow is under way at most.
+    let follows = Channel::<FollowRequest>::bounded(1, WhenFull::Reject);
+    runtime.resources.insert(follows);
+    let hub = Arc::new(SceneLoadHub::new(revisions));
     runtime.resources.insert(hub.requests.clone());
     let loading: Arc<dyn SceneLoading> = Arc::clone(&hub) as Arc<dyn SceneLoading>;
     runtime.resources.insert(loading);

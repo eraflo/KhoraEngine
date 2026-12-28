@@ -18,9 +18,20 @@
 use std::sync::{Arc, Mutex};
 
 use khora_core::Runtime;
-use khora_data::scene::{StampCatalog, StampLibrary};
+use khora_data::scene::{LaidStamps, StampCatalog, StampLibrary, StampRevisions};
 use khora_io::asset::AssetService;
 use khora_io::serialization::{stamp_catalog, AssetStamps};
+
+/// Returns the stamps `assets` holds, each as the running world's imprints were laid from it.
+///
+/// Read through the revisions `runtime` holds, the ones the scene loads read through.
+pub(crate) fn laid(runtime: &Runtime, assets: &Arc<Mutex<AssetService>>) -> Arc<LaidStamps> {
+    let revisions = runtime.resources.get::<Arc<StampRevisions>>();
+    Arc::new(LaidStamps {
+        source: Arc::new(AssetStamps::new(Arc::clone(assets))),
+        revisions: revisions.cloned().unwrap_or_default(),
+    })
+}
 
 /// Makes the stamps `assets` holds the ones a running game's scripts spawn.
 ///
@@ -28,12 +39,11 @@ use khora_io::serialization::{stamp_catalog, AssetStamps};
 /// `Spawn` is checked against, keeping either the runtime already has, and
 /// fills the catalog from the same asset index.
 pub fn install(runtime: &mut Runtime, assets: Arc<Mutex<AssetService>>) {
-    let resources = &mut runtime.resources;
-    if resources.get::<StampLibrary>().is_none() {
-        resources.insert(StampLibrary(Arc::new(AssetStamps::new(Arc::clone(
-            &assets,
-        )))));
+    if runtime.resources.get::<StampLibrary>().is_none() {
+        let library = StampLibrary(laid(runtime, &assets));
+        runtime.resources.insert(library);
     }
+    let resources = &mut runtime.resources;
     if resources.get::<StampCatalog>().is_none() {
         resources.insert(StampCatalog::new());
     }

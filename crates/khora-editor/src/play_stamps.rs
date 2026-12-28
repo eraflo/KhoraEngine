@@ -22,57 +22,89 @@ use std::sync::{Arc, Mutex, TryLockError};
 
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::sync::LockExt;
-use khora_sdk::khora_data::scene::{SceneRecord, StampCatalog, StampSource};
+use khora_sdk::khora_data::scene::{SceneRecord, StampCatalog, StampRevisions, StampSource};
 
 use crate::project_vfs::ProjectVfs;
 
 /// The open project's stamps, or none before one opens.
+///
+/// Each as the scene's imprints were laid from it, whatever its file holds since.
 #[derive(Default)]
-pub struct PlayStamps(Mutex<Option<Arc<Mutex<ProjectVfs>>>>);
+pub struct PlayStamps(Mutex<Option<Followed>>);
 
 impl PlayStamps {
     /// Follows `open`, the project open now, and keeps `catalog` to its stamps.
     ///
     /// It does so however the project was opened; nothing changes while it
-    /// stays the one followed.
-    pub fn follow(&self, open: Option<&Arc<Mutex<ProjectVfs>>>, catalog: &StampCatalog) {
+    /// stays the one followed. Its stamps are read through `revisions`, which
+    /// then hold none of the project followed before.
+    pub fn follow(
+        &self,
+        open: Option<&Arc<Mutex<ProjectVfs>>>,
+        catalog: &StampCatalog,
+        revisions: &Arc<StampRevisions>,
+    ) {
         let mut followed = self.0.lock_recovered();
         let same = match (followed.as_ref(), open) {
-            (Some(followed), Some(open)) => Arc::ptr_eq(followed, open),
+            (Some(followed), Some(open)) => Arc::ptr_eq(&followed.project, open),
             (None, None) => true,
             _ => false,
         };
         if same {
             return;
         }
-        *followed = open.cloned();
+        *followed = open.map(|open| Followed {
+            project: Arc::clone(open),
+            revisions: Arc::clone(revisions),
+        });
         match open {
-            Some(open) => open.lock_recovered().follow_stamp_catalog(catalog.clone()),
-            None => catalog.replace(std::iter::empty()),
+            Some(open) => open
+                .lock_recovered()
+                .follow_stamps(catalog.clone(), Arc::clone(revisions)),
+            None => {
+                catalog.replace(std::iter::empty());
+                revisions.clear();
+            }
         }
+    }
+
+    fn followed(&self) -> Result<Followed, String> {
+        let followed = self.0.lock_recovered().clone();
+        followed.ok_or_else(|| "no project is open".to_owned())
     }
 }
 
 impl StampSource for PlayStamps {
     fn stamp(&self, id: AssetUUID) -> Result<SceneRecord, String> {
-        let open = self
-            .0
-            .lock_recovered()
-            .clone()
-            .ok_or_else(|| "no project is open".to_owned())?;
-        // Tried, not waited for: the frame boundary must never stall on — or,
-        // on its own thread, deadlock against — an editor action holding the
-        // project. A spawn refused here is logged, and nothing is made.
-        let pvfs = match open.try_lock() {
-            Ok(pvfs) => pvfs,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err("the project is busy: the editor is reading or writing it".to_owned())
-            }
-        };
-        let record = khora_sdk::read_stamp(&mut pvfs.assets(), id);
-        record
+        let followed = self.followed()?;
+        followed.revisions.as_laid(id, || {
+            // Tried, not waited for: the frame boundary must never stall on — or,
+            // on its own thread, deadlock against — an editor action holding the
+            // project. A spawn refused here is logged, and nothing is made.
+            let source = match followed.project.try_lock() {
+                Ok(project) => project.stamps().source,
+                Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().stamps().source,
+                Err(TryLockError::WouldBlock) => {
+                    let busy = "the project is busy: the editor is reading or writing it";
+                    return Err(busy.to_owned());
+                }
+            };
+            source.stamp_now(id)
+        })
     }
+
+    /// Read off the frame: it waits for the project.
+    fn stamp_now(&self, id: AssetUUID) -> Result<SceneRecord, String> {
+        let source = self.followed()?.project.lock_recovered().stamps().source;
+        source.stamp_now(id)
+    }
+}
+
+/// The project followed, and the revisions its stamps are read through.
+#[derive(Clone)]
+struct Followed {
+    project: Arc<Mutex<ProjectVfs>>,
+    revisions: Arc<StampRevisions>,
 }
 
 #[cfg(test)]
@@ -82,12 +114,14 @@ mod tests {
 
     use khora_sdk::khora_data::ecs::World;
     use khora_sdk::khora_data::scene::{
-        capture_subtree, write_scene_file, CompactEncoding, StampCatalog, StampSource,
+        capture_subtree, write_scene_file, CompactEncoding, StampCatalog, StampRevisions,
+        StampSource,
     };
     use khora_sdk::prelude::ecs::*;
     use khora_sdk::MetricsRegistry;
 
     use super::PlayStamps;
+    use crate::project_stamps::ProjectStamps;
     use crate::project_vfs::ProjectVfs;
 
     /// A project on disk holding one stamp, removed when dropped.
@@ -135,12 +169,13 @@ mod tests {
     fn the_project_opened_next_is_the_one_whose_stamps_spawn() {
         let (first, second) = (project("Crate"), project("Barrel"));
         let (stamps, catalog) = (PlayStamps::default(), StampCatalog::new());
+        let revisions = Arc::new(StampRevisions::new());
 
-        stamps.follow(Some(&first.vfs), &catalog);
+        stamps.follow(Some(&first.vfs), &catalog, &revisions);
         let crate_stamp = only_stamp(&catalog);
         assert!(stamps.stamp(crate_stamp).is_ok());
 
-        stamps.follow(Some(&second.vfs), &catalog);
+        stamps.follow(Some(&second.vfs), &catalog, &revisions);
         let barrel = only_stamp(&catalog);
         assert_ne!(barrel, crate_stamp, "the catalog is the second project's");
         assert!(stamps.stamp(barrel).is_ok());
@@ -158,7 +193,8 @@ mod tests {
     fn the_same_project_opened_again_is_followed_anew() {
         let first = project("Chest");
         let (stamps, catalog) = (PlayStamps::default(), StampCatalog::new());
-        stamps.follow(Some(&first.vfs), &catalog);
+        let revisions = Arc::new(StampRevisions::new());
+        stamps.follow(Some(&first.vfs), &catalog, &revisions);
         let chest = only_stamp(&catalog);
 
         let copy = |to: &str| {
@@ -173,7 +209,7 @@ mod tests {
             ProjectVfs::open(first.root.clone(), Arc::new(MetricsRegistry::new()))
                 .expect("the project opens again"),
         ));
-        stamps.follow(Some(&reopened), &catalog);
+        stamps.follow(Some(&reopened), &catalog, &revisions);
 
         let held = catalog.snapshot();
         assert_eq!(held.len(), 2, "the stamp written meanwhile: {held:?}");
@@ -195,14 +231,33 @@ mod tests {
         );
     }
 
+    /// **Another project opened leaves no stamp of the one before**: two projects
+    /// may give one id to two stamps, and a stamp held would be laid for the other.
+    #[test]
+    fn another_project_opened_forgets_the_stamps_held_of_the_one_before() {
+        let (first, second) = (project("Keg"), project("Urn"));
+        let (stamps, catalog) = (PlayStamps::default(), StampCatalog::new());
+        let revisions = Arc::new(StampRevisions::new());
+        stamps.follow(Some(&first.vfs), &catalog, &revisions);
+        let keg = only_stamp(&catalog);
+        ProjectStamps(&first.vfs)
+            .stamp(keg)
+            .expect("the project's stamp reads");
+        assert!(revisions.holds(keg), "a stamp read is held");
+
+        stamps.follow(Some(&second.vfs), &catalog, &revisions);
+        assert!(!revisions.holds(keg), "the next project holds its stamp");
+    }
+
     #[test]
     fn with_no_project_open_nothing_spawns() {
         let first = project("Lamp");
         let (stamps, catalog) = (PlayStamps::default(), StampCatalog::new());
-        stamps.follow(Some(&first.vfs), &catalog);
+        let revisions = Arc::new(StampRevisions::new());
+        stamps.follow(Some(&first.vfs), &catalog, &revisions);
         let lamp = only_stamp(&catalog);
 
-        stamps.follow(None, &catalog);
+        stamps.follow(None, &catalog, &revisions);
 
         assert!(catalog.snapshot().is_empty());
         assert!(stamps.stamp(lamp).is_err());

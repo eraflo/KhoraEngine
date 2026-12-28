@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
-use khora_data::ecs::{Children, World};
+use khora_data::ecs::{Children, Imprint, Member, World};
 use khora_data::scene::record::Record;
 use khora_data::scene::{
     apply, capture_world, Applied, CompactEncoding, ComponentRegistration, Identity,
@@ -60,6 +60,7 @@ mod lazy_identity;
 mod load_limits;
 mod loops_through_an_imprint;
 mod markers;
+mod members;
 mod not_saved;
 mod pages;
 mod prepared_off_the_frame;
@@ -71,12 +72,15 @@ mod renames;
 mod reopened_worlds;
 mod retired_script_components;
 mod round_trip;
+mod running_nested_stamps;
+mod running_stamps;
 mod sample;
 mod save_against_edits;
 mod save_files;
 mod save_read_reports;
 mod save_renames_and_damage;
 mod saves;
+mod scenes_beside_a_newer_stamp;
 mod script_null_values;
 mod script_values_across_versions;
 mod session_identities;
@@ -89,6 +93,7 @@ mod snapshot;
 mod snapshot_bounds;
 mod snapshot_refusals;
 mod snapshot_schema;
+mod snapshots_with_stamps;
 mod stack_depth;
 mod stamp_apply;
 mod stamp_apply_references;
@@ -139,6 +144,18 @@ fn components_of(world: &World, entity: EntityId) -> BTreeMap<&'static str, serd
     saved_registrations()
         .filter_map(|reg| (reg.to_json)(world, entity).map(|json| (reg.type_name, json)))
         .collect()
+}
+
+/// What [`components_of`] gives, without a [`Member`] whose root holds no [`Imprint`].
+///
+/// Such a one ties its entity to nothing, and a save need not bring it back.
+fn components_kept(world: &World, entity: EntityId) -> BTreeMap<&'static str, serde_json::Value> {
+    let mut components = components_of(world, entity);
+    let member = world.get::<Member>(entity);
+    if !member.is_some_and(|member| world.get::<Imprint>(member.root).is_some()) {
+        components.remove("Member");
+    }
+    components
 }
 
 /// `value` with every entity of `map`'s keys replaced by the entity it maps to.
@@ -197,12 +214,12 @@ fn assert_same_world(src: &World, dst: &World, encoding: &str) {
             src.persistent_id(entity),
             "{encoding}: identity of {entity:?}"
         );
-        let expected: BTreeMap<_, _> = components_of(src, entity)
+        let expected: BTreeMap<_, _> = components_kept(src, entity)
             .into_iter()
             .map(|(name, json)| (name, remap(&json, &map)))
             .collect();
         assert_eq!(
-            components_of(dst, twin),
+            components_kept(dst, twin),
             expected,
             "{encoding}: components of {:?}",
             src.persistent_id(entity)

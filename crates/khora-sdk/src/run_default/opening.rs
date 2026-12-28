@@ -150,9 +150,7 @@ impl GameOpening {
         match found {
             Some((uuid, reader)) => {
                 // Its imprints come from the shipped stamps.
-                let stamps = Arc::new(khora_io::serialization::AssetStamps::new(Arc::clone(
-                    &self.assets,
-                )));
+                let stamps = world.stamps();
                 let ticket = self.loads.file(
                     world.inner_world_mut(),
                     LoadKind::Replace(SceneSource::Fetch(Arc::new(GameScene { reader, uuid }))),

@@ -18,6 +18,7 @@ use khora_core::asset::{
     AssetUUID, InlineMaterial, Material, ProceduralMesh, ProceduralMeshKind, StandardMaterial,
 };
 use khora_core::ecs::entity::EntityId;
+use khora_core::ecs::PersistentId;
 use khora_core::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
 use khora_core::physics::{BodyType, ColliderShape};
 use khora_core::renderer::api::gpu_scene::Mesh;
@@ -28,8 +29,8 @@ use khora_core::script::{
 use khora_core::ui::types::{UiFlexDirection, UiRect, UiVal};
 use khora_data::ecs::{
     ActiveEvents, AssetRef, AudioListener, AudioSource, BodyMotion, Camera, Collider, FieldKind,
-    GlobalTransform, Imprint, KinematicCharacterController, Light, Name, PackedField, RigidBody,
-    Tag, Transform, World,
+    GlobalTransform, Imprint, KinematicCharacterController, Light, Member, Name, PackedField,
+    RigidBody, Tag, Transform, World,
 };
 use khora_data::flow::companion::companion_row;
 use khora_data::ui::{
@@ -283,6 +284,15 @@ pub fn sample_world() -> (World, Sample) {
                 ]),
             ),
         ]),
+    );
+    // Another tool's mark: the guard is a part of the body's imprint.
+    add(
+        &mut world,
+        guard,
+        Member {
+            root: body,
+            slot: PersistentId::authored(7),
+        },
     );
     // Runtime: what the lane observed — a sequence frozen part-way with an
     // entity in a register. A game save keeps it; a scene never does.

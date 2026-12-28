@@ -24,12 +24,14 @@ use khora_core::ecs::PersistentId;
 
 use khora_core::ecs::ReservationHold;
 
-use super::component_registration::{
-    registration_named, ComponentRegistration, Kept, PendingComponent, StagedComponent,
-};
+use super::component_registration::{registration_named, Kept, StagedComponent};
 use super::declared::{plan, DeclaredLoad};
 use super::load_catalog::LoadCatalog;
+pub use super::load_failure::LoadFailure;
+use super::loaded::Loaded;
 use super::page_plan::{check_plans, PagePlan};
+pub use super::prepared::Prepared;
+pub(super) use super::prepared::{PreparedPage, Source, StagedRow};
 use super::record::{LoadReport, RecordError, ReferenceReader, ReportEntry, ReportKind};
 use super::resolver::Resolver;
 use super::retired::is_retired;
@@ -56,23 +58,6 @@ pub struct Applied {
     pub report: LoadReport,
 }
 
-/// Why a load brought nothing in.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoadFailure {
-    /// What went wrong.
-    pub message: String,
-    /// What the load had adapted before it stopped.
-    pub report: LoadReport,
-}
-
-impl std::fmt::Display for LoadFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for LoadFailure {}
-
 /// Brings `record` into `world`, atomically: on failure the world is left
 /// exactly as it was.
 ///
@@ -85,127 +70,6 @@ pub fn apply(
     identity: Identity,
 ) -> Result<Applied, LoadFailure> {
     Ok(prepare_in_place(world, record, Kept::Scene)?.commit(world, identity))
-}
-
-/// A record read and checked, its entities reserved, nothing added yet.
-///
-/// Hold it only as long as it takes to decide: until it is committed or
-/// abandoned, its ids are reserved in the world.
-#[must_use = "a prepared load holds reserved ids until it is committed or abandoned"]
-pub struct Prepared {
-    /// Every recorded entity and the id reserved for it, in record order.
-    pub(super) entities: Vec<(PersistentId, EntityId)>,
-    /// The id reserved before the load, which giving up does not release.
-    pub(super) given: Option<EntityId>,
-    pub(super) pages: Vec<PreparedPage>,
-    /// Declared components this world keeps in another domain than the file did.
-    ///
-    /// Attached once the pages are placed, each into its entity's page of the world's domain.
-    pub(super) moved: Vec<(EntityId, ComponentKey, Box<dyn PendingComponent>)>,
-    /// Each loaded child and its loaded parent, checked for cycles.
-    ///
-    /// A `Parent` naming an entity outside the record is not kept.
-    pub(super) hierarchy: LoadedHierarchy,
-    /// The declarations the file describes and the world does not have yet:
-    /// registered when the load commits, never before.
-    pub(super) register: Vec<RuntimeComponentDecl>,
-    pub(super) report: LoadReport,
-    /// What holds the reserved ids until the load commits them; dropped
-    /// with the load, it gives them back.
-    pub(super) hold: ReservationHold,
-    /// The generation of the catalogue the load was prepared against.
-    pub(super) generation: u64,
-    /// What the load was read from, to prepare it again should the world's
-    /// components change before it commits.
-    ///
-    /// `None` only for a load committed under the same borrow of the world it
-    /// was prepared with ([`apply`], an imprint), which nothing can
-    /// change in between.
-    pub(super) source: Option<Source>,
-}
-
-impl Prepared {
-    /// Returns the id reserved for each entity the load brings, in record order.
-    pub(crate) fn reserved(&self) -> Vec<EntityId> {
-        self.entities.iter().map(|(_, entity)| *entity).collect()
-    }
-
-    /// Returns the generation of the catalogue the load was prepared against.
-    ///
-    /// Older than [`World::load_catalog`]'s once the world's components changed.
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    /// Records what the load was read from, to prepare it again should its
-    /// world's components change before it commits.
-    pub(super) fn set_source(&mut self, source: Source) {
-        self.source = Some(source);
-    }
-
-    /// Sets the declarations to register when the load commits.
-    pub(super) fn set_register(&mut self, register: Vec<RuntimeComponentDecl>) {
-        self.register = register;
-    }
-}
-
-/// What a load was read from, shared rather than copied.
-#[derive(Clone)]
-pub(super) enum Source {
-    /// A record, kept as it keeps its components.
-    Record(Arc<SceneRecord>, Kept),
-    /// A snapshot file.
-    Snapshot(Arc<khora_core::scene::SceneFile>),
-}
-
-/// One page record, read: its signature and, per row, a value per column.
-pub(super) struct PreparedPage {
-    /// The page's components, sorted as CRPECS keys a page.
-    pub(super) signature: Vec<ComponentKey>,
-    /// Each row's entity and its values, one per signature component.
-    pub(super) rows: Vec<(EntityId, StagedRow)>,
-}
-
-/// One row's values, staged: a value per component of its page.
-pub(super) type StagedRow = Vec<(ComponentKey, Box<dyn PendingComponent>)>;
-
-/// A component a load reads: a Rust one, through its registration, or one
-/// declared while the engine runs, through the file's declaration.
-#[derive(Clone)]
-pub(super) enum Loaded {
-    /// A Rust component.
-    Rust(&'static ComponentRegistration),
-    /// A component declared while the engine runs.
-    Declared(Arc<DeclaredLoad>),
-}
-
-impl Loaded {
-    /// Returns its name.
-    pub(super) fn name(&self) -> &str {
-        match self {
-            Self::Rust(reg) => reg.type_name,
-            Self::Declared(load) => &load.name,
-        }
-    }
-
-    /// Returns its key in the world's pages.
-    pub(super) fn key(&self) -> ComponentKey {
-        match self {
-            Self::Rust(reg) => ComponentKey::Rust(reg.type_id),
-            Self::Declared(load) => load.key,
-        }
-    }
-
-    /// Returns whether this world keeps the declared component in another domain than the file did.
-    ///
-    /// Its values leave the page: each joins its entity's row of the world's
-    /// domain once the pages are placed.
-    pub(super) fn changes_domain(&self) -> bool {
-        match self {
-            Self::Rust(_) => false,
-            Self::Declared(load) => load.domain != load.file_domain,
-        }
-    }
 }
 
 /// Plans every component the record declares, refusing one named like a
@@ -682,6 +546,7 @@ pub(super) fn prepare_pages(
         hold,
         generation: world.generation(),
         source: None,
+        stamps: Vec::new(),
     })
 }
 

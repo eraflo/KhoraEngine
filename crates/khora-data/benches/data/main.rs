@@ -12,16 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The data layer's benchmarks, in one binary: queries, scene loads, and the
-//! script commands' writes. One binary links the crate and criterion once,
+//! The data layer's benchmarks, in one binary: queries, scene loads, the
+//! script commands' writes, and the imprints of an edited stamp. One binary links the crate and criterion once,
 //! where one per benchmark linked them each time.
 
 mod query;
 mod scene_load;
 mod script_commands;
+mod stamp_follow;
 
 criterion::criterion_main!(
     query::benches,
     scene_load::benches,
-    script_commands::benches
+    script_commands::benches,
+    stamp_follow::benches
 );

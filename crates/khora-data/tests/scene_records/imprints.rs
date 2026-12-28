@@ -169,8 +169,8 @@ fn a_scene_keeps_an_imprint_as_a_link() {
     assert!(scene.entities.contains(&level) && has_row(&scene, level));
 }
 
-/// An expanded scene can always be collapsed again — the ids say who belongs
-/// to which imprint — and collapsing it gives back the very record it was
+/// An expanded scene can always be collapsed again — each member names its
+/// imprint — and collapsing it gives back the very record it was
 /// expanded from. Expanded, it links to nothing and holds every member.
 #[test]
 fn collapsing_an_expanded_scene_gives_it_back() {

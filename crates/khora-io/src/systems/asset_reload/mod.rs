@@ -19,7 +19,8 @@
 //! name, and what the copies they name name in turn. The new value is decoded
 //! off the frame; until it lands, the last good copy keeps serving. An asset
 //! the index says is gone is dropped at once, named or not. The store's
-//! arrivals tell the residencies, which make the GPU copies again.
+//! arrivals tell the residencies, which make the GPU copies again. The stamps
+//! the live imprints were laid from are told apart: `imprint_follow` reads them.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,7 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::assets::{AssetValueRegistration, SharedNamedIndex};
 use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
+use khora_data::scene::StampRevisions;
 use khora_data::AssetStore;
 
 use crate::asset::{AssetService, RequestState};
@@ -46,9 +48,19 @@ fn asset_reload_system(
     // Steady state: one lock, an empty stream and nothing being decoded.
     // The assets changed before whose new value had not landed are looked
     // at again with the new changes.
+    let revisions = runtime.resources.get::<Arc<StampRevisions>>();
+    let known = revisions.map_or_else(Vec::new, |revisions| revisions.known());
     let changed = {
         let mut svc = service.lock_recovered();
         let mut changed = svc.take_changes();
+        let (stamps, reindexed) = svc.take_changed_stamps(known, &changed);
+        if let Some(revisions) = revisions {
+            revisions.note_changed(stamps);
+            // A stamp the index lacked may be listed now.
+            if reindexed {
+                revisions.retry_refused();
+            }
+        }
         changed.extend(svc.take_reloading());
         changed
     };

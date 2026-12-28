@@ -20,8 +20,8 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
-use super::apply::Loaded;
 use super::load_catalog::LoadCatalog;
+use super::loaded::Loaded;
 use crate::ecs::{ComponentKey, SemanticDomain};
 
 /// One page of a load, its names resolved.

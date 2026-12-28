@@ -377,7 +377,9 @@ never a project's only copy.
 `FastestLoad` falls back to a compact record where a snapshot cannot hold: a world
 holding a component no fingerprint can guard is saved as a compact record, with a
 warning, and `save_game` under `FastestLoad` writes a compact record. A snapshot is
-taken before imprints are collapsed into links, so it holds them expanded.
+taken before imprints are collapsed into links, so it holds them expanded, with the
+[revisions of the stamps](./stamps.md#an-edited-stamp-reaches-its-imprints) they were
+laid from.
 
 ## One service, one file format
 

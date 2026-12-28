@@ -473,6 +473,7 @@ fn gpu_copies_run_after_the_decodes_and_paced_takes_what_fits() {
         vec![
             "indexes",
             "scenes",
+            "follows",
             "compiles",
             "decodes",
             GpuCopyWork::NAME

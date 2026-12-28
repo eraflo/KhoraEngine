@@ -368,9 +368,7 @@ fn create_game_world(runtime: &mut Runtime) -> GameWorld {
         .get::<Arc<Mutex<khora_io::asset::AssetService>>>()
         .cloned()
     {
-        game_world.set_stamps(Arc::new(khora_io::serialization::AssetStamps::new(
-            assets.clone(),
-        )));
+        game_world.set_stamps(crate::stamps::laid(runtime, &assets));
         crate::stamps::install(runtime, assets);
     }
     game_world

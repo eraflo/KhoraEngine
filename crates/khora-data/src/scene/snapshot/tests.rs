@@ -176,7 +176,7 @@ fn a_snapshot_is_parsed_once_per_prepare() {
         ));
         src.mark_authored(entity).expect("authored");
     }
-    let file = super::write_snapshot(&src).expect("the world snapshots");
+    let file = super::write_snapshot(&src, &crate::scene::NoStamps).expect("the world snapshots");
 
     let mut world = World::new();
     let read = payloads_read_by(|| {

@@ -28,6 +28,7 @@ mod scene_save_as;
 mod stamp;
 mod stamp_apply;
 mod stamp_apply_of_declared_fields;
+mod stamp_newer_than_its_imprints;
 mod transport;
 mod writes_index_off_the_frame;
 
@@ -104,6 +105,49 @@ fn open_and_land(world: &mut GameWorld, state: &Arc<Mutex<EditorState>>, path: &
         path,
     );
     land_filed_loads(&runtime, world, state);
+}
+
+/// Queues `scope` for `entity`, runs the command, and plays the frames in which
+/// the imprints of `world` follow the file it wrote.
+fn apply_and_follow(
+    vfs: &Arc<Mutex<ProjectVfs>>,
+    runtime: &khora_sdk::Runtime,
+    world: &mut GameWorld,
+    entity: EntityId,
+    scope: khora_sdk::editor_ui::StampApplyScope,
+) {
+    apply_to_stamp(vfs, world, entity, scope);
+    crate::tests::followed_stamps::hear_writes(vfs);
+    crate::tests::followed_stamps::settle(runtime, world);
+}
+
+/// Queues `scope` for `entity` and runs the command: the request is drained, and
+/// no edit is left for another imprint.
+fn apply_to_stamp(
+    vfs: &Arc<Mutex<ProjectVfs>>,
+    world: &GameWorld,
+    entity: EntityId,
+    scope: khora_sdk::editor_ui::StampApplyScope,
+) {
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    (state.lock().expect("the editor state"))
+        .push_request(EditorRequest::ApplyToStamp { entity, scope });
+
+    apply_queued_imprints(Some(vfs), world, &state);
+
+    // The apply leaves one request of its own: what it reports, as a save does.
+    let mut state = state.lock().expect("the editor state");
+    assert!(
+        !(state.requests.iter())
+            .any(|request| matches!(request, EditorRequest::ApplyToStamp { .. })),
+        "the request is drained"
+    );
+    let edits = state.drain_edits();
+    assert!(
+        edits.is_empty(),
+        "the imprints follow the file, not {} edit(s) of the apply",
+        edits.len()
+    );
 }
 
 /// What Stop must bring back of an entity: identity, name, translation,

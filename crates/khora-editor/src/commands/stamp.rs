@@ -17,20 +17,15 @@
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::EditorRequest;
-use khora_sdk::editor_ui::{PropertyEdit, StampApplyScope};
+use khora_sdk::editor_ui::StampApplyScope;
 use khora_sdk::khora_core::asset::{kinds, AssetUUID};
-use khora_sdk::khora_core::script::ScriptValue;
-use khora_sdk::khora_data::ecs::{Imprint, World};
 use khora_sdk::khora_data::scene::record::ReportEntry;
 use khora_sdk::khora_data::scene::{
-    apply_to_stamp_reporting, imprint_of, lay_stamp, serialize_stamp_reporting, stamp_world,
-    write_scene_file, CompactEncoding, ImprintOf, StampApply, StampSource,
+    apply_to_stamp_reporting, imprint_of, lay_stamp, serialize_stamp_reporting, write_scene_file,
+    CompactEncoding, StampApply,
 };
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::{EditorState, GameWorld};
-
-use crate::ops::declared::{authored_rows, conformed, field_of, field_overrides, rebound_fields};
-use crate::ops::stamp_overrides::{json_overrides, overridden, rebound, reverted};
 
 use crate::project_stamps::ProjectStamps;
 use crate::project_vfs::{ProjectVfs, WriteSlot};
@@ -276,8 +271,8 @@ pub(crate) fn spawn_stamp(
 /// Takes the queued [`EditorRequest::ApplyToStamp`]s: writes what is applied of each imprint into its stamp.
 ///
 /// The stamp's file is rewritten through the project's VFS and reindexed;
-/// the other imprints in this world follow at once. See the book:
-/// concepts/stamps.md, "Seeing and editing overrides".
+/// every imprint in this world then follows it, as after any edit of it.
+/// See the book: concepts/stamps.md, "Seeing and editing overrides".
 pub fn apply_queued_imprints(
     project_vfs: Option<&Arc<Mutex<ProjectVfs>>>,
     world: &GameWorld,
@@ -311,7 +306,7 @@ fn apply_one_to_stamp(
     };
     let stamps = ProjectStamps(pvfs_arc);
     let inner = world.inner_world();
-    let Some(imprint) = imprint_of(inner, entity, &stamps) else {
+    let Some(imprint) = imprint_of(inner, entity) else {
         log::warn!("Apply to stamp ignored: the entity is no part of an imprint");
         return;
     };
@@ -356,14 +351,6 @@ fn apply_one_to_stamp(
         }
     };
 
-    // The other imprints follow the new stamp now, not on their next load:
-    // a save in between would pin the old value as an override.
-    let others = other_imprints(inner, &imprint);
-    let before: Vec<_> = others
-        .iter()
-        .filter_map(|other| stamp_world(inner, other, &stamps).ok().map(|w| (*other, w)))
-        .collect();
-
     let rel = match pvfs_arc.lock() {
         Ok(pvfs) => pvfs.rel_path_of(imprint.stamp),
         Err(_) => {
@@ -381,155 +368,4 @@ fn apply_one_to_stamp(
     });
     // What the stamp could not take is the apply's report, as a save's.
     report_stamp_save(editor_state, world, written.then_some(left_out));
-
-    let edits = rebased_imprints(inner, &before, &stamps);
-    if let Ok(mut state) = editor_state.lock() {
-        for edit in edits {
-            state.push_edit(edit);
-        }
-    }
-}
-
-/// Returns every imprint of `imprint`'s stamp in `world` but `imprint`
-/// itself.
-fn other_imprints(world: &World, imprint: &ImprintOf) -> Vec<ImprintOf> {
-    world
-        .query::<(EntityId, &Imprint)>()
-        .filter(|(root, link)| *root != imprint.root && link.stamp == imprint.stamp)
-        .map(|(root, link)| ImprintOf {
-            root,
-            stamp: link.stamp,
-        })
-        .collect()
-}
-
-/// Returns the edits that carry each imprint in `before` onto its stamp as it now is.
-///
-/// A value the imprint overrides stays the imprint's; any other takes the stamp's new one.
-fn rebased_imprints(
-    world: &World,
-    before: &[(ImprintOf, World)],
-    stamps: &dyn StampSource,
-) -> Vec<PropertyEdit> {
-    let mut edits = Vec::new();
-    for (imprint, old) in before {
-        let Ok(new) = stamp_world(world, imprint, stamps) else {
-            continue;
-        };
-        for twin in old.iter_entities() {
-            let Some(id) = old.persistent_id(twin) else {
-                continue;
-            };
-            let (Some(member), Some(now)) = (world.entity_with_id(id), new.entity_with_id(id))
-            else {
-                continue;
-            };
-            for reg in inventory::iter::<khora_sdk::ComponentRegistration> {
-                if !reg.is_saved() || reg.type_name == "Imprint" {
-                    continue;
-                }
-                let type_name = reg.type_name.to_owned();
-                let live = (reg.to_json)(world, member);
-                let was = (reg.to_json)(old, twin).map(|value| rebound(&value, old, world));
-                let is = (reg.to_json)(&new, now).map(|value| rebound(&value, &new, world));
-                match (live, was, is) {
-                    // The new stamp value, with the imprint's own overrides
-                    // put back on top.
-                    (Some(live), Some(was), Some(is)) => {
-                        let rebased = overridden(reg, world, member, &live, &was)
-                            .iter()
-                            .fold(is, |value, path| reverted(&value, &live, path));
-                        if rebased != live {
-                            edits.push(PropertyEdit::SetComponentJson {
-                                entity: member,
-                                type_name,
-                                value: rebased,
-                            });
-                        }
-                    }
-                    // The stamp gained it: the imprint, which had it not,
-                    // gains it too.
-                    (None, None, Some(is)) => edits.push(PropertyEdit::InsertComponentJson {
-                        entity: member,
-                        type_name,
-                        value: is,
-                    }),
-                    // The stamp lost it: the imprint loses it too, unless
-                    // it had made it its own.
-                    (Some(live), Some(was), None) if json_overrides(&live, &was).is_empty() => {
-                        edits.push(PropertyEdit::RemoveComponent {
-                            entity: member,
-                            type_name,
-                        })
-                    }
-                    _ => {}
-                }
-            }
-            edits.extend(rebased_declared(world, member, old, twin, &new, now));
-        }
-    }
-    edits
-}
-
-/// Does [`rebased_imprints`] for the declared components of one member.
-///
-/// `twin` in the stamp's `old` expansion, `now` in its `new` one. A field the
-/// member set apart from the old stamp keeps its value; every other takes the new one.
-fn rebased_declared(
-    world: &World,
-    member: EntityId,
-    old: &World,
-    twin: EntityId,
-    new: &World,
-    now: EntityId,
-) -> Vec<PropertyEdit> {
-    let live = authored_rows(world, member);
-    let was = authored_rows(old, twin);
-    let is = authored_rows(new, now);
-    let mut names: Vec<&String> = live.iter().chain(&was).chain(&is).map(|(n, _)| n).collect();
-    names.sort();
-    names.dedup();
-    let row = |rows: &[(String, Vec<(String, ScriptValue)>)], from: &World, name: &str| {
-        rows.iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, fields)| conformed(world, name, rebound_fields(fields, from, world)))
-    };
-    let mut edits = Vec::new();
-    for name in names {
-        let set = |field: &str, value: &ScriptValue| PropertyEdit::SetDeclaredField {
-            entity: member,
-            component: name.clone(),
-            field: field.to_owned(),
-            value: value.clone(),
-        };
-        match (
-            row(&live, world, name),
-            row(&was, old, name),
-            row(&is, new, name),
-        ) {
-            (Some(live), Some(was), Some(is)) => {
-                let own = field_overrides(&live, &was);
-                for (field, value) in &is {
-                    if !own.contains(field) && field_of(&live, field) != Some(value) {
-                        edits.push(set(field, value));
-                    }
-                }
-            }
-            (None, None, Some(is)) => {
-                edits.push(PropertyEdit::AddDeclared {
-                    entity: member,
-                    component: name.clone(),
-                });
-                edits.extend(is.iter().map(|(field, value)| set(field, value)));
-            }
-            (Some(live), Some(was), None) if field_overrides(&live, &was).is_empty() => {
-                edits.push(PropertyEdit::RemoveDeclared {
-                    entity: member,
-                    component: name.clone(),
-                })
-            }
-            _ => {}
-        }
-    }
-    edits
 }

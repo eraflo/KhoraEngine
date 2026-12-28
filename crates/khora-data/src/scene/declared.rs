@@ -24,14 +24,14 @@ use serde::{Deserialize, Serialize};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{ErgonType, ScriptValue};
 
-use super::component_registration::{registration_named, Kept, PendingComponent, StagedComponent};
+use super::component_registration::{registration_named, Kept, StagedComponent};
 use super::load_catalog::LoadCatalog;
 use super::record::{
     from_record, to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
     ReportEntry, ReportKind,
 };
 use super::scene_record::PageRecord;
-use crate::ecs::packed::PackedColumn;
+use super::staged_declared::StagedDeclared;
 use crate::ecs::{
     AnyVec, ComponentKey, ComponentProvenance, ComponentVTable, FieldKind, PackedField,
     PackedLayout, RuntimeComponentDecl, SemanticDomain, World,
@@ -619,43 +619,6 @@ fn typed_layout(
     types: Vec<Option<ErgonType>>,
 ) -> Result<PackedLayout, crate::ecs::LayoutError> {
     PackedLayout::with_types(fields, types)
-}
-
-/// A declared component's row, read: its values by field name, the rest its defaults.
-///
-/// Placed by the fields of the column it lands in, the world's when the load commits.
-struct StagedDeclared {
-    key: ComponentKey,
-    values: Vec<(String, ScriptValue)>,
-}
-
-impl PendingComponent for StagedDeclared {
-    fn push_into(self: Box<Self>, column: &mut dyn AnyVec) {
-        let Some(column) = column.as_any_mut().downcast_mut::<PackedColumn>() else {
-            log::error!("a declared component's row met a column that is not packed");
-            return;
-        };
-        column.push_defaults();
-        let row = column.len() - 1;
-        for (field, value) in self.values {
-            let Some(slot) = column.layout().slot_of(&field) else {
-                continue;
-            };
-            // A field the world gave another kind since the load was read
-            // keeps its default.
-            if let Some((value, _)) = column.layout().fit(slot, &value) {
-                let _ = column.set(row, slot, &value);
-            }
-        }
-    }
-
-    fn commit(self: Box<Self>, world: &mut World, entity: EntityId) -> Result<(), String> {
-        let key = self.key;
-        world
-            .attach(entity, key, |column| self.push_into(column))
-            .map(|_| ())
-            .map_err(|error| format!("{error:?}"))
-    }
 }
 
 /// Writes every entity as one outside the file: what a declaration's default

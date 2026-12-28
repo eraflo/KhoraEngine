@@ -115,8 +115,9 @@ whole frame sees one state:
    with what they staged. The allocation in force is lent to every agent that
    does not hold it yet. Every family's place swaps in the layer staged for it.
 3. **The `Boundary` data systems.** What work off the frame staged — an indexed
-   project, a decoded asset, a prepared scene — lands in the World here, before
-   anything of the frame reads it.
+   project, a decoded asset, a prepared scene, what brings the imprints to an
+   [edited stamp](./stamps.md#an-edited-stamp-reaches-its-imprints) — lands in
+   the World here, before anything of the frame reads it.
 4. **Startup.** On the first frame that finds every awaited ticket landed, the app's
    `startup_ready` is called, once.
 

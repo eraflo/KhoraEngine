@@ -44,7 +44,7 @@ fn bench_scene_load(c: &mut Criterion) {
     let world = scene();
     let compact = write_scene_file(&capture_world(&world).expect("captures"), &CompactEncoding)
         .expect("encodes");
-    let snapshot = Arc::new(write_snapshot(&world).expect("writes"));
+    let snapshot = Arc::new(write_snapshot(&world, &khora_data::scene::NoStamps).expect("writes"));
 
     let mut group = c.benchmark_group("Scene load, 10k entities");
     group.sample_size(20);
