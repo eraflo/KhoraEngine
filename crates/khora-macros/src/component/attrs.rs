@@ -49,6 +49,8 @@ pub(super) struct ComponentAttrs {
     pub(super) no_serializable: bool,
     /// `resumable`: runtime state a game save keeps.
     pub(super) resumable: bool,
+    /// `resumable = <path to a fn(&World, EntityId) -> bool>`: only where it says so.
+    pub(super) resumes: Option<syn::Path>,
     /// `domain = <SemanticDomain variant>`, if declared.
     pub(super) domain: Option<syn::Ident>,
     /// `provenance = <ComponentProvenance variant>`; `Authored` when absent.
@@ -78,6 +80,7 @@ impl ComponentAttrs {
             layout_soa: false,
             no_serializable: false,
             resumable: false,
+            resumes: None,
             domain: None,
             provenance: format_ident!("Authored"),
             check: None,
@@ -119,8 +122,15 @@ impl ComponentAttrs {
                         attrs.formerly.push(former);
                     }
                     "resumable" => {
-                        keys::flag(&meta, "resumable")?;
                         attrs.resumable = true;
+                        if !meta.input.is_empty() && !meta.input.peek(syn::Token![,]) {
+                            attrs.resumes = Some(keys::value(
+                                &meta,
+                                "resumable",
+                                "nothing, or the path of a `fn(&World, EntityId) -> bool`",
+                                "resumable = Mass::moves",
+                            )?);
+                        }
                     }
                     "no_serializable" => {
                         keys::flag(&meta, "no_serializable")?;
@@ -347,6 +357,85 @@ mod tests {
             struct Mass;
         });
         assert_eq!(layout, "`layout` takes a string: `layout = \"soa\"`");
+    }
+
+    #[test]
+    fn resumable_takes_a_path_or_nothing() {
+        for input in [
+            parse_quote! {
+                #[component(provenance = Runtime, resumable)]
+                struct Mass;
+            },
+            parse_quote! {
+                #[component(resumable = Mass::moves, provenance = Runtime)]
+                struct Mass;
+            },
+            parse_quote! {
+                #[component(resumable = crate::physics::moves)]
+                struct Mass;
+            },
+        ] {
+            let input: DeriveInput = input;
+            let attrs = ComponentAttrs::of(&input).expect("both forms are read");
+            assert!(attrs.resumable);
+        }
+    }
+
+    #[test]
+    fn a_resumable_value_that_is_no_path_is_an_error() {
+        for input in [
+            parse_quote! {
+                #[component(resumable = "Mass::moves")]
+                struct Mass;
+            },
+            parse_quote! {
+                #[component(resumable = true)]
+                struct Mass;
+            },
+            parse_quote! {
+                #[component(resumable = 3)]
+                struct Mass;
+            },
+        ] {
+            assert_eq!(
+                error_of(input),
+                "`resumable` takes nothing, or the path of a `fn(&World, EntityId) -> bool`: \
+                 `resumable = Mass::moves`"
+            );
+        }
+    }
+
+    #[test]
+    fn resumable_given_twice_is_an_error_in_either_form() {
+        for input in [
+            parse_quote! {
+                #[component(resumable = Mass::moves, resumable)]
+                struct Mass;
+            },
+            parse_quote! {
+                #[component(resumable)]
+                #[component(resumable = Mass::moves)]
+                struct Mass;
+            },
+            parse_quote! {
+                #[component(resumable = Mass::moves, resumable = Mass::turns)]
+                struct Mass;
+            },
+        ] {
+            assert_eq!(error_of(input), "`resumable` is given twice: keep one");
+        }
+    }
+
+    #[test]
+    fn a_resumable_path_is_dead_under_no_serializable() {
+        let message = error_of(parse_quote! {
+            #[component(resumable = Mass::moves, no_serializable)]
+            struct Mass;
+        });
+        assert_eq!(
+            message,
+            "`no_serializable` registers no component, so `resumable` is never read: no game save keeps it"
+        );
     }
 
     #[test]

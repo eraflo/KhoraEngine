@@ -21,9 +21,13 @@
 
 mod authored_physics;
 mod authored_physics_edges;
+mod bodies_replaced_between_frames;
 pub mod fixtures;
 mod physics_agent_tests;
 mod physics_lane_contacts_test;
 mod registration;
+mod replaced_bodies;
+mod rig;
+mod saved_simulation;
 mod stacked_bodies;
 mod stepping;

@@ -41,7 +41,7 @@ use crate::ecs::{
 };
 use crate::scene::save::{capture_save, compose, prepare_game};
 use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
-use crate::scene::stamp::{lay_stamp, StampSource};
+use crate::scene::stamp::{lay_stamp, NoStamps, StampSource};
 use crate::scene::{apply, capture_subtree, capture_world, Identity, SceneRecord};
 use crate::tests::rng::Rng;
 
@@ -347,8 +347,10 @@ fn lamps_made_every_way(world: &mut World) -> Vec<(&'static str, EntityId)> {
         .expect("held");
     let base = capture_world(&authored).expect("the scene is captured");
     authored.add_component(lamp, AudioListener).expect("new");
-    let save = capture_save(&authored, AssetUUID::new(), &base).expect("the game is saved");
-    let resumed = prepare_game(world, compose(&base, &save))
+    let save =
+        capture_save(&authored, AssetUUID::new(), &base, &NoStamps).expect("the game is saved");
+    let resumed = compose(&base, &save, &NoStamps)
+        .and_then(|record| prepare_game(world, record))
         .expect("the game is read")
         .commit(world, Identity::Fresh);
     made.push(("a game save", loaded_lamp(world, &resumed.entities)));

@@ -195,7 +195,12 @@ fn a_game_save_keeps_the_singleton_and_play_resumes_from_it() {
         .expect("the game saves");
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/pulse.kscene"),
+            &scene,
+        )
         .expect("the game loads");
 
     let back = singleton(&loaded, "Pulse").expect("the save brings the singleton back");

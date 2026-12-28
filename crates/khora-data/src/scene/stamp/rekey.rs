@@ -22,8 +22,8 @@ use khora_core::ecs::PersistentId;
 
 use super::super::apply::LoadFailure;
 use super::super::record::{EntityRef, Record, VariantPayload};
-use super::super::save::{RemovedComponents, SaveRecord};
 use super::super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
+use super::super::sheet::{ChildOrder, Digest, Placed, RemovedComponents, Sheet, TraitColumn};
 use super::{read_stamp, Stack, StampSource};
 
 /// Returns the id a stamp entity takes in an imprint rooted at `root`.
@@ -183,31 +183,68 @@ pub(super) fn remap_record(
             .map(|imprint| ImprintRecord {
                 root: map.get(&imprint.root).copied().unwrap_or(imprint.root),
                 stamp: imprint.stamp,
-                delta: remap_save(&imprint.delta, map),
+                sheet: remap_sheet(&imprint.sheet, map),
             })
             .collect(),
     }
 }
 
-pub(super) fn remap_save(
-    save: &SaveRecord,
-    map: &HashMap<PersistentId, PersistentId>,
-) -> SaveRecord {
-    SaveRecord {
-        base: save.base,
-        order: remap_ids(&save.order, map),
-        destroyed: remap_ids(&save.destroyed, map),
-        created: remap_ids(&save.created, map),
-        removed: save
+/// Returns `sheet` with every entity it names re-keyed through `map`.
+pub(super) fn remap_sheet(sheet: &Sheet, map: &HashMap<PersistentId, PersistentId>) -> Sheet {
+    let to = |id: &PersistentId| map.get(id).copied().unwrap_or(*id);
+    let order = |order: &ChildOrder| ChildOrder {
+        parent: order.parent.as_ref().map(to),
+        placed: order
+            .placed
+            .iter()
+            .map(|place| Placed {
+                child: to(&place.child),
+                after: place.after.as_ref().map(to),
+                before: place.before.as_ref().map(to),
+            })
+            .collect(),
+    };
+    Sheet {
+        traits: sheet
+            .traits
+            .iter()
+            .map(|column| remap_column(column, map))
+            .collect(),
+        drawn: remap_record(&sheet.drawn, map),
+        added: remap_record(&sheet.added, map),
+        removed: sheet
             .removed
             .iter()
             .map(|entry| RemovedComponents {
-                entity: map.get(&entry.entity).copied().unwrap_or(entry.entity),
+                entity: to(&entry.entity),
                 components: entry.components.clone(),
             })
             .collect(),
-        changes: remap_record(&save.changes, map),
-        before: remap_record(&save.before, map),
+        erased: remap_ids(&sheet.erased, map),
+        orders: sheet.orders.iter().map(order).collect(),
+        witnesses: remap_record(&sheet.witnesses, map),
+        declared: sheet.declared.clone(),
+        redeclared: sheet.redeclared.clone(),
+    }
+}
+
+/// Returns `column` re-keyed through `map`, a digest taken again from the value it stands
+/// for where the column has it: a value that refers to an entity changes with it.
+fn remap_column(column: &TraitColumn, map: &HashMap<PersistentId, PersistentId>) -> TraitColumn {
+    let values = |values: &[Record]| -> Vec<Record> {
+        values.iter().map(|value| remap_value(value, map)).collect()
+    };
+    let was = values(&column.was);
+    TraitColumn {
+        component: column.component.clone(),
+        path: column.path.clone(),
+        rows: remap_ids(&column.rows, map),
+        below: match was.is_empty() {
+            true => column.below.clone(),
+            false => was.iter().map(Digest::of).collect(),
+        },
+        values: values(&column.values),
+        was,
     }
 }
 

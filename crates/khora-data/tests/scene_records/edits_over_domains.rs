@@ -24,7 +24,7 @@ use khora_data::ecs::{
     Transform,
 };
 use khora_data::scene::{
-    capture_save, compose, lay_stamp, prepare_game, read_save_file, write_save_file,
+    capture_save, compose, lay_stamp, prepare_game, read_save_file, write_save_file, NoStamps,
 };
 
 use super::declared_components::{attach, declare_behavior, field, set_field, with_fields};
@@ -32,12 +32,12 @@ use super::stamp_sample::{open, save, turret, Library};
 use super::*;
 
 /// A behavior, stored in a fourth domain.
-const PATROL: &str = "Patrol";
+pub(super) const PATROL: &str = "Patrol";
 
 /// A small deterministic generator.
-struct Lcg(u64);
+pub(super) struct Lcg(pub(super) u64);
 impl Lcg {
-    fn below(&mut self, below: usize) -> usize {
+    pub(super) fn below(&mut self, below: usize) -> usize {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -54,7 +54,7 @@ fn toggle<C: Component>(world: &mut World, entity: EntityId, value: C) {
 }
 
 /// Edits an entity of `world` picked by `rng`, in one of the domains it can be in.
-fn edit(world: &mut World, rng: &mut Lcg, step: usize) {
+pub(super) fn edit(world: &mut World, rng: &mut Lcg, step: usize) {
     let mut live: Vec<EntityId> = world.iter_entities().collect();
     if live.is_empty() {
         world.spawn(Name::new("the first again"));
@@ -114,7 +114,7 @@ fn edit(world: &mut World, rng: &mut Lcg, step: usize) {
 }
 
 /// Fails unless `back` holds what `world` does, each parent's children in the same order.
-fn assert_came_back(world: &World, back: &World, context: &str) {
+pub(super) fn assert_came_back(world: &World, back: &World, context: &str) {
     assert_same_world(world, back, context);
     let map = entity_map(world, back);
     for (&entity, &twin) in &map {
@@ -128,13 +128,13 @@ fn assert_came_back(world: &World, back: &World, context: &str) {
 }
 
 /// Declares [`PATROL`] in `world`.
-fn declare_patrol(world: &mut World) {
+pub(super) fn declare_patrol(world: &mut World) {
     let speed = field("speed", FieldKind::Float, ScriptValue::Float(1.0));
     declare_behavior(world, PATROL, "ai/patrol.erg", vec![speed]);
 }
 
 /// A world of a few edited entities, all authored.
-fn edited_world(rng: &mut Lcg) -> World {
+pub(super) fn edited_world(rng: &mut Lcg) -> World {
     let mut world = World::new();
     declare_patrol(&mut world);
     for _ in 0..4 {
@@ -161,9 +161,9 @@ fn a_game_save_restores_any_edits_over_several_domains() {
         }
 
         let scene = AssetUUID::new();
-        let saved = capture_save(&world, scene, &base).expect("saves");
+        let saved = capture_save(&world, scene, &base, &NoStamps).expect("saves");
         assert_eq!(
-            capture_save(&world, scene, &base).expect("saves"),
+            capture_save(&world, scene, &base, &NoStamps).expect("saves"),
             saved,
             "seed {seed}: one world, one save"
         );
@@ -171,7 +171,8 @@ fn a_game_save_restores_any_edits_over_several_domains() {
             let file = write_save_file(&saved, encoding).expect("the save is written");
             let read = read_save_file(&file).expect("the save is read");
             let mut dst = World::new();
-            prepare_game(&mut dst, compose(&base, &read))
+            compose(&base, &read, &NoStamps)
+                .and_then(|record| prepare_game(&mut dst, record))
                 .unwrap_or_else(|e| panic!("seed {seed}, {name}: {e}"))
                 .commit(&mut dst, Identity::Keep);
             assert_came_back(&world, &dst, &format!("seed {seed}, {name}"));

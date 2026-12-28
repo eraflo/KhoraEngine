@@ -16,7 +16,8 @@
 //! override the stamp's, and the stamp's value to revert one to.
 //!
 //! A field is known by its path — the object keys from the component's JSON
-//! root (`["translation", "x"]`, `["light_type", "Point", "range"]`). A
+//! root (`["translation"]`, `["light_type", "Point", "range"]`), down to what a
+//! file merges as one: changing an axis overrides the whole position. A
 //! component a script declared is compared field by field, by name: its
 //! path is the field's name alone.
 
@@ -24,9 +25,12 @@ use super::declared::{field_of, field_overrides, paired_rows};
 use khora_sdk::editor_ui::{ComponentOverride, InspectedImprint, PropertyEdit};
 use khora_sdk::khora_core::script::ScriptValue;
 use khora_sdk::khora_data::ecs::World;
-use khora_sdk::khora_data::scene::{imprint_of, stamp_world, ImprintOf, StampSource};
+use khora_sdk::khora_data::scene::record::{EntityRef, ReferenceWriter};
+use khora_sdk::khora_data::scene::{
+    component_to_record, imprint_of, stamp_world, steps_to_leaf, ImprintOf, StampSource,
+};
 use khora_sdk::prelude::ecs::EntityId;
-use khora_sdk::GameWorld;
+use khora_sdk::{ComponentRegistration, GameWorld};
 use serde_json::Value;
 
 /// The component that links an imprint root to its stamp: the link, not
@@ -150,6 +154,41 @@ fn revert_into(live: &mut Value, stamp: &Value, path: &[String]) {
     }
 }
 
+/// Returns the values of `reg`'s component on `entity` that `live` holds otherwise than
+/// `stamp`, its two JSON forms.
+///
+/// Each is a value a file merges as one: an axis moved names the whole position.
+pub(crate) fn overridden(
+    reg: &ComponentRegistration,
+    world: &World,
+    entity: EntityId,
+    live: &Value,
+    stamp: &Value,
+) -> Vec<Vec<String>> {
+    let mut paths = json_overrides(live, stamp);
+    if paths.is_empty() {
+        return paths;
+    }
+    let Some(Ok(value)) = component_to_record(reg, world, entity, &mut Unnamed) else {
+        return paths;
+    };
+    for path in &mut paths {
+        path.truncate(steps_to_leaf(reg, &value, path));
+    }
+    // The leaves of one value come one after another.
+    paths.dedup();
+    paths
+}
+
+/// Writes every reference alike: only the shape of the value is looked at.
+struct Unnamed;
+
+impl ReferenceWriter for Unnamed {
+    fn write_entity(&mut self, _entity: EntityId) -> EntityRef {
+        EntityRef::Outside
+    }
+}
+
 /// Returns `value`, read in `from`, with every entity it names named as the
 /// entity of the same identity in `to`.
 ///
@@ -221,7 +260,7 @@ pub(crate) fn inspect_against(
     let mut components = Vec::new();
     let mut removed = Vec::new();
     let mut stamp_json = Vec::new();
-    for reg in inventory::iter::<khora_sdk::ComponentRegistration> {
+    for reg in inventory::iter::<ComponentRegistration> {
         // What the engine derives is rebuilt, never authored: no override.
         if !reg.is_saved() || reg.type_name == LINK || (is_root && reg.type_name == "Parent") {
             continue;
@@ -230,7 +269,7 @@ pub(crate) fn inspect_against(
         let stamp = (reg.to_json)(scratch, twin).map(|value| rebound(&value, scratch, world));
         match (live, stamp) {
             (Some(live), Some(stamp)) => {
-                let mut fields = json_overrides(&live, &stamp);
+                let mut fields = overridden(reg, world, entity, &live, &stamp);
                 if is_root && reg.type_name == "Transform" {
                     fields.retain(|path| {
                         !path
@@ -314,7 +353,7 @@ pub fn revert_imprint(world: &World, imprint: &ImprintOf, scratch: &World) -> Ve
             continue;
         };
         let is_root = member == imprint.root;
-        for reg in inventory::iter::<khora_sdk::ComponentRegistration> {
+        for reg in inventory::iter::<ComponentRegistration> {
             if !reg.is_saved() || reg.type_name == LINK || (is_root && reg.type_name == "Parent") {
                 continue;
             }
@@ -322,7 +361,7 @@ pub fn revert_imprint(world: &World, imprint: &ImprintOf, scratch: &World) -> Ve
             let stamp = (reg.to_json)(scratch, twin).map(|value| rebound(&value, scratch, world));
             match ((reg.to_json)(world, member), stamp) {
                 (Some(live), Some(stamp)) => {
-                    let value = json_overrides(&live, &stamp)
+                    let value = overridden(reg, world, member, &live, &stamp)
                         .iter()
                         .filter(|path| {
                             !(is_root

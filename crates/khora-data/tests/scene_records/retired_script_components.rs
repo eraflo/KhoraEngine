@@ -25,10 +25,11 @@ use khora_data::ecs::{Name, Transform};
 use khora_data::scene::record::{Record, ReportEntry, ReportKind};
 use khora_data::scene::{
     apply_to_stamp, capture_save, capture_subtree, compose_reporting, expand_reporting, is_retired,
-    lay_stamp, prepare_game, read_save_file, write_save_file, ImprintOf, RemovedComponents,
-    SaveRecord, StampApply,
+    lay_stamp, prepare_game, read_save_file, write_save_file, ImprintOf, NoStamps,
+    RemovedComponents, SaveRecord, Sheet, StampApply,
 };
 
+use super::sheet_edits::{column, names_in};
 use super::stamp_sample::{save, Library};
 use super::*;
 
@@ -66,6 +67,19 @@ fn legacy_cell(name: &str) -> Record {
         script_cell()
     } else {
         state_cell()
+    }
+}
+
+/// The record of `entity` holding `component` alone, as `cell`.
+fn holding(entity: PersistentId, component: &str, cell: Record) -> SceneRecord {
+    SceneRecord {
+        entities: vec![entity],
+        pages: vec![PageRecord {
+            components: vec![component.to_owned()],
+            rows: vec![entity],
+            columns: vec![vec![cell]],
+        }],
+        ..SceneRecord::default()
     }
 }
 
@@ -172,7 +186,7 @@ fn a_scene_holding_a_script_and_its_state_loads_without_them_and_reports_both() 
 }
 
 /// **An old game save loads.** A save taken while the guard ran a script
-/// holds its state among the guard's changes, beside the guard's new
+/// holds its state among what the game added to it, beside the guard's new
 /// placement. The game loads: the guard stands where the save left it,
 /// holds no state under the retired name, and the load reports it retired.
 #[test]
@@ -183,12 +197,12 @@ fn a_game_save_holding_a_script_state_loads_without_it_and_reports_it() {
         .get_mut::<Transform>(guard)
         .expect("placed")
         .translation = Vec3::new(7.0, 8.0, 9.0);
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
-    let page = isolate(&mut save.changes, guard_id, "Transform");
-    add_column(&mut save.changes, page, LEGACY[1], state_cell());
+    let mut save =
+        capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
+    save.sheet.added = holding(guard_id, LEGACY[1], state_cell());
 
-    let (composed, composing) =
-        compose_reporting(&base, &save).unwrap_or_else(|e| panic!("an old save composes: {e}"));
+    let (composed, composing) = compose_reporting(&base, &save, &NoStamps)
+        .unwrap_or_else(|e| panic!("an old save composes: {e}"));
     let mut dst = World::new();
     let prepared = prepare_game(&mut dst, composed.clone())
         .unwrap_or_else(|e| panic!("an old save loads: {e}"));
@@ -216,25 +230,16 @@ fn a_game_save_holding_a_script_state_loads_without_it_and_reports_it() {
 }
 
 /// Whether `record` names `name` anywhere a load reads a component name: a
-/// page, or an imprint's differences — its changes, its before-image, what
-/// it removed.
+/// page, or an imprint's differences.
 fn names_anywhere(record: &SceneRecord, name: &str) -> bool {
-    let in_pages = |record: &SceneRecord| {
-        record
-            .pages
+    record
+        .pages
+        .iter()
+        .any(|page| page.components.iter().any(|c| c == name))
+        || record
+            .imprints
             .iter()
-            .any(|page| page.components.iter().any(|c| c == name))
-    };
-    in_pages(record)
-        || record.imprints.iter().any(|imprint| {
-            in_pages(&imprint.delta.changes)
-                || in_pages(&imprint.delta.before)
-                || imprint
-                    .delta
-                    .removed
-                    .iter()
-                    .any(|removed| removed.components.iter().any(|c| c == name))
-        })
+            .any(|imprint| names_in(&imprint.sheet).contains(name))
 }
 
 /// A stamp file written while its root and its lamp each ran a script: the
@@ -311,9 +316,9 @@ fn a_stamp_holding_a_script_loads_its_imprint_without_it_and_reports_each_member
 }
 
 /// **An old imprint's differences load.** A scene written while an
-/// imprint's lamp ran a script holds that script in the imprint's changes
-/// and its before-image, beside the lamp's move, and names the retired two
-/// among what the game removed from the root. The scene expands and loads:
+/// imprint's lamp ran a script holds two of its values among the imprint's
+/// differences, beside the lamp's move, and names the retired two among what
+/// was removed from the root. The scene expands and loads:
 /// the lamp moved, holds nothing under the retired name, and is reported
 /// retired once; written again, the scene names neither.
 #[test]
@@ -339,12 +344,14 @@ fn an_imprint_whose_differences_name_a_script_loads_without_it() {
         .translation = Vec3::new(4.0, 5.0, 6.0);
     let mut scene = save(&placing, &library);
     assert_eq!(scene.imprints.len(), 1, "the scene links to the post");
-    let delta = &mut scene.imprints[0].delta;
-    let page = isolate(&mut delta.changes, lamp_id, "Transform");
-    add_column(&mut delta.changes, page, LEGACY[0], script_cell());
-    let page = isolate(&mut delta.before, lamp_id, "Transform");
-    add_column(&mut delta.before, page, LEGACY[0], script_cell());
-    delta.removed.push(RemovedComponents {
+    let sheet = &mut scene.imprints[0].sheet;
+    for field in ["module", "behavior"] {
+        let was = Record::Str("before".into());
+        let now = Record::Str("after".into());
+        let column = column(LEGACY[0], &[field], lamp_id, &was, now);
+        sheet.traits.push(column);
+    }
+    sheet.removed.push(RemovedComponents {
         entity: imprint,
         components: LEGACY.iter().map(|name| (*name).to_owned()).collect(),
     });
@@ -405,23 +412,18 @@ fn a_game_save_whose_created_entity_holds_only_a_script_still_loads_it() {
         .translation = Vec3::new(7.0, 8.0, 9.0);
     let spawned = world.spawn(Transform::identity());
     let spawned_id = world.mark_authored(spawned).expect("authored");
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
-    assert!(save.created.contains(&spawned_id), "the save made it");
-    let page = isolate(&mut save.changes, spawned_id, "Transform");
-    save.changes.pages[page] = PageRecord {
-        components: vec![LEGACY[0].to_owned()],
-        rows: vec![spawned_id],
-        columns: vec![vec![script_cell()]],
-    };
-    let page = isolate(&mut save.changes, guard_id, "Transform");
-    add_column(&mut save.changes, page, LEGACY[1], state_cell());
+    let mut save =
+        capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
+    assert_eq!(save.sheet.drawn.entities, [spawned_id], "the save made it");
+    save.sheet.drawn = holding(spawned_id, LEGACY[0], script_cell());
+    save.sheet.added = holding(guard_id, LEGACY[1], state_cell());
 
     for (encoding_name, encoding) in every_encoding() {
         let file = write_save_file(&save, encoding)
             .unwrap_or_else(|e| panic!("{encoding_name}: the save writes: {e}"));
         let back = read_save_file(&file)
             .unwrap_or_else(|e| panic!("{encoding_name}: the save reads: {e}"));
-        let (composed, composing) = compose_reporting(&base, &back)
+        let (composed, composing) = compose_reporting(&base, &back, &NoStamps)
             .unwrap_or_else(|e| panic!("{encoding_name}: an old save composes: {e}"));
         let mut dst = World::new();
         let prepared = prepare_game(&mut dst, composed.clone())
@@ -472,20 +474,19 @@ fn a_game_save_removing_a_script_and_its_state_loads() {
     let mut removed = vec!["Name".to_owned()];
     removed.extend(LEGACY.iter().map(|name| (*name).to_owned()));
     let save = SaveRecord {
-        base: AssetUUID::new(),
-        order: vec![guard_id],
-        destroyed: Vec::new(),
-        created: Vec::new(),
-        removed: vec![RemovedComponents {
-            entity: guard_id,
-            components: removed,
-        }],
-        changes: SceneRecord::default(),
-        before: SceneRecord::default(),
+        level: AssetUUID::new(),
+        sheet: Sheet {
+            removed: vec![RemovedComponents {
+                entity: guard_id,
+                components: removed,
+            }],
+            ..Sheet::default()
+        },
+        imprints: Vec::new(),
     };
 
-    let (composed, composing) =
-        compose_reporting(&base, &save).unwrap_or_else(|e| panic!("the save composes: {e}"));
+    let (composed, composing) = compose_reporting(&base, &save, &NoStamps)
+        .unwrap_or_else(|e| panic!("the save composes: {e}"));
     let mut dst = World::new();
     let prepared =
         prepare_game(&mut dst, composed.clone()).unwrap_or_else(|e| panic!("the save loads: {e}"));

@@ -23,7 +23,7 @@ The header is a fixed `SceneHeader` (defined in
 | Field | Type | Bytes | Notes |
 |---|---|---|---|
 | `magic_bytes` | `[u8; 8]` | 8 | `"KHORASCN"` for a scene or stamp (`HEADER_MAGIC_BYTES`), `"KHORASAV"` for a game save (`SAVE_MAGIC_BYTES`). |
-| `format_version` | `u8` | 1 | `SCENE_FORMAT_VERSION`, currently `2`. |
+| `format_version` | `u8` | 1 | `SCENE_FORMAT_VERSION`, currently `3`. |
 | `encoding_id` | `[u8; 32]` | 32 | Null-padded UTF-8 encoding ID, e.g. `"KH_COMPACT_V2"`. |
 | `payload_length` | `u64` | 8 | Length of the payload that follows, in bytes (little-endian). |
 
@@ -53,10 +53,11 @@ What every encoding holds is the same `SceneRecord`
 - `pages` — one per component signature: the component **names**, the ids of
   the rows, and one column of values per component, row-aligned.
 - `imprints` — the [imprints](../concepts/stamps.md) the record keeps
-  collapsed: each an `ImprintRecord { root, stamp, delta }` — the root's
+  collapsed: each an `ImprintRecord { root, stamp, sheet }` — the root's
   persistent id, the stamp's asset UUID, and the imprint's differences from
-  the stamp as a game save records them. Text and MessagePack read the key as
-  optional: a record without imprints may leave it out.
+  the stamp as a [sheet](#sheet). Text and MessagePack read `imprints` and `sheet` as
+  optional: a record without imprints may leave the first out, an imprint without a
+  difference has no `sheet`.
 
 Components are saved **by name** — the name their `Component` derive registers —
 and their values field by field, by name. Entity references are saved as
@@ -203,7 +204,7 @@ spaces:
 | primitives | `bool`, `i8` … `u64`, `f32`, `f64`, `char`, `string`, `bytes`, `unit` |
 | option, sequence, map, tuple | `option<T>`, `seq<T>`, `map<K,V>`, `tuple(T,U)` |
 | structs | `struct Name`, `struct Name(T,U)`, `struct Name{a:T,b:U}` |
-| enums | `enum Name{A,B(T),C(T,U),D{x:T}}`; an adjacently tagged one each variant's content as one value, `enum Name{A,B(T),C(tuple(T,U))}` |
+| enums | `enum Name{A,B(T),C(T,U),D{x:T}}`; a variant with older names, all of them, `enum Name{A,B\|Older(T)}`; an adjacently tagged one each variant's content as one value, `enum Name{A,B(T),C(tuple(T,U))}` |
 | a type met again inside itself | its name alone |
 | a type or a variant's payload the trace could not reach | `?` |
 
@@ -226,17 +227,28 @@ On 10 000 entities (a transform and a name each), a snapshot loads in about
 
 ### Compact layout
 
-The compact payload starts with its layout version — `2`, or `3` — and writes every
+The compact payload starts with its layout version, `4`, and writes every
 name once. A table of **symbols** (component, struct, field, enum and variant
 names) and a table of **shapes** (a struct's name and field names, or an enum's
 name and a variant's) come first; every value after them refers to its shape or
-name by index. The entities and the pages follow, each page column by column —
-the order CRPECS stores them in — and last the imprints: each its root
-(`u64` LE), its stamp (16-byte UUID), then its delta behind its length, in the
-game save layout below. A record holding components a script declares is written as
-layout `3`, which ends with their declarations — a count, then each as one value:
-its name, domain and fields (name, kind, Ergon type, default). Any other record is still written
-as layout `2`, byte for byte. Layout `1`, which has no imprints, still reads.
+name by index. Then the record: a count and the entities (`u64` LE ids), the pages, each
+column by column — the order CRPECS stores them in — and the declarations of the
+components a script declares — a count, then each as one value: its name, domain and
+fields (name, kind, Ergon type, default). Last the imprints: a count, then each its root
+(`u64` LE), its stamp (16-byte UUID) and its sheet.
+
+The tables are the file's: the sheets inside it name their components and fields through
+them too. A **sheet** is one byte that says which of its parts follow, a bit each in the
+order of [its table](#sheet), then those parts:
+
+| Part | Written as |
+|---|---|
+| `traits` | a count, then per column: the component's symbol; its path, a count and per step a byte (`0` a field, `1` a variant) and a symbol; the rows, a count and ids; a 16-byte digest per row; a byte that says whether former values follow; the values, then those |
+| `drawn`, `added`, `witnesses` | a record: entities, pages, declarations |
+| `removed` | a count, then per entity its id, a count and symbols |
+| `erased` | a count and ids |
+| `orders` | a count, then per parent: whether there is one (a byte) and its id, a count, and per child its id, then twice whether there is a sibling and its id: the one it follows, the one it comes before |
+| `declared` | declarations, as in a record; then `redeclared`, a count and per component its symbol and a 16-byte digest |
 
 <div class="kp-figure-frame">
 
@@ -275,20 +287,49 @@ differs from the scene it was taken against. See
 
 | Field | Holds |
 |---|---|
-| `base` | the scene's asset UUID |
-| `order` | every entity of the saved world, tree by tree, siblings in order |
-| `destroyed` | ids of the scene's entities the game destroyed |
-| `created` | ids of the entities the game made |
-| `removed` | per scene entity, the names of the components the game removed |
-| `changes` | a scene record: every entity that differs, with the components that differ, whole |
-| `before` | a scene record: the scene's values, when saved, of the components in `changes` |
+| `level` | the scene's asset UUID |
+| `sheet` | how the world differs from it (below) |
+| `imprints` | the imprints the game made, as in a scene record; `sheet` lists their roots among the entities it draws, without their components |
 
-In the compact encoding: `base` (16 bytes), then `order`, `destroyed` and
-`created` — each a varint count and `u64` LE ids — then `removed` — a count, and
-per entry an id, a count and length-prefixed names — then `changes` as a compact
-record behind its length, then `before` as a compact record. Text and
-MessagePack write the same fields by name. A save is never written as a
-snapshot: asked for `FastestLoad`, it is written compactly.
+In the compact encoding: the layout version and the tables, `level` (16 bytes), the
+sheet, then the imprints. Text and MessagePack write the same fields by name, the empty
+ones left out. A save is never written as a snapshot: asked for `FastestLoad`, it is
+written compactly.
+
+### Sheet
+
+A `Sheet` (`crates/khora-data/src/scene/sheet/mod.rs`) is what a save and an imprint hold.
+A file writes only the parts that are not empty:
+
+| Part | Holds |
+|---|---|
+| `traits` | one column per component and value: `component`, `path`, `rows` (ids), `below` (a digest of the level's value per row), `values`, and `was` (the level's values) where they are needed |
+| `drawn` | a scene record of the entities made |
+| `added` | a scene record of the components put on the level's entities |
+| `removed` | per entity of the level, the names of the components taken off |
+| `erased` | ids of the level's entities that are gone |
+| `orders` | per parent, the children that moved, each with the sibling it follows; the first of those that moved in a row also with the sibling the row comes before |
+| `witnesses` | a scene record: the components with a check that `traits` touches, whole |
+| `declared` | the declarations of the script components `traits` or `redeclared` names |
+| `redeclared` | the script components declared again since the level was saved: `component`, and `below`, a digest of the level's declaration |
+
+In text, a path is a list of names, a variant marked as one, and a digest is 32
+hexadecimal digits:
+
+```json
+{
+  "component": "Light",
+  "path": ["light_type", { "variant": "Point" }, "range"],
+  "rows": [4199270380333714362],
+  "below": ["fee4c791bfabd7d526f145b298eb6d7a"],
+  "values": [12.0]
+}
+```
+
+`was` is there for a rule that computes with the level's value (`relative`, a `Gauge`, a
+`Counter`), and for a value that refers to an entity. A column whose lengths differ is
+refused, and so is a sheet whose record links to a stamp: a file cannot nest links in
+links.
 
 ## `.pack` — asset archive
 

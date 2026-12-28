@@ -236,7 +236,12 @@ fn a_behavior_removed_while_it_awaits_leaves_nothing_for_a_save() {
         .expect("the game saves");
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/waiter.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let waiter = loaded.entity_with_id(id).expect("the entity is back");
     let mut session = Session::new(loaded, WAITER);

@@ -14,19 +14,19 @@
 
 //! Declared components in a game save: a field the game changed on a scene
 //! entity, a component the game added to one, one on an entity the game
-//! made — each kept by the save, brought back into a world that never
-//! declared them, and promoted into the scene where the scene's own
-//! entities are concerned.
+//! made — each kept by the save, and brought back into a world that never
+//! declared them.
 
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_core::script::ScriptValue;
 use khora_data::ecs::Transform;
 use khora_data::scene::{
-    capture_save, compose, prepare_game, promote, read_save_file, write_save_file, SaveRecord,
+    capture_save, compose, prepare_game, read_save_file, write_save_file, NoStamps, SaveRecord,
 };
 
 use super::declared_components::{attach, declare_both, field_of, fields_of, set_field};
+use super::sheet_edits::touches;
 use super::*;
 
 /// A scene played: the base scene as captured, the world as played, and the
@@ -119,7 +119,8 @@ fn played() -> Played {
 /// nothing.
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(base, save))
+    let prepared = compose(base, save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -129,10 +130,6 @@ fn twin(world: &World, id: PersistentId) -> EntityId {
     world
         .entity_with_id(id)
         .unwrap_or_else(|| panic!("nothing in the loaded world is {id:?}"))
-}
-
-fn holds_row(record: &SceneRecord, entity: PersistentId) -> bool {
-    record.pages.iter().any(|page| page.rows.contains(&entity))
 }
 
 /// Asserts `world` holds what the run left: the changed field, the added
@@ -196,10 +193,10 @@ fn assert_played(world: &World, game: &Played, case: &str) {
 #[test]
 fn a_game_save_keeps_a_changed_declared_field() {
     let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     assert!(
-        !holds_row(&save.changes, game.idle),
-        "an entity the game left alone has no row"
+        !touches(&save.sheet, game.idle),
+        "an entity the game left alone is not in the save"
     );
     let dst = load(&game.base, &save);
     let guard = twin(&dst, game.guard);
@@ -218,7 +215,7 @@ fn a_game_save_keeps_a_changed_declared_field() {
 #[test]
 fn a_game_save_keeps_a_declared_component_added_at_run_time() {
     let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     let dst = load(&game.base, &save);
     let crate_ = twin(&dst, game.crate_);
     assert_eq!(
@@ -240,8 +237,8 @@ fn a_game_save_keeps_a_declared_component_added_at_run_time() {
 #[test]
 fn a_game_save_keeps_a_declared_component_on_an_entity_made_at_run_time() {
     let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
-    assert!(save.created.contains(&game.spawned));
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
+    assert!(save.sheet.drawn.entities.contains(&game.spawned));
     let dst = load(&game.base, &save);
     let spawned = twin(&dst, game.spawned);
     assert_eq!(
@@ -259,7 +256,7 @@ fn a_game_save_keeps_a_declared_component_on_an_entity_made_at_run_time() {
 #[test]
 fn a_game_save_file_restores_declared_components_in_a_fresh_world() {
     let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     for (name, encoding) in every_encoding() {
         let base = through(&game.base, name, encoding);
         let file = write_save_file(&save, encoding)
@@ -272,32 +269,6 @@ fn a_game_save_file_restores_declared_components_in_a_fresh_world() {
     }
 }
 
-/// Promoting a save into its scene keeps what the game did to the scene's
-/// own entities' declared components — the changed field, the added
-/// component — and, as for any component, not the entities it made.
-#[test]
-fn promoting_a_game_save_keeps_declared_components() {
-    let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
-    let promoted = promote(&game.base, &save);
-    let mut dst = World::new();
-    apply(&mut dst, &promoted, Identity::Keep)
-        .unwrap_or_else(|e| panic!("the promoted scene does not load: {e}"));
-
-    let guard = twin(&dst, game.guard);
-    assert_eq!(
-        field_of(&dst, guard, "Health", "current"),
-        Some(ScriptValue::Int(40))
-    );
-    let crate_ = twin(&dst, game.crate_);
-    assert_eq!(
-        field_of(&dst, crate_, "Mood", "n"),
-        Some(ScriptValue::Int(11))
-    );
-    assert!(fields_of(&dst, twin(&dst, game.idle), "Health").is_some());
-    assert!(dst.entity_with_id(game.spawned).is_none());
-}
-
 /// A game save stays loadable when its scene was saved again since under
 /// another declaration of a component the save holds: the scene re-saved
 /// once `Health.current` became a `float` and the author tuned an entity's
@@ -308,7 +279,7 @@ fn promoting_a_game_save_keeps_declared_components() {
 fn a_game_save_loads_against_its_scene_saved_again_under_a_new_declaration() {
     use khora_data::ecs::{FieldKind, SemanticDomain};
     let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
 
     // The scene, opened under the new declaration and saved again.
     let mut fields = super::declared_components::health_fields();
@@ -335,9 +306,11 @@ fn a_game_save_loads_against_its_scene_saved_again_under_a_new_declaration() {
     let base = capture_world(&resaved).expect("the scene captures");
 
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(&base, &save)).unwrap_or_else(|e| {
-        panic!("a save against its scene saved under a new declaration does not load: {e}")
-    });
+    let prepared = compose(&base, &save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
+        .unwrap_or_else(|e| {
+            panic!("a save against its scene saved under a new declaration does not load: {e}")
+        });
     prepared.commit(&mut dst, Identity::Keep);
     assert_eq!(
         field_of(&dst, twin(&dst, game.idle), "Health", "current").and_then(|v| match v {
@@ -356,8 +329,7 @@ fn a_game_save_loads_against_its_scene_saved_again_under_a_new_declaration() {
 }
 
 /// A declared component the game removed from a scene entity is gone once
-/// the save is loaded — the scene's value does not come back — and stays
-/// gone once the save is promoted into the scene.
+/// the save is loaded: the scene's value does not come back.
 #[test]
 fn a_game_save_keeps_a_declared_component_removed_at_run_time() {
     let mut game = played();
@@ -374,14 +346,15 @@ fn a_game_save_keeps_a_declared_component_removed_at_run_time() {
         game.world.remove_component_by_key(idle, key),
         "`Health` comes off"
     );
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     assert!(
-        save.removed
+        save.sheet
+            .removed
             .iter()
             .any(|removed| removed.entity == game.idle
                 && removed.components.iter().any(|name| name == "Health")),
         "the save names the removal: {:?}",
-        save.removed
+        save.sheet.removed
     );
     let dst = load(&game.base, &save);
     assert_eq!(
@@ -389,10 +362,6 @@ fn a_game_save_keeps_a_declared_component_removed_at_run_time() {
         None,
         "the removed component stays removed"
     );
-    let promoted = promote(&game.base, &save);
-    let mut scene = World::new();
-    apply(&mut scene, &promoted, Identity::Keep).expect("the promoted scene loads");
-    assert_eq!(fields_of(&scene, twin(&scene, game.idle), "Health"), None);
 }
 
 /// A scene saved while `Health.current` was an `int`, played under scripts
@@ -416,10 +385,10 @@ fn a_game_save_leaves_out_a_declared_component_only_redeclared_since_its_scene()
         super::declared_components::mood_fields(),
     );
     apply(&mut world, &game.base, Identity::Keep).expect("the scene opens");
-    let save = capture_save(&world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     assert!(
-        !holds_row(&save.changes, game.idle),
-        "an entity the game left alone has no row: {:?}",
-        save.changes.pages
+        !touches(&save.sheet, game.idle),
+        "an entity the game left alone is not in the save: {:?}",
+        save.sheet
     );
 }

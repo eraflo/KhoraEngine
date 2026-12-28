@@ -35,15 +35,15 @@ use khora_telemetry::MetricsRegistry;
 
 /// Stamps held in memory, by asset id.
 #[derive(Debug, Clone, Default)]
-struct Library(HashMap<AssetUUID, SceneRecord>);
+pub(super) struct Library(HashMap<AssetUUID, SceneRecord>);
 
 impl Library {
-    fn with(mut self, id: AssetUUID, record: SceneRecord) -> Self {
+    pub(super) fn with(mut self, id: AssetUUID, record: SceneRecord) -> Self {
         self.0.insert(id, record);
         self
     }
 
-    fn service(&self) -> SerializationService {
+    pub(super) fn service(&self) -> SerializationService {
         SerializationService::with_stamps(Arc::new(self.clone()))
     }
 }
@@ -58,14 +58,14 @@ impl StampSource for Library {
 }
 
 /// A turret stamp — a root and its barrel and sight — by its ids.
-struct Turret {
-    record: SceneRecord,
-    root: PersistentId,
-    barrel: PersistentId,
-    sight: PersistentId,
+pub(super) struct Turret {
+    pub(super) record: SceneRecord,
+    pub(super) root: PersistentId,
+    pub(super) barrel: PersistentId,
+    pub(super) sight: PersistentId,
 }
 
-fn turret() -> Turret {
+pub(super) fn turret() -> Turret {
     let mut world = World::new();
     let root = world.spawn((Transform::identity(), Name::new("Turret")));
     let barrel = world.spawn((
@@ -90,7 +90,7 @@ fn turret() -> Turret {
 }
 
 /// The turret with its sight renamed — an edit of the stamp.
-fn renamed_sight(turret: &Turret) -> SceneRecord {
+pub(super) fn renamed_sight(turret: &Turret) -> SceneRecord {
     let mut world = World::new();
     apply(&mut world, &turret.record, Identity::Keep).expect("the stamp opens");
     let sight = entity(&world, turret.sight);
@@ -120,13 +120,13 @@ fn level(stamp: AssetUUID, turret: &Turret, library: &Library) -> Level {
     Level { world, imprint }
 }
 
-fn id(world: &World, entity: EntityId) -> PersistentId {
+pub(super) fn id(world: &World, entity: EntityId) -> PersistentId {
     world
         .persistent_id(entity)
         .expect("a live entity has an id")
 }
 
-fn entity(world: &World, id: PersistentId) -> EntityId {
+pub(super) fn entity(world: &World, id: PersistentId) -> EntityId {
     world
         .entity_with_id(id)
         .unwrap_or_else(|| panic!("nothing in the world is {id:?}"))
@@ -134,7 +134,7 @@ fn entity(world: &World, id: PersistentId) -> EntityId {
 
 /// One entity as a test sees it: identity, name, translation, parent's
 /// identity, the stamp it is an imprint of.
-type Observed = (
+pub(super) type Observed = (
     PersistentId,
     Option<String>,
     Option<Vec3>,
@@ -143,7 +143,7 @@ type Observed = (
 );
 
 /// What a test can observe of a world, sorted by identity.
-fn observed(world: &World) -> Vec<Observed> {
+pub(super) fn observed(world: &World) -> Vec<Observed> {
     let mut seen: Vec<_> = world
         .iter_entities()
         .map(|e| {
@@ -163,7 +163,7 @@ fn observed(world: &World) -> Vec<Observed> {
 }
 
 /// A world holding one entity, to check a refused load leaves it as it was.
-fn bystander_world() -> World {
+pub(super) fn bystander_world() -> World {
     let mut world = World::new();
     let bystander = world.spawn((Transform::identity(), Name::new("Bystander")));
     world.mark_authored(bystander).expect("authored");
@@ -352,7 +352,7 @@ fn a_game_save_over_a_scene_with_imprints_loads() {
     let base_file = service
         .save_world(&level.world, SerializationGoal::EditorInterchange)
         .expect("the scene saves");
-    let base_id = AssetUUID::new_v5("scenes/level.kscene");
+    let level_id = AssetUUID::new_v5("scenes/level.kscene");
 
     let barrel = entity(
         &level.world,
@@ -367,27 +367,40 @@ fn a_game_save_over_a_scene_with_imprints_loads() {
     let save_file = service
         .save_game(
             &level.world,
-            base_id,
+            level_id,
             &base_file,
             SerializationGoal::EditorInterchange,
         )
         .expect("the game saves");
     let save = read_save_file(&save_file).expect("the save reads");
     assert!(
-        save.created.is_empty(),
-        "the scene's members are not created: {:?}",
-        save.created
+        save.sheet.drawn.entities.is_empty() && save.imprints.is_empty(),
+        "the scene's members are not the game's: {:?}, {:?}",
+        save.sheet.drawn,
+        save.imprints
     );
-    assert!(save.destroyed.is_empty(), "{:?}", save.destroyed);
+    assert!(save.sheet.erased.is_empty(), "{:?}", save.sheet.erased);
+    let changed: Vec<_> = save
+        .sheet
+        .traits
+        .iter()
+        .map(|column| {
+            let place = format!("{}.{}", column.component, column.path);
+            (place, column.rows.clone())
+        })
+        .collect();
     assert_eq!(
-        save.changes.entities,
-        vec![PersistentId::within(level.imprint, turret.barrel)],
-        "only the barrel changed"
+        changed,
+        [(
+            "Transform.translation".to_owned(),
+            vec![PersistentId::within(level.imprint, turret.barrel)]
+        )],
+        "only the barrel moved"
     );
 
     let mut dst = bystander_world();
     service
-        .load_game(&mut dst, &save_file, &base_file)
+        .load_game(&mut dst, &save_file, level_id, &base_file)
         .expect("the game loads");
     assert_eq!(observed(&dst), observed(&level.world));
 
@@ -395,7 +408,7 @@ fn a_game_save_over_a_scene_with_imprints_loads() {
     let mut dst = World::new();
     edited
         .service()
-        .load_game(&mut dst, &save_file, &base_file)
+        .load_game(&mut dst, &save_file, level_id, &base_file)
         .expect("the game loads over the edited stamp");
     let sight = entity(&dst, PersistentId::within(level.imprint, turret.sight));
     assert_eq!(dst.get::<Name>(sight).map(Name::as_str), Some("Sight Mk2"));
@@ -505,15 +518,14 @@ fn written_before_the_field(
 }
 
 /// **A game over an older stamp reports each adaptation once.** The turret
-/// stamp and the game save were both written before `Transform` had a
-/// `scale`: the stamp's barrel lacks it, and so does the barrel play moved,
-/// in the save. Loading the game defaults the barrel's `scale` — reading the
-/// stamp to expand the scene, and reading the save to merge it — and the
-/// report says so once: one place, one adaptation.
+/// stamp was written before `Transform` had a `scale`: its barrel, which both
+/// the scene and the game moved, lacks it. Loading the game defaults the
+/// barrel's `scale` — the stamp is read to expand the scene, and the barrel
+/// read again to lay on it what the game changed — and the report says so
+/// once: one place, one adaptation.
 #[test]
 fn a_game_over_an_older_stamp_reports_each_adaptation_once() {
     use khora_data::scene::record::ReportKind;
-    use khora_data::scene::write_save_file;
 
     let turret = turret();
     let stamp = AssetUUID::new();
@@ -531,10 +543,11 @@ fn a_game_over_an_older_stamp_reports_each_adaptation_once() {
         .expect("placed")
         .translation
         .z = 9.0;
+    let level_id = AssetUUID::new_v5("scenes/level.kscene");
     let save_file = service
         .save_game(
             &level.world,
-            AssetUUID::new_v5("scenes/level.kscene"),
+            level_id,
             &base_file,
             SerializationGoal::EditorInterchange,
         )
@@ -547,21 +560,12 @@ fn a_game_over_an_older_stamp_reports_each_adaptation_once() {
         "Transform",
         "scale"
     ));
-    let mut save = read_save_file(&save_file).expect("the save reads");
-    assert!(written_before_the_field(
-        &mut save.changes,
-        barrel_id,
-        "Transform",
-        "scale"
-    ));
-    written_before_the_field(&mut save.before, barrel_id, "Transform", "scale");
-    let save_file = write_save_file(&save, &CompactEncoding).expect("the older save writes");
 
     let mut dst = World::new();
     let report = Library::default()
         .with(stamp, older_stamp)
         .service()
-        .load_game(&mut dst, &save_file, &base_file)
+        .load_game(&mut dst, &save_file, level_id, &base_file)
         .unwrap_or_else(|e| panic!("the older game loads: {e}"));
     let defaulted: Vec<_> = report
         .entries

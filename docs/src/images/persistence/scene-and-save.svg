@@ -1,6 +1,6 @@
 <svg id="fig-persistence-scene-and-save" class="kp-figure" viewBox="0 0 760 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-layers-title kp-layers-desc">
   <title id="kp-layers-title">A scene and a game save: two files, one world</title>
-  <desc id="kp-layers-desc">The scene holds what the author made: a guard with 100 health, a door, a torch with a light. The save holds only what the game changed against that scene: the guard's health is 40, an arrow was created, the door destroyed, the torch's light removed. Loading the save on top of the scene as it is now gives the world the game left: the guard at 40, the torch without its light, the arrow, no door.</desc>
+  <desc id="kp-layers-desc">The scene holds what the author made: a guard with 100 health, a door, a torch with a light. The save holds only what the game changed against that scene: the guard's health is 40, an arrow was drawn, the door erased, the torch's light removed. Loading the save on top of the scene as it is now gives the world the game left: the guard at 40, the torch without its light, the arrow, no door.</desc>
   <style>
     #fig-persistence-scene-and-save { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
     #fig-persistence-scene-and-save .kp-bg { fill: var(--k-bg-0, #090d17); }
@@ -34,11 +34,11 @@
   <rect class="kp-card" x="270" y="16" width="220" height="204" rx="6"/>
   <text class="kp-station" x="286" y="46">the save</text>
   <text class="kp-note" x="286" y="66">KHORASAV · against the scene</text>
-  <text class="kp-key" x="286" y="104">changes</text>
+  <text class="kp-key" x="286" y="104">traits</text>
   <text class="kp-mono" x="364" y="104">Guard 40</text>
-  <text class="kp-key" x="286" y="128">created</text>
+  <text class="kp-key" x="286" y="128">drawn</text>
   <text class="kp-mono" x="364" y="128">Arrow</text>
-  <text class="kp-key" x="286" y="152">destroyed</text>
+  <text class="kp-key" x="286" y="152">erased</text>
   <text class="kp-mono" x="364" y="152">Door</text>
   <text class="kp-key" x="286" y="176">removed</text>
   <text class="kp-mono" x="364" y="176">Torch · Light</text>

@@ -17,7 +17,7 @@
 
 use super::*;
 
-/// The barrel pushed sideways: its transform overrides the translation's x,
+/// The barrel pushed sideways: its transform overrides the translation,
 /// and nothing else of the barrel differs. The stamp's transform is the one
 /// the revert writes back.
 #[test]
@@ -35,14 +35,14 @@ fn inspecting_a_member_reports_its_overridden_field() {
         vec![ComponentOverride {
             type_name: "Transform".to_owned(),
             added: false,
-            fields: vec![path(&["translation", "x"])],
+            fields: vec![path(&["translation"])],
         }]
     );
     assert!(inspected.removed.is_empty());
     assert_eq!(inspected.override_count(), 1);
     assert_eq!(
         inspected.fields_of("Transform"),
-        &[path(&["translation", "x"])][..]
+        &[path(&["translation"])][..]
     );
     assert!(inspected.fields_of("Name").is_empty());
     let stamp_transform =
@@ -143,21 +143,21 @@ fn an_untouched_member_overrides_nothing() {
 fn the_override_count_sums_fields_and_added_and_removed_components() {
     let mut placed = placed();
     let inner = placed.world.inner_world_mut();
-    let mut transform = inner.get_mut::<Transform>(placed.root).expect("placed");
-    transform.scale.x = 2.0;
+    let mut transform = inner.get_mut::<Transform>(placed.barrel).expect("placed");
+    transform.translation.x = 2.0;
     transform.scale.z = 3.0;
     inner
-        .add_component(placed.root, Tag::from_iter(["armed"]))
+        .add_component(placed.barrel, Tag::from_iter(["armed"]))
         .expect("a tag attaches");
     inner
-        .remove_component::<Light>(placed.root)
-        .expect("the light comes off");
+        .remove_component::<Name>(placed.barrel)
+        .expect("the name comes off");
 
-    let inspected = placed.inspect(placed.root);
+    let inspected = placed.inspect(placed.barrel);
 
     assert_eq!(
         sorted(inspected.fields_of("Transform").to_vec()),
-        vec![path(&["scale", "x"]), path(&["scale", "z"])]
+        vec![path(&["scale"]), path(&["translation"])]
     );
     assert_eq!(
         inspected.override_count(),
@@ -207,7 +207,7 @@ fn the_roots_placement_is_no_override() {
     let inspected = placed.inspect(placed.root);
     assert_eq!(
         inspected.fields_of("Transform"),
-        &[path(&["scale", "y"])][..],
+        &[path(&["scale"])][..],
         "the scale is an override"
     );
     assert_eq!(inspected.override_count(), 1);
@@ -228,7 +228,7 @@ fn the_override_count_and_field_lookup_read_the_view() {
             ComponentOverride {
                 type_name: "Transform".to_owned(),
                 added: false,
-                fields: vec![path(&["translation", "x"]), path(&["scale", "y"])],
+                fields: vec![path(&["translation"]), path(&["scale"])],
             },
             ComponentOverride {
                 type_name: "Tag".to_owned(),
@@ -245,7 +245,7 @@ fn the_override_count_and_field_lookup_read_the_view() {
     assert_eq!(view.override_count(), 5);
     assert_eq!(
         view.fields_of("Transform"),
-        &[path(&["translation", "x"]), path(&["scale", "y"])][..]
+        &[path(&["translation"]), path(&["scale"])][..]
     );
     assert!(view.fields_of("Tag").is_empty());
     assert!(

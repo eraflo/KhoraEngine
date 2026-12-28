@@ -303,7 +303,12 @@ fn a_sweep_cut_by_a_game_save_writes_each_row_once() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/once.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let mut session = SystemSession::new(loaded, ONCE);
     for _ in 0..3 {

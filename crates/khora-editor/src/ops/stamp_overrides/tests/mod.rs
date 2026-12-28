@@ -21,6 +21,7 @@ mod declared;
 mod inspection;
 mod json_paths;
 mod reverts;
+mod whole_values;
 
 use std::collections::HashMap;
 

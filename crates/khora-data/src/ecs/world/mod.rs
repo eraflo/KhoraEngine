@@ -152,11 +152,19 @@ impl World {
 
     /// Creates a new, empty `World` with pre-registered internal component types.
     pub fn new() -> Self {
+        Self::with_identity_seed(khora_core::ecs::PersistentId::random_authored().to_bits())
+    }
+
+    /// Creates a new, empty `World` whose created identities are drawn from `seed`.
+    ///
+    /// Two worlds of the same seed number their entities alike, in the order
+    /// they are asked: for a replay, or a test.
+    pub fn with_identity_seed(seed: u64) -> Self {
         let mut world = Self {
             entities: EntityStore::new(),
             storage: StorageManager::new(ComponentRegistry::default()),
             domain_epochs: [0; SemanticDomain::COUNT],
-            identity: identity::IdentityCell::default(),
+            identity: identity::IdentityCell::seeded(seed),
             nowhere: None,
             reserver: std::sync::Arc::new(khora_core::ecs::EntityReserver::new()),
             instance_id: WORLD_INSTANCE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

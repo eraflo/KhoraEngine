@@ -76,7 +76,8 @@ pub(super) fn trace<T: DeserializeOwned>() -> Trace {
         root = tracer.out;
         let (answered, refused_in) = (tracer.answered, tracer.refused_in);
         let refused_at = tracer.refused_at.take();
-        if let Err(TraceError::Message(_)) = &result {
+        let refused = matches!(&result, Err(TraceError::Message(_)));
+        if refused && !tracer.asked_variants {
             // The type refused what was answered last: answer it otherwise,
             // or set aside the variant that refused every answer.
             let advanced = answered.is_some_and(|(slot, choices)| {
@@ -130,13 +131,11 @@ pub(super) fn trace<T: DeserializeOwned>() -> Trace {
         }
     }
     for (key, progress) in state.enums {
-        let variants = progress
-            .variants
-            .iter()
-            .copied()
-            .zip(progress.payloads)
-            .collect();
-        containers.insert(key, Container::Enum(variants));
+        let container = Container::Enum {
+            names: progress.names(),
+            payloads: progress.payloads,
+        };
+        containers.insert(key, container);
     }
     Trace {
         root,

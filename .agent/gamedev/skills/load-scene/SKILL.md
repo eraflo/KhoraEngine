@@ -18,7 +18,7 @@ Two documents, both `SceneFile`s:
   only copy; a game save asking for it is written compact).
 - Every load is **atomic**: an error leaves the world exactly as it was; success returns a `LoadReport`
   whose `entries` say what was adapted (defaulted, dropped, renamed, retired…). Log them.
-- **While frames run, file the load**: `world.file_load_game(&save, &level)` returns a `LoadTicket`; the
+- **While frames run, file the load**: `world.file_load_game(&save, level_id, &level)` returns a `LoadTicket`; the
   load is prepared off the frame and lands at a frame boundary; `world.take_load_outcome(ticket)`
   returns it once landed. The synchronous `load_game`, `load_world` and `replace_world` are for `setup`.
 - **Stamps**: a scene from the editor holds imprints as links. The world the engine hands to
@@ -32,7 +32,7 @@ Two documents, both `SceneFile`s:
    `world.save_game(level_id, &level, SerializationGoal::SmallestFileSize)?` then
    `khora_sdk::fs::write_atomic(path, &save.to_bytes())?`. The game picks the folder; the engine names none.
 2. **Load the game**: read the save with `fs::read_bounded`, find its level with
-   `SerializationService::new().save_base(&save)?`, read that level, then `file_load_game` during play
+   `SerializationService::new().saved_level(&save)?`, read that level, then `file_load_game` during play
    (or `load_game` in `setup`). The save merges onto the level **as it is now**.
 3. **Write a scene** from code: `SerializationService::new().save_world(world.inner_world(), goal)?`.
 4. **Load a scene** in `setup`:

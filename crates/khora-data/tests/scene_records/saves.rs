@@ -19,17 +19,19 @@ use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_core::script::{FrozenValue, ScriptSnapshot, ScriptValue};
 use khora_data::ecs::{
-    AssetRef, AudioSource, BodyMotion, FieldKind, Light, Name, PlaybackState, Tag, Transform,
+    AssetRef, AudioSource, FieldKind, Light, Name, PhysicsDebugData, PlaybackState, Tag, Transform,
 };
 use khora_data::flow::companion::{companion_row, companion_snapshot};
 use khora_data::scene::{
-    capture_save, compose, prepare_game, read_save_file, write_save_file, SaveRecord,
+    capture_save, compose, prepare_game, read_save_file, write_save_file, NoStamps,
+    RemovedComponents, SaveRecord, Sheet,
 };
 
 use super::declared_components::{
     attach, declare_behavior, field, field_of, fields_of, set_field, with_fields,
 };
 use super::sample::suspended_snapshot;
+use super::sheet_edits::{column, names_in, touches};
 use super::*;
 
 /// The sentry's behavior.
@@ -102,7 +104,8 @@ fn id(world: &World, entity: EntityId) -> PersistentId {
 /// `base` and `save` composed and brought into a fresh world.
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(base, save))
+    let prepared = compose(base, save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -127,31 +130,27 @@ fn cells_of(record: &SceneRecord, entity: PersistentId) -> Vec<(String, Record)>
     cells
 }
 
-fn holds_row(record: &SceneRecord, entity: PersistentId) -> bool {
-    record.pages.iter().any(|page| page.rows.contains(&entity))
-}
-
-/// Nothing played, nothing saved: a world exactly as its scene has no
-/// change, no destruction, and names its base.
+/// Nothing played, nothing saved: a world exactly as its level holds no
+/// difference, and the save names the level.
 #[test]
 fn a_save_of_an_unchanged_world_is_empty() {
     let scene = scene();
     let base = capture_world(&scene.world).expect("captures");
-    let base_id = AssetUUID::new();
+    let level = AssetUUID::new();
 
-    let save = capture_save(&scene.world, base_id, &base).expect("saves");
+    let save = capture_save(&scene.world, level, &base, &NoStamps).expect("saves");
 
-    assert_eq!(save.base, base_id);
-    assert!(save.destroyed.is_empty(), "{:?}", save.destroyed);
-    assert!(save.changes.entities.is_empty(), "{:?}", save.changes);
-    assert!(save.changes.pages.is_empty(), "{:?}", save.changes);
+    assert_eq!(save.level, level);
+    assert!(save.sheet.is_empty(), "{:?}", save.sheet);
+    assert_eq!(save.sheet, Sheet::default(), "nor anything beside it");
+    assert!(save.imprints.is_empty(), "{:?}", save.imprints);
 }
 
-/// **A save holds what the game changed, and only that** — by entity and by
-/// component. An authored entity left alone has no row. One moved up has a
-/// row holding its `Transform` alone, whole, as it is now, and the save keeps
-/// beside it the scene's `Transform` at save time — what a load compares the
-/// two with — and nothing else: no cell for a component the game left alone.
+/// **A save holds what the game changed, and only that**, by entity, component and value.
+///
+/// An authored entity left alone is nowhere in it. Of one moved up, the save
+/// holds its position alone, as it now is, and the digest of the level's: not
+/// its rotation, its scale, nor a component the game left alone.
 #[test]
 fn a_save_is_a_delta() {
     let mut scene = scene();
@@ -164,42 +163,37 @@ fn a_save_is_a_delta() {
         .expect("placed")
         .translation
         .y = 9.0;
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
-
-    assert!(
-        !holds_row(&save.changes, b),
-        "an unchanged entity has no row"
-    );
-    assert!(!save.changes.entities.contains(&b));
-    assert!(save.changes.entities.contains(&a));
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let now = capture_world(&scene.world).expect("captures");
-    let transform_of = |record: &SceneRecord| {
-        cells_of(record, a)
-            .into_iter()
-            .find(|(name, _)| name == "Transform")
-            .map(|(_, cell)| cell)
-            .expect("the entity has a Transform")
+    let position_in = |record: &SceneRecord| {
+        let cells = cells_of(record, a);
+        let transform = cells.into_iter().find(|(name, _)| name == "Transform");
+        match transform.expect("placed").1 {
+            Record::Struct { fields, .. } => fields
+                .into_iter()
+                .find(|(name, _)| name == "translation")
+                .map(|(_, value)| value)
+                .expect("a transform has a position"),
+            other => panic!("a transform is a struct, got {other:?}"),
+        }
     };
-    assert_eq!(
-        cells_of(&save.changes, a),
-        vec![("Transform".to_owned(), transform_of(&now))],
-        "the row holds the changed component alone, whole, as it is now"
+    let moved = column(
+        "Transform",
+        &["translation"],
+        a,
+        &position_in(&base),
+        position_in(&now),
     );
-    assert_eq!(
-        cells_of(&save.before, a),
-        vec![("Transform".to_owned(), transform_of(&base))],
-        "the scene's value of the changed component, at save time"
-    );
+    let expected = Sheet {
+        traits: vec![moved],
+        ..Sheet::default()
+    };
+    assert_eq!(save.sheet, expected);
     assert!(
-        save.before
-            .pages
-            .iter()
-            .all(|page| page.rows.iter().all(|row| *row == a)),
-        "the save keeps no scene value of anything else: {:?}",
-        save.before
+        !touches(&save.sheet, b),
+        "an entity left alone is not named"
     );
-    assert!(!holds_row(&save.before, b));
 }
 
 /// **The point of saving a delta.** A designer retunes the scene after the
@@ -218,7 +212,7 @@ fn a_designer_edit_reaches_entities_that_did_not_diverge() {
         .expect("placed")
         .translation
         .y = 9.0;
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     // The designer opens the scene, edits it and saves it again.
     let mut editor = World::new();
@@ -248,7 +242,7 @@ fn a_designer_edit_reaches_entities_that_did_not_diverge() {
 }
 
 /// **A tombstone.** An authored entity the game destroyed is listed as
-/// destroyed, holds no row, and does not come back on load.
+/// erased, holds no row, and does not come back on load.
 #[test]
 fn a_destroyed_authored_entity_stays_destroyed() {
     let mut scene = scene();
@@ -256,11 +250,13 @@ fn a_destroyed_authored_entity_stays_destroyed() {
     let b = id(&scene.world, scene.b);
 
     scene.world.despawn(scene.b);
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
-    assert_eq!(save.destroyed, vec![b]);
-    assert!(!save.changes.entities.contains(&b));
-    assert!(!holds_row(&save.changes, b));
+    let expected = Sheet {
+        erased: vec![b],
+        ..Sheet::default()
+    };
+    assert_eq!(save.sheet, expected);
 
     let dst = load(&base, &save);
     assert!(dst.entity_with_id(b).is_none(), "the bystander stays dead");
@@ -283,11 +279,11 @@ fn a_created_entity_is_restored_in_full() {
     let spawned_id = id(&scene.world, spawned);
     assert!(spawned_id.is_created(), "the game spawned it");
 
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     let whole = capture_world(&scene.world).expect("captures");
 
-    assert!(save.changes.entities.contains(&spawned_id));
-    let mut cells = cells_of(&save.changes, spawned_id);
+    assert_eq!(save.sheet.drawn.entities, [spawned_id]);
+    let mut cells = cells_of(&save.sheet.drawn, spawned_id);
     let mut expected = cells_of(&whole, spawned_id);
     cells.sort_by(|x, y| x.0.cmp(&y.0));
     expected.sort_by(|x, y| x.0.cmp(&y.0));
@@ -314,13 +310,18 @@ fn a_removed_component_stays_removed() {
         .world
         .remove_component::<Light>(scene.a)
         .expect("the light comes off");
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
-    assert!(
-        cells_of(&save.changes, a)
-            .iter()
-            .all(|(name, _)| name != "Light"),
-        "the row's signature has no Light"
+    let expected = Sheet {
+        removed: vec![RemovedComponents {
+            entity: a,
+            components: vec!["Light".to_owned()],
+        }],
+        ..Sheet::default()
+    };
+    assert_eq!(
+        save.sheet, expected,
+        "the removal is named, and nothing else"
     );
     let dst = load(&base, &save);
     let back = twin(&dst, a);
@@ -345,7 +346,7 @@ fn an_added_component_is_restored() {
         .world
         .add_component(scene.a, tags.clone())
         .expect("a tag attaches");
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let whole = capture_world(&scene.world).expect("captures");
     let tag_cell = |record: &SceneRecord| {
@@ -354,7 +355,16 @@ fn an_added_component_is_restored() {
             .find(|(name, _)| name == "Tag")
             .map(|(_, cell)| cell)
     };
-    assert_eq!(tag_cell(&save.changes), tag_cell(&whole), "the whole value");
+    assert_eq!(
+        tag_cell(&save.sheet.added),
+        tag_cell(&whole),
+        "the whole value"
+    );
+    assert_eq!(
+        cells_of(&save.sheet.added, a).len(),
+        1,
+        "beside no component the level already gave it"
+    );
 
     let dst = load(&base, &save);
     assert_eq!(dst.get::<Tag>(twin(&dst, a)), Some(&tags));
@@ -362,7 +372,7 @@ fn an_added_component_is_restored() {
 
 /// **What a save resumes from.** A runtime component declared resumable —
 /// a behavior's state companion — travels in the save; one that is not —
-/// `BodyMotion` — is not, and the load does not bring it back.
+/// the physics wireframe — is not, and the load does not bring it back.
 #[test]
 fn a_resumable_runtime_component_is_kept_and_a_non_resumable_one_is_not() {
     let mut scene = scene();
@@ -385,28 +395,26 @@ fn a_resumable_runtime_component_is_kept_and_a_non_resumable_one_is_not() {
         .world
         .add_component(
             scene.c,
-            BodyMotion {
-                linear: Vec3::new(1.0, 0.0, 0.0),
-                angular: Vec3::ZERO,
+            PhysicsDebugData {
+                enabled: true,
+                ..PhysicsDebugData::default()
             },
         )
-        .expect("the motion attaches");
+        .expect("the wireframe attaches");
 
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
-    let cells = cells_of(&save.changes, c);
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let added = cells_of(&save.sheet.added, c);
     assert!(
-        cells.iter().any(|(name, _)| name == SENTRY_STATE),
-        "{cells:?}"
+        added.iter().any(|(name, _)| name == SENTRY_STATE),
+        "{added:?}"
     );
-    assert!(
-        cells.iter().all(|(name, _)| name != "BodyMotion"),
-        "{cells:?}"
-    );
+    let named = names_in(&save.sheet);
+    assert!(!named.contains("PhysicsDebugData"), "{named:?}");
 
     let dst = load(&base, &save);
     let back = twin(&dst, c);
     assert_eq!(recorded_state(&dst, back), Some(state));
-    assert!(dst.get::<BodyMotion>(back).is_none());
+    assert!(dst.get::<PhysicsDebugData>(back).is_none());
     assert_eq!(
         field_of(&dst, back, SENTRY, "speed"),
         Some(ScriptValue::Float(4.0)),
@@ -453,7 +461,7 @@ fn a_game_save_keeps_a_playback_state() {
         );
     }
 
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     for (name, encoding) in every_encoding() {
         let file = write_save_file(&save, encoding)
             .unwrap_or_else(|e| panic!("{name}: the save encodes: {e}"));
@@ -495,7 +503,7 @@ fn a_reference_in_resumed_state_is_remapped() {
     }
     attach_state(&mut scene.world, scene.c, &snapshot);
 
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     let dst = load(&base, &save);
 
     let state = recorded_state(&dst, twin(&dst, c)).expect("the state loaded");
@@ -529,15 +537,20 @@ fn a_game_load_is_atomic() {
         .translation
         .x = 5.0;
     attach_state(&mut scene.world, scene.c, &ScriptSnapshot::default());
-    let save = capture_save(&scene.world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&scene.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let mut damaged = save.clone();
-    *value_mut(&mut damaged.changes, c, SENTRY_STATE) = Record::Str("garbage".into());
+    *value_mut(&mut damaged.sheet.added, c, SENTRY_STATE) = Record::Str("garbage".into());
     let mut unknown = save.clone();
-    let page = slot_of(&unknown.changes, c, SENTRY_STATE)
+    let page = slot_of(&unknown.sheet.added, c, SENTRY_STATE)
         .map(|(page, _, _)| page)
         .expect("the state is recorded");
-    add_column(&mut unknown.changes, page, "NoSuchComponent", Record::Unit);
+    add_column(
+        &mut unknown.sheet.added,
+        page,
+        "NoSuchComponent",
+        Record::Unit,
+    );
 
     for (what, bad) in [
         ("a damaged value", damaged),
@@ -548,7 +561,7 @@ fn a_game_load_is_atomic() {
         let resident_id = dst.mark_authored(resident).expect("authored");
         let before = components_of(&dst, resident);
 
-        match prepare_game(&mut dst, compose(&base, &bad)) {
+        match compose(&base, &bad, &NoStamps).and_then(|record| prepare_game(&mut dst, record)) {
             Ok(prepared) => {
                 prepared.abandon(&mut dst);
                 panic!("{what}: the load was not refused");

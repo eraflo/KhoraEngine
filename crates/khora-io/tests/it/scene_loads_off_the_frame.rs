@@ -29,6 +29,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::event::Channel;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
@@ -47,6 +48,7 @@ use khora_io::scene_loads::{install_scene_loading, LoadOutcome, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 
 use super::assets_requested_off_the_frame::data_system;
+use super::imprints_made_in_play::Played;
 
 /// How many frames [`Engine::settle`] runs before it calls the loads stuck.
 const SETTLE_FRAMES: usize = 8;
@@ -379,6 +381,96 @@ fn a_load_that_fails_to_prepare_leaves_the_world_as_it_was() {
             .map(|entity| entity.index)
             .collect::<HashSet<u32>>(),
         "the failed load gave the freed slots back"
+    );
+}
+
+/// Files the game `save` over the level `level_file` holds, known as `level`,
+/// into a world of its own, and returns why it was refused.
+///
+/// Asserts the refused load left that world as it was, its freed ids given back.
+fn refusal_of_a_filed_game(save: &SceneFile, level: AssetUUID, level_file: &SceneFile) -> String {
+    let mut engine = Engine::new();
+    let gone = engine.spawn_named("Gone");
+    let kept = engine.spawn_named("Kept");
+    assert!(engine.world.despawn(gone));
+    let kept_id = engine.world.persistent_id(kept);
+    let hub = engine.hub();
+
+    let ticket = engine.file(LoadKind::Game {
+        save: bytes(save),
+        level,
+        base: bytes(level_file),
+    });
+    engine.settle();
+
+    let refusal = match hub.take_outcome(ticket) {
+        Some(Err(refusal)) => refusal.to_string(),
+        Some(Ok(report)) => panic!("the game loaded: {report:?}"),
+        None => panic!("no outcome under the refused load's ticket"),
+    };
+    assert_eq!(engine.world.iter_entities().collect::<Vec<_>>(), [kept]);
+    assert_eq!(engine.names(), names(&["Kept"]), "the world is as it was");
+    assert_eq!(engine.world.persistent_id(kept), kept_id);
+    assert_eq!(
+        engine.world.spawn(Transform::identity()).index,
+        gone.index,
+        "the refused load gave the freed slot back"
+    );
+    refusal
+}
+
+/// A filed save laid over another level than its own is refused, naming both;
+/// filed with its own level, the same save lands.
+#[test]
+fn a_filed_save_of_another_level_is_refused() {
+    let service = SerializationService::new();
+    let (level, other) = (AssetUUID::new(), AssetUUID::new());
+    let level_file = scene_of(&["Hero", "Door"]);
+    let mut played = World::new();
+    service
+        .load_world(&level_file, &mut played)
+        .unwrap_or_else(|error| panic!("the level loads: {error}"));
+    played.spawn((Transform::identity(), Name::new("Loot")));
+    let save = service
+        .save_game(
+            &played,
+            level,
+            &level_file,
+            SerializationGoal::EditorInterchange,
+        )
+        .unwrap_or_else(|error| panic!("the game saves: {error}"));
+
+    let refusal = refusal_of_a_filed_game(&save, other, &level_file);
+    for named in [level, other] {
+        assert!(
+            refusal.contains(&named.to_string()),
+            "the refusal does not name {named}: {refusal}"
+        );
+    }
+
+    let mut engine = Engine::new();
+    let hub = engine.hub();
+    let ticket = engine.file(LoadKind::Game {
+        save: bytes(&save),
+        level,
+        base: bytes(&level_file),
+    });
+    engine.settle();
+    assert_ok(hub.take_outcome(ticket), "the save over its own level");
+    assert_eq!(engine.names(), names(&["Hero", "Door", "Loot"]));
+}
+
+/// A filed save linking to a stamp that cannot be read is refused, the stamp named.
+#[test]
+fn a_filed_save_whose_stamp_is_missing_is_refused() {
+    let game = Played::new();
+    let save = game.saved(SerializationGoal::EditorInterchange);
+
+    let refusal = refusal_of_a_filed_game(&save, game.level, &game.level_file);
+
+    assert!(
+        refusal.contains(&game.stamp.to_string()),
+        "the refusal does not name the stamp: {refusal}"
     );
 }
 

@@ -27,9 +27,17 @@ use khora_data::scene::record::EntityRef;
 use super::subtree::references_in;
 use super::*;
 
-/// The first created identities a world would hand out.
+/// The seed the worlds here draw their created identities from.
+const SEED: u64 = 0x1d_5eed;
+
+/// The `n`-th created identity of a world drawing from [`SEED`].
+fn numbered(n: u64) -> PersistentId {
+    PersistentId::seeded(SEED, n)
+}
+
+/// The first created identities such a world hands out.
 fn first_created(count: u64) -> Vec<PersistentId> {
-    (0..count).map(PersistentId::created).collect()
+    (0..count).map(numbered).collect()
 }
 
 /// Asserts no entity of `world` is known by any of the first `count` created
@@ -45,7 +53,7 @@ fn assert_no_created_id_held(world: &World, count: u64, why: &str) {
 /// any of them.
 #[test]
 fn a_spawn_assigns_no_identity() {
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     for i in 0..5 {
         world.spawn((Transform::identity(), Name::new(format!("e{i}"))));
     }
@@ -63,29 +71,29 @@ fn a_spawn_assigns_no_identity() {
 /// entity is then found by it.
 #[test]
 fn created_ids_are_numbered_in_the_order_first_asked_for() {
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     let a = world.spawn(Transform::identity());
     let b = world.spawn(Transform::identity());
     let c = world.spawn(Transform::identity());
 
-    assert_eq!(world.persistent_id(c), Some(PersistentId::created(0)));
-    assert_eq!(world.persistent_id(a), Some(PersistentId::created(1)));
+    assert_eq!(world.persistent_id(c), Some(numbered(0)));
+    assert_eq!(world.persistent_id(a), Some(numbered(1)));
     assert_eq!(
         world.persistent_id(c),
-        Some(PersistentId::created(0)),
+        Some(numbered(0)),
         "asking twice returns the same identity"
     );
-    assert_eq!(world.persistent_id(b), Some(PersistentId::created(2)));
+    assert_eq!(world.persistent_id(b), Some(numbered(2)));
 
     for (entity, number) in [(c, 0), (a, 1), (b, 2)] {
         assert_eq!(
-            world.entity_with_id(PersistentId::created(number)),
+            world.entity_with_id(numbered(number)),
             Some(entity),
-            "created({number}) names the entity first asked for it"
+            "number {number} names the entity first asked for it"
         );
     }
     assert_eq!(
-        world.entity_with_id(PersistentId::created(3)),
+        world.entity_with_id(numbered(3)),
         None,
         "three asked, three numbered"
     );
@@ -96,7 +104,7 @@ fn created_ids_are_numbered_in_the_order_first_asked_for() {
 /// the first.
 #[test]
 fn a_dead_entity_answers_none_and_takes_no_number() {
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     let gone = world.spawn(Transform::identity());
     let live = world.spawn(Transform::identity());
     assert!(world.despawn(gone));
@@ -116,7 +124,7 @@ fn a_dead_entity_answers_none_and_takes_no_number() {
     assert_no_created_id_held(&world, 8, "a dead entity is given nothing");
     assert_eq!(
         world.persistent_id(live),
-        Some(PersistentId::created(0)),
+        Some(numbered(0)),
         "the dead took no number"
     );
 }
@@ -127,7 +135,7 @@ fn a_dead_entity_answers_none_and_takes_no_number() {
 /// leave no gap.
 #[test]
 fn a_capture_assigns_the_ids_it_writes_and_later_asks_agree() {
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     for _ in 0..4 {
         let scratch = world.spawn(Transform::identity());
         world.despawn(scratch);
@@ -172,7 +180,7 @@ fn a_capture_assigns_the_ids_it_writes_and_later_asks_agree() {
 /// an entity outside the subtree, never asked for, is still unnumbered.
 #[test]
 fn a_subtree_capture_assigns_only_the_subtree() {
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     let bystander = world.spawn((Transform::identity(), Name::new("Bystander")));
     let root = world.spawn((Transform::identity(), Name::new("Root")));
     let leaf = world.spawn((Transform::identity(), Name::new("Leaf")));
@@ -187,13 +195,13 @@ fn a_subtree_capture_assigns_only_the_subtree() {
         assert!(recorded.contains(&id), "{id:?}");
     }
     assert_eq!(
-        world.entity_with_id(PersistentId::created(2)),
+        world.entity_with_id(numbered(2)),
         None,
         "the bystander was not numbered"
     );
     assert_eq!(
         world.persistent_id(bystander),
-        Some(PersistentId::created(2)),
+        Some(numbered(2)),
         "asked afterwards, it takes the next number"
     );
 }
@@ -261,11 +269,11 @@ fn a_load_beside_unidentified_residents_keeps_every_saved_created_id() {
 /// by it afterwards, and the dead entity answers none.
 #[test]
 fn despawning_an_identified_entity_frees_its_id() {
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     let unasked = world.spawn(Transform::identity());
     let asked = world.spawn(Transform::identity());
     let id = world.persistent_id(asked).expect("id");
-    assert_eq!(id, PersistentId::created(0), "the first asked for");
+    assert_eq!(id, numbered(0), "the first asked for");
 
     assert!(world.despawn(asked));
     assert_eq!(world.entity_with_id(id), None, "the identity left with it");
@@ -286,7 +294,7 @@ fn despawning_an_identified_entity_frees_its_id() {
 #[test]
 fn asking_from_many_threads_numbers_each_entity_once() {
     const ASKED: u64 = 64;
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     for _ in 0..100 {
         world.spawn(Transform::identity());
     }

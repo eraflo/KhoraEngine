@@ -18,9 +18,10 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
-use super::components_of;
+use crate::scene::pages::components_of;
 use crate::scene::record::{ReportEntry, ReportKind};
 use crate::scene::scene_record::SceneRecord;
+use crate::scene::sheet::PARENT;
 
 /// Returns the entries of `entries` about what `record` loads, each once, in order.
 ///
@@ -53,6 +54,8 @@ pub fn about_what_loads(
         }
         match &entry.component {
             None => entity_loads,
+            // No parent is a place too: the entity stands among the roots.
+            Some(component) if component == PARENT => entity_loads,
             Some(component) => held
                 .get(&entity)
                 .is_some_and(|components| components.contains(component.as_str())),

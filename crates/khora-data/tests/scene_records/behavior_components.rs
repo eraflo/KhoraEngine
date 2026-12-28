@@ -15,9 +15,8 @@
 //! A behavior and its state companion in documents: the
 //! behavior's component `Guard` is authored, so a scene keeps it; its
 //! companion `Guard#state` is the engine's, `Runtime` and resumable, so only
-//! a game save keeps it — the Play snapshot drops it, a promotion never
-//! writes it into the scene, and a scene holding one anyway loads without
-//! it, reported.
+//! a game save keeps it — the Play snapshot drops it, and a scene holding one
+//! anyway loads without it, reported.
 
 use khora_core::asset::AssetUUID;
 use khora_core::script::ScriptValue;
@@ -27,7 +26,7 @@ use khora_data::ecs::{
 };
 use khora_data::scene::record::ReportKind;
 use khora_data::scene::{
-    capture_save, compose, prepare_game, promote, read_save_file, write_save_file, DeclaredRecord,
+    capture_save, compose, prepare_game, read_save_file, write_save_file, DeclaredRecord, NoStamps,
     SaveRecord,
 };
 
@@ -35,6 +34,7 @@ use super::declared_components::{
     attach, companion_fields, declare_behavior as declare_guard, field, field_of, fields_of,
     set_field,
 };
+use super::sheet_edits::names_in;
 use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
@@ -162,7 +162,8 @@ fn declared_names(record: &SceneRecord) -> Vec<&str> {
 /// `base` and `save` composed, brought into a world that declares nothing.
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(base, save))
+    let prepared = compose(base, save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -201,13 +202,13 @@ fn a_scene_keeps_a_behavior_and_a_game_save_keeps_its_state_too() {
     assert!(!lists(&scene, "Scratch"));
     assert_eq!(declared_names(&scene), vec![GUARD]);
 
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     assert!(
-        slot_of(&save.changes, game.guard, STATE).is_some(),
+        slot_of(&save.sheet.added, game.guard, STATE).is_some(),
         "a game save keeps the behavior's state"
     );
     assert!(
-        !lists(&save.changes, "Scratch"),
+        !names_in(&save.sheet).contains("Scratch"),
         "engine state that is not resumable stays out of a game save"
     );
     let dst = load(&game.base, &save);
@@ -224,7 +225,7 @@ fn a_scene_keeps_a_behavior_and_a_game_save_keeps_its_state_too() {
 #[test]
 fn a_game_save_registers_the_state_companion_in_a_fresh_world() {
     let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     for (name, encoding) in every_encoding() {
         let base = through(&game.base, name, encoding);
         let file = write_save_file(&save, encoding)
@@ -274,9 +275,9 @@ fn a_game_save_registers_the_state_companion_in_a_fresh_world() {
 #[test]
 fn the_play_snapshot_drops_the_state_a_game_save_keeps() {
     let mut game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
+    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
     assert!(
-        slot_of(&save.changes, game.guard, STATE).is_some(),
+        slot_of(&save.sheet.added, game.guard, STATE).is_some(),
         "a game save of the same world keeps the state"
     );
 
@@ -299,38 +300,6 @@ fn the_play_snapshot_drops_the_state_a_game_save_keeps() {
         None,
         "the snapshot keeps no state"
     );
-}
-
-/// **A promotion never writes the state into the scene**: what the run did
-/// to the behavior's fields is promoted, its state is not — the promoted
-/// scene neither lists nor declares the companion.
-#[test]
-fn promoting_a_game_save_never_promotes_the_state_companion() {
-    let game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base).expect("saves");
-    assert!(
-        slot_of(&save.changes, game.guard, STATE).is_some(),
-        "the save holds the state a promotion must leave out"
-    );
-
-    let promoted = promote(&game.base, &save);
-    assert!(!lists(&promoted, STATE), "no page lists `{STATE}`");
-    assert!(
-        !declared_names(&promoted).contains(&STATE),
-        "the promoted scene does not declare `{STATE}`: {:?}",
-        declared_names(&promoted)
-    );
-
-    let mut dst = World::new();
-    apply(&mut dst, &promoted, Identity::Keep)
-        .unwrap_or_else(|e| panic!("the promoted scene does not load: {e}"));
-    let guard = twin(&dst, game.guard);
-    assert_eq!(
-        field_of(&dst, guard, GUARD, "speed"),
-        Some(ScriptValue::Float(4.0)),
-        "the tuned field is promoted"
-    );
-    assert_eq!(fields_of(&dst, guard, STATE), None);
 }
 
 /// A scene that holds a state companion, as a tool could write one: captured

@@ -263,7 +263,7 @@ fn a_scene_edit_to_guard_speed_after_a_save_reaches_the_untouched_field() {
     // Load the game against the edited scene.
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &edited_base)
+        .load_game(&mut loaded, &save, base_id, &edited_base)
         .expect("the game loads");
     let guard_back = loaded
         .entity_with_id(guard_id)

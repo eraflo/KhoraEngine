@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Game saves through the serialization service: written against a base
-//! scene, read back with it, refused whole when they cannot be.
+//! Game saves through the serialization service: written against a level,
+//! laid over it again, refused whole when they cannot be.
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
@@ -24,10 +24,20 @@ use khora_core::script::ScriptValue;
 use khora_data::ecs::{ComponentKey, Name, Transform, World};
 use khora_io::script::declarations::{apply_declarations, DeclaredComponents, ScriptDeclarations};
 use khora_io::script::mirror::PreludeLoader;
-use khora_io::serialization::SerializationService;
+use khora_io::serialization::{SerializationService, SerializationServiceError};
 use khora_script::{compile_module, Diagnostic, MemoryLoader};
 
 const GUARD_MODULE: &str = "ai/guard.erg";
+
+/// Every goal a game can be saved for.
+const GOALS: [SerializationGoal; 6] = [
+    SerializationGoal::EditorInterchange,
+    SerializationGoal::SmallestFileSize,
+    SerializationGoal::HumanReadableDebug,
+    SerializationGoal::LongTermStability,
+    SerializationGoal::PortableBinary,
+    SerializationGoal::FastestLoad,
+];
 
 /// Registers `Guard` and its state companion `Guard#state` in `world`, as
 /// the engine does once the guard's module compiles.
@@ -101,12 +111,12 @@ fn set(world: &mut World, entity: EntityId, component: &str, name: &str, value: 
         .unwrap_or_else(|e| panic!("`{component}.{name}` takes {value:?}: {e:?}"));
 }
 
-/// A scene, played: the world as played, the base scene's file, the base's
-/// identity, and the identities of the entities the test follows.
+/// A level, played: the world as played, the level's file and the name it is
+/// known by, and the identities of the entities the test follows.
 struct Played {
     world: World,
-    base_file: SceneFile,
-    base_id: AssetUUID,
+    level_file: SceneFile,
+    level: AssetUUID,
     guard: PersistentId,
     bystander: PersistentId,
     doomed: PersistentId,
@@ -132,7 +142,7 @@ fn played() -> Played {
     for entity in [guard, bystander, doomed] {
         world.mark_authored(entity).expect("authored");
     }
-    let base_file = service
+    let level_file = service
         .save_world(&world, SerializationGoal::EditorInterchange)
         .expect("the scene saves");
     let id = |world: &World, entity| world.persistent_id(entity).expect("an id");
@@ -160,8 +170,8 @@ fn played() -> Played {
 
     Played {
         world,
-        base_file,
-        base_id: AssetUUID::new_v5("scenes/level.kscene"),
+        level_file,
+        level: AssetUUID::new_v5("scenes/level.kscene"),
         guard: guard_id,
         bystander: bystander_id,
         doomed: doomed_id,
@@ -176,7 +186,7 @@ fn twin(world: &World, id: PersistentId) -> EntityId {
 }
 
 /// **The round trip a player relies on.** A game saved in any goal's encoding
-/// names its base, survives its own bytes, and loads back — with the base —
+/// names its level, survives its own bytes, and loads back — over that level —
 /// as the world that was saved: the moves, the behavior's changed field and
 /// its state companion, the spawn, and the destruction.
 #[test]
@@ -184,29 +194,24 @@ fn a_game_round_trips_through_save_game_and_load_game() {
     let service = SerializationService::new();
     let played = played();
 
-    for goal in [
-        SerializationGoal::EditorInterchange,
-        SerializationGoal::SmallestFileSize,
-        SerializationGoal::HumanReadableDebug,
-        SerializationGoal::LongTermStability,
-        SerializationGoal::PortableBinary,
-        SerializationGoal::FastestLoad,
-    ] {
+    for goal in GOALS {
         let save = service
-            .save_game(&played.world, played.base_id, &played.base_file, goal)
+            .save_game(&played.world, played.level, &played.level_file, goal)
             .unwrap_or_else(|e| panic!("{goal:?}: the game does not save: {e}"));
         assert_eq!(save.header.magic_bytes, SAVE_MAGIC_BYTES, "{goal:?}");
         let save = SceneFile::from_bytes(&save.to_bytes())
             .unwrap_or_else(|e| panic!("{goal:?}: the save file does not parse: {e:?}"));
         assert_eq!(
-            service.save_base(&save).expect("the save names its base"),
-            played.base_id,
+            service
+                .saved_level(&save)
+                .expect("the save names its level"),
+            played.level,
             "{goal:?}"
         );
 
         let mut loaded = World::new();
         let report = service
-            .load_game(&mut loaded, &save, &played.base_file)
+            .load_game(&mut loaded, &save, played.level, &played.level_file)
             .unwrap_or_else(|e| panic!("{goal:?}: the game does not load: {e}"));
         assert!(report.is_clean(), "{goal:?}: {report:?}");
 
@@ -231,7 +236,7 @@ fn a_game_round_trips_through_save_game_and_load_game() {
                 .get::<Name>(twin(&loaded, played.bystander))
                 .map(Name::as_str),
             Some("Bystander"),
-            "{goal:?}: the untouched entity, from the base"
+            "{goal:?}: the untouched entity, from the level"
         );
         assert!(
             loaded.entity_with_id(played.doomed).is_none(),
@@ -259,8 +264,8 @@ fn a_fastest_load_save_falls_back_to_compact() {
     let save = service
         .save_game(
             &played.world,
-            played.base_id,
-            &played.base_file,
+            played.level,
+            &played.level_file,
             SerializationGoal::FastestLoad,
         )
         .expect("the game saves");
@@ -272,7 +277,7 @@ fn a_fastest_load_save_falls_back_to_compact() {
 }
 
 /// **All of it or none of it.** A damaged save, a scene handed over as a
-/// save, a save handed over as its own base: each is refused and the world it
+/// save, a save handed over as its own level: each is refused and the world it
 /// was loaded into is left exactly as it was.
 #[test]
 fn load_game_is_atomic() {
@@ -281,8 +286,8 @@ fn load_game_is_atomic() {
     let save = service
         .save_game(
             &played.world,
-            played.base_id,
-            &played.base_file,
+            played.level,
+            &played.level_file,
             SerializationGoal::EditorInterchange,
         )
         .expect("the game saves");
@@ -292,17 +297,23 @@ fn load_game_is_atomic() {
     damaged.payload.truncate(half);
     damaged.header.payload_length = half as u64;
 
-    for (what, save_file, base_file) in [
-        ("a damaged save", &damaged, &played.base_file),
-        ("a scene as the save", &played.base_file, &played.base_file),
-        ("a save as the base", &save, &save),
+    for (what, save_file, level_file) in [
+        ("a damaged save", &damaged, &played.level_file),
+        (
+            "a scene as the save",
+            &played.level_file,
+            &played.level_file,
+        ),
+        ("a save as the level", &save, &save),
     ] {
         let mut world = World::new();
         let resident = world.spawn((Transform::identity(), Name::new("Resident")));
         let resident_id = world.mark_authored(resident).expect("authored");
 
         assert!(
-            service.load_game(&mut world, save_file, base_file).is_err(),
+            service
+                .load_game(&mut world, save_file, played.level, level_file)
+                .is_err(),
             "{what}: the load was not refused"
         );
         assert_eq!(world.iter_entities().count(), 1, "{what}");
@@ -315,81 +326,145 @@ fn load_game_is_atomic() {
     }
 }
 
-/// A scene is not a save: asking it for the base it was taken against is an
+/// A scene is not a save: asking it for the level it was taken against is an
 /// error, not an answer.
 #[test]
-fn a_scene_has_no_save_base() {
+fn a_scene_was_taken_against_no_level() {
     let service = SerializationService::new();
     let played = played();
 
-    assert!(service.save_base(&played.base_file).is_err());
+    let refusal = service
+        .saved_level(&played.level_file)
+        .expect_err("a scene is no game save");
+    assert!(
+        matches!(refusal, SerializationServiceError::ReadFailed(_)),
+        "{refusal:?}"
+    );
+}
+
+/// A save names its level whatever it is written in, even one that holds
+/// nothing the game changed.
+#[test]
+fn a_save_names_its_level_in_every_encoding() {
+    let service = SerializationService::new();
+    let level = AssetUUID::new();
+    let mut world = World::new();
+    let hero = world.spawn((Transform::identity(), Name::new("Hero")));
+    world.mark_authored(hero).expect("authored");
+    let level_file = service
+        .save_world(&world, SerializationGoal::EditorInterchange)
+        .expect("the scene saves");
+
+    for goal in GOALS {
+        let save = service
+            .save_game(&world, level, &level_file, goal)
+            .unwrap_or_else(|e| panic!("{goal:?}: the game does not save: {e}"));
+        let save = SceneFile::from_bytes(&save.to_bytes())
+            .unwrap_or_else(|e| panic!("{goal:?}: the save file does not parse: {e:?}"));
+        let named = service
+            .saved_level(&save)
+            .unwrap_or_else(|e| panic!("{goal:?}: the save names no level: {e}"));
+        assert_eq!(named, level, "{goal:?}");
+    }
+}
+
+/// A save laid over another level than its own is refused, naming both, and
+/// the world it was to replace is left exactly as it was — even when the other
+/// level holds the very same scene.
+#[test]
+fn a_save_of_another_level_is_refused() {
+    let service = SerializationService::new();
+    let played = played();
+    let other = AssetUUID::new_v5("scenes/other.kscene");
+
+    for goal in GOALS {
+        let save = service
+            .save_game(&played.world, played.level, &played.level_file, goal)
+            .unwrap_or_else(|e| panic!("{goal:?}: the game does not save: {e}"));
+        let mut world = World::new();
+        let gone = world.spawn((Transform::identity(), Name::new("Gone")));
+        let resident = world.spawn((
+            Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+            Name::new("Resident"),
+        ));
+        let resident_id = world.mark_authored(resident).expect("authored");
+        assert!(world.despawn(gone));
+
+        let refusal = service
+            .load_game(&mut world, &save, other, &played.level_file)
+            .expect_err("a save of another level is refused");
+
+        let SerializationServiceError::OtherLevel { saved, loaded } = &refusal else {
+            panic!("{goal:?}: refused for another reason: {refusal:?}");
+        };
+        assert_eq!((*saved, *loaded), (played.level, other), "{goal:?}");
+        let message = refusal.to_string();
+        for level in [played.level, other] {
+            assert!(
+                message.contains(&level.to_string()),
+                "{goal:?}: the refusal does not name {level}: {message}"
+            );
+        }
+        assert_eq!(world.iter_entities().collect::<Vec<_>>(), [resident]);
+        assert_eq!(world.persistent_id(resident), Some(resident_id));
+        assert_eq!(
+            world.get::<Name>(resident).map(Name::as_str),
+            Some("Resident")
+        );
+        assert_eq!(
+            world.get::<Transform>(resident).map(|t| t.translation),
+            Some(Vec3::new(1.0, 2.0, 3.0))
+        );
+        assert_eq!(
+            world.spawn(Transform::identity()).index,
+            gone.index,
+            "{goal:?}: the refused load kept a freed entity id"
+        );
+    }
 }
 
 /// **What reading the save adapts is in the load's report.** A hand edit
-/// wrote text into the save's `Guard.health`, an `int`: composing the save
-/// drops it, and `load_game` says so — the guard, `Guard`, `health` — as it
-/// would for any other adaptation of the load.
+/// wrote text into the save's `Guard.health`, an `int`: laying the save drops
+/// it, and `load_game` says so — the guard, `Guard`, `health` — as it would for
+/// any other adaptation of the load. The level's own health comes back.
 #[test]
 fn load_game_reports_a_value_the_save_could_not_hold() {
-    use khora_data::scene::record::{Record, ReportKind};
+    use khora_data::scene::record::{Record, ReportKind, VariantPayload};
     use khora_data::scene::{read_save_file, write_save_file, CompactEncoding};
-
-    /// Returns field `name` of a component's cell.
-    fn field_in<'r>(cell: &'r mut Record, name: &str) -> Option<&'r mut Record> {
-        match cell {
-            Record::Struct { fields, .. } => fields
-                .iter_mut()
-                .find(|(field, _)| field == name)
-                .map(|(_, value)| value),
-            Record::Map(entries) => entries
-                .iter_mut()
-                .find(|(field, _)| *field == Record::Str(name.to_owned()))
-                .map(|(_, value)| value),
-            _ => None,
-        }
-    }
 
     let service = SerializationService::new();
     let played = played();
     let save_file = service
         .save_game(
             &played.world,
-            played.base_id,
-            &played.base_file,
+            played.level,
+            &played.level_file,
             SerializationGoal::EditorInterchange,
         )
         .expect("the game saves");
 
-    // The hand edit: the guard's `Guard.health` given the text its
-    // `Guard#state.state` holds ("Chase") — a well-formed value, of another
-    // type than the field declares.
+    // The hand edit: a well-formed value, of another type than the field declares.
     let mut save = read_save_file(&save_file).expect("the save reads");
-    let mut edited = 0;
-    for page in &mut save.changes.pages {
-        let column_of = |component: &str| page.components.iter().position(|n| n == component);
-        let (Some(guard), Some(state)) = (column_of("Guard"), column_of("Guard#state")) else {
-            continue;
-        };
-        let Some(row) = page.rows.iter().position(|id| *id == played.guard) else {
-            continue;
-        };
-        let text = field_in(&mut page.columns[state][row], "state")
-            .expect("the state companion holds `state`")
-            .clone();
-        let health = field_in(&mut page.columns[guard][row], "health")
-            .expect("the guard's `Guard` holds `health`");
-        *health = text;
-        edited += 1;
-    }
-    assert_eq!(
-        edited, 1,
-        "the save holds the guard's changed `Guard` beside its state companion"
-    );
+    let health = save
+        .sheet
+        .traits
+        .iter_mut()
+        .find(|column| column.component == "Guard" && column.path.to_string() == "health")
+        .expect("the save holds the health the game changed");
+    assert_eq!(health.rows, [played.guard]);
+    let [Record::Variant {
+        variant, payload, ..
+    }] = health.values.as_mut_slice()
+    else {
+        panic!("a declared field is written with its kind: {health:?}");
+    };
+    *variant = "Str".to_owned();
+    *payload = VariantPayload::Newtype(Box::new(Record::Str("Chase".to_owned())));
     let save_file = write_save_file(&save, &CompactEncoding).expect("the edited save writes");
 
     let mut loaded = World::new();
     let report = service
-        .load_game(&mut loaded, &save_file, &played.base_file)
+        .load_game(&mut loaded, &save_file, played.level, &played.level_file)
         .unwrap_or_else(|e| panic!("the edited save does not load: {e}"));
     let dropped: Vec<_> = report
         .entries
@@ -406,9 +481,10 @@ fn load_game_reports_a_value_the_save_could_not_hold() {
         1,
         "the dropped `Guard.health` is reported exactly once: {report:?}"
     );
-    assert!(
-        field_of(&loaded, twin(&loaded, played.guard), "Guard", "health").is_some(),
-        "the guard keeps its `Guard`"
+    assert_eq!(
+        field_of(&loaded, twin(&loaded, played.guard), "Guard", "health"),
+        Some(ScriptValue::Int(100)),
+        "the guard takes the level's health back"
     );
 }
 
@@ -467,7 +543,12 @@ fn load_game_reports_an_unusable_camera_once() {
 
     let mut loaded = World::new();
     let report = service
-        .load_game(&mut loaded, &save, &base_file)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/eye.kscene"),
+            &base_file,
+        )
         .expect("the game loads");
 
     assert_eq!(loaded.get::<Camera>(twin(&loaded, eye)), Some(&broken));
@@ -494,7 +575,12 @@ fn load_game_reports_nothing_unusable_of_a_camera_the_game_fixed() {
 
     let mut loaded = World::new();
     let report = service
-        .load_game(&mut loaded, &save, &base_file)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/eye.kscene"),
+            &base_file,
+        )
         .expect("the game loads");
 
     assert_eq!(loaded.get::<Camera>(twin(&loaded, eye)), Some(&fixed));

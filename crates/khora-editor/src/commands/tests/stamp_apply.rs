@@ -239,18 +239,9 @@ fn applying_a_field_rewrites_the_stamp_file() {
         Vec3::ONE,
         "the scale is not applied"
     );
-    let mut fields = project
-        .inspect(&world, barrel)
-        .fields_of("Transform")
-        .to_vec();
-    fields.sort();
     assert_eq!(
-        fields,
-        vec![
-            path(&["scale", "x"]),
-            path(&["scale", "y"]),
-            path(&["scale", "z"])
-        ],
+        project.inspect(&world, barrel).fields_of("Transform"),
+        &[path(&["scale"])][..],
         "the translation is no override any more; the scale still is"
     );
 }
@@ -430,18 +421,47 @@ fn another_live_imprint_takes_the_applied_value_and_keeps_its_own_overrides() {
     let other_transform = *world.get_component::<Transform>(other).expect("placed");
     assert_eq!(other_transform.translation, Vec3::new(5.0, 1.0, 0.0));
     assert_eq!(other_transform.scale, Vec3::new(3.0, 3.0, 3.0));
-    let mut fields = project
-        .inspect(&world, other)
-        .fields_of("Transform")
-        .to_vec();
-    fields.sort();
     assert_eq!(
-        fields,
-        vec![
-            path(&["scale", "x"]),
-            path(&["scale", "y"]),
-            path(&["scale", "z"])
-        ]
+        project.inspect(&world, other).fields_of("Transform"),
+        &[path(&["scale"])][..]
+    );
+}
+
+/// A turret whose barrel was moved along one axis keeps its whole position when
+/// another position is applied to the stamp: never an axis from each.
+#[test]
+fn another_live_imprint_keeps_whole_a_position_it_moved_along_one_axis() {
+    let project = project("stamp-apply-rebase-axis");
+    let mut world = GameWorld::new();
+    let turrets = spawn_turrets(&project, &mut world, 2);
+    let barrel = turrets[0].member(&world, project.ids.barrel);
+    let other = turrets[1].member(&world, project.ids.barrel);
+    transform_mut(&mut world, barrel).translation.x = 5.0;
+    transform_mut(&mut world, other).translation.y = 4.0;
+
+    apply_and_rebase(
+        &project,
+        &mut world,
+        barrel,
+        StampApplyScope::Field {
+            type_name: "Transform".to_owned(),
+            path: path(&["translation"]),
+        },
+    );
+
+    assert_eq!(
+        translation(&project.turret_on_disk(), project.ids.barrel),
+        Vec3::new(5.0, 1.0, 0.0),
+        "the stamp's new position"
+    );
+    assert_eq!(
+        transform_mut(&mut world, other).translation,
+        Vec3::new(0.0, 4.0, 0.0),
+        "the other turret's own position"
+    );
+    assert_eq!(
+        project.inspect(&world, other).fields_of("Transform"),
+        &[path(&["translation"])][..]
     );
 }
 

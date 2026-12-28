@@ -19,7 +19,9 @@
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 use khora_core::math::Vec3;
-use khora_core::scene::{SceneFile, SceneHeader, SerializationGoal, HEADER_MAGIC_BYTES};
+use khora_core::scene::{
+    SceneFile, SceneHeader, SerializationGoal, HEADER_MAGIC_BYTES, SCENE_FORMAT_VERSION,
+};
 use khora_data::ecs::{Name, Parent, Transform, World};
 use khora_data::scene::record::Record;
 use khora_data::scene::{capture_world, SceneEncoding, SceneFileReadError, TextEncoding};
@@ -93,12 +95,12 @@ fn observed(world: &World) -> Vec<Observed> {
     seen
 }
 
-/// Every goal writes a version-2 file in the encoding it implies — text for
+/// Every goal writes a file of the engine's version in the encoding it implies — text for
 /// people and for the long term, compact for the editor and for size, a
 /// snapshot for speed, MessagePack for other tools — and every one of them
 /// loads back into the same scene, identities included.
 #[test]
-fn every_goal_writes_a_version_2_file_that_loads_back() {
+fn every_goal_writes_a_file_that_loads_back() {
     let service = SerializationService::new();
     let source = authored_world("Saved");
     let expected = observed(&source);
@@ -114,7 +116,7 @@ fn every_goal_writes_a_version_2_file_that_loads_back() {
         let file = service
             .save_world(&source, goal)
             .unwrap_or_else(|e| panic!("{goal:?}: save failed: {e:?}"));
-        assert_eq!(file.header.format_version, 2, "{goal:?}");
+        assert_eq!(file.header.format_version, SCENE_FORMAT_VERSION, "{goal:?}");
         assert_eq!(encoding_of(&file), encoding, "{goal:?}");
 
         let mut loaded = World::new();
@@ -168,11 +170,11 @@ fn replace_world_is_atomic() {
     page.components.push("NoSuchComponent".into());
     page.columns.push(vec![Record::Unit; page.rows.len()]);
     let unknown = scene_file(
-        2,
+        SCENE_FORMAT_VERSION,
         "KH_TEXT_V2",
         TextEncoding.encode(&record).expect("encodes"),
     );
-    let damaged = scene_file(2, "KH_COMPACT_V2", vec![0xFF; 64]);
+    let damaged = scene_file(SCENE_FORMAT_VERSION, "KH_COMPACT_V2", vec![0xFF; 64]);
 
     for (case, file) in [("unknown component", unknown), ("damaged payload", damaged)] {
         let mut world = authored_world("Open");
@@ -233,20 +235,25 @@ fn a_v1_file_is_refused_as_older_than_the_engine_reads() {
 }
 
 /// Every version below the engine's is refused the same way, carrying the
-/// version the file was written in.
+/// version the file was written in — even one whose payload this engine wrote.
 #[test]
-fn a_v0_file_is_refused_as_an_old_format_too() {
+fn every_older_version_is_refused_as_an_old_format() {
     let service = SerializationService::new();
-    let old = scene_file(0, "KH_COMPACT_V2", vec![0xFF; 8]);
+    let written = service
+        .save_world(&authored_world("Old"), SerializationGoal::EditorInterchange)
+        .expect("saves");
+    for version in 0..SCENE_FORMAT_VERSION {
+        let old = scene_file(version, "KH_COMPACT_V2", written.payload.clone());
 
-    let refusal = old_format_refusal(
-        service
-            .load_world(&old, &mut World::new())
-            .expect_err("a version-0 file is refused"),
-    );
-    assert_eq!(refusal, SceneFileReadError::OldFormat(0));
-    assert_eq!(
-        refusal.to_string(),
-        "scene format v0 is older than any this engine reads"
-    );
+        let refusal = old_format_refusal(
+            service
+                .load_world(&old, &mut World::new())
+                .expect_err("an older file is refused"),
+        );
+        assert_eq!(refusal, SceneFileReadError::OldFormat(version));
+        assert_eq!(
+            refusal.to_string(),
+            format!("scene format v{version} is older than any this engine reads")
+        );
+    }
 }

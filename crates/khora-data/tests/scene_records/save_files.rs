@@ -12,23 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Game saves as files, and a save promoted into the scene it was taken
-//! against.
+//! Game saves as files.
 
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_core::scene::{SceneFile, HEADER_MAGIC_BYTES, SAVE_MAGIC_BYTES};
-use khora_core::script::ScriptValue;
-use khora_data::ecs::{FieldKind, Light, Name, Tag, Transform};
+use khora_data::ecs::{Light, Name, Transform};
 use khora_data::scene::{
-    capture_save, compose, prepare_game, promote, read_save_file, read_scene_file, write_save_file,
-    write_scene_file, SaveRecord, SceneFileReadError,
+    capture_save, compose, prepare_game, read_save_file, read_scene_file, write_save_file,
+    write_scene_file, NoStamps, SaveRecord, SceneFileReadError,
 };
 
-use super::declared_components::{
-    assert_same_rows, attach, declare_behavior, field, fields_of, state_of, with_fields,
-};
+use super::declared_components::{assert_same_rows, state_of};
 use super::sample::{sample_world, GUARD};
+use super::sheet_edits::wholes;
 use super::*;
 
 /// The sample world as a scene, then played: one entity moved, one
@@ -61,21 +58,30 @@ fn played_sample() -> (World, SceneRecord, SaveRecord) {
         .add_component(spawned, Light::point())
         .expect("a light attaches");
 
-    let save = capture_save(&world, AssetUUID::new_v5("scenes/sample.kscene"), &base)
-        .expect("the save captures");
+    let save = capture_save(
+        &world,
+        AssetUUID::new_v5("scenes/sample.kscene"),
+        &base,
+        &NoStamps,
+    )
+    .expect("the save captures");
     (world, base, save)
 }
 
-/// **Every encoding carries a save.** Its base, its tombstones, its rows and
-/// cells — patches, whole values and the observed state frozen mid-sequence
-/// with an entity in a register — come back, and the world they compose with
-/// the base is the world that was saved.
+/// **Every encoding carries a save**: read back, it composes the world that was saved.
+///
+/// Its level, its differences value by value, its tombstones, and its whole
+/// components, one of them a state frozen mid-sequence with an entity in a
+/// register.
 #[test]
 fn every_encoding_round_trips_a_save_record() {
     let (played, base, save) = played_sample();
-    assert!(!save.destroyed.is_empty(), "the sample destroys an entity");
+    assert!(!save.sheet.erased.is_empty(), "the sample destroys one");
+    assert!(!save.sheet.traits.is_empty(), "the sample moves one");
+    assert!(!save.sheet.drawn.entities.is_empty(), "and makes one");
     assert!(
-        save.changes
+        save.sheet
+            .added
             .pages
             .iter()
             .any(|page| page.components.contains(&state_of(GUARD))),
@@ -91,27 +97,33 @@ fn every_encoding_round_trips_a_save_record() {
         let back = read_save_file(&file)
             .unwrap_or_else(|e| panic!("{name}: the save does not decode: {e:?}"));
 
-        assert_eq!(back.base, save.base, "{name}: the base");
-        assert_eq!(back.destroyed, save.destroyed, "{name}: the tombstones");
-        assert_eq!(
-            back.changes.entities, save.changes.entities,
-            "{name}: the entities"
-        );
-        assert_eq!(
-            back.changes.pages.len(),
-            save.changes.pages.len(),
-            "{name}: the pages"
-        );
-        for (page, expected) in back.changes.pages.iter().zip(&save.changes.pages) {
-            assert_eq!(page.components, expected.components, "{name}: a signature");
-            assert_eq!(page.rows, expected.rows, "{name}: a page's rows");
+        assert_eq!(back.level, save.level, "{name}: the level");
+        let (read, written) = (&back.sheet, &save.sheet);
+        assert_eq!(read.erased, written.erased, "{name}: the tombstones");
+        assert_eq!(read.removed, written.removed, "{name}: the removals");
+        assert_eq!(read.orders, written.orders, "{name}: the places");
+        assert_eq!(read.traits.len(), written.traits.len(), "{name}");
+        for (read, written) in read.traits.iter().zip(&written.traits) {
+            assert_eq!(read.component, written.component, "{name}");
+            assert_eq!(read.path, written.path, "{name}: a value's place");
+            assert_eq!(read.rows, written.rows, "{name}: a value's entities");
+            assert_eq!(read.below, written.below, "{name}: the digests");
+        }
+        for (read, written) in wholes(read).into_iter().zip(wholes(written)) {
+            assert_eq!(read.entities, written.entities, "{name}: the entities");
+            assert_eq!(read.pages.len(), written.pages.len(), "{name}: the pages");
+            for (page, expected) in read.pages.iter().zip(&written.pages) {
+                assert_eq!(page.components, expected.components, "{name}: a signature");
+                assert_eq!(page.rows, expected.rows, "{name}: a page's rows");
+            }
         }
         if name == "compact" {
             assert_eq!(back, save, "compact keeps every record exactly");
         }
 
         let mut dst = World::new();
-        let prepared = prepare_game(&mut dst, compose(&base, &back))
+        let prepared = compose(&base, &back, &NoStamps)
+            .and_then(|record| prepare_game(&mut dst, record))
             .unwrap_or_else(|e| panic!("{name}: the game does not load: {e}"));
         let applied = prepared.commit(&mut dst, Identity::Keep);
         assert!(
@@ -147,96 +159,4 @@ fn a_save_file_is_refused_as_a_scene_and_a_scene_as_a_save() {
             "{name}: a scene read as a save"
         );
     }
-}
-
-/// **Promote what was observed into what is authored.** Applied to the scene,
-/// a save's patches and its component adds and removes reach the entities the
-/// scene had — and nothing else: the game's spawns and kills are not
-/// authoring, and observed state never becomes part of a scene.
-#[test]
-fn promote_patches_surviving_base_entities_only() {
-    let mut world = World::new();
-    let a = world.spawn((
-        Transform::from_translation(Vec3::new(1.0, 0.0, 0.0)),
-        Name::new("A"),
-        Light::point(),
-    ));
-    let b = world.spawn((Transform::identity(), Name::new("B"), Light::point()));
-    let c = world.spawn((Transform::identity(), Name::new("C")));
-    declare_behavior(
-        &mut world,
-        "Sentry",
-        "ai/sentry.erg",
-        vec![field("speed", FieldKind::Float, ScriptValue::Float(1.0))],
-    );
-    let d = world.spawn((Transform::identity(), Name::new("D")));
-    attach(&mut world, d, "Sentry", ScriptValue::Unit);
-    for entity in [a, b, c, d] {
-        world.mark_authored(entity).expect("authored");
-    }
-    let ids: Vec<PersistentId> = [a, b, c, d]
-        .iter()
-        .map(|entity| world.persistent_id(*entity).expect("an id"))
-        .collect();
-    let base = capture_world(&world).expect("captures");
-
-    // Played: A moved and tagged, B lost its light, C destroyed, something
-    // spawned, D observed.
-    world.get_mut::<Transform>(a).expect("placed").translation = Vec3::new(1.0, 3.0, 0.0);
-    let mut tags = Tag::new();
-    tags.insert("veteran");
-    world.add_component(a, tags.clone()).expect("tagged");
-    world.remove_component::<Light>(b).expect("unlit");
-    world.despawn(c);
-    let spawned = world.spawn((Transform::identity(), Name::new("Spawned")));
-    let spawned_id = world.persistent_id(spawned).expect("an id");
-    attach(
-        &mut world,
-        d,
-        &state_of("Sentry"),
-        with_fields(&[("spawned", ScriptValue::Bool(true))]),
-    );
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
-
-    let promoted = promote(&base, &save);
-
-    assert_eq!(
-        promoted.entities, base.entities,
-        "the scene's entities, all"
-    );
-    assert!(!promoted.entities.contains(&spawned_id), "no spawn");
-    assert!(
-        promoted
-            .pages
-            .iter()
-            .all(|page| !page.components.contains(&state_of("Sentry"))),
-        "no observed state"
-    );
-
-    let mut scene = World::new();
-    apply(&mut scene, &promoted, Identity::Keep).expect("the promoted scene loads");
-    let at = |n: usize| {
-        scene
-            .entity_with_id(ids[n])
-            .unwrap_or_else(|| panic!("entity {n} is in the promoted scene"))
-    };
-    assert_eq!(
-        scene.get::<Transform>(at(0)).map(|t| t.translation),
-        Some(Vec3::new(1.0, 3.0, 0.0)),
-        "A's move is authored now"
-    );
-    assert_eq!(scene.get::<Tag>(at(0)), Some(&tags), "and its tag");
-    assert!(scene.get::<Light>(at(1)).is_none(), "B's light is removed");
-    assert_eq!(scene.get::<Name>(at(1)).map(Name::as_str), Some("B"));
-    assert_eq!(
-        scene.get::<Name>(at(2)).map(Name::as_str),
-        Some("C"),
-        "C was destroyed in a run, not by an author: it stays"
-    );
-    assert_eq!(fields_of(&scene, at(3), &state_of("Sentry")), None);
-    assert_eq!(
-        fields_of(&scene, at(3), "Sentry"),
-        Some(vec![("speed".to_owned(), ScriptValue::Float(1.0))])
-    );
-    assert_eq!(scene.iter_entities().count(), 4);
 }

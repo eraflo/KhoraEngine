@@ -26,7 +26,7 @@ use khora_core::asset::AssetUUID;
 
 use super::declared::DeclaredRecord;
 use super::record::Record;
-use super::save::SaveRecord;
+use super::sheet::Sheet;
 
 /// Everything a scene, a stamp or a save holds.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -96,7 +96,8 @@ pub struct ImprintRecord {
     /// The stamp the imprint was made from.
     pub stamp: AssetUUID,
     /// The imprint's differences from its stamp, as expanded under `root`.
-    pub delta: SaveRecord,
+    #[serde(default, skip_serializing_if = "Sheet::is_left_out")]
+    pub sheet: Sheet,
 }
 
 /// One page: a signature, its rows, a column of values per component.
@@ -166,7 +167,12 @@ fn pages_from(raw: Vec<RawPage>) -> Vec<PageRecord> {
         .collect()
 }
 
-/// Reads a record that cannot link to stamps: a save's or an imprint's differences.
+/// Returns whether `record` holds nothing, which a file then leaves out.
+pub(super) fn is_nothing(record: &SceneRecord) -> bool {
+    record.entities.is_empty() && record.pages.is_empty() && record.imprints.is_empty()
+}
+
+/// Reads a record that cannot link to stamps: a part of a sheet.
 ///
 /// Refusing `imprints` there keeps a file from nesting links without end.
 pub(super) fn plain_record<'de, D: Deserializer<'de>>(

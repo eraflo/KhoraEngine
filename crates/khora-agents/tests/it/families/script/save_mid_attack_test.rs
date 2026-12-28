@@ -236,7 +236,7 @@ fn a_guard_saved_mid_attack_loads_mid_attack() {
     // Load it in a fresh session.
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &base_file)
+        .load_game(&mut loaded, &save, base_id, &base_file)
         .expect("the game loads");
     let guard_back = loaded
         .entity_with_id(guard_id)

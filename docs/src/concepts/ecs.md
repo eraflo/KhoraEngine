@@ -99,7 +99,9 @@ The same derive carries what saving and checking need to know, as attributes:
 - `provenance = …` — who writes it (below).
 - `resumable` — runtime state a **game save** keeps anyway, because play cannot
   resume without it: an audio source's `PlaybackState`, and a behavior's state
-  companion, declared while the engine runs.
+  companion, declared while the engine runs. `resumable = path` names a function that
+  says, entity by entity, whether there is anything to resume: a body's
+  `SimulatedTransform` once it was moved.
 - `formerly = "OldName"` — on the type or on a field: a save written under the
   older name still loads, read as today's name and reported as renamed.
 - `check = Type::check` — a function naming the values the engine cannot use

@@ -700,7 +700,9 @@ fn a_pending_sequence_with_every_register_kind_survives_every_save_encoding() {
     use khora_core::script::ScriptValue;
     use khora_data::ecs::Transform;
     use khora_data::flow::companion::{companion_row, companion_snapshot};
-    use khora_data::scene::{capture_save, compose, prepare_game, read_save_file, write_save_file};
+    use khora_data::scene::{
+        capture_save, compose, prepare_game, read_save_file, write_save_file, NoStamps,
+    };
 
     use super::declared_components::{attach, declare_behavior, fields_of, state_of};
     let mut src = World::new();
@@ -721,7 +723,7 @@ fn a_pending_sequence_with_every_register_kind_survives_every_save_encoding() {
         ScriptValue::Struct(row),
     );
 
-    let save = capture_save(&src, AssetUUID::new(), &base).expect("the save captures");
+    let save = capture_save(&src, AssetUUID::new(), &base, &NoStamps).expect("the save captures");
     let mut failures = Vec::new();
     for (name, encoding) in every_encoding() {
         let file = match write_save_file(&save, encoding) {
@@ -739,7 +741,7 @@ fn a_pending_sequence_with_every_register_kind_survives_every_save_encoding() {
             }
         };
         let mut dst = World::new();
-        match prepare_game(&mut dst, compose(&base, &back)) {
+        match compose(&base, &back, &NoStamps).and_then(|record| prepare_game(&mut dst, record)) {
             Ok(prepared) => {
                 prepared.commit(&mut dst, Identity::Keep);
             }

@@ -22,13 +22,13 @@ use super::leaves::bare;
 use crate::scene::record::{EntityRef, Record};
 
 /// The name of the component an entity hangs from another by.
-pub(super) const PARENT: &str = "Parent";
+pub(in crate::scene) const PARENT: &str = "Parent";
 
 /// The children of each parent, in order; the roots under `None`.
 pub(super) type Children = HashMap<Option<PersistentId>, Vec<PersistentId>>;
 
 /// Returns the entity a `Parent` component names.
-pub(super) fn named_by(parent: &Record) -> Option<PersistentId> {
+pub(in crate::scene) fn named_by(parent: &Record) -> Option<PersistentId> {
     match bare(parent) {
         Record::Entity(EntityRef::Id(id)) => Some(*id),
         _ => None,
@@ -45,6 +45,61 @@ pub(super) fn children_of(
         children.entry(parent(*entity)).or_default().push(*entity);
     }
     children
+}
+
+/// Undoes the moves that close a loop, and returns the entities they were of.
+///
+/// `parents` is who hangs from whom, `moved` the entities a merge hung elsewhere than
+/// `former` says they did; the first of `entities` on a loop goes back there. A loop no
+/// move closes is left as it is.
+pub(in crate::scene) fn undo_loops(
+    entities: &[PersistentId],
+    parents: &mut HashMap<PersistentId, PersistentId>,
+    mut moved: HashSet<PersistentId>,
+    former: impl Fn(PersistentId) -> Option<PersistentId>,
+) -> Vec<PersistentId> {
+    let mut undone = Vec::new();
+    if moved.is_empty() {
+        return undone;
+    }
+    let ranks: HashMap<PersistentId, usize> = entities
+        .iter()
+        .enumerate()
+        .map(|(rank, id)| (*id, rank))
+        .collect();
+    // The entities whose chain was followed to its end.
+    let mut settled: HashSet<PersistentId> = HashSet::new();
+    for start in entities {
+        let mut chain: Vec<PersistentId> = Vec::new();
+        let mut on_chain: HashMap<PersistentId, usize> = HashMap::new();
+        let mut at = Some(*start);
+        while let Some(id) = at.filter(|id| !settled.contains(id)) {
+            if let Some(from) = on_chain.get(&id) {
+                let closing = (*from..chain.len())
+                    .filter(|index| moved.contains(&chain[*index]))
+                    .min_by_key(|index| ranks.get(&chain[*index]));
+                let Some(closing) = closing else { break };
+                // The chain up to it stands; it goes on from its new parent.
+                for dropped in chain.drain(closing + 1..) {
+                    on_chain.remove(&dropped);
+                }
+                let closing = chain[closing];
+                moved.remove(&closing);
+                undone.push(closing);
+                at = former(closing);
+                match at {
+                    Some(parent) => parents.insert(closing, parent),
+                    None => parents.remove(&closing),
+                };
+                continue;
+            }
+            on_chain.insert(id, chain.len());
+            chain.push(id);
+            at = parents.get(&id).copied();
+        }
+        settled.extend(chain);
+    }
+    undone
 }
 
 /// Returns `entities` as a capture lists them: the roots, then breadth first.

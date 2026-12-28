@@ -278,17 +278,23 @@ fn a_game_save_keeps_asset_fields_the_game_changed() {
     set(&mut world, entity, "bullet", held(other, kinds::STAMP));
     set(&mut world, entity, "shot", ScriptValue::Null);
 
+    let level = AssetUUID::new();
     let save_file = service
         .save_game(
             &world,
-            AssetUUID::new(),
+            level,
             &base_file,
             SerializationGoal::EditorInterchange,
         )
         .unwrap_or_else(|e| panic!("the game save failed: {e:?}"));
     let mut fresh = World::new();
     service
-        .load_game(&mut fresh, &on_disk(&save_file), &on_disk(&base_file))
+        .load_game(
+            &mut fresh,
+            &on_disk(&save_file),
+            level,
+            &on_disk(&base_file),
+        )
         .unwrap_or_else(|e| panic!("the game load failed: {e:?}"));
     let entity = fresh.entity_with_id(id).expect("the entity is back");
     assert_eq!(

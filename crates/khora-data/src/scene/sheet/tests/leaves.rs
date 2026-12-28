@@ -20,10 +20,13 @@ use khora_core::math::{
 use khora_core::merge::{Best, Counter, Gauge};
 use khora_core::renderer::light::LightType;
 
-use super::fixtures::{SheetEveryLeaf, SheetHealth, SheetPack};
+use super::fixtures::{
+    SheetCreature, SheetEveryKind, SheetEveryLeaf, SheetForm, SheetHealth, SheetPack,
+};
 use super::*;
 use crate::ecs::{Light, Transform};
-use crate::scene::sheet::{Digest, LeafPath, LeafStep};
+use crate::scene::sheet::{steps_to_leaf, Digest, LeafPath, LeafStep};
+use crate::scene::ComponentRegistration;
 
 /// A saved type of the engine's math or merge module is one value: a column of
 /// its field, holding it whole.
@@ -210,5 +213,82 @@ fn a_whole_field_is_never_looked_into() {
     assert_eq!(
         report,
         [entry(1, "SheetPack", "kept", ReportKind::BothChanged)]
+    );
+}
+
+/// How many steps of `path` lead to a value merged as one, in a world's `component`.
+#[track_caller]
+fn steps<T: Component>(component: &str, value: T, path: &[&str]) -> usize {
+    let record = level(|world| {
+        place(world, 1, value);
+    });
+    let registration = inventory::iter::<ComponentRegistration>
+        .into_iter()
+        .find(|registration| registration.type_name == component)
+        .unwrap_or_else(|| panic!("`{component}` is registered"));
+    let held = components(&record, id(1))[component];
+    let path: Vec<String> = path.iter().map(|step| (*step).to_owned()).collect();
+    steps_to_leaf(registration, held, &path)
+}
+
+/// A place inside a value merged as one is that value's: a position's `x` is its position.
+#[test]
+fn a_place_inside_a_leaf_leads_to_the_leaf() {
+    let pose = |path: &[&str]| steps("Transform", Transform::identity(), path);
+    assert_eq!(pose(&["translation", "x"]), 1);
+    assert_eq!(pose(&["rotation", "w"]), 1);
+
+    let every = |path: &[&str]| steps("SheetEveryLeaf", SheetEveryLeaf::default(), path);
+    assert_eq!(every(&["matrix", "cols", "0", "x"]), 1);
+    assert_eq!(every(&["gauge", "current"]), 1);
+    assert_eq!(every(&["counter"]), 1);
+
+    let kind = |path: &[&str]| steps("SheetEveryKind", SheetEveryKind::default(), path);
+    assert_eq!(kind(&["list", "1"]), 1);
+    assert_eq!(kind(&["pair", "0"]), 1);
+    assert_eq!(kind(&["table", "one"]), 1);
+}
+
+/// A struct is looked into, behind a newtype too; one its field keeps whole is not.
+#[test]
+fn a_place_in_a_struct_leads_to_its_field() {
+    let pack = |path: &[&str]| steps("SheetPack", SheetPack::default(), path);
+    assert_eq!(pack(&["open", "armour"]), 2);
+    assert_eq!(pack(&["wrapped", "armour"]), 2);
+    assert_eq!(pack(&["kept", "armour"]), 1);
+}
+
+/// A variant is a step of the path, as a field is.
+#[test]
+fn a_place_in_a_variant_leads_to_its_field() {
+    let light = |path: &[&str]| steps("Light", Light::point(), path);
+    assert_eq!(light(&["light_type", "Point", "range"]), 3);
+    assert_eq!(light(&["light_type", "Point", "color", "r"]), 3);
+    assert_eq!(light(&["enabled"]), 1);
+
+    let beast = SheetCreature {
+        form: SheetForm::Beast {
+            rage: Gauge::default(),
+            claws: 3,
+        },
+        ..SheetCreature::default()
+    };
+    let creature = |path: &[&str]| steps("SheetCreature", beast, path);
+    assert_eq!(creature(&["form", "Beast", "rage", "current"]), 3);
+    assert_eq!(creature(&["vitals", "health", "max"]), 2);
+}
+
+/// A path that stops short of a leaf is a place of its own, and a component
+/// that is one value is reached without a step.
+#[test]
+fn a_place_above_the_leaves_is_kept() {
+    assert_eq!(steps("Transform", Transform::identity(), &[]), 0);
+    assert_eq!(steps("SheetPack", SheetPack::default(), &["open"]), 1);
+    let light = |path: &[&str]| steps("Light", Light::point(), path);
+    assert_eq!(light(&["light_type"]), 1);
+    assert_eq!(light(&["light_type", "Point"]), 2);
+    assert_eq!(
+        steps("SheetHealth", SheetHealth::default(), &["current"]),
+        0
     );
 }

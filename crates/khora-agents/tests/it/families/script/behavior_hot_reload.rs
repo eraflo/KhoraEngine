@@ -465,7 +465,12 @@ fn a_save_right_after_the_edits_frame_resumes_exactly_under_the_new_code() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/guard.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let guard = loaded.entity_with_id(id).expect("the guard is back");
     let mut session = Session::new(loaded, WINDING_RETUNED);
@@ -762,7 +767,12 @@ fn an_arrival_held_across_a_reload_is_restored_under_the_new_code() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/guard.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let guard = loaded.entity_with_id(id).expect("the guard is back");
     let mut session = Session::new(loaded, RESTORED);

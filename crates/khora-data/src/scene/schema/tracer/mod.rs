@@ -23,9 +23,10 @@ mod trace_error;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use serde::de::Visitor;
+use serde::de::{self, Visitor};
 
 use super::access::Elements;
+use super::expecting::{expected, STRUCT_VARIANT};
 use super::progress::Progress;
 use super::state::State;
 use super::{Container, Format, Key};
@@ -63,6 +64,9 @@ pub(super) struct Tracer<'s> {
     /// The innermost field whose value refused what this run answered,
     /// described for a person.
     pub(super) refused_at: Option<String>,
+    /// Whether the run ended on a question about an enum's variants: how many it has, or
+    /// which one a name is of.
+    pub(super) asked_variants: bool,
     /// Whether the value last read was the content of an adjacently tagged
     /// enum's unit variant, which holds nothing.
     pub(super) read_unit_variant: bool,
@@ -81,6 +85,7 @@ impl<'s> Tracer<'s> {
             answered: None,
             refused_in: None,
             refused_at: None,
+            asked_variants: false,
             read_unit_variant: false,
         }
     }
@@ -115,10 +120,14 @@ impl Tracer<'_> {
     ) -> (Result<V::Value, TraceError>, Vec<Format>) {
         let mut formats = Vec::with_capacity(count);
         let parent = self.slot;
+        // Serde's own name for a struct variant: the names it lists may be older ones.
+        let expected = expected(&visitor);
+        let described = expected.strip_prefix(STRUCT_VARIANT).unwrap_or(owner.0);
         let result = visitor.visit_seq(Elements {
             tracer: self,
             parent,
             owner,
+            described,
             variant,
             names,
             next: 0,
@@ -220,6 +229,46 @@ impl Tracer<'_> {
         }
     }
 
+    /// Reads which variant of the enum `key` is chosen, through `identify`: the one at `index`.
+    ///
+    /// Serde lists a variant's older names beside its own, so there may be more names
+    /// than variants. The first index refused, or read as the variant before it, says how
+    /// many variants there are; each name
+    /// is then asked in turn which one it is of, a run each.
+    ///
+    /// # Errors
+    ///
+    /// The enum has no variant there, or this run asked a name.
+    pub(super) fn identify<T>(
+        &mut self,
+        key: Key,
+        index: usize,
+        identify: impl FnOnce(Choice) -> Result<T, TraceError>,
+    ) -> Result<T, TraceError> {
+        let asked = self.state.enums.get(&key).and_then(Progress::unowned_name);
+        let read = identify(match asked {
+            Some(name) => Choice::Named(name),
+            None => Choice::At(u32::try_from(index).unwrap_or(u32::MAX)),
+        });
+        let Some(progress) = self.state.enums.get_mut(&key) else {
+            return read;
+        };
+        if asked.is_some() {
+            progress.own(read.as_ref().ok());
+            self.asked_variants = true;
+            return Err(de::Error::custom("a name's variant, asked and answered"));
+        }
+        let is_there = read
+            .as_ref()
+            .is_ok_and(|variant| progress.identify(index, variant));
+        if is_there {
+            return read;
+        }
+        progress.end_at(index);
+        self.asked_variants = true;
+        read.and_then(|_| Err(de::Error::custom("a place past the enum's last variant")))
+    }
+
     /// Opens variant `index` of the enum `key`, met outside itself: its payload
     /// is read next, and every enum it meets is reached from it.
     pub(super) fn open_variant(&mut self, key: Key, index: usize) {
@@ -245,6 +294,13 @@ impl Tracer<'_> {
     ) {
         self.open.pop();
         self.path.pop();
+        if self.asked_variants {
+            // The run ended before the payload did: the variant was not tried.
+            if let Some(progress) = self.state.enums.get_mut(&key) {
+                progress.retried.remove(&index);
+            }
+            return;
+        }
         match result {
             // A payload that refused a placeholder is tried again with the
             // next one; only one that recursed without end is set aside.
@@ -268,6 +324,14 @@ pub(super) fn child(parent: Slot, owner: Key, variant: &'static str, index: usiz
     let mut hasher = DefaultHasher::new();
     (parent, owner, variant, index).hash(&mut hasher);
     hasher.finish()
+}
+
+/// How a variant is asked for.
+pub(super) enum Choice {
+    /// By its place among the variants.
+    At(u32),
+    /// By one of its names.
+    Named(&'static str),
 }
 
 /// How a container was entered.

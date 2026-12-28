@@ -184,17 +184,23 @@ fn a_game_save_through_the_service_keeps_a_declared_component() {
         .set_field(0, &ScriptValue::Int(3))
         .expect("writes");
 
+    let level = AssetUUID::new();
     let save_file = service
         .save_game(
             &world,
-            AssetUUID::new(),
+            level,
             &base_file,
             SerializationGoal::EditorInterchange,
         )
         .unwrap_or_else(|e| panic!("the game save failed: {e:?}"));
     let mut fresh = World::new();
     service
-        .load_game(&mut fresh, &on_disk(&save_file), &on_disk(&base_file))
+        .load_game(
+            &mut fresh,
+            &on_disk(&save_file),
+            level,
+            &on_disk(&base_file),
+        )
         .unwrap_or_else(|e| panic!("the game load failed: {e:?}"));
     let entity = fresh.entity_with_id(guard).expect("the guard is back");
     assert_eq!(

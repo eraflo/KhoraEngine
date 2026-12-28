@@ -27,7 +27,7 @@ use khora_data::scene::record::{Record, ReportKind};
 use khora_data::scene::snapshot::{prepare_snapshot, prepare_snapshot_with};
 use khora_data::scene::{
     capture_save, compose, prepare_game, prepare_game_with, prepare_with, write_scene_file,
-    LoadFailure, Prepared,
+    LoadFailure, NoStamps, Prepared,
 };
 
 use super::declared_components::{
@@ -490,8 +490,8 @@ fn a_game_prepared_on_a_worker_lands_as_the_synchronous_game_load_does() {
     scene.get_mut::<Transform>(a).expect("placed").translation.x = 5.0;
     let created = scene.spawn((Transform::identity(), Name::new("Spawned in play")));
     assert!(scene.set_parent(created, Some(a)));
-    let save = capture_save(&scene, AssetUUID::new(), &base).expect("saves");
-    let record = compose(&base, &save);
+    let save = capture_save(&scene, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let record = compose(&base, &save, &NoStamps).expect("composes");
 
     let mut synchronous = World::new();
     let expected = prepare_game(&mut synchronous, record.clone())
@@ -627,8 +627,8 @@ fn a_stale_game_is_prepared_again_as_a_game() {
         &super::declared_components::state_of("Sentry"),
         with_fields(&[("owed", ScriptValue::Float(0.5))]),
     );
-    let save = capture_save(&scene, AssetUUID::new(), &base).expect("saves");
-    let record = compose(&base, &save);
+    let save = capture_save(&scene, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let record = compose(&base, &save, &NoStamps).expect("composes");
 
     let mut synchronous = World::new();
     let expected = prepare_game(&mut synchronous, record.clone())

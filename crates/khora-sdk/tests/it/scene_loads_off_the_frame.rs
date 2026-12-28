@@ -278,7 +278,7 @@ fn a_game_load_filed_through_the_sdk_matches_the_synchronous_one() {
 
     let mut synchronous = GameWorld::new();
     let expected = synchronous
-        .load_game(&save, &scene)
+        .load_game(&save, scene_id, &scene)
         .expect("the game loads at once");
 
     let mut engine = game_engine();
@@ -286,7 +286,7 @@ fn a_game_load_filed_through_the_sdk_matches_the_synchronous_one() {
     let ticket = engine
         .game_world_mut()
         .expect("bootstrapped")
-        .file_load_game(&save, &scene);
+        .file_load_game(&save, scene_id, &scene);
     let outcome = frames_until_landed(&mut engine, "the filed game", |engine| {
         engine
             .game_world_mut()
@@ -300,6 +300,44 @@ fn a_game_load_filed_through_the_sdk_matches_the_synchronous_one() {
     assert_eq!(observed(filed).len(), 3, "the hero, the door and the loot");
 }
 
+/// A save of another level filed on an engine's world is refused, naming both,
+/// and that world goes on as it was.
+#[test]
+fn a_filed_save_of_another_level_leaves_the_engines_world_as_it_was() {
+    let (played, scene, scene_id) = level();
+    let save = played
+        .save_game(scene_id, &scene, SerializationGoal::EditorInterchange)
+        .expect("the game saves");
+    let other = AssetUUID::new_v5("levels/two.kscene");
+    let mut engine = game_engine();
+    frame(&mut engine);
+    let world = engine.game_world_mut().expect("bootstrapped");
+    world.spawn((
+        Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+        Name::new("Resident"),
+    ));
+    let before = observed(world);
+
+    let ticket = world.file_load_game(&save, other, &scene);
+    let outcome = frames_until_landed(&mut engine, "the refused game", |engine| {
+        engine
+            .game_world_mut()
+            .and_then(|world| world.take_load_outcome(ticket))
+    });
+
+    let refusal = outcome
+        .expect_err("a save of another level is refused")
+        .to_string();
+    for level in [scene_id, other] {
+        assert!(
+            refusal.contains(&level.to_string()),
+            "the refusal does not name {level}: {refusal}"
+        );
+    }
+    let world = engine.game_world_mut().expect("bootstrapped");
+    assert_eq!(observed(world), before);
+}
+
 /// **Each game load filed on a world no engine runs has a ticket of its
 /// own.** Three loads filed, the first's outcome taken in between: no
 /// ticket names two loads, and each outcome is taken once, under its own.
@@ -311,13 +349,13 @@ fn game_loads_filed_on_a_world_no_engine_runs_keep_their_own_tickets() {
         .expect("the game saves");
     let mut world = GameWorld::new();
 
-    let first = world.file_load_game(&save, &scene);
-    let second = world.file_load_game(&save, &scene);
+    let first = world.file_load_game(&save, scene_id, &scene);
+    let second = world.file_load_game(&save, scene_id, &scene);
     assert!(
         world.take_load_outcome(first).is_some(),
         "the first landed at once"
     );
-    let third = world.file_load_game(&save, &scene);
+    let third = world.file_load_game(&save, scene_id, &scene);
 
     assert_ne!(first, second);
     assert_ne!(second, third, "the third load took the second's ticket");

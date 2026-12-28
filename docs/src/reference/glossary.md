@@ -155,7 +155,7 @@ action such as dragging in the scene tree; saved and copied, not offered),
 `Derived` (recomputed by the engine from authored state; never saved, never
 copied), and `Runtime` (per-run state that nobody authors and nothing
 recomputes). A `Runtime` component is never in a scene; one also declared
-`resumable` — a behavior's state companion `Guard#state`, and a
+`resumable` — a pushed body's pose, a behavior's state companion `Guard#state`, and a
 [system](#system-ergon)'s component and its companion are such — is
 kept by a [game save](#game-save--saverecord) so play resumes where it stopped. It is what
 keeps a simulated pose out of a scene file without a line of filtering, because
@@ -387,12 +387,11 @@ multiplier opens an epoch. See
 ### Game save / SaveRecord
 
 What a running game is, written as its differences from the scene it started
-from: the components it changed or added on the scene's entities, the entities it
-made and destroyed, the components it removed, and the runtime state declared
-`resumable`. A `SaveRecord` names its base scene by asset id and keeps each
-changed component whole beside the scene's value at save time, so loading is a
+from: the values it changed, the entities it made and destroyed, the components it
+added and removed, and the runtime state declared `resumable`. A `SaveRecord` names its
+level by asset id and holds a [sheet](#sheet) over it, so loading is a
 three-way merge against the scene *as it is now* — an edit made to the scene
-since reaches every field the game left alone. Written by
+since reaches every value the game left alone. Written by
 `GameWorld::save_game`, read by `load_game`. See
 [Scenes and game saves](../concepts/saves.md).
 

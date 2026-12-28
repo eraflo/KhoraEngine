@@ -319,7 +319,12 @@ fn a_game_save_of_a_spinning_system_keeps_its_count() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/spin.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let mut resumed = Watched::new(loaded, SPIN);
     resumed.seconds(1);

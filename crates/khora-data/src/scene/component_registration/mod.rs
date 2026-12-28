@@ -86,6 +86,13 @@ pub struct ComponentRegistration {
     /// Whether a game save keeps this runtime component so play resumes: `#[component(resumable)]`.
     pub resumable: bool,
 
+    /// Returns whether an entity holds anything for a game save to resume from:
+    /// `#[component(resumable = path)]`.
+    ///
+    /// `None` keeps the component wherever it is. Asked by the capture of a
+    /// running game only.
+    pub resumes: Option<fn(&World, EntityId) -> bool>,
+
     /// Writes row `row` of a page column as a record, entity references through `references`.
     ///
     /// The value is read whole and written by name, so the column's layout

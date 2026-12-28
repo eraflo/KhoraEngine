@@ -106,14 +106,16 @@ To restore it, load the scene file the save names, then the save on top:
 
 ```rust,ignore
 let save = SceneFile::from_bytes(&save_bytes)?;
-let level_id = service.save_base(&save)?; // which scene to open
+let level_id = service.saved_level(&save)?; // which scene to open
 let level_file = /* read the scene with that id */;
 
-match world.load_game(&save, &level_file) {
+match world.load_game(&save, level_id, &level_file) {
     Ok(report) => for entry in &report.entries { log::info!("restore: {entry}") },
     Err(e) => log::error!("failed to restore the game: {e}"),
 }
 ```
+
+A save given with another level's id is refused, and nothing is loaded.
 
 The scene is read **as it is now**: if you patched the level since the save was
 taken, every value the player's game did not touch takes your patch. Scripts are
@@ -129,7 +131,7 @@ and keeps playing while it is prepared:
 
 ```rust,ignore
 // When the player picks a slot: file it, and keep the ticket.
-self.restoring = Some(world.file_load_game(&save, &level_file));
+self.restoring = Some(world.file_load_game(&save, level_id, &level_file));
 
 // On each later frame:
 if let Some(ticket) = self.restoring {

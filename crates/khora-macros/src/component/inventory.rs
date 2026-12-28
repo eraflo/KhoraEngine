@@ -53,6 +53,10 @@ pub(super) fn component_registration(
     let provenance_ident = &attrs.provenance;
     let formerly = &attrs.formerly;
     let resumable = attrs.resumable;
+    let resumes = match &attrs.resumes {
+        Some(path) => quote! { ::core::option::Option::Some(#path) },
+        None => quote! { ::core::option::Option::None },
+    };
     let script_default = crate::script_fields::script_default(name);
 
     let (stage_check, registration_check) =
@@ -69,6 +73,7 @@ pub(super) fn component_registration(
                 provenance: crate::ecs::ComponentProvenance::#provenance_ident,
                 formerly: &[#(#formerly),*],
                 resumable: #resumable,
+                resumes: #resumes,
                 column_to_record: |column, row, references| {
                     // By value so it works for any column layout (AoS or field-SoA).
                     let value = <#name as crate::ecs::component::Component>::clone_from_column(
@@ -143,6 +148,62 @@ pub(super) fn component_registration(
                 check: #registration_check,
                 merge: &[#(#merge),*],
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::{format_ident, quote, ToTokens};
+    use syn::{parse_quote, DeriveInput};
+
+    use super::{component_registration, ComponentAttrs};
+
+    /// Returns the registration `input` submits, without its spaces.
+    fn registration_of(input: &DeriveInput) -> String {
+        let attrs = ComponentAttrs::of(input).expect("the keys are known");
+        component_registration(
+            &input.ident,
+            &format_ident!("SerializableMass"),
+            &attrs,
+            &[],
+            &quote! { SHAPE },
+            &format_ident!("traced"),
+        )
+        .to_token_stream()
+        .to_string()
+        .replace(' ', "")
+    }
+
+    /// The path of `resumable = path` is what the registration asks; the
+    /// flag asks nothing, and a component without the key is not resumed.
+    #[test]
+    fn the_registration_asks_the_path_resumable_names() {
+        let asked = registration_of(&parse_quote! {
+            #[component(resumable = Mass::moves)]
+            struct Mass;
+        });
+        assert!(asked.contains("resumable:true,"), "{asked}");
+        let resumes = asked
+            .split_once("resumes:")
+            .and_then(|(_, rest)| rest.split_once(','))
+            .map(|(value, _)| value)
+            .expect("the registration says what it asks");
+        assert!(resumes.ends_with("Some(Mass::moves)"), "{resumes}");
+
+        for (input, resumable) in [
+            (
+                parse_quote! {
+                    #[component(resumable)]
+                    struct Mass;
+                },
+                "resumable:true,",
+            ),
+            (parse_quote! { struct Mass; }, "resumable:false,"),
+        ] {
+            let plain = registration_of(&input);
+            assert!(plain.contains(resumable), "{plain}");
+            assert!(!plain.contains("Mass::moves"), "{plain}");
         }
     }
 }

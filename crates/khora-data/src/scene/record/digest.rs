@@ -15,6 +15,8 @@
 //! [`Digest`], what tells a value from another without holding it.
 
 use khora_core::ecs::PersistentId;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::value::{EntityRef, Record, VariantPayload};
 
@@ -33,6 +35,37 @@ impl Digest {
         let mut digest = [0; 16];
         digest.copy_from_slice(&form.0.finalize().as_bytes()[..16]);
         Digest(digest)
+    }
+}
+
+impl std::fmt::Display for Digest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl Serialize for Digest {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Digest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let mut digest = [0; 16];
+        let digits: Option<Vec<u32>> = text.chars().map(|digit| digit.to_digit(16)).collect();
+        match digits {
+            Some(digits) if digits.len() == 2 * digest.len() => {
+                for (byte, pair) in digest.iter_mut().zip(digits.chunks_exact(2)) {
+                    *byte = (pair[0] << 4 | pair[1]) as u8;
+                }
+                Ok(Digest(digest))
+            }
+            _ => Err(D::Error::custom(format!(
+                "a digest is 32 hexadecimal digits, not `{text}`"
+            ))),
+        }
     }
 }
 

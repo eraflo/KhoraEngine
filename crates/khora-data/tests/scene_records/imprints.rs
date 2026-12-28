@@ -22,8 +22,10 @@ use khora_core::math::Vec3;
 use khora_core::scene::SceneFile;
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{Imprint, Name, Transform};
+use khora_data::scene::record::{ReportEntry, ReportKind};
 use khora_data::scene::{
-    collapse, expand, instantiate_subtree, lay_stamp, read_scene_file, serialize_subtree,
+    collapse, expand, expand_reporting, instantiate_subtree, lay_stamp, read_scene_file,
+    serialize_subtree,
 };
 
 use super::declared_components::field_of;
@@ -203,7 +205,7 @@ fn collapsing_an_expanded_scene_gives_it_back() {
 
 /// Two imprints of one stamp share no id, and an override on one is not
 /// an override on the other: after a stamp edit, the one the author
-/// changed keeps the change, the other follows the stamp.
+/// moved keeps its position, and says the stamp's moved too; the other follows.
 #[test]
 fn two_imprints_of_one_stamp_are_independent() {
     let turret = turret();
@@ -238,16 +240,25 @@ fn two_imprints_of_one_stamp_are_independent() {
             .translation
             .y = 2.0;
     });
-    let loaded = open(&scene, &Library::default().with(stamp, edited_turret));
+    let library = Library::default().with(stamp, edited_turret);
+    let loaded = open(&scene, &library);
     let barrel_of = |imprint| entity(&loaded, PersistentId::within(imprint, turret.barrel));
     assert_eq!(
         translation(&loaded, barrel_of(first)),
-        Vec3::new(3.0, 2.0, 0.0)
+        Vec3::new(3.0, 1.0, 0.0)
     );
     assert_eq!(
         translation(&loaded, barrel_of(second)),
         Vec3::new(0.0, 2.0, 0.0)
     );
+    let (_, report) = expand_reporting(&scene, &library).expect("the scene expands");
+    let both_moved = ReportEntry {
+        entity: Some(PersistentId::within(first, turret.barrel)),
+        component: Some("Transform".to_owned()),
+        path: "translation".to_owned(),
+        kind: ReportKind::BothChanged,
+    };
+    assert_eq!(report, [both_moved]);
 }
 
 /// A tower stamp holds a turret imprint. Placed in a scene, the turret's
@@ -255,7 +266,7 @@ fn two_imprints_of_one_stamp_are_independent() {
 /// from there to the member — and each root links to its own stamp. The
 /// scene keeps one link, the tower's; an override it makes deep inside the
 /// nested turret survives an edit of the turret stamp, which reaches every
-/// field the scene and the tower left alone.
+/// value the scene and the tower left alone.
 #[test]
 fn nested_imprints_compose_and_follow_their_stamps() {
     let turret = turret();
@@ -327,7 +338,7 @@ fn nested_imprints_compose_and_follow_their_stamps() {
     let loaded = open(&scene, &library);
 
     let barrel = entity(&loaded, nested_barrel);
-    assert_eq!(translation(&loaded, barrel), Vec3::new(7.0, 2.0, 0.0));
+    assert_eq!(translation(&loaded, barrel), Vec3::new(7.0, 1.0, 0.0));
     assert_eq!(name(&loaded, barrel), "Barrel Mk2");
     assert_eq!(
         translation(&loaded, entity(&loaded, nested)),

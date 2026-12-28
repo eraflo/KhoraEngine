@@ -76,6 +76,7 @@ fn a_ball_in_a_floor(floor_owned: bool) -> SharedProvider {
         angular_velocity: Vec3::ZERO,
         mass: 1.0,
         ccd_enabled: false,
+        asleep: false,
     });
     let mut ball = a_collider(entity(1), ColliderShape::Sphere(0.5));
     ball.parent_body = Some(body);

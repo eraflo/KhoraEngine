@@ -206,17 +206,18 @@ fn a_child_whose_only_component_is_a_dropped_parent_loads_cleanly() {
 /// stays its own, and the loaded entity takes another.
 #[test]
 fn a_resident_identified_between_prepare_and_commit_keeps_its_id() {
-    let mut src = World::new();
+    // One seed: the resident draws the identity the saved entity has.
+    const SEED: u64 = 0x1d_5eed;
+    let mut src = World::with_identity_seed(SEED);
     let saved = src.spawn((Transform::identity(), Name::new("Saved")));
     let saved_id = src.persistent_id(saved).unwrap();
-    assert_eq!(saved_id, PersistentId::created(0));
     let record = capture_world(&src).unwrap();
 
-    let mut dst = World::new();
+    let mut dst = World::with_identity_seed(SEED);
     let resident = dst.spawn((Transform::identity(), Name::new("Resident")));
     let prepared = prepare(&mut dst, record.clone()).expect("prepares");
     let resident_id = dst.persistent_id(resident).unwrap();
-    assert_eq!(resident_id, PersistentId::created(0));
+    assert_eq!(resident_id, saved_id, "premise: both take one identity");
     let applied = prepared.commit(&mut dst, Identity::Keep);
     assert_eq!(dst.persistent_id(resident), Some(resident_id));
     assert_eq!(dst.entity_with_id(resident_id), Some(resident));

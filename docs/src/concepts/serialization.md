@@ -86,6 +86,7 @@ and what happened (`ReportKind`):
 | `MergeRefused` | the two sides' changes cannot hold together: one side's component was kept whole |
 | `Unusable { message }` | a value the component's check rejects; kept, and reported |
 | `NotLoaded { reason }` | the load added nothing (see [Atomic loading](#atomic-loading)) |
+| `WrittenWhole { reason }` | said by a save: an imprint's stamp could not be read, so the copy was written whole |
 
 What *is* an error is a component name nothing registers — a save holding data
 the engine cannot place is refused, not trimmed. A component removed on purpose
@@ -121,7 +122,10 @@ authored entity's id is random and scene-scoped; an entity inside an
 imprint has an id derived from the imprint's root and its own id in the stamp
 (see [Stamps](./stamps.md#identity-inside-an-imprint)); any other entity draws
 from the *created* namespace — and only when something needs its identity: a
-save, a lookup. Spawning entities nobody saves draws no identity. A reference
+save, a lookup. Spawning entities nobody saves draws no identity. Each world
+numbers its created entities from a **seed** of its own, so an arrow of today's session
+never takes the id of a potion saved yesterday; `World::with_identity_seed` fixes the
+seed where the same ids must come back, a replay or a test. A reference
 inside a component — a `Parent`, a target — is saved as the persistent id it
 names, and loading binds it back to the entity that id now belongs to.
 
@@ -136,7 +140,7 @@ names, and loading binds it back to the entity that id now belongs to.
 | What it is | an index and a generation into the entity store | 64 bits; the top bit says which namespace |
 | Authored entity | changes on every load | random 63 bits, chosen once, kept by every save |
 | Inside an imprint | changes on every load | derived: `within(imprint root, id in the stamp)` |
-| Created at runtime | changes on every load | the next free number in the *created* namespace, given the first time it is needed |
+| Created at runtime | changes on every load | drawn in the *created* namespace from the world's own seed, the first time it is needed |
 | A script system's entity | changes on every load | named: `PersistentId::named("system:Name")`, the same in every save |
 | In a save | never | every row and every entity reference |
 
@@ -152,7 +156,7 @@ A component's **provenance** decides where it is written:
 | `Authored` | yes | when the game changed it | `Transform`, `Name`, a behavior (`Guard`) |
 | `ToolAuthored` | yes | when the game changed it | `Parent`, `Imprint` |
 | `Derived` | no — rebuilt on load | no | `Children`, `GlobalTransform` |
-| `Runtime` | no | only if `resumable` | a behavior's state companion `Guard#state`; a system's component and its companion (all resumable) |
+| `Runtime` | no | only if `resumable` | a pushed body's pose, a sound's `PlaybackState`, a behavior's state companion `Guard#state` |
 
 Derived values and plain runtime state are rebuilt rather than stored; a
 resumable component is what a [game save](./saves.md#what-a-save-keeps-that-a-scene-never-does)
@@ -385,9 +389,9 @@ between, so it sits on the same side of the line as asset loading.
 | `save_world(world, goal)` | writes the world as a scene file |
 | `load_world(file, world)` | brings a scene in beside what is there |
 | `replace_world(file, world)` | swaps the world's contents for the scene's — atomically |
-| `save_game(world, base_id, base, goal)` | writes how the running game differs from its scene |
-| `load_game(world, save, base)` | the scene as it is now, with the save merged on top |
-| `save_base(save)` | which scene a save was taken against |
+| `save_game(world, level, base, goal)` | writes how the running game differs from its scene |
+| `load_game(world, save, level, base)` | the scene as it is now, with the save merged on top; refused when the save is another level's |
+| `saved_level(save)` | which scene a save was taken against |
 
 A service made with `SerializationService::with_stamps(source)` saves 
 imprints as links and reads the stamps a scene links to. One made with `new()`
@@ -399,7 +403,7 @@ load returns its report.
 
 Every file is a fixed 49-byte header followed by the payload: a magic number
 (`KHORASCN` for a scene, `KHORASAV` for a game save), the format version (one
-byte, 2), the encoding's name (32 bytes, such as `KH_COMPACT_V2`), and the
+byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`), and the
 payload's length (8 bytes). The header is what makes loading symmetric: the caller
 never says how a file was written, and a save handed to the scene loader is refused
 for what it is (`NotAScene`). An older format is refused (`OldFormat`), as is a

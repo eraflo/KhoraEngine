@@ -22,6 +22,7 @@
 mod adjacent;
 mod asset_paths;
 mod asset_paths_edges;
+mod catch_all_variants;
 mod enums;
 mod fingerprint;
 mod incomplete;
@@ -30,8 +31,10 @@ mod naming_assets;
 mod read_by_shape;
 mod recursion;
 mod registrations;
+mod renamed_variants;
 mod root_fields;
 mod trace_summary;
+mod whose_older_name;
 
 use std::collections::{BTreeMap, HashMap};
 

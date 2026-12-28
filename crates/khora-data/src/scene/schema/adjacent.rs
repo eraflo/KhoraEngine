@@ -20,7 +20,7 @@
 
 use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
 
-use super::tracer::{child, TraceError, Tracer};
+use super::tracer::{child, Choice, TraceError, Tracer};
 use super::{Format, Key, Payload};
 
 /// An adjacently tagged enum: its tag, then its content.
@@ -123,8 +123,11 @@ impl<'de> de::Deserializer<'de> for Tag<'_, '_> {
     ) -> Result<V::Value, TraceError> {
         let (index, inside_itself) = self.tracer.choose(self.key, variants)?;
         *self.chosen = Some((index, inside_itself));
-        let index = u32::try_from(index).unwrap_or(u32::MAX);
-        visitor.visit_enum(IntoDeserializer::<TraceError>::into_deserializer(index))
+        self.tracer
+            .identify(self.key, index, |choice| match choice {
+                Choice::At(index) => visitor.visit_enum(index.into_deserializer()),
+                Choice::Named(name) => visitor.visit_enum(name.into_deserializer()),
+            })
     }
 
     serde::forward_to_deserialize_any! {

@@ -114,6 +114,7 @@ impl PhysicsProvider for RapierPhysicsWorld {
             .angvel(to_rapier_vec(desc.angular_velocity))
             .additional_mass(desc.mass)
             .ccd_enabled(desc.ccd_enabled)
+            .sleeping(desc.asleep)
             .build();
 
         let handle = self.rigid_body_set.insert(rigid_body);
@@ -166,6 +167,12 @@ impl PhysicsProvider for RapierPhysicsWorld {
             Some(rb) => (from_rapier_vec(rb.linvel()), from_rapier_vec(rb.angvel())),
             None => (Vec3::ZERO, Vec3::ZERO),
         }
+    }
+
+    fn is_body_asleep(&self, handle: RigidBodyHandle) -> bool {
+        self.rigid_body_set
+            .get(to_rapier_rb_handle(handle))
+            .is_some_and(|body| body.is_sleeping())
     }
 
     fn set_body_transform(&mut self, handle: RigidBodyHandle, pos: Vec3, rot: Quat) {

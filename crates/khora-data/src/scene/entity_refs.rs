@@ -51,6 +51,13 @@ fn entities_in(value: &Record, found: &mut HashSet<PersistentId>) {
     }
 }
 
+/// Returns whether `value` refers to an entity.
+pub(crate) fn refers(value: &Record) -> bool {
+    let mut found = HashSet::new();
+    entities_in(value, &mut found);
+    !found.is_empty()
+}
+
 /// Returns every entity `record`'s values refer to.
 pub(crate) fn referenced(record: &SceneRecord) -> Vec<PersistentId> {
     let mut found = HashSet::new();

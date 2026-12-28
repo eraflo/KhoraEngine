@@ -288,9 +288,9 @@ fn prepare(
             let file = Arc::new(read(source)?);
             SerializationService::prepare_file_with(file, catalog, hold, stamps)
         }
-        LoadKind::Game { save, base } => {
+        LoadKind::Game { save, level, base } => {
             let (save, base) = (read(save)?, read(base)?);
-            SerializationService::prepare_game_with(&save, &base, catalog, hold, stamps)
+            SerializationService::prepare_game_with(&save, *level, &base, catalog, hold, stamps)
         }
     }
 }

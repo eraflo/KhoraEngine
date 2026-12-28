@@ -35,5 +35,6 @@ mod rapier_body_rotation;
 mod rapier_sensor_pairs;
 mod rapier_sensors;
 mod rapier_shape_updates;
+mod rapier_sleep;
 mod spot_attenuation_gpu;
 mod wordmark_font_family;

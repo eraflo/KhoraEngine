@@ -30,8 +30,9 @@ use khora_core::physics::{
 use khora_core::Runtime;
 
 use crate::ecs::{
-    ActiveEvents, Camera, Collider, DataSystemRegistration, GlobalTransform,
-    KinematicCharacterController, Parent, RigidBody, SemanticDomain, Teleported, TickPhase, World,
+    ActiveEvents, BodyMotion, BodyOrigin, Camera, Collider, DataSystemRegistration,
+    GlobalTransform, KinematicCharacterController, Parent, RigidBody, SemanticDomain, Simulated,
+    Teleported, TickPhase, Without, World,
 };
 use crate::flow::{Flow, Selection};
 use crate::register_flow;
@@ -155,20 +156,35 @@ fn sync_rigid_bodies(
         .map(|(entity, _)| entity)
         .collect();
 
+    // What a loaded body was doing when its game was saved: it goes on from there,
+    // instead of from its authored start. One put in its place starts anew.
+    let resumed: HashMap<EntityId, BodyMotion> = world
+        .query::<(EntityId, &RigidBody, &BodyMotion, Without<Simulated>)>()
+        .filter(|(_, body, _, _)| body.handle.is_none() && body.origin == BodyOrigin::Read)
+        .map(|(entity, _, motion, _)| (entity, *motion))
+        .collect();
+    let mut added = Vec::new();
+
     let query = world.query_mut::<(EntityId, &GlobalTransform, &mut RigidBody)>();
 
     for (entity_id, transform, mut rb) in query {
         let current_pos = transform.0.translation();
         let current_rot = transform.0.rotation();
 
+        let motion = resumed.get(&entity_id).copied().unwrap_or(BodyMotion {
+            linear: rb.initial_velocity,
+            angular: rb.initial_angular_velocity,
+            asleep: false,
+        });
         let desc = RigidBodyDesc {
             position: current_pos,
             rotation: current_rot,
             body_type: rb.body_type,
-            linear_velocity: rb.initial_velocity,
-            angular_velocity: rb.initial_angular_velocity,
+            linear_velocity: motion.linear,
+            angular_velocity: motion.angular,
             mass: rb.mass,
             ccd_enabled: rb.ccd_enabled,
+            asleep: motion.asleep,
         };
 
         let handle = if let Some(handle) = rb.handle {
@@ -184,11 +200,15 @@ fn sync_rigid_bodies(
         } else {
             let h = provider.add_body(desc);
             rb.handle = Some(h);
+            added.push(entity_id);
             h
         };
 
         rb_map.insert(entity_id, handle);
         active_bodies.insert(handle);
+    }
+    for entity in added {
+        let _ = world.add_component(entity, Simulated);
     }
     for entity in &teleported {
         let _ = world.remove_component::<Teleported>(*entity);

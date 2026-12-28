@@ -73,13 +73,13 @@ impl SceneEncoding for CompactEncoding {
         "KH_COMPACT_V2"
     }
     fn encode(&self, record: &SceneRecord) -> Result<Vec<u8>, EncodingError> {
-        Ok(compact::encode(record))
+        compact::encode(record)
     }
     fn decode(&self, bytes: &[u8]) -> Result<SceneRecord, EncodingError> {
         compact::decode(bytes)
     }
     fn encode_save(&self, save: &SaveRecord) -> Result<Vec<u8>, EncodingError> {
-        Ok(compact::encode_save(save))
+        compact::encode_save(save)
     }
     fn decode_save(&self, bytes: &[u8]) -> Result<SaveRecord, EncodingError> {
         compact::decode_save(bytes)

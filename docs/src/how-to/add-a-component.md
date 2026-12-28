@@ -50,7 +50,8 @@ inspector's *Add Component* and for a load.
 > when it is wrong. The type takes `domain`, `provenance`, `formerly`,
 > `resumable`, `no_serializable`, `layout`, `check`; a field takes `skip`,
 > `formerly`, `merge`, `tolerance` and `whole`. A key it does not know, a key at the wrong level, a key given
-> twice (a `formerly` naming the same old name twice), a flag given a value, or a
+> twice (a `formerly` naming the same old name twice), a flag given a value (`resumable`
+> alone takes one, a function), or a
 > value of the wrong kind is a compile error that names the keys it takes. So is
 > a key that `no_serializable` leaves with nothing to act on: `check`,
 > `provenance`, `resumable`, `formerly` (on the type or a field), `merge`,
@@ -99,10 +100,21 @@ the scene, copied when an entity is duplicated, and offered in the inspector's
 | `Runtime` | the engine, while running (`PhysicsDebugData`) | no | no | no |
 
 Runtime state that a **game save** must keep for play to resume where it stopped
-takes `resumable` as well — no Rust component does; a behavior's state
-companion, declared while the engine runs, is resumable. Marking another one is
-a decision about how its domain reads it back on load; see
-[Scenes and game saves](../concepts/saves.md).
+takes `resumable` as well, as an audio source's `PlaybackState` does. When most entities
+have nothing to resume, name a function that says so, and only the others are saved:
+
+```rust,ignore
+#[component(domain = Spatial, provenance = Runtime, resumable = SimulatedTransform::is_moved)]
+pub struct SimulatedTransform { /* … */ }
+
+impl SimulatedTransform {
+    /// Whether the body lies elsewhere than its author put it.
+    pub fn is_moved(world: &World, entity: EntityId) -> bool { /* … */ }
+}
+```
+
+Marking a component resumable is a decision about how its domain reads it back on load;
+see [Scenes and game saves](../concepts/saves.md#what-a-save-keeps-that-a-scene-never-does).
 
 ```rust
 #[derive(Debug, Clone, Default, Component)]

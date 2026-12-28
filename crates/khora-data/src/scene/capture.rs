@@ -349,6 +349,14 @@ impl<'w> Saved<'w> {
         }
     }
 
+    /// Returns whether `entity` holds anything for a save to keep it for.
+    fn is_resumed_by(&self, world: &World, entity: EntityId) -> bool {
+        match self {
+            Self::Rust(reg) => reg.resumes.is_none_or(|resumes| resumes(world, entity)),
+            Self::Declared(_) => true,
+        }
+    }
+
     /// Returns its key in the world's pages.
     pub(super) fn key(&self) -> ComponentKey {
         match self {
@@ -363,7 +371,7 @@ impl<'w> Saved<'w> {
 pub(super) enum SessionValues<'r> {
     /// Kept, as a snapshot read back in the same session keeps it.
     Kept,
-    /// Left out of the record, each one reported `NotSaved` here.
+    /// Left out of the record, each one reported `NotSaved` here: this is a save.
     LeftOut(&'r mut Vec<ReportEntry>),
 }
 
@@ -407,6 +415,9 @@ pub(super) fn capture_pages<'w, V>(
     let captured: HashSet<EntityId> = entities.iter().copied().collect();
 
     let registrations = kept_registrations(kept);
+    // A save keeps the state play resumes from where there is something to
+    // resume; a reading of a save already made keeps all it holds.
+    let saving = matches!(session, SessionValues::LeftOut(_));
     let parent = TypeId::of::<crate::ecs::Parent>();
     // Pages whose saved components are the same land in one page record:
     // the record holds what a load needs to build, one page per signature.
@@ -444,6 +455,9 @@ pub(super) fn capture_pages<'w, V>(
             let mut written: Vec<(Saved<'w>, V)> = Vec::with_capacity(saved.len());
             for saved in &saved {
                 if Some(entity) == root && saved.key() == ComponentKey::Rust(parent) {
+                    continue;
+                }
+                if saving && !saved.is_resumed_by(world, entity) {
                     continue;
                 }
                 // A marker the row does not hold.

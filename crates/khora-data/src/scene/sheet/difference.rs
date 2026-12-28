@@ -24,11 +24,12 @@ use super::leaf_path::LeafPath;
 use super::leaves::walk;
 use super::merging::Merging;
 use super::tolerance::is_a_nudge;
-use super::{Digest, Sheet, TraitColumn};
+use super::{Digest, RemovedComponents, Sheet, TraitColumn};
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared::{described, DeclaredRecord};
+use crate::scene::entity_refs::refers;
+use crate::scene::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::{same, Record};
-use crate::scene::save::{component, components_of, owned, Components, Pages, RemovedComponents};
 use crate::scene::scene_record::SceneRecord;
 
 impl Sheet {
@@ -88,7 +89,8 @@ impl Sheet {
         }
 
         Sheet {
-            traits: traits.columns,
+            declared: traits.declared(&now.declared),
+            traits: traits.columns(),
             orders: orders(
                 &placed_in(&below.entities, &level),
                 &placed_in(&now.entities, &world),
@@ -105,6 +107,7 @@ impl Sheet {
                 .copied()
                 .collect(),
             witnesses: witnesses.record(&now.declared),
+            redeclared: Vec::new(),
         }
     }
 }
@@ -113,7 +116,9 @@ impl Sheet {
 #[derive(Default)]
 struct Traits<'r> {
     columns: Vec<TraitColumn>,
-    by_leaf: HashMap<&'r str, HashMap<LeafPath, (usize, Merging)>>,
+    /// The level's values of each column, and whether the column keeps them.
+    former: Vec<(Vec<&'r Record>, bool)>,
+    by_leaf: HashMap<&'r str, HashMap<LeafPath, usize>>,
 }
 
 impl<'r> Traits<'r> {
@@ -129,7 +134,7 @@ impl<'r> Traits<'r> {
     ) -> bool {
         let registration = registration_named(name);
         let rules = registration.map_or(&[][..], |registration| registration.merge);
-        let columns = &mut self.columns;
+        let (columns, former) = (&mut self.columns, &mut self.former);
         let by_path = self.by_leaf.entry(name).or_default();
         let mut moved = false;
         walk(rules, old, value, &mut |path, below, now| {
@@ -137,15 +142,16 @@ impl<'r> Traits<'r> {
                 return;
             }
             moved = true;
-            let (index, merging) = match by_path.get(path) {
+            let index = match by_path.get(path) {
                 Some(known) => *known,
                 None => {
-                    let known = (columns.len(), Merging::of(rules, path, now));
+                    let known = columns.len();
                     columns.push(TraitColumn {
                         component: name.to_owned(),
                         path: path.clone(),
                         ..TraitColumn::default()
                     });
+                    former.push((Vec::new(), Merging::of(rules, path, now).needs_the_former()));
                     by_path.insert(path.clone(), known);
                     known
                 }
@@ -154,11 +160,38 @@ impl<'r> Traits<'r> {
             column.rows.push(entity);
             column.below.push(Digest::of(below));
             column.values.push(now.clone());
-            if merging.needs_the_former() {
-                column.was.push(below.clone());
-            }
+            let (was, kept) = &mut former[index];
+            was.push(below);
+            // A copy of an imprint names its own entities: the digest of a
+            // reference is taken again from the value.
+            *kept |= refers(below);
         });
         moved && registration.is_some_and(|registration| registration.check.is_some())
+    }
+
+    /// Returns the declarations among `declared` of the components the columns name.
+    fn declared(&self, declared: &[DeclaredRecord]) -> Vec<DeclaredRecord> {
+        let named: HashSet<&str> = self
+            .columns
+            .iter()
+            .map(|column| column.component.as_str())
+            .collect();
+        declared
+            .iter()
+            .filter(|declared| named.contains(declared.name.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Returns the columns, each with the level's values where they are needed.
+    fn columns(self) -> Vec<TraitColumn> {
+        let mut columns = self.columns;
+        for (column, (was, kept)) in columns.iter_mut().zip(self.former) {
+            if kept {
+                column.was = was.into_iter().cloned().collect();
+            }
+        }
+        columns
     }
 }
 

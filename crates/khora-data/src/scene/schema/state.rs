@@ -59,6 +59,8 @@ impl State {
                         + progress.failed.len()
                         + progress.retried.len()
                         + progress.refused.len()
+                        + (progress.variants.len() - progress.payloads.len())
+                        + progress.owners.len()
                 })
                 .sum::<usize>()
     }
@@ -73,9 +75,7 @@ impl State {
 
     /// Returns whether some variant is still worth a run.
     pub(super) fn pending(&self) -> bool {
-        self.enums
-            .values()
-            .any(|progress| progress.next_untraced().is_some())
+        self.enums.values().any(Progress::is_pending)
     }
 
     /// Returns whether every variant of every enum met was traced.
@@ -89,14 +89,12 @@ impl State {
     /// variant worth a run.
     pub(super) fn toward_pending(&self, key: Key) -> Option<usize> {
         let progress = self.enums.get(&key)?;
-        (0..progress.variants.len()).find(|index| {
+        (0..progress.payloads.len()).find(|index| {
             progress.payloads[*index].is_some()
                 && self.reached.get(&(key, *index)).is_some_and(|reached| {
-                    reached.iter().any(|inner| {
-                        self.enums
-                            .get(inner)
-                            .is_some_and(|inner| inner.next_untraced().is_some())
-                    })
+                    reached
+                        .iter()
+                        .any(|inner| self.enums.get(inner).is_some_and(Progress::is_pending))
                 })
         })
     }

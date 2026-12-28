@@ -70,6 +70,7 @@ inventory::submit! {
         provenance: ComponentProvenance::Authored,
         formerly: &[],
         resumable: false,
+        resumes: None,
         column_to_record: |column, row, references| {
             record::to_record(&<Aim as Component>::clone_from_column(column, row), references)
         },

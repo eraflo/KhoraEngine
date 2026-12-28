@@ -769,6 +769,7 @@ mod tests {
             provenance: ComponentProvenance::Authored,
             formerly: &[],
             resumable: false,
+            resumes: None,
             column_to_record: |_, _, _| unreachable!("the mirror reads no column"),
             stage: |_, _| unreachable!("the mirror stages nothing"),
             traced: || unreachable!("the mirror traces no schema"),

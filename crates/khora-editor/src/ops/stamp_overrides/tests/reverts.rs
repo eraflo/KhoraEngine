@@ -152,6 +152,12 @@ fn inserting_a_component_is_undone_by_removing_it() {
 fn reverting_a_field_clears_its_override_and_keeps_the_others() {
     let mut placed = placed();
     *placed.translation_mut(placed.barrel) = Vec3::new(5.0, 7.0, 0.0);
+    placed
+        .world
+        .get_component_mut::<Transform>(placed.barrel)
+        .expect("placed")
+        .scale
+        .y = 2.0;
     let inspected = placed.inspect(placed.barrel);
     let live = component_json(&placed.world, placed.barrel, "Transform").expect("placed");
     let stamp = stamp_value(&inspected, "Transform")
@@ -163,17 +169,17 @@ fn reverting_a_field_clears_its_override_and_keeps_the_others() {
         vec![PropertyEdit::SetComponentJson {
             entity: placed.barrel,
             type_name: "Transform".to_owned(),
-            value: reverted(&live, &stamp, &path(&["translation", "x"])),
+            value: reverted(&live, &stamp, &path(&["translation"])),
         }],
     );
 
     assert_eq!(
         *placed.translation_mut(placed.barrel),
-        Vec3::new(0.0, 7.0, 0.0)
+        Vec3::new(0.0, 1.0, 0.0)
     );
     assert_eq!(
         placed.inspect(placed.barrel).fields_of("Transform"),
-        &[path(&["translation", "y"])][..]
+        &[path(&["scale"])][..]
     );
 }
 
@@ -229,7 +235,7 @@ fn reverting_an_added_component_removes_it() {
 }
 
 /// The edits that take an imprint back to its stamp, applied.
-fn revert_all(placed: &mut Placed) {
+pub(super) fn revert_all(placed: &mut Placed) {
     let imprint = ImprintOf {
         root: placed.root,
         stamp: placed.stamp,

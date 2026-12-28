@@ -103,9 +103,9 @@ fn parts_the_stamp_gains_or_loses_reach_the_imprint() {
 
 /// The scene's author placed the imprint, renamed it and pushed its barrel
 /// sideways; the stamp's author then raises the barrel, scales the turret,
-/// renames it and switches its light off. Each field the scene changed keeps
-/// the scene's value; each it did not takes the stamp's new one — field by
-/// field, so the barrel ends up both pushed and raised.
+/// renames it and switches its light off. Each value the scene changed keeps
+/// the scene's; each it did not takes the stamp's new one. A position is one
+/// value: the barrel stays where the scene pushed it, never at a mix of the two.
 #[test]
 fn an_override_survives_a_stamp_change() {
     let turret = turret();
@@ -147,8 +147,8 @@ fn an_override_survives_a_stamp_change() {
     let barrel = entity(&loaded, PersistentId::within(imprint, turret.barrel));
     assert_eq!(
         translation(&loaded, barrel),
-        Vec3::new(5.0, 2.0, 0.0),
-        "the scene's x, the stamp's new y"
+        Vec3::new(5.0, 1.0, 0.0),
+        "the scene's position, whole"
     );
     let placed = loaded.get::<Transform>(root).expect("placed");
     assert_eq!(

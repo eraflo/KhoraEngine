@@ -160,7 +160,9 @@ fn a_non_finite_float_survives_every_encoding() {
 /// its sibling in the load.
 #[test]
 fn a_load_beside_keeps_every_created_id_nothing_else_holds() {
-    let mut src = World::new();
+    // One seed: a resident draws the first identity the saved entities have.
+    const SEED: u64 = 0x1d_5eed;
+    let mut src = World::with_identity_seed(SEED);
     let a = src.spawn((Transform::identity(), Name::new("A")));
     let b = src.spawn((Transform::identity(), Name::new("B")));
     // Asked in spawn order, so A is numbered first, as a resident will be.
@@ -169,7 +171,7 @@ fn a_load_beside_keeps_every_created_id_nothing_else_holds() {
     assert!(b_id.is_created());
     let record = capture_world(&src).expect("captures");
 
-    let mut dst = World::new();
+    let mut dst = World::with_identity_seed(SEED);
     let resident = dst.spawn((Transform::identity(), Name::new("Resident")));
     // Identified before the load: its identity is taken.
     let resident_id = dst.persistent_id(resident).expect("id");

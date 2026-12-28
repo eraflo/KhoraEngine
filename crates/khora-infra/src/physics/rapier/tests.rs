@@ -120,6 +120,7 @@ fn two_overlapping_colliders_report_a_contact() {
         angular_velocity: Vec3::ZERO,
         mass: 1.0,
         ccd_enabled: false,
+        asleep: false,
     });
     let mut ball = a_box(Some(entity(1, 0)));
     ball.parent_body = Some(body);

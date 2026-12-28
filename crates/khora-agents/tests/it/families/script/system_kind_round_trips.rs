@@ -233,7 +233,12 @@ fn a_game_save_of_a_system_renamed_since_loads_and_gives_up_its_entity() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/clock.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     assert!(singleton(&loaded, "Clock").is_some(), "the save holds it");
 

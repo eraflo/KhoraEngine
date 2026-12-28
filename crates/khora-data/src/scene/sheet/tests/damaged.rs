@@ -107,6 +107,7 @@ fn damage(rng: &mut Rng, sheet: &mut Sheet) {
                     .map(|_| Placed {
                         child: id(1 + rng.below(10) as u64),
                         after: (rng.below(4) > 0).then(|| id(1 + rng.below(10) as u64)),
+                        before: (rng.below(2) > 0).then(|| id(1 + rng.below(10) as u64)),
                     })
                     .collect(),
             };

@@ -66,6 +66,7 @@ macro_rules! register_asset_ref {
                     provenance: $crate::ecs::ComponentProvenance::Authored,
                     formerly: &[],
                     resumable: false,
+                    resumes: None,
                     column_to_record: |column, row, references| {
                         $crate::ecs::__asset_ref_forms::to_record::<$asset>(
                             __NAME, column, row, references,

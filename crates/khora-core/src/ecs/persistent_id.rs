@@ -27,7 +27,8 @@
 //!   when they are created in the editor — random so that concurrent edits do
 //!   not collide the way a counter would;
 //! - **created**: entities spawned without an author's say — by the game while
-//!   running, or by code — numbered by the world as it spawns them.
+//!   running, or by code — drawn by the world from a seed of its own, so two
+//!   sessions of one game never name two entities alike.
 
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +83,13 @@ impl PersistentId {
         Self(n | CREATED)
     }
 
+    /// Returns the `n`-th created identity of a session whose identities are drawn from `seed`.
+    ///
+    /// The same `seed` and `n` always give the same identity.
+    pub fn seeded(seed: u64, n: u64) -> Self {
+        Self::created(spread(seed ^ spread(n)))
+    }
+
     /// Returns whether the game created this entity rather than an author.
     pub fn is_created(self) -> bool {
         self.0 & CREATED != 0
@@ -96,6 +104,14 @@ impl PersistentId {
     pub fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
+}
+
+/// Returns `bits` spread over all 64 (`SplitMix64`), a different value for each.
+fn spread(bits: u64) -> u64 {
+    let mut spread = bits.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    spread = (spread ^ (spread >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    spread = (spread ^ (spread >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    spread ^ (spread >> 31)
 }
 
 #[cfg(test)]
@@ -239,6 +255,25 @@ mod tests {
             nested,
             PersistentId::within(PersistentId::within(outer, nested_root), member)
         );
+    }
+
+    /// A seeded identity is the game's, whatever the seed and the number.
+    ///
+    /// Its seed and number always give it, and none of the others does.
+    #[test]
+    fn a_seeded_id_is_created_and_distinct_over_seeds_and_numbers() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in [0, 1, 2, 42, TOP_BIT, u64::MAX] {
+            for n in (0..512).chain([TOP_BIT - 1, TOP_BIT, u64::MAX]) {
+                let id = PersistentId::seeded(seed, n);
+                assert!(
+                    id.is_created(),
+                    "seeded({seed:#x}, {n:#x}) reads as authored"
+                );
+                assert_eq!(id, PersistentId::seeded(seed, n));
+                assert!(seen.insert(id), "seeded({seed:#x}, {n:#x}) is given twice");
+            }
+        }
     }
 
     /// A file stores the raw 64 bits.

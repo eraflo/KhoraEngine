@@ -81,7 +81,11 @@ fn sync_from_provider(world: &mut World, provider: &dyn PhysicsProvider) {
             Some((
                 entity,
                 SimulatedTransform::from_parts(pos, rot),
-                BodyMotion { linear, angular },
+                BodyMotion {
+                    linear,
+                    angular,
+                    asleep: provider.is_body_asleep(handle),
+                },
             ))
         })
         .collect();

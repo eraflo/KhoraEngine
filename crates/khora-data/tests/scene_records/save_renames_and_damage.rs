@@ -19,9 +19,12 @@
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_data::ecs::{Light, Name, Transform};
-use khora_data::scene::{capture_save, compose, prepare_game, SaveRecord};
+use khora_data::scene::{
+    capture_save, compose, prepare_game, ChildOrder, NoStamps, Placed, SaveRecord,
+};
 
 use super::renames::{Beacon, Stamina};
+use super::sheet_edits::{rename_component_in, rename_field_in};
 use super::*;
 
 fn id(world: &World, entity: EntityId) -> PersistentId {
@@ -37,37 +40,16 @@ fn twin(dst: &World, id: PersistentId) -> EntityId {
 
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(base, save))
+    let prepared = compose(base, save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
 }
 
-/// Renames every field `from` of every struct cell of `record` to `to`,
-/// returning how many.
-fn renamed_field(record: &mut SceneRecord, from: &str, to: &str) -> usize {
-    let mut renamed = 0;
-    for page in &mut record.pages {
-        for column in &mut page.columns {
-            for cell in column {
-                if let Record::Struct { fields, .. } = cell {
-                    for (name, _) in fields.iter_mut() {
-                        if name == from {
-                            *name = to.to_owned();
-                            renamed += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    renamed
-}
-
 /// **A save older than a type rename.** The save was written when `Beacon`
-/// was called `LegacyBeacon`: both what the game made of the beacon and what
-/// the scene held when the save was taken name it so. Loaded by today's
-/// build, today's `Beacon` carries the range the game set.
+/// was called `LegacyBeacon`. Loaded by today's build, today's `Beacon`
+/// carries the range the game set.
 #[test]
 fn a_save_older_than_a_component_rename_loads() {
     let mut world = World::new();
@@ -79,16 +61,11 @@ fn a_save_older_than_a_component_rename_loads() {
         .expect("placed")
         .translation = Vec3::new(0.0, 4.0, 0.0);
     world.get_mut::<Beacon>(entity).expect("there").range = 10.0;
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let mut save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     assert_eq!(
-        rename_component(&mut save.changes, "Beacon", "LegacyBeacon"),
+        rename_component_in(&mut save.sheet, "Beacon", "LegacyBeacon"),
         1,
-        "the older build wrote the changed beacon under its former name"
-    );
-    assert_eq!(
-        rename_component(&mut save.before, "Beacon", "LegacyBeacon"),
-        1,
-        "and the scene's beacon at save time too"
+        "the older build wrote the changed range under the former name"
     );
 
     let dst = load(&base, &save);
@@ -109,14 +86,12 @@ fn a_removal_older_than_a_component_rename_stays_removed() {
     let entity_id = world.mark_authored(entity).expect("authored");
     let base = capture_world(&world).expect("captures");
     world.remove_component::<Beacon>(entity).expect("off");
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
-    for entry in &mut save.removed {
-        for name in &mut entry.components {
-            if name == "Beacon" {
-                *name = "LegacyBeacon".to_owned();
-            }
-        }
-    }
+    let mut save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    assert_eq!(
+        rename_component_in(&mut save.sheet, "Beacon", "LegacyBeacon"),
+        1,
+        "the older build named the beacon it took off by the former name"
+    );
 
     let dst = load(&base, &save);
     assert!(
@@ -126,8 +101,7 @@ fn a_removal_older_than_a_component_rename_stays_removed() {
 }
 
 /// **A save older than a field rename.** The game drained the stamina; the
-/// save, written when `reserve` was `points`, names it so both in what the
-/// game made of it and in the scene's value at save time. The author has
+/// save, written when `reserve` was `points`, names it so. The author has
 /// since retuned `regen`, which the game left alone. Today's build loads the
 /// drained reserve and the author's new regen.
 #[test]
@@ -140,14 +114,11 @@ fn a_patch_older_than_a_field_rename_applies() {
     let entity_id = world.mark_authored(entity).expect("authored");
     let base = capture_world(&world).expect("captures");
     world.get_mut::<Stamina>(entity).expect("there").reserve = 1.0;
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
-    assert!(
-        renamed_field(&mut save.changes, "reserve", "points") > 0,
+    let mut save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    assert_eq!(
+        rename_field_in(&mut save.sheet, "Stamina", "reserve", "points"),
+        1,
         "the changed stamina names its reserve"
-    );
-    assert!(
-        renamed_field(&mut save.before, "reserve", "points") > 0,
-        "the scene's stamina at save time names its reserve"
     );
 
     let mut editor = World::new();
@@ -159,7 +130,8 @@ fn a_patch_older_than_a_field_rename_applies() {
     let edited = capture_world(&editor).expect("captures");
 
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(&edited, &save))
+    let prepared = compose(&edited, &save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("a save older than a field rename did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     assert_eq!(
@@ -199,7 +171,7 @@ fn an_added_child_keeps_its_place_when_its_scene_predecessor_moved() {
 
     // Play moved `A1` under `R`.
     assert!(world.set_parent(a1, Some(r)));
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let dst = load(&edited, &save);
     let children: Vec<PersistentId> = dst
@@ -212,8 +184,8 @@ fn an_added_child_keeps_its_place_when_its_scene_predecessor_moved() {
     assert_eq!(children, vec![a_id, n_id], "the author's order");
 }
 
-/// **One entity listed twice in a hostile save's order** is refused or loaded
-/// once — never two entities under one identity, never a panic.
+/// **One entity listed twice by a hostile save**, among those it makes and in
+/// its places, is refused or loaded once: never twice, never a panic.
 #[test]
 fn a_hostile_order_listing_an_entity_twice_never_makes_two() {
     let mut world = World::new();
@@ -222,12 +194,27 @@ fn a_hostile_order_listing_an_entity_twice_never_makes_two() {
     let base = capture_world(&world).expect("captures");
     let made = world.spawn((Transform::identity(), Name::new("Made")));
     let made_id = id(&world, made);
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
-    save.order.push(made_id);
-    save.order.push(id(&world, entity));
+    let mut save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let entity = id(&world, entity);
+    save.sheet.drawn.entities.extend([made_id, entity]);
+    let after = |child, after| Placed {
+        child,
+        after,
+        before: after,
+    };
+    save.sheet.orders.push(ChildOrder {
+        parent: None,
+        placed: vec![
+            after(made_id, Some(entity)),
+            after(entity, Some(entity)),
+            after(made_id, Some(entity)),
+        ],
+    });
 
     let mut dst = World::new();
-    if let Ok(prepared) = prepare_game(&mut dst, compose(&base, &save)) {
+    if let Ok(prepared) =
+        compose(&base, &save, &NoStamps).and_then(|record| prepare_game(&mut dst, record))
+    {
         prepared.commit(&mut dst, Identity::Keep);
         assert_eq!(dst.iter_entities().count(), 2, "an entity was doubled");
     }
@@ -246,7 +233,7 @@ fn a_damaged_base_is_an_error_for_a_save_and_a_load() {
     let b_id = world.mark_authored(b).expect("authored");
     let base = capture_world(&world).expect("captures");
     world.get_mut::<Transform>(a).expect("placed").translation.x = 3.0;
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let mut ragged = base.clone();
     let page = isolate(&mut ragged, b_id, "Name");
@@ -261,9 +248,11 @@ fn a_damaged_base_is_an_error_for_a_save_and_a_load() {
         "the damaged scene itself is refused"
     );
 
-    assert!(capture_save(&world, AssetUUID::new(), &ragged).is_err());
+    assert!(capture_save(&world, AssetUUID::new(), &ragged, &NoStamps).is_err());
     let mut dst = World::new();
-    if let Ok(prepared) = prepare_game(&mut dst, compose(&ragged, &save)) {
+    if let Ok(prepared) =
+        compose(&ragged, &save, &NoStamps).and_then(|record| prepare_game(&mut dst, record))
+    {
         prepared.commit(&mut dst, Identity::Keep);
         panic!(
             "a game loaded over a damaged scene; B's name is {:?}",
@@ -284,7 +273,7 @@ fn a_patch_for_a_component_the_author_removed_since_does_not_sink_the_load() {
     let base = capture_world(&world).expect("captures");
     world.get_mut::<Light>(a).expect("lit").enabled = false;
     world.get_mut::<Transform>(a).expect("placed").translation.x = 2.0;
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let mut editor = World::new();
     apply(&mut editor, &base, Identity::Keep).expect("the scene opens");
@@ -294,7 +283,8 @@ fn a_patch_for_a_component_the_author_removed_since_does_not_sink_the_load() {
     let edited = capture_world(&editor).expect("captures");
 
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(&edited, &save))
+    let prepared = compose(&edited, &save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("an authored removal made the save unloadable: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     let back = twin(&dst, a_id);

@@ -19,7 +19,7 @@
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_data::ecs::{Light, Name, Transform};
-use khora_data::scene::{capture_save, compose, prepare_game, SaveRecord};
+use khora_data::scene::{capture_save, compose, prepare_game, NoStamps, SaveRecord};
 
 use super::*;
 
@@ -47,7 +47,8 @@ fn id(world: &World, entity: EntityId) -> PersistentId {
 
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(base, save))
+    let prepared = compose(base, save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -67,11 +68,11 @@ fn a_save_against_a_text_base_of_an_unchanged_world_is_empty() {
     let base = capture_world(&world).expect("captures");
     for (name, encoding) in every_encoding() {
         let read_base = through(&base, name, encoding);
-        let save = capture_save(&world, AssetUUID::new(), &read_base).expect("saves");
+        let save = capture_save(&world, AssetUUID::new(), &read_base, &NoStamps).expect("saves");
         assert!(
-            save.changes.entities.is_empty(),
-            "{name}: an unchanged world lists {} entities as changed",
-            save.changes.entities.len()
+            save.sheet.is_empty(),
+            "{name}: an unchanged world is saved as changed: {:?}",
+            save.sheet
         );
     }
 }
@@ -88,7 +89,7 @@ fn a_designer_edit_reaches_an_untouched_entity_with_a_text_base() {
 
     for (name, encoding) in every_encoding() {
         let read_base = through(&base, name, encoding);
-        let save = capture_save(&world, AssetUUID::new(), &read_base).expect("saves");
+        let save = capture_save(&world, AssetUUID::new(), &read_base, &NoStamps).expect("saves");
 
         let mut editor = World::new();
         apply(&mut editor, &read_base, Identity::Keep).expect("the scene opens");
@@ -134,7 +135,7 @@ fn a_reparented_entity_keeps_its_place_among_its_new_siblings() {
         .collect();
     assert_eq!(expected, vec![id(&world, x), id(&world, a)]);
 
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     let dst = load(&base, &save);
     let order: Vec<PersistentId> = dst
         .get::<Children>(twin(&dst, id(&world, p2)))
@@ -155,13 +156,13 @@ fn a_patch_for_an_entity_the_scene_lost_is_not_loaded_as_a_whole_value() {
     let base = capture_world(&world).expect("captures");
     let a_id = id(&world, a);
     world.get_mut::<Transform>(a).expect("placed").translation.y = 9.0;
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let mut edited = base.clone();
     without_entities(&mut edited, &[a_id]);
 
     let mut dst = World::new();
-    match prepare_game(&mut dst, compose(&edited, &save)) {
+    match compose(&edited, &save, &NoStamps).and_then(|record| prepare_game(&mut dst, record)) {
         Ok(prepared) => {
             let report = prepared.commit(&mut dst, Identity::Keep).report;
             if let Some(entity) = dst.entity_with_id(a_id) {
@@ -176,20 +177,24 @@ fn a_patch_for_an_entity_the_scene_lost_is_not_loaded_as_a_whole_value() {
     }
 }
 
-/// **A damaged compact save prelude** is an error, never a panic or an
-/// allocation the input does not back.
+/// **A truncated compact save** is an error wherever it was cut, never a panic.
 #[test]
-fn a_damaged_compact_save_prelude_is_an_error() {
-    let mut huge = vec![0u8; 16];
-    huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
-    for (what, bytes) in [
-        ("empty", Vec::new()),
-        ("a truncated base", vec![1, 2, 3]),
-        ("a huge destroyed count", huge),
-    ] {
+fn a_truncated_compact_save_is_an_error() {
+    let (mut world, [a, b, c]) = three();
+    let base = capture_world(&world).expect("captures");
+    world.get_mut::<Transform>(a).expect("placed").translation.y = 9.0;
+    world.remove_component::<Light>(b).expect("off");
+    world.despawn(c);
+    world.spawn((Transform::identity(), Name::new("Spawned")));
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let bytes = CompactEncoding.encode_save(&save).expect("encodes");
+
+    assert_eq!(CompactEncoding.decode_save(&bytes).as_ref(), Ok(&save));
+    for cut in 0..bytes.len() {
         assert!(
-            CompactEncoding.decode_save(&bytes).is_err(),
-            "{what}: decoded"
+            CompactEncoding.decode_save(&bytes[..cut]).is_err(),
+            "cut at {cut} of {} bytes, it decoded",
+            bytes.len()
         );
     }
 }
@@ -203,14 +208,14 @@ fn a_second_save_against_the_same_base_keeps_every_identity_apart() {
     let base = capture_world(&world).expect("captures");
     let first = world.spawn((Transform::identity(), Name::new("First")));
     let first_id = id(&world, first);
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let mut again = load(&base, &save);
     let second = again.spawn((Transform::identity(), Name::new("Second")));
     let second_id = id(&again, second);
     assert_ne!(second_id, first_id, "a new spawn took a loaded identity");
 
-    let resave = capture_save(&again, AssetUUID::new(), &base).expect("saves");
+    let resave = capture_save(&again, AssetUUID::new(), &base, &NoStamps).expect("saves");
     let dst = load(&base, &resave);
     assert_eq!(
         dst.get::<Name>(twin(&dst, first_id)).map(Name::as_str),
@@ -232,8 +237,12 @@ fn an_authored_entity_stripped_of_every_component_loads_bare() {
     let c_id = id(&world, c);
     world.remove_component::<Transform>(c).expect("off");
     world.remove_component::<Name>(c).expect("off");
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
-    assert!(save.changes.entities.contains(&c_id));
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let [removed] = save.sheet.removed.as_slice() else {
+        panic!("one entity lost components: {:?}", save.sheet.removed);
+    };
+    assert_eq!(removed.entity, c_id);
+    assert_eq!(removed.components.len(), 2, "{:?}", removed.components);
 
     let dst = load(&base, &save);
     let back = twin(&dst, c_id);
@@ -253,7 +262,7 @@ fn a_child_moved_away_before_its_parent_is_destroyed_survives_the_load() {
 
     assert!(world.set_parent(c, Some(a)));
     world.despawn_subtree(b);
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
 
     let loaded = load(&base, &save);
     let c = twin(&loaded, c_id);

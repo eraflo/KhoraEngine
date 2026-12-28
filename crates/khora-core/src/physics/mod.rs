@@ -82,6 +82,9 @@ pub trait PhysicsProvider: Send + Sync {
     /// does since is the solver's.
     fn get_body_velocity(&self, handle: RigidBodyHandle) -> (Vec3, Vec3);
 
+    /// Returns whether a body is at rest, left out of the simulation until something touches it.
+    fn is_body_asleep(&self, handle: RigidBodyHandle) -> bool;
+
     /// Sets the position and rotation of a rigid body directly.
     fn set_body_transform(&mut self, handle: RigidBodyHandle, pos: Vec3, rot: Quat);
 

@@ -50,6 +50,7 @@ fn body(provider: &mut dyn PhysicsProvider, body_type: BodyType, at: Vec3) -> Ri
             0.0
         },
         ccd_enabled: false,
+        asleep: false,
     })
 }
 
@@ -281,6 +282,7 @@ fn a_sensor_attached_off_centre_adds_no_weight_to_its_body() {
         angular_velocity: Vec3::ZERO,
         mass: 0.1,
         ccd_enabled: false,
+        asleep: false,
     });
     provider.add_collider(box_desc(
         1,

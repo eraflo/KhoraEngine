@@ -163,6 +163,10 @@ impl PhysicsProvider for ScriptedProvider {
         (Vec3::ZERO, Vec3::ZERO)
     }
 
+    fn is_body_asleep(&self, _handle: RigidBodyHandle) -> bool {
+        false
+    }
+
     fn set_body_transform(&mut self, _handle: RigidBodyHandle, _pos: Vec3, _rot: Quat) {}
 
     fn get_all_bodies(&self) -> Vec<RigidBodyHandle> {

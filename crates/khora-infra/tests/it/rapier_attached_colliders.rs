@@ -46,6 +46,7 @@ fn static_body(
         angular_velocity: Vec3::ZERO,
         mass: 0.0,
         ccd_enabled: false,
+        asleep: false,
     })
 }
 

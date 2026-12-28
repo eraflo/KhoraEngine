@@ -20,7 +20,6 @@
 mod access;
 mod blind;
 mod de;
-mod diff;
 mod digest;
 mod elements;
 mod number;
@@ -30,6 +29,8 @@ mod own_record;
 mod recall;
 mod reference_form;
 mod report;
+mod report_kind;
+mod same;
 mod self_describing;
 mod ser;
 mod tree;
@@ -37,13 +38,13 @@ mod value;
 mod watch;
 
 pub use de::{from_record, ReferenceReader};
-pub(crate) use diff::same;
-pub use diff::{diff, patch};
 pub use digest::Digest;
 pub(crate) use own_record::{OwnRecord, OWN_RECORD_NAME};
 pub(crate) use reference_form::{under_variant, uuid_in, variant_of};
 pub use reference_form::{ASSET_VARIANT, MADE_VARIANT};
-pub use report::{resolve, unusable_entries, LoadReport, ReportEntry, ReportKind};
+pub use report::{resolve, unusable_entries, LoadReport, ReportEntry};
+pub use report_kind::ReportKind;
+pub(crate) use same::same;
 pub use ser::{to_record, ReferenceWriter};
 pub use value::{EntityRef, Record, VariantPayload};
 
@@ -69,9 +70,24 @@ pub(crate) const SESSION_ONLY_NAME: &str = "khora.SessionOnly";
 /// any persisted value and far below what exhausts a thread's stack.
 pub(crate) const MAX_DEPTH: usize = 128;
 
+/// How an error says that an enum does not have a variant, before the variant's name.
+const NO_VARIANT: &str = "unknown variant `";
+
 /// Why a value could not be written to, or read from, a record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordError(pub String);
+
+impl RecordError {
+    /// Returns whether the value was refused for being of `variant`, which its enum does not have.
+    pub(crate) fn is_no_variant(&self, variant: &str) -> bool {
+        self.0.contains(&format!("{NO_VARIANT}{variant}`"))
+    }
+
+    /// Returns whether the value was refused for a variant its enum does not have.
+    pub(crate) fn is_of_no_variant(&self) -> bool {
+        self.0.contains(NO_VARIANT)
+    }
+}
 
 impl std::fmt::Display for RecordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -90,6 +106,11 @@ impl serde::ser::Error for RecordError {
 impl serde::de::Error for RecordError {
     fn custom<T: std::fmt::Display>(message: T) -> Self {
         Self(message.to_string())
+    }
+
+    fn unknown_variant(variant: &str, expected: &'static [&'static str]) -> Self {
+        let expected = expected.join("`, `");
+        Self(format!("{NO_VARIANT}{variant}`, only `{expected}`"))
     }
 }
 

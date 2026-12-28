@@ -59,16 +59,21 @@ not on what the stamp looks like today.
 
 An imprint's differences from its stamp are its **overrides**. They are
 recorded exactly the way a [game save](./saves.md) records its differences from
-a scene — the same record, the same three-way merge — so the rules are the
-same:
+a level — the same [sheet](./saves.md#a-sheet-over-a-level), the same three-way
+merge — so the rules are the same:
 
 | The imprint… | Recorded as | When the stamp changes |
 |---|---|---|
-| changed a field | the component, whole, beside the stamp's value then | the imprint keeps its value; the stamp's other fields reach it |
+| changed a value | the value, beside a digest of the stamp's then | the imprint keeps its value; the stamp's other values reach it |
 | added a component | the component | it stays |
 | removed a component | its name | it stays removed |
 | deleted a member | the member's id | it stays deleted |
-| reordered children | the order, where it differs | kept |
+| reordered children | each child that moved, after the sibling it follows | the moved ones keep their place; the others follow the stamp |
+
+One case takes a part back: you moved a part of the imprint under something of your
+scene, and the stamp now hangs what holds that thing from this very part. Each would
+hang from the other. The part goes back where the stamp has it, and the load says so
+(`MergeRefused`).
 
 Two things are never overrides, because every imprint has its own by nature:
 
@@ -77,6 +82,13 @@ Two things are never overrides, because every imprint has its own by nature:
 
 Scaling the root is an override: it changes what the stamp looks like, not
 where it is.
+
+A value is overridden **as one**: move a member along `x` and its whole position is the
+imprint's, `y` and `z` included. A position made of an axis from the stamp and two from
+the imprint would be a place neither of you chose.
+
+A copy a game makes while it runs is an imprint too. In the player's save it is a link and
+its sheet, as in a scene, so correcting the stamp corrects the copies in every save.
 
 ## Seeing and editing overrides
 
@@ -90,7 +102,7 @@ The inspector shows an imprint against its stamp:
 
 - the **imprint band** names the stamp — "Imprint of", or "Part of an
   imprint of" on a member — and links to it;
-- a **dot** marks every overriding field, and the arrow at the row's end puts
+- a **dot** marks every overriding field (all three axes of a position together), and the arrow at the row's end puts
   the stamp's value back;
 - a card notes how many fields it overrides, or that the imprint **added** it;
 - a component the stamp has and the imprint removed shows as a **removed**
@@ -116,8 +128,9 @@ A link is only as good as the file it names:
   itself fails — atomically, so the world is left as it was — and says which
   stamp. A half-expanded scene would be worse than none.
 - **Saving** never fails for that reason: an imprint whose stamp cannot be
-  read whole is written expanded, as plain entities, and becomes a link again
-  the next time it is saved with its stamp readable.
+  read is written whole, as plain entities, and the save reports it
+  (`WrittenWhole`, on its root). The other imprints stay links. It becomes a link
+  again the next time it is saved with its stamp readable.
 
 ## Next steps
 

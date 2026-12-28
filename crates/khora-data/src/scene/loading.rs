@@ -19,6 +19,7 @@
 
 use std::sync::Arc;
 
+use khora_core::asset::AssetUUID;
 use khora_core::ecs::ReservationHold;
 use khora_core::event::{Channel, Supersedes};
 use khora_core::lane::{Lease, Staged};
@@ -65,11 +66,13 @@ pub enum LoadKind {
     /// Replaces everything the world holds with the scene.
     Replace(SceneSource),
     /// Replaces everything the world holds with the game `save` holds,
-    /// taken against the scene `base` holds.
+    /// taken against the level `base` holds, known as `level`.
     Game {
         /// The game save file.
         save: SceneSource,
-        /// The scene file the save was taken against.
+        /// The level the save must have been taken against.
+        level: AssetUUID,
+        /// That level's scene file.
         base: SceneSource,
     },
 }

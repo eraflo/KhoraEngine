@@ -275,10 +275,15 @@ fn save(world: &GameWorld, level_id: AssetUUID, level: &SceneFile, path: &Path) 
 }
 
 /// Files the save at `path` to load while frames run; its outcome lands under the ticket.
-fn file_load(world: &mut GameWorld, level: &SceneFile, path: &Path) -> anyhow::Result<LoadTicket> {
+fn file_load(
+    world: &mut GameWorld,
+    level_id: AssetUUID,
+    level: &SceneFile,
+    path: &Path,
+) -> anyhow::Result<LoadTicket> {
     let bytes = fs::read_bounded(path, MAX_SAVE_BYTES)?;
     let save = SceneFile::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("not a save: {e:?}"))?;
-    Ok(world.file_load_game(&save, level))
+    Ok(world.file_load_game(&save, level_id, level))
 }
 
 /// Logs the load filed as `ticket` once it landed; returns whether it did.
@@ -302,7 +307,7 @@ Call `landed` from `update` each frame while a ticket is held.
 - Every load is **atomic**: an error leaves the world as it was; a `LoadReport` lists what was
   adapted. `load_game` is the synchronous form, for `setup`.
 - The save is merged onto the level **as it is now**; keep the level a save names
-  (`SerializationService::new().save_base(&save)`). `FastestLoad` is written compact for a save.
+  (`SerializationService::new().saved_level(&save)`): a save of another level is refused. `FastestLoad` is written compact for a save.
 - The engine names no save folder; the game picks one.
 - A **scene** (`.kscene`) is the whole world: `SerializationService::new().save_world(world.inner_world(), goal)`
   and `replace_world` / `load_world`. A scene linking stamps needs `SerializationService::with_stamps(source)`.

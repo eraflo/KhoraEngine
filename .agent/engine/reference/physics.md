@@ -33,10 +33,14 @@ ECS↔physics synchronization.
 `ComponentProvenance` decides, across three components:
 
 - `Transform` (`Authored`) — what a human, a tool or game code declared. Serialized.
-- `SimulatedTransform` (`Runtime`) — the **world** pose the provider reports. Never serialized, never
+- `SimulatedTransform` (`Runtime`, `resumable = SimulatedTransform::is_moved`) — the **world** pose the provider
+  reports. Never in a scene; in a game save once more than 5 mm or 0.1° from the authored pose (contacts settle 1–2 mm). Never
   composed with a parent. `transform_propagation` prefers it unless the entity is `Teleported`.
-- `BodyMotion` (`Runtime`) — the velocity the body *has*, as opposed to `RigidBody::initial_velocity`
-  (`Authored`), which is applied once at creation.
+- `BodyMotion` (`Runtime`, `resumable = BodyMotion::is_resumed`) — the velocity the body *has*, and `asleep`; a body
+  added for an entity that holds one starts from it (`flow/physics.rs::sync_rigid_bodies`), as opposed to `RigidBody::initial_velocity`
+  (`Authored`), which is applied once at creation. Only a loaded body resumes: one put in another's place has the `Simulated`
+  marker (`Derived`, put by the sync, removed by `physics_release`) or `RigidBody::origin == Made` (skipped field), and starts
+  from `initial_velocity`; `is_resumed` refuses its old motion by the same rule.
 
 A collider attached to a body is described **in its body's frame**: `ColliderDesc.position/rotation`
 is the offset from `parent_body` (zero for a collider on the body's own entity), the world pose only

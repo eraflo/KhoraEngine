@@ -12,17 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Records that link to stamps, written in every encoding and read back —
-//! and a compact file written before records could link to stamps.
+//! Records that link to stamps, written in every encoding and read back.
 
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_data::ecs::Transform;
 use khora_data::scene::{
-    lay_stamp, read_scene_file, serialize_stamp, write_scene_file, ImprintRecord,
-    RemovedComponents, SaveRecord,
+    lay_stamp, read_scene_file, serialize_stamp, write_scene_file, ChildOrder, Digest,
+    ImprintRecord, Placed, Redeclared, RemovedComponents, SaveRecord, Sheet,
 };
 
+use super::sheet_edits::column;
 use super::stamp_sample::*;
 use super::*;
 
@@ -43,53 +43,64 @@ fn named(rows: &[(PersistentId, &str)]) -> SceneRecord {
     }
 }
 
-/// A scene with a plain entity and two imprints of two stamps: one with an
-/// override, a removed component and a deleted member; one left alone. Its
-/// values are strings, which every encoding reads back as they were.
+/// A scene with a plain entity and two imprints of two stamps, one left alone.
+///
+/// The other holds one difference of each kind. The values are strings, which
+/// every encoding reads back as they were.
 fn linking_scene() -> SceneRecord {
     let plain = PersistentId::authored(0x10);
     let (first, second) = (PersistentId::authored(0x20), PersistentId::authored(0x30));
-    let (first_stamp, second_stamp) = (AssetUUID::new(), AssetUUID::new());
     let (barrel, sight) = (PersistentId::authored(0x21), PersistentId::authored(0x22));
+    let muzzle = PersistentId::authored(0x23);
+    let changed = Sheet {
+        traits: vec![column(
+            "Name",
+            &[],
+            barrel,
+            &Record::Str("Barrel".into()),
+            Record::Str("Gun".into()),
+        )],
+        drawn: named(&[(muzzle, "Muzzle")]),
+        added: named(&[(first, "Turret")]),
+        removed: vec![RemovedComponents {
+            entity: first,
+            components: vec!["Light".into()],
+        }],
+        erased: vec![sight],
+        orders: vec![ChildOrder {
+            parent: Some(first),
+            placed: vec![Placed {
+                child: barrel,
+                after: Some(plain),
+                before: Some(sight),
+            }],
+        }],
+        witnesses: named(&[(barrel, "Gun")]),
+        declared: Vec::new(),
+        redeclared: vec![Redeclared {
+            component: "Motto".into(),
+            below: Digest::of(&Record::Str("before".into())),
+        }],
+    };
     let mut scene = named(&[(plain, "Level")]);
     scene.imprints = vec![
         ImprintRecord {
             root: first,
-            stamp: first_stamp,
-            delta: SaveRecord {
-                base: first_stamp,
-                order: vec![first, barrel],
-                destroyed: vec![sight],
-                created: Vec::new(),
-                removed: vec![RemovedComponents {
-                    entity: first,
-                    components: vec!["Light".into()],
-                }],
-                changes: named(&[(barrel, "Gun")]),
-                before: named(&[(barrel, "Barrel")]),
-            },
+            stamp: AssetUUID::new(),
+            sheet: changed,
         },
         ImprintRecord {
             root: second,
-            stamp: second_stamp,
-            delta: SaveRecord {
-                base: second_stamp,
-                order: vec![second],
-                destroyed: Vec::new(),
-                created: Vec::new(),
-                removed: Vec::new(),
-                changes: SceneRecord::default(),
-                before: SceneRecord::default(),
-            },
+            stamp: AssetUUID::new(),
+            sheet: Sheet::default(),
         },
     ];
     scene
 }
 
 /// Every encoding keeps a record's stamp links: each imprint's root, its
-/// stamp, and its delta — the order, the deleted members, the removed
-/// components, the overrides and the stamp's values beside them. Through
-/// the scene file too, header and all.
+/// stamp, and its differences of every kind. Through the scene file too,
+/// header and all.
 #[test]
 fn every_encoding_keeps_a_records_stamp_links() {
     let scene = linking_scene();
@@ -140,79 +151,109 @@ fn a_scene_with_an_imprint_opens_the_same_from_every_encoding() {
     }
 }
 
-/// A compact file of layout 1 — written before records linked to stamps —
-/// still reads, as a record with no imprint; today's writer marks its files
-/// with layout 2, the layout that carries the imprints.
+/// A compact file says its layout in its first byte: 4, whatever it holds.
+///
+/// Any other is refused, never read as this one.
 #[test]
-fn a_compact_file_from_before_stamp_links_still_reads() {
-    let id = PersistentId::authored(0x0102_0304_0506_0708);
-    let mut layout_1 = vec![
-        1, // layout version
-        1, 4, b'N', b'a', b'm', b'e', // symbols: "Name"
-        0,    // no shape
-        1,    // one entity
-    ];
-    layout_1.extend_from_slice(&id.to_bits().to_le_bytes());
-    layout_1.extend_from_slice(&[
-        1, // one page
-        1, 0, // one component: symbol 0, "Name"
-        1, // one row
-    ]);
-    layout_1.extend_from_slice(&id.to_bits().to_le_bytes());
-    layout_1.extend_from_slice(&[8, 3, b'O', b'l', b'd']); // a string, "Old"
+fn a_compact_file_is_of_one_layout_and_no_other_is_read() {
+    let mut world = World::new();
+    super::declared_components::declare_both(&mut world);
+    let entity = world.spawn(Transform::identity());
+    let nothing = khora_core::script::ScriptValue::Unit;
+    super::declared_components::attach(&mut world, entity, "Mood", nothing);
+    let declaring = capture_world(&world).expect("captures");
+    assert!(!declaring.declared.is_empty());
 
-    let expected = named(&[(id, "Old")]);
-    assert_eq!(
-        CompactEncoding
-            .decode(&layout_1)
-            .expect("a layout-1 file reads"),
-        expected
-    );
-
-    let written = CompactEncoding.encode(&linking_scene()).expect("encodes");
-    assert_eq!(written.first(), Some(&2), "today's compact layout is 2");
+    let plain = named(&[(PersistentId::authored(0x10), "Level")]);
+    for (what, record) in [
+        ("a plain record", plain),
+        ("a record with a script component", declaring),
+        ("a record with imprints", linking_scene()),
+    ] {
+        let mut bytes = CompactEncoding.encode(&record).expect("encodes");
+        assert_eq!(bytes.first(), Some(&4), "{what}: its layout");
+        for other in [0, 1, 2, 3, 5, 0xff] {
+            bytes[0] = other;
+            assert!(
+                CompactEncoding.decode(&bytes).is_err(),
+                "{what}: read as layout {other}"
+            );
+        }
+    }
 }
 
-/// Only a scene or a stamp may link to stamps: the differences a game save
-/// or an imprint holds may not — read back, either is refused by every
-/// encoding. That is what keeps a file from nesting links inside links
-/// without end, each level a deeper call when it is read.
+/// The records a sheet holds cannot link to stamps: such a file is refused.
+///
+/// That keeps a file from nesting links inside links without end, each level a
+/// deeper call when it is read. A game save lists its imprints beside its sheet.
 #[test]
 fn differences_that_link_to_stamps_are_refused_by_every_encoding() {
     let linking = linking_scene();
-    let save_linking = SaveRecord {
-        base: AssetUUID::new(),
-        order: linking.entities.clone(),
-        destroyed: Vec::new(),
-        created: linking.entities.clone(),
-        removed: Vec::new(),
-        changes: linking.clone(),
-        before: SceneRecord::default(),
-    };
-    let mut before_linking = save_linking.clone();
-    before_linking.changes = SceneRecord::default();
-    before_linking.before = linking.clone();
-    let mut scene = named(&[(PersistentId::authored(0x40), "Level")]);
-    scene.imprints = vec![ImprintRecord {
-        root: PersistentId::authored(0x50),
-        stamp: AssetUUID::new(),
-        delta: save_linking.clone(),
-    }];
-
+    let sheets = [
+        (
+            "drawn",
+            Sheet {
+                drawn: linking.clone(),
+                ..Sheet::default()
+            },
+        ),
+        (
+            "added",
+            Sheet {
+                added: linking.clone(),
+                ..Sheet::default()
+            },
+        ),
+        (
+            "witnesses",
+            Sheet {
+                witnesses: linking,
+                ..Sheet::default()
+            },
+        ),
+    ];
     for (name, encoding) in every_encoding() {
-        for (what, save) in [("changes", &save_linking), ("before", &before_linking)] {
-            if let Ok(bytes) = encoding.encode_save(save) {
+        for (what, sheet) in &sheets {
+            let imprint = ImprintRecord {
+                root: PersistentId::authored(0x50),
+                stamp: AssetUUID::new(),
+                sheet: sheet.clone(),
+            };
+            let mut scene = named(&[(PersistentId::authored(0x40), "Level")]);
+            scene.imprints = vec![imprint.clone()];
+            let written = encoding.encode(&scene);
+            assert!(
+                name != "compact" || written.is_err(),
+                "an imprint whose `{what}` links to stamps is written without its links"
+            );
+            if let Ok(bytes) = written {
                 assert!(
-                    encoding.decode_save(&bytes).is_err(),
-                    "{name}: a save whose {what} link to stamps reads"
+                    encoding.decode(&bytes).is_err(),
+                    "{name}: an imprint whose `{what}` links to stamps reads"
                 );
             }
-        }
-        if let Ok(bytes) = encoding.encode(&scene) {
-            assert!(
-                encoding.decode(&bytes).is_err(),
-                "{name}: an imprint whose differences link to stamps reads"
-            );
+            let saves = [
+                (sheet.clone(), Vec::new()),
+                (Sheet::default(), vec![imprint]),
+            ];
+            for (sheet, imprints) in saves {
+                let save = SaveRecord {
+                    level: AssetUUID::new(),
+                    sheet,
+                    imprints,
+                };
+                let written = encoding.encode_save(&save);
+                assert!(
+                    name != "compact" || written.is_err(),
+                    "a save whose `{what}` links to stamps is written without its links"
+                );
+                if let Ok(bytes) = written {
+                    assert!(
+                        encoding.decode_save(&bytes).is_err(),
+                        "{name}: a save whose `{what}` links to stamps reads"
+                    );
+                }
+            }
         }
     }
 }

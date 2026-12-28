@@ -24,8 +24,12 @@ pub(crate) enum Container {
     Unit,
     Tuple(Vec<Format>),
     Struct(Fields),
-    /// Each variant, in declaration order, and its payload once traced.
-    Enum(Vec<(&'static str, Option<Payload>)>),
+    /// The names each variant is read under, older ones included, and each
+    /// variant's payload once traced, in declaration order.
+    Enum {
+        names: Vec<Vec<&'static str>>,
+        payloads: Vec<Option<Payload>>,
+    },
     /// A value writing its own record that names an asset: the format it
     /// holds, the kind it names, and its local source's schema fingerprint.
     Own {

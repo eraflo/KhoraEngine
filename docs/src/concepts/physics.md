@@ -111,13 +111,13 @@ on wherever the body had fallen to.
 `ComponentProvenance` says who may write a component, and the pose is split
 along it:
 
-| Component | Provenance | Holds | Serialized |
-|---|---|---|---|
-| `Transform` | `Authored` | what a human, a tool or game code declared | yes |
-| `SimulatedTransform` | `Runtime` | the **world** pose the provider reports | no |
-| `GlobalTransform` | `Derived` | the composed world pose the renderer reads | no |
-| `BodyMotion` | `Runtime` | the velocity the body *has* | no |
-| `RigidBody::initial_velocity` | `Authored` | the velocity it was *given*, applied once | yes |
+| Component | Provenance | Holds | In a scene | In a game save |
+|---|---|---|---|---|
+| `Transform` | `Authored` | what a human, a tool or game code declared | yes | when the game changed it |
+| `SimulatedTransform` | `Runtime` | the **world** pose the provider reports | no | when the body lies elsewhere |
+| `GlobalTransform` | `Derived` | the composed world pose the renderer reads | no | no |
+| `BodyMotion` | `Runtime` | the velocity the body *has*, and whether it sleeps | no | when there is one to resume |
+| `RigidBody::initial_velocity` | `Authored` | the velocity it was *given*, applied once | yes | when the game changed it |
 
 `SimulatedTransform` is deliberately **not** composed with a parent: a body
 parented to a moving platform is simulated in world space. Writing that world pose
@@ -139,6 +139,35 @@ frame, to the pose it is drawn at, and removes its `SimulatedTransform` and
 dropping the simulated pose instead would send the body back to where the level
 placed it. A move declared the same frame (`Teleported`) wins, and the author's
 `Transform` is kept. A mirrored entity keeps the signs of scale its author typed.
+
+## What a game save keeps of a body
+
+A [game save](./saves.md) must put a pushed crate back where it lay, and leave a crate
+nobody touched to the level, so that moving it in the level still moves it in every saved
+game. Each of the two components says, entity by entity, whether it has something to
+resume:
+
+- **the pose**, once it is more than 5 mm or 0.1° away from the one its author gave it
+  under its parent. A body settling on a floor sinks a little into the contact, a
+  millimetre or two: that is no move;
+- **the motion**, when the body moves (over 0.01 m/s or 0.01 rad/s), when its pose is
+  kept, or when its author gave it a starting velocity. Without the last two, a crate that
+  was thrown and came to rest would be thrown again at the load.
+
+At the load, a body is added with the motion it had, and `initial_velocity` is not applied
+a second time. That is for a loaded body only: put another `RigidBody` in its place, and
+the new one starts with its own `initial_velocity`. Two things, never saved, tell them
+apart: the marker `Simulated`, which the sync puts on an entity whose body it added, and
+the body's `origin`, which says whether code made it or a record gave it. The second
+covers a loaded body replaced before its first frame. A save taken just after a
+replacement follows the same rule: the old body's motion is not written.
+
+A body saved **asleep** is given back asleep: a pile at rest does not
+stir until something touches it. The contacts of bodies in motion are not saved; the
+solver finds them again in its first steps.
+
+A body saved asleep stays so even if the level has since lost what held it up: it hangs
+where it was until something touches it.
 
 ## Moving something is declared, not inferred
 

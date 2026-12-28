@@ -27,7 +27,8 @@ use khora_core::Runtime;
 
 use crate::ecs::{
     BodyMotion, Collider, DataSystemRegistration, GlobalTransform, KinematicCharacterController,
-    Parent, RigidBody, SimulatedTransform, Teleported, TickPhase, Transform, World,
+    Parent, RigidBody, Simulated, SimulatedTransform, Teleported, TickPhase, Transform, Without,
+    World,
 };
 
 /// Releases every entity that carries a simulated pose and is not simulated.
@@ -49,7 +50,22 @@ pub fn physics_release_system(world: &mut World) {
             }
         }
         let _ = world.remove_component::<SimulatedTransform>(entity);
+    }
+    forget_lost_bodies(world);
+}
+
+/// Takes what was known of its body off every entity that has none, a character's too:
+/// a body given to it later starts as its author says.
+fn forget_lost_bodies(world: &mut World) {
+    let moved = world.query::<(EntityId, &BodyMotion, Without<RigidBody>)>();
+    let moved: Vec<EntityId> = moved.map(|(entity, _, _)| entity).collect();
+    let known = world.query::<(EntityId, &Simulated, Without<RigidBody>)>();
+    let known: Vec<EntityId> = known.map(|(entity, _, _)| entity).collect();
+    for entity in moved {
         let _ = world.remove_component::<BodyMotion>(entity);
+    }
+    for entity in known {
+        let _ = world.remove_component::<Simulated>(entity);
     }
 }
 

@@ -1560,6 +1560,7 @@ mod column {
                     Transform::identity(),
                     RigidBody {
                         handle: Some(RigidBodyHandle(u64::from(i) + 100)),
+                        origin: crate::ecs::BodyOrigin::Made,
                         body_type: BodyType::Kinematic,
                         mass: 1.0,
                         ccd_enabled: true,

@@ -24,7 +24,9 @@ use super::sample::{sample_world, GUARD};
 use super::*;
 
 /// Test-local components, which the sample world does not carry on purpose.
-const TEST_COMPONENTS: &[&str] = &["Beacon", "Outfit", "Palette", "Rigging", "Stamina"];
+const TEST_COMPONENTS: &[&str] = &[
+    "Beacon", "Ledger", "Outfit", "Palette", "Rigging", "Stamina", "Vessel",
+];
 
 /// `Script`, which a behavior's own declared component supersedes: the
 /// sample's behavior is declared.

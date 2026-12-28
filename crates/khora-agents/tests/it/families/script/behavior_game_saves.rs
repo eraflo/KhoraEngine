@@ -81,7 +81,12 @@ fn an_entity_held_by_a_suspended_sequence_is_remapped_by_the_load() {
         loaded.spawn(Transform::identity());
     }
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/hunter.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let saved_prey = prey;
     let prey = loaded.entity_with_id(prey_id).expect("the prey is back");
@@ -158,7 +163,12 @@ fn a_field_set_before_a_loaded_behavior_first_runs_is_kept_over_the_save() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/watch.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let watch = loaded.entity_with_id(id).expect("the watch is back");
     assert_eq!(int(&loaded, watch, "Watch", "hp"), Some(4));

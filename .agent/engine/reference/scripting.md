@@ -295,7 +295,7 @@ switches it off while editing.
   resume_failed`; `<any>` = `ErgonType::Any`). Registration: the companion is `Runtime` + `resumable`
   (`ComponentVTable.resumable`); a behavior refused or unregistered takes its companion with it.
   Persistence: `is_saved_declared(vtable, kept)` — a scene and the Play snapshot keep `Guard`, a game save
-  both, `promote` never the companion; `DeclaredRecord.resumable`; a scene load reports a companion
+  both; `DeclaredRecord.resumable`; a scene load reports a companion
   `NotSaved` and registers nothing for it. Names are global (a behavior named like any component is
   refused). Unknown behavior attributes are refused.
 - **Script-defined components (spec 08).** A `component` outside `ENGINE_COMPONENTS_MODULE` is the

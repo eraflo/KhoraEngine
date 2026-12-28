@@ -101,6 +101,7 @@ fn an_attached_collider_given_a_new_shape_by_an_update_takes_it_on_its_body() {
         angular_velocity: Vec3::ZERO,
         mass: 0.0,
         ccd_enabled: false,
+        asleep: false,
     });
     let ball = desc(Some(body), ColliderShape::Sphere(0.5));
     let collider = provider.add_collider(ball.clone());
@@ -130,6 +131,7 @@ fn crate_resting_on_ground(
         angular_velocity: Vec3::ZERO,
         mass: 8.0,
         ccd_enabled: false,
+        asleep: false,
     };
     let ground_body = provider.add_body(body(Vec3::new(0.0, -0.5, 0.0), BodyType::Static));
     let ground = provider.add_collider(ColliderDesc {
@@ -236,6 +238,7 @@ fn a_body_grown_into_a_neighbour_reports_the_new_contact_under_its_handle() {
         angular_velocity: Vec3::ZERO,
         mass: 0.0,
         ccd_enabled: false,
+        asleep: false,
     });
     let neighbour = provider.add_collider(ColliderDesc {
         active_events: true,

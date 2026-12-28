@@ -282,6 +282,7 @@ fn every_persisted_type_round_trips() {
     assert_round_trips(&SerializableBodyMotion::from(BodyMotion {
         linear: Vec3::new(1.0, 0.0, -1.0),
         angular: Vec3::new(0.0, 0.25, 0.0),
+        asleep: true,
     }));
     for shape in [
         ColliderShape::Box(Vec3::new(0.5, 1.0, 1.5)),

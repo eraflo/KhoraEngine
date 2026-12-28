@@ -235,12 +235,12 @@ khora_sdk::fs::write_atomic(path, &save.to_bytes())?;
 
 // Later: the scene as it is now, with the save's differences on top.
 let save = SceneFile::from_bytes(&std::fs::read(path)?)?;
-let report: LoadReport = world.load_game(&save, &level)?;
+let report: LoadReport = world.load_game(&save, level_id, &level)?;
 ```
 
 `load_game` replaces the world's contents atomically: if the save cannot be
 loaded, the world is left exactly as it was. While frames run, prefer
-`file_load_game(&save, &level)`, which returns a `LoadTicket`: the load is
+`file_load_game(&save, level_id, &level)`, which returns a `LoadTicket`: the load is
 prepared off the frame, lands at a later frame boundary, and
 `take_load_outcome(ticket)` returns its `LoadReport` or error once it has. Where
 a save file lives is the game's decision — the engine hands back bytes and names

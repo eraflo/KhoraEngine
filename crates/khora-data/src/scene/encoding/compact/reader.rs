@@ -73,6 +73,19 @@ impl<'t> Reader<'t> {
             .ok_or_else(|| error(format!("shape {id} is not in the shape table")))
     }
 
+    /// Reads `count` whole values, a count the caller checked against the bytes left.
+    pub(super) fn values(
+        &self,
+        input: &mut Input<'_>,
+        count: usize,
+    ) -> Result<Vec<Record>, EncodingError> {
+        let mut values = Vec::with_capacity(count);
+        for _ in 0..count {
+            values.push(self.value(input)?);
+        }
+        Ok(values)
+    }
+
     /// Reads one whole value.
     pub(super) fn value(&self, input: &mut Input<'_>) -> Result<Record, EncodingError> {
         let mut open: Vec<Open<'t>> = Vec::new();

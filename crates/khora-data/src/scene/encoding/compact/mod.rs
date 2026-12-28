@@ -18,29 +18,28 @@
 //! See the book: reference/formats.md, "Compact layout".
 
 mod reader;
+mod sheet;
 
 use std::cell::Cell;
 use std::collections::HashMap;
 
 use reader::{Reader, NAME_BYTES_PER_FILE_BYTE};
+use sheet::{read_sheet, write_sheet};
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 
 use super::EncodingError;
+use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared::{declaration_from_record, declaration_to_record};
 use crate::scene::record::{EntityRef, Record, VariantPayload};
-use crate::scene::save::{RemovedComponents, SaveRecord};
+use crate::scene::save::SaveRecord;
 use crate::scene::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 
-/// The layout version this module writes and reads.
+/// The layout version this module writes, and the only one it reads.
 ///
-/// Only a record holding a declared component is written as 3; versions 2 and 1 still read.
 /// See the book: reference/formats.md, "Compact layout".
-const VERSION: u8 = 3;
-
-/// The version a record with no declared component is written as.
-const UNDECLARED_VERSION: u8 = 2;
+const VERSION: u8 = 4;
 
 mod tag {
     pub const UNIT: u8 = 0;
@@ -82,78 +81,82 @@ enum Shape {
     Variant { enum_name: u32, variant: u32 },
 }
 
-/// Writes `record` compactly.
-pub(super) fn encode(record: &SceneRecord) -> Vec<u8> {
+/// Returns `record` written compactly.
+///
+/// # Errors
+/// A sheet of an imprint links to a stamp.
+pub(super) fn encode(record: &SceneRecord) -> Result<Vec<u8>, EncodingError> {
+    record.imprints.iter().try_for_each(links_to_nothing)?;
     let mut tables = Tables::default();
     let mut body = Vec::new();
-    write_varint(&mut body, record.entities.len() as u64);
-    for id in &record.entities {
-        body.extend_from_slice(&id.to_bits().to_le_bytes());
-    }
-    write_varint(&mut body, record.pages.len() as u64);
-    for page in &record.pages {
-        write_varint(&mut body, page.components.len() as u64);
-        for name in &page.components {
-            let name = tables.symbol(name);
-            write_varint(&mut body, name.into());
-        }
-        write_varint(&mut body, page.rows.len() as u64);
-        for id in &page.rows {
-            body.extend_from_slice(&id.to_bits().to_le_bytes());
-        }
-        // Column by column, as the page stores them.
-        for column in &page.columns {
-            for value in column {
-                tables.write_value(&mut body, value);
-            }
-        }
-    }
-    // Each imprint: its root, its stamp, then its differences as a save is
-    // written, behind their length.
-    write_varint(&mut body, record.imprints.len() as u64);
-    for imprint in &record.imprints {
-        body.extend_from_slice(&imprint.root.to_bits().to_le_bytes());
-        body.extend_from_slice(imprint.stamp.as_bytes());
-        let delta = encode_save(&imprint.delta);
-        write_varint(&mut body, delta.len() as u64);
-        body.extend(delta);
-    }
-    let version = if record.declared.is_empty() {
-        UNDECLARED_VERSION
-    } else {
-        write_varint(&mut body, record.declared.len() as u64);
-        for declared in &record.declared {
-            tables.write_value(&mut body, &declaration_to_record(declared));
-        }
-        VERSION
-    };
+    write_record(&mut tables, &mut body, record);
+    write_imprints(&mut tables, &mut body, &record.imprints);
+    Ok(tables.finish(&body))
+}
 
-    let mut out = vec![version];
-    write_varint(&mut out, tables.symbols.len() as u64);
-    for symbol in &tables.symbols {
-        write_varint(&mut out, symbol.len() as u64);
-        out.extend_from_slice(symbol.as_bytes());
-    }
-    write_varint(&mut out, tables.shapes.len() as u64);
-    for shape in &tables.shapes {
-        match shape {
-            Shape::Struct { name, fields } => {
-                out.push(0);
-                write_varint(&mut out, (*name).into());
-                write_varint(&mut out, fields.len() as u64);
-                for field in fields {
-                    write_varint(&mut out, (*field).into());
-                }
-            }
-            Shape::Variant { enum_name, variant } => {
-                out.push(1);
-                write_varint(&mut out, (*enum_name).into());
-                write_varint(&mut out, (*variant).into());
-            }
+/// Writes a game save compactly: one table of names for all its parts.
+///
+/// See the book: reference/formats.md, "Game save".
+///
+/// # Errors
+/// The save's sheet, or one of an imprint's, links to a stamp.
+pub(super) fn encode_save(save: &SaveRecord) -> Result<Vec<u8>, EncodingError> {
+    save.sheet.check_links().map_err(error)?;
+    save.imprints.iter().try_for_each(links_to_nothing)?;
+    let mut tables = Tables::default();
+    let mut body = save.level.as_bytes().to_vec();
+    write_sheet(&mut tables, &mut body, &save.sheet);
+    write_imprints(&mut tables, &mut body, &save.imprints);
+    Ok(tables.finish(&body))
+}
+
+/// Checks that the sheet of `imprint` links to no stamp.
+fn links_to_nothing(imprint: &ImprintRecord) -> Result<(), EncodingError> {
+    imprint.sheet.check_links().map_err(error)
+}
+
+/// Writes a record's entities, its pages, and what they declare; not its imprints.
+fn write_record(tables: &mut Tables, out: &mut Vec<u8>, record: &SceneRecord) {
+    write_ids(out, &record.entities);
+    write_varint(out, record.pages.len() as u64);
+    for page in &record.pages {
+        write_varint(out, page.components.len() as u64);
+        for name in &page.components {
+            tables.write_name(out, name);
+        }
+        write_ids(out, &page.rows);
+        // Column by column, as the page stores them.
+        for value in page.columns.iter().flatten() {
+            tables.write_value(out, value);
         }
     }
-    out.extend_from_slice(&body);
-    out
+    write_declared(tables, out, &record.declared);
+}
+
+/// Writes each imprint: its root, its stamp, then its differences.
+fn write_imprints(tables: &mut Tables, out: &mut Vec<u8>, imprints: &[ImprintRecord]) {
+    write_varint(out, imprints.len() as u64);
+    for imprint in imprints {
+        write_id(out, imprint.root);
+        out.extend_from_slice(imprint.stamp.as_bytes());
+        write_sheet(tables, out, &imprint.sheet);
+    }
+}
+
+fn write_declared(tables: &mut Tables, out: &mut Vec<u8>, declared: &[DeclaredRecord]) {
+    write_varint(out, declared.len() as u64);
+    for declared in declared {
+        tables.write_value(out, &declaration_to_record(declared));
+    }
+}
+
+fn write_id(out: &mut Vec<u8>, id: PersistentId) {
+    out.extend_from_slice(&id.to_bits().to_le_bytes());
+}
+
+fn write_ids(out: &mut Vec<u8>, ids: &[PersistentId]) {
+    write_varint(out, ids.len() as u64);
+    ids.iter().for_each(|id| write_id(out, *id));
 }
 
 /// The name and shape tables a file is being written with.
@@ -166,6 +169,41 @@ struct Tables {
 }
 
 impl Tables {
+    /// Returns the file: its version, the tables, then `body`, which refers to them.
+    fn finish(self, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![VERSION];
+        write_varint(&mut out, self.symbols.len() as u64);
+        for symbol in &self.symbols {
+            write_varint(&mut out, symbol.len() as u64);
+            out.extend_from_slice(symbol.as_bytes());
+        }
+        write_varint(&mut out, self.shapes.len() as u64);
+        for shape in &self.shapes {
+            match shape {
+                Shape::Struct { name, fields } => {
+                    out.push(0);
+                    write_varint(&mut out, (*name).into());
+                    write_varint(&mut out, fields.len() as u64);
+                    for field in fields {
+                        write_varint(&mut out, (*field).into());
+                    }
+                }
+                Shape::Variant { enum_name, variant } => {
+                    out.push(1);
+                    write_varint(&mut out, (*enum_name).into());
+                    write_varint(&mut out, (*variant).into());
+                }
+            }
+        }
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn write_name(&mut self, out: &mut Vec<u8>, name: &str) {
+        let name = self.symbol(name);
+        write_varint(out, name.into());
+    }
+
     fn symbol(&mut self, name: &str) -> u32 {
         if let Some(id) = self.symbol_ids.get(name) {
             return *id;
@@ -349,104 +387,40 @@ fn write_varint(out: &mut Vec<u8>, mut v: u64) {
     }
 }
 
-/// Writes a game save compactly.
-///
-/// See the book: reference/formats.md, "Game save".
-pub(super) fn encode_save(save: &SaveRecord) -> Vec<u8> {
-    fn ids(out: &mut Vec<u8>, ids: &[PersistentId]) {
-        write_varint(out, ids.len() as u64);
-        for id in ids {
-            out.extend_from_slice(&id.to_bits().to_le_bytes());
-        }
-    }
-    let mut out = Vec::new();
-    out.extend_from_slice(save.base.as_bytes());
-    ids(&mut out, &save.order);
-    ids(&mut out, &save.destroyed);
-    ids(&mut out, &save.created);
-    write_varint(&mut out, save.removed.len() as u64);
-    for entry in &save.removed {
-        out.extend_from_slice(&entry.entity.to_bits().to_le_bytes());
-        write_varint(&mut out, entry.components.len() as u64);
-        for name in &entry.components {
-            write_varint(&mut out, name.len() as u64);
-            out.extend_from_slice(name.as_bytes());
-        }
-    }
-    let changes = encode(&save.changes);
-    write_varint(&mut out, changes.len() as u64);
-    out.extend(changes);
-    out.extend(encode(&save.before));
-    out
-}
-
-/// Reads a compactly written game save, checked as strictly as a record.
-pub(super) fn decode_save(bytes: &[u8]) -> Result<SaveRecord, EncodingError> {
-    fn ids(input: &mut Input<'_>) -> Result<Vec<PersistentId>, EncodingError> {
-        let count = input.count(8)?;
-        let mut ids = Vec::with_capacity(count);
-        for _ in 0..count {
-            ids.push(PersistentId::from_bits(input.u64_le()?));
-        }
-        Ok(ids)
-    }
-    let mut input = Input { bytes, at: 0 };
-    let base = AssetUUID::from_bytes(input.array()?);
-    let order = ids(&mut input)?;
-    let destroyed = ids(&mut input)?;
-    let created = ids(&mut input)?;
-    // An entry is an id and a count at least.
-    let removed_count = input.count(9)?;
-    let mut removed = Vec::with_capacity(removed_count);
-    for _ in 0..removed_count {
-        let entity = PersistentId::from_bits(input.u64_le()?);
-        let name_count = input.count(1)?;
-        let mut components = Vec::with_capacity(name_count);
-        for _ in 0..name_count {
-            let len = input.count(1)?;
-            let name = std::str::from_utf8(input.take(len)?)
-                .map_err(|_| error("a component name that is not UTF-8".to_owned()))?;
-            components.push(name.to_owned());
-        }
-        removed.push(RemovedComponents { entity, components });
-    }
-    Ok(SaveRecord {
-        base,
-        order,
-        destroyed,
-        created,
-        removed,
-        changes: {
-            let len = input.count(1)?;
-            decode_record(input.take(len)?, Links::Refused)?
-        },
-        before: decode_record(&bytes[input.at..], Links::Refused)?,
-    })
-}
-
-/// Whether a record being read may link to stamps.
-///
-/// A scene or a stamp may; the differences a save or an imprint holds may
-/// not, which also keeps a file from nesting links inside links without end.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Links {
-    Allowed,
-    Refused,
-}
-
 /// Reads a compactly written record.
 ///
 /// # Errors
 ///
 /// A damaged input; never a panic, nor an allocation sized by a count the input does not back.
 pub(super) fn decode(bytes: &[u8]) -> Result<SceneRecord, EncodingError> {
-    decode_record(bytes, Links::Allowed)
+    read_file(bytes, |reader, input| {
+        let record = read_record(reader, input)?;
+        Ok(SceneRecord {
+            imprints: read_imprints(reader, input)?,
+            ..record
+        })
+    })
 }
 
-fn decode_record(bytes: &[u8], links: Links) -> Result<SceneRecord, EncodingError> {
+/// Reads a compactly written game save, checked as strictly as a record.
+pub(super) fn decode_save(bytes: &[u8]) -> Result<SaveRecord, EncodingError> {
+    read_file(bytes, |reader, input| {
+        Ok(SaveRecord {
+            level: AssetUUID::from_bytes(input.array()?),
+            sheet: read_sheet(reader, input)?,
+            imprints: read_imprints(reader, input)?,
+        })
+    })
+}
+
+/// Reads a file's version and tables, then its body with `read`, which must end it.
+fn read_file<T>(
+    bytes: &[u8],
+    read: impl FnOnce(&Reader<'_>, &mut Input<'_>) -> Result<T, EncodingError>,
+) -> Result<T, EncodingError> {
     let mut input = Input { bytes, at: 0 };
     let version = input.byte()?;
-    if !(1..=VERSION).contains(&version) {
+    if version != VERSION {
         return Err(error(format!(
             "compact layout version {version}, expected {VERSION}"
         )));
@@ -488,42 +462,42 @@ fn decode_record(bytes: &[u8], links: Links) -> Result<SceneRecord, EncodingErro
         shapes: &shapes,
         names_left: Cell::new(bytes.len().saturating_mul(NAME_BYTES_PER_FILE_BYTE)),
     };
-    let entity_count = input.count(8)?;
-    let mut entities = Vec::with_capacity(entity_count);
-    for _ in 0..entity_count {
-        entities.push(PersistentId::from_bits(input.u64_le()?));
+    let read = read(&reader, &mut input)?;
+    if input.at != bytes.len() {
+        return Err(error(format!(
+            "{} byte(s) after the last part",
+            bytes.len() - input.at
+        )));
     }
+    Ok(read)
+}
 
+/// Reads what [`write_record`] writes: a record that links to no stamp.
+fn read_record(reader: &Reader<'_>, input: &mut Input<'_>) -> Result<SceneRecord, EncodingError> {
+    let entities = input.ids()?;
     let page_count = input.count(2)?;
     let mut pages = Vec::with_capacity(page_count);
     for _ in 0..page_count {
         let component_count = input.count(1)?;
         let mut components = Vec::with_capacity(component_count);
         for _ in 0..component_count {
-            components.push(reader.name(input.symbol(&symbols)?)?);
+            components.push(reader.name(input.symbol(reader.symbols)?)?);
         }
-        let row_count = input.count(8)?;
-        let mut rows = Vec::with_capacity(row_count);
-        for _ in 0..row_count {
-            rows.push(PersistentId::from_bits(input.u64_le()?));
-        }
+        let rows = input.ids()?;
         // Every value takes at least a byte: a page whose rows times columns
         // exceed what is left cannot be real.
         if component_count
-            .checked_mul(row_count)
+            .checked_mul(rows.len())
             .is_none_or(|values| values > input.left())
         {
             return Err(error(format!(
-                "a page of {row_count} rows by {component_count} columns the file has no room for"
+                "a page of {} rows by {component_count} columns the file has no room for",
+                rows.len()
             )));
         }
         let mut columns = Vec::with_capacity(component_count);
         for _ in 0..component_count {
-            let mut column = Vec::with_capacity(row_count);
-            for _ in 0..row_count {
-                column.push(reader.value(&mut input)?);
-            }
-            columns.push(column);
+            columns.push(reader.values(input, rows.len())?);
         }
         pages.push(PageRecord {
             components,
@@ -531,46 +505,40 @@ fn decode_record(bytes: &[u8], links: Links) -> Result<SceneRecord, EncodingErro
             columns,
         });
     }
-    let mut imprints = Vec::new();
-    if version >= 2 {
-        // An imprint is a root, a stamp and a length at least.
-        let count = input.count(8 + 16 + 1)?;
-        if count > 0 && links == Links::Refused {
-            return Err(error(
-                "differences that link to stamps: only a scene or a stamp may".to_owned(),
-            ));
-        }
-        imprints.reserve(count);
-        for _ in 0..count {
-            let root = PersistentId::from_bits(input.u64_le()?);
-            let stamp = AssetUUID::from_bytes(input.array()?);
-            let len = input.count(1)?;
-            let delta = decode_save(input.take(len)?)?;
-            imprints.push(ImprintRecord { root, stamp, delta });
-        }
-    }
-    let mut declared = Vec::new();
-    if version >= 3 {
-        // A declaration is a value at least a byte long.
-        let count = input.count(1)?;
-        declared.reserve(count);
-        for _ in 0..count {
-            let value = reader.value(&mut input)?;
-            declared.push(declaration_from_record(&value).map_err(error)?);
-        }
-    }
-    if input.at != bytes.len() {
-        return Err(error(format!(
-            "{} byte(s) after the last page",
-            bytes.len() - input.at
-        )));
-    }
     Ok(SceneRecord {
         entities,
         pages,
-        imprints,
-        declared,
+        imprints: Vec::new(),
+        declared: read_declared(reader, input)?,
     })
+}
+
+fn read_imprints(
+    reader: &Reader<'_>,
+    input: &mut Input<'_>,
+) -> Result<Vec<ImprintRecord>, EncodingError> {
+    // An imprint is a root, a stamp and a byte for its differences at least.
+    let count = input.count(8 + 16 + 1)?;
+    let mut imprints = Vec::with_capacity(count);
+    for _ in 0..count {
+        imprints.push(ImprintRecord {
+            root: input.id()?,
+            stamp: AssetUUID::from_bytes(input.array()?),
+            sheet: read_sheet(reader, input)?,
+        });
+    }
+    Ok(imprints)
+}
+
+fn read_declared(
+    reader: &Reader<'_>,
+    input: &mut Input<'_>,
+) -> Result<Vec<DeclaredRecord>, EncodingError> {
+    // A declaration is a value at least a byte long.
+    let count = input.count(1)?;
+    (0..count)
+        .map(|_| declaration_from_record(&reader.value(input)?).map_err(error))
+        .collect()
 }
 
 enum DecodedShape {
@@ -659,5 +627,14 @@ impl<'a> Input<'a> {
 
     fn u64_le(&mut self) -> Result<u64, EncodingError> {
         Ok(u64::from_le_bytes(self.array()?))
+    }
+
+    fn id(&mut self) -> Result<PersistentId, EncodingError> {
+        self.u64_le().map(PersistentId::from_bits)
+    }
+
+    fn ids(&mut self) -> Result<Vec<PersistentId>, EncodingError> {
+        let count = self.count(8)?;
+        (0..count).map(|_| self.id()).collect()
     }
 }

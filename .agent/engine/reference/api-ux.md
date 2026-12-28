@@ -15,8 +15,8 @@ private.
 - I/O surface: `khora-io` (asset/serialization).
 
 ## Persistence surface
-- `GameWorld` (`game_world.rs`): `save_game(base_id, &base, goal) -> SceneFile`,
-  `load_game(&save, &base) -> LoadReport` (atomic: on error the world is unchanged), and
+- `GameWorld` (`game_world.rs`): `save_game(level, &base, goal) -> SceneFile`,
+  `load_game(&save, level, &base) -> LoadReport` (atomic: on error, another level's save included, the world is unchanged), and
   `set_stamps(Arc<dyn StampSource + Send + Sync>)` — the bootstrap already sets `AssetStamps` when an
   `AssetService` is present (`engine/bootstrap.rs`). A save is always taken against a base scene.
 - Re-exports (`lib.rs`): `SceneFile`, `SerializationGoal`, `LoadReport`, `SerializationService`,

@@ -29,7 +29,7 @@ use khora_core::math::Vec3;
 use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::{
     apply, capture_save, capture_world, compose, prepare_game, read_save_file, write_save_file,
-    CompactEncoding, Identity, MsgPackEncoding, SaveRecord, SceneEncoding, SceneRecord,
+    CompactEncoding, Identity, MsgPackEncoding, NoStamps, SaveRecord, SceneEncoding, SceneRecord,
     TextEncoding,
 };
 use khora_macros::Component;
@@ -101,7 +101,8 @@ fn save_through(save: &SaveRecord, name: &str, encoding: &dyn SceneEncoding) -> 
 
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(base, save))
+    let prepared = compose(base, save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -125,7 +126,7 @@ fn a_component_the_designer_added_since_the_save_reaches_a_diverged_entity() {
     let a_id = world.mark_authored(a).expect("authored");
     let base = capture_world(&world).expect("captures");
     world.get_mut::<Transform>(a).expect("placed").translation.y = 9.0;
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
 
     let mut editor = World::new();
     apply(&mut editor, &base, Identity::Keep).expect("the scene opens");
@@ -197,7 +198,7 @@ fn a_key_removed_from_a_nested_map_stays_removed_in_every_encoding() {
 
     for (base_name, base_encoding) in every_encoding() {
         let read_base = through(&base, base_name, base_encoding);
-        let save = capture_save(&world, AssetUUID::new(), &read_base).expect("saves");
+        let save = capture_save(&world, AssetUUID::new(), &read_base, &NoStamps).expect("saves");
         for (save_name, save_encoding) in every_encoding() {
             let read_save = save_through(&save, save_name, save_encoding);
             let dst = load(&read_base, &read_save);
@@ -220,25 +221,8 @@ pub struct Ward {
     pub power: f32,
 }
 
-/// Renames every `from` column of `record` to `to`, returning how many.
-fn rename_component(record: &mut SceneRecord, from: &str, to: &str) -> usize {
-    let mut renamed = 0;
-    for name in record
-        .pages
-        .iter_mut()
-        .flat_map(|page| page.components.iter_mut())
-    {
-        if name == from {
-            *name = to.to_owned();
-            renamed += 1;
-        }
-    }
-    renamed
-}
-
 /// **A save older than a type rename, merged with a later scene edit.** The
-/// save calls the ward `LegacyWard`, both as the game left it and as the
-/// scene held it then. The game widened the radius; the author has since
+/// save calls the ward `LegacyWard`. The game widened the radius; the author has since
 /// raised the power, which the game left alone. Today's `Ward` carries both.
 #[test]
 fn a_save_older_than_a_type_rename_merges_with_a_later_scene_edit() {
@@ -250,9 +234,12 @@ fn a_save_older_than_a_type_rename_merges_with_a_later_scene_edit() {
     let entity_id = world.mark_authored(entity).expect("authored");
     let base = capture_world(&world).expect("captures");
     world.get_mut::<Ward>(entity).expect("there").radius = 5.0;
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
-    assert_eq!(rename_component(&mut save.changes, "Ward", "LegacyWard"), 1);
-    assert_eq!(rename_component(&mut save.before, "Ward", "LegacyWard"), 1);
+    let mut save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let [radius] = save.sheet.traits.as_mut_slice() else {
+        panic!("the radius alone changed: {:?}", save.sheet.traits);
+    };
+    assert_eq!(radius.component, "Ward");
+    radius.component = "LegacyWard".to_owned();
 
     let mut editor = World::new();
     apply(&mut editor, &base, Identity::Keep).expect("the scene opens");

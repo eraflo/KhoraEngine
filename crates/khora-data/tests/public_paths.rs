@@ -316,7 +316,7 @@ fn parent_fields(x: &khora_data::ecs::Parent) {
 }
 
 fn body_motion_fields(x: &khora_data::ecs::BodyMotion) {
-    let _ = (&x.linear, &x.angular);
+    let _ = (&x.linear, &x.angular, &x.asleep);
 }
 
 fn collider_fields(x: &khora_data::ecs::Collider) {
@@ -362,7 +362,19 @@ fn script_arrival_fields(x: &khora_data::flow::ScriptArrival) {
 }
 
 fn save_record_fields(x: &khora_data::scene::SaveRecord) {
-    let _ = (&x.base, &x.destroyed, &x.changes);
+    let khora_data::scene::SaveRecord {
+        level,
+        sheet,
+        imprints,
+    } = x;
+    let _: (&khora_core::asset::AssetUUID, &khora_data::scene::Sheet) = (level, sheet);
+    let _: &Vec<khora_data::scene::ImprintRecord> = imprints;
+}
+
+fn imprint_record_fields(x: &khora_data::scene::ImprintRecord) {
+    let khora_data::scene::ImprintRecord { root, stamp, sheet } = x;
+    let _: &khora_core::ecs::PersistentId = root;
+    let _: (&khora_core::asset::AssetUUID, &khora_data::scene::Sheet) = (stamp, sheet);
 }
 
 fn scene_file_read_error_save_variants(x: &khora_data::scene::SceneFileReadError) {
@@ -768,6 +780,8 @@ fn component_registration_fields(
         &x.type_name,
         &x.provenance,
         &x.formerly,
+        &x.resumable,
+        &x.resumes,
         &x.column_to_record,
         &x.stage,
         &x.traced,
@@ -1446,6 +1460,15 @@ fn module_ecs_paths_still_resolve() {
     is_component::<khora_data::ecs::PhysicsDebugData>();
     is_debug::<khora_data::ecs::PhysicsDebugData>();
     is_default::<khora_data::ecs::PhysicsDebugData>();
+    let _ = type_name::<khora_data::ecs::BodyOrigin>();
+    let _ = [
+        khora_data::ecs::BodyOrigin::Read,
+        khora_data::ecs::BodyOrigin::Made,
+    ];
+    is_clone::<khora_data::ecs::BodyOrigin>();
+    is_copy::<khora_data::ecs::BodyOrigin>();
+    is_debug::<khora_data::ecs::BodyOrigin>();
+    is_default::<khora_data::ecs::BodyOrigin>();
     let _ = type_name::<khora_data::ecs::RigidBody>();
     let _ = rigid_body_fields as fn(&khora_data::ecs::RigidBody);
     let _ = khora_data::ecs::RigidBody::new_dynamic;
@@ -1454,6 +1477,12 @@ fn module_ecs_paths_still_resolve() {
     is_component::<khora_data::ecs::RigidBody>();
     is_debug::<khora_data::ecs::RigidBody>();
     is_default::<khora_data::ecs::RigidBody>();
+    let _ = type_name::<khora_data::ecs::Simulated>();
+    is_clone::<khora_data::ecs::Simulated>();
+    is_component::<khora_data::ecs::Simulated>();
+    is_copy::<khora_data::ecs::Simulated>();
+    is_debug::<khora_data::ecs::Simulated>();
+    is_default::<khora_data::ecs::Simulated>();
     let _ = type_name::<khora_data::ecs::SimulatedTransform>();
     let _ = simulated_transform_fields as fn(&khora_data::ecs::SimulatedTransform);
     let _ = khora_data::ecs::SimulatedTransform::from_parts;
@@ -1697,6 +1726,7 @@ fn module_ecs_paths_still_resolve() {
     is_partial_eq::<khora_data::ecs::SpawnError>();
     let _ = type_name::<khora_data::ecs::World>();
     let _ = khora_data::ecs::World::new;
+    let _ = khora_data::ecs::World::with_identity_seed;
     let _ = khora_data::ecs::World::component_domain;
     let _ = khora_data::ecs::World::component_layout;
     let _ = khora_data::ecs::World::component_access_stats;
@@ -2404,6 +2434,9 @@ fn report_kind_variants(x: &khora_data::scene::record::ReportKind) {
         }
         khora_data::scene::record::ReportKind::BothChanged => {}
         khora_data::scene::record::ReportKind::MergeRefused => {}
+        khora_data::scene::record::ReportKind::WrittenWhole { reason } => {
+            let _: &String = reason;
+        }
     }
 }
 
@@ -2602,9 +2635,6 @@ fn module_scene_save_paths_still_resolve() {
     is_debug::<khora_data::flow::ScriptArrival>();
     is_partial_eq::<khora_data::flow::ScriptArrival>();
 
-    let _ = khora_data::scene::record::diff;
-    let _ = khora_data::scene::record::patch;
-
     let _ = type_name::<khora_data::scene::SaveRecord>();
     same_type(
         PhantomData::<khora_data::scene::SaveRecord>,
@@ -2614,9 +2644,13 @@ fn module_scene_save_paths_still_resolve() {
     is_clone::<khora_data::scene::SaveRecord>();
     is_debug::<khora_data::scene::SaveRecord>();
     is_partial_eq::<khora_data::scene::SaveRecord>();
+    let _ = imprint_record_fields as fn(&khora_data::scene::ImprintRecord);
     let _ = khora_data::scene::capture_save;
+    let _ = khora_data::scene::capture_save_reporting;
     let _ = khora_data::scene::compose;
-    let _ = khora_data::scene::promote;
+    let _ = khora_data::scene::compose_reporting;
+    let _ = khora_data::scene::collapse;
+    let _ = khora_data::scene::collapse_reporting;
     let _: fn(
         &mut khora_data::ecs::World,
         std::sync::Arc<khora_data::scene::SceneRecord>,
@@ -3202,10 +3236,19 @@ fn sheet_fields(x: &khora_data::scene::Sheet) {
         erased,
         orders,
         witnesses,
+        declared,
+        redeclared,
     } = x;
+    let _: &Vec<khora_data::scene::Redeclared> = redeclared;
+    let _: &Vec<khora_data::scene::DeclaredRecord> = declared;
     let _: (&Vec<khora_data::scene::TraitColumn>, _, _) = (traits, erased, removed);
     let _: [&khora_data::scene::SceneRecord; 3] = [drawn, added, witnesses];
     let _: &Vec<khora_data::scene::ChildOrder> = orders;
+}
+
+fn redeclared_fields(x: &khora_data::scene::Redeclared) {
+    let khora_data::scene::Redeclared { component, below } = x;
+    let _: (&String, &khora_data::scene::Digest) = (component, below);
 }
 
 fn trait_column_fields(x: &khora_data::scene::TraitColumn) {
@@ -3224,8 +3267,14 @@ fn leaf_step_variants(x: &khora_data::scene::LeafStep) {
 
 fn child_order_fields(x: &khora_data::scene::ChildOrder) {
     let _: (&Option<khora_core::ecs::PersistentId>, _) = (&x.parent, &x.placed);
-    for khora_data::scene::Placed { child, after } in &x.placed {
-        let _ = (child, after);
+    for khora_data::scene::Placed {
+        child,
+        after,
+        before,
+    } in &x.placed
+    {
+        let _: (&khora_core::ecs::PersistentId, _) = (child, after);
+        let _: &Option<khora_core::ecs::PersistentId> = before;
     }
 }
 
@@ -3240,6 +3289,7 @@ fn sheet_paths_are_public() {
     let _ = sheet_fields as fn(&khora_data::scene::Sheet);
     let _ = trait_column_fields as fn(&khora_data::scene::TraitColumn);
     let _ = leaf_step_variants as fn(&khora_data::scene::LeafStep);
+    let _ = redeclared_fields as fn(&khora_data::scene::Redeclared);
     let _ = child_order_fields as fn(&khora_data::scene::ChildOrder);
     let _ = field_merge_fields as fn(&khora_data::scene::FieldMerge);
     same_type(
@@ -3250,6 +3300,7 @@ fn sheet_paths_are_public() {
     let _ = khora_data::scene::Sheet::over;
     let _ = khora_data::scene::Sheet::is_empty;
     let _ = khora_data::scene::Digest::of;
+    let _ = khora_data::scene::steps_to_leaf;
     is_default::<khora_data::scene::Sheet>();
     is_clone::<khora_data::scene::Sheet>();
     is_debug::<khora_data::scene::Sheet>();

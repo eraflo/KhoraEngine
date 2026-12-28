@@ -518,7 +518,7 @@ impl GameWorld {
     // Game saves
     // ─────────────────────────────────────────────────────────────────────
 
-    /// Saves how this world differs from the scene `base`, known as `base_id`.
+    /// Saves how this world differs from the level `base` holds, known as `level`.
     ///
     /// `goal` picks the encoding; a `FastestLoad` save is written compactly.
     /// What the save left out (a mesh made in code) is logged as a warning;
@@ -530,11 +530,11 @@ impl GameWorld {
     /// When `base` cannot be read or expanded, or the world cannot be written.
     pub fn save_game(
         &self,
-        base_id: AssetUUID,
+        level: AssetUUID,
         base: &SceneFile,
         goal: SerializationGoal,
     ) -> Result<SceneFile, SerializationServiceError> {
-        let (file, left_out) = self.save_game_reporting(base_id, base, goal)?;
+        let (file, left_out) = self.save_game_reporting(level, base, goal)?;
         // Not swallowed: a caller that does not ask what was left out still
         // sees it in the log.
         for entry in &left_out {
@@ -546,52 +546,61 @@ impl GameWorld {
     /// Saves as [`save_game`](Self::save_game), and returns what the save left out.
     ///
     /// Each value only the session holds (a mesh made in code) is reported
-    /// `NotSaved` on its entity, for the caller to surface.
+    /// `NotSaved` on its entity, and each imprint whose stamp cannot be read
+    /// `WrittenWhole` on its root, for the caller to surface.
     ///
     /// # Errors
     ///
     /// As [`save_game`](Self::save_game).
     pub fn save_game_reporting(
         &self,
-        base_id: AssetUUID,
+        level: AssetUUID,
         base: &SceneFile,
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
         self.serialization()
-            .save_game_reporting(&self.world, base_id, base, goal)
+            .save_game_reporting(&self.world, level, base, goal)
     }
 
-    /// Replaces this world's contents with the game `save` holds, over the scene `base`.
+    /// Replaces this world's contents with the game `save` holds, over a level.
     ///
-    /// Returns what the load adapted. See the book: concepts/saves.md,
+    /// `base` holds the level, as it is today, and `level` names it: the one
+    /// [`save_game`](Self::save_game) was given. Returns what the load adapted. See the book: concepts/saves.md,
     /// "Loading a save: a three-way merge".
     ///
     /// # Errors
     ///
-    /// When `save` or `base` cannot be read or loaded; the world is then
-    /// exactly as it was.
+    /// When `save` was taken against another level, or either file cannot be read
+    /// or loaded; the world is then exactly as it was.
     pub fn load_game(
         &mut self,
         save: &SceneFile,
+        level: AssetUUID,
         base: &SceneFile,
     ) -> Result<LoadReport, SerializationServiceError> {
         let service = self.serialization();
-        service.load_game(&mut self.world, save, base)
+        service.load_game(&mut self.world, save, level, base)
     }
 
-    /// Files the game `save` holds, over the scene `base`, to be loaded off the frame.
+    /// Files the game `save` holds, over the level `base` holds, to be loaded off the frame.
     ///
+    /// `level` names the level, as for [`load_game`](Self::load_game).
     /// It lands at a later frame's boundary, or leaves the world as it was if
     /// it cannot be loaded; read its outcome with
     /// [`take_load_outcome`](Self::take_load_outcome). A world no engine runs
     /// loads it at once.
-    pub fn file_load_game(&mut self, save: &SceneFile, base: &SceneFile) -> LoadTicket {
+    pub fn file_load_game(
+        &mut self,
+        save: &SceneFile,
+        level: AssetUUID,
+        base: &SceneFile,
+    ) -> LoadTicket {
         let Some(loads) = self.loads.clone() else {
             // No engine runs this world, so no frame would land the load:
             // it is loaded at once, its outcome kept for its ticket.
             let ticket = LoadTicket(self.next_ticket);
             self.next_ticket += 1;
-            let outcome = self.load_game(save, base);
+            let outcome = self.load_game(save, level, base);
             self.loaded_here.insert(ticket, outcome);
             return ticket;
         };
@@ -601,6 +610,7 @@ impl GameWorld {
         };
         let kind = LoadKind::Game {
             save: SceneSource::Bytes(Arc::from(save.to_bytes())),
+            level,
             base: SceneSource::Bytes(Arc::from(base.to_bytes())),
         };
         loads.file(&mut self.world, kind, stamps)

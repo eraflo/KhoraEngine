@@ -315,6 +315,7 @@ fn round_trips(world: &World) -> Vec<String> {
     use khora_io::serialization::SerializationService;
     let on_disk = |file: &SceneFile| SceneFile::from_bytes(&file.to_bytes()).expect("parses");
     let service = SerializationService::new();
+    let level = AssetUUID::new();
     let mut failed = Vec::new();
     for goal in [
         SerializationGoal::HumanReadableDebug,
@@ -331,10 +332,10 @@ fn round_trips(world: &World) -> Vec<String> {
         if let Err(e) = service.load_world(&on_disk(&scene), &mut World::new()) {
             failed.push(format!("{goal:?}: the scene loads: {e:?}"));
         }
-        match service.save_game(world, AssetUUID::new(), &scene, goal) {
+        match service.save_game(world, level, &scene, goal) {
             Ok(save) => {
                 if let Err(e) =
-                    service.load_game(&mut World::new(), &on_disk(&save), &on_disk(&scene))
+                    service.load_game(&mut World::new(), &on_disk(&save), level, &on_disk(&scene))
                 {
                     failed.push(format!("{goal:?}: the game loads: {e:?}"));
                 }
@@ -501,20 +502,16 @@ fn a_behavior_registered_from_a_save_gains_its_role_when_its_module_declares_it(
             .save_world(&world, SerializationGoal::EditorInterchange)
             .expect("the scene saves"),
     );
+    let level = AssetUUID::new();
     let save = on_disk(
         &service
-            .save_game(
-                &world,
-                AssetUUID::new(),
-                &scene,
-                SerializationGoal::EditorInterchange,
-            )
+            .save_game(&world, level, &scene, SerializationGoal::EditorInterchange)
             .expect("the game saves"),
     );
 
     let mut fresh = World::new();
     service
-        .load_game(&mut fresh, &save, &scene)
+        .load_game(&mut fresh, &save, level, &scene)
         .expect("the game loads");
     let guard = fresh.entity_with_id(id).expect("the guard is back");
     assert_eq!(role(&fresh, "Guard"), None, "registered from the file");

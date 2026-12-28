@@ -140,11 +140,12 @@ fn a_systems_state_companion_is_not_listed() {
 /// named entity is found by it.
 #[test]
 fn a_named_identity_does_not_advance_the_created_numbering() {
-    let mut fresh = World::new();
+    const SEED: u64 = 0x1d_5eed;
+    let mut fresh = World::with_identity_seed(SEED);
     let first = fresh.spawn(Transform::identity());
     let expected = fresh.persistent_id(first).expect("alive");
 
-    let mut world = World::new();
+    let mut world = World::with_identity_seed(SEED);
     let singleton = world.spawn(Transform::identity());
     let named = PersistentId::named("system:Clock");
     world.set_persistent_id(singleton, named);

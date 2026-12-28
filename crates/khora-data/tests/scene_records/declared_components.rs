@@ -306,17 +306,17 @@ pub(super) fn fields_of(
     )
 }
 
-/// `value` with every entity of `map`'s keys replaced by the one it maps to.
-pub(super) fn remapped(value: &ScriptValue, map: &HashMap<EntityId, EntityId>) -> ScriptValue {
+/// `value` with every entity it names replaced by the one `twin` gives.
+fn remapped(value: &ScriptValue, twin: &impl Fn(EntityId) -> EntityId) -> ScriptValue {
     match value {
-        ScriptValue::Entity(entity) => ScriptValue::Entity(*map.get(entity).unwrap_or(entity)),
+        ScriptValue::Entity(entity) => ScriptValue::Entity(twin(*entity)),
         ScriptValue::Array(items) => {
-            ScriptValue::Array(items.iter().map(|item| remapped(item, map)).collect())
+            ScriptValue::Array(items.iter().map(|item| remapped(item, twin)).collect())
         }
         ScriptValue::Struct(fields) => ScriptValue::Struct(
             fields
                 .iter()
-                .map(|(name, item)| (name.clone(), remapped(item, map)))
+                .map(|(name, item)| (name.clone(), remapped(item, twin)))
                 .collect(),
         ),
         other => other.clone(),
@@ -412,15 +412,22 @@ pub(super) fn assert_same_declared(src: &World, dst: &World, case: &str) {
 /// Asserts every row of each declared component of `components` that an
 /// entity of `src` holds is in `dst`, on the entity known by the same
 /// identity, field for field, its entity references pointing at the same
-/// entities — and that `dst` holds no row `src` did not.
+/// entities — and that `dst` holds no row `src` did not. A reference to an
+/// entity gone from `src` names the one `dst` keeps for nothing.
 pub(super) fn assert_same_rows(src: &World, dst: &World, components: &[&str], case: &str) {
     let map = entity_map(src, dst);
+    let twin_of = |target: EntityId| match map.get(&target) {
+        Some(twin) => *twin,
+        None => dst
+            .nowhere_entity()
+            .unwrap_or_else(|| panic!("{case}: nothing stands for {target:?}, which is gone")),
+    };
     for (&entity, &twin) in &map {
         for &component in components {
             let expected = fields_of(src, entity, component).map(|fields| {
                 fields
                     .into_iter()
-                    .map(|(name, value)| (name, remapped(&value, &map)))
+                    .map(|(name, value)| (name, remapped(&value, &twin_of)))
                     .collect::<Vec<_>>()
             });
             assert_eq!(

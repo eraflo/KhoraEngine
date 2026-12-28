@@ -254,6 +254,7 @@ pub fn sample_world() -> (World, Sample) {
         BodyMotion {
             linear: Vec3::new(1.0, 0.0, -1.0),
             angular: Vec3::ZERO,
+            asleep: false,
         },
     );
 

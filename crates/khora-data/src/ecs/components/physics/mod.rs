@@ -14,6 +14,7 @@
 
 mod active_events;
 mod body_motion;
+mod body_origin;
 mod collider;
 mod kinematic_character_controller;
 mod physics_debug_data;
@@ -21,6 +22,7 @@ mod rigid_body;
 
 pub use active_events::*;
 pub use body_motion::*;
+pub use body_origin::*;
 pub use collider::*;
 pub use kinematic_character_controller::*;
 pub use physics_debug_data::*;

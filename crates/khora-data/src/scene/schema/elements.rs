@@ -25,6 +25,8 @@ pub(super) struct Elements<'t, 's, 'f> {
     pub(super) tracer: &'t mut Tracer<'s>,
     pub(super) parent: Slot,
     pub(super) owner: Key,
+    /// The struct or the variant, named for a person.
+    pub(super) described: &'f str,
     pub(super) variant: &'static str,
     /// The fields' names, for a struct's or a struct variant's; empty for a tuple's.
     pub(super) names: &'static [&'static str],
@@ -70,11 +72,6 @@ impl Elements<'_, '_, '_> {
     /// earlier field has older names.
     fn field(&self, position: usize) -> Option<String> {
         let name = self.names.get(position)?;
-        let owner = self.owner.0;
-        Some(if self.variant.is_empty() {
-            format!("the field `{name}` of `{owner}`")
-        } else {
-            format!("the field `{name}` of `{owner}::{}`", self.variant)
-        })
+        Some(format!("the field `{name}` of `{}`", self.described))
     }
 }

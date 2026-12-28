@@ -34,6 +34,7 @@ use super::declared_components::{
 use super::renames::{Beacon, Stamina};
 use super::round_trip::SUPERSEDED;
 use super::sample::{sample_world, GUARD};
+use super::sheet_reading::{Engine, Ledger, Vessel};
 use super::stamp_apply_session_only::Rigging;
 use super::*;
 
@@ -89,6 +90,18 @@ fn a_snapshot_round_trips_every_registration() {
     src.spawn(Outfit::default());
     src.spawn(Palette::default());
     src.spawn(Rigging::default());
+    src.spawn(Ledger::default());
+    // One per variant: `Boiler` has an older name, and `Oars` comes after it.
+    let boiler = Engine::Boiler {
+        pressure: 3.0,
+        fuel: 4.0,
+    };
+    for engine in [Engine::Idle, boiler, Engine::Oars(6)] {
+        src.spawn(Vessel {
+            engine,
+            ..Vessel::default()
+        });
+    }
     for reg in saved_registrations().filter(|reg| !SUPERSEDED.contains(&reg.type_name)) {
         assert!(
             src.iter_entities()

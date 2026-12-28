@@ -23,8 +23,8 @@
   <text class="kp-head" x="296" y="62">the game's value</text>
   <text class="kp-head" x="442" y="62">scene now</text>
   <text class="kp-head" x="600" y="62">loaded</text>
-  <text class="kp-note" x="150" y="78">before</text>
-  <text class="kp-note" x="296" y="78">changes</text>
+  <text class="kp-note" x="150" y="78">its digest</text>
+  <text class="kp-note" x="296" y="78">traits</text>
   <text class="kp-note" x="442" y="78">the .kscene today</text>
   <path class="kp-rule" d="M16,88 H744"/>
   <!-- health: the game changed it -->

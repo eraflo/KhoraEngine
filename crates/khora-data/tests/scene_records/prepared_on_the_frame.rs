@@ -25,7 +25,9 @@ use khora_data::ecs::{
 };
 use khora_data::scene::record::ReportKind;
 use khora_data::scene::snapshot::prepare_snapshot;
-use khora_data::scene::{capture_save, compose, prepare, prepare_game, LoadFailure, Prepared};
+use khora_data::scene::{
+    capture_save, compose, prepare, prepare_game, LoadFailure, NoStamps, Prepared,
+};
 
 use super::declared_components::{
     assert_same_declared, declare, declare_both, declared_fields, declared_world, field,
@@ -165,8 +167,8 @@ fn a_game_prepared_before_a_declaration_lands_as_one_prepared_after() {
         "current",
         ScriptValue::Int(7),
     );
-    let save = capture_save(&played.world, AssetUUID::new(), &base).expect("saves");
-    let record = compose(&base, &save);
+    let save = capture_save(&played.world, AssetUUID::new(), &base, &NoStamps).expect("saves");
+    let record = compose(&base, &save, &NoStamps).expect("composes");
 
     let mut current = World::new();
     declare(&mut current, "Health", SemanticDomain::Physics, armour());

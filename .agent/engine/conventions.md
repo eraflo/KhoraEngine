@@ -100,7 +100,7 @@ pub struct Light {
 | `skip` | field | Not serialized, not inspected (GPU handles, runtime caches). |
 | `domain = X` | type | `SemanticDomain` self-registered into `World`. |
 | `provenance = X` | type | `Authored` (default) / `ToolAuthored` → saved in scenes; `Derived` / `Runtime` → never in a scene, not copied on duplicate. |
-| `resumable` | type | A `Runtime` component a **game save** keeps so play resumes (a behavior's `Guard#state`). |
+| `resumable` | type | A `Runtime` component a **game save** keeps so play resumes (a behavior's `Guard#state`); `resumable = path` asks a `fn(&World, EntityId) -> bool` per entity. |
 | `formerly = "Old"` | type or field | Old name a save may hold; repeatable. On a field it becomes a serde alias; on a type the load reports `Renamed`. |
 | `check = path` | type | A `fn(&Self) -> Vec<FieldProblem>` naming the values the engine cannot use (RULES §7). |
 | `layout = "soa"` | type | Field-split SoA column (all-`f32` structs only); `"aos"` is the default. |

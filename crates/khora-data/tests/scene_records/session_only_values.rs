@@ -21,6 +21,7 @@ use khora_data::ecs::{AssetRef, Name, Transform};
 use khora_data::scene::record::{ReportEntry, ReportKind};
 use khora_data::scene::{serialize_stamp_reporting, serialize_subtree_reporting, NoStamps};
 
+use super::sheet_edits::{names_in, trait_mut};
 use super::*;
 
 /// The `NotSaved` entry a save gives for `entity`'s mesh made in code.
@@ -36,7 +37,12 @@ fn mesh_left_out(entity: PersistentId) -> ReportEntry {
 /// `record` with the `AssetRef<Mesh>` of the entity known as `id` rewritten to name a
 /// mesh made in code, as no save writes it.
 fn forge_made(record: &mut SceneRecord, id: PersistentId) {
-    match value_mut(record, id, "AssetRef<Mesh>") {
+    name_made(value_mut(record, id, "AssetRef<Mesh>"));
+}
+
+/// Rewrites the mesh reference `reference` to name a mesh made in code.
+fn name_made(reference: &mut Record) {
+    match reference {
         Record::Variant { variant, .. } => *variant = "Made".to_owned(),
         other => panic!("a mesh reference is recorded as a variant, got {other:?}"),
     }
@@ -185,16 +191,12 @@ fn capture_save_reporting_reports_a_mesh_made_in_code_left_out() {
         .expect("the hero takes a mesh");
 
     let (save, left_out) =
-        khora_data::scene::capture_save_reporting(&world, AssetUUID::new(), &base)
+        khora_data::scene::capture_save_reporting(&world, AssetUUID::new(), &base, &NoStamps)
             .expect("the game captures");
 
     assert!(
-        !save
-            .changes
-            .pages
-            .iter()
-            .any(|page| page.components.iter().any(|name| name == "AssetRef<Mesh>")),
-        "the game save holds the mesh made in code"
+        !names_in(&save.sheet).contains("AssetRef<Mesh>"),
+        "the game save names the mesh made in code"
     );
     assert_eq!(left_out, [mesh_left_out(hero_id)]);
 }
@@ -333,41 +335,52 @@ fn a_refused_mesh_leaves_its_page_neighbours_ids_parents_and_order() {
     );
 }
 
-/// A game save over a scene whose entity holds an authored mesh, the running
-/// world having given it a mesh made in code: the save holds the entity's
-/// other changes, and a load of it gives the entity with no mesh.
+/// A level's mesh, replaced during play by one made in code, is back at the load.
+///
+/// The save says it left the made one out, names no mesh, and holds the
+/// entity's other changes; a mesh the level was given since is the one loaded.
 #[test]
-fn a_game_save_replacing_an_authored_mesh_with_one_made_in_code_loads_without_a_mesh() {
+fn a_mesh_made_in_code_gives_the_level_its_own_back() {
     let mut world = World::new();
     let authored = AssetRef::<Mesh>::Asset(AssetUUID::new());
     let hero = world.spawn((Transform::identity(), Name::new("Hero"), authored.clone()));
     let hero_id = world.mark_authored(hero).expect("authored");
     let base = capture_world(&world).expect("the scene captures");
+    let since = AssetRef::<Mesh>::Asset(AssetUUID::new());
+    assert!(world.set_component(hero, since.clone()));
+    let patched = capture_world(&world).expect("the scene captures");
     assert!(
         world.set_component(hero, AssetRef::<Mesh>::Made(AssetUUID::new())),
         "the hero's mesh is replaced"
     );
     world.get_mut::<Name>(hero).expect("named").0 = "Hero, played".into();
 
-    let save = khora_data::scene::capture_save(&world, AssetUUID::new(), &base)
-        .expect("the game captures");
-    let composed = khora_data::scene::compose(&base, &save);
-    let mut loaded = World::new();
-    khora_data::scene::prepare_game(&mut loaded, composed)
-        .expect("the game prepares")
-        .commit(&mut loaded, Identity::Keep);
+    let (save, left_out) =
+        khora_data::scene::capture_save_reporting(&world, AssetUUID::new(), &base, &NoStamps)
+            .expect("the game captures");
+    assert_eq!(left_out, [mesh_left_out(hero_id)]);
+    assert!(
+        !names_in(&save.sheet).contains("AssetRef<Mesh>"),
+        "the save names a mesh: {:?}",
+        save.sheet
+    );
 
-    let hero = loaded.entity_with_id(hero_id).expect("the hero loads");
-    assert_eq!(
-        loaded.get::<Name>(hero).map(Name::as_str),
-        Some("Hero, played"),
-        "the hero's other change is lost"
-    );
-    assert_eq!(
-        loaded.get::<AssetRef<Mesh>>(hero),
-        None,
-        "the load gave the hero a mesh the running world no longer had"
-    );
+    for (level, mesh) in [(&base, &authored), (&patched, &since)] {
+        let (composed, report) = khora_data::scene::compose_reporting(level, &save, &NoStamps)
+            .expect("the game composes");
+        assert_eq!(report, [], "nothing to say of it at the load");
+        let mut loaded = World::new();
+        khora_data::scene::prepare_game(&mut loaded, composed)
+            .expect("the game prepares")
+            .commit(&mut loaded, Identity::Keep);
+        let hero = loaded.entity_with_id(hero_id).expect("the hero loads");
+        assert_eq!(
+            loaded.get::<Name>(hero).map(Name::as_str),
+            Some("Hero, played"),
+            "the hero's other change is lost"
+        );
+        assert_eq!(loaded.get::<AssetRef<Mesh>>(hero), Some(mesh));
+    }
 }
 
 /// A stamp file whose member names a mesh made in code (by hand: no save
@@ -426,11 +439,11 @@ fn copying_an_imprint_keeps_a_mesh_made_in_code_on_its_member() {
     assert!(report.is_clean(), "the copy reported {:?}", report.entries);
 }
 
-/// A scene saved from a level whose imprint member was given a mesh
-/// made in code reports it `NotSaved`, and a load of the scene gives the
-/// member back without a mesh, as a game save does.
+/// A stamp's mesh, replaced on a member by one made in code, is back at the load.
+///
+/// The scene says it left the made one out, and names no mesh of the member.
 #[test]
-fn a_scene_saved_over_an_imprint_member_made_in_code_loads_it_without_a_mesh() {
+fn a_mesh_made_in_code_gives_the_stamp_its_own_back() {
     let stamp = crate_stamp();
     let id = AssetUUID::new();
     let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
@@ -439,17 +452,42 @@ fn a_scene_saved_over_an_imprint_member_made_in_code_loads_it_without_a_mesh() {
 
     let (captured, left_out) =
         khora_data::scene::capture_world_reporting(&world).expect("the scene captures");
-    let scene = khora_data::scene::collapse(&captured, &library).expect("the scene collapses");
-    let loaded = super::stamp_sample::open(&scene, &library);
-
     assert_eq!(left_out, [mesh_left_out(lid_id)]);
-    let lid = loaded.entity_with_id(lid_id).expect("the lid loads");
-    assert_eq!(
-        loaded.get::<AssetRef<Mesh>>(lid),
-        None,
-        "the lid took the stamp's mesh back, {:?}",
-        stamp.mesh
+    let (scene, whole) =
+        khora_data::scene::collapse_reporting(&captured, &library, &left_out).expect("collapses");
+
+    assert_eq!(whole, [], "the stamp reads: the crate is a link");
+    assert_eq!(scene.imprints.len(), 1);
+    assert!(
+        !super::sheet_edits::touches(&scene.imprints[0].sheet, lid_id),
+        "the lid differs from its stamp by its mesh alone: {:?}",
+        scene.imprints[0].sheet
     );
+    let loaded = super::stamp_sample::open(&scene, &library);
+    let lid = loaded.entity_with_id(lid_id).expect("the lid loads");
+    assert_eq!(loaded.get::<AssetRef<Mesh>>(lid), Some(&stamp.mesh));
+}
+
+/// A subtree written to a file gives a member's own mesh back in the same way.
+#[test]
+fn a_subtree_file_gives_a_members_own_mesh_back() {
+    let stamp = crate_stamp();
+    let id = AssetUUID::new();
+    let library = super::stamp_sample::Library::default().with(id, stamp.record.clone());
+    let (world, level, lid, _) = level_with_made_lid(stamp.member, id, &library);
+    let lid_id = world.persistent_id(lid).expect("an id");
+
+    let (bytes, left_out) =
+        serialize_subtree_reporting(&world, level, &library).expect("the level is written");
+    assert_eq!(left_out, [mesh_left_out(lid_id)]);
+    let mut other = World::new();
+    khora_data::scene::instantiate_subtree(&mut other, &bytes, &library).expect("instantiates");
+
+    let meshes: Vec<AssetRef<Mesh>> = other
+        .iter_entities()
+        .filter_map(|entity| other.get::<AssetRef<Mesh>>(entity).cloned())
+        .collect();
+    assert_eq!(meshes, [stamp.mesh]);
 }
 
 /// Applying a whole imprint to its stamp, a member holding a mesh made in
@@ -493,8 +531,9 @@ fn an_imprint_override_naming_a_mesh_made_in_code_is_reported_dropped() {
     let mut scene =
         khora_data::scene::collapse(&capture_world(&world).expect("captures"), &library)
             .expect("the scene collapses");
-    let delta = &mut scene.imprints[0].delta.changes;
-    forge_made(delta, lid_id);
+    let mesh = trait_mut(&mut scene.imprints[0].sheet, "AssetRef<Mesh>", "");
+    assert_eq!(mesh.rows, [lid_id]);
+    name_made(&mut mesh.values[0]);
 
     let (expanded, report) =
         khora_data::scene::expand_reporting(&scene, &library).expect("the scene expands");
@@ -702,11 +741,12 @@ fn stashes_a_made_value(world: &World, entity: EntityId) -> bool {
 
 /// **A game save over a hero whose script was given a mesh made in code
 /// leaves it out and says so**, keeps the hero's other change, and a load of
-/// it gives no made value back.
+/// it gives the level's own mesh back.
 #[test]
 fn a_game_save_reports_a_script_asset_made_in_code_left_out() {
     use khora_core::asset::ReferenceForm;
     let (mut world, hero, hero_id, base) = hero_with_a_stash();
+    let authored = super::declared_components::field_of(&world, hero, "Stash", "held");
     super::declared_components::set_field(
         &mut world,
         hero,
@@ -717,7 +757,7 @@ fn a_game_save_reports_a_script_asset_made_in_code_left_out() {
     world.get_mut::<Name>(hero).expect("named").0 = "Hero, played".into();
 
     let (save, left_out) =
-        khora_data::scene::capture_save_reporting(&world, AssetUUID::new(), &base)
+        khora_data::scene::capture_save_reporting(&world, AssetUUID::new(), &base, &NoStamps)
             .expect("the game captures");
     assert!(
         left_out.iter().any(|entry| entry.entity == Some(hero_id)
@@ -726,7 +766,8 @@ fn a_game_save_reports_a_script_asset_made_in_code_left_out() {
         "the save does not report the made value it left out: {left_out:?}"
     );
     let mut loaded = World::new();
-    khora_data::scene::prepare_game(&mut loaded, khora_data::scene::compose(&base, &save))
+    khora_data::scene::compose(&base, &save, &NoStamps)
+        .and_then(|record| khora_data::scene::prepare_game(&mut loaded, record))
         .expect("the game prepares")
         .commit(&mut loaded, Identity::Keep);
 
@@ -740,6 +781,30 @@ fn a_game_save_reports_a_script_asset_made_in_code_left_out() {
         !stashes_a_made_value(&loaded, hero),
         "a game save brought back a value made in code"
     );
+    assert_eq!(
+        super::declared_components::field_of(&loaded, hero, "Stash", "held"),
+        authored,
+        "the level's own mesh is back"
+    );
+}
+
+/// What a sheet over `below` would hold of the `Stash` of `id`, had `world`
+/// written the asset in it as one made in code.
+fn made_stash_columns(
+    below: &SceneRecord,
+    world: &World,
+    id: PersistentId,
+) -> Vec<khora_data::scene::TraitColumn> {
+    let mut now = capture_world(world).expect("captures");
+    assert_eq!(
+        forge_made_script_assets(value_mut(&mut now, id, "Stash")),
+        1,
+        "the stash records one asset by its form"
+    );
+    let mut columns = khora_data::scene::Sheet::between(below, &now).traits;
+    columns.retain(|column| column.component == "Stash");
+    assert!(!columns.is_empty(), "the stash differs");
+    columns
 }
 
 /// **A game save file naming a script asset made in code (by hand: no save
@@ -755,19 +820,15 @@ fn a_game_save_file_naming_a_script_asset_made_in_code_drops_it() {
         "held",
         script_mesh(AssetUUID::new(), ReferenceForm::Asset),
     );
-    let mut save = khora_data::scene::capture_save(&world, AssetUUID::new(), &base)
+    let mut save = khora_data::scene::capture_save(&world, AssetUUID::new(), &base, &NoStamps)
         .expect("the game captures");
-    assert_eq!(
-        forge_made_script_assets(value_mut(&mut save.changes, hero_id, "Stash")),
-        1,
-        "the save records the stash's new asset by its form"
-    );
+    save.sheet.traits = made_stash_columns(&base, &world, hero_id);
 
     let mut loaded = World::new();
-    let applied =
-        khora_data::scene::prepare_game(&mut loaded, khora_data::scene::compose(&base, &save))
-            .expect("the game prepares")
-            .commit(&mut loaded, Identity::Keep);
+    let applied = khora_data::scene::compose(&base, &save, &NoStamps)
+        .and_then(|record| khora_data::scene::prepare_game(&mut loaded, record))
+        .expect("the game prepares")
+        .commit(&mut loaded, Identity::Keep);
 
     let hero = loaded.entity_with_id(hero_id).expect("the hero loads");
     assert!(
@@ -829,6 +890,7 @@ fn an_imprint_override_naming_a_script_asset_made_in_code_is_reported_dropped() 
     let imprint = world.persistent_id(root).expect("an id");
     let lid_id = PersistentId::within(imprint, stamp.member);
     let lid = world.entity_with_id(lid_id).expect("the imprint's lid");
+    let below = capture_world(&world).expect("captures");
     super::declared_components::set_field(
         &mut world,
         lid,
@@ -839,15 +901,7 @@ fn an_imprint_override_naming_a_script_asset_made_in_code_is_reported_dropped() 
     let mut scene =
         khora_data::scene::collapse(&capture_world(&world).expect("captures"), &library)
             .expect("the scene collapses");
-    assert_eq!(
-        forge_made_script_assets(value_mut(
-            &mut scene.imprints[0].delta.changes,
-            lid_id,
-            "Stash"
-        )),
-        1,
-        "the override records the stash's asset by its form"
-    );
+    scene.imprints[0].sheet.traits = made_stash_columns(&below, &world, lid_id);
 
     let (expanded, report) =
         khora_data::scene::expand_reporting(&scene, &library).expect("the scene expands");

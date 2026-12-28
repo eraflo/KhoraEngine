@@ -111,17 +111,22 @@ mod tests {
 
     /// The Rust components a game save resumes are exactly the listed ones.
     ///
-    /// Today: an audio source's place in its sound. A behavior resumes from
-    /// its state companion, registered at run time. Marking one decides how its domain reads it back on load, so a new one
-    /// is added here deliberately.
+    /// A body's motion, an audio source's place in its sound and where the
+    /// simulation put an entity. A behavior resumes from its state companion,
+    /// registered at run time. Marking one decides how its domain reads it
+    /// back on load, so a new one is added here deliberately.
     #[test]
     fn the_resumed_rust_components_are_the_listed_ones() {
-        let resumed: Vec<&str> = inventory::iter::<ComponentRegistration>
+        let mut resumed: Vec<&str> = inventory::iter::<ComponentRegistration>
             .into_iter()
             .filter(|reg| reg.is_resumed())
             .map(|reg| reg.type_name)
             .collect();
-        assert_eq!(resumed, ["PlaybackState"]);
+        resumed.sort_unstable();
+        assert_eq!(
+            resumed,
+            ["BodyMotion", "PlaybackState", "SimulatedTransform"]
+        );
     }
 
     /// Resumable is about what the engine wrote: no component an author or a

@@ -332,95 +332,38 @@ fn only_a_committed_load_registers_its_declarations() {
     assert_eq!(world.iter_entities().count(), 6);
 }
 
-/// What `CompactEncoding` wrote for a two-entity scene — a parent named
-/// `Alpha` at (1, 2, 3) and its child `Beta` at (-1, 0, 0.5) — before
-/// declared components were saved: compact layout version 2.
-const COMPACT_V2_SCENE: &[u8] = &[
-    0x02, 0x0f, 0x04, 0x4e, 0x61, 0x6d, 0x65, 0x06, 0x50, 0x61, 0x72, 0x65, 0x6e, 0x74, 0x09, 0x54,
-    0x72, 0x61, 0x6e, 0x73, 0x66, 0x6f, 0x72, 0x6d, 0x10, 0x53, 0x65, 0x72, 0x69, 0x61, 0x6c, 0x69,
-    0x7a, 0x61, 0x62, 0x6c, 0x65, 0x4e, 0x61, 0x6d, 0x65, 0x12, 0x53, 0x65, 0x72, 0x69, 0x61, 0x6c,
-    0x69, 0x7a, 0x61, 0x62, 0x6c, 0x65, 0x50, 0x61, 0x72, 0x65, 0x6e, 0x74, 0x15, 0x53, 0x65, 0x72,
-    0x69, 0x61, 0x6c, 0x69, 0x7a, 0x61, 0x62, 0x6c, 0x65, 0x54, 0x72, 0x61, 0x6e, 0x73, 0x66, 0x6f,
-    0x72, 0x6d, 0x0b, 0x74, 0x72, 0x61, 0x6e, 0x73, 0x6c, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x08, 0x72,
-    0x6f, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x05, 0x73, 0x63, 0x61, 0x6c, 0x65, 0x04, 0x56, 0x65,
-    0x63, 0x33, 0x01, 0x78, 0x01, 0x79, 0x01, 0x7a, 0x0a, 0x51, 0x75, 0x61, 0x74, 0x65, 0x72, 0x6e,
-    0x69, 0x6f, 0x6e, 0x01, 0x77, 0x03, 0x00, 0x05, 0x03, 0x06, 0x07, 0x08, 0x00, 0x09, 0x03, 0x0a,
-    0x0b, 0x0c, 0x00, 0x0d, 0x04, 0x0a, 0x0b, 0x0c, 0x0e, 0x02, 0x93, 0x40, 0xc4, 0x14, 0x42, 0xc3,
-    0x72, 0x78, 0x27, 0x4b, 0xdd, 0xd4, 0x68, 0x0c, 0x57, 0x07, 0x02, 0x03, 0x00, 0x01, 0x02, 0x01,
-    0x27, 0x4b, 0xdd, 0xd4, 0x68, 0x0c, 0x57, 0x07, 0x11, 0x03, 0x08, 0x04, 0x42, 0x65, 0x74, 0x61,
-    0x11, 0x04, 0x13, 0x93, 0x40, 0xc4, 0x14, 0x42, 0xc3, 0x72, 0x78, 0x0f, 0x00, 0x0f, 0x01, 0x05,
-    0x00, 0x00, 0x80, 0xbf, 0x05, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x3f, 0x0f, 0x02,
-    0x05, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x05,
-    0x00, 0x00, 0x80, 0x3f, 0x0f, 0x01, 0x05, 0x00, 0x00, 0x80, 0x3f, 0x05, 0x00, 0x00, 0x80, 0x3f,
-    0x05, 0x00, 0x00, 0x80, 0x3f, 0x02, 0x00, 0x02, 0x01, 0x93, 0x40, 0xc4, 0x14, 0x42, 0xc3, 0x72,
-    0x78, 0x11, 0x03, 0x08, 0x05, 0x41, 0x6c, 0x70, 0x68, 0x61, 0x0f, 0x00, 0x0f, 0x01, 0x05, 0x00,
-    0x00, 0x80, 0x3f, 0x05, 0x00, 0x00, 0x00, 0x40, 0x05, 0x00, 0x00, 0x40, 0x40, 0x0f, 0x02, 0x05,
-    0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00,
-    0x00, 0x80, 0x3f, 0x0f, 0x01, 0x05, 0x00, 0x00, 0x80, 0x3f, 0x05, 0x00, 0x00, 0x80, 0x3f, 0x05,
-    0x00, 0x00, 0x80, 0x3f, 0x00,
-];
-
-/// A compact file of layout version 2 still loads, and a scene holding no
-/// declared component is written byte for byte as version 2 wrote it — in
-/// text, with no key beyond its entities and pages. Only a scene holding
-/// declared components is written in the new layout.
+/// A scene describes the components a script declared beside its pages, and only
+/// when it holds some: loaded where nothing declares them, they are known by it.
 #[test]
-fn only_a_scene_holding_declared_components_changes_its_layout() {
-    let record = CompactEncoding
-        .decode(COMPACT_V2_SCENE)
-        .expect("a version 2 compact scene reads");
-    let mut world = World::new();
-    apply(&mut world, &record, Identity::Keep).expect("a version 2 compact scene loads");
-    let mut names: Vec<(String, Vec3)> = world
-        .query::<(&Name, &Transform)>()
-        .map(|(name, t)| (name.as_str().to_owned(), t.translation))
-        .collect();
-    names.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(
-        names,
-        vec![
-            ("Alpha".to_owned(), Vec3::new(1.0, 2.0, 3.0)),
-            ("Beta".to_owned(), Vec3::new(-1.0, 0.0, 0.5)),
-        ]
-    );
-    assert_eq!(
-        CompactEncoding.encode(&record).expect("encodes"),
-        COMPACT_V2_SCENE,
-        "a scene without declared components is written as before"
-    );
-
-    let plain = capture_world(&world).expect("captures");
-    let text: serde_json::Value =
-        serde_json::from_slice(&TextEncoding.encode(&plain).expect("encodes")).expect("JSON");
-    let keys: Vec<&str> = text
-        .as_object()
-        .expect("an object")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(keys, vec!["entities", "pages"]);
+fn a_scene_describes_only_the_components_a_script_declared() {
+    let keys = |record: &SceneRecord| -> Vec<String> {
+        let text = TextEncoding.encode(record).expect("encodes");
+        let text: serde_json::Value = serde_json::from_slice(&text).expect("JSON");
+        let object = text.as_object().expect("an object");
+        object.keys().cloned().collect()
+    };
+    let mut plain = World::new();
+    plain.spawn((Name::new("Alpha"), Transform::identity()));
+    let plain = capture_world(&plain).expect("captures");
+    assert_eq!(keys(&plain), ["entities", "pages"]);
 
     let declared = capture_world(&declared_world().world).expect("captures");
-    let compact = CompactEncoding.encode(&declared).expect("encodes");
-    assert_eq!(
-        compact.first(),
-        Some(&3),
-        "a scene holding declared components is compact layout version 3"
-    );
-    let text: serde_json::Value =
-        serde_json::from_slice(&TextEncoding.encode(&declared).expect("encodes")).expect("JSON");
-    assert!(
-        text.as_object().expect("an object").len() > 2,
-        "a text scene holding declared components describes them beside its pages: {text}"
-    );
-    let mut fresh = World::new();
-    apply(
-        &mut fresh,
-        &CompactEncoding.decode(&compact).expect("version 3 reads"),
-        Identity::Keep,
-    )
-    .expect("version 3 loads");
-    assert!(fresh.components().key_named("Health").is_some());
+    let mut held = keys(&declared);
+    held.sort();
+    assert_eq!(held, ["declared", "entities", "pages"]);
+    for (name, encoding) in every_encoding() {
+        let mut fresh = World::new();
+        apply(
+            &mut fresh,
+            &through(&declared, name, encoding),
+            Identity::Keep,
+        )
+        .unwrap_or_else(|e| panic!("{name}: the scene does not load: {e}"));
+        for component in ["Health", "Mood"] {
+            let known = fresh.components().key_named(component).is_some();
+            assert!(known, "{name}: `{component}`");
+        }
+    }
 }
 
 /// A one-entity scene whose `Health` is declared with `fields`, its fields
@@ -562,7 +505,7 @@ fn a_file_declaring_a_component_twice_fails_the_load() {
     }
 }
 
-/// A compact scene holding declared components (layout version 3), damaged
+/// A compact scene holding declared components, damaged
 /// anywhere — cut short, a byte set to 0xFF — is refused, or read and
 /// loaded or refused by the load, never a panic.
 #[test]
@@ -571,7 +514,6 @@ fn a_damaged_compact_scene_of_declared_components_never_panics() {
     let src = declared_world();
     let record = capture_world(&src.world).expect("captures");
     let bytes = CompactEncoding.encode(&record).expect("encodes");
-    assert_eq!(bytes.first(), Some(&3));
     let n = bytes.len();
     let attempt = |input: &[u8], case: String| {
         let outcome = catch_unwind(AssertUnwindSafe(|| {

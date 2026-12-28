@@ -80,3 +80,20 @@ fn an_entry_without_a_place_names_no_owner() {
         "`x` was read at another number type, without loss"
     );
 }
+
+/// An imprint written whole says why, and on which entity.
+#[test]
+fn an_imprint_written_whole_says_why() {
+    let root = PersistentId::authored(0x2a);
+    let line = ReportEntry {
+        entity: Some(root),
+        component: None,
+        path: String::new(),
+        kind: ReportKind::WrittenWhole {
+            reason: "no stamp of this name".to_owned(),
+        },
+    }
+    .to_string();
+    assert!(line.contains("no stamp of this name"), "{line}");
+    assert!(line.contains(&format!("{:#x}", root.to_bits())), "{line}");
+}

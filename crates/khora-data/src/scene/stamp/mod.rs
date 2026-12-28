@@ -31,17 +31,20 @@ use super::declared::described;
 use super::encoding::CompactEncoding;
 use super::entity_refs::parent_in;
 use super::file::{read_scene_file, write_scene_file};
-use super::record::{to_record, EntityRef, LoadReport, Record, ReferenceWriter, ReportEntry};
-use super::save::{
-    about_what_loads, components_of, compose_reporting, delta_between, owned, Pages, SaveRecord,
+use super::pages::{components_of, owned, Pages};
+use super::record::{
+    to_record, EntityRef, LoadReport, Record, ReferenceWriter, ReportEntry, ReportKind,
 };
-use super::scene_record::{ImprintRecord, SceneRecord};
+use super::save::{about_what_loads, sheet_between};
+use super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::session_only_read::SessionOnlyRead;
+use super::sheet::{about, Sheet};
 use crate::ecs::{Imprint, SerializableImprint, World};
 
 mod catalog;
 mod except;
 mod library;
+mod loops;
 mod overrides;
 mod rekey;
 mod siblings;
@@ -50,11 +53,12 @@ mod stamp_asset;
 
 pub use catalog::StampCatalog;
 pub use library::StampLibrary;
+use loops::{hung_in, undo_moves};
 pub use overrides::{
     apply_to_stamp, apply_to_stamp_reporting, imprint_of, stamp_world, ImprintOf, StampApply,
 };
 use rekey::{members, moved_record, rekeyed};
-use siblings::{children_of, restore_sibling_order};
+use siblings::{children_of, orders, restore};
 use sources::{Except, ReadOnce};
 pub use stamp_asset::StampAsset;
 
@@ -214,17 +218,27 @@ fn expand_in(
     let mut laid_out: HashMap<PersistentId, Vec<PersistentId>> = HashMap::new();
     let mut report = Vec::new();
     let mut sources = Vec::new();
+    let mut newer = Vec::new();
+    // What each member an imprint moved hangs from in its stamp.
+    let mut hung = HashMap::new();
     for imprint in &record.imprints {
         let (base, inside) = stamp_under(imprint.stamp, imprint.root, stamps, stack)?;
         // Read as the record linking to it declares its components: that
         // record's declarations describe every cell once expanded.
         let (base, rekinded) = super::asset_kinds::read_as(base, &record.declared);
-        let (composed, left_out) = compose_reporting(&base, &imprint.delta)?;
+        let (composed, left_out) = imprint.sheet.read_over(&base)?;
         report.extend(inside);
         report.extend(rekinded);
         report.extend(left_out);
+        hung.extend(hung_in(&base, &imprint.sheet));
         sources.push(base);
-        sources.push(composed.clone());
+        // One whose sheet is newer than its stamp describes the others' cells too.
+        let from = if imprint.sheet.redeclared.is_empty() {
+            &mut sources
+        } else {
+            &mut newer
+        };
+        from.push(composed.clone());
         let mut members = rows_of(&composed);
         let root = members.entry(imprint.root).or_default();
         root.retain(|(name, _)| name != LINK);
@@ -241,13 +255,14 @@ fn expand_in(
     for imprint in &record.imprints {
         lay(imprint.root, &mut laid_out, &mut seen, &mut entities);
     }
+    undo_moves(&entities, &mut rows, &hung, &mut report);
     // Where an imprint's entities sit among others' children: the author's
     // own children of a member, a member moved under an entity of the scene.
-    for imprint in &record.imprints {
-        restore_sibling_order(&mut entities, &rows, &imprint.delta.order);
-    }
+    let placed = record.imprints.iter().map(|imprint| &imprint.sheet.orders);
+    restore(&mut entities, &rows, placed.flatten());
     // The record being opened last: its declarations win, every cell saying
     // what it holds whichever its stamp was saved under.
+    sources.append(&mut newer);
     sources.push(record.clone());
     let sources: Vec<&SceneRecord> = sources.iter().collect();
     Ok((record_from(entities, rows, &sources), report))
@@ -311,137 +326,125 @@ pub fn expand_reporting(
 /// Returns `record` with each outermost imprint written as a link and its differences.
 ///
 /// A nested imprint is part of its outer imprint's differences. An imprint
-/// whose stamp cannot be read is written whole, its link kept on its root.
+/// whose stamp cannot be read is written whole, its link kept on its root:
+/// [`collapse_reporting`] says which.
 /// See the book: concepts/stamps.md, "When a stamp cannot be read".
 ///
 /// # Errors
 /// An imprint's differences from its stamp cannot be written.
 pub fn collapse(record: &SceneRecord, stamps: &dyn StampSource) -> Result<SceneRecord, SaveError> {
+    collapse_reporting(record, stamps, &[]).map(|(record, _)| record)
+}
+
+/// Does [`collapse`], and returns the imprints written whole, each on its root.
+///
+/// `left_out` is what the capture of `record` could not write: a member without
+/// such a component did not lose it, and takes the stamp's own back.
+///
+/// # Errors
+/// As [`collapse`].
+pub fn collapse_reporting(
+    record: &SceneRecord,
+    stamps: &dyn StampSource,
+    left_out: &[ReportEntry],
+) -> Result<(SceneRecord, Vec<ReportEntry>), SaveError> {
+    let names_a_link = |page: &PageRecord| page.components.iter().any(|name| name == LINK);
+    if !record.pages.iter().any(names_a_link) {
+        return Ok((record.clone(), Vec::new()));
+    }
     let stamps = ReadOnce::new(stamps);
     let rows = rows_of(record);
-    let roots: Vec<(PersistentId, AssetUUID)> = record
-        .entities
-        .iter()
-        .filter_map(|id| {
-            rows.get(id)?
-                .iter()
-                .find(|(name, _)| name == LINK)
-                .and_then(|(_, value)| linked(value))
-                .map(|stamp| (*id, stamp))
-        })
-        .collect();
-    if roots.is_empty() {
-        return Ok(record.clone());
-    }
-
     let position: HashMap<PersistentId, usize> = record
         .entities
         .iter()
         .enumerate()
         .map(|(at, id)| (*id, at))
         .collect();
-    let mut membership: Vec<(PersistentId, AssetUUID, HashSet<PersistentId>)> = Vec::new();
-    for (root, stamp) in &roots {
-        match members(*stamp, *root, &stamps, &mut Stack::new()) {
-            Ok(all) => {
-                let ids = all
+    let mut report = Vec::new();
+    let mut whole = |root: PersistentId, failure: LoadFailure| {
+        let reason = failure.message;
+        report.push(about(root, None, ReportKind::WrittenWhole { reason }));
+    };
+    let mut copies: Vec<Copy> = Vec::new();
+    for root in &record.entities {
+        let Some(stamp) = rows.get(root).and_then(|held| link_of(held)) else {
+            continue;
+        };
+        match members(stamp, *root, &stamps, &mut Stack::new()) {
+            Ok(members) => copies.push(Copy {
+                root: *root,
+                stamp,
+                members: members
                     .into_iter()
                     .map(|(_, id)| id)
                     .filter(|id| position.contains_key(id))
-                    .collect();
-                membership.push((*root, *stamp, ids));
-            }
-            Err(failure) => log::warn!(
-                "an imprint is written whole, not as a link: {}",
-                failure.message
-            ),
+                    .collect(),
+            }),
+            Err(failure) => whole(*root, failure),
         }
     }
+    if copies.is_empty() {
+        return Ok((record.clone(), report));
+    }
     // Outermost only: an imprint inside another is part of its differences.
-    let outer: Vec<&(PersistentId, AssetUUID, HashSet<PersistentId>)> = membership
+    let nested: HashSet<PersistentId> = copies
         .iter()
-        .filter(|(root, _, _)| {
-            !membership
-                .iter()
-                .any(|(other, _, ids)| other != root && ids.contains(root))
-        })
+        .flat_map(|copy| copy.members.iter().filter(|id| **id != copy.root))
+        .copied()
         .collect();
+    copies.retain(|copy| !nested.contains(&copy.root));
 
-    let scene_children = children_of(&record.entities, &rows);
+    let scene = children_of(&record.entities, &rows);
     let mut taken: HashSet<PersistentId> = HashSet::new();
     let mut imprints = Vec::new();
-    for (root, stamp, ids) in outer {
+    for copy in copies {
         // Expanded only to compare the imprint against: nothing is loaded
         // from it, so what reading it adapted is not reported.
-        let base = match stamp_under(*stamp, *root, &stamps, &mut Stack::new()) {
+        let base = match stamp_under(copy.stamp, copy.root, &stamps, &mut Stack::new()) {
             Ok((base, _)) => base,
             Err(failure) => {
-                log::warn!(
-                    "an imprint is written whole, not as a link: {}",
-                    failure.message
-                );
+                whole(copy.root, failure);
                 continue;
             }
         };
-        let mut now_rows: HashMap<PersistentId, Vec<(String, Record)>> = ids
+        let mut now: HashMap<PersistentId, Vec<(String, Record)>> = copy
+            .members
             .iter()
             .filter_map(|id| rows.get(id).map(|components| (*id, components.clone())))
             .collect();
-        if let Some(components) = now_rows.get_mut(root) {
+        if let Some(components) = now.get_mut(&copy.root) {
             components.retain(|(name, _)| name != LINK);
         }
-        let mut in_order: Vec<PersistentId> = ids.iter().copied().collect();
+        let mut in_order: Vec<PersistentId> = copy.members.iter().copied().collect();
         in_order.sort_by_key(|id| position[id]);
-        let now = record_from(in_order.clone(), now_rows, &[record]);
-        let mut delta = delta_between(*stamp, &base, &now)?;
-
-        // Sibling order is written only where it is not the stamp's (children
-        // reordered or added by the author, a member moved under a scene
-        // entity), so a stamp that reorders its own entities is followed.
-        let base_children = children_of(&base.entities, &rows_of(&base));
-        let mut parents: Vec<PersistentId> = in_order
-            .iter()
-            .filter(|id| *id != root)
-            .filter_map(|id| rows.get(id).and_then(|components| parent_in(components)))
-            .collect();
-        parents.extend(in_order.iter().copied());
-        let mut order = Vec::new();
-        let mut done = HashSet::new();
-        for parent in parents {
-            if !done.insert(parent) {
-                continue;
-            }
-            let Some(siblings) = scene_children.get(&parent) else {
-                continue;
-            };
-            let as_stamp = siblings.iter().all(|id| ids.contains(id))
-                && base_children.get(&parent).is_some_and(|stamp| {
-                    stamp
-                        .iter()
-                        .filter(|id| siblings.contains(id))
-                        .eq(siblings.iter())
-                });
-            if !as_stamp {
-                order.extend(siblings.iter().copied());
-            }
-        }
-        delta.order = order;
-
-        taken.extend(ids.iter().copied());
+        let now = record_from(in_order, now, &[record]);
+        let mut sheet = sheet_between(&base, &now, left_out)?;
+        // Of the whole scene, not of the members alone: the author's own
+        // children sit among them, and they among a scene entity's.
+        let stamp = children_of(&base.entities, &rows_of(&base));
+        sheet.orders = orders(
+            copy.root,
+            &copy.members,
+            &stamp,
+            &scene,
+            |id| parent_in(rows.get(&id)?),
+            &position,
+        );
+        taken.extend(&copy.members);
         imprints.push(ImprintRecord {
-            root: *root,
-            stamp: *stamp,
-            delta,
+            root: copy.root,
+            stamp: copy.stamp,
+            sheet,
         });
     }
 
     // The roots stay in the scene's order — where each imprint is laid out
     // again — and lose their rows with every other member's.
-    let roots_kept: HashSet<PersistentId> = imprints.iter().map(|imprint| imprint.root).collect();
+    let roots: HashSet<PersistentId> = imprints.iter().map(|imprint| imprint.root).collect();
     let entities: Vec<PersistentId> = record
         .entities
         .iter()
-        .filter(|id| roots_kept.contains(id) || !taken.contains(id))
+        .filter(|id| roots.contains(id) || !taken.contains(id))
         .copied()
         .collect();
     let plain: HashMap<PersistentId, Vec<(String, Record)>> = rows
@@ -450,15 +453,27 @@ pub fn collapse(record: &SceneRecord, stamps: &dyn StampSource) -> Result<SceneR
         .collect();
     let mut collapsed = record_from(entities, plain, &[record]);
     collapsed.imprints = imprints;
-    Ok(collapsed)
+    Ok((collapsed, report))
 }
 
-/// Brings `record` into `world` with fresh identities and returns them, in its order.
+/// An imprint found in a record, and those of its members the record holds.
+struct Copy {
+    root: PersistentId,
+    stamp: AssetUUID,
+    members: HashSet<PersistentId>,
+}
+
+/// Returns the stamp an entity holding `components` links to, if it is an imprint's root.
+fn link_of(components: &[(String, Record)]) -> Option<AssetUUID> {
+    let (_, link) = components.iter().find(|(name, _)| name == LINK)?;
+    linked(link)
+}
+
+/// Brings `record` into `world` through `bring`, under fresh ids.
 ///
-/// Plain entities and imprint roots take new authored ids; members take the
-/// ids derived from their imprint's new root.
-/// Brings `record` into `world` under fresh ids, through `bring`, and returns
-/// its entities' new ids and what the load adapted.
+/// Returns its entities' new ids, in its order, and what the load adapted. Plain
+/// entities and imprint roots take new authored ids; members take the ids derived
+/// from their imprint's new root.
 fn bring_fresh(
     world: &mut World,
     record: &SceneRecord,
@@ -528,15 +543,7 @@ fn one_imprint(root: PersistentId, stamp: AssetUUID) -> SceneRecord {
         imprints: vec![ImprintRecord {
             root,
             stamp,
-            delta: SaveRecord {
-                base: stamp,
-                order: Vec::new(),
-                destroyed: Vec::new(),
-                created: Vec::new(),
-                removed: Vec::new(),
-                changes: SceneRecord::default(),
-                before: SceneRecord::default(),
-            },
+            sheet: Sheet::default(),
         }],
     }
 }
@@ -570,6 +577,7 @@ pub fn lay_stamp_at(
     let prepared = super::apply::prepare_at(world, &expanded, (root, entity))?;
     let made = prepared.reserved();
     prepared.commit(world, Identity::Keep);
+    world.count_created_ids();
     // Committed: no spawn may take it again, and the frame's end does not
     // give it back.
     world.reserver().take_handed(entity);
@@ -607,7 +615,7 @@ pub fn serialize_stamp(
     serialize_stamp_reporting(world, root, written, stamps).map(|(bytes, _)| bytes)
 }
 
-/// Does [`serialize_subtree`], and returns what the file left out.
+/// Does [`serialize_subtree`], and returns what the file left out and the imprints written whole.
 ///
 /// # Errors
 /// As [`serialize_subtree`].
@@ -616,10 +624,11 @@ pub fn serialize_subtree_reporting(
     root: EntityId,
     stamps: &dyn StampSource,
 ) -> Result<(Vec<u8>, Vec<ReportEntry>), SaveError> {
-    let (record, left_out) = capture_subtree_reporting(world, root)?;
-    let record = collapse(&record, stamps)?;
+    let (record, mut report) = capture_subtree_reporting(world, root)?;
+    let (record, whole) = collapse_reporting(&record, stamps, &report)?;
+    report.extend(whole);
     write_scene_file(&record, &CompactEncoding)
-        .map(|file| (file.to_bytes(), left_out))
+        .map(|file| (file.to_bytes(), report))
         .map_err(|error| SaveError::Encoding(error.to_string()))
 }
 

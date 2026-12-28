@@ -605,6 +605,7 @@ fn rigid_body_desc_fields(x: &khora_core::physics::RigidBodyDesc) {
         &x.angular_velocity,
         &x.mass,
         &x.ccd_enabled,
+        &x.asleep,
     );
 }
 
@@ -1358,6 +1359,7 @@ mod trait_items {
         let _ = <T as khora_core::physics::PhysicsProvider>::remove_collider;
         let _ = <T as khora_core::physics::PhysicsProvider>::get_body_transform;
         let _ = <T as khora_core::physics::PhysicsProvider>::get_body_velocity;
+        let _ = <T as khora_core::physics::PhysicsProvider>::is_body_asleep;
         let _ = <T as khora_core::physics::PhysicsProvider>::set_body_transform;
         let _ = <T as khora_core::physics::PhysicsProvider>::get_all_bodies;
         let _ = <T as khora_core::physics::PhysicsProvider>::get_all_colliders;
@@ -2024,6 +2026,7 @@ fn module_ecs_persistent_id_paths_still_resolve() {
     let _ = khora_core::ecs::persistent_id::PersistentId::authored;
     let _ = khora_core::ecs::persistent_id::PersistentId::random_authored;
     let _ = khora_core::ecs::persistent_id::PersistentId::created;
+    let _ = khora_core::ecs::persistent_id::PersistentId::seeded;
     let _ = khora_core::ecs::persistent_id::PersistentId::is_created;
     let _ = khora_core::ecs::persistent_id::PersistentId::to_bits;
     let _ = khora_core::ecs::persistent_id::PersistentId::from_bits;

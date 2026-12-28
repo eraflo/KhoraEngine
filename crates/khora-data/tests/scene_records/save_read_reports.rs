@@ -14,8 +14,8 @@
 
 //! What reading a game save adapts reaches the load's report.
 //!
-//! Composing a save reads the scene, the save's changes and its before-image
-//! as this build reads them, before merging them. A value adapted there — a
+//! Composing a save reads the scene and the save's sheet as this build reads
+//! them, before laying one over the other. A value adapted there — a
 //! field widened to today's declaration, a value no field takes dropped — is
 //! an adaptation of the load: `compose_reporting` reports it, once, and the
 //! composed record holds the adapted value, so the final load has nothing
@@ -28,13 +28,14 @@ use khora_data::ecs::{FieldKind, SemanticDomain, Transform};
 use khora_data::scene::record::{ReportEntry, ReportKind};
 use khora_data::scene::{
     capture_save, capture_subtree, collapse, compose_reporting, expand_reporting, lay_stamp,
-    prepare_game, SaveRecord,
+    prepare_game, NoStamps, SaveRecord,
 };
 
 use super::declared_components::{
     attach, declare, declare_both, field, field_of, health_fields, mood_fields, set_field,
 };
 use super::renames::Stamina;
+use super::sheet_edits::rename_field_in;
 use super::stamp_sample::{save, Library};
 use super::*;
 
@@ -90,7 +91,7 @@ fn play(targets: bool) -> Played {
         fields.push(("target".into(), ScriptValue::Entity(guard)));
     }
     attach(&mut world, spawned, "Health", ScriptValue::Struct(fields));
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
 
     let id = |entity| world.persistent_id(entity).expect("an id");
     Played {
@@ -205,8 +206,8 @@ fn a_save_field_widened_to_its_scenes_declaration_is_reported() {
     let game = played();
     let base = resaved_with_a_float_current(&game.base);
 
-    let (composed, report) =
-        compose_reporting(&base, &game.save).unwrap_or_else(|e| panic!("the save composes: {e}"));
+    let (composed, report) = compose_reporting(&base, &game.save, &NoStamps)
+        .unwrap_or_else(|e| panic!("the save composes: {e}"));
     assert!(
         !entries_for(
             &report,
@@ -239,7 +240,7 @@ fn a_save_field_widened_to_its_scenes_declaration_is_reported() {
     );
 }
 
-/// **A value no field takes, in the save's changes, is reported dropped —
+/// **A value no field takes, on an entity the save makes, is reported dropped —
 /// once.** A hand edit wrote text — its `label` — into `spawned`'s `Health.current`, an
 /// `int`. Composing drops it and says so; the composed entity holds the
 /// field's declared default; and the final load, reading that default, does
@@ -248,15 +249,15 @@ fn a_save_field_widened_to_its_scenes_declaration_is_reported() {
 fn a_value_the_save_changes_cannot_hold_is_reported_dropped_once() {
     let mut game = played();
     copy_field(
-        &mut game.save.changes,
+        &mut game.save.sheet.drawn,
         game.spawned,
         "Health",
         "label",
         "current",
     );
 
-    let (composed, report) =
-        compose_reporting(&game.base, &game.save).unwrap_or_else(|e| panic!("composes: {e}"));
+    let (composed, report) = compose_reporting(&game.base, &game.save, &NoStamps)
+        .unwrap_or_else(|e| panic!("composes: {e}"));
     let (dst, final_report) = load(&composed);
 
     let everything: Vec<ReportEntry> = report.iter().chain(&final_report).cloned().collect();
@@ -292,45 +293,6 @@ fn a_value_the_save_changes_cannot_hold_is_reported_dropped_once() {
     );
 }
 
-/// **A value no field takes, in the save's before-image, is reported.** A
-/// hand edit wrote text — its `label` — into the scene's `Health.current` the save kept for
-/// `guard`. Composing drops it reading the before-image and says so; the
-/// game's change still lands.
-#[test]
-fn a_value_the_save_before_image_cannot_hold_is_reported_dropped() {
-    let mut game = played();
-    copy_field(
-        &mut game.save.before,
-        game.guard,
-        "Health",
-        "label",
-        "current",
-    );
-
-    let (composed, report) =
-        compose_reporting(&game.base, &game.save).unwrap_or_else(|e| panic!("composes: {e}"));
-    assert_eq!(
-        entries_for(
-            &report,
-            game.guard,
-            "Health",
-            "current",
-            &ReportKind::Dropped
-        )
-        .len(),
-        1,
-        "reading the before-image dropped `Health.current` but the report does not say so: \
-         {report:?}"
-    );
-
-    let (dst, _) = load(&composed);
-    assert_eq!(
-        field_of(&dst, twin(&dst, game.guard), "Health", "current"),
-        Some(ScriptValue::Int(40)),
-        "the game's change lands over the adapted before-image"
-    );
-}
-
 /// **A clean save reports nothing.** Composing a save that this build reads
 /// exactly as written adds no entry, and the final load of what it composed
 /// adds none either.
@@ -338,8 +300,8 @@ fn a_value_the_save_before_image_cannot_hold_is_reported_dropped() {
 fn a_clean_save_composes_and_loads_with_an_empty_report() {
     let game = played();
 
-    let (composed, report) =
-        compose_reporting(&game.base, &game.save).unwrap_or_else(|e| panic!("composes: {e}"));
+    let (composed, report) = compose_reporting(&game.base, &game.save, &NoStamps)
+        .unwrap_or_else(|e| panic!("composes: {e}"));
     assert!(report.is_empty(), "nothing was adapted, yet: {report:?}");
     let (dst, final_report) = load(&composed);
     assert!(
@@ -361,8 +323,8 @@ fn a_clean_save_composes_and_loads_with_an_empty_report() {
 fn a_dead_reference_in_a_save_is_reported_once_per_entity() {
     let game = play(false);
 
-    let (composed, report) =
-        compose_reporting(&game.base, &game.save).unwrap_or_else(|e| panic!("composes: {e}"));
+    let (composed, report) = compose_reporting(&game.base, &game.save, &NoStamps)
+        .unwrap_or_else(|e| panic!("composes: {e}"));
     let (_, final_report) = load(&composed);
     let everything: Vec<ReportEntry> = report.iter().chain(&final_report).cloned().collect();
     for (who, id) in [("guard", game.guard), ("spawned", game.spawned)] {
@@ -450,11 +412,11 @@ fn an_adaptation_of_an_entity_the_save_destroyed_is_not_reported() {
         .expect("placed")
         .translation
         .x = 3.0;
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
     written_before_the_rename(&mut base, gone, "Stamina", "reserve", "points");
 
     let (composed, report) =
-        compose_reporting(&base, &save).unwrap_or_else(|e| panic!("composes: {e}"));
+        compose_reporting(&base, &save, &NoStamps).unwrap_or_else(|e| panic!("composes: {e}"));
     assert!(
         !composed.entities.contains(&gone),
         "the destroyed entity stays gone"
@@ -475,11 +437,11 @@ fn an_adaptation_of_a_component_the_save_removed_is_not_reported() {
     let (mut world, stamina, _, mut base) = stamina_scene();
     let id = world.persistent_id(stamina).expect("an id");
     world.remove_component::<Stamina>(stamina).expect("off");
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
     written_before_the_rename(&mut base, id, "Stamina", "reserve", "points");
 
     let (composed, report) =
-        compose_reporting(&base, &save).unwrap_or_else(|e| panic!("composes: {e}"));
+        compose_reporting(&base, &save, &NoStamps).unwrap_or_else(|e| panic!("composes: {e}"));
     let stray = about_what_was_not_loaded(&report, &composed);
     assert!(
         stray.is_empty(),
@@ -496,9 +458,12 @@ fn a_change_to_an_entity_the_scene_lost_is_reported_only_as_removed_from_scene()
     let (mut world, stamina, _, base) = stamina_scene();
     let id = world.persistent_id(stamina).expect("an id");
     world.get_mut::<Stamina>(stamina).expect("there").reserve = 1.0;
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
-    written_before_the_rename(&mut save.changes, id, "Stamina", "reserve", "points");
-    written_before_the_rename(&mut save.before, id, "Stamina", "reserve", "points");
+    let mut save =
+        capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
+    assert_eq!(
+        rename_field_in(&mut save.sheet, "Stamina", "reserve", "points"),
+        1
+    );
 
     let mut edited = World::new();
     apply(&mut edited, &base, Identity::Keep).expect("the scene opens");
@@ -507,7 +472,7 @@ fn a_change_to_an_entity_the_scene_lost_is_reported_only_as_removed_from_scene()
     let base = capture_world(&edited).expect("the scene captures");
 
     let (composed, report) =
-        compose_reporting(&base, &save).unwrap_or_else(|e| panic!("composes: {e}"));
+        compose_reporting(&base, &save, &NoStamps).unwrap_or_else(|e| panic!("composes: {e}"));
     assert!(
         report
             .iter()
@@ -615,8 +580,8 @@ fn expanding_a_nested_imprint_reports_what_reading_its_stamp_adapted() {
 /// loads on it.** The scene was written under `Stamina.reserve`'s former
 /// name `points`. One entity's stamina the game left alone; the other's it
 /// drained, in a save written before the rename too. Each is reported
-/// renamed exactly once across composing and the final load — the scene,
-/// the save's changes and its before-image all name the same place.
+/// renamed exactly once across composing and the final load, the scene and
+/// the save naming the same place.
 #[test]
 fn a_scene_older_than_a_field_rename_reports_it_once_when_a_game_loads_on_it() {
     let mut world = World::new();
@@ -630,21 +595,18 @@ fn a_scene_older_than_a_field_rename_reports_it_once_when_a_game_loads_on_it() {
     let drained_id = world.mark_authored(drained).expect("authored");
     let mut base = capture_world(&world).expect("the scene captures");
     world.get_mut::<Stamina>(drained).expect("there").reserve = 1.0;
-    let mut save = capture_save(&world, AssetUUID::new(), &base).expect("the game saves");
+    let mut save =
+        capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("the game saves");
     for id in [rested_id, drained_id] {
         written_before_the_rename(&mut base, id, "Stamina", "reserve", "points");
     }
-    written_before_the_rename(
-        &mut save.changes,
-        drained_id,
-        "Stamina",
-        "reserve",
-        "points",
+    assert_eq!(
+        rename_field_in(&mut save.sheet, "Stamina", "reserve", "points"),
+        1
     );
-    written_before_the_rename(&mut save.before, drained_id, "Stamina", "reserve", "points");
 
     let (composed, report) =
-        compose_reporting(&base, &save).unwrap_or_else(|e| panic!("composes: {e}"));
+        compose_reporting(&base, &save, &NoStamps).unwrap_or_else(|e| panic!("composes: {e}"));
     let (dst, final_report) = load(&composed);
     let everything: Vec<ReportEntry> = report.iter().chain(&final_report).cloned().collect();
     let renamed = ReportKind::Renamed {

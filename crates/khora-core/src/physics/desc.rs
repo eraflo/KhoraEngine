@@ -48,4 +48,8 @@ pub struct RigidBodyDesc {
     pub mass: f32,
     /// Whether to enable Continuous Collision Detection (CCD).
     pub ccd_enabled: bool,
+    /// Whether the body starts at rest, still until something touches it.
+    ///
+    /// Read when the body is added only.
+    pub asleep: bool,
 }

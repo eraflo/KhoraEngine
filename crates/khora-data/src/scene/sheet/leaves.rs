@@ -18,7 +18,7 @@
 //! values, which are looked into; a newtype is looked through.
 
 use super::leaf_path::{LeafPath, LeafStep};
-use crate::scene::component_registration::FieldMerge;
+use crate::scene::component_registration::{ComponentRegistration, FieldMerge};
 use crate::scene::record::{same, Record, VariantPayload};
 
 /// The record name of [`Gauge`](khora_core::merge::Gauge).
@@ -66,6 +66,98 @@ pub(super) fn walk<'r>(
 ///
 /// `None` when the component has no such field, or is of another variant.
 pub(super) fn leaf_mut<'r>(component: &'r mut Record, path: &LeafPath) -> Option<&'r mut Record> {
+    match place_mut(component, path)? {
+        Place::Value(value) => Some(bare_mut(value)),
+        Place::Fields(_) => None,
+    }
+}
+
+/// Returns the named fields at `path` in `component`: a struct's, or its variant's.
+pub(super) fn fields_mut<'r>(
+    component: &'r mut Record,
+    path: &LeafPath,
+) -> Option<&'r mut Vec<(String, Record)>> {
+    match place_mut(component, path)? {
+        Place::Fields(fields) => Some(fields),
+        Place::Value(value) => match bare_mut(value) {
+            Record::Struct { fields, .. } => Some(fields),
+            _ => None,
+        },
+    }
+}
+
+/// Returns the name of the variant the enum at `path` in `component` holds.
+pub(super) fn variant_mut<'r>(
+    component: &'r mut Record,
+    path: &LeafPath,
+) -> Option<&'r mut String> {
+    match place_mut(component, path)? {
+        Place::Value(value) => match bare_mut(value) {
+            Record::Variant { variant, .. } => Some(variant),
+            _ => None,
+        },
+        Place::Fields(_) => None,
+    }
+}
+
+/// Returns how many steps of `path`, as the inspector names a place in `value`, lead to
+/// the value a sheet merges as one.
+///
+/// Fewer than `path` has when it goes on inside such a value: an axis of a position.
+pub fn steps_to_leaf(
+    registration: &ComponentRegistration,
+    value: &Record,
+    path: &[String],
+) -> usize {
+    let mut at = LeafPath::default();
+    let mut place = Held::Value(value);
+    for (index, step) in path.iter().enumerate() {
+        if rule_at(registration.merge, &at).is_some_and(|rule| rule.whole) {
+            return index;
+        }
+        let Some((next, to)) = place.step(step) else {
+            return index;
+        };
+        at.0.push(next);
+        place = to;
+    }
+    path.len()
+}
+
+/// [`Place`], only read.
+enum Held<'r> {
+    Value(&'r Record),
+    Fields(&'r [(String, Record)]),
+}
+
+impl<'r> Held<'r> {
+    /// Returns the step `name` takes and where it leads, `None` inside a leaf.
+    fn step(self, name: &str) -> Option<(LeafStep, Held<'r>)> {
+        let fields = match self {
+            Held::Fields(fields) => fields,
+            Held::Value(value) => match bare(value) {
+                Record::Struct { name, fields } if !is_whole(name, fields) => fields,
+                Record::Variant {
+                    variant, payload, ..
+                } if variant == name => {
+                    let to = match payload {
+                        VariantPayload::Struct(fields) => Held::Fields(fields),
+                        VariantPayload::Newtype(inner) if holds_named_values(inner) => {
+                            Held::Value(inner)
+                        }
+                        _ => return None,
+                    };
+                    return Some((LeafStep::Variant(name.to_owned()), to));
+                }
+                _ => return None,
+            },
+        };
+        let (_, value) = fields.iter().find(|(field, _)| field == name)?;
+        Some((LeafStep::Field(name.to_owned()), Held::Value(value)))
+    }
+}
+
+fn place_mut<'r>(component: &'r mut Record, path: &LeafPath) -> Option<Place<'r>> {
     let mut place = Place::Value(component);
     for step in &path.0 {
         place = match (step, place) {
@@ -87,10 +179,7 @@ pub(super) fn leaf_mut<'r>(component: &'r mut Record, path: &LeafPath) -> Option
             (LeafStep::Variant(_), Place::Fields(_)) => return None,
         };
     }
-    match place {
-        Place::Value(value) => Some(bare_mut(value)),
-        Place::Fields(_) => None,
-    }
+    Some(place)
 }
 
 /// Returns the rule the component declares at `path`, one of its own fields.

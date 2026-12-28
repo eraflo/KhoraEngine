@@ -27,42 +27,42 @@ For how either file reaches the disk — records, names, encodings — see
 | Holds | every authored entity and component | only what differs from its scene |
 | Header magic | `KHORASCN` | `KHORASAV` |
 | Names its scene | — | yes, by the scene's asset id |
-| Runtime state | never | what the engine needs to resume — a script's fields, a body part-way through |
-| Loaded with | `load_world` / `replace_world` | `load_game(save, scene)` |
+| Runtime state | never | what the engine needs to resume — a script's fields, a crate in mid-air |
+| Loaded with | `load_world` / `replace_world` | `load_game(save, level, scene)` |
 
 The first consequence is size: a save in a level where the player moved three
-things holds three things. The second is the one that matters — a save made
+things holds three values. On a level of 10 000 entities whose scene file is 1 MB, a
+save weighs about 100 bytes when nothing moved, 4 KB when a hundred things did. The second is the one that matters — a save made
 before the author's last patch still loads into the patched scene, and gets the
 patch.
 
 ## What a save holds
 
-A save is a `SaveRecord`, page-shaped like a scene, kept against the scene it
-was taken from:
+Picture the level as a drawing, and what the player did as a transparent **sheet** laid
+over it. The sheet holds only the player's strokes. Change the drawing underneath, lay
+the same sheet back, and the strokes are still where the player drew them, over the new
+drawing.
+
+A save, a `SaveRecord`, is that sheet and the name of its drawing:
 
 | Field | What it records |
 |---|---|
-| `base` | the scene the save was taken against, by asset id |
-| `order` | every entity of the saved world, tree by tree, each parent's children in order — so siblings keep the order play left them in |
-| `created` | the entities the game made; their ids come from the [created namespace](./serialization.md#pages-persistent-ids-provenance) — a system's entity keeps its named id |
-| `destroyed` | the scene's entities the game destroyed |
-| `removed` | the components the game removed from the scene's entities, **named** — a component the author adds to the scene later is not one the game removed |
-| `changes` | every entity that differs from the scene, with the components that differ, **whole** |
-| `before` | the scene's value, when the save was taken, of every component in `changes` |
+| `level` | the scene the save was taken against, by asset id |
+| `sheet` | [how the world differs from it](#a-sheet-over-a-level): the values that moved, the entities made and gone, the components put on and taken off, the children that changed places |
+| `imprints` | the [imprints](./stamps.md) the game made, each as a link to its stamp and a sheet of its own |
 
-A changed component is stored whole rather than as a patch of the fields that
-moved. A patch cannot be read back reliably once the type changes: a field it
-lacks is not a field the game left alone, and a name it carries may be one the
-type has since given up. Whole values go through the same by-name reader as
-everything else, so a component renamed or reshaped since the save is read as
-today's type first, and compared second.
+Taking a save compares the running world with the level value by value. What is equal is
+not written: that is why it stays small, and why a later edit of the level reaches it.
+
+A value only the session holds, such as a mesh made in code, cannot be written. When it
+stood over one the level has, the level's own comes back at the load; the save says
+`NotSaved` for it.
 
 ## Loading a save: a three-way merge
 
-Loading takes the scene **as it is now**, and the save. For every component the
-save changed, it reads three values through today's type — the scene's value
-when the save was taken (`before`), the game's value (`changes`), and the
-scene's value now — and decides field by field:
+Loading takes the scene **as it is now**, and the save. For every value the save holds,
+it knows three things: what the level held when the save was taken, what the game made of
+it, and what the level holds today.
 
 <div class="kp-figure-frame">
 
@@ -70,40 +70,46 @@ scene's value now — and decides field by field:
 
 </div>
 
-- a field the **game changed** loads as the game left it — even if the author
-  changed it too: the player's game is what the save is for;
-- a field the **game left alone** follows the scene as it is now, so the
+- a value the **game changed** loads as the game left it — even if the author
+  changed it too, unless [its rule](#a-sheet-over-a-level) says to add them up: the
+  player's game is what the save is for;
+- a value the **game left alone** follows the scene as it is now, so the
   author's later edit reaches every save;
-- an entity the save **created** is added; one it **destroyed** stays gone;
-  a component it **removed** stays removed. An imprint a script
-  [spawned](./scripting/writing.md#an-entity-named-before-it-exists) is saved as the
-  entities it made, with its link, and loads as the stamp was when the save was
-  taken — how a save keeps such imprints is being redesigned.
+- an entity the game **made** is added; one it **destroyed** stays gone, with what hung
+  from it; a component it **removed** stays removed;
+- an imprint the game made, by [spawning a stamp](./scripting/writing.md#an-entity-named-before-it-exists),
+  is laid from the stamp **as it is now**, with what play changed on it: correct the stamp,
+  and the copies in every save are corrected.
 
-Two cases cannot be merged, and the load says so in its report instead of
-failing:
+What the two sides disagree on is said in the load's report, never settled in silence:
 
-- the game changed an entity the scene **no longer has** — the scene's removal
-  wins, the change is dropped, and the report has a `RemovedFromScene` entry;
-- a value names an entity neither the scene nor the save holds — it loads as a
-  reference to nowhere, reported as a `DeadReference`.
+| Report | When |
+|---|---|
+| `BothChanged` | the game and the author changed the same value: the game's was kept, or the two combined by the value's rule |
+| `MergeRefused` | the two changes cannot hold together |
+| `RemovedFromScene` | the game changed an entity the scene no longer has: the scene's removal wins |
+| `DeadReference` | a value names an entity neither side holds: it loads as a reference to nowhere |
+
+A save is laid over the level it was taken against and no other: `load_game` takes the
+level's id beside its file, and refuses a save of another level (`OtherLevel`).
 
 The whole load is [atomic](./serialization.md#atomic-loading): if anything
-cannot be read, the world is exactly as it was before the call.
+cannot be read, a stamp that an imprint of the save links to included, the world is
+exactly as it was before the call.
+
+**A save outlives the code that wrote it.** A sheet holds a piece of a component, such as
+the `range` of a light, and no type reads a piece alone. So the load puts each piece into
+the level's own component, reads the whole through today's type, and takes the piece out
+again. A field, a variant or a component renamed since (`formerly`) is followed; a field
+that is gone is reported `Dropped`, and the level's value stays.
 
 ## A sheet over a level
 
-Picture the level as a drawing, and what the player did as a transparent sheet laid
-over it. The sheet holds only the player's strokes. Change the drawing underneath, lay
-the same sheet back, and the strokes are still where the player drew them, over the new
-drawing.
-
-`Sheet` (`khora_data::scene::sheet`) is that idea as a value: records in, records out, no
+`Sheet` (`khora_data::scene::sheet`) is the sheet as a value: records in, records out, no
 world and no file. `Sheet::between(level, world)` takes one, `sheet.over(level)` lays it
-over the level as it is now and returns what the two disagreed on. It is finer than the
-merge above, which game saves use: it compares value by value inside a component, and
-knows what to do when both sides moved the same one. Game saves and imprints do not use
-it yet.
+over the level as it is now and returns what the two disagreed on. A game save is a sheet
+over its level, and an imprint in a scene is a sheet over its stamp: one difference, one
+merge, for both.
 
 A sheet holds:
 
@@ -113,8 +119,10 @@ A sheet holds:
 | `drawn` | the entities the player's game made, whole |
 | `added`, `removed` | the components it put on, or took off, the level's entities |
 | `erased` | the level's entities that are gone; what hangs from one goes with it |
-| `orders` | the children that moved among their siblings, each with the sibling it follows |
+| `orders` | the children that moved among their siblings, each with the sibling it follows, and the one it comes before for when the first is gone |
 | `witnesses` | the components that have a check, whole, for a merge that check refuses |
+| `declared` | what the components a script declares look like, for those `traits` or `redeclared` names |
+| `redeclared` | which of those a script changed after the level was saved, each with a digest of the level's declaration |
 
 **One value at a time.** A sheet looks into a struct, and into an enum that kept its
 variant, down to values it treats as one: a number, a text, a list, an option, a vector,
@@ -141,6 +149,18 @@ near plane from the player, past the far plane from the author. When a component
 refuses the merged value for a reason neither side had, the player's whole component
 comes back, and the report says `MergeRefused`. In the same way, two moves that would
 hang two entities from each other are not both kept: the level's parent stands.
+
+**A script that changed.** A game can run with newer scripts than its level was saved
+with: `Guard` gained a `mana` field, and the level's file does not know it. The sheet
+notes it. At the load, a level that still declares `Guard` as it did has not been saved
+since, so it is read as the game had read it, and the player's `mana` comes back. A
+level saved again since is right about its own fields: a value whose field it no longer
+has is left out, and reported `Dropped`.
+
+**Several versions at once.** A game can hold a level, a stamp and a copy of another
+stamp, each saved under its own version of `Guard`. None of them decides for the others:
+each value is kept under its field's name, with its own type, and the scripts running
+when the game loads read them all, as they read any older file.
 
 **A nudge is no change.** A settling body moves by less than anyone sees. A field's
 `tolerance` says how much is nothing: a tenth of a millimetre for `Transform`. It is
@@ -172,6 +192,16 @@ difference in length.
 with *m*(*l*, *w*, *l*′) = *w* for keep, *l*′ + (*w* − *l*) held to the field's type for
 relative, max(*w*, *l*′) for highest. A leaf the sheet does not hold is *L*′'s.
 
+**Declarations.** Let *D* be how a script's component is declared: *D*<sub>L</sub> in the
+level then, *D*<sub>W</sub> in the world, *D*<sub>L′</sub> in the level now. When
+*h*(*D*<sub>L′</sub>) = *h*(*D*<sub>L</sub>), the level is read under *D*<sub>W</sub>; with
+*L*′ = *L* that is the reading *S* was taken under, which the first law needs. Else a leaf
+of *S* at field *p* takes the type *D*<sub>L′</sub>(*p*), and is left out when there is
+none or the value does not fit it. Records saved under *D*<sub>1</sub> and *D*<sub>2</sub>
+are joined under *D*<sub>1</sub> ⊔ *D*<sub>2</sub>: the fields of both, one they type
+differently being of any type. Every cell of either is a cell of the join, so joining loses
+nothing.
+
 **Laws.** Up to a digest collision (about 2<sup>−128</sup> per pair), and with every tolerance 0
 for the first:
 
@@ -192,7 +222,9 @@ places, found in O(*n* log *n*) and laid in O(*n*).
 **Hierarchy.** Following parents from any entity of the result ends at a root, unless
 *L*′ itself holds a loop. A loop that the merge closes has at least one edge the sheet
 moved, since *L*′ has none; the first such entity in the level's order takes *L*′'s parent
-back. Each step gives one edge back for good, so there are at most as many steps as moves,
+back. The same holds of a scene once its imprints are laid out: a loop that goes through
+an imprint and the scene around it has at least one member the imprint moved, and that
+one goes back to the parent its stamp gives it. Each step gives one edge back for good, so there are at most as many steps as moves,
 and each costs at most the length of its loop.
 
 ## What a save keeps that a scene never does
@@ -201,12 +233,20 @@ A component says what it is through its **provenance**. Authored and
 tool-authored components are a scene's content. Runtime components — what the
 engine computes or keeps while running — are never written to a scene. A few of
 them are needed to *resume* a game rather than restart it, and declare
-themselves **resumable**:
+themselves **resumable**.
 
 A Rust component says so with `#[component(provenance = Runtime, resumable)]`:
 an audio source's `PlaybackState`, so a loaded game resumes each sound where it
-was and a sound that already played does not play again. The other resumable
-kinds are declared while the engine runs: a behavior's state companion, `Guard#state`, registered `Runtime` and resumable
+was and a sound that already played does not play again.
+
+A component can also name a function that says, entity by entity, whether there is
+anything to resume: `resumable = path`. The two that hold a simulated body do.
+`SimulatedTransform` is saved once the body lies elsewhere than the level put it, and
+`BodyMotion` when it moves: a pushed crate loads where it was left, a thrown one goes on
+flying. A crate nobody touched is not in the save at all, so moving it in the level still
+moves it in every game. See [Physics](./physics.md#what-a-game-save-keeps-of-a-body).
+
+The other resumable kinds are declared while the engine runs: a behavior's state companion, `Guard#state`, registered `Runtime` and resumable
 beside the `Guard` its script declares; and a [system](./scripting/behaviors-and-systems.md#a-system-at-a-glance)'s
 component with its companion, `Regeneration` and `Regeneration#state`.
 
@@ -264,13 +304,13 @@ snapshot refuses, so it is written compactly instead.
 let save = world.save_game(scene_id, &scene_file, SerializationGoal::SmallestFileSize)?;
 
 // Later — even after the author patched the scene — load it back.
-let report = world.load_game(&save, &scene_file)?;
+let report = world.load_game(&save, scene_id, &scene_file)?;
 for entry in &report.entries {
     log::info!("{entry}");
 }
 ```
 
-`SerializationService::save_base(&save)` reads which scene a save was taken
+`SerializationService::saved_level(&save)` reads which scene a save was taken
 against, so a loader can find the right scene file before loading.
 
 ## Next steps
@@ -279,6 +319,6 @@ against, so a loader can find the right scene file before loading.
   game saves and stamps with the real API.
 - [Serialization](./serialization.md) — records by name, persistent ids, the
   load report, encodings.
-- [Stamps](./stamps.md) — the other kind of difference a file can hold.
+- [Stamps](./stamps.md) — the other place a sheet is used: a copy over its stamp.
 - [Scripting](./scripting/index.md) — what a script's saved state is, and how a body
   resumes after an edit.

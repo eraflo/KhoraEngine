@@ -22,7 +22,9 @@ use khora_data::ecs::{
     ActiveEvents, AudioListener, Collider, EcsMaintenance, FieldKind, PackedLayout, SemanticDomain,
     Transform,
 };
-use khora_data::scene::{capture_save, capture_subtree, compose, lay_stamp, prepare_game};
+use khora_data::scene::{
+    capture_save, capture_subtree, compose, lay_stamp, prepare_game, NoStamps,
+};
 
 use super::declared_components::{attach, declare, field, field_of};
 use super::snapshot::{load_snapshot, snapshot_of};
@@ -211,15 +213,19 @@ fn a_game_save_keeps_the_markers_changed_since_its_scene() {
     mark(&mut world, back, [false, false, false]);
     mark(&mut world, back, wanted);
 
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     let expected = identified(&world, &entities);
     for unchanged in [2, 4, 5] {
         let known = expected[unchanged].0;
-        let written = save.changes.pages.iter().any(|p| p.rows.contains(&known));
-        assert!(!written, "entity {unchanged} is as the scene has it");
+        assert!(
+            !super::sheet_edits::touches(&save.sheet, known),
+            "entity {unchanged} is as the scene has it"
+        );
     }
     let mut dst = World::new();
-    let prepared = prepare_game(&mut dst, compose(&base, &save)).expect("the game loads");
+    let prepared = compose(&base, &save, &NoStamps)
+        .and_then(|record| prepare_game(&mut dst, record))
+        .expect("the game loads");
     prepared.commit(&mut dst, Identity::Keep);
     assert_marked(&dst, &expected, "the game loaded");
     assert_same_world(&world, &dst, "the game loaded");
@@ -350,11 +356,13 @@ fn a_stamp_and_a_game_load_after_their_marker_changed_domain() {
     assert_eq!(marks(&world, imprint), wanted, "the imprint's markers");
 
     let expected = identified(&world, &entities);
-    let save = capture_save(&world, AssetUUID::new(), &base).expect("saves");
+    let save = capture_save(&world, AssetUUID::new(), &base, &NoStamps).expect("saves");
     for (entity, _) in &entities {
         assert!(world.despawn(*entity));
     }
-    let prepared = prepare_game(&mut world, compose(&base, &save)).expect("the game loads");
+    let prepared = compose(&base, &save, &NoStamps)
+        .and_then(|record| prepare_game(&mut world, record))
+        .expect("the game loads");
     prepared.commit(&mut world, Identity::Keep);
     assert_marked(&world, &expected, "the game loaded");
 }

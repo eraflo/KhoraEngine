@@ -439,7 +439,12 @@ fn state_survives_as_columns() {
 
     let mut loaded = World::new();
     service
-        .load_game(&mut loaded, &save, &scene)
+        .load_game(
+            &mut loaded,
+            &save,
+            AssetUUID::new_v5("scenes/sentry.kscene"),
+            &scene,
+        )
         .expect("the game loads");
     let back = loaded.entity_with_id(id).expect("the sentry is back");
     for name in ["state", "state_fields", "timers"] {

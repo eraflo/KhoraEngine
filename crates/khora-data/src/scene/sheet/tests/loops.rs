@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::ecs::Transform;
 use crate::scene::record::EntityRef;
-use crate::scene::sheet::hierarchy::{children_of, listed as in_capture_order};
+use crate::scene::sheet::hierarchy::{children_of, listed as in_capture_order, undo_loops};
 use crate::scene::PageRecord;
+use crate::tests::rng::Rng;
 
 /// The record of entities that hold a `Parent` at most, each with what it hangs from.
 fn hanging(parents: &[(u64, Option<u64>)]) -> SceneRecord {
@@ -203,5 +204,130 @@ fn a_deep_and_a_wide_hierarchy_are_merged() {
             "the hierarchy is the player's"
         );
         assert_eq!(report, []);
+    }
+}
+
+/// Who hangs from whom, by the numbers the tests give entities.
+type Above = HashMap<u64, u64>;
+
+/// Undoes the loops `now` holds among `entities`, `moved` having hung elsewhere in
+/// `former`: the entities undone, and who hangs from whom then.
+fn undone(
+    entities: &[u64],
+    now: &[(u64, u64)],
+    moved: &[u64],
+    former: &[(u64, u64)],
+) -> (Vec<u64>, Above) {
+    let ids: Vec<PersistentId> = entities.iter().copied().map(id).collect();
+    let former: HashMap<PersistentId, PersistentId> =
+        former.iter().map(|(of, to)| (id(*of), id(*to))).collect();
+    let mut parents = now.iter().map(|(of, to)| (id(*of), id(*to))).collect();
+    let moved = moved.iter().copied().map(id).collect();
+    let undone = undo_loops(&ids, &mut parents, moved, |of| former.get(&of).copied());
+    let bits = PersistentId::to_bits;
+    (
+        undone.into_iter().map(bits).collect(),
+        parents
+            .into_iter()
+            .map(|(of, to)| (bits(of), bits(to)))
+            .collect(),
+    )
+}
+
+/// Of a loop's moves, the first listed goes back, whichever entity the loop is met from.
+#[test]
+fn the_first_move_listed_is_the_one_undone() {
+    // 1 is the root; 2 and 3 hung from it, and each was put under the other.
+    let now = [(2, 3), (3, 2), (4, 3)];
+    let former = [(2, 1), (3, 1), (4, 1)];
+    for (entities, first, other) in [([1, 2, 3, 4], 2, 3), ([4, 1, 3, 2], 3, 2)] {
+        let (undone, parents) = undone(&entities, &now, &[2, 3], &former);
+        assert_eq!(undone, [first], "{entities:?}");
+        assert_eq!(
+            parents,
+            Above::from([(first, 1), (other, first), (4, 3)]),
+            "{entities:?}: the other move stands"
+        );
+    }
+}
+
+/// Only a move is undone: one off the loop stands, and so does what no one moved.
+#[test]
+fn only_a_move_on_the_loop_is_undone() {
+    let now = [(2, 3), (3, 2), (4, 3)];
+    let former = [(3, 1), (4, 1)];
+    let (gone_back, parents) = undone(&[4, 2, 1, 3], &now, &[4, 3], &former);
+    assert_eq!(gone_back, [3], "4 hangs from the loop, and is not on it");
+    assert_eq!(parents, Above::from([(2, 3), (3, 1), (4, 3)]));
+
+    // A loop that a damaged file holds is no one's move.
+    let (gone_back, parents) = undone(&[1, 2, 3, 4], &now, &[4], &former);
+    assert_eq!(gone_back, [0; 0]);
+    assert_eq!(parents, now.into_iter().collect::<Above>());
+}
+
+/// An entity that hung from nothing is a root again, one hung from itself included.
+#[test]
+fn an_entity_that_had_no_parent_is_a_root_again() {
+    let (gone_back, parents) = undone(&[1, 2], &[(1, 2), (2, 1)], &[1], &[(2, 1)]);
+    assert_eq!(gone_back, [1]);
+    assert_eq!(parents, Above::from([(2, 1)]));
+
+    let (gone_back, parents) = undone(&[1], &[(1, 1)], &[1], &[]);
+    assert_eq!(gone_back, [1]);
+    assert_eq!(parents, Above::new());
+}
+
+/// Undone, a move can close another loop, through what was moved as well: that one is undone too.
+#[test]
+fn a_loop_an_undone_move_closes_is_undone() {
+    // 2 goes back under 3, which was put under 4, which hangs from 2.
+    let now = [(2, 5), (5, 2), (3, 4), (4, 2)];
+    let former = [(2, 3), (3, 1)];
+    let (gone_back, parents) = undone(&[1, 2, 3, 4, 5], &now, &[2, 3], &former);
+    assert_eq!(gone_back, [2, 3]);
+    assert_eq!(parents, Above::from([(2, 3), (5, 2), (3, 1), (4, 2)]));
+}
+
+/// Whatever was moved in a sound hierarchy, none of it is on a loop at the
+/// end; what no one moved hangs where it did, each move stands or is undone once.
+#[test]
+fn moves_over_a_sound_hierarchy_leave_no_loop() {
+    for seed in 1..=2_000 {
+        let mut rng = Rng::new(seed);
+        let count = 2 + rng.below(12) as u64;
+        // Each hangs from one numbered lower, so nothing is on a loop.
+        let mut former = Vec::new();
+        for of in 2..=count {
+            if rng.below(5) > 0 {
+                former.push((of, 1 + rng.below(of as usize - 1) as u64));
+            }
+        }
+        let mut now: Above = former.iter().copied().collect();
+        let moved: Vec<u64> = (1..=count).filter(|_| rng.below(2) == 0).collect();
+        for of in &moved {
+            now.insert(*of, 1 + rng.below(count as usize) as u64);
+        }
+        let mut entities: Vec<u64> = (1..=count).collect();
+        for at in 0..entities.len() {
+            entities.swap(at, rng.below(count as usize));
+        }
+
+        let pairs: Vec<(u64, u64)> = now.iter().map(|(of, to)| (*of, *to)).collect();
+        let (gone_back, parents) = undone(&entities, &pairs, &moved, &former);
+
+        let former: Above = former.into_iter().collect();
+        let once: HashSet<u64> = gone_back.iter().copied().collect();
+        assert_eq!(once.len(), gone_back.len(), "seed {seed}: {gone_back:?}");
+        assert!(gone_back.iter().all(|of| moved.contains(of)), "seed {seed}");
+        for of in 1..=count {
+            let expected = if once.contains(&of) { &former } else { &now };
+            assert_eq!(parents.get(&of), expected.get(&of), "seed {seed}: {of}");
+            let steps = std::iter::successors(Some(of), |at| parents.get(at).copied());
+            assert!(
+                steps.take(20).count() <= count as usize,
+                "seed {seed}: {of}"
+            );
+        }
     }
 }

@@ -30,7 +30,7 @@ use khora_sdk::prelude::ecs::*;
 use khora_sdk::{EditorState, GameWorld};
 
 use crate::ops::declared::{authored_rows, conformed, field_of, field_overrides, rebound_fields};
-use crate::ops::stamp_overrides::{json_overrides, rebound, reverted};
+use crate::ops::stamp_overrides::{json_overrides, overridden, rebound, reverted};
 
 use crate::project_stamps::ProjectStamps;
 use crate::project_vfs::{ProjectVfs, WriteSlot};
@@ -436,7 +436,7 @@ fn rebased_imprints(
                     // The new stamp value, with the imprint's own overrides
                     // put back on top.
                     (Some(live), Some(was), Some(is)) => {
-                        let rebased = json_overrides(&live, &was)
+                        let rebased = overridden(reg, world, member, &live, &was)
                             .iter()
                             .fold(is, |value, path| reverted(&value, &live, path));
                         if rebased != live {

@@ -18,7 +18,7 @@
 
 use serde::de::{DeserializeSeed, EnumAccess, IntoDeserializer, VariantAccess, Visitor};
 
-use super::tracer::{child, TraceError, Tracer};
+use super::tracer::{child, Choice, TraceError, Tracer};
 use super::{Fields, Format, Key, Payload};
 
 pub(super) use super::elements::Elements;
@@ -57,9 +57,13 @@ impl<'de> EnumAccess<'de> for Variant<'_, '_> {
         self,
         seed: T,
     ) -> Result<(T::Value, Self), TraceError> {
-        let index = u32::try_from(self.index).unwrap_or(u32::MAX);
-        let value = seed.deserialize(index.into_deserializer())?;
-        Ok((value, self))
+        let variant = self
+            .tracer
+            .identify(self.key, self.index, |choice| match choice {
+                Choice::At(index) => seed.deserialize(index.into_deserializer()),
+                Choice::Named(name) => seed.deserialize(name.into_deserializer()),
+            })?;
+        Ok((variant, self))
     }
 }
 

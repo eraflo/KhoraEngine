@@ -247,6 +247,9 @@ fn serialization_service_error_variants(x: &khora_io::serialization::Serializati
         khora_io::serialization::SerializationServiceError::SaveFailed(..) => {}
         khora_io::serialization::SerializationServiceError::ReadFailed(..) => {}
         khora_io::serialization::SerializationServiceError::LoadFailed(..) => {}
+        khora_io::serialization::SerializationServiceError::OtherLevel { saved, loaded } => {
+            let _: (&khora_core::asset::AssetUUID, &khora_core::asset::AssetUUID) = (saved, loaded);
+        }
     }
 }
 
@@ -891,7 +894,7 @@ fn module_serialization_paths_still_resolve() {
     let _ = khora_io::serialization::SerializationService::replace_world;
     let _ = khora_io::serialization::SerializationService::save_game;
     let _ = khora_io::serialization::SerializationService::load_game;
-    let _ = khora_io::serialization::SerializationService::save_base;
+    let _ = khora_io::serialization::SerializationService::saved_level;
     is_default::<khora_io::serialization::SerializationService>();
     let _ = type_name::<khora_io::serialization::SerializationServiceError>();
     let _ = serialization_service_error_variants

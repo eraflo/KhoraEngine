@@ -25,7 +25,7 @@ pub const SAVE_MAGIC_BYTES: [u8; 8] = *b"KHORASAV";
 ///
 /// It moves only when the file's own layout does: how a component's fields
 /// evolve is carried by the records themselves.
-pub const SCENE_FORMAT_VERSION: u8 = 2;
+pub const SCENE_FORMAT_VERSION: u8 = 3;
 const ENCODING_ID_LEN: usize = 32;
 
 /// An error that can occur when parsing a `SceneFile` from bytes.

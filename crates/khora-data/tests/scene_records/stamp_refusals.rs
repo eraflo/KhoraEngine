@@ -17,9 +17,10 @@
 
 use khora_core::asset::AssetUUID;
 use khora_data::ecs::{Name, Transform};
+use khora_data::scene::record::{ReportEntry, ReportKind};
 use khora_data::scene::{
-    capture_subtree, collapse, expand, lay_stamp, prepare, prepare_game, ImprintRecord, NoStamps,
-    SaveRecord,
+    capture_save_reporting, capture_subtree, collapse, collapse_reporting, compose, expand,
+    lay_stamp, prepare, prepare_game, ImprintRecord, NoStamps, Sheet,
 };
 
 use super::stamp_sample::*;
@@ -77,6 +78,101 @@ fn a_missing_stamp_refuses_the_whole_load() {
     assert_untouched(&world, bystander);
 }
 
+/// The entries of `report` saying an imprint was written whole: its root and why.
+fn written_whole(report: &[ReportEntry]) -> Vec<(PersistentId, &str)> {
+    report
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            ReportKind::WrittenWhole { reason } => {
+                Some((entry.entity.expect("it names the root"), reason.as_str()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// An imprint whose stamp cannot be read is written whole, and the save says so.
+///
+/// Once on its root, naming the stamp; a scene and a game save alike. The
+/// imprint whose stamp reads beside it stays a link.
+#[test]
+fn a_stamp_that_cannot_be_read_is_reported() {
+    let turret = turret();
+    let (known, lost) = (AssetUUID::new(), AssetUUID::new());
+    let library = Library::default().with(known, turret.record.clone());
+    let both = library.clone().with(lost, turret.record.clone());
+    let (mut world, bystander) = bystander_world();
+    let base = capture_world(&world).expect("captures");
+    let linked = lay_stamp(&mut world, known, &both).expect("instantiates");
+    let whole = lay_stamp(&mut world, lost, &both).expect("instantiates");
+    let (linked, whole) = (id(&world, linked), id(&world, whole));
+    let members = [
+        whole,
+        PersistentId::within(whole, turret.barrel),
+        PersistentId::within(whole, turret.sight),
+    ];
+
+    let captured = capture_world(&world).expect("captures");
+    let (scene, report) = collapse_reporting(&captured, &library, &[]).expect("collapses");
+    let (save, saved) = capture_save_reporting(&world, AssetUUID::new(), &base, &library)
+        .unwrap_or_else(|e| panic!("a lost stamp made the game unsavable: {e}"));
+
+    for (what, report, imprints, rows) in [
+        ("a scene", &report, &scene.imprints, &scene),
+        ("a game save", &saved, &save.imprints, &save.sheet.drawn),
+    ] {
+        let said = written_whole(report);
+        assert_eq!(said.len(), 1, "{what}: {report:?}");
+        assert_eq!(said[0].0, whole, "{what}: on the root");
+        assert!(
+            said[0].1.contains(&lost.to_string()),
+            "{what}: the stamp is not named: {}",
+            said[0].1
+        );
+        assert_eq!(report.len(), 1, "{what}: and nothing else: {report:?}");
+        let links: Vec<PersistentId> = imprints.iter().map(|imprint| imprint.root).collect();
+        assert_eq!(links, [linked], "{what}: the other stays a link");
+        for member in members {
+            assert!(has_row(rows, member), "{what}: {member:?} is not whole");
+        }
+    }
+
+    // Written whole, it needs no stamp to come back, and is still linked to it.
+    assert_same_world(&world, &open(&scene, &library), "the scene");
+    let mut loaded = World::new();
+    compose(&base, &save, &library)
+        .and_then(|record| prepare_game(&mut loaded, record))
+        .unwrap_or_else(|e| panic!("the game does not load: {e}"))
+        .commit(&mut loaded, Identity::Keep);
+    assert_same_world(&world, &loaded, "the game");
+    assert_eq!(name(&loaded, entity(&loaded, bystander)), "Bystander");
+
+    let (_, report) = collapse_reporting(&captured, &both, &[]).expect("collapses");
+    assert_eq!(report, [], "every stamp reads: nothing to say");
+}
+
+/// Leaving the copy out would lose it at the next save.
+#[test]
+fn a_game_whose_imprint_has_lost_its_stamp_is_refused_and_names_it() {
+    let turret = turret();
+    let stamp = AssetUUID::new();
+    let library = Library::default().with(stamp, turret.record);
+    let (mut world, _) = bystander_world();
+    let base = capture_world(&world).expect("captures");
+    lay_stamp(&mut world, stamp, &library).expect("instantiates");
+    let (save, _) =
+        capture_save_reporting(&world, AssetUUID::new(), &base, &library).expect("saves");
+    assert_eq!(save.imprints.len(), 1);
+
+    let failure = compose(&base, &save, &NoStamps).expect_err("no stamp to expand it from");
+
+    assert!(
+        failure.message.contains(&stamp.to_string()),
+        "the stamp is not named: {}",
+        failure.message
+    );
+}
+
 /// A stamp that holds itself — directly, or through another stamp — has
 /// no expansion: it is refused, not followed until the stack runs out.
 #[test]
@@ -120,15 +216,7 @@ fn a_record_that_still_links_to_stamps_is_refused_by_prepare() {
         imprints: vec![ImprintRecord {
             root,
             stamp,
-            delta: SaveRecord {
-                base: stamp,
-                order: vec![root],
-                destroyed: Vec::new(),
-                created: Vec::new(),
-                removed: Vec::new(),
-                changes: SceneRecord::default(),
-                before: SceneRecord::default(),
-            },
+            sheet: Sheet::default(),
         }],
         declared: Vec::new(),
     };

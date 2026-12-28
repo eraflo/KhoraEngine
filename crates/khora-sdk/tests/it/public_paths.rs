@@ -673,6 +673,12 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::GameWorld::inner_world_mut;
     let _ = khora_sdk::GameWorld::save_game;
     let _ = khora_sdk::GameWorld::load_game;
+    let _ = khora_sdk::GameWorld::file_load_game;
+    let _ = khora_sdk::GameWorld::take_load_outcome;
+    let _ = |refusal: khora_sdk::SerializationServiceError| match refusal {
+        khora_sdk::SerializationServiceError::OtherLevel { saved, loaded } => Some((saved, loaded)),
+        _ => None,
+    };
     is_default::<khora_sdk::GameWorld>();
     let _ = type_name::<khora_sdk::GizmoLineInstance>();
     same_type(

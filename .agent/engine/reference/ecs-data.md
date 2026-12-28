@@ -88,7 +88,11 @@ snapshot, atomic loads, game saves and stamp links.
   A record holding one describes it (`SceneRecord.declared`, `scene/declared.rs`): scenes, stamps, game saves,
   compact v3 (v2 when none), snapshot v2 (fields by name, mapped onto the live declaration on restore). Cells are
   **self-typed** (each field a serde-tagged `ScriptValue`), so the table only registers a missing component; a
-  cell is mapped by name and by value. Saves are compared under one declaration (`save::as_read(.., under)`).
+  cell is mapped by name and by value. A capture compares under the world's declaration
+  (`save::as_read(.., under)`); laying a sheet keeps the cells as the files hold them (`save::as_held`, `scene/declared_cells.rs`), so
+  records of several script versions meet with no loss and the world arbitrates at the load. A level that still declares the
+  component as when the sheet was taken (`Sheet::redeclared`, a digest) is read as the sheet declares it (`conform`); one saved
+  again since is right about its fields (`sheet/script_columns.rs`). `described` joins two declarations (`with_fields_of`).
 - **Change detection** (`ecs/tick.rs`, `world/clock.rs`, `mut_guard.rs`, `query/changed.rs`; docs
   `docs/src/concepts/change-detection{,-formal}.md`). The world clock `t` (one tick per DataSystem run and Flow
   run; `begin_run`/`end_run`; agents never write the world, so they open no run), each page column's `ColumnTicks { summary σ, floor φ, rows τ }`
@@ -131,11 +135,13 @@ snapshot, atomic loads, game saves and stamp links.
 **Records.** A world is captured page by page (`capture_world` / `capture_subtree`) as a `SceneRecord`:
 components by registered name, fields by name, entities by `PersistentId`. Memory layout never reaches a
 file. Provenance decides what a scene keeps: `Authored` + `ToolAuthored` (`ComponentRegistration::is_saved`).
-A game save additionally keeps `resumable` components.
+A game save additionally keeps `resumable` components; `resumable = path` names a `fn(&World, EntityId) -> bool`
+(`ComponentRegistration::resumes`), asked by the capture of a running game only (never by a scratch world).
 
 **`PersistentId`** — 64 bits, top bit = namespace:
 - *authored* — random 63 bits (`random_authored`), so two branches adding entities do not collide;
-- *created* — `created(n)`, numbered by the world for entities the game or code spawned;
+- *created* — `seeded(seed, n)` for entities the game or code spawned: each `World::new` draws its own seed, so two
+  sessions never give one id twice; `World::with_identity_seed` fixes it (tests, replays);
 - *within an imprint* — `within(root, inner)`: UUIDv5 over both, under the fixed `WITHIN` namespace.
   Nested imprints compose. Never change `WITHIN`.
 
@@ -201,7 +207,8 @@ with older names is named by its position in that list.
 Externally and adjacently tagged enums are read by their declared shape. The tracer reads an
 adjacently tagged enum (visitor expecting `adjacently tagged enum …`, two fields) as a map: its tag
 through `deserialize_enum`, which names the variants, so it is traced as an enum of the same variants,
-`Container::Enum`, the content of each variant its payload. A unit variant's content is read by
+`Container::Enum`, the content of each variant its payload. Which variant an older name is of is asked by name, a run each
+(`Tracer::identify`), and written `Current|Older`. A unit variant's content is read by
 `deserialize_any` expecting `unit variant …`; the writer writes none, so the tracer and the positional
 reader answer a unit (`schema::reads_unit_variant`). A value read through the tracer's
 `deserialize_identifier` leaves the trace incomplete: an identifier does not say its choices.
@@ -242,7 +249,7 @@ traced serde format of its mirror). Any fingerprint mismatch refuses the file wh
 A game save asking for `FastestLoad` is written compact. The snapshot is a same-build cache (editor
 Play/Stop, `khora-editor/src/scene_io/mod.rs`) — never a project's only copy.
 
-**Format version.** `SCENE_FORMAT_VERSION` is 2 (`khora-core/src/scene/format.rs`). Older files fail with
+**Format version.** `SCENE_FORMAT_VERSION` is 3 (`khora-core/src/scene/format.rs`); the compact layout is 4, the only one read. Older files fail with
 `SceneFileReadError::OldFormat` — the v1 readers were removed after a one-time upgrade (commit `2daeeb9`).
 `NotAScene` / `NotASave` guard the two magic headers.
 
@@ -257,35 +264,39 @@ Problems tab as `ProblemSource::Load`). A value a component's own `check` finds 
 and reported `Unusable` — judged on the value that lands (a game save's merge or a stamp override may fix it).
 `SerializationService::{load_world, replace_world}` — `replace_world` stages before despawning anything.
 
-**Game saves** (`save.rs`). A scene holds what was authored; a `SaveRecord` holds, against its `base`
-scene (`AssetUUID`), what play changed: `changes` + `before` (the scene's value when saved), `created`,
-`destroyed`, removed components, hierarchy `order`. Load (`compose_reporting` → `prepare_game`) is a
-**three-way merge** with the scene *as it is now*: only fields the game changed overwrite today's value,
-so a later scene edit reaches every value the game left alone. A scene's removal wins
-(`RemovedFromScene`). `promote` folds a save's observed values back into a scene as authored.
+**Game saves** (`save/`). A scene holds what was authored; a `SaveRecord { level, sheet, imprints }` holds what
+play changed against `level` (`AssetUUID`): a `Sheet`, and the imprints the game made, collapsed, beside it (a
+sheet never links). `capture_save_reporting(world, level, below, stamps)`; load = `compose_reporting(below, save,
+stamps)` → `prepare_game`, a **three-way merge** with the scene *as it is now*. `load_game` takes the level's id and
+refuses another level's save (`OtherLevel`). A value only the session holds over a level's: no trace in the sheet
+(`Sheet::leave_in_place`), the level's comes back, `NotSaved`.
 
 **Sheets** (`sheet/`). `Sheet::between(below, now)` / `Sheet::over(below)`: records in, records out, no World; both
-records as this build reads them, entities in capture order. Game saves and imprints are not on it yet. A *leaf*
+records as this build reads them, entities in capture order. Game saves and imprints are both sheets. A *leaf*
 is compared as one value: anything but a struct or a same-variant enum that holds named values (`leaves.rs`);
 math structs, `Gauge` and `whole` fields are leaves, newtypes are looked through. A trait column keeps the
 level's `Digest`: unchanged, the sheet's value comes back exactly; changed, the rule decides (`merging.rs`:
 `merge = …`, or the type's own: `Gauge`, `Counter`, `Best` of `khora_core::merge`). A merged component whose
 `check` finds a problem neither side had is the sheet's, whole (`witnesses`, `MergeRefused`). A digest's tags
-(`record/digest.rs`) will be in files: never renumber them. A new math type that is saved goes in `WHOLE_STRUCTS`.
+(`record/digest.rs`) are in files: never renumber them. A sheet from a file goes through `read_over` (`reading.rs`):
+each piece is put into the level's component, read whole by today's type, taken out again (`names_today.rs` follows
+`formerly`). `was` is kept for a rule that computes and for a value naming an entity (its digest is taken again when
+an imprint is copied, `stamp/rekey.rs`). `steps_to_leaf` cuts an inspector path at its leaf. A new math type that is saved goes in `WHOLE_STRUCTS`.
 
 **Stamp links** (`stamp/`). An imprint root carries `Imprint { stamp: AssetUUID }`
 (`ToolAuthored`); members are keyed `within(root, inner)`. A record keeps an imprint as an
-`ImprintRecord { root, stamp, delta: SaveRecord }` — `collapse` on save, `expand` on load (the stamp as
-it is now, then the delta on top). A linked scene needs a `StampSource` (`AssetStamps` reads them
+`ImprintRecord { root, stamp, sheet: Sheet }` — `collapse` on save, `expand` on load (the stamp as
+it is now, then the sheet on top). Its `orders` are of the whole scene (`stamp/siblings.rs`), restored once for all
+imprints. A linked scene needs a `StampSource` (`AssetStamps` reads them
 through `AssetService`); without one, `NoStamps` makes the load fail, and saves are written expanded. A
-missing stamp or a stamp containing itself refuses the load; an unreadable stamp at save time is saved
-expanded with its link kept. A `.kstamp` is a compact scene file of the subtree (`serialize_subtree`,
+missing stamp or a stamp containing itself refuses the load; an imprint whose stamp is unreadable at save time is
+written whole, its link kept, reported `WrittenWhole` (`collapse_reporting`). A `.kstamp` is a compact scene file of the subtree (`serialize_subtree`,
 `serialize_stamp` — never a link to itself). Spawn with `lay_stamp` (linked) or
 `instantiate_subtree`.
 
 **Inspector overrides** (apply / revert). Data side: `stamp/overrides.rs` (`imprint_of`, `stamp_world`,
 `apply_to_stamp`, `StampApply`). Editor side: `khora-editor/src/ops/stamp_overrides/mod.rs`
-(`json_overrides`, `reverted`, `revert_imprint`) and `commands/stamp.rs`. The root's `translation` /
+(`json_overrides`, `overridden` — cut at the leaf a file merges as one —, `reverted`, `revert_imprint`) and `commands/stamp.rs`. The root's `translation` /
 `rotation` and the `Imprint` link are never overrides. UX: [`editor-ui-ux.md`](./editor-ui-ux.md).
 
 ## Traps

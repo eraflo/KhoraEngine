@@ -26,6 +26,7 @@ pub(crate) mod asset_kinds;
 pub mod capture;
 mod commit;
 pub mod declared;
+mod declared_cells;
 pub mod encoding;
 mod entity_refs;
 pub mod file;
@@ -34,6 +35,7 @@ mod kept;
 pub mod load_catalog;
 pub mod loading;
 mod page_plan;
+mod pages;
 pub mod positional;
 pub mod record;
 mod resolver;
@@ -65,14 +67,16 @@ pub use load_catalog::{CatalogDeclared, LoadCatalog};
 pub use retired::{is_retired, RetiredComponent};
 pub use save::{
     about_what_loads, capture_save, capture_save_reporting, compose, compose_reporting,
-    prepare_game, prepare_game_with, promote, read_save_file, write_save_file, RemovedComponents,
-    SaveRecord,
+    prepare_game, prepare_game_with, read_save_file, write_save_file, SaveRecord,
 };
 pub use scene_record::{ImprintRecord, PageRecord, SceneRecord};
-pub use sheet::{ChildOrder, Digest, LeafPath, LeafStep, Placed, Sheet, TraitColumn};
+pub use sheet::{
+    steps_to_leaf, ChildOrder, Digest, LeafPath, LeafStep, Placed, Redeclared, RemovedComponents,
+    Sheet, TraitColumn,
+};
 pub use stamp::{
-    apply_to_stamp, apply_to_stamp_reporting, collapse, copy_subtree, expand, expand_reporting,
-    imprint_of, instantiate_subtree, lay_stamp, lay_stamp_at, serialize_stamp,
+    apply_to_stamp, apply_to_stamp_reporting, collapse, collapse_reporting, copy_subtree, expand,
+    expand_reporting, imprint_of, instantiate_subtree, lay_stamp, lay_stamp_at, serialize_stamp,
     serialize_stamp_reporting, serialize_subtree, serialize_subtree_reporting, stamp_world,
     ImprintOf, NoStamps, StampApply, StampAsset, StampCatalog, StampLibrary, StampSource,
 };

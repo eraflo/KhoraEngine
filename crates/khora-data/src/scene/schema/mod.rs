@@ -63,7 +63,8 @@ pub(crate) type Key = (&'static str, &'static str);
 /// The text, with no spaces: primitives by name (`bool`, `i8` … `u64`, `f32`,
 /// `f64`, `char`, `string`, `bytes`, `unit`); `option<T>`, `seq<T>`, `map<K,V>`,
 /// `tuple(T,U)`; `struct Name{a:T}`, `struct Name`, `struct Name(T,U)`;
-/// `enum Name{A,B(T),C(T,U),D{x:T}}` in declaration order; a value writing its
+/// `enum Name{A,B(T),C(T,U),D{x:T}}` in declaration order, or
+/// `enum Name{A,B,Older}(,(T))` when a variant has older names; a value writing its
 /// own record that names an asset, `struct Name<kind#local>(T)`, its local
 /// source's schema fingerprint in hex. A recursive type met again while it is
 /// being written is its name alone. The text, and so the fingerprint, is the
@@ -261,22 +262,32 @@ impl Schema {
                 write!(f, "struct {name}<{}#{local:016x}>", kind.name())?;
                 self.write_list(f, std::slice::from_ref(held), open)
             }
-            Container::Enum(variants) => {
+            Container::Enum { names, payloads } => {
                 write!(f, "enum {name}{{")?;
-                for (index, (variant, payload)) in variants.iter().enumerate() {
+                for (index, (names, payload)) in names.iter().zip(payloads).enumerate() {
                     if index > 0 {
                         f.write_str(",")?;
                     }
-                    f.write_str(variant)?;
-                    match payload {
-                        Some(Payload::Unit) => {}
-                        Some(Payload::Tuple(items)) => self.write_list(f, items, open)?,
-                        Some(Payload::Struct(fields)) => self.write_fields(f, fields, open)?,
-                        None => f.write_str("?")?,
-                    }
+                    f.write_str(&names.join("|"))?;
+                    self.write_payload(f, payload.as_ref(), open)?;
                 }
                 f.write_str("}")
             }
+        }
+    }
+
+    /// Writes what a variant carries: nothing for a unit variant, `?` for one not traced.
+    fn write_payload(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        payload: Option<&Payload>,
+        open: &mut Vec<Key>,
+    ) -> fmt::Result {
+        match payload {
+            Some(Payload::Unit) => Ok(()),
+            Some(Payload::Tuple(items)) => self.write_list(f, items, open),
+            Some(Payload::Struct(fields)) => self.write_fields(f, fields, open),
+            None => f.write_str("?"),
         }
     }
 

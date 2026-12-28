@@ -22,6 +22,11 @@ use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::{read_scene_file, write_scene_file, TextEncoding};
 use khora_io::serialization::SerializationService;
 
+/// The name the level of these tests is known by.
+fn level() -> AssetUUID {
+    AssetUUID::new_v5("scenes/level.kscene")
+}
+
 /// **A designer edit reaches what the game left alone, whatever the scene's
 /// encoding.** The game moves the guard; the designer later renames the
 /// bystander, which the game never touched. Loading the save over the edited
@@ -46,7 +51,7 @@ fn a_designer_edit_reaches_an_untouched_entity_whatever_the_base_encoding() {
             .expect("placed")
             .translation = Vec3::new(0.0, 0.0, 5.0);
         let save = service
-            .save_game(&world, AssetUUID::new(), &base_file, goal)
+            .save_game(&world, level(), &base_file, goal)
             .expect("the game saves");
 
         let mut editor = World::new();
@@ -59,7 +64,7 @@ fn a_designer_edit_reaches_an_untouched_entity_whatever_the_base_encoding() {
 
         let mut loaded = World::new();
         service
-            .load_game(&mut loaded, &save, &edited_file)
+            .load_game(&mut loaded, &save, level(), &edited_file)
             .expect("the game loads");
         let back = loaded.entity_with_id(bystander_id).expect("there");
         assert_eq!(
@@ -87,7 +92,7 @@ fn load_game_over_a_damaged_text_base_is_refused() {
     let save = service
         .save_game(
             &world,
-            AssetUUID::new(),
+            level(),
             &base_file,
             SerializationGoal::LongTermStability,
         )
@@ -107,7 +112,7 @@ fn load_game_over_a_damaged_text_base_is_refused() {
     );
 
     let mut loaded = World::new();
-    if let Ok(report) = service.load_game(&mut loaded, &save, &damaged) {
+    if let Ok(report) = service.load_game(&mut loaded, &save, level(), &damaged) {
         panic!(
             "a game loaded over a damaged scene: {} entities, report {report:?}",
             loaded.iter_entities().count()
@@ -138,7 +143,7 @@ fn three_save_generations_against_one_base_load_the_last_world() {
     let mut save = service
         .save_game(
             &world,
-            AssetUUID::new(),
+            level(),
             &base_file,
             SerializationGoal::EditorInterchange,
         )
@@ -146,7 +151,7 @@ fn three_save_generations_against_one_base_load_the_last_world() {
     for run in 0..3 {
         let mut playing = World::new();
         service
-            .load_game(&mut playing, &save, &base_file)
+            .load_game(&mut playing, &save, level(), &base_file)
             .unwrap_or_else(|e| panic!("run {run}: {e}"));
         let living: Vec<_> = playing.iter_entities().collect();
         if let Some(first) = living.first() {
@@ -161,7 +166,7 @@ fn three_save_generations_against_one_base_load_the_last_world() {
         save = service
             .save_game(
                 &playing,
-                AssetUUID::new(),
+                level(),
                 &base_file,
                 SerializationGoal::EditorInterchange,
             )
@@ -169,7 +174,7 @@ fn three_save_generations_against_one_base_load_the_last_world() {
 
         let mut loaded = World::new();
         service
-            .load_game(&mut loaded, &save, &base_file)
+            .load_game(&mut loaded, &save, level(), &base_file)
             .unwrap_or_else(|e| panic!("run {run}: {e}"));
         let names = |world: &World| {
             let mut names: Vec<(String, u32)> = world

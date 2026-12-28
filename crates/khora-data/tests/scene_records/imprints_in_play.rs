@@ -21,13 +21,21 @@ use std::collections::{BTreeSet, HashSet};
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::EntityReserver;
+use khora_core::math::{Quat, Vec3};
+use khora_core::renderer::light::{LightType, PointLight};
 use khora_core::script::ScriptValue;
 use khora_core::Runtime;
-use khora_data::ecs::{Imprint, Name, Transform};
+use khora_data::ecs::{
+    AssetRef, AudioSource, Imprint, Light, Name, PlaybackState, SimulatedTransform, Transform,
+};
 use khora_data::flow::{Flow, FlowContext, StampCatalogFlow, StampCatalogView};
-use khora_data::scene::{lay_stamp_at, NoStamps, StampCatalog};
+use khora_data::scene::{
+    capture_save, compose, lay_stamp_at, prepare_game, read_save_file, write_save_file, NoStamps,
+    SaveRecord, StampCatalog,
+};
 
 use super::declared_components::field_of;
+use super::sheet_edits::names_in;
 use super::stamp_sample::*;
 use super::*;
 
@@ -352,47 +360,232 @@ fn a_damaged_stamp_leaves_its_reserved_id_usable() {
     assert_eq!(world.iter_entities().count(), 4, "the level and the turret");
 }
 
+/// A turret made in play over a level of one entity.
+struct InPlay {
+    world: World,
+    turret: Turret,
+    stamp: AssetUUID,
+    library: Library,
+    base: SceneRecord,
+    level: EntityId,
+    imprint: PersistentId,
+}
+
+impl InPlay {
+    fn new() -> Self {
+        let turret = turret();
+        let stamp = AssetUUID::new();
+        let library = Library::default().with(stamp, turret.record.clone());
+        let mut world = World::new();
+        let level = world.spawn((Transform::identity(), Name::new("Level")));
+        world.mark_authored(level).expect("authored");
+        let base = save(&world, &library);
+        let root = world.reserver().reserve();
+        lay_stamp_at(&mut world, root, stamp, &library).expect("the turret instantiates");
+        let imprint = id(&world, root);
+        Self {
+            world,
+            turret,
+            stamp,
+            library,
+            base,
+            level,
+            imprint,
+        }
+    }
+
+    /// The member the stamp knows as `inner`.
+    fn member(&self, inner: PersistentId) -> EntityId {
+        entity(&self.world, PersistentId::within(self.imprint, inner))
+    }
+
+    fn saved(&self) -> SaveRecord {
+        capture_save(&self.world, AssetUUID::new(), &self.base, &self.library)
+            .unwrap_or_else(|e| panic!("the game does not save: {e}"))
+    }
+
+    /// The game of `save` loaded again, its stamps read from `library`.
+    fn reopened(&self, save: &SaveRecord, library: &Library) -> World {
+        let mut loaded = World::new();
+        compose(&self.base, save, library)
+            .and_then(|record| prepare_game(&mut loaded, record))
+            .unwrap_or_else(|e| panic!("the game does not load: {e}"))
+            .commit(&mut loaded, Identity::Keep);
+        loaded
+    }
+
+    /// The library once the stamp's author renamed the sight, switched the
+    /// light off and hung a scope under the root; and the scope's id.
+    fn corrected(&self) -> (Library, PersistentId) {
+        let (record, scope) = edited(&self.turret.record, |stamp| {
+            let sight = entity(stamp, self.turret.sight);
+            stamp.get_mut::<Name>(sight).expect("named").0 = "Sight Mk2".into();
+            let root = entity(stamp, self.turret.root);
+            stamp.get_mut::<Light>(root).expect("lit").enabled = false;
+            let scope = stamp.spawn((Transform::identity(), Name::new("Scope")));
+            stamp.set_parent(scope, Some(root));
+            stamp.mark_authored(scope).expect("authored")
+        });
+        (Library::default().with(self.stamp, record), scope)
+    }
+}
+
 /// **An imprint made in play survives a game save**: saved against the
 /// scene it was made in and loaded again, its root keeps its created
 /// identity and its link, its members their ids within it — and an imprint
 /// made after the load takes another identity.
 #[test]
 fn an_imprint_made_in_play_survives_a_game_save() {
-    use khora_data::scene::{capture_save, compose, prepare_game};
+    let game = InPlay::new();
+    let mut loaded = game.reopened(&game.saved(), &game.library);
 
-    let turret = turret();
-    let stamp = AssetUUID::new();
-    let library = Library::default().with(stamp, turret.record.clone());
-    let mut world = World::new();
-    let level = world.spawn((Transform::identity(), Name::new("Level")));
-    world.mark_authored(level).expect("authored");
-    let base = save(&world, &library);
-    let root = world.reserver().reserve();
-    lay_stamp_at(&mut world, root, stamp, &library).expect("the turret instantiates");
-    let imprint = id(&world, root);
-
-    let saved = capture_save(&world, AssetUUID::new(), &base)
-        .unwrap_or_else(|e| panic!("the game saves: {e}"));
-    let mut loaded = World::new();
-    prepare_game(&mut loaded, compose(&base, &saved))
-        .unwrap_or_else(|e| panic!("the game loads: {e}"))
-        .commit(&mut loaded, Identity::Keep);
-
-    let back = entity(&loaded, imprint);
+    let back = entity(&loaded, game.imprint);
     assert_eq!(name(&loaded, back), "Turret");
+    let stamp = game.stamp;
     assert_eq!(loaded.get::<Imprint>(back), Some(&Imprint { stamp }));
-    let barrel = entity(&loaded, PersistentId::within(imprint, turret.barrel));
-    assert_eq!(parent(&loaded, barrel), Some(back));
-    assert_eq!(loaded.iter_entities().count(), 4);
+    let barrel = PersistentId::within(game.imprint, game.turret.barrel);
+    assert_eq!(parent(&loaded, entity(&loaded, barrel)), Some(back));
+    assert_same_world(&game.world, &loaded, "the game loaded");
 
     let again = loaded.reserver().reserve();
-    lay_stamp_at(&mut loaded, again, stamp, &library).expect("another instantiates");
+    lay_stamp_at(&mut loaded, again, stamp, &game.library).expect("another instantiates");
     assert_ne!(
         id(&loaded, again),
-        imprint,
+        game.imprint,
         "two imprints share an identity"
     );
     assert_eq!(loaded.iter_entities().count(), 7);
+}
+
+/// **A game save keeps an imprint made in play as a link**, not a copy: beside its
+/// sheet, which lists the root and no value of any member.
+#[test]
+fn a_game_save_links_an_imprint_made_in_play_to_its_stamp() {
+    let game = InPlay::new();
+    let save = game.saved();
+
+    let [link] = save.imprints.as_slice() else {
+        panic!("one imprint was made: {:?}", save.imprints);
+    };
+    assert_eq!((link.root, link.stamp), (game.imprint, game.stamp));
+    assert!(link.sheet.is_empty(), "left as laid: {:?}", link.sheet);
+    assert_eq!(save.sheet.drawn.entities, [game.imprint]);
+    assert_eq!(save.sheet.drawn.pages, [], "no value is copied");
+}
+
+/// A stamp corrected after the save reaches the imprint the game made of it,
+/// which keeps what the game did to it.
+#[test]
+fn an_imprint_made_in_play_follows_its_corrected_stamp() {
+    let mut game = InPlay::new();
+    let barrel = game.member(game.turret.barrel);
+    game.world.get_mut::<Name>(barrel).expect("named").0 = "Barrel, bent".into();
+    let root = entity(&game.world, game.imprint);
+    assert!(game.world.set_parent(root, Some(game.level)));
+    let flag = game.world.spawn((Transform::identity(), Name::new("Flag")));
+    assert!(game.world.set_parent(flag, Some(barrel)));
+    let flag = id(&game.world, flag);
+    let save = game.saved();
+    let (corrected, scope) = game.corrected();
+
+    for (encoding, codec) in every_encoding() {
+        let file = write_save_file(&save, codec).expect("writes");
+        let read = read_save_file(&file).unwrap_or_else(|e| panic!("{encoding}: {e}"));
+        let loaded = game.reopened(&read, &corrected);
+
+        let within = |inner| entity(&loaded, PersistentId::within(game.imprint, inner));
+        let root = entity(&loaded, game.imprint);
+        assert_eq!(name(&loaded, within(game.turret.sight)), "Sight Mk2");
+        assert!(!loaded.get::<Light>(root).expect("lit").enabled);
+        assert_eq!(parent(&loaded, within(scope)), Some(root), "{encoding}");
+
+        let barrel = within(game.turret.barrel);
+        assert_eq!(name(&loaded, barrel), "Barrel, bent", "{encoding}");
+        assert_eq!(parent(&loaded, entity(&loaded, flag)), Some(barrel));
+        let level = entity(&loaded, id(&game.world, game.level));
+        assert_eq!(parent(&loaded, root), Some(level), "{encoding}");
+        assert_eq!(loaded.iter_entities().count(), 1 + 3 + 2, "{encoding}");
+    }
+}
+
+/// A member of an imprint the game made goes on where it was: its sound where
+/// it had come to, its body where the simulation put it.
+#[test]
+fn an_imprint_made_in_play_keeps_its_running_state() {
+    let mut game = InPlay::new();
+    let bell = AssetUUID::new_v5("sounds/bell.wav");
+    let playing = PlaybackState::at(bell, 1234.5);
+    let pushed = SimulatedTransform::from_parts(Vec3::new(9.0, 0.5, 1.0), Quat::IDENTITY);
+    let barrel = game.member(game.turret.barrel);
+    let sight = game.member(game.turret.sight);
+    let world = &mut game.world;
+    world
+        .add_component(barrel, AudioSource::new(AssetRef::Asset(bell)))
+        .expect("attaches");
+    world.add_component(barrel, playing.clone()).expect("plays");
+    world.add_component(sight, pushed).expect("simulated");
+
+    let save = game.saved();
+    assert_eq!(save.imprints.len(), 1, "it is still a link");
+    let scene = khora_data::scene::collapse(
+        &capture_world(&game.world).expect("captures"),
+        &game.library,
+    )
+    .expect("collapses");
+    let kept = names_in(&scene.imprints[0].sheet);
+    assert!(
+        !kept.contains("PlaybackState") && !kept.contains("SimulatedTransform"),
+        "a scene never holds a running state: {kept:?}"
+    );
+
+    let (corrected, _) = game.corrected();
+    for library in [&game.library, &corrected] {
+        let loaded = game.reopened(&save, library);
+        let within = |inner| entity(&loaded, PersistentId::within(game.imprint, inner));
+        let (barrel, sight) = (within(game.turret.barrel), within(game.turret.sight));
+        assert_eq!(loaded.get::<PlaybackState>(barrel), Some(&playing));
+        assert!(loaded.get::<AudioSource>(barrel).is_some());
+        assert_eq!(loaded.get::<SimulatedTransform>(sight), Some(&pushed));
+    }
+}
+
+/// A tower the game made is one link, its nested turret part of its
+/// differences; a correction of the turret's stamp reaches it through the tower's.
+#[test]
+fn a_nested_imprint_made_in_play_follows_the_inner_stamp() {
+    let mut game = InPlay::new();
+    let tower = tower(game.stamp, &game.library);
+    let tower_stamp = AssetUUID::new();
+    let library = game.library.clone().with(tower_stamp, tower.record.clone());
+    game.library = library;
+    let root = game.world.reserver().reserve();
+    lay_stamp_at(&mut game.world, root, tower_stamp, &game.library).expect("instantiates");
+    let root = id(&game.world, root);
+    let nested = PersistentId::within(root, tower.turret_root);
+    let turret_root = entity(&game.world, nested);
+    let ranged = |light: &Light| match &light.light_type {
+        LightType::Point(point) => point.range,
+        other => panic!("a turret holds a point light, not {other:?}"),
+    };
+    let point = PointLight {
+        range: 77.0,
+        ..PointLight::default()
+    };
+    let lit = Light::new(LightType::Point(point));
+    assert!(game.world.set_component(turret_root, lit));
+
+    let save = game.saved();
+    let roots: HashSet<PersistentId> = save.imprints.iter().map(|link| link.root).collect();
+    let made = HashSet::from([game.imprint, root]);
+    assert_eq!(roots, made, "the nested one is no link");
+    let (corrected, _) = game.corrected();
+    let loaded = game.reopened(&save, &corrected.with(tower_stamp, tower.record));
+
+    let sight = PersistentId::within(nested, game.turret.sight);
+    assert_eq!(name(&loaded, entity(&loaded, sight)), "Sight Mk2");
+    let light = loaded.get::<Light>(entity(&loaded, nested)).expect("lit");
+    assert!(!light.enabled, "the stamp's correction");
+    assert_eq!(ranged(light), 77.0, "what the game changed");
 }
 
 /// The time `spawns` script stamp spawns of a one-entity stamp take in a

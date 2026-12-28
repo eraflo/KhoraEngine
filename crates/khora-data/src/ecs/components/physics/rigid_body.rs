@@ -16,6 +16,8 @@ use khora_core::math::Vec3;
 use khora_core::physics::{BodyType, RigidBodyHandle};
 use khora_macros::Component;
 
+use super::BodyOrigin;
+
 /// A body the physics simulation moves: dynamic, static or kinematic.
 #[derive(Debug, Clone, Component)]
 #[component(domain = Physics)]
@@ -23,6 +25,9 @@ pub struct RigidBody {
     /// The physics provider's handle, set while the body exists there; not saved.
     #[component(skip)]
     pub handle: Option<RigidBodyHandle>,
+    /// Whether code made the body or a record gave it; not saved.
+    #[component(skip)]
+    pub origin: BodyOrigin,
     /// How the body moves: by forces (dynamic), never (static), or by code (kinematic).
     pub body_type: BodyType,
     /// The mass, in kilograms; only a dynamic body uses it.
@@ -42,6 +47,7 @@ impl Default for RigidBody {
     fn default() -> Self {
         Self {
             handle: None,
+            origin: BodyOrigin::Made,
             body_type: BodyType::Dynamic,
             mass: 1.0,
             ccd_enabled: false,
@@ -56,6 +62,7 @@ impl RigidBody {
     pub fn new_dynamic(mass: f32) -> Self {
         Self {
             handle: None,
+            origin: BodyOrigin::Made,
             body_type: BodyType::Dynamic,
             mass,
             ccd_enabled: false,
@@ -68,6 +75,7 @@ impl RigidBody {
     pub fn new_static() -> Self {
         Self {
             handle: None,
+            origin: BodyOrigin::Made,
             body_type: BodyType::Static,
             mass: 0.0,
             ccd_enabled: false,

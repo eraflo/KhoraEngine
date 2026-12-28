@@ -34,6 +34,7 @@ fn body_with(provider: &mut dyn PhysicsProvider, rotation: Quat) -> Quat {
         angular_velocity: Vec3::ZERO,
         mass: 0.0,
         ccd_enabled: false,
+        asleep: false,
     });
     provider.step(1.0 / 60.0);
     provider.get_body_transform(handle).1

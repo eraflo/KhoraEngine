@@ -20,7 +20,7 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
 use super::child_order::place;
-use super::hierarchy::{children_of, listed, named_by, PARENT};
+use super::hierarchy::{children_of, listed, named_by, undo_loops, PARENT};
 use super::leaves::{leaf_mut, walk};
 use super::merging::Merging;
 use super::tolerance::is_a_nudge;
@@ -28,14 +28,26 @@ use super::{Sheet, TraitColumn};
 use crate::ecs::{Parent, SerializableParent};
 use crate::scene::component_registration::{registration_named, ComponentRegistration};
 use crate::scene::declared::described;
+use crate::scene::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::{
     same, to_record, Digest, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
     ReportEntry, ReportKind,
 };
-use crate::scene::save::{component, components_of, owned, Components, Pages};
 use crate::scene::scene_record::SceneRecord;
 
 impl Sheet {
+    /// Returns the entities the sheet hangs from another than the level does, or makes.
+    pub(in crate::scene) fn hung(&self) -> impl Iterator<Item = PersistentId> + '_ {
+        let columns = self.traits.iter();
+        let hung = columns.filter(|column| column.component == PARENT);
+        let given = self.added.pages.iter();
+        let given = given.filter(|page| page.components.iter().any(|name| name == PARENT));
+        hung.flat_map(|column| &column.rows)
+            .chain(given.flat_map(|page| &page.rows))
+            .chain(&self.drawn.entities)
+            .copied()
+    }
+
     /// Returns `below` with the sheet laid over it, and what the two disagreed on.
     ///
     /// `below` is a record as this build reads it, entities in capture order;
@@ -61,7 +73,12 @@ impl Sheet {
             pages.push(*id, laying.held.remove(id).unwrap_or_default());
         }
         // The last one wins: a component is what the level declares today.
-        let declared = [&self.drawn.declared, &self.added.declared, &below.declared];
+        let declared = [
+            &self.declared,
+            &self.drawn.declared,
+            &self.added.declared,
+            &below.declared,
+        ];
         let record = SceneRecord {
             entities,
             imprints: Vec::new(),
@@ -75,7 +92,7 @@ impl Sheet {
 /// Reads each entity as one of its own, so a check that compares two tells them apart.
 ///
 /// No world holds them: the value is read to be checked, never kept.
-struct Apart;
+pub(super) struct Apart;
 
 impl ReferenceReader for Apart {
     fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {
@@ -278,23 +295,7 @@ impl<'r> Laying<'r> {
                 refused.push((id, name));
             }
         }
-        self.refuse(&refused);
-    }
-
-    /// Says the merges of these components were refused, in place of what else was said of them.
-    fn refuse(&mut self, refused: &[(PersistentId, &str)]) {
-        if refused.is_empty() {
-            return;
-        }
-        let whole: HashSet<(PersistentId, &str)> = refused.iter().copied().collect();
-        self.report.retain(|entry| {
-            let place = entry.entity.zip(entry.component.as_deref());
-            place.is_none_or(|place| !whole.contains(&place))
-        });
-        let kind = ReportKind::MergeRefused;
-        let refusals = refused.iter();
-        self.report
-            .extend(refusals.map(|(id, name)| about(*id, Some(name), kind.clone())));
+        refuse(&mut self.report, &refused);
     }
 
     /// Undoes the moves that close a loop, drops what hangs from an erased
@@ -311,82 +312,46 @@ impl<'r> Laying<'r> {
             })
             .filter(|(_, parent)| self.held.contains_key(parent) || self.erased.contains(parent))
             .collect();
-        let ranks: HashMap<PersistentId, usize> = self
-            .level_entities
-            .iter()
-            .enumerate()
-            .map(|(rank, id)| (*id, rank))
-            .collect();
-
-        let mut moved = self.moved();
-        moved.retain(|id| ranks.contains_key(id));
+        let of_level: HashSet<PersistentId> = self.level_entities.iter().copied().collect();
+        let moved = self.sheet.hung().filter(|id| of_level.contains(id));
+        let undone = undo_loops(&self.entities, &mut parents, moved.collect(), |id| {
+            named_by(component(self.level.get(&id)?, PARENT)?)
+                .filter(|parent| self.held.contains_key(parent) || self.erased.contains(parent))
+        });
+        for entity in &undone {
+            self.take_back_parent(*entity);
+        }
 
         // Whether each entity goes with an erased one, once known.
         let mut gone: HashMap<PersistentId, bool> =
             self.erased.iter().map(|id| (*id, true)).collect();
-        let mut taken_back = Vec::new();
-        for start in self.entities.clone() {
-            let mut chain: Vec<PersistentId> = Vec::new();
-            let mut on_chain: HashMap<PersistentId, usize> = HashMap::new();
-            let mut at = Some(start);
+        for start in &self.entities {
+            let mut chain = HashSet::new();
+            let mut at = Some(*start);
             let fate = loop {
                 let Some(id) = at else { break false };
                 if let Some(known) = gone.get(&id) {
                     break *known;
                 }
-                if let Some(from) = on_chain.get(&id) {
-                    let closing = (*from..chain.len())
-                        .filter(|index| moved.contains(&chain[*index]))
-                        .min_by_key(|index| ranks.get(&chain[*index]));
-                    // A loop no move closes is the level's own, left as it is.
-                    let Some(closing) = closing else { break false };
-                    // The chain up to it stands; it goes on from its new parent.
-                    for undone in chain.drain(closing + 1..) {
-                        on_chain.remove(&undone);
-                    }
-                    let closing = chain[closing];
-                    moved.remove(&closing);
-                    taken_back.push((closing, PARENT));
-                    at = self.take_back_parent(closing, &mut parents);
-                    continue;
+                // A loop the level itself holds hangs from nothing erased.
+                if !chain.insert(id) {
+                    break false;
                 }
-                on_chain.insert(id, chain.len());
-                chain.push(id);
                 at = parents.get(&id).copied();
             };
             gone.extend(chain.into_iter().map(|id| (id, fate)));
         }
 
-        self.refuse(&taken_back);
+        let taken_back: Vec<_> = undone.into_iter().map(|id| (id, PARENT)).collect();
+        refuse(&mut self.report, &taken_back);
         self.entities.retain(|id| !gone[id]);
         self.held.retain(|id, _| !gone[id]);
         self.say_lost(&gone);
         parents
     }
 
-    /// Returns the entities the sheet hung from another, or made where they are.
-    fn moved(&self) -> HashSet<PersistentId> {
-        let columns = self.sheet.traits.iter();
-        let given = self.sheet.added.pages.iter();
-        columns
-            .filter(|column| column.component == PARENT)
-            .flat_map(|column| &column.rows)
-            .chain(
-                given
-                    .filter(|page| page.components.iter().any(|name| name == PARENT))
-                    .flat_map(|page| &page.rows),
-            )
-            .chain(&self.sheet.drawn.entities)
-            .copied()
-            .collect()
-    }
-
-    /// Hangs `entity` from what the level hangs it from again, and returns that parent.
-    fn take_back_parent(
-        &mut self,
-        entity: PersistentId,
-        parents: &mut HashMap<PersistentId, PersistentId>,
-    ) -> Option<PersistentId> {
+    /// Hangs `entity` from what the level hangs it from again.
+    fn take_back_parent(&mut self, entity: PersistentId) {
         let today = self
             .level
             .get(&entity)
@@ -395,14 +360,6 @@ impl<'r> Laying<'r> {
             held.retain(|(name, _)| name != PARENT);
             held.extend(today.map(|parent| (PARENT.to_owned(), parent.clone())));
         }
-        let parent = today
-            .and_then(named_by)
-            .filter(|parent| self.held.contains_key(parent) || self.erased.contains(parent));
-        match parent {
-            Some(parent) => parents.insert(entity, parent),
-            None => parents.remove(&entity),
-        };
-        parent
     }
 
     /// Says which entities the sheet made or changed went with an erased one,
@@ -434,13 +391,33 @@ impl<'r> Laying<'r> {
 }
 
 /// Returns an entry on a whole component of `entity`, or on the entity itself.
-fn about(entity: PersistentId, component: Option<&str>, kind: ReportKind) -> ReportEntry {
+pub(in crate::scene) fn about(
+    entity: PersistentId,
+    component: Option<&str>,
+    kind: ReportKind,
+) -> ReportEntry {
     ReportEntry {
         entity: Some(entity),
         component: component.map(str::to_owned),
         path: String::new(),
         kind,
     }
+}
+
+/// Says in `report` that the merges of these components were refused, in place of what
+/// else was said of them.
+pub(in crate::scene) fn refuse(report: &mut Vec<ReportEntry>, refused: &[(PersistentId, &str)]) {
+    if refused.is_empty() {
+        return;
+    }
+    let whole: HashSet<(PersistentId, &str)> = refused.iter().copied().collect();
+    report.retain(|entry| {
+        let place = entry.entity.zip(entry.component.as_deref());
+        place.is_none_or(|place| !whole.contains(&place))
+    });
+    let refusal =
+        |(id, name): &(PersistentId, &str)| about(*id, Some(name), ReportKind::MergeRefused);
+    report.extend(refused.iter().map(refusal));
 }
 
 /// Returns a `Parent` component written as a save writes it, naming what `parent` refers to.

@@ -170,7 +170,9 @@ fn compact_decode_at_the_depth_a_capture_accepts_fits_a_1_mib_stack() {
 /// free one is kept; later spawns take none of them.
 #[test]
 fn keep_beside_mixed_collisions_gives_way_by_kind() {
-    let mut src = World::new();
+    // One seed: both worlds number their entities alike.
+    const SEED: u64 = 0x1d_5eed;
+    let mut src = World::with_identity_seed(SEED);
     let a = src.spawn((Transform::identity(), Name::new("A"))); // authored, taken
     let b = src.spawn((Transform::identity(), Name::new("B"))); // created(1), taken
     let c = src.spawn((Transform::identity(), Name::new("C"))); // created(2), free
@@ -185,7 +187,7 @@ fn keep_beside_mixed_collisions_gives_way_by_kind() {
     let c_id = src.persistent_id(c).expect("id");
     let record = capture_world(&src).expect("captures");
 
-    let mut dst = World::new();
+    let mut dst = World::with_identity_seed(SEED);
     let x = dst.spawn((Transform::identity(), Name::new("X"))); // created(0)
     let y = dst.spawn((Transform::identity(), Name::new("Y"))); // created(1)
                                                                 // Identified before the load, in spawn order: Y holds B's identity.

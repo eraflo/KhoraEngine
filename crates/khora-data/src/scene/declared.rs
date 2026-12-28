@@ -74,6 +74,34 @@ pub struct DeclaredRecord {
     pub resumable: bool,
 }
 
+impl DeclaredRecord {
+    /// Returns a declaration true of the cells saved under this one and under `older`.
+    ///
+    /// The fields only `older` has come after its own. One the two give different types is
+    /// of any type: each cell says what it holds.
+    pub(super) fn with_fields_of(&self, older: &DeclaredRecord) -> DeclaredRecord {
+        let mut joined = self.clone();
+        for field in &older.fields {
+            let Some(own) = joined.fields.iter_mut().find(|own| own.name == field.name) else {
+                joined.fields.push(field.clone());
+                continue;
+            };
+            if own.kind != field.kind {
+                own.kind = FieldKind::Value;
+            }
+            if own.ty != field.ty {
+                own.ty = None;
+            }
+        }
+        joined
+    }
+
+    /// Returns its field named `name`.
+    pub(super) fn field(&self, name: &str) -> Option<&DeclaredFieldRecord> {
+        self.fields.iter().find(|field| field.name == name)
+    }
+}
+
 /// One field of a [`DeclaredRecord`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,14 +159,19 @@ pub(super) fn declaration(
 
 /// Returns the declarations among `pool` that `pages` hold, sorted by name.
 ///
-/// Of two declarations of one name, the later in `pool`, the newer record's, is kept.
+/// Of two declarations of one name, the later in `pool`, the newer record's, is kept,
+/// with the fields the other alone has: cells saved under either keep them all.
 pub(crate) fn described<'a>(
     pages: &[PageRecord],
     pool: impl IntoIterator<Item = &'a DeclaredRecord>,
 ) -> Vec<DeclaredRecord> {
-    let mut by_name: BTreeMap<&str, &DeclaredRecord> = BTreeMap::new();
+    let mut by_name: BTreeMap<&str, DeclaredRecord> = BTreeMap::new();
     for declared in pool {
-        by_name.insert(&declared.name, declared);
+        let joined = match by_name.remove(declared.name.as_str()) {
+            Some(older) => declared.with_fields_of(&older),
+            None => declared.clone(),
+        };
+        by_name.insert(&declared.name, joined);
     }
     if by_name.is_empty() {
         return Vec::new();
@@ -150,7 +183,7 @@ pub(crate) fn described<'a>(
     by_name
         .into_iter()
         .filter(|(name, _)| used.contains(name))
-        .map(|(_, declared)| declared.clone())
+        .map(|(_, declared)| declared)
         .collect()
 }
 

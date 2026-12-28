@@ -330,16 +330,19 @@ fn a_mesh_made_in_code_is_left_out_of_a_game_save() {
         .persistent_id(made)
         .expect("a live entity has an identity");
     assert!(
-        save.created.contains(&made_id),
+        save.sheet.drawn.entities.contains(&made_id),
         "the entity the game made is not saved"
     );
+    let sheet = &save.sheet;
+    let held = [&sheet.drawn, &sheet.added, &sheet.witnesses]
+        .into_iter()
+        .flat_map(|part| &part.pages)
+        .flat_map(|page| &page.components)
+        .chain(sheet.traits.iter().map(|column| &column.component))
+        .any(|name| name == "AssetRef<Mesh>");
     assert!(
-        !save
-            .changes
-            .pages
-            .iter()
-            .any(|page| page.components.iter().any(|name| name == "AssetRef<Mesh>")),
-        "the game save holds a reference to a mesh made in code"
+        !held,
+        "the game save holds a reference to a mesh made in code: {sheet:?}"
     );
 }
 

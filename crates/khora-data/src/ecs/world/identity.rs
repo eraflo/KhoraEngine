@@ -30,16 +30,18 @@ use super::World;
 pub(crate) struct PersistentIds {
     by_entity: HashMap<EntityId, PersistentId>,
     by_id: HashMap<PersistentId, EntityId>,
-    /// The number the next created identity takes, past every created one the world holds.
-    next_created: u64,
+    /// What this world's created identities are drawn from.
+    seed: u64,
+    /// The number of the next created identity, each number given once.
+    next: u64,
 }
 
 impl PersistentIds {
     /// Gives `entity` the next created identity no one holds.
     pub(crate) fn assign_created(&mut self, entity: EntityId) -> PersistentId {
         let id = loop {
-            let candidate = PersistentId::created(self.next_created);
-            self.next_created += 1;
+            let candidate = PersistentId::seeded(self.seed, self.next);
+            self.next += 1;
             if !self.by_id.contains_key(&candidate) {
                 break candidate;
             }
@@ -50,10 +52,20 @@ impl PersistentIds {
 
     /// Returns the created identity [`Self::assign_created`] would give next, without giving it.
     pub(crate) fn next_created(&self) -> PersistentId {
-        (self.next_created..)
-            .map(PersistentId::created)
+        (self.next..)
+            .map(|number| PersistentId::seeded(self.seed, number))
             .find(|candidate| !self.by_id.contains_key(candidate))
-            .unwrap_or_else(|| PersistentId::created(self.next_created))
+            .unwrap_or_else(|| PersistentId::seeded(self.seed, self.next))
+    }
+
+    /// Counts as given the created identities next in turn that entities hold already.
+    fn count_held(&mut self) {
+        while self
+            .by_id
+            .contains_key(&PersistentId::seeded(self.seed, self.next))
+        {
+            self.next += 1;
+        }
     }
 
     /// Forgets a despawned entity.
@@ -71,10 +83,6 @@ impl PersistentIds {
             self.by_entity.remove(&previous);
         }
         self.by_entity.insert(entity, id);
-        if id.is_created() {
-            let number = id.to_bits() & !PersistentId::created(0).to_bits();
-            self.next_created = self.next_created.max(number.saturating_add(1));
-        }
     }
 }
 
@@ -84,6 +92,14 @@ impl PersistentIds {
 pub(crate) struct IdentityCell(Mutex<PersistentIds>);
 
 impl IdentityCell {
+    /// Creates no identity yet, the created ones to be drawn from `seed`.
+    pub(crate) fn seeded(seed: u64) -> Self {
+        Self(Mutex::new(PersistentIds {
+            seed,
+            ..PersistentIds::default()
+        }))
+    }
+
     /// Locks the identities from a shared world.
     ///
     /// A poisoned lock is taken as it is: every write is one insert or
@@ -113,6 +129,13 @@ impl World {
     /// Returns the created identity the next entity numbered would take, without giving it.
     pub(crate) fn next_created_id(&self) -> PersistentId {
         self.identity.lock().next_created()
+    }
+
+    /// Counts the identity [`Self::next_created_id`] said as given, once an entity holds it.
+    ///
+    /// Without it, the identity would be given again once that entity is gone.
+    pub(crate) fn count_created_ids(&mut self) {
+        self.identity.get_mut().count_held();
     }
 
     /// Returns the live entity known by `id`.
@@ -228,5 +251,74 @@ impl World {
             return;
         }
         self.entities.release_reserved(entity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::Transform;
+
+    const SEED: u64 = 0x1d_5eed;
+
+    /// Spawns an entity in `world`.
+    fn spawn(world: &mut World) -> EntityId {
+        world.spawn(Transform::identity())
+    }
+
+    /// The identity said to come next is the one the next entity asked is
+    /// given, and saying it gives it to no one.
+    #[test]
+    fn the_next_created_id_is_the_one_given_next() {
+        let mut world = World::with_identity_seed(SEED);
+        for n in 0..8 {
+            let next = world.next_created_id();
+            assert_eq!(next, PersistentId::seeded(SEED, n));
+            assert_eq!(world.next_created_id(), next, "asked twice");
+            assert_eq!(world.entity_with_id(next), None, "given by asking");
+            let entity = spawn(&mut world);
+            assert_eq!(world.persistent_id(entity), Some(next), "number {n}");
+        }
+    }
+
+    /// An identity already held is passed over for the next one, whatever
+    /// numbers are held after it.
+    #[test]
+    fn an_id_already_held_gives_way_to_the_next() {
+        let mut world = World::with_identity_seed(SEED);
+        for held in [0, 1, 5] {
+            let entity = spawn(&mut world);
+            world.set_persistent_id(entity, PersistentId::seeded(SEED, held));
+        }
+        for free in [2, 3, 4, 6] {
+            let expected = PersistentId::seeded(SEED, free);
+            assert_eq!(world.next_created_id(), expected, "number {free}");
+            let entity = spawn(&mut world);
+            assert_eq!(world.persistent_id(entity), Some(expected));
+        }
+    }
+
+    /// An identity said to come next, then given by hand and counted, is not given again.
+    #[test]
+    fn a_counted_id_is_not_given_again() {
+        let mut world = World::with_identity_seed(SEED);
+        let next = world.next_created_id();
+        let entity = spawn(&mut world);
+        world.set_persistent_id(entity, next);
+        world.count_created_ids();
+        assert!(world.despawn(entity));
+        assert_eq!(world.next_created_id(), PersistentId::seeded(SEED, 1));
+    }
+
+    /// An identity given once is not given again, its entity gone or not.
+    #[test]
+    fn the_id_of_a_despawned_entity_is_not_given_again() {
+        let mut world = World::with_identity_seed(SEED);
+        let gone = spawn(&mut world);
+        let id = world.persistent_id(gone).expect("alive");
+        assert!(world.despawn(gone));
+        let after = spawn(&mut world);
+        assert_ne!(world.next_created_id(), id);
+        assert_ne!(world.persistent_id(after), Some(id));
     }
 }
