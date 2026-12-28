@@ -38,6 +38,7 @@ Hard constraints for building a game with the Khora Engine. Read before writing 
   in Ergon.
 - Never load a scene synchronously while frames run: `load_game` / `replace_world` belong in `setup`;
   during play use `GameWorld::file_load_game` + `take_load_outcome`.
+- Never save on the frame while the game runs: `file_save_game` + `take_save_outcome`; `save_game` is for menus and `setup`.
 - Never `unwrap()` on fallible I/O (asset loading, save files, device open). Handle the `Result`.
 - Never embed secrets/keys in a game build or commit them; the pack signing key
   (`~/.khora/signing/pack.key`) never enters a project ([`security-privacy.md`](./security-privacy.md)).

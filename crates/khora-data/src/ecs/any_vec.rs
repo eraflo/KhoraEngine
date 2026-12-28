@@ -15,6 +15,7 @@
 //! The `AnyVec` trait: a type-erased component column.
 
 use std::any::Any;
+use std::sync::Arc;
 
 /// A component column whose concrete type its caller does not know.
 ///
@@ -34,6 +35,15 @@ pub trait AnyVec: Any + Send + Sync + sealed::EngineColumn {
     /// Drops every row past the first `len`; a column no longer than that is left as it is.
     fn truncate(&mut self, len: usize);
 
+    /// Moves the rows into a column to share, leaving this one empty.
+    fn move_into_arc(&mut self) -> Arc<dyn AnyVec>;
+
+    /// Moves the rows into a column of their own, leaving this one empty.
+    fn move_into_box(&mut self) -> Box<dyn AnyVec>;
+
+    /// Returns a copy of the column.
+    fn copied(&self) -> Box<dyn AnyVec>;
+
     /// Returns the number of rows the column holds.
     fn len(&self) -> usize;
 
@@ -51,13 +61,25 @@ pub(super) mod sealed {
 
 impl<T: 'static + Send + Sync> sealed::EngineColumn for Vec<T> {}
 
-impl<T: 'static + Send + Sync> AnyVec for Vec<T> {
+impl<T: Clone + 'static + Send + Sync> AnyVec for Vec<T> {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn move_into_arc(&mut self) -> Arc<dyn AnyVec> {
+        Arc::new(std::mem::take(self))
+    }
+
+    fn move_into_box(&mut self) -> Box<dyn AnyVec> {
+        Box::new(std::mem::take(self))
+    }
+
+    fn copied(&self) -> Box<dyn AnyVec> {
+        Box::new(self.clone())
     }
 
     fn swap_remove_any(&mut self, index: usize) {

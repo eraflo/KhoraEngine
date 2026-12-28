@@ -18,7 +18,7 @@ use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
-use crate::ecs::AnyVec;
+use crate::ecs::PageColumn;
 
 /// What identifies a component to storage, the same in every world.
 ///
@@ -96,7 +96,7 @@ pub(crate) type KeySet = HashSet<ComponentKey, BuildHasherDefault<KeyHasher>>;
 pub(crate) type SignatureMap<V> = HashMap<Vec<ComponentKey>, V, BuildHasherDefault<KeyHasher>>;
 
 /// A page's columns, by key, hashed with [`KeyHasher`].
-pub type ColumnMap = KeyMap<Box<dyn AnyVec>>;
+pub type ColumnMap = KeyMap<PageColumn>;
 
 /// Hashes `bytes` with 128-bit FNV-1a: stable across builds and platforms, and `const`.
 ///

@@ -46,6 +46,8 @@ pub mod record;
 mod resolver;
 pub mod retired;
 pub mod save;
+mod saved_rows;
+pub mod saving;
 pub mod scene_record;
 pub mod schema;
 mod session_only_read;
@@ -86,7 +88,7 @@ pub use stamp::{
     apply_to_stamp, apply_to_stamp_reporting, collapse, collapse_reporting, copy_subtree,
     detach_imprint, expand, expand_reporting, imprint_of, instantiate_subtree, lay_stamp,
     lay_stamp_at, serialize_stamp, serialize_stamp_reporting, serialize_subtree,
-    serialize_subtree_reporting, stamp_world, FollowOutcome, FollowRequest, ImprintOf, LaidStamps,
-    NoStamps, PreparedFollow, StampApply, StampAsset, StampCatalog, StampLibrary, StampRevisions,
-    StampSource,
+    serialize_subtree_reporting, stamp_world, FollowOutcome, FollowRequest, FrozenStamps,
+    ImprintOf, LaidStamps, NoStamps, PreparedFollow, StampApply, StampAsset, StampCatalog,
+    StampLibrary, StampRevisions, StampSource,
 };

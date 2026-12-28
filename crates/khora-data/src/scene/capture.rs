@@ -16,15 +16,15 @@
 //!
 //! See the book: concepts/serialization.md, "Pages, persistent ids, provenance".
 
-use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
 use super::component_registration::{ComponentRegistration, Kept};
-use super::declared::{declaration_of, is_saved_declared, write_value};
-use super::record::{EntityRef, RecordError, ReferenceWriter, ReportEntry, ReportKind};
+use super::declared::{declaration_of, write_value};
+use super::record::{Record, RecordError, ReferenceWriter, ReportEntry};
+use super::saved_rows::SavedRows;
 use super::scene_record::{PageRecord, SceneRecord};
 use crate::ecs::{AnyVec, Children, ComponentKey, ComponentVTable, Parent, World};
 
@@ -85,7 +85,7 @@ pub fn capture_world(world: &World) -> Result<SceneRecord, SaveError> {
 ///
 /// A value only this session holds (a mesh made in code) is left out: its
 /// entity is recorded without it, and it is reported
-/// [`ReportKind::NotSaved`] on that entity.
+/// [`NotSaved`](super::record::ReportKind::NotSaved) on that entity.
 ///
 /// # Errors
 ///
@@ -122,24 +122,6 @@ pub(super) fn scene_entities(world: &World) -> Vec<EntityId> {
                 .is_none_or(|id| !engine_kept.contains(&id))
         })
         .collect()
-}
-
-/// Returns a record of every entity of `world` in tree order, with what a game
-/// save keeps: what a scene keeps, and the state play resumes from.
-///
-/// Each value only this session holds is left out, and returned reported `NotSaved`.
-pub(super) fn capture_game_reporting(
-    world: &World,
-) -> Result<(SceneRecord, Vec<ReportEntry>), SaveError> {
-    let mut left_out = Vec::new();
-    let record = capture(
-        world,
-        &world_in_tree_order(world),
-        None,
-        Kept::Game,
-        SessionValues::LeftOut(&mut left_out),
-    )?;
-    Ok((record, left_out))
 }
 
 /// Returns a record of what `kept` keeps of `world`, every value only this
@@ -196,7 +178,7 @@ pub fn capture_subtree(world: &World, root: EntityId) -> Result<SceneRecord, Sav
 /// Returns a record of `root`'s subtree as [`capture_subtree`] does, and what it left out.
 ///
 /// A value only this session holds is recorded nowhere: its member is
-/// recorded without it, and it is reported [`ReportKind::NotSaved`].
+/// recorded without it, reported [`NotSaved`](super::record::ReportKind::NotSaved).
 ///
 /// # Errors
 ///
@@ -271,15 +253,6 @@ pub(super) fn descend(
     entities
 }
 
-/// Returns the registrations of the components `kept` keeps, by type.
-fn kept_registrations(kept: Kept) -> HashMap<TypeId, &'static ComponentRegistration> {
-    inventory::iter::<ComponentRegistration>
-        .into_iter()
-        .filter(|reg| kept.keeps(reg))
-        .map(|reg| (reg.type_id, reg))
-        .collect()
-}
-
 /// Returns a record of `entities`, each value only this session holds kept or
 /// left out as `session` says.
 fn capture(
@@ -289,17 +262,7 @@ fn capture(
     kept: Kept,
     session: SessionValues<'_>,
 ) -> Result<SceneRecord, SaveError> {
-    let (ids, pages) = capture_pages(
-        world,
-        entities,
-        root,
-        kept,
-        session,
-        |saved, column, row, references| match saved {
-            Saved::Rust(reg) => (reg.column_to_record)(column, row, references),
-            Saved::Declared(vtable) => write_value(vtable, column, row, references),
-        },
-    )?;
+    let (ids, pages) = capture_pages(world, entities, root, kept, session, as_record)?;
     Ok(SceneRecord {
         entities: ids,
         imprints: Vec::new(),
@@ -317,6 +280,19 @@ fn capture(
             })
             .collect(),
     })
+}
+
+/// Writes the value of `saved` at row `row` of `column` as a record.
+pub(super) fn as_record(
+    saved: Saved<'_>,
+    column: &dyn AnyVec,
+    row: usize,
+    references: &mut dyn ReferenceWriter,
+) -> Result<Record, RecordError> {
+    match saved {
+        Saved::Rust(reg) => (reg.column_to_record)(column, row, references),
+        Saved::Declared(vtable) => write_value(vtable, column, row, references),
+    }
 }
 
 /// Returns the declaration of every declared component `pages` hold, sorted by name.
@@ -354,7 +330,7 @@ impl<'w> Saved<'w> {
     }
 
     /// Returns whether `entity` holds anything for a save to keep it for.
-    fn is_resumed_by(&self, world: &World, entity: EntityId) -> bool {
+    pub(super) fn is_resumed_by(&self, world: &World, entity: EntityId) -> bool {
         match self {
             Self::Rust(reg) => reg.resumes.is_none_or(|resumes| resumes(world, entity)),
             Self::Declared(_) => true,
@@ -404,90 +380,28 @@ pub(super) fn capture_pages<'w, V>(
         &mut dyn ReferenceWriter,
     ) -> Result<V, RecordError>,
 ) -> Result<(Vec<PersistentId>, Vec<CapturedPage<'w, V>>), SaveError> {
-    let mut inside = InsideOnly {
-        ids: HashMap::with_capacity(entities.len()),
-        session_only: false,
-    };
-    let mut ids = Vec::with_capacity(entities.len());
-    for &entity in entities {
-        let id = world
-            .persistent_id(entity)
-            .ok_or(SaveError::NoSuchEntity(entity))?;
-        inside.ids.insert(entity, id);
-        ids.push(id);
-    }
-    let captured: HashSet<EntityId> = entities.iter().copied().collect();
-
-    let registrations = kept_registrations(kept);
-    // A save keeps the state play resumes from where there is something to
-    // resume; a reading of a save already made keeps all it holds.
-    let saving = matches!(session, SessionValues::LeftOut(_));
-    let parent = TypeId::of::<crate::ecs::Parent>();
+    let (mut reader, ids) = SavedRows::of(world, entities, root, kept)?;
     // Pages whose saved components are the same land in one page record:
     // the record holds what a load needs to build, one page per signature.
     let mut pages: Vec<CapturedPage<V>> = Vec::new();
     let mut by_signature: HashMap<Vec<&'w str>, usize> = HashMap::new();
-    let registry = world.components();
 
     for (page_id, page) in world.storage.pages.iter().enumerate() {
-        let mut saved: Vec<Saved<'w>> = page
-            .keys
-            .iter()
-            .chain(page.markers.keys())
-            .filter_map(|key| match key {
-                ComponentKey::Rust(type_id) => registrations.get(type_id).copied().map(Saved::Rust),
-                // Described by the record, beside its pages.
-                ComponentKey::Declared(_) => registry
-                    .vtable(*key)
-                    .filter(|vtable| is_saved_declared(vtable, kept))
-                    .map(Saved::Declared),
-            })
-            .collect();
-        if saved.is_empty() {
+        if reader.saved_in(page_id).is_empty() {
             continue;
         }
-        saved.sort_by_key(|saved| saved.name());
-
         for (row, &entity) in page.entities.iter().enumerate() {
-            if !captured.contains(&entity) || !world.is_live_row(entity, page_id as u32, row) {
+            let Some(id) = reader.id_of(entity) else {
+                continue;
+            };
+            if !world.is_live_row(entity, page_id as u32, row) {
                 continue;
             }
-            // The subtree root's parent is outside the subtree: left out, so
-            // the imprint is placed wherever it is made.
             // Each value is written before the row is placed: the writer
             // tells whether it holds what only this session holds.
-            let mut written: Vec<(Saved<'w>, V)> = Vec::with_capacity(saved.len());
-            for saved in &saved {
-                if Some(entity) == root && saved.key() == ComponentKey::Rust(parent) {
-                    continue;
-                }
-                if saving && !saved.is_resumed_by(world, entity) {
-                    continue;
-                }
-                // A marker the row does not hold.
-                let Some((column, value_row)) = page.cell(saved.key(), row) else {
-                    continue;
-                };
-                inside.session_only = false;
-                let value = write(*saved, column, value_row, &mut inside).map_err(|error| {
-                    SaveError::Component {
-                        component: saved.name().to_owned(),
-                        error,
-                    }
-                })?;
-                if let (true, SessionValues::LeftOut(left_out)) =
-                    (inside.session_only, &mut session)
-                {
-                    left_out.push(ReportEntry {
-                        entity: Some(inside.ids[&entity]),
-                        component: Some(saved.name().to_owned()),
-                        path: String::new(),
-                        kind: ReportKind::NotSaved,
-                    });
-                    continue;
-                }
-                written.push((*saved, value));
-            }
+            let mut written: Vec<(Saved<'w>, V)> = Vec::new();
+            let at = (page_id, row);
+            reader.write_row(at, entity, &mut session, &mut write, &mut written)?;
             if written.is_empty() {
                 continue;
             }
@@ -503,7 +417,7 @@ pub(super) fn capture_pages<'w, V>(
                 pages.len() - 1
             });
             let record = &mut pages[index];
-            record.rows.push(inside.ids[&entity]);
+            record.rows.push(id);
             for (slot, (_, value)) in written.into_iter().enumerate() {
                 record.columns[slot].push(value);
             }
@@ -513,30 +427,12 @@ pub(super) fn capture_pages<'w, V>(
     Ok((ids, pages))
 }
 
-/// Writes an entity the record holds by its identity, any other as outside.
-struct InsideOnly {
-    ids: HashMap<EntityId, PersistentId>,
-    /// Whether the value last written holds what only this session holds.
-    session_only: bool,
-}
-
-impl ReferenceWriter for InsideOnly {
-    fn write_entity(&mut self, entity: EntityId) -> EntityRef {
-        self.ids
-            .get(&entity)
-            .map_or(EntityRef::Outside, |id| EntityRef::Id(*id))
-    }
-
-    fn write_session_only(&mut self) {
-        self.session_only = true;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use khora_core::asset::{AssetUUID, ProceduralMesh};
     use khora_core::renderer::api::gpu_scene::Mesh;
 
+    use super::super::record::ReportKind;
     use super::*;
     use crate::ecs::{AssetRef, Name, Transform};
 

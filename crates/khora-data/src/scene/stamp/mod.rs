@@ -63,7 +63,7 @@ use rekey::{members, moved_record, rekeyed};
 pub use revisions::StampRevisions;
 use siblings::{children_of, orders, restore};
 use sources::{AsFiled, ReadOnce};
-pub use sources::{LaidStamps, StampLibrary};
+pub use sources::{FrozenStamps, LaidStamps, StampLibrary};
 pub use stamp_asset::StampAsset;
 pub use subtree::{
     copy_subtree, instantiate_subtree, serialize_stamp, serialize_stamp_reporting,

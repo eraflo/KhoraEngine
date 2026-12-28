@@ -100,7 +100,7 @@ Boot refuses a `#[staged]` output in a frame phase, and a frame output in a
 ### Kinds of work added by registration
 
 A family that does several kinds of the same work — the `loading` family indexes
-projects, prepares scenes, compiles scripts and decodes assets — need not list
+projects, prepares scenes, compiles scripts, writes game saves and decodes assets — need not list
 them in its lanes. Each kind is a `Work` (`khora_core::lane::work`), registered
 in a file of its own in the family's folder with `register_work!`:
 
@@ -110,7 +110,7 @@ pub struct DecodeWork;
 impl Work for DecodeWork {
     type Family = LoadingFamily;
     const NAME: &'static str = "decodes";
-    const AFTER: &'static [&'static str] = &["compiles"];
+    const AFTER: &'static [&'static str] = &["saves"];
     type Inputs<'f> = DecodeInputs<'f>;   // #[take] the requests, #[resource] the decoder
     type Outputs = DecodeOutputs;         // #[staged] what was decoded
 

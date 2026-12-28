@@ -14,7 +14,7 @@
 
 //! One marker of a page: which rows hold it.
 
-use crate::ecs::{AnyVec, DomainBitset};
+use crate::ecs::{AnyVec, DomainBitset, PageColumn};
 
 /// A marker, a component with nothing in it, over the rows of one page: a bit per row.
 ///
@@ -28,7 +28,7 @@ pub(crate) struct MarkerColumn {
     /// How many rows hold it.
     count: usize,
     /// One value per row that holds it, in no order.
-    pub(crate) values: Box<dyn AnyVec>,
+    pub(crate) values: PageColumn,
 }
 
 impl MarkerColumn {
@@ -37,7 +37,16 @@ impl MarkerColumn {
         Self {
             rows: DomainBitset::new(),
             count: 0,
-            values,
+            values: PageColumn::new(values),
+        }
+    }
+
+    /// Returns the marker as it is now, sharing its values with this one until either writes.
+    pub(crate) fn photo(&mut self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            count: self.count,
+            values: self.values.share(),
         }
     }
 
@@ -58,7 +67,7 @@ impl MarkerColumn {
     /// Returns `false`, giving nothing, when `push` did not write exactly one value.
     pub(crate) fn give(&mut self, row: usize, push: impl FnOnce(&mut dyn AnyVec)) -> bool {
         let given = Given(self);
-        push(given.0.values.as_mut());
+        push(&mut *given.0.values);
         let whole = given.0.values.len() == given.0.count + 1;
         if whole {
             given.0.keep(row);
@@ -74,6 +83,7 @@ impl MarkerColumn {
 
     /// Takes the marker off row `row`, dropping its value.
     pub(crate) fn take(&mut self, row: usize) {
+        self.values.make_own();
         self.forget(row);
         self.drop_spare_values();
     }
@@ -92,7 +102,7 @@ impl MarkerColumn {
 
     /// Drops the values no row holds: those of a row removed, or never finished.
     pub(crate) fn drop_spare_values(&mut self) {
-        self.values.truncate(self.count);
+        self.values.cut(self.count);
     }
 
     fn forget(&mut self, row: usize) {

@@ -46,20 +46,13 @@ pub(in crate::scene) fn as_read(
     kept: Kept,
     under: &[DeclaredRecord],
 ) -> Result<(SceneRecord, LoadReport), LoadFailure> {
-    let mut world = World::new();
-    register_all(&mut world, under);
     let whole = SceneRecord {
         entities,
         imprints: Vec::new(),
         pages: record.pages.clone(),
         declared: record.declared.clone(),
     };
-    // Read to be compared and composed, not loaded: a value only the session
-    // holds is kept on both ends, and refused only by the load that lands.
-    let (catalog, hold) = readings(&mut world, whole.entities.len());
-    let report = prepare_given(&catalog, hold, &whole, kept, None, SessionOnlyRead::Kept)?
-        .commit(&mut world, Identity::Keep)
-        .report;
+    let (world, report) = read_into_a_world(&whole, kept, under)?;
     let captured = capture_keeping_session_values(&world, kept);
     captured
         .map(|record| (record, report))
@@ -67,6 +60,34 @@ pub(in crate::scene) fn as_read(
             message: error.to_string(),
             report: Default::default(),
         })
+}
+
+/// Returns a scratch world holding `scene`, its imprints expanded, as this build reads it.
+///
+/// Its declared components are read under `under`.
+pub(in crate::scene) fn scene_as_world(
+    scene: &SceneRecord,
+    under: &[DeclaredRecord],
+) -> Result<World, LoadFailure> {
+    let (world, _) = read_into_a_world(scene, Kept::Scene, under)?;
+    Ok(world)
+}
+
+/// Returns a scratch world holding `record`, and what the reading adapted.
+fn read_into_a_world(
+    record: &SceneRecord,
+    kept: Kept,
+    under: &[DeclaredRecord],
+) -> Result<(World, LoadReport), LoadFailure> {
+    let mut world = World::new();
+    register_all(&mut world, under);
+    // Read to be compared and composed, not loaded: a value only the session
+    // holds is kept on both ends, and refused only by the load that lands.
+    let (catalog, hold) = readings(&mut world, record.entities.len());
+    let report = prepare_given(&catalog, hold, record, kept, None, SessionOnlyRead::Kept)?
+        .commit(&mut world, Identity::Keep)
+        .report;
+    Ok((world, report))
 }
 
 /// Does [`as_read`], but for the components a script declares, which keep every field and

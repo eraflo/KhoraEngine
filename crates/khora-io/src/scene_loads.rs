@@ -376,14 +376,7 @@ pub fn install_scene_loading(runtime: &mut Runtime) {
     if runtime.resources.get::<Arc<SceneLoadHub>>().is_some() {
         return;
     }
-    let revisions = match runtime.resources.get::<Arc<StampRevisions>>() {
-        Some(own) => Arc::clone(own),
-        None => {
-            let revisions = Arc::new(StampRevisions::new());
-            runtime.resources.insert(Arc::clone(&revisions));
-            revisions
-        }
-    };
+    let revisions = revisions_of(runtime);
     // One follow is under way at most.
     let follows = Channel::<FollowRequest>::bounded(1, WhenFull::Reject);
     runtime.resources.insert(follows);
@@ -392,4 +385,14 @@ pub fn install_scene_loading(runtime: &mut Runtime) {
     let loading: Arc<dyn SceneLoading> = Arc::clone(&hub) as Arc<dyn SceneLoading>;
     runtime.resources.insert(loading);
     runtime.resources.insert(hub);
+}
+
+/// Returns the stamps `runtime`'s world's imprints are laid from, installed when they are not.
+pub(crate) fn revisions_of(runtime: &mut Runtime) -> Arc<StampRevisions> {
+    if let Some(own) = runtime.resources.get::<Arc<StampRevisions>>() {
+        return Arc::clone(own);
+    }
+    let revisions = Arc::new(StampRevisions::new());
+    runtime.resources.insert(Arc::clone(&revisions));
+    revisions
 }

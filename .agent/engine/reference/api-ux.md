@@ -19,6 +19,9 @@ private.
   `load_game(&save, level, &base) -> LoadReport` (atomic: on error, another level's save included, the world is unchanged), and
   `set_stamps(Arc<dyn StampSource + Send + Sync>)` — the bootstrap already sets `AssetStamps` when an
   `AssetService` is present (`engine/bootstrap.rs`). A save is always taken against a base scene.
+- While frames run: `file_save_game(GameSave { path, level, base, goal }) -> SaveTicket`, `take_save_outcome(ticket)`
+  (`SaveEnd::Written(left_out)` | `Replaced`, or `NotWritten`: the former file stands). The hub is
+  `khora-io/src/game_saves.rs`; `EngineCore::shutdown` writes what still waits, after the app's `on_shutdown`.
 - Re-exports (`lib.rs`): `SceneFile`, `SerializationGoal`, `LoadReport`, `SerializationService`,
   `SerializationServiceError`, `serialize_subtree` / `instantiate_subtree`, `ComponentRegistration`;
   everything else (`StampSource`, `lay_stamp`, `ReportKind`) via the `khora_sdk::khora_data`

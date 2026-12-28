@@ -100,9 +100,9 @@ done by the `loading` family's lane, which runs under the budget like every othe
 family (see [Agents and Lanes](./agents-and-lanes.md)), so a burst of decodes
 competes for the frame instead of stealing it.
 
-The `loading` family loads more than assets: project indexes, scene loads, stamps
-to follow and script compiles go through it too. Each is a **kind of work** registered for the
-family (`IndexWork`, `SceneWork`, `FollowWork`, `CompileWork`, `DecodeWork`, and, registered
+The `loading` family does more than load assets: project indexes, scene loads, stamps
+to follow, script compiles and [game saves](./saves.md#saving-while-the-game-runs) go through it too. Each is a **kind of work** registered for the
+family (`IndexWork`, `SceneWork`, `FollowWork`, `CompileWork`, `SaveWork`, `DecodeWork`, and, registered
 by the render domain, `GpuCopyWork`, which writes a mesh to the GPU, see
 [Residency](./residency.md#copies-made-off-the-frame)), with its own
 requests, its own loader and its own price per unit; its lanes do whatever kinds
@@ -112,8 +112,8 @@ takes (the levels are listed in
 
 - **rush** loads everything filed, in one run, whatever it costs;
 - **paced** loads what the time it is lent covers, and always at least one unit
-  — one project index, one scene load, one script root, one asset decode: the
-  project indexes first, then the scenes, the script roots and the assets, each
+  — one project index, one scene load, one script root, one game save, one asset decode: the
+  project indexes first, then the scenes, the script roots, the saves and the assets, each
   kind in the order it was filed. The rest waits for the next run. Lent no
   budget, it takes everything, as rush does.
 

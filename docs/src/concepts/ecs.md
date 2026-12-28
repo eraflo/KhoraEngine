@@ -494,6 +494,11 @@ row in a page of *Pᵢ*, so whichever drives, the same entities come out; only t
 rows walked, and the order, depend on it. The iteration applies no page filter for the
 other domains: each term is read through the entity's live location in its own.
 
+**Shared columns.** A [photo of the world](./saves.md#a-photo-of-the-world) shares its
+columns with it. A column is written only by its one holder: a world that shares one
+copies it first, then writes its own. Queries and lookups read either kind alike, and a
+world that was never photographed never copies.
+
 **Checked under Miri.** Two suites pin what the type system cannot: a write
 through `query_mut` never goes through a pointer derived from a read-only one
 (`khora-data/src/ecs/tests/query_mut_writes.rs`), and items of one query held at once never

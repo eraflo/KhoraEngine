@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What reading a hostile compact payload costs in memory.
+//! What reading a hostile compact payload, and photographing a world, cost in memory.
 //!
 //! Its own test binary: it counts every allocation the process makes, and in
 //! a shared binary the other tests' allocations would be counted with it.
@@ -20,6 +20,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use khora_data::ecs::{Name, World};
 use khora_data::scene::record::Record;
 use khora_data::scene::{CompactEncoding, SceneEncoding};
 
@@ -120,5 +121,33 @@ fn nested_list_claims_do_not_multiply_into_memory() {
         "reading {} bytes held {peak} bytes at once ({}x the file); at most {allowed} expected",
         payload.len(),
         peak / payload.len()
+    );
+}
+
+/// A world every entity of which has its identity gives none for a photo: taken while an
+/// earlier one is held, it copies no more than the first did.
+#[test]
+fn a_photo_taken_while_another_is_held_costs_no_more_memory() {
+    let mut world = World::new();
+    for n in 0..10_000 {
+        world.spawn(Name::new(format!("rock {n}")));
+    }
+    // Gives the identities: what is left to a photo is to share.
+    drop(world.photo());
+    let mut held = Vec::with_capacity(3);
+    let mut cost = |world: &mut World| {
+        let before = LIVE.load(Ordering::Relaxed);
+        held.push(world.photo());
+        LIVE.load(Ordering::Relaxed) - before
+    };
+
+    let first = cost(&mut world);
+    let next = [cost(&mut world), cost(&mut world)];
+
+    // Room for what the columns are shared through.
+    let allowed = first + 4 * 1024;
+    assert!(
+        next.iter().all(|next| *next <= allowed),
+        "the first photo costs {first} bytes, those taken while it is held {next:?}"
     );
 }

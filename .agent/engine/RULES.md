@@ -144,6 +144,10 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
     the boundary. Loads land in the order they were filed, and a cancelled one lands nothing. Never load a scene on the
     frame from a running tool. The synchronous `load_world`/`replace_world`/`load_game` are for setup, tests and
     scratch worlds.
+  - A game **saves while frames run** the same way: `GameWorld::file_save_game` takes a photo of the world (`World::photo`),
+    and the `loading` family's `SaveWork` writes the file from it (`GameSaveHub`, `khora-io/src/game_saves.rs`). A photo shares
+    the world's columns until the world writes one: a column is written only through `PageColumn`'s `DerefMut`, which parts it first,
+    and code that moves several columns of a row calls `ComponentPage::make_own` before the first. Never copy a world to read it elsewhere.
   - An unknown component name fails the **whole** load. Rename a type or a field only with `#[component(formerly = "…")]` (on a field it becomes a serde alias). Remove a type only by declaring it retired: `inventory::submit!{ RetiredComponent { name: "…" } }` (`khora-data/src/scene/retired.rs`).
   - A component **declared while the engine runs** (an Ergon `component`, `ComponentKey::Declared`) has no registration, so a record holding one carries its declaration (`SceneRecord.declared`, `khora-data/src/scene/declared.rs`): name, domain, fields. Such a name is *known by the file*; a load reads its fields onto the world's declaration by name, or registers the file's at `commit` (never at `prepare`). A file declaration named like a Rust component fails the load.
   - A scene holds what was authored; a game save (`SaveRecord`) holds only how the running world differs from its level, as a `Sheet` (values, not components), merged three-way on load; an imprint in a scene is a `Sheet` over its stamp. Never put engine-written state in a scene.

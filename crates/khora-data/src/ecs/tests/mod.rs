@@ -35,6 +35,7 @@ mod no_change_missed;
 mod observed_row_arrays;
 mod one_row_per_domain;
 mod page_ticks;
+mod photo;
 mod query_driver;
 mod query_mut_aliasing;
 mod query_mut_writes;

@@ -202,7 +202,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 
 | Group | Methods |
 |---|---|
-| Lifecycle | `new`, `from_world`, `set_stamps`, `set_scene_loads`, `scene_loads` |
+| Lifecycle | `new`, `from_world`, `set_stamps`, `set_scene_loads`, `scene_loads`, `set_game_saves` |
 | Entities | `spawn`, `despawn`, `spawn_camera`, `spawn_entity`, `iter_entities` |
 | Components | `add_component`, `remove_component`, `get_component`, `get_component_mut`, `get_transform`, `get_transform_mut` |
 | Script components | `add_declared_component(entity, name, fields)` — attaches a component an Ergon script declares (a behavior, a `component`) by name; refused with `DeclaredComponentError` for a Rust component, a behavior's state or a system's component |
@@ -210,7 +210,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 | Transforms | `sync_global_transform`, `update_transform` |
 | Hierarchy | `set_parent` |
 | Assets | `add_asset` (a value made in code, of any kind whose values are registered: published in the world's asset store, returned as an `AssetRef::<A>::Made` that saves leave out; a kind with no `AssetValueRegistration` for `A` is refused with `UnregisteredAsset`, naming the kind, and nothing is stored — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
-| Game saves | `save_game`, `load_game`; `file_load_game` and `take_load_outcome` to load one off the frame |
+| Game saves | `save_game`, `load_game`; off the frame, `file_save_game` and `take_save_outcome`, `file_load_game` and `take_load_outcome` |
 | Internal | `inner_world`, `inner_world_mut` (low-level; prefer the wrapped surface) |
 
 After mutating a `Transform`, call `sync_global_transform(entity)` (or use
@@ -237,6 +237,11 @@ khora_sdk::fs::write_atomic(path, &save.to_bytes())?;
 let save = SceneFile::from_bytes(&std::fs::read(path)?)?;
 let report: LoadReport = world.load_game(&save, level_id, &level)?;
 ```
+
+While frames run, prefer `file_save_game(GameSave { path, level, base, goal })`: the file
+is written off the frame, holding the world as it was at the call, and
+`take_save_outcome(ticket)` returns how it ended, `SaveEnd::Written` or `Replaced`, or why
+the former file still stands.
 
 `load_game` replaces the world's contents atomically: if the save cannot be
 loaded, the world is left exactly as it was. While frames run, prefer
@@ -415,7 +420,7 @@ The exact list is in
 | Read or mutate a component | `world.get_component::<T>` / `world.get_component_mut::<T>` |
 | Run a query | `world.query::<...>()` / `world.query_mut::<...>()` |
 | Load an asset | `runtime.services.get::<Arc<Mutex<AssetService>>>()` |
-| Save or load a game | `world.save_game(...)` / `world.load_game(...)` |
+| Save or load a game | `world.save_game(...)` / `world.load_game(...)`; while frames run, `world.file_save_game(...)` / `world.file_load_game(...)` |
 | Save or load a scene | `SerializationService::new()` + `save_world` / `replace_world` |
 | Choose which families run | `activate` / `deactivate` on the `Arc<Activation>` resource |
 | Switch backends | Edit your `run_winit` bootstrap closure (`runtime.backends.insert(...)`) |

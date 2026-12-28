@@ -80,6 +80,7 @@ mod save_files;
 mod save_read_reports;
 mod save_renames_and_damage;
 mod saves;
+mod saves_of_photos;
 mod scenes_beside_a_newer_stamp;
 mod script_null_values;
 mod script_values_across_versions;

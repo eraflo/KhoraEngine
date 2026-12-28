@@ -26,7 +26,7 @@ use khora_core::scene::{SceneFile, SAVE_MAGIC_BYTES};
 use serde::{Deserialize, Serialize};
 
 use super::apply::{prepare_kept_with, prepare_shared, LoadFailure, Prepared};
-use super::capture::{capture_game_reporting, SaveError};
+use super::capture::SaveError;
 use super::component_registration::Kept;
 use super::declared::declarations_of;
 use super::encoding::{encoding_named, EncodingError, SceneEncoding};
@@ -34,13 +34,14 @@ use super::entity_refs::referenced;
 use super::file::{check_save_format, encoding_of, file_with, SceneFileReadError};
 use super::record::ReportEntry;
 use super::scene_record::{ImprintRecord, SceneRecord};
-use super::sheet::Sheet;
+use super::sheet::{Sheet, WorldSide};
 use super::stamp::{collapse_reporting, expand_reporting, StampSource};
 use crate::ecs::World;
 
 mod read;
 mod reports;
 pub(crate) use read::scene_as_read;
+use read::scene_as_world;
 pub(super) use read::{as_held, as_read};
 pub use reports::about_what_loads;
 
@@ -97,10 +98,15 @@ pub fn capture_save_reporting(
     // Read as the running world declares its components: a component only
     // redeclared since the level was saved is not a change the game made.
     // Nothing is loaded from it, so the reading's report is not needed.
-    let (read, _) = scene_as_read(below, &declarations_of(world))
-        .map_err(|failure| SaveError::Base(failure.message))?;
-    let (now, mut report) = capture_game_reporting(world)?;
-    let mut sheet = Sheet::between(&read, &now);
+    let declared = declarations_of(world);
+    let read = scene_as_world(below, &declared).map_err(|failure| SaveError::Base(failure.message));
+    let read = read?;
+    let mut report = Vec::new();
+    let mut sheet = Sheet::between_worlds(
+        WorldSide::level(&read)?,
+        WorldSide::playing(world, &mut report)?,
+        &declared,
+    )?;
     sheet.leave_in_place(&report);
     let (mut drawn, whole) = collapse_reporting(&sheet.drawn, stamps, &report)?;
     report.extend(whole);

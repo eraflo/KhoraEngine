@@ -26,6 +26,7 @@ mod reading;
 mod redeclared;
 mod removed_components;
 mod script_columns;
+mod side;
 mod tolerance;
 mod trait_column;
 
@@ -42,6 +43,7 @@ pub(super) use names_today::path_today;
 pub(super) use reading::unknown;
 pub use redeclared::Redeclared;
 pub use removed_components::RemovedComponents;
+pub(super) use side::WorldSide;
 pub use trait_column::TraitColumn;
 
 use std::collections::HashSet;

@@ -243,6 +243,13 @@ resource registers `AssetReferenceRegistration::resource::<T>` (`EnvironmentMap`
 Declared components: `declared_references`. Gate check: `tests/scene_records/reference_holders.rs` —
 every component whose `names_assets()` is true is among the holders.
 
+**Photo.** `World::photo()` (`ecs/world/photo.rs`) is a read-only `World` (`WorldPhoto: Deref<Target = World>`, `Send + Sync`)
+holding the world as it was: each `PageColumn` (`ecs/page_column.rs`) is the page's own or shared until written, the entity slots and
+identities are `Shared<T>` (`ecs/shared.rs`). No tick is compared. A game save reads both sides entity by entity
+(`scene/sheet/side.rs`, `scene/saved_rows.rs`): neither the world nor the level is ever whole as records.
+`FrozenStamps` holds the stamps' revisions as they were at the photo. Reading an identity keeps the maps shared: write them
+only through a `&mut self` method of `PersistentIds` (`ecs/world/persistent_ids.rs`).
+
 **Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
 traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose
 `traced().summary.complete` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.

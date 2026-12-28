@@ -675,6 +675,35 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::GameWorld::load_game;
     let _ = khora_sdk::GameWorld::file_load_game;
     let _ = khora_sdk::GameWorld::take_load_outcome;
+    let _: fn(
+        &mut khora_sdk::GameWorld,
+        khora_data::scene::saving::GameSave,
+    ) -> khora_data::scene::saving::SaveTicket = khora_sdk::GameWorld::file_save_game;
+    let _: fn(
+        &mut khora_sdk::GameWorld,
+        khora_data::scene::saving::SaveTicket,
+    ) -> Option<khora_io::game_saves::GameSaveOutcome> = khora_sdk::GameWorld::take_save_outcome;
+    let _ = khora_sdk::GameWorld::set_game_saves;
+    same_type(
+        PhantomData::<khora_sdk::GameSave>,
+        PhantomData::<khora_data::scene::saving::GameSave>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::SaveTicket>,
+        PhantomData::<khora_data::scene::saving::SaveTicket>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::GameSaveHub>,
+        PhantomData::<khora_io::game_saves::GameSaveHub>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::GameSaveOutcome>,
+        PhantomData::<khora_io::game_saves::GameSaveOutcome>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::SaveEnd>,
+        PhantomData::<khora_io::game_saves::SaveEnd>,
+    );
     let _ = |refusal: khora_sdk::SerializationServiceError| match refusal {
         khora_sdk::SerializationServiceError::OtherLevel { saved, loaded } => Some((saved, loaded)),
         _ => None,

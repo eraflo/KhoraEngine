@@ -16,100 +16,44 @@
 //! component, and entity ids reserved ahead of a load.
 //! See the book: concepts/ecs.md, "The storage model".
 
-use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 use khora_core::sync::LockExt;
 
+use super::persistent_ids::PersistentIds;
 use super::World;
-
-/// Which identity each live entity has, both ways.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PersistentIds {
-    by_entity: HashMap<EntityId, PersistentId>,
-    by_id: HashMap<PersistentId, EntityId>,
-    /// What this world's created identities are drawn from.
-    seed: u64,
-    /// The number of the next created identity, each number given once.
-    next: u64,
-}
-
-impl PersistentIds {
-    /// Gives `entity` the next created identity no one holds.
-    pub(crate) fn assign_created(&mut self, entity: EntityId) -> PersistentId {
-        let id = loop {
-            let candidate = PersistentId::seeded(self.seed, self.next);
-            self.next += 1;
-            if !self.by_id.contains_key(&candidate) {
-                break candidate;
-            }
-        };
-        self.bind(entity, id);
-        id
-    }
-
-    /// Returns the created identity [`Self::assign_created`] would give next, without giving it.
-    pub(crate) fn next_created(&self) -> PersistentId {
-        (self.next..)
-            .map(|number| PersistentId::seeded(self.seed, number))
-            .find(|candidate| !self.by_id.contains_key(candidate))
-            .unwrap_or_else(|| PersistentId::seeded(self.seed, self.next))
-    }
-
-    /// Counts as given the created identities next in turn that entities hold already.
-    fn count_held(&mut self) {
-        while self
-            .by_id
-            .contains_key(&PersistentId::seeded(self.seed, self.next))
-        {
-            self.next += 1;
-        }
-    }
-
-    /// Forgets a despawned entity.
-    pub(crate) fn forget(&mut self, entity: EntityId) {
-        if let Some(id) = self.by_entity.remove(&entity) {
-            self.by_id.remove(&id);
-        }
-    }
-
-    fn bind(&mut self, entity: EntityId, id: PersistentId) {
-        self.forget(entity);
-        if let Some(previous) = self.by_id.insert(id, entity) {
-            // The identity moves: whoever held it is left without one until
-            // given another.
-            self.by_entity.remove(&previous);
-        }
-        self.by_entity.insert(entity, id);
-    }
-}
+use crate::ecs::shared::Shared;
 
 /// The world's identities, behind the lock that lets a `&World` give an
 /// entity its identity the first time it is asked.
 #[derive(Debug, Default)]
-pub(crate) struct IdentityCell(Mutex<PersistentIds>);
+pub(crate) struct IdentityCell(Mutex<Shared<PersistentIds>>);
 
 impl IdentityCell {
     /// Creates no identity yet, the created ones to be drawn from `seed`.
     pub(crate) fn seeded(seed: u64) -> Self {
-        Self(Mutex::new(PersistentIds {
-            seed,
-            ..PersistentIds::default()
-        }))
+        Self(Mutex::new(Shared::new(PersistentIds::seeded(seed))))
+    }
+
+    /// Returns the identities as they are now, shared with these until either gives one.
+    pub(crate) fn photo(&self) -> Self {
+        Self(Mutex::new(self.lock().clone()))
     }
 
     /// Locks the identities from a shared world.
     ///
     /// A poisoned lock is taken as it is: every write is one insert or
     /// remove, so a panic leaves the maps whole.
-    fn lock(&self) -> MutexGuard<'_, PersistentIds> {
+    fn lock(&self) -> MutexGuard<'_, Shared<PersistentIds>> {
         self.0.lock_recovered()
     }
 
     /// Returns the identities from an exclusive world, taking no lock.
-    pub(crate) fn get_mut(&mut self) -> &mut PersistentIds {
+    ///
+    /// Read, they stay shared with a photo; written, they are made the world's own.
+    pub(crate) fn get_mut(&mut self) -> &mut Shared<PersistentIds> {
         self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -120,10 +64,26 @@ impl World {
     /// `None` for an entity that is not alive.
     pub fn persistent_id(&self, entity: EntityId) -> Option<PersistentId> {
         let mut ids = self.identity.lock();
-        if let Some(id) = ids.by_entity.get(&entity) {
-            return Some(*id);
+        if let Some(id) = ids.of(entity) {
+            return Some(id);
         }
         self.contains(entity).then(|| ids.assign_created(entity))
+    }
+
+    /// Gives a created identity to every live entity that has none.
+    pub(super) fn identify_all(&mut self) {
+        // Only the living hold one: as many as them, and none lacks it.
+        let missing = self.entities.alive() - self.identity.get_mut().len();
+        if missing == 0 {
+            return;
+        }
+        let ids = self.identity.get_mut();
+        ids.reserve(missing);
+        for (entity, metadata) in self.entities.iter() {
+            if metadata.is_some() && ids.of(*entity).is_none() {
+                ids.assign_created(*entity);
+            }
+        }
     }
 
     /// Returns the created identity the next entity numbered would take, without giving it.
@@ -142,7 +102,7 @@ impl World {
     ///
     /// An entity never asked for its identity, saved or loaded has none, so no id finds it.
     pub fn entity_with_id(&self, id: PersistentId) -> Option<EntityId> {
-        self.identity.lock().by_id.get(&id).copied()
+        self.identity.lock().entity(id)
     }
 
     /// Tags `entity` as authored with a random identity, and returns it.
@@ -154,14 +114,12 @@ impl World {
         }
         // Read without asking: re-tagging needs no created number first.
         let ids = self.identity.get_mut();
-        if let Some(id) = ids.by_entity.get(&entity) {
-            if !id.is_created() {
-                return Some(*id);
-            }
+        if let Some(id) = ids.of(entity).filter(|id| !id.is_created()) {
+            return Some(id);
         }
         let id = loop {
             let candidate = PersistentId::random_authored();
-            if !ids.by_id.contains_key(&candidate) {
+            if ids.entity(candidate).is_none() {
                 break candidate;
             }
         };
@@ -222,7 +180,10 @@ impl World {
 
     /// Forgets the identity of a despawned entity, if it had one.
     pub(crate) fn forget_identity(&mut self, entity: EntityId) {
-        self.identity.get_mut().forget(entity);
+        let ids = self.identity.get_mut();
+        if ids.of(entity).is_some() {
+            ids.forget(entity);
+        }
     }
 
     /// Returns the entity a reference to nothing names in this world, if reserved.

@@ -38,8 +38,8 @@ const LEVELS: [Level; 1] = [Level {
 
 /// A lane that loads the units its budget covers, always at least one.
 ///
-/// The project indexes go first, then the scenes, the script roots and the
-/// assets, each kind in filing order. What it does not take waits for the next run.
+/// The project indexes go first, then the scenes, the script roots, the game saves and
+/// the assets, each kind in filing order. What it does not take waits for the next run.
 #[derive(Debug, Default)]
 pub struct PacedLane;
 

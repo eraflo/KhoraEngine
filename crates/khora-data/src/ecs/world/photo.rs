@@ -1,0 +1,64 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A photo of a world: what it held at one moment, shared with it until it writes.
+
+use std::ops::Deref;
+use std::sync::{Arc, Mutex};
+
+use khora_core::ecs::EntityReserver;
+
+use super::World;
+
+/// What a [`World`] held at one moment, read as a `&World`, on any thread.
+///
+/// It shares the world's columns until the world writes one.
+/// See the book: concepts/saves.md, "A photo of the world".
+pub struct WorldPhoto(World);
+
+impl World {
+    /// Returns a photo of this world, each live entity having its persistent identity.
+    ///
+    /// No value is copied. The next write to a column copies that column, if
+    /// the photo still holds it then.
+    pub fn photo(&mut self) -> WorldPhoto {
+        self.identify_all();
+        WorldPhoto(World {
+            entities: self.entities.clone(),
+            storage: self.storage.photo(),
+            domain_epochs: self.domain_epochs,
+            identity: self.identity.photo(),
+            nowhere: self.nowhere,
+            // Its own: nothing is ever spawned in a photo, nor reserved in the world for it.
+            reserver: Arc::new(EntityReserver::new()),
+            instance_id: super::next_instance_id(),
+            clock: self.clock.clone(),
+            load_catalog: Mutex::new(None),
+        })
+    }
+}
+
+impl Deref for WorldPhoto {
+    type Target = World;
+
+    fn deref(&self) -> &World {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for WorldPhoto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WorldPhoto({} entities)", self.0.entity_count())
+    }
+}

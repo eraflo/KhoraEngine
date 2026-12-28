@@ -1,0 +1,116 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! What a game save costs: the frame it is asked for in, the frames after, and off the frame.
+
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use criterion::{criterion_group, Criterion};
+use khora_core::asset::AssetUUID;
+use khora_core::ecs::entity::EntityId;
+use khora_core::math::Vec3;
+use khora_data::ecs::{GlobalTransform, Name, Transform, World};
+use khora_data::scene::capture_world;
+use khora_data::scene::save::capture_save;
+use khora_data::scene::NoStamps;
+
+/// Returns a level of `count` rocks, one in ten without a name.
+fn level(count: usize) -> (World, Vec<EntityId>) {
+    let mut world = World::new();
+    let rocks = (0..count).map(|index| {
+        let mut place = Transform::identity();
+        place.translation = Vec3::new(index as f32, 0.0, 0.0);
+        let shown = GlobalTransform::identity();
+        if index % 10 == 0 {
+            world.spawn((place, shown))
+        } else {
+            world.spawn((place, shown, Name::new(format!("rock {index}"))))
+        }
+    });
+    let rocks = rocks.collect();
+    (world, rocks)
+}
+
+/// Returns what `timed` takes on average, `before` and the drop of what it gave left out.
+fn only<T>(runs: u64, mut before: impl FnMut() -> T, mut timed: impl FnMut(&T)) -> Duration {
+    let mut spent = Duration::ZERO;
+    for _ in 0..runs {
+        let given = before();
+        let start = Instant::now();
+        timed(&given);
+        spent += start.elapsed();
+    }
+    spent
+}
+
+fn move_all(world: &mut World) {
+    for mut place in world.query_mut::<&mut Transform>() {
+        place.translation.y += 1.0;
+    }
+}
+
+fn on_the_frame(c: &mut Criterion) {
+    let mut group = c.benchmark_group("Game save, on the frame");
+    group.sample_size(20);
+    for count in [10_000, 100_000] {
+        let (mut world, _) = level(count);
+        group.bench_function(format!("photo of {count}, all moved since the last"), |b| {
+            b.iter_custom(|runs| {
+                let mut spent = Duration::ZERO;
+                for _ in 0..runs {
+                    move_all(&mut world);
+                    let start = Instant::now();
+                    let photo = world.photo();
+                    spent += start.elapsed();
+                    black_box(&photo);
+                }
+                spent
+            })
+        });
+        for held in [false, true] {
+            let title = format!("move {count}, a photo held: {held}");
+            group.bench_function(title, |b| {
+                let world = std::cell::RefCell::new(&mut world);
+                b.iter_custom(|runs| {
+                    let photo = || held.then(|| world.borrow_mut().photo());
+                    only(runs, photo, |_| move_all(&mut world.borrow_mut()))
+                })
+            });
+        }
+    }
+    group.finish();
+}
+
+fn off_the_frame(c: &mut Criterion) {
+    let mut group = c.benchmark_group("Game save, off the frame");
+    group.sample_size(10);
+    let (mut world, rocks) = level(10_000);
+    let below = capture_world(&world).expect("captures");
+    let level = AssetUUID::new();
+    for moved in [0, 100, 10_000] {
+        for rock in &rocks[..moved] {
+            if let Some(mut place) = world.get_mut::<Transform>(*rock) {
+                place.translation.z += 1.0;
+            }
+        }
+        let photo = world.photo();
+        group.bench_function(format!("10000 entities, {moved} moved"), |b| {
+            b.iter(|| capture_save(&photo, level, &below, &NoStamps).expect("saves"))
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, on_the_frame, off_the_frame);

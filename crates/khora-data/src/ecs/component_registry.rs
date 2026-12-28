@@ -17,7 +17,7 @@
 use crate::ecs::column_ops::RustColumns;
 use crate::ecs::component_key::KeyMap;
 use crate::ecs::{
-    AnyVec, ColumnMap, ColumnOps, Component, ComponentKey, ComponentPage, RegisterError,
+    AnyVec, ColumnMap, ColumnOps, Component, ComponentKey, ComponentPage, PageColumn, RegisterError,
 };
 use khora_core::script::FieldHints;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -113,6 +113,7 @@ pub struct RustIdentity {
 /// A component's vtable: what storage knows about it and does with its columns.
 ///
 /// See the book: concepts/ecs.md, "The storage model".
+#[derive(Clone)]
 pub struct ComponentVTable {
     /// The key a page's columns know it by.
     pub key: ComponentKey,
@@ -200,6 +201,18 @@ impl ComponentRegistry {
     /// moved to another domain, or given another provenance.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Returns the registry as it is now, for a photo: its counters start again.
+    pub(crate) fn photo(&self) -> Self {
+        let counters = self.access.keys();
+        Self {
+            vtables: self.vtables.clone(),
+            by_name: self.by_name.clone(),
+            access: counters.map(|key| (*key, Default::default())).collect(),
+            generation: self.generation,
+            published: Arc::new(AtomicU64::new(self.generation)),
+        }
     }
 
     /// Returns [`generation`](Self::generation), shared and kept up to date.
@@ -490,7 +503,7 @@ impl ComponentRegistry {
                     .vtables
                     .get(key)
                     .expect("a page signature names registered components only");
-                (*key, vtable.columns.create_column())
+                (*key, PageColumn::new(vtable.columns.create_column()))
             })
             .collect()
     }

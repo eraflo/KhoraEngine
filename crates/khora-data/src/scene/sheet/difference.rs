@@ -14,21 +14,24 @@
 
 //! Taking a sheet: what differs between a level and the world made from it.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
 use super::child_order::{places, ChildOrder};
-use super::hierarchy::{children_of, named_by, Children, PARENT};
+use super::hierarchy::{children_of, Children};
 use super::leaf_path::LeafPath;
 use super::leaves::walk;
 use super::merging::Merging;
+use super::side::{Held, RecordSide, Side, WorldSide};
 use super::tolerance::is_a_nudge;
 use super::{Digest, RemovedComponents, Sheet, TraitColumn};
+use crate::scene::capture::SaveError;
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared::{described, DeclaredRecord};
 use crate::scene::entity_refs::refers;
-use crate::scene::pages::{component, components_of, owned, Components, Pages};
+use crate::scene::pages::Pages;
 use crate::scene::record::{same, Record};
 use crate::scene::scene_record::SceneRecord;
 
@@ -37,47 +40,48 @@ impl Sheet {
     ///
     /// Both are records as this build reads them, entities in capture order.
     pub fn between(below: &SceneRecord, now: &SceneRecord) -> Sheet {
-        let level = components_of(below);
-        let world = components_of(now);
-        let in_level: HashSet<PersistentId> = below.entities.iter().copied().collect();
-        let alive: HashSet<PersistentId> = now.entities.iter().copied().collect();
-        let nothing = Components::new();
+        let sides = (&mut RecordSide::new(below), &mut RecordSide::new(now));
+        match Self::between_sides(sides.0, sides.1, &now.declared) {
+            Ok(sheet) => sheet,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Returns how the world `now` differs from `below`, neither ever held whole as a record.
+    ///
+    /// `declared` is how the components `now` declares while it runs are declared.
+    pub(in crate::scene) fn between_worlds(
+        mut below: WorldSide<'_>,
+        mut now: WorldSide<'_>,
+        declared: &[DeclaredRecord],
+    ) -> Result<Sheet, SaveError> {
+        Self::between_sides(&mut below, &mut now, declared)
+    }
+
+    /// Returns how `now` differs from `below`, each entity read, compared and let go.
+    fn between_sides<B: Side, N: Side<Error = B::Error>>(
+        below: &mut B,
+        now: &mut N,
+        declared: &[DeclaredRecord],
+    ) -> Result<Sheet, B::Error> {
+        let in_level: HashSet<PersistentId> = below.entities().iter().copied().collect();
+        let entities = now.entities().to_vec();
 
         let mut traits = Traits::default();
         let mut drawn = Part::default();
         let mut added = Part::default();
         let mut witnesses = Part::default();
         let mut removed = Vec::new();
-        for id in &now.entities {
-            let held = world.get(id).unwrap_or(&nothing);
+        for id in &entities {
+            let held = now.components(*id)?;
             if !in_level.contains(id) {
-                drawn.push(*id, owned(held));
+                drawn.push(*id, held.into_iter().map(owned).collect());
                 continue;
             }
-            let was = level.get(id).unwrap_or(&nothing);
-            let mut given = Vec::new();
-            let mut checked = Vec::new();
-            for (name, value) in held {
-                let own = || ((*name).to_owned(), (*value).clone());
-                match component(was, name) {
-                    Some(old) if same(old, value) => {}
-                    Some(old) => {
-                        if traits.compare(*id, name, old, value) {
-                            checked.push(own());
-                        }
-                    }
-                    None => given.push(own()),
-                }
-            }
-            if !given.is_empty() {
-                added.push(*id, given);
-            }
-            if !checked.is_empty() {
-                witnesses.push(*id, checked);
-            }
+            let was = below.components(*id)?;
             let gone: Vec<String> = was
                 .iter()
-                .filter(|(name, _)| component(held, name).is_none())
+                .filter(|(name, _)| find(&held, name).is_none())
                 .map(|(name, _)| (*name).to_owned())
                 .collect();
             if !gone.is_empty() {
@@ -86,56 +90,71 @@ impl Sheet {
                     components: gone,
                 });
             }
+            let mut given = Vec::new();
+            let mut checked = Vec::new();
+            for (name, value) in held {
+                match find(&was, name) {
+                    Some(old) if same(old, &value) => {}
+                    Some(old) => {
+                        if traits.compare(*id, name, old, &value) {
+                            checked.push(owned((name, value)));
+                        }
+                    }
+                    None => given.push(owned((name, value))),
+                }
+            }
+            if !given.is_empty() {
+                added.push(*id, given);
+            }
+            if !checked.is_empty() {
+                witnesses.push(*id, checked);
+            }
         }
 
-        Sheet {
-            declared: traits.declared(&now.declared),
+        let alive: HashSet<PersistentId> = entities.iter().copied().collect();
+        let erased = below.entities().iter().filter(|id| !alive.contains(id));
+        Ok(Sheet {
+            declared: traits.declared(declared),
             traits: traits.columns(),
-            orders: orders(
-                &placed_in(&below.entities, &level),
-                &placed_in(&now.entities, &world),
-                &now.entities,
-                &in_level,
-            ),
-            drawn: drawn.record(&now.declared),
-            added: added.record(&now.declared),
+            orders: orders(&placed_in(below), &placed_in(now), &entities, &in_level),
+            drawn: drawn.record(declared),
+            added: added.record(declared),
             removed,
-            erased: below
-                .entities
-                .iter()
-                .filter(|id| !alive.contains(id))
-                .copied()
-                .collect(),
-            witnesses: witnesses.record(&now.declared),
+            erased: erased.copied().collect(),
+            witnesses: witnesses.record(declared),
             redeclared: Vec::new(),
-        }
+        })
     }
+}
+
+/// Returns the component named `name` of `held`, sorted by name.
+fn find<'h>(held: &'h Held<'_>, name: &str) -> Option<&'h Record> {
+    let at = held.binary_search_by_key(&name, |(known, _)| known).ok()?;
+    Some(&held[at].1)
+}
+
+fn owned((name, value): (&str, Cow<'_, Record>)) -> (String, Record) {
+    (name.to_owned(), value.into_owned())
 }
 
 /// The trait columns being filled, and where each is.
 #[derive(Default)]
-struct Traits<'r> {
+struct Traits {
     columns: Vec<TraitColumn>,
     /// The level's values of each column, and whether the column keeps them.
-    former: Vec<(Vec<&'r Record>, bool)>,
-    by_leaf: HashMap<&'r str, HashMap<LeafPath, usize>>,
+    former: Vec<(Vec<Record>, bool)>,
+    by_leaf: HashMap<String, HashMap<LeafPath, usize>>,
 }
 
-impl<'r> Traits<'r> {
+impl Traits {
     /// Adds each leaf where `value` differs from `old`, the component `name` of `entity`.
     ///
     /// Returns whether it added one to a component that declares a check.
-    fn compare(
-        &mut self,
-        entity: PersistentId,
-        name: &'r str,
-        old: &'r Record,
-        value: &'r Record,
-    ) -> bool {
+    fn compare(&mut self, entity: PersistentId, name: &str, old: &Record, value: &Record) -> bool {
         let registration = registration_named(name);
         let rules = registration.map_or(&[][..], |registration| registration.merge);
         let (columns, former) = (&mut self.columns, &mut self.former);
-        let by_path = self.by_leaf.entry(name).or_default();
+        let by_path = self.by_leaf.entry(name.to_owned()).or_default();
         let mut moved = false;
         walk(rules, old, value, &mut |path, below, now| {
             if is_a_nudge(rules, path, below, now) {
@@ -161,7 +180,7 @@ impl<'r> Traits<'r> {
             column.below.push(Digest::of(below));
             column.values.push(now.clone());
             let (was, kept) = &mut former[index];
-            was.push(below);
+            was.push(below.clone());
             // A copy of an imprint names its own entities: the digest of a
             // reference is taken again from the value.
             *kept |= refers(below);
@@ -188,7 +207,7 @@ impl<'r> Traits<'r> {
         let mut columns = self.columns;
         for (column, (was, kept)) in columns.iter_mut().zip(self.former) {
             if kept {
-                column.was = was.into_iter().cloned().collect();
+                column.was = was;
             }
         }
         columns
@@ -218,18 +237,11 @@ impl Part {
     }
 }
 
-/// Returns the children of each parent of a record, one whose parent it lacks among the roots.
-fn placed_in(
-    entities: &[PersistentId],
-    components: &HashMap<PersistentId, Components<'_>>,
-) -> Children {
-    let held: HashSet<PersistentId> = entities.iter().copied().collect();
-    children_of(entities, |id| {
-        components
-            .get(&id)
-            .and_then(|components| component(components, PARENT))
-            .and_then(named_by)
-            .filter(|parent| held.contains(parent))
+/// Returns the children of each parent of `side`, one whose parent it lacks among the roots.
+fn placed_in(side: &impl Side) -> Children {
+    let held: HashSet<PersistentId> = side.entities().iter().copied().collect();
+    children_of(side.entities(), |id| {
+        side.parent(id).filter(|parent| held.contains(parent))
     })
 }
 

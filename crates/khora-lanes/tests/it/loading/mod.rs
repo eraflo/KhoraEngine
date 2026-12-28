@@ -56,6 +56,7 @@ use khora_data::residency::CopyRequest;
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
 };
+use khora_data::scene::saving::GameSaveRequest;
 use khora_data::scene::{FollowRequest, NoStamps};
 use khora_lanes::loading::{PacedLane, RushLane};
 use khora_script::reload::ScriptReload;
@@ -65,6 +66,9 @@ use khora_script::toolchain::{
 use khora_script::vm::Program;
 
 mod follows;
+mod saves;
+
+use saves::{install_saves, FakeSaving};
 
 /// What a scene load is priced at before any is measured.
 const SCENE: Duration = Duration::from_millis(20);
@@ -346,9 +350,10 @@ fn declarations(module: &str) -> ScriptDeclarations {
 
 // ─── The runtime ────────────────────────────────────────────────────────────
 
-/// A runtime as the engine wires the `loading` family: the six request
-/// channels and the four loaders — and handles on each, for the test. It
-/// holds no asset store and no device, so no copy is made.
+/// A runtime as the engine wires the `loading` family: the seven request
+/// channels, the four loaders and who writes the saves — and handles on
+/// each, for the test. It holds no asset store and no device, so no copy is
+/// made.
 pub(crate) struct Filed {
     pub(crate) runtime: Runtime,
     indexes: Channel<IndexRequest>,
@@ -357,10 +362,12 @@ pub(crate) struct Filed {
     assets: Channel<DecodeRequest>,
     pub(crate) copies: Channel<CopyRequest<Gpu>>,
     follows: Channel<FollowRequest>,
+    saves: Channel<GameSaveRequest>,
     loading: Arc<FakeLoading>,
     compiler: Arc<FakeCompiler>,
     decoding: Arc<FakeDecoding>,
     indexing: Arc<FakeIndexing>,
+    saving: Arc<FakeSaving>,
 }
 
 /// Installs in `runtime` an index request channel and `indexing`: the
@@ -404,6 +411,7 @@ impl Filed {
         let indexes = install_indexing(&mut runtime, &indexing);
         let copies = install_copies(&mut runtime);
         let follows = install_follows(&mut runtime);
+        let (saves, saving) = install_saves(&mut runtime);
         runtime.resources.insert(scenes.clone());
         runtime.resources.insert(scripts.clone());
         runtime.resources.insert(assets.clone());
@@ -424,10 +432,12 @@ impl Filed {
             assets,
             copies,
             follows,
+            saves,
             loading,
             compiler,
             decoding,
             indexing,
+            saving,
         }
     }
 
@@ -502,6 +512,7 @@ impl Filed {
             && self.assets.is_empty()
             && self.copies.is_empty()
             && self.follows.is_empty()
+            && self.saves.is_empty()
     }
 }
 
@@ -1165,6 +1176,7 @@ fn a_decoder_that_panics_loses_no_scene_load_taken_beside_it() {
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
     let _copies = install_copies(&mut runtime);
     let _follows = install_follows(&mut runtime);
+    let _saves = install_saves(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -1265,6 +1277,7 @@ fn a_compiler_that_panics_on_one_root_fails_that_root_alone() {
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
     let _copies = install_copies(&mut runtime);
     let _follows = install_follows(&mut runtime);
+    let _saves = install_saves(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -1577,6 +1590,7 @@ fn a_panicking_compile_still_lands_its_tickets() {
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
     let _copies = install_copies(&mut runtime);
     let _follows = install_follows(&mut runtime);
+    let _saves = install_saves(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -1685,6 +1699,7 @@ fn a_compile_done_whose_root_was_unmounted_while_it_waited_is_abandoned_and_only
     let _indexes = install_indexing(&mut runtime, &FakeIndexing::new());
     let _copies = install_copies(&mut runtime);
     let _follows = install_follows(&mut runtime);
+    let _saves = install_saves(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());

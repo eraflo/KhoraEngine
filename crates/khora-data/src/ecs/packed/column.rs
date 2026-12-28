@@ -43,6 +43,12 @@ impl PackedColumn {
         }
     }
 
+    /// Moves the rows out, leaving a column of the same fields without any.
+    fn taken(&mut self) -> Self {
+        let empty = Self::new(Arc::clone(&self.layout));
+        std::mem::replace(self, empty)
+    }
+
     /// Returns the fields this column's rows hold.
     pub(crate) fn layout(&self) -> &PackedLayout {
         &self.layout
@@ -198,6 +204,18 @@ impl AnyVec for PackedColumn {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn move_into_arc(&mut self) -> Arc<dyn AnyVec> {
+        Arc::new(self.taken())
+    }
+
+    fn move_into_box(&mut self) -> Box<dyn AnyVec> {
+        Box::new(self.taken())
+    }
+
+    fn copied(&self) -> Box<dyn AnyVec> {
+        Box::new(self.clone())
     }
 
     fn swap_remove_any(&mut self, index: usize) {

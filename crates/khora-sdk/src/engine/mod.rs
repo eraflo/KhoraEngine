@@ -215,6 +215,14 @@ impl<A: EngineApp> EngineCore<A> {
         if let Some(app) = self.app.as_mut() {
             app.on_shutdown();
         }
+        // A save asked for just before quitting, there too, is still written.
+        let saves = self
+            .runtime
+            .resources
+            .get::<Arc<khora_io::game_saves::GameSaveHub>>();
+        if let Some(saves) = saves {
+            saves.finish();
+        }
         // The DCC stops, then what it learnt of this machine is kept.
         if let Some(dcc) = self.dcc.as_mut() {
             dcc.stop();

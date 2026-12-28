@@ -61,6 +61,13 @@ pub enum SerializationServiceError {
         /// The level given to lay it over.
         loaded: AssetUUID,
     },
+    /// The file could not be written; the former one stands.
+    NotWritten {
+        /// The file.
+        path: std::path::PathBuf,
+        /// Why.
+        error: std::io::Error,
+    },
 }
 
 impl std::fmt::Display for SerializationServiceError {
@@ -73,6 +80,9 @@ impl std::fmt::Display for SerializationServiceError {
                 f,
                 "the game was not loaded: it was saved in the level {saved}, not in {loaded}"
             ),
+            Self::NotWritten { path, error } => {
+                write!(f, "{} could not be written: {error}", path.display())
+            }
         }
     }
 }

@@ -58,6 +58,60 @@ A value only the session holds, such as a mesh made in code, cannot be written. 
 stood over one the level has, the level's own comes back at the load; the save says
 `NotSaved` for it.
 
+## Saving while the game runs
+
+An autosave that freezes the picture for a tenth of a second is one players notice. So a
+running game does not write its save on a frame: it **files** it, and keeps playing.
+
+Picture a photographer at a chess game. Nobody has to hold their hand in the air while
+the moves are written down: one photo is taken, the players go on, and the notes are made
+from the photo.
+
+`file_save_game` takes that photo of the world, and returns a **ticket**. The `loading`
+family makes the file off the frame, within the time the DCC lends it. The file holds the
+moment you asked for, whatever happened since.
+
+### A photo of the world
+
+Copying a whole level would take longer than a frame can spare. The photo copies
+nothing: it shares what the world already holds, until the game writes over it.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/world-photo.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>The photo is taken.</strong> The world stores each kind of component in columns. The photo points at the very same columns: not one value is copied.</li>
+<li><strong>The game writes.</strong> An entity moves. The column of places is shared, so the world copies that column alone and writes its own; the photo keeps the former.</li>
+<li><strong>The save is made elsewhere.</strong> Off the frame, the photo is compared with the level and the file is written.</li>
+<li><strong>The photo is let go.</strong> The former places go with it, and the other columns are the world's alone again.</li>
+</ol>
+</figure>
+
+What a save costs while it is being made is the memory of what the game writes meanwhile:
+nothing for a column nobody touches, one more copy of the places when everything moves.
+
+The photo is a `WorldPhoto` (`World::photo`), and it reads as a `&World`, on any thread:
+whoever can read a world can read it. Nothing can write to it.
+
+### What becomes of a filed save
+
+- **One file, one waiting save.** Asking twice for the same file before the first is
+  started writes the second alone; the first ticket answers `Replaced`. Two files never
+  replace each other.
+- **In order.** Saves are written one at a time, in the order they were filed, so a file
+  never goes back in time.
+- **Whole or not at all.** The new file takes the former one's place once it is complete. A
+  full disk, a read-only file or a crash leaves the former save as it was, and the ticket
+  answers why.
+- **The stamps too.** The imprints are written against their stamps as they were at that
+  moment, even if a stamp's file changes before the save is made.
+- **Quitting is safe.** A save filed on the last frame, or from the app's `on_shutdown`,
+  is written before the engine stops.
+- **Eight files at most wait at once**; one more is refused at once, and its ticket says so.
+
 ## Loading a save: a three-way merge
 
 Loading takes the scene **as it is now**, and the save. For every value the save holds,
@@ -227,6 +281,19 @@ an imprint and the scene around it has at least one member the imprint moved, an
 one goes back to the parent its stamp gives it. Each step gives one edge back for good, so there are at most as many steps as moves,
 and each costs at most the length of its loop.
 
+**A photo.** Let *C* be a column, and *n(C)* how many worlds and photos hold it. Taking a
+photo raises *n* of every column by one. A write to *C* from a world is made in place
+when *n(C)* = 1; otherwise the world leaves *C* for a copy *C′* with *n(C′)* = 1, and
+writes that. So no column with *n* > 1 is ever written: a photo, which writes nothing,
+holds for ever the values of the moment it was taken. The entities' slots and their
+persistent identities are held the same way.
+
+Two holders of one column hold the same values, by construction: no date is compared to
+know that nothing moved. The copies made for a photo are at most one per column, whatever
+the number of writes. A component whose copy panics leaves both sides as they were: a
+column is copied before any row of it moves, and every column of a page before a row is
+taken out of it.
+
 ## What a save keeps that a scene never does
 
 A component says what it is through its **provenance**. Authored and
@@ -302,6 +369,14 @@ snapshot refuses, so it is written compactly instead.
 ```rust,ignore
 // Save the running game against the scene it was started from.
 let save = world.save_game(scene_id, &scene_file, SerializationGoal::SmallestFileSize)?;
+
+// Or, while frames run: file it, and read how it ended on a later frame.
+let ticket = world.file_save_game(GameSave {
+    path: "saves/slot_1.save".into(),
+    level: scene_id,
+    base: Arc::clone(&scene_file),
+    goal: SerializationGoal::SmallestFileSize,
+});
 
 // Later — even after the author patched the scene — load it back.
 let report = world.load_game(&save, scene_id, &scene_file)?;

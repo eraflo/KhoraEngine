@@ -22,6 +22,7 @@ use khora_core::ecs::entity::EntityId;
 use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::entity_store::EntityStore;
 use crate::ecs::page::PageIndex;
+use crate::ecs::shared::Shared;
 use crate::ecs::storage::StorageManager;
 use crate::ecs::{ComponentBundle, ComponentKey, LayoutPolicy, NewRows, SemanticDomain};
 
@@ -33,6 +34,8 @@ mod hierarchy;
 mod identity;
 mod lost_value;
 mod migration;
+mod persistent_ids;
+mod photo;
 mod projection;
 mod queries;
 mod relayout_report;
@@ -47,6 +50,7 @@ pub use component_access::RemoveComponentError;
 pub use hierarchy::HierarchyWrite;
 pub(crate) use hierarchy::LoadedHierarchy;
 pub use lost_value::{LossCause, LostValue};
+pub use photo::WorldPhoto;
 pub use projection::BehaviorComponent;
 pub use relayout_report::RelayoutReport;
 pub use rows::{RowMut, RowRef};
@@ -56,10 +60,15 @@ pub use spawn_error::SpawnError;
 /// Source of process-unique [`World::instance_id`] values.
 static WORLD_INSTANCE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Returns a [`World::instance_id`] no world of this process has had.
+fn next_instance_id() -> u64 {
+    WORLD_INSTANCE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The central container for the entire ECS, holding all entities, components, and metadata.
 pub struct World {
     /// Manages entity IDs and metadata.
-    pub(crate) entities: EntityStore,
+    pub(crate) entities: Shared<EntityStore>,
     /// Manages component storage and pages.
     pub(crate) storage: StorageManager,
     /// Per-domain change epochs, indexed by [`SemanticDomain::index`].
@@ -125,6 +134,8 @@ impl World {
         if page.entities.is_empty() {
             return;
         }
+        // A copy may panic: made before anything moves.
+        page.make_own();
 
         let old_last_row = (page.entities.len() - 1) as u32;
         let moved_entity = page.entities[old_last_row as usize];
@@ -161,13 +172,13 @@ impl World {
     /// they are asked: for a replay, or a test.
     pub fn with_identity_seed(seed: u64) -> Self {
         let mut world = Self {
-            entities: EntityStore::new(),
+            entities: Shared::new(EntityStore::new()),
             storage: StorageManager::new(ComponentRegistry::default()),
             domain_epochs: [0; SemanticDomain::COUNT],
             identity: identity::IdentityCell::seeded(seed),
             nowhere: None,
             reserver: std::sync::Arc::new(khora_core::ecs::EntityReserver::new()),
-            instance_id: WORLD_INSTANCE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            instance_id: next_instance_id(),
             clock: clock::WorldClock::default(),
             load_catalog: std::sync::Mutex::new(None),
         };
@@ -339,6 +350,18 @@ impl World {
             .cell(key, location.row_index as usize)
     }
 
+    /// Returns where each of `entity`'s rows is, a domain at a time; none when it is not alive.
+    pub(crate) fn rows_of(&self, entity: EntityId) -> impl Iterator<Item = PageIndex> + '_ {
+        let slot = self.entities.get(entity.index as usize);
+        let metadata = slot
+            .filter(|(id, _)| *id == entity)
+            .and_then(|(_, metadata)| metadata.as_ref());
+        let locations = metadata
+            .into_iter()
+            .flat_map(|alive| alive.locations.iter());
+        locations.map(|(_, location)| location)
+    }
+
     /// Writes one row for `entity` in each domain `signature` names a component of.
     ///
     /// `signature` holds sorted, deduped keys of registered components, and
@@ -439,6 +462,15 @@ impl World {
     ///
     /// Returns `false`, touching nothing, if `entity_id` is not alive at its generation.
     pub fn despawn(&mut self, entity_id: EntityId) -> bool {
+        if !self.contains(entity_id) {
+            return false;
+        }
+        // A copy may panic: made while the entity still stands.
+        if let Some((_, Some(metadata))) = self.entities.get(entity_id.index as usize) {
+            for (_, location) in metadata.locations.iter() {
+                self.storage.pages[location.page_id as usize].make_own();
+            }
+        }
         let Some(metadata) = self.entities.despawn(entity_id) else {
             return false;
         };

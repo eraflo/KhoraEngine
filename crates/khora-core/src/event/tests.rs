@@ -259,6 +259,84 @@ fn a_request_given_back_yields_to_a_queued_one_that_supersedes_it() {
     );
 }
 
+// ─── Letting go ─────────────────────────────────────────────────────────────
+
+/// What breaks as it is dropped, once told to; a newer one of a name replaces the former.
+struct Brittle {
+    name: &'static str,
+    breaks: bool,
+}
+
+impl Supersedes for Brittle {
+    const COALESCES: bool = true;
+
+    fn supersedes(&self, earlier: &Self) -> bool {
+        self.name == earlier.name
+    }
+}
+
+impl Drop for Brittle {
+    fn drop(&mut self) {
+        assert!(!self.breaks, "broken as it was dropped");
+    }
+}
+
+/// A way an item leaves a channel.
+type Way = fn(&Channel<Brittle>);
+
+/// **An item whose drop panics leaves the channel open.** By whatever way it leaves, the
+/// panic is the caller's and the next item sent is read.
+#[test]
+fn an_item_whose_drop_panics_leaves_the_channel_open() {
+    let sound = |name| Brittle {
+        name,
+        breaks: false,
+    };
+    let breaking = |name| Brittle { name, breaks: true };
+    let ways: [(&str, Way); 5] = [
+        ("replaced", |channel| {
+            channel.send(Brittle {
+                name: "a",
+                breaks: false,
+            });
+        }),
+        ("pushed out", |channel| {
+            for name in ["b", "c"] {
+                channel.send(Brittle {
+                    name,
+                    breaks: false,
+                });
+            }
+        }),
+        ("withdrawn", |channel| {
+            channel.retain(|held| !held.breaks);
+        }),
+        ("discarded", |channel| channel.discard_unread()),
+        ("given back too late", |channel| {
+            let taken = channel.drain();
+            channel.send(Brittle {
+                name: "a",
+                breaks: false,
+            });
+            channel.restore(taken);
+        }),
+    ];
+    for (how, leave) in ways {
+        let channel = Channel::bounded(2, WhenFull::DropOldest);
+        channel.send(breaking("a"));
+
+        let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| leave(&channel)));
+        assert!(left.is_err(), "{how}: nothing broke");
+
+        channel.send(sound("next"));
+        let held = channel.drain();
+        assert!(
+            held.iter().any(|item| item.name == "next"),
+            "{how}: the channel takes nothing more"
+        );
+    }
+}
+
 // ─── The handle ─────────────────────────────────────────────────────────────
 
 /// Two handles are one channel — that is what the `Arc` is for, and what lets a

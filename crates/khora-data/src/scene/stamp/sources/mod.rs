@@ -17,6 +17,7 @@
 mod as_filed;
 mod as_laid;
 mod except;
+mod frozen;
 mod laid_stamps;
 mod library;
 mod read_once;
@@ -24,6 +25,7 @@ mod read_once;
 pub(super) use as_filed::AsFiled;
 pub(super) use as_laid::AsLaid;
 pub(super) use except::Except;
+pub use frozen::FrozenStamps;
 pub use laid_stamps::LaidStamps;
 pub use library::StampLibrary;
 pub(super) use read_once::ReadOnce;

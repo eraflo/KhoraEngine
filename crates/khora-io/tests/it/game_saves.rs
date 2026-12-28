@@ -30,7 +30,7 @@ use khora_script::{compile_module, Diagnostic, MemoryLoader};
 const GUARD_MODULE: &str = "ai/guard.erg";
 
 /// Every goal a game can be saved for.
-const GOALS: [SerializationGoal; 6] = [
+pub(super) const GOALS: [SerializationGoal; 6] = [
     SerializationGoal::EditorInterchange,
     SerializationGoal::SmallestFileSize,
     SerializationGoal::HumanReadableDebug,
@@ -113,17 +113,17 @@ fn set(world: &mut World, entity: EntityId, component: &str, name: &str, value: 
 
 /// A level, played: the world as played, the level's file and the name it is
 /// known by, and the identities of the entities the test follows.
-struct Played {
-    world: World,
-    level_file: SceneFile,
-    level: AssetUUID,
+pub(super) struct Played {
+    pub(super) world: World,
+    pub(super) level_file: SceneFile,
+    pub(super) level: AssetUUID,
     guard: PersistentId,
     bystander: PersistentId,
     doomed: PersistentId,
     spawned: PersistentId,
 }
 
-fn played() -> Played {
+pub(super) fn played() -> Played {
     let service = SerializationService::new();
     let mut world = World::new();
     declare_guard(&mut world);

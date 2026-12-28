@@ -304,6 +304,20 @@ fn landed(world: &mut GameWorld, ticket: LoadTicket) -> bool {
 
 Call `landed` from `update` each frame while a ticket is held.
 
+`save` does the whole work in the call: for a menu. While the game runs, file it (`level` is an `Arc<SceneFile>`):
+
+```rust
+let ticket = world.file_save_game(GameSave {
+    path: path.to_owned(),
+    level: level_id,
+    base: Arc::clone(&level),
+    goal: SerializationGoal::SmallestFileSize,
+});
+// Later: `None` while it is written, then `Ok(SaveEnd::Written(left_out))`,
+// `Ok(SaveEnd::Replaced)`, or an error: the former file stands.
+let outcome = world.take_save_outcome(ticket);
+```
+
 - Every load is **atomic**: an error leaves the world as it was; a `LoadReport` lists what was
   adapted. `load_game` is the synchronous form, for `setup`.
 - The save is merged onto the level **as it is now**; keep the level a save names
@@ -319,6 +333,7 @@ Call `landed` from `update` each frame while a ticket is held.
 |---|---|
 | Startup wait | `Readiness`, `ReadinessHold` (`runtime.resources`, `Arc<Readiness>`) |
 | Scene loads in flight | `SceneLoadHub`, `LoadOutcome` |
+| Game saves in flight | `GameSave`, `SaveTicket`, `SaveEnd`, `GameSaveOutcome`, `GameSaveHub` |
 | Signed packs | `PackKey`, `PackSigner`, `SignedManifest`, `PackSealError`, `stamp_pack_key` |
 | Trust | `khora_sdk::trust` (`ProjectTrust`, refusals, quarantine) |
 | Environment map | `EnvironmentMap::from_asset(uuid)` (insert in `provide`) |

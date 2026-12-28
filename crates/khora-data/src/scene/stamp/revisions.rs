@@ -261,6 +261,14 @@ impl StampRevisions {
         })
     }
 
+    /// Returns every revision held, by stamp.
+    pub(super) fn all_held(&self) -> HashMap<AssetUUID, Arc<SceneRecord>> {
+        let state = self.lock();
+        let held = state.held.iter();
+        held.map(|(id, held)| (*id, Arc::clone(&held.record)))
+            .collect()
+    }
+
     /// Returns the revision held of the stamp `id`, if any.
     pub(super) fn held(&self, id: AssetUUID) -> Option<Arc<SceneRecord>> {
         let state = self.lock();

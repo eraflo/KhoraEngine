@@ -21,6 +21,7 @@
 pub mod asset;
 mod asset_stamps;
 pub mod fs;
+pub mod game_saves;
 pub mod profiles;
 mod reader_stamps;
 pub mod scene_loads;

@@ -30,8 +30,10 @@ use khora_data::ecs::{
 };
 use khora_data::scene::loading::{LoadKind, LoadTicket, SceneSource};
 use khora_data::scene::record::{LoadReport, ReportEntry};
+use khora_data::scene::saving::{GameSave, SaveTicket};
 use khora_data::scene::{NoStamps, StampSource};
 use khora_data::AssetStore;
+use khora_io::game_saves::{GameSaveHub, GameSaveOutcome};
 use khora_io::scene_loads::{LoadOutcome, SceneLoadHub};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
 
@@ -87,6 +89,10 @@ pub struct GameWorld {
     /// The outcomes of the game loads a world no engine runs loaded at once,
     /// by ticket.
     loaded_here: HashMap<LoadTicket, LoadOutcome>,
+    /// The engine's hub game saves are filed with; `None` when no engine runs this world.
+    saves: Option<Arc<GameSaveHub>>,
+    /// The game saves of a world no engine runs, written as they are filed.
+    saved_here: GameSaveHub,
     /// The ticket the next of those is filed under.
     next_ticket: u64,
     /// Where a mesh made in code is published: the engine's asset store on
@@ -114,6 +120,8 @@ impl GameWorld {
             loads: None,
             loaded_here: HashMap::new(),
             next_ticket: 1,
+            saves: None,
+            saved_here: GameSaveHub::new(Arc::default()),
             assets: AssetStore::new(),
         }
     }
@@ -155,6 +163,13 @@ impl GameWorld {
     /// boundary. The engine sets its hub on the world it runs.
     pub fn set_scene_loads(&mut self, loads: Arc<SceneLoadHub>) {
         self.loads = Some(loads);
+    }
+
+    /// Files this world's game saves with `saves`, the engine's hub, written off the frame.
+    ///
+    /// The engine sets its hub on the world it runs.
+    pub fn set_game_saves(&mut self, saves: Arc<GameSaveHub>) {
+        self.saves = Some(saves);
     }
 
     /// Returns the hub this world's loads are filed with; `None` when no engine runs it.
@@ -627,6 +642,29 @@ impl GameWorld {
             Some(loads) => loads.take_outcome(ticket),
             None => self.loaded_here.remove(&ticket),
         }
+    }
+
+    /// Files `save` of this world as it is now, to be written off the frame.
+    ///
+    /// The world goes on changing: the file holds this moment. Read how it ended
+    /// with [`take_save_outcome`](Self::take_save_outcome). A save of the same file
+    /// filed before it is written replaces it. A world no engine runs writes it at once.
+    /// See the book: concepts/saves.md, "Saving while the game runs".
+    pub fn file_save_game(&mut self, save: GameSave) -> SaveTicket {
+        let stamps = self.stamps();
+        if let Some(saves) = &self.saves {
+            return saves.file(&mut self.world, save, stamps);
+        }
+        // No engine runs this world, so nothing would write it off the frame.
+        let ticket = self.saved_here.file(&mut self.world, save, stamps);
+        self.saved_here.finish();
+        ticket
+    }
+
+    /// Takes the outcome of the save filed as `ticket`; `None` while in flight or once taken.
+    pub fn take_save_outcome(&mut self, ticket: SaveTicket) -> Option<GameSaveOutcome> {
+        let engine = self.saves.as_deref();
+        engine.unwrap_or(&self.saved_here).take_outcome(ticket)
     }
 
     // ─────────────────────────────────────────────────────────────────────

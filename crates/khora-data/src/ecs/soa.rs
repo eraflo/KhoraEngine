@@ -20,6 +20,7 @@
 
 use std::any::Any;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use crate::ecs::any_vec::sealed;
 use crate::ecs::component::Component;
@@ -62,6 +63,15 @@ pub struct FieldSoaColumn<T: SoaLayout> {
 impl<T: SoaLayout> Default for FieldSoaColumn<T> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl<T: SoaLayout> Clone for FieldSoaColumn<T> {
+    fn clone(&self) -> Self {
+        Self {
+            fields: self.fields.clone(),
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -135,6 +145,18 @@ impl<T: SoaLayout> AnyVec for FieldSoaColumn<T> {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn move_into_arc(&mut self) -> Arc<dyn AnyVec> {
+        Arc::new(std::mem::take(self))
+    }
+
+    fn move_into_box(&mut self) -> Box<dyn AnyVec> {
+        Box::new(std::mem::take(self))
+    }
+
+    fn copied(&self) -> Box<dyn AnyVec> {
+        Box::new(self.clone())
     }
 
     fn swap_remove_any(&mut self, index: usize) {

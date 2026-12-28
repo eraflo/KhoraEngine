@@ -16,6 +16,7 @@
 
 mod follow;
 mod followed_as_loaded;
+mod frozen;
 mod refused_follows;
 mod revisions;
 mod revisions_told;

@@ -107,7 +107,7 @@ impl World {
                     .map(|(_, row, values)| (*row as usize, *values)),
             );
             written.clear();
-            ops.write_rows(column.as_mut(), slots, &run, &mut written);
+            ops.write_rows(&mut **column, slots, &run, &mut written);
             report.written += written.len();
             report.refused += run.len() - written.len();
             for &row in &written {

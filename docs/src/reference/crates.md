@@ -117,7 +117,7 @@ implementation in the same change.
 | Asset index and asset loading | `khora_io::asset` (`AssetIndex`, `AssetService`) |
 | Asset decoders | `khora_io::asset::decoders`: services, not lanes, since a decoder has no per-frame strategy to negotiate |
 | Trust boundary and signed packs | `khora_io::trust`, `khora_io::asset` |
-| Serialization service and scene loads | `khora_io::serialization`, `khora_io::scene_loads` |
+| Serialization service, scene loads and game saves off the frame | `khora_io::serialization`, `khora_io::scene_loads`, `khora_io::game_saves` |
 | WGSL shaders and their composition | `khora_infra::graphics::shader` (the `.wgsl` tree), composed by `khora_infra::graphics::wgpu::WgpuPipelineSystem` |
 | wgpu, Rapier, in-house physics, CPAL, Taffy, winit backends | `khora_infra::graphics::wgpu`, `physics::rapier`, `physics::khora`, `audio::cpal`, `ui::taffy`, `platform::winit` |
 | Resource monitors | `khora_infra::telemetry` |

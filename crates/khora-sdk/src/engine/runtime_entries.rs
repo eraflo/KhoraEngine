@@ -146,6 +146,8 @@ pub(super) fn install_scripting_and_loading(runtime: &mut Runtime) {
     khora_io::asset::install_indexing(runtime);
     // What the `loading` family reads: the hub hosts file scene loads with.
     khora_io::scene_loads::install_scene_loading(runtime);
+    // The hub hosts file game saves with, which the same family writes.
+    khora_io::game_saves::install_game_saving(runtime);
     // What a tool's startup waits on — the tickets it files with the hubs
     // above — settled at every frame's boundary.
     if runtime

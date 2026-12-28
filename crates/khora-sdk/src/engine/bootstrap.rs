@@ -363,6 +363,12 @@ fn create_game_world(runtime: &mut Runtime) -> GameWorld {
     {
         game_world.set_scene_loads(Arc::clone(loads));
     }
+    if let Some(saves) = runtime
+        .resources
+        .get::<Arc<khora_io::game_saves::GameSaveHub>>()
+    {
+        game_world.set_game_saves(Arc::clone(saves));
+    }
     if let Some(assets) = runtime
         .services
         .get::<Arc<Mutex<khora_io::asset::AssetService>>>()

@@ -475,6 +475,7 @@ fn gpu_copies_run_after_the_decodes_and_paced_takes_what_fits() {
             "scenes",
             "follows",
             "compiles",
+            "saves",
             "decodes",
             GpuCopyWork::NAME
         ],

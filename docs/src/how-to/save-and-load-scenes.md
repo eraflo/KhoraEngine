@@ -102,6 +102,42 @@ match world.save_game(level_id, &level_file, SerializationGoal::SmallestFileSize
 }
 ```
 
+`save_game` does the whole work in the call: right in a menu, too long for a running
+frame. A game that saves while it plays files the save instead, and keeps the ticket:
+
+```rust,ignore
+use khora_sdk::{GameSave, SaveEnd, SerializationGoal};
+
+// At the checkpoint. `level_file` is an `Arc<SceneFile>`.
+self.saving = Some(world.file_save_game(GameSave {
+    path: "saves/slot_1.save".into(),
+    level: level_id,
+    base: Arc::clone(&self.level_file),
+    goal: SerializationGoal::SmallestFileSize,
+}));
+
+// On each later frame:
+if let Some(ticket) = self.saving {
+    match world.take_save_outcome(ticket) {
+        None => {} // still being written
+        Some(Ok(SaveEnd::Written(left_out))) => {
+            self.saving = None;
+            for entry in &left_out { log::warn!("not saved: {entry}") }
+        }
+        // A newer save of the same file is on its way: its own ticket answers.
+        Some(Ok(SaveEnd::Replaced)) => self.saving = None,
+        Some(Err(e)) => {
+            self.saving = None;
+            log::error!("the game was not saved, the former file stands: {e}");
+        }
+    }
+}
+```
+
+The file holds the world as it was when you filed the save. It is written whole or not at
+all, and a save filed just before quitting is still written. See
+[Saving while the game runs](../concepts/saves.md#saving-while-the-game-runs).
+
 To restore it, load the scene file the save names, then the save on top:
 
 ```rust,ignore
@@ -157,7 +193,8 @@ nothing and has no outcome, so stop asking for it. See
 [Serialization — loading while frames run](../concepts/serialization.md#loading-while-frames-run).
 
 There is no file convention for saves — `save_game` hands you a `SceneFile`
-whose header reads `KHORASAV`, and where it goes is the game's decision. A save
+whose header reads `KHORASAV`, `file_save_game` writes it at the path you give, and
+which folder that is stays the game's decision. A save
 never uses the snapshot encoding: asked for `FastestLoad`, it is written
 compactly.
 

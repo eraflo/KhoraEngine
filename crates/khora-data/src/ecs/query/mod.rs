@@ -113,7 +113,7 @@ fn row_has<T: Component>(page: &ComponentPage, row: usize) -> bool {
 fn cell_of<T: Component>(page: &ComponentPage, row: usize) -> Option<(&dyn AnyVec, usize)> {
     let key = ComponentKey::of::<T>();
     if size_of::<T>() != 0 {
-        return Some((page.columns.get(&key)?.as_ref(), row));
+        return Some((&**page.columns.get(&key)?, row));
     }
     page.cell(key, row)
 }

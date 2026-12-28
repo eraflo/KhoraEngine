@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The `loading` family: scenes, scripts and assets loaded off the frame, each
-//! result staged under its lease for a frame's boundary.
+//! result staged under its lease for a frame's boundary; game saves written off it.
 //!
 //! [`RushLane`] loads everything filed; [`PacedLane`] only what its budget covers.
 
@@ -26,6 +26,7 @@ mod inputs;
 mod paced;
 mod registration;
 mod rush;
+mod save_work;
 mod scene_work;
 mod work;
 
@@ -37,4 +38,5 @@ pub use index_work::*;
 pub use inputs::*;
 pub use paced::*;
 pub use rush::*;
+pub use save_work::*;
 pub use scene_work::*;

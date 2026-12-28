@@ -21,7 +21,7 @@ use super::World;
 use crate::ecs::{ComponentKey, Observer, Tick};
 
 /// What the world knows of time and of who watches it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct WorldClock {
     /// The tick of the run in progress, or of the last one.
     pub(super) tick: Tick,

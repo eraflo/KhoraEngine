@@ -28,7 +28,8 @@ use super::relayout_report::RelayoutReport;
 use super::World;
 use crate::ecs::packed::{FieldError, PackedColumn, PackedColumns, PackedLayout};
 use crate::ecs::{
-    AnyVec, Component, ComponentKey, ComponentProvenance, ComponentRegistry, SemanticDomain, Tick,
+    AnyVec, Component, ComponentKey, ComponentProvenance, ComponentRegistry, PageColumn,
+    SemanticDomain, Tick,
 };
 use crate::scene::component_registration::registration_for;
 
@@ -315,17 +316,17 @@ impl World {
         for (page_id, page) in self.storage.pages.iter_mut().enumerate() {
             // Its marks, wherever it has none left: no value there has a field.
             if let Some(marker) = page.markers.get_mut(&key) {
-                if let Some(packed) = packed(marker.values.as_ref()) {
-                    marker.values = Box::new(packed.relaid(&layout).0);
+                if let Some(packed) = packed(&*marker.values) {
+                    marker.values = PageColumn::new(Box::new(packed.relaid(&layout).0));
                 }
                 relaid.extend((!page.columns.contains_key(&key)).then_some(page_id as u32));
             }
             let Some(column) = page.columns.get_mut(&key) else {
                 continue;
             };
-            if let Some(packed) = packed(column.as_ref()) {
+            if let Some(packed) = packed(&**column) {
                 let (rebuilt, lost) = packed.relaid(&layout);
-                *column = Box::new(rebuilt);
+                *column = PageColumn::new(Box::new(rebuilt));
                 losses.extend(lost.into_iter().map(|loss| (page_id as u32, loss)));
                 if page.row_count() > 0 {
                     relaid.push(page_id as u32);

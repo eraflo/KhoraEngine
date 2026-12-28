@@ -1,0 +1,101 @@
+<svg id="fig-persistence-world-photo" class="kp-figure" viewBox="0 0 760 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-photo-title kp-photo-desc">
+  <title id="kp-photo-title">A photo of the world shares its columns until the game writes one</title>
+  <desc id="kp-photo-desc">The world and its photo point at the same three columns: places, names, lights. The game moves an entity: the column of places alone is copied, the world writes its own, the photo keeps the former. The save is read from the photo while the game goes on. Once the file is written the photo is let go, and each side has one copy of each column again.</desc>
+  <style>
+    #fig-persistence-world-photo { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-world-photo .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-world-photo .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-world-photo .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-world-photo .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-world-photo .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-world-photo .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-world-photo .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-world-photo .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-world-photo .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-world-photo .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-world-photo .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-world-photo .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-photo-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="390" rx="8"/>
+  <!-- the world, the columns, the photo -->
+  <rect class="kp-panel" x="24" y="24" width="150" height="190" rx="6"/>
+  <text class="kp-station" x="40" y="52">The world</text>
+  <text class="kp-label" x="40" y="72">the game plays on</text>
+  <g data-on="1 2 3">
+    <rect class="kp-panel" x="586" y="24" width="150" height="190" rx="6"/>
+    <text class="kp-station" x="602" y="52">The photo</text>
+    <text class="kp-label" x="602" y="72">held still</text>
+  </g>
+  <g data-on="1">
+    <rect class="kp-col" x="305" y="40" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="61">places</text>
+    <path class="kp-flow" d="M174,57 L303,57" marker-end="url(#kp-photo-arrow)"/>
+    <path class="kp-flow" d="M586,57 L457,57" marker-end="url(#kp-photo-arrow)"/>
+    <rect class="kp-col" x="305" y="100" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="121">names</text>
+    <path class="kp-flow" d="M174,117 L303,117" marker-end="url(#kp-photo-arrow)"/>
+    <path class="kp-flow" d="M586,117 L457,117" marker-end="url(#kp-photo-arrow)"/>
+    <rect class="kp-col" x="305" y="160" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="181">lights</text>
+    <path class="kp-flow" d="M174,177 L303,177" marker-end="url(#kp-photo-arrow)"/>
+    <path class="kp-flow" d="M586,177 L457,177" marker-end="url(#kp-photo-arrow)"/>
+  </g>
+  <g data-on="2 3">
+    <rect class="kp-col-hot" x="215" y="40" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="227" y="61">places, moved</text>
+    <rect class="kp-col" x="395" y="40" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="407" y="61">places, then</text>
+    <path class="kp-flow" d="M174,57 L213,57" marker-end="url(#kp-photo-arrow)"/>
+    <path class="kp-flow" d="M586,57 L547,57" marker-end="url(#kp-photo-arrow)"/>
+    <rect class="kp-col" x="305" y="100" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="121">names</text>
+    <path class="kp-flow" d="M174,117 L303,117" marker-end="url(#kp-photo-arrow)"/>
+    <path class="kp-flow" d="M586,117 L457,117" marker-end="url(#kp-photo-arrow)"/>
+    <rect class="kp-col" x="305" y="160" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="181">lights</text>
+    <path class="kp-flow" d="M174,177 L303,177" marker-end="url(#kp-photo-arrow)"/>
+    <path class="kp-flow" d="M586,177 L457,177" marker-end="url(#kp-photo-arrow)"/>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col" x="215" y="40" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="227" y="61">places, moved</text>
+    <path class="kp-flow" d="M174,57 L213,57" marker-end="url(#kp-photo-arrow)"/>
+    <rect class="kp-col" x="305" y="100" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="121">names</text>
+    <path class="kp-flow" d="M174,117 L303,117" marker-end="url(#kp-photo-arrow)"/>
+    <rect class="kp-col" x="305" y="160" width="150" height="34" rx="4"/>
+    <text class="kp-mono" x="317" y="181">lights</text>
+    <path class="kp-flow" d="M174,177 L303,177" marker-end="url(#kp-photo-arrow)"/>
+  </g>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="230" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="260">The photo is taken</text>
+    <text class="kp-label" x="44" y="288">The game asks for a save. The photo points at the columns the world already has:</text>
+    <text class="kp-label" x="44" y="308">not one value is copied, whatever the size of the level.</text>
+    <text class="kp-strong" x="44" y="352">For 10,000 entities, the frame pays about ten microseconds.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="260">The game writes</text>
+    <text class="kp-label" x="44" y="288">On the next step an entity moves. The column of places is shared, so the world copies</text>
+    <text class="kp-label" x="44" y="308">that one first and writes its own. The photo keeps the former.</text>
+    <text class="kp-gold" x="44" y="352">Only what the game writes is copied, and only once.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="260">The save is made elsewhere</text>
+    <text class="kp-label" x="44" y="288">Off the frame, the photo is compared with the level, one entity at a time, and the file</text>
+    <text class="kp-label" x="44" y="308">is written. The game never waits for it.</text>
+    <text class="kp-strong" x="44" y="352">The file holds the moment the save was asked for.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="260">The photo is let go</text>
+    <text class="kp-label" x="44" y="288">The file is written. The former places go with the photo, and the names and lights are</text>
+    <text class="kp-label" x="44" y="308">the world’s alone again: writing them now copies nothing.</text>
+    <text class="kp-strong" x="44" y="352">The memory lent to the save is back.</text>
+  </g>
+</svg>

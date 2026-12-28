@@ -18,7 +18,7 @@ use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::component_key::{KeyMap, KeySet};
 use crate::ecs::marker_column::MarkerColumn;
-use crate::ecs::{ColumnMap, ColumnTicks, ComponentKey, SemanticDomain, Tick};
+use crate::ecs::{ColumnMap, ColumnTicks, ComponentKey, PageColumn, SemanticDomain, Tick};
 
 pub use super::any_vec::AnyVec;
 pub use super::page_index::PageIndex;
@@ -93,8 +93,34 @@ impl ComponentPage {
         }
     }
 
+    /// Returns the page as it is now, sharing its columns with this one until either writes.
+    pub(crate) fn photo(&mut self) -> Self {
+        let columns = self.columns.iter_mut();
+        let markers = self.markers.iter_mut();
+        Self {
+            domain: self.domain,
+            columns: columns.map(|(key, c)| (*key, c.share())).collect(),
+            entities: self.entities.clone(),
+            keys: self.keys.clone(),
+            markers: markers.map(|(key, m)| (*key, m.photo())).collect(),
+            ticks: self.ticks.clone(),
+            order: self.order,
+            has_orphans: self.has_orphans,
+        }
+    }
+
+    /// Makes every column the page's own, before a row is moved in each.
+    ///
+    /// A component whose `Clone` panics does it here, with no row moved.
+    pub(crate) fn make_own(&mut self) {
+        self.columns.values_mut().for_each(PageColumn::make_own);
+        let markers = self.markers.values_mut();
+        markers.for_each(|marker| marker.values.make_own());
+    }
+
     /// Removes row `row_index` from every column, moving the last row into its place.
     ///
+    /// The columns are the page's own already ([`make_own`](Self::make_own)).
     /// The caller updates the metadata of the entity moved from the last row,
     /// and does so first: a component whose drop panics unwinds from here, once
     /// the row has left every column.
@@ -140,7 +166,7 @@ impl ComponentPage {
     pub(crate) fn drop_unfinished_row(&mut self) {
         let rows = self.entities.len();
         for column in self.columns.values_mut() {
-            column.truncate(rows);
+            column.cut(rows);
         }
         for marker in self.markers.values_mut() {
             marker.drop_spare_values();
@@ -206,18 +232,18 @@ impl ComponentPage {
     #[inline]
     pub(crate) fn cell(&self, key: ComponentKey, row: usize) -> Option<(&dyn AnyVec, usize)> {
         if let Some(column) = self.columns.get(&key) {
-            return Some((column.as_ref(), row));
+            return Some((&**column, row));
         }
         let marker = self.markers.get(&key)?;
-        marker.holds(row).then(|| (marker.values.as_ref(), 0))
+        marker.holds(row).then(|| (&*marker.values, 0))
     }
 
     /// Returns the column, or the marker's values, a new row's `key` is pushed into.
     pub(crate) fn values_mut(&mut self, key: ComponentKey) -> Option<&mut dyn AnyVec> {
         if let Some(column) = self.columns.get_mut(&key) {
-            return Some(column.as_mut());
+            return Some(&mut **column);
         }
-        Some(self.markers.get_mut(&key)?.values.as_mut())
+        Some(&mut *self.markers.get_mut(&key)?.values)
     }
 
     /// Returns where row `row`'s value of component `key` is, as [`cell`](Self::cell) does,
@@ -239,12 +265,12 @@ impl ComponentPage {
         row: usize,
     ) -> Option<(&mut dyn AnyVec, usize, &mut TickMap)> {
         if let Some(column) = self.columns.get_mut(&key) {
-            return Some((column.as_mut(), row, &mut self.ticks));
+            return Some((&mut **column, row, &mut self.ticks));
         }
         let marker = self.markers.get_mut(&key)?;
         marker
             .holds(row)
-            .then(|| (marker.values.as_mut(), 0, &mut self.ticks))
+            .then(|| (&mut *marker.values, 0, &mut self.ticks))
     }
 
     /// Returns ω, the page's order version: it moves whenever a row changes place.
@@ -259,7 +285,7 @@ pub(crate) type TickMap = KeyMap<ColumnTicks>;
 /// The removal of one row's values from the columns and markers not reached yet, finished
 /// even when unwinding.
 struct RowRemoval<'a> {
-    columns: ValuesMut<'a, ComponentKey, Box<dyn AnyVec>>,
+    columns: ValuesMut<'a, ComponentKey, PageColumn>,
     markers: ValuesMut<'a, ComponentKey, MarkerColumn>,
     row: usize,
 }

@@ -129,6 +129,7 @@ mod every_pub_mod {
     use khora_io::asset::script as _;
     use khora_io::asset::shader as _;
     use khora_io::asset::texture as _;
+    use khora_io::game_saves as _;
     use khora_io::script as _;
     use khora_io::script::compile as _;
     use khora_io::script::declared_relayout as _;
@@ -250,6 +251,18 @@ fn serialization_service_error_variants(x: &khora_io::serialization::Serializati
         khora_io::serialization::SerializationServiceError::OtherLevel { saved, loaded } => {
             let _: (&khora_core::asset::AssetUUID, &khora_core::asset::AssetUUID) = (saved, loaded);
         }
+        khora_io::serialization::SerializationServiceError::NotWritten { path, error } => {
+            let _: (&std::path::PathBuf, &std::io::Error) = (path, error);
+        }
+    }
+}
+
+fn save_end_variants(x: &khora_io::game_saves::SaveEnd) {
+    match x {
+        khora_io::game_saves::SaveEnd::Written(left_out) => {
+            let _: &Vec<khora_data::scene::record::ReportEntry> = left_out;
+        }
+        khora_io::game_saves::SaveEnd::Replaced => {}
     }
 }
 
@@ -900,6 +913,18 @@ fn module_serialization_paths_still_resolve() {
     let _ = serialization_service_error_variants
         as fn(&khora_io::serialization::SerializationServiceError);
     is_debug::<khora_io::serialization::SerializationServiceError>();
+    let _ = type_name::<khora_io::game_saves::SaveEnd>();
+    let _ = save_end_variants as fn(&khora_io::game_saves::SaveEnd);
+    is_clone::<khora_io::game_saves::SaveEnd>();
+    is_partial_eq::<khora_io::game_saves::SaveEnd>();
+    let _ = type_name::<khora_io::game_saves::GameSaveOutcome>();
+    is_send_sync_static::<khora_io::game_saves::GameSaveHub>();
+    let _ = khora_io::game_saves::GameSaveHub::new;
+    let _ = khora_io::game_saves::GameSaveHub::file;
+    let _ = khora_io::game_saves::GameSaveHub::take_outcome;
+    let _ = khora_io::game_saves::GameSaveHub::is_pending;
+    let _ = khora_io::game_saves::GameSaveHub::finish;
+    let _: fn(&mut khora_core::Runtime) = khora_io::game_saves::install_game_saving;
 }
 
 #[test]

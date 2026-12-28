@@ -22,6 +22,8 @@
 //! the engine winds down before it landed. GORNA picks rush when the
 //! envelope covers the work, paced when it does not.
 
+mod saves_as_the_engine_stops;
+
 use std::any::{Any, TypeId};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -60,6 +62,7 @@ use khora_data::residency::{CopyRequest, MadeCopy};
 use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
+use khora_data::scene::saving::{GameSaveRequest, GameSaving};
 use khora_data::scene::{FollowRequest, NoStamps, PreparedFollow};
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::SerializationService;
@@ -217,12 +220,25 @@ fn install_idle_indexing(runtime: &mut Runtime) {
         .insert(Arc::new(WatchedIndexing::default()) as Arc<dyn AssetIndexing>);
 }
 
-/// Installs in `runtime` an idle GPU copy request channel and an idle follow
-/// request channel: the family's lanes take them whatever kind of load a test files.
-fn install_idle_copies_and_follows(runtime: &mut Runtime) {
+/// A `GameSaving` that writes nothing.
+struct IdleSaving;
+
+impl GameSaving for IdleSaving {
+    fn save(&self, _request: GameSaveRequest) {}
+}
+
+/// Installs in `runtime` idle channels of GPU copies, follows and game saves, and who
+/// writes the saves: the family's lanes read them whatever kind of load a test files.
+fn install_idle_copies_follows_and_saves(runtime: &mut Runtime) {
     runtime
         .resources
         .insert(Channel::<FollowRequest>::bounded(1, WhenFull::Reject));
+    runtime
+        .resources
+        .insert(Channel::<GameSaveRequest>::bounded(8, WhenFull::Reject));
+    runtime
+        .resources
+        .insert(Arc::new(IdleSaving) as Arc<dyn GameSaving>);
     runtime
         .resources
         .insert(Channel::<CopyRequest<Gpu>>::bounded(8, WhenFull::Reject));
@@ -258,7 +274,7 @@ fn wired(activation: Option<Arc<Activation>>) -> Wired {
     let decoding = Arc::new(EchoDecoding::default());
     let mut runtime = Runtime::new();
     install_idle_indexing(&mut runtime);
-    install_idle_copies_and_follows(&mut runtime);
+    install_idle_copies_follows_and_saves(&mut runtime);
     runtime.resources.insert(scenes.clone());
     runtime.resources.insert(scripts.clone());
     runtime.resources.insert(assets.clone());
@@ -416,6 +432,7 @@ fn the_loading_family_registers_two_lanes_in_the_background() {
         "::DecodeRequest",
         "::SceneLoadRequest",
         "::FollowRequest",
+        "::GameSaveRequest",
         "::CompileRequest",
     ] {
         let found: Vec<&Mailbox> = khora_script::inventory::iter::<Mailbox>
@@ -564,6 +581,7 @@ fn the_loading_family_reads_the_pipeline_system_through_the_gpu_copies_kind() {
         TypeId::of::<Channel<IndexRequest>>(),
         TypeId::of::<Channel<SceneLoadRequest>>(),
         TypeId::of::<Channel<FollowRequest>>(),
+        TypeId::of::<Channel<GameSaveRequest>>(),
         TypeId::of::<Channel<CompileRequest>>(),
         TypeId::of::<Channel<DecodeRequest>>(),
         TypeId::of::<Channel<CopyRequest<Gpu>>>(),
@@ -571,6 +589,7 @@ fn the_loading_family_reads_the_pipeline_system_through_the_gpu_copies_kind() {
     let reads: HashSet<TypeId> = HashSet::from([
         TypeId::of::<Arc<dyn AssetIndexing>>(),
         TypeId::of::<Arc<dyn SceneLoading>>(),
+        TypeId::of::<Arc<dyn GameSaving>>(),
         TypeId::of::<Arc<dyn ScriptCompiler>>(),
         TypeId::of::<Arc<dyn AssetDecoding>>(),
         TypeId::of::<AssetStore>(),
@@ -613,7 +632,7 @@ fn a_filed_index_is_built_off_the_frame_into_the_reserve() {
     let indexing = Arc::new(WatchedIndexing::default());
     let reserve = Reserve::new();
     let mut runtime = Runtime::new();
-    install_idle_copies_and_follows(&mut runtime);
+    install_idle_copies_follows_and_saves(&mut runtime);
     runtime.resources.insert(indexes.clone());
     runtime
         .resources
@@ -917,7 +936,7 @@ fn a_load_in_flight_at_shutdown_gives_its_ids_back() {
     install_scene_loading(&mut runtime);
     // The family's other kinds, idle: its lanes read every loader.
     install_idle_indexing(&mut runtime);
-    install_idle_copies_and_follows(&mut runtime);
+    install_idle_copies_follows_and_saves(&mut runtime);
     runtime
         .resources
         .insert(Channel::<CompileRequest>::bounded(8, WhenFull::DropOldest));

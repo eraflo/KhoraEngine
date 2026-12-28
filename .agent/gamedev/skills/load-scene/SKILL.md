@@ -20,7 +20,8 @@ Two documents, both `SceneFile`s:
   whose `entries` say what was adapted (defaulted, dropped, renamed, retired…). Log them.
 - **While frames run, file the load**: `world.file_load_game(&save, level_id, &level)` returns a `LoadTicket`; the
   load is prepared off the frame and lands at a frame boundary; `world.take_load_outcome(ticket)`
-  returns it once landed. The synchronous `load_game`, `load_world` and `replace_world` are for `setup`.
+  returns it once landed. Saving is filed the same way: `world.file_save_game(GameSave { path, level, base, goal })`
+  writes the world as it is at the call, off the frame; `world.take_save_outcome(ticket)` says how it ended. The synchronous `load_game`, `load_world` and `replace_world` are for `setup`.
 - **Stamps**: a scene from the editor holds imprints as links. The world the engine hands to
   `setup` has a stamp source when an `AssetService` was opened before boot (`open_game_assets`); a
   `SerializationService` you build needs `SerializationService::with_stamps(source)` — `new()` refuses

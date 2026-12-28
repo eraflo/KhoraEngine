@@ -46,9 +46,9 @@ pub(super) struct Played {
     pub(super) world: World,
     pub(super) level: AssetUUID,
     pub(super) level_file: SceneFile,
-    turret: Turret,
+    pub(super) turret: Turret,
     pub(super) stamp: AssetUUID,
-    library: Library,
+    pub(super) library: Library,
     imprint: PersistentId,
 }
 

@@ -95,6 +95,9 @@ pub enum WhenFull {
 pub struct Cursor(u64);
 
 /// A typed stream: someone sends, one or several read later.
+///
+/// No item is dropped while the stream is locked: one whose drop is slow delays no other
+/// sender, and one whose drop panics leaves the stream open to all.
 pub struct Channel<T> {
     ring: Arc<RwLock<Ring<T>>>,
     /// A cursor for each reader that has nowhere to keep one.
@@ -153,15 +156,17 @@ impl<T: Supersedes> Channel<T> {
                 // Replaced in place rather than moved to the back: a reader
                 // that has already passed this position has seen the older
                 // one, and moving it would show it the same subject twice.
-                *earlier = item;
+                let _earlier = std::mem::replace(earlier, item);
+                drop(ring);
                 return;
             }
         }
 
+        let mut _oldest = None;
         if ring.items.len() == ring.capacity {
             match ring.when_full {
                 WhenFull::DropOldest => {
-                    ring.items.pop_front();
+                    _oldest = ring.items.pop_front();
                     ring.base += 1;
                     ring.dropped += 1;
                 }
@@ -172,6 +177,7 @@ impl<T: Supersedes> Channel<T> {
             }
         }
         ring.items.push_back(item);
+        drop(ring);
     }
 
     /// Returns everything `cursor` has not seen, advancing it past what is returned.
@@ -245,7 +251,7 @@ impl<T: Supersedes> Channel<T> {
     ///
     /// They are held whatever the capacity. An item superseded by one sent
     /// since is dropped, as it would have been in [`send`](Self::send).
-    pub fn restore(&self, mut items: Vec<T>) {
+    pub fn restore(&self, items: Vec<T>) {
         let Ok(mut ring) = self.ring.write() else {
             log::error!(
                 "the {} channel is poisoned; {} item(s) given back are lost",
@@ -254,30 +260,33 @@ impl<T: Supersedes> Channel<T> {
             );
             return;
         };
-        if T::COALESCES {
-            items.retain(|item| !ring.items.iter().any(|held| held.supersedes(item)));
-        }
-        ring.base = ring.base.saturating_sub(items.len() as u64);
-        for item in items.into_iter().rev() {
+        let (_superseded, kept): (Vec<T>, Vec<T>) = items
+            .into_iter()
+            .partition(|item| T::COALESCES && ring.items.iter().any(|held| held.supersedes(item)));
+        ring.base = ring.base.saturating_sub(kept.len() as u64);
+        for item in kept.into_iter().rev() {
             ring.items.push_front(item);
         }
+        drop(ring);
     }
 
-    /// Keeps only the held items `keep` accepts.
+    /// Keeps only the held items `keep` accepts, and returns the others, in their order.
     ///
     /// For a queue its consumer drains — a reload, a declaration — that the
     /// sender takes something back from before it is read. A cursor a reader
     /// holds past a removed item moves by it: such a reader may miss what
     /// followed, so a channel read by cursor is not withdrawn from.
-    pub fn retain(&self, mut keep: impl FnMut(&T) -> bool) {
+    pub fn retain(&self, keep: impl FnMut(&T) -> bool) -> Vec<T> {
         let Ok(mut ring) = self.ring.write() else {
             log::error!(
                 "the {} channel is poisoned; nothing is withdrawn",
                 std::any::type_name::<T>()
             );
-            return;
+            return Vec::new();
         };
-        ring.items.retain(|item| keep(item));
+        let (kept, withdrawn): (Vec<T>, Vec<T>) = ring.items.drain(..).partition(keep);
+        ring.items.extend(kept);
+        withdrawn
     }
 
     /// Discards every unread item, as a drain would, leaving every cursor past them.
@@ -295,7 +304,8 @@ impl<T: Supersedes> Channel<T> {
         let unread = ring.items.len() as u64;
         ring.base += unread;
         ring.discarded += unread;
-        ring.items.clear();
+        let _discarded: Vec<T> = ring.items.drain(..).collect();
+        drop(ring);
     }
 
     /// Moves the named `reader` past everything it has not read, as if it had read it.
