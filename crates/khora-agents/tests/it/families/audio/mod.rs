@@ -19,6 +19,8 @@
 //! These replace the audio agent's own tests: what it declared and the lanes
 //! it held.
 
+mod sounds_after_a_return;
+
 use std::any::TypeId;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

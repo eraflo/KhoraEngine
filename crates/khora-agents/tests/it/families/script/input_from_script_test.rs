@@ -79,6 +79,7 @@ fn a_scene_with_the_player(input: khora_core::platform::InputSnapshot) -> Script
         fixed_steps: 0,
         fixed_delta_seconds: 0.0,
         resumed: false,
+        starts_over: false,
         delta_seconds: 1.0 / 60.0,
         input,
         components: Default::default(),

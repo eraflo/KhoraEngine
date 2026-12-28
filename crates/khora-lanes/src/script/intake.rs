@@ -38,7 +38,8 @@ use super::runtime::ScriptRuntime;
 /// [`ScriptReads::incoming`] entry of each module installed or gone. Without a
 /// demand nothing waits. The drained `events` join the runtime's mail.
 ///
-/// `resumed` (`SystemContext::resumed`) clears the runtime's own mail first;
+/// `resumed` (the scripts start over: `SystemContext::resumed`, or a world gone
+/// back to a photo) clears the runtime's own mail first;
 /// the channel's is kept, the frame boundary having emptied it while the
 /// family was off.
 pub fn take_in(
@@ -78,7 +79,7 @@ pub fn take_in(
 /// Without one, the reserve and the event channel keep what they hold. While
 /// the family is off this system does not run: the reloads the `loading`
 /// family staged wait in the reserve for the first frame back.
-fn script_intake(runtime: &Runtime, ctx: SystemContext) {
+fn script_intake(runtime: &Runtime, ctx: SystemContext, gone_back: bool) {
     let Some(scripts) = runtime.look_up::<Arc<Mutex<ScriptRuntime>>>() else {
         return;
     };
@@ -90,7 +91,8 @@ fn script_intake(runtime: &Runtime, ctx: SystemContext) {
         runtime
             .look_up::<Arc<Interest<ScriptReads>>>()
             .map(Arc::as_ref),
-        ctx.resumed,
+        // Gone back to an earlier moment, the scripts start over too.
+        ctx.resumed || gone_back,
     );
 }
 
@@ -109,7 +111,9 @@ khora_script::inventory::submit! {
         // After the declarations were registered, at the frame boundary;
         // before the script flow projects, which runs after this phase.
         order_hint: -7,
-        run: |_, runtime, _, ctx| script_intake(runtime, ctx),
+        run: |world, runtime, _, ctx| {
+            script_intake(runtime, ctx, world.returned_at() > ctx.since)
+        },
         runs_after: &[],
         observes: &[],
         role: khora_data::ecs::Role::Serves(khora_core::script::SCRIPT),

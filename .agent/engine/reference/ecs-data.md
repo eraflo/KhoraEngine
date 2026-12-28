@@ -250,6 +250,13 @@ identities are `Shared<T>` (`ecs/shared.rs`). No tick is compared. A game save r
 `FrozenStamps` holds the stamps' revisions as they were at the photo. Reading an identity keeps the maps shared: write them
 only through a `&mut self` method of `PersistentIds` (`ecs/world/persistent_ids.rs`).
 
+**Sheets laid on a world.** `World::lay_sheet` / `wipe_sheet` / `press_sheet` (`ecs/world/laid.rs`): a photo kept, put back in
+place, or forgotten. An entity slot dead since but alive in the last photo is parked (`EntityStore::parked`), given to no one.
+A page put back takes over the ticks of the columns still shared, the others are stamped now, its order goes past both.
+A `DataSystem` holding something of the world outside it compares `World::returned_at()` with `ctx.since`; a Flow keeps the last
+one it saw. The game's checkpoints are `khora-io/src/checkpoints/` (`CheckpointHub`): a return is done by `scene_intake`, in turn
+with the scene loads; it brings back the stamps' revisions and files again the loads that were in flight at the lay.
+
 **Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
 traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose
 `traced().summary.complete` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.

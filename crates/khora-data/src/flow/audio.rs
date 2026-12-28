@@ -173,7 +173,9 @@ mod tests {
 
     use super::AudioFlow;
     use crate::assets::SoundData;
-    use crate::ecs::{AssetRef, AudioSource, Camera, GlobalTransform, Light, Name, World};
+    use crate::ecs::{
+        AssetRef, AudioSource, Camera, GlobalTransform, Light, Name, PlaybackState, World,
+    };
     use crate::flow::{Flow, Selection};
     use crate::AssetStore;
 
@@ -365,5 +367,46 @@ mod tests {
                 "{source:?} plays nothing"
             );
         }
+    }
+
+    /// **A sound goes on from where the photo was.**
+    ///
+    /// Over a sheet one source plays on, another starts and a third ends; wiped, the view
+    /// hands each its place as the sheet was laid, and is not served from the cache.
+    #[test]
+    fn a_sound_goes_on_from_where_the_photo_was() {
+        let bell = AssetUUID::new_v5("sounds/bell.wav");
+        let places = |world: &World| -> Vec<(EntityId, Option<PlaybackState>)> {
+            let view = AudioFlow.project(world, &Selection::new(), &Runtime::new());
+            let sources = view.sources.into_iter();
+            sources
+                .map(|source| (source.entity, source.state))
+                .collect()
+        };
+        let mut world = World::new();
+        let sources = [Some(100.0), None, Some(300.0)].map(|cursor| {
+            let source = AudioSource::new(AssetRef::Asset(bell));
+            let entity = world.spawn((GlobalTransform::identity(), source));
+            if let Some(cursor) = cursor {
+                let state = PlaybackState::at(bell, cursor);
+                world.add_component(entity, state).expect("new");
+            }
+            entity
+        });
+        let then = places(&world);
+        world.lay_sheet();
+
+        world.end_run();
+        assert!(world.set_component(sources[0], PlaybackState::at(bell, 900.0)));
+        let started = PlaybackState::at(bell, 20.0);
+        world.add_component(sources[1], started).expect("new");
+        assert!(world.set_component(sources[2], PlaybackState::ended(bell, 400.0)));
+        world.end_run();
+        assert_ne!(places(&world), then, "the premise: they played on");
+        let (played, _) = key_and_sources(&world);
+        world.wipe_sheet().expect("a sheet is laid");
+
+        assert_eq!(places(&world), then);
+        assert_ne!(key_and_sources(&world).0, played, "the view is made again");
     }
 }

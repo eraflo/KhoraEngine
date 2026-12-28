@@ -32,6 +32,7 @@ mod compaction;
 mod component_access;
 mod hierarchy;
 mod identity;
+mod laid;
 mod lost_value;
 mod migration;
 mod persistent_ids;
@@ -49,6 +50,7 @@ pub use component_access::AddComponentError;
 pub use component_access::RemoveComponentError;
 pub use hierarchy::HierarchyWrite;
 pub(crate) use hierarchy::LoadedHierarchy;
+pub use laid::{SheetId, WipedSheet};
 pub use lost_value::{LossCause, LostValue};
 pub use photo::WorldPhoto;
 pub use projection::BehaviorComponent;
@@ -91,6 +93,10 @@ pub struct World {
     /// The load catalogue last built, rebuilt only once the components
     /// changed.
     load_catalog: std::sync::Mutex<Option<std::sync::Arc<crate::scene::LoadCatalog>>>,
+    /// The sheets laid on it, the oldest first.
+    laid: Vec<laid::LaidSheet>,
+    /// The tick it last went back to a photo at.
+    returned_at: crate::ecs::Tick,
 }
 
 impl World {
@@ -181,6 +187,8 @@ impl World {
             instance_id: next_instance_id(),
             clock: clock::WorldClock::default(),
             load_catalog: std::sync::Mutex::new(None),
+            laid: Vec::new(),
+            returned_at: crate::ecs::Tick::default(),
         };
         // The entity a reference to nothing names exists from the start: a
         // load prepared off the frame names it without touching the world.
@@ -471,7 +479,8 @@ impl World {
                 self.storage.pages[location.page_id as usize].make_own();
             }
         }
-        let Some(metadata) = self.entities.despawn(entity_id) else {
+        let photo = self.laid.last().map(laid::LaidSheet::entities);
+        let Some(metadata) = self.entities.despawn(entity_id, photo) else {
             return false;
         };
         self.forget_identity(entity_id);

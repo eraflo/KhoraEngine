@@ -80,7 +80,7 @@ impl khora_core::lane::Lane for BudgetedScriptLane {
         if view.is_empty() && (view.resumed || runtime.instance_count() == 0) {
             // Resuming on an empty scene still forgets what left while it was
             // away — or a later frame would bid it farewell.
-            if view.resumed {
+            if view.resumed || view.starts_over {
                 runtime.retain_live(|_| false);
             }
             // Nothing to run, and the mail stays where the intake put it, for

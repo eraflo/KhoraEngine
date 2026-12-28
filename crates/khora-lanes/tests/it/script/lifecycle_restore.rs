@@ -58,6 +58,7 @@ fn view_of(behavior: &str, delta: f32) -> ScriptView {
         fixed_delta_seconds: 0.0,
         delta_seconds: delta,
         resumed: false,
+        starts_over: false,
         input: Default::default(),
         components: Default::default(),
         programs: vec![ScriptProgram {

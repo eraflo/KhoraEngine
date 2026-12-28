@@ -30,7 +30,7 @@ use khora_core::Runtime;
 
 use crate::assets::Assets;
 use crate::ecs::{
-    AssetRef, Changed, ComponentKey, DataSystemRegistration, SystemContext, TickPhase, World,
+    AssetRef, Changed, ComponentKey, DataSystemRegistration, SystemContext, Tick, TickPhase, World,
 };
 use crate::residency::{FontOnText, FontsOnText};
 use crate::ui::{UiText, UiTextLayout};
@@ -70,10 +70,16 @@ pub(crate) fn ui_text_layout(
 
     // The texts to shape: their text changed, or their font arrived or
     // went — the shaper holds one file per font, so every text in that
-    // font is shaped with the registered file.
+    // font is shaped with the registered file. In a world gone back to a
+    // photo, each layout may be of a font file replaced since: all of them.
+    let since = if world.returned_at() > ctx.since {
+        Tick::default()
+    } else {
+        ctx.since
+    };
     let mut dirty: HashSet<EntityId> = world
         .query::<(EntityId, Changed<UiText>)>()
-        .since(ctx.since)
+        .since(since)
         .map(|(entity, _)| entity)
         .collect();
     if !arrived.is_empty() || !gone.is_empty() {

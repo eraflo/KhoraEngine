@@ -16,9 +16,9 @@
 
 mod by_route;
 mod identities;
-mod panicking_copies;
-mod random_play;
-mod sharing;
+pub(super) mod panicking_copies;
+pub(super) mod random_play;
+pub(super) mod sharing;
 mod threads;
 
 use std::collections::BTreeMap;
@@ -37,17 +37,17 @@ use crate::ecs::{
 
 /// Who is in a [`crowd`], and what was declared in it.
 #[derive(Clone)]
-struct Cast {
+pub(super) struct Cast {
     /// Its entities, each known by its number.
-    entities: Vec<EntityId>,
+    pub(super) entities: Vec<EntityId>,
     /// A declared component of two fields, `count` and `text`.
-    note: ComponentKey,
+    pub(super) note: ComponentKey,
     /// A declared marker.
-    mark: ComponentKey,
+    pub(super) mark: ComponentKey,
 }
 
 /// The fields `Note` is declared with.
-fn note_fields() -> Vec<PackedField> {
+pub(super) fn note_fields() -> Vec<PackedField> {
     vec![
         field("count", FieldKind::Int, ScriptValue::Int(0)),
         field("text", FieldKind::Value, ScriptValue::Str(String::new())),
@@ -55,7 +55,7 @@ fn note_fields() -> Vec<PackedField> {
 }
 
 /// `Note`'s fields declared again: `text` moved, another gained.
-fn relaid_note() -> PackedLayout {
+pub(super) fn relaid_note() -> PackedLayout {
     layout(vec![
         field("text", FieldKind::Value, ScriptValue::Str(String::new())),
         field("extra", FieldKind::Float, ScriptValue::Float(1.5)),
@@ -64,7 +64,7 @@ fn relaid_note() -> PackedLayout {
 }
 
 /// `Note`'s value on the entity of number `n`.
-fn note_of(n: i32) -> ScriptValue {
+pub(super) fn note_of(n: i32) -> ScriptValue {
     patch(&[
         ("count", ScriptValue::Int(n.into())),
         ("text", ScriptValue::Str(format!("note {n}"))),
@@ -72,7 +72,7 @@ fn note_of(n: i32) -> ScriptValue {
 }
 
 /// An empty world that knows every component of the tests.
-fn empty_world() -> (World, Cast) {
+pub(super) fn empty_world() -> (World, Cast) {
     let mut world = World::with_identity_seed(7);
     world.register_component::<Position>(SemanticDomain::Spatial);
     world.register_component::<Velocity>(SemanticDomain::Spatial);
@@ -97,7 +97,7 @@ fn empty_world() -> (World, Cast) {
 
 /// A world of eight entities holding every kind of component over three domains, some
 /// parented, some rows left dead by a migration.
-fn crowd() -> (World, Cast) {
+pub(super) fn crowd() -> (World, Cast) {
     let (mut world, mut cast) = empty_world();
     for n in 0..8 {
         let entity = world.spawn((Position(n), Velocity(n), RenderId(n)));
@@ -140,7 +140,7 @@ fn write_out<T: Component + Debug>(
 }
 
 /// Every component `entity` holds, declared ones included, its value written out.
-fn components_of(world: &World, entity: EntityId) -> BTreeMap<String, String> {
+pub(super) fn components_of(world: &World, entity: EntityId) -> BTreeMap<String, String> {
     let mut held = BTreeMap::new();
     write_out::<Position>(world, entity, &mut held);
     write_out::<Velocity>(world, entity, &mut held);
@@ -159,29 +159,29 @@ fn components_of(world: &World, entity: EntityId) -> BTreeMap<String, String> {
 }
 
 /// The rows of one page: its domain, its signature and the entity of each row.
-type Rows = (SemanticDomain, Vec<ComponentKey>, Vec<EntityId>);
+pub(super) type Rows = (SemanticDomain, Vec<ComponentKey>, Vec<EntityId>);
 
 /// All a world holds: what a photo of it must hold as well.
 #[derive(Debug, PartialEq)]
-struct Held {
-    count: usize,
+pub(super) struct Held {
+    pub(super) count: usize,
     /// The live entities, in the order the world lists them.
-    entities: Vec<(EntityId, PersistentId)>,
+    pub(super) entities: Vec<(EntityId, PersistentId)>,
     /// The components of each, in the same order.
-    components: Vec<BTreeMap<String, String>>,
+    pub(super) components: Vec<BTreeMap<String, String>>,
     /// The rows of each page, in order.
-    pages: Vec<Rows>,
+    pub(super) pages: Vec<Rows>,
     /// What a query over two domains yields, in order.
-    queried: Vec<(EntityId, i32, Option<i32>)>,
+    pub(super) queried: Vec<(EntityId, i32, Option<i32>)>,
     /// Who holds a marker, by the marker's own query.
-    tagged: Vec<EntityId>,
+    pub(super) tagged: Vec<EntityId>,
     /// The domain and the fields of each declared component, by name.
-    declared: BTreeMap<String, (SemanticDomain, Vec<String>)>,
+    pub(super) declared: BTreeMap<String, (SemanticDomain, Vec<String>)>,
 }
 
 impl Held {
     /// Reads `world` whole, giving an identity to each entity without one.
-    fn of(world: &World) -> Self {
+    pub(super) fn of(world: &World) -> Self {
         let entities: Vec<(EntityId, PersistentId)> = world
             .iter_entities()
             .map(|entity| (entity, world.persistent_id(entity).expect("alive")))
@@ -219,17 +219,17 @@ impl Held {
 
 /// What a world notes of its rows for its observers and its compaction, page by page.
 #[derive(Debug, PartialEq)]
-struct Upkeep {
+pub(super) struct Upkeep {
     now: Tick,
-    epochs: [u64; SemanticDomain::COUNT],
+    pub(super) epochs: [u64; SemanticDomain::COUNT],
     /// The order version, the orphan flag and the ticks of each page.
-    pages: Vec<(u64, bool, Vec<Option<ColumnTicks>>)>,
+    pub(super) pages: Vec<(u64, bool, Vec<Option<ColumnTicks>>)>,
     /// The pages waiting for compaction.
     waiting: Vec<u32>,
 }
 
 impl Upkeep {
-    fn of(world: &World) -> Self {
+    pub(super) fn of(world: &World) -> Self {
         Self {
             now: world.current_tick(),
             epochs: SemanticDomain::ALL.map(|domain| world.domain_epoch(domain)),
@@ -257,6 +257,6 @@ fn assert_twins(world: &World, twin: &World, context: &str) {
 }
 
 /// Compacts `world` until no dead row is left.
-fn compact(world: &mut World) {
+pub(super) fn compact(world: &mut World) {
     while world.run_compaction(4) > 0 {}
 }

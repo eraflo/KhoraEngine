@@ -38,7 +38,7 @@ fn cloned() {
 }
 
 /// Runs `change`, the clone after `spared` others panicking; whether one did.
-fn breaks(spared: usize, change: impl FnOnce()) -> bool {
+pub(in crate::ecs::tests) fn breaks(spared: usize, change: impl FnOnce()) -> bool {
     SPARED.with(|cell| cell.set(Some(spared)));
     let broken = catch_unwind(AssertUnwindSafe(change)).is_err();
     SPARED.with(|cell| cell.set(None));
@@ -50,7 +50,7 @@ fn breaks(spared: usize, change: impl FnOnce()) -> bool {
 /// A component whose clone panics when told to. Each `N` is another type, so another
 /// place in the order a page visits its columns.
 #[derive(Debug, PartialEq)]
-struct Fragile<const N: usize>(i32);
+pub(in crate::ecs::tests) struct Fragile<const N: usize>(i32);
 impl<const N: usize> Clone for Fragile<N> {
     fn clone(&self) -> Self {
         cloned();
@@ -72,7 +72,7 @@ impl Component for FragileMark {}
 
 /// Nine entities on two pages of `Spatial` and one of `Render`, the odd ones marked: the
 /// last left a dead row at the head of the page it was spawned in.
-fn fragile<const N: usize>() -> (World, Vec<EntityId>) {
+pub(in crate::ecs::tests) fn fragile<const N: usize>() -> (World, Vec<EntityId>) {
     let (mut world, _) = empty_world();
     world.register_component::<Fragile<N>>(SemanticDomain::Spatial);
     world.register_component::<FragileMark>(SemanticDomain::Spatial);
@@ -91,17 +91,17 @@ fn fragile<const N: usize>() -> (World, Vec<EntityId>) {
 
 /// What one entity holds: its place, its speed, its fragile number, its render number and
 /// whether it is marked.
-type Row = (Option<i32>, Option<i32>, Option<i32>, Option<i32>, bool);
+pub(in crate::ecs::tests) type Row = (Option<i32>, Option<i32>, Option<i32>, Option<i32>, bool);
 
 /// The row of an entity that holds nothing.
 const BARE: Row = (None, None, None, None, false);
 
 /// The row of each live entity, by index and generation.
-type Rows = BTreeMap<(u32, u32), Row>;
+pub(in crate::ecs::tests) type Rows = BTreeMap<(u32, u32), Row>;
 
 /// Reads every entity's row, and fails unless each query yields what the entities hold.
 #[track_caller]
-fn rows<const N: usize>(world: &World) -> Rows {
+pub(in crate::ecs::tests) fn rows<const N: usize>(world: &World) -> Rows {
     let mut rows = Rows::new();
     for entity in world.iter_entities() {
         let row = (
@@ -142,7 +142,7 @@ fn assert_queried<T: Component>(
 }
 
 /// What changes a world of [`fragile`] entities; done twice, it changes them once.
-type Change = fn(&mut World, &[EntityId]);
+pub(in crate::ecs::tests) type Change = fn(&mut World, &[EntityId]);
 
 /// Breaks `change` at each clone it makes in turn, on a world just photographed. Each time,
 /// every entity is as it was or as `change` makes it, `change` made again succeeds, all
@@ -203,7 +203,7 @@ fn assert_same_known(rows: &Rows, expected: &Rows, known: &Rows, context: &str) 
 }
 
 /// Writes, moves and removes rows of every page of a [`fragile`] world, whoever is left.
-fn go_on<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn go_on<const N: usize>(world: &mut World, entities: &[EntityId]) {
     for mut one in world.query_mut::<&mut Fragile<N>>() {
         one.0 += 1000;
     }
@@ -243,7 +243,10 @@ macro_rules! assert_survived_in_every_order {
     )+};
 }
 
-fn write_in_place<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn write_in_place<const N: usize>(
+    world: &mut World,
+    entities: &[EntityId],
+) {
     world.get_mut::<Fragile<N>>(entities[1]).expect("held").0 = 101;
 }
 
@@ -262,7 +265,7 @@ fn write_several<const N: usize>(world: &mut World, entities: &[EntityId]) {
     }
 }
 
-fn write_by_query<const N: usize>(world: &mut World, _: &[EntityId]) {
+pub(in crate::ecs::tests) fn write_by_query<const N: usize>(world: &mut World, _: &[EntityId]) {
     for (place, one) in world.query_mut::<(&Position, &mut Fragile<N>)>() {
         let mut one = one;
         one.0 = 300 + place.0;
@@ -274,7 +277,7 @@ fn a_write_whose_copy_panics_leaves_the_world_whole() {
     assert_survived_in_every_order!(write_in_place, set_by_value, write_several, write_by_query);
 }
 
-fn spawn_beside<const N: usize>(world: &mut World, _: &[EntityId]) {
+pub(in crate::ecs::tests) fn spawn_beside<const N: usize>(world: &mut World, _: &[EntityId]) {
     let place = (Position(9), Velocity(9), Fragile::<N>(9), RenderId(9));
     world.spawn(place);
 }
@@ -284,12 +287,15 @@ fn a_spawn_whose_copy_panics_leaves_the_world_whole() {
     assert_survived_in_every_order!(spawn_beside);
 }
 
-fn join_a_page<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn join_a_page<const N: usize>(world: &mut World, entities: &[EntityId]) {
     // Held already when done again.
     let _ = world.add_component(entities[5], Velocity(5));
 }
 
-fn leave_a_page<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn leave_a_page<const N: usize>(
+    world: &mut World,
+    entities: &[EntityId],
+) {
     let _ = world.remove_component::<Velocity>(entities[1]);
 }
 
@@ -298,7 +304,10 @@ fn lose_the_fragile_one<const N: usize>(world: &mut World, entities: &[EntityId]
     compact(world);
 }
 
-fn leave_the_domain<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn leave_the_domain<const N: usize>(
+    world: &mut World,
+    entities: &[EntityId],
+) {
     let _ = world.remove_component_domain::<Fragile<N>>(entities[0]);
     compact(world);
 }
@@ -309,7 +318,7 @@ fn a_migration_whose_copy_panics_leaves_the_world_whole() {
     assert_survived_in_every_order!(lose_the_fragile_one, leave_the_domain);
 }
 
-fn despawn_one<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn despawn_one<const N: usize>(world: &mut World, entities: &[EntityId]) {
     world.despawn(entities[0]);
     world.despawn(entities[5]);
 }
@@ -319,7 +328,7 @@ fn a_despawn_whose_copy_panics_leaves_the_world_whole() {
     assert_survived_in_every_order!(despawn_one);
 }
 
-fn reclaim<const N: usize>(world: &mut World, _: &[EntityId]) {
+pub(in crate::ecs::tests) fn reclaim<const N: usize>(world: &mut World, _: &[EntityId]) {
     compact(world);
 }
 
@@ -328,7 +337,7 @@ fn a_compaction_whose_copy_panics_leaves_the_world_whole() {
     assert_survived_in_every_order!(reclaim);
 }
 
-fn mark_one<const N: usize>(world: &mut World, entities: &[EntityId]) {
+pub(in crate::ecs::tests) fn mark_one<const N: usize>(world: &mut World, entities: &[EntityId]) {
     let _ = world.add_component(entities[2], FragileMark);
 }
 

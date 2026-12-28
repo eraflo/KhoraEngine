@@ -41,6 +41,7 @@ pub struct NamedSet {
 impl NamedSet {
     /// Returns what `world`, its declared fields and `runtime`'s resources name, closed over `store`.
     ///
+    /// What the photos laid on `world` name is named too, by the holders naming it there.
     /// Each named copy `store` holds adds what it names, transitively. A value
     /// `store` holds that nothing names is no root: what it names is not named through it.
     pub fn scan(world: &World, runtime: &Runtime, store: &AssetStore) -> NamedSet {
@@ -50,6 +51,15 @@ impl NamedSet {
             set.scan_holder(registration, world, runtime, &mut pending);
         }
         declared_references(world, &mut pending);
+        // What a photo laid on the world names is kept, for the world to go back to it.
+        for (_, photo) in world.laid_sheets() {
+            for registration in AssetReferenceRegistration::holders() {
+                if matches!(registration.scan, ReferenceScan::Component { .. }) {
+                    set.scan_holder(registration, photo, runtime, &mut pending);
+                }
+            }
+            declared_references(photo, &mut pending);
+        }
         let pinned = store.ledger::<AssetPins>().pinned();
         set.pinned = pinned
             .iter()

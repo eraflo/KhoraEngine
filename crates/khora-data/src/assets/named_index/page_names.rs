@@ -16,7 +16,7 @@
 
 use khora_core::asset::NamedAsset;
 
-use crate::ecs::Tick;
+use crate::ecs::{ComponentPage, Tick};
 
 /// What one page's holders named when it was read, with what the page was then.
 ///
@@ -33,4 +33,14 @@ pub(crate) struct PageNames {
     /// What each row of a holder column names, with the holder's registered
     /// name; `None` for a declared component, which names as no holder.
     pub(crate) names: Vec<(Option<&'static str>, NamedAsset)>,
+}
+
+impl PageNames {
+    /// Returns whether these are the names of `page` as it is now, whose holder columns were
+    /// last written at `summaries`.
+    pub(super) fn are_of(&self, page: &ComponentPage, summaries: Option<&Vec<Tick>>) -> bool {
+        self.order == page.order()
+            && self.rows == page.row_count()
+            && summaries == Some(&self.summaries)
+    }
 }

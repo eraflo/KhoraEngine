@@ -514,6 +514,13 @@ fn relayout_report_fields(x: &khora_data::ecs::RelayoutReport) {
     let _ = (&x.component, &x.dropped, &x.defaulted, &x.lost);
 }
 
+fn wiped_sheet_fields(x: &khora_data::ecs::WipedSheet) {
+    let _: (
+        &khora_data::ecs::SheetId,
+        &Vec<khora_data::ecs::RelayoutReport>,
+    ) = (&x.sheet, &x.relaid);
+}
+
 fn lost_value_fields(x: &khora_data::ecs::LostValue) {
     let _ = (&x.entity, &x.field, &x.was, &x.now, &x.cause);
 }
@@ -1670,6 +1677,14 @@ fn module_ecs_paths_still_resolve() {
     let _: fn(&khora_data::ecs::RelayoutReport) -> bool =
         khora_data::ecs::RelayoutReport::lost_nothing;
     let _ = khora_data::ecs::RelayoutReport::lost_in;
+    let _ = type_name::<khora_data::ecs::SheetId>();
+    is_copy::<khora_data::ecs::SheetId>();
+    is_debug::<khora_data::ecs::SheetId>();
+    is_eq::<khora_data::ecs::SheetId>();
+    is_hash::<khora_data::ecs::SheetId>();
+    let _ = type_name::<khora_data::ecs::WipedSheet>();
+    let _ = wiped_sheet_fields as fn(&khora_data::ecs::WipedSheet);
+    is_debug::<khora_data::ecs::WipedSheet>();
     let _ = type_name::<khora_data::ecs::LostValue>();
     let _ = lost_value_fields as fn(&khora_data::ecs::LostValue);
     is_debug::<khora_data::ecs::LostValue>();
@@ -1734,6 +1749,15 @@ fn module_ecs_paths_still_resolve() {
     let _ = khora_data::ecs::World::component_access_snapshot;
     let _ = khora_data::ecs::World::domain_epoch;
     let _ = khora_data::ecs::World::instance_id;
+    let _: fn(&mut khora_data::ecs::World) -> khora_data::ecs::SheetId =
+        khora_data::ecs::World::lay_sheet;
+    let _: fn(&mut khora_data::ecs::World) -> Option<khora_data::ecs::WipedSheet> =
+        khora_data::ecs::World::wipe_sheet;
+    let _: fn(&mut khora_data::ecs::World) -> Option<khora_data::ecs::SheetId> =
+        khora_data::ecs::World::press_sheet;
+    let _ = khora_data::ecs::World::laid_sheets;
+    let _: fn(&khora_data::ecs::World) -> khora_data::ecs::Tick =
+        khora_data::ecs::World::returned_at;
     let _ = khora_data::ecs::World::spawn::<khora_data::ecs::Transform>;
     let _ = khora_data::ecs::World::try_spawn::<khora_data::ecs::Transform>;
     let _ = khora_data::ecs::World::contains;

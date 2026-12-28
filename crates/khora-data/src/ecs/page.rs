@@ -109,6 +109,58 @@ impl ComponentPage {
         }
     }
 
+    /// Returns this page's slot with nothing in it, its order version moved on.
+    pub(crate) fn emptied(&self) -> Self {
+        Self {
+            domain: self.domain,
+            columns: Default::default(),
+            entities: Vec::new(),
+            keys: Vec::new(),
+            markers: Default::default(),
+            ticks: Default::default(),
+            order: self.order + 1,
+            has_orphans: false,
+        }
+    }
+
+    /// Takes over from `now`, the same slot of the world this page is put back into.
+    ///
+    /// A component neither wrote since the photo keeps the ticks `now` has of it.
+    /// Returns the others, `None` when nothing of the page changed.
+    pub(crate) fn take_over(&mut self, now: &mut Self) -> Option<Vec<ComponentKey>> {
+        if self.order != now.order || self.entities != now.entities {
+            // (page id, ω) never names two states of a slot.
+            self.order = self.order.max(now.order) + 1;
+            return Some(
+                self.keys
+                    .iter()
+                    .chain(self.markers.keys())
+                    .copied()
+                    .collect(),
+            );
+        }
+        let mut written = Vec::new();
+        let columns = self.columns.iter().map(|(key, column)| {
+            let same = now.columns.get(key).is_some_and(|c| c.is_one_with(column));
+            (*key, same)
+        });
+        let markers = self.markers.iter().map(|(key, marker)| {
+            let same = now.markers.get(key);
+            let same = same.is_some_and(|m| m.values.is_one_with(&marker.values));
+            (*key, same)
+        });
+        for (key, same) in columns.chain(markers) {
+            match now.ticks.remove(&key).filter(|_| same) {
+                Some(ticks) => _ = self.ticks.insert(key, ticks),
+                None => written.push(key),
+            }
+        }
+        // A marker the page never had, given to a row since.
+        let mut since = now.markers.iter();
+        let given = since.any(|(key, m)| m.count() > 0 && !self.markers.contains_key(key));
+        (given || !written.is_empty()).then_some(written)
+    }
+
     /// Makes every column the page's own, before a row is moved in each.
     ///
     /// A component whose `Clone` panics does it here, with no row moved.

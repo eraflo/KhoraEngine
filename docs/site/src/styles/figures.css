@@ -88,6 +88,8 @@
 
 .kp-steps-dot,
 .kp-steps-btn {
+    /* The site spaces what follows in a text; not the buttons of a bar. */
+    margin: 0;
     font-family: var(--k-font-sans);
     color: var(--k-fg-2);
     background: transparent;

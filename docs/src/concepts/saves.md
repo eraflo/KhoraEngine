@@ -112,6 +112,65 @@ whoever can read a world can read it. Nothing can write to it.
   is written before the engine stops.
 - **Eight files at most wait at once**; one more is refused at once, and its ticket says so.
 
+## Checkpoints
+
+The player walks into a boss room, loses, and starts again at the door. Loading a file
+for that takes a moment, and writing one just before the door takes another. A
+**checkpoint** does neither: a photo stays in memory, and the world goes back to it.
+
+Picture a sheet of tracing paper laid over a drawing. You draw on it. Wipe the sheet, and
+the drawing is as it was, ready for another try. Or press it down, and your strokes are
+part of the drawing.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/checkpoint.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Lay.</strong> The game takes a photo of the world. Nothing is copied.</li>
+<li><strong>Play.</strong> The world writes on columns of its own; the photo keeps the former ones.</li>
+<li><strong>Go back.</strong> Every value, entity and id is again what it was. What was made since is gone. The checkpoint stays.</li>
+<li><strong>Or keep.</strong> The world stays as it was played, and the checkpoint is forgotten.</li>
+</ol>
+</figure>
+
+```rust,ignore
+world.lay_checkpoint()?;          // at the door
+world.return_to_checkpoint();     // the player lost: the door again
+world.keep_checkpoint();          // the player won: no way back
+```
+
+Checkpoints stack. Going back and keeping are always about the last one laid; keep it, and
+the one below is next. Eight at most are laid at once, and one more is refused; an app that
+wants another number provides a `CheckpointConfig`.
+
+### What goes back with the world
+
+The world is not alone in remembering things. Going back reaches the rest too:
+
+- **Bodies** are made again where the photo left them, with the speed they had, asleep if
+  they were asleep. Two that touch hear `Touched` again, as after a load.
+- **Scripts** go on from their state: their fields, their timers, the `await` they stood
+  at. `OnLoad` runs, `OnDespawn` does not. What was sent since is never heard.
+- **Sounds** go on from where they were.
+- **Assets** the photo names stay in memory, even when the world names them no more.
+- **Imprints** are again on the stamp they were laid from, then follow the stamp's file if
+  it was edited since.
+
+What a developer changed since stays changed: a script edited after the checkpoint keeps
+its new fields, and the values the photo holds are read under them.
+
+### When it happens
+
+`return_to_checkpoint` is done at the start of the next frame, and `is_returning` says
+whether it is still to come. Scene loads keep their turn: one filed before the return lands
+first, and is undone with the rest; one filed after it lands after it. A load that was
+still under way when the checkpoint was laid is part of that moment, so it lands again.
+
+A checkpoint lives as long as the game runs. To find it again tomorrow, write a save.
+
 ## Loading a save: a three-way merge
 
 Loading takes the scene **as it is now**, and the save. For every value the save holds,
@@ -294,6 +353,26 @@ the number of writes. A component whose copy panics leaves both sides as they we
 column is copied before any row of it moves, and every column of a page before a row is
 taken out of it.
 
+**A checkpoint.** Let *P* be a photo laid on a world *W*, and *W*′ the world after any play.
+Going back gives *W*″, equal to *P* on every value, entity, id and identity, in one pass
+over the pages and the entity slots: a column is taken back by its pointer, and no value is
+copied. Three things only go forward, so that nobody takes one moment for another:
+
+1. *The clock.* A column of *P* that is not the very one *W*′ holds is stamped with the
+   tick of the return, so every observer sees it as written. The others keep their ticks:
+   by the property above they hold the same values. One exception: a row written after
+   an observer's last run at *P*, which that observer has seen since, is stamped too. What
+   the observer made of it is undone, so it has to look again.
+2. *The order of a page.* A page whose rows moved takes max(ω<sub>P</sub>, ω<sub>W′</sub>) + 1,
+   so a pair (page, ω) names one state of its rows, ever.
+3. *The ids.* The slot of an entity alive in *P* and destroyed since is **parked**: given to
+   no one while *P* is laid, so bringing it back takes no id from anyone. The slot of an
+   entity made since is freed, and given again under a later generation: its former id
+   names nothing, for good.
+
+Keeping forgets *P* and frees the parked slots, but those a photo below holds alive. The
+world then holds the values it would hold had no checkpoint been laid.
+
 ## What a save keeps that a scene never does
 
 A component says what it is through its **provenance**. Authored and
@@ -377,6 +456,10 @@ let ticket = world.file_save_game(GameSave {
     base: Arc::clone(&scene_file),
     goal: SerializationGoal::SmallestFileSize,
 });
+
+// A point to come back to while the game runs, in memory.
+world.lay_checkpoint()?;
+world.return_to_checkpoint();
 
 // Later — even after the author patched the scene — load it back.
 let report = world.load_game(&save, scene_id, &scene_file)?;

@@ -89,6 +89,6 @@ pub use stamp::{
     detach_imprint, expand, expand_reporting, imprint_of, instantiate_subtree, lay_stamp,
     lay_stamp_at, serialize_stamp, serialize_stamp_reporting, serialize_subtree,
     serialize_subtree_reporting, stamp_world, FollowOutcome, FollowRequest, FrozenStamps,
-    ImprintOf, LaidStamps, NoStamps, PreparedFollow, StampApply, StampAsset, StampCatalog,
-    StampLibrary, StampRevisions, StampSource,
+    HeldStamps, ImprintOf, LaidStamps, NoStamps, PreparedFollow, StampApply, StampAsset,
+    StampCatalog, StampLibrary, StampRevisions, StampSource,
 };

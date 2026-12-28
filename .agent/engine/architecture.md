@@ -116,7 +116,7 @@ Rust component: its script declares `Guard` (authored) and its state companion `
 | wgpu backend | `crates/khora-infra/src/graphics/wgpu/` (`system/`, `device/`) |
 | Rapier / CPAL / Taffy | `crates/khora-infra/src/{physics/rapier,audio/cpal,ui/taffy}/` |
 | Trust boundary / signed packs | `crates/khora-io/src/trust/`, `crates/khora-io/src/asset/signing.rs`, `crates/khora-sdk/src/game_seal.rs` |
-| SDK entry / boot | `crates/khora-sdk/src/` (`lib.rs`, `game_world.rs`, `vessel.rs`, `traits.rs`, `engine/`) |
+| SDK entry / boot | `crates/khora-sdk/src/` (`lib.rs`, `game_world/`, `vessel.rs`, `traits.rs`, `engine/`) |
 | Sandbox app | `examples/sandbox/src/` |
 
 ## 6 — Engine lifecycle

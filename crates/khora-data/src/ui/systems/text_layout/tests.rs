@@ -1068,3 +1068,51 @@ fn a_font_stored_under_the_built_in_id_does_not_replace_it() {
         "the built-in text keeps its layout"
     );
 }
+
+// --- a world gone back to a photo ---
+
+/// **A text edited just before a sheet was laid is drawn as it reads after a wipe**: the
+/// photo holds the edit, and the layout from before it.
+#[test]
+fn a_text_edited_right_before_a_sheet_was_laid_is_shaped_again_after_a_wipe() {
+    let mut scene = Scene::new();
+    let entity = scene.text("score 4", None, 16.0);
+    scene.run();
+    let edited = "score 5!".to_owned();
+    scene
+        .world
+        .get_mut::<UiText>(entity)
+        .expect("a text")
+        .content = edited;
+    scene.world.lay_sheet();
+    scene.run();
+    let shaped = fake_shape("score 5!", 16.0).glyphs;
+    assert_eq!(scene.layout(entity).expect("laid out").glyphs, shaped);
+
+    scene.world.wipe_sheet().expect("a sheet is laid");
+    scene.run();
+
+    let text = scene.world.get::<UiText>(entity).expect("a text");
+    assert_eq!(text.content, "score 5!", "the photo holds the edit");
+    assert_eq!(scene.layout(entity).expect("laid out").glyphs, shaped);
+}
+
+/// **A text is shaped with its font's file as it is after a wipe**: a font replaced since
+/// the sheet was laid stays replaced, and the photo's layout holds the former one's glyphs.
+#[test]
+fn a_text_whose_font_was_replaced_since_is_shaped_again_after_a_wipe() {
+    let mut scene = Scene::new();
+    scene.font(BODY, b"body v1");
+    scene.text("Hello", Some(BODY), 16.0);
+    scene.run();
+    scene.world.lay_sheet();
+    scene.font(BODY, b"body v2");
+    scene.run();
+    assert_eq!(scene.shaper.requests().len(), 2, "shaped with each file");
+
+    scene.world.wipe_sheet().expect("a sheet is laid");
+    scene.run();
+
+    let again = scene.requests_since(2);
+    assert_eq!(again, vec![request("Hello", BODY, 16.0)]);
+}

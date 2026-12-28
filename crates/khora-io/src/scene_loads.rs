@@ -69,6 +69,8 @@ struct Tickets {
     landed: HashMap<LoadTicket, LoadOutcome>,
     /// The revisions' generation each load in flight read its stamps at.
     read_at: HashMap<LoadTicket, u64>,
+    /// Those in flight again whose outcome was taken when they first landed: they give no other.
+    taken: HashSet<LoadTicket>,
 }
 
 /// The scene loads in flight: the requests filed, what they are prepared
@@ -149,6 +151,7 @@ impl SceneLoadHub {
                 return;
             }
             tickets.read_at.remove(&ticket);
+            tickets.taken.remove(&ticket);
             let waiting = tickets.waiting.remove(&ticket);
             if waiting.is_none() {
                 tickets.cancelled.insert(ticket);
@@ -159,11 +162,50 @@ impl SceneLoadHub {
         drop(withdrawn);
     }
 
+    /// Returns the loads in flight.
+    pub(crate) fn in_flight(&self) -> BTreeSet<LoadTicket> {
+        self.tickets.lock_recovered().pending.clone()
+    }
+
+    /// Returns the ticket the next load filed takes.
+    pub(crate) fn next_ticket(&self) -> LoadTicket {
+        LoadTicket(self.next.load(Ordering::Relaxed))
+    }
+
+    /// Returns whether a load filed before the one of ticket `until` is still in flight.
+    pub(crate) fn is_waiting_before(&self, until: LoadTicket) -> bool {
+        let tickets = self.tickets.lock_recovered();
+        tickets.pending.first().is_some_and(|first| *first < until)
+    }
+
+    /// Files `request`, which landed, once more under its ticket: the world went back to
+    /// when it was in flight.
+    ///
+    /// Past the backlog's bound, as any request filed again.
+    pub(crate) fn file_again(&self, request: SceneLoadRequest) {
+        let undone;
+        {
+            let mut tickets = self.tickets.lock_recovered();
+            tickets.pending.insert(request.ticket);
+            // The outcome of a landing undone is nobody's.
+            undone = tickets.landed.remove(&request.ticket);
+            if undone.is_none() {
+                tickets.taken.insert(request.ticket);
+            }
+        }
+        drop(undone);
+        self.requests.restore(vec![request]);
+    }
+
     /// Takes the loads `prepared` in, and returns those whose turn came, in the order filed.
     ///
     /// A load's turn comes once every load filed before it landed or was
-    /// withdrawn. A withdrawn load is dropped.
-    pub(crate) fn in_turn(&self, prepared: Vec<PreparedLoad>) -> Vec<PreparedLoad> {
+    /// withdrawn, and never for one filed from the ticket `until` on. A withdrawn load is dropped.
+    pub(crate) fn in_turn(
+        &self,
+        prepared: Vec<PreparedLoad>,
+        until: Option<LoadTicket>,
+    ) -> Vec<PreparedLoad> {
         let mut withdrawn = Vec::new();
         let mut turn = Vec::new();
         {
@@ -178,7 +220,8 @@ impl SceneLoadHub {
             let Tickets {
                 pending, waiting, ..
             } = &mut *tickets;
-            for ticket in pending.iter() {
+            let due = |ticket: &&LoadTicket| until.is_none_or(|until| **ticket < until);
+            for ticket in pending.iter().take_while(due) {
                 match waiting.remove(ticket) {
                     Some(load) => turn.push(load),
                     None => break,
@@ -217,11 +260,15 @@ impl SceneLoadHub {
     }
 
     /// Files `outcome` under `ticket`: the load landed.
+    ///
+    /// Landed once already, it gives this one only if nobody took the first.
     pub(crate) fn land(&self, ticket: LoadTicket, outcome: LoadOutcome) {
         let mut tickets = self.tickets.lock_recovered();
         tickets.pending.remove(&ticket);
         tickets.read_at.remove(&ticket);
-        tickets.landed.insert(ticket, outcome);
+        if !tickets.taken.remove(&ticket) {
+            tickets.landed.insert(ticket, outcome);
+        }
     }
 
     /// Returns whether the load `ticket` read a stamp's revision that gave way since.

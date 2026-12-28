@@ -42,6 +42,17 @@ impl PageColumn {
         Self(Values::Shared(shared))
     }
 
+    /// Returns whether this column and `other` hold the same values: neither was written since
+    /// they were shared.
+    pub(crate) fn is_one_with(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Values::Shared(own), Values::Shared(other)) => {
+                std::ptr::addr_eq(Arc::as_ptr(own), Arc::as_ptr(other))
+            }
+            _ => false,
+        }
+    }
+
     /// Makes the values this column's own, copying them while someone else holds them.
     ///
     /// A component whose `Clone` panics leaves the column as it was.

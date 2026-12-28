@@ -48,6 +48,7 @@ fn heavies(count: u32) -> ScriptView {
         fixed_steps: 0,
         fixed_delta_seconds: 0.0,
         resumed: false,
+        starts_over: false,
         delta_seconds: 1.0 / 60.0,
         input: Default::default(),
         components: Default::default(),

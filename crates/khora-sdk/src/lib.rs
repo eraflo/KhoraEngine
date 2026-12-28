@@ -175,6 +175,9 @@ pub use khora_io::asset::{
     PackHeader, PackLoader, PackOutput, PackProgress, PACK_FORMAT_VERSION, PACK_HEADER_SIZE,
     PACK_MAGIC,
 };
+pub use khora_io::checkpoints::{
+    install_checkpoints, CheckpointConfig, CheckpointHub, CheckpointRefused,
+};
 /// The file-system helpers the tools share: resolving paths, atomic writes,
 /// bounded reads, walking a tree.
 pub use khora_io::fs;

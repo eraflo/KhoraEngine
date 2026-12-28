@@ -34,7 +34,11 @@ fn shares<T: Component>(a: &World, b: &World, entity: EntityId) -> bool {
 }
 
 /// The entities of `a` and the components of theirs whose columns `b` does not share.
-fn parted(a: &World, b: &World, cast: &Cast) -> Vec<(usize, &'static str)> {
+pub(in crate::ecs::tests) fn parted(
+    a: &World,
+    b: &World,
+    cast: &Cast,
+) -> Vec<(usize, &'static str)> {
     let keys = [
         ("Position", ComponentKey::of::<Position>()),
         ("Velocity", ComponentKey::of::<Velocity>()),
@@ -237,7 +241,7 @@ thread_local! {
 
 /// A component that counts its clones.
 #[derive(Debug, PartialEq)]
-struct Counted(i32);
+pub(in crate::ecs::tests) struct Counted(pub(in crate::ecs::tests) i32);
 impl Clone for Counted {
     fn clone(&self) -> Self {
         CLONES.with(|clones| clones.set(clones.get() + 1));
@@ -247,14 +251,14 @@ impl Clone for Counted {
 impl Component for Counted {}
 
 /// How many [`Counted`] `change` clones.
-fn clones_of(change: impl FnOnce()) -> usize {
+pub(in crate::ecs::tests) fn clones_of(change: impl FnOnce()) -> usize {
     let before = CLONES.with(Cell::get);
     change();
     CLONES.with(Cell::get) - before
 }
 
 /// Ten [`Counted`] on one page.
-fn counted() -> (World, Vec<EntityId>) {
+pub(in crate::ecs::tests) fn counted() -> (World, Vec<EntityId>) {
     let (mut world, _) = empty_world();
     world.register_component::<Counted>(SemanticDomain::Spatial);
     let entities = (0..10).map(|n| world.spawn((Counted(n), Position(n))));
@@ -262,7 +266,7 @@ fn counted() -> (World, Vec<EntityId>) {
     (world, entities)
 }
 
-fn add_one(world: &mut World, entity: EntityId) {
+pub(in crate::ecs::tests) fn add_one(world: &mut World, entity: EntityId) {
     world.get_mut::<Counted>(entity).expect("held").0 += 1;
 }
 

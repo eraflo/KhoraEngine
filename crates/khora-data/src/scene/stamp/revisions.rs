@@ -24,7 +24,7 @@ use khora_core::sync::LockExt;
 use super::super::scene_record::SceneRecord;
 use super::follow::{FiledFor, FollowRequest, Underway};
 use super::membership::imprints;
-use super::StampSource;
+use super::{HeldStamps, StampSource};
 use crate::ecs::{SemanticDomain, World};
 
 /// The revision of each stamp the running world's imprints were laid from.
@@ -162,6 +162,30 @@ impl StampRevisions {
                 stale: true,
                 refusal: None,
             };
+        }
+        self.move_on();
+    }
+
+    /// Returns the revisions held now, to hold them again if the world goes back to this moment.
+    pub fn held_now(&self) -> HeldStamps {
+        HeldStamps(self.all_held())
+    }
+
+    /// Holds again the revisions `then` held, each replaced since stale until a follow reads its file.
+    ///
+    /// Whatever was read against the revisions meanwhile is out of date: the generation moves.
+    pub fn put_back(&self, then: &HeldStamps) {
+        let mut state = self.lock();
+        for (id, record) in &then.0 {
+            let held = state.held.entry(*id).or_default();
+            if !Arc::ptr_eq(&held.record, record) {
+                *held = Held {
+                    record: Arc::clone(record),
+                    changes: held.changes + 1,
+                    stale: true,
+                    refusal: None,
+                };
+            }
         }
         self.move_on();
     }

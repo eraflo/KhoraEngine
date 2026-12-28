@@ -215,6 +215,15 @@ impl ComponentRegistry {
         }
     }
 
+    /// Goes on from `today`, the registry of the world this one is put back into.
+    ///
+    /// Its generation and its counters are taken; its components are the caller's to bring.
+    pub(crate) fn go_on_from(&mut self, today: &mut Self) {
+        self.access = std::mem::take(&mut today.access);
+        self.generation = today.generation;
+        self.published = Arc::clone(&today.published);
+    }
+
     /// Returns [`generation`](Self::generation), shared and kept up to date.
     ///
     /// A load prepared off the frame reads it to learn the registry moved since.
@@ -332,7 +341,8 @@ impl ComponentRegistry {
         Ok(key)
     }
 
-    fn insert(&mut self, vtable: ComponentVTable) {
+    /// Adds `vtable`, whose key and name no component has.
+    pub(crate) fn insert(&mut self, vtable: ComponentVTable) {
         move_generation(&mut self.generation, &self.published);
         self.by_name.insert(vtable.name.clone(), vtable.key);
         self.access.entry(vtable.key).or_default();

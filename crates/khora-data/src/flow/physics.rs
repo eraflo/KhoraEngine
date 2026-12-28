@@ -88,8 +88,11 @@ fn physics_provider_sync(
     world: &mut World,
     runtime: &Runtime,
     _deck: &mut OutputDeck,
-    _ctx: SystemContext,
+    ctx: SystemContext,
 ) {
+    if world.returned_at() > ctx.since {
+        forget_handles(world);
+    }
     let Some(provider_arc) = runtime
         .backends
         .get::<Arc<Mutex<Box<dyn PhysicsProvider>>>>()
@@ -116,6 +119,29 @@ inventory::submit! {
         runs_after: &[],
         observes: &[],
         role: crate::ecs::Role::Serves(khora_core::physics::PHYSICS),
+    }
+}
+
+/// Takes off every body and collider the handle it had before the world went back to a photo.
+///
+/// Each is then made again where the photo left it, going on as a loaded one
+/// does; the provider's former ones, held by no entity, are removed.
+fn forget_handles(world: &mut World) {
+    let mut made = Vec::new();
+    for (entity, mut body) in world.query_mut::<(EntityId, &mut RigidBody)>() {
+        if body.handle.is_some() {
+            body.handle = None;
+            body.origin = BodyOrigin::Read;
+            made.push(entity);
+        }
+    }
+    for mut collider in world.query_mut::<&mut Collider>() {
+        if collider.handle.is_some() {
+            collider.handle = None;
+        }
+    }
+    for entity in made {
+        let _ = world.remove_component::<Simulated>(entity);
     }
 }
 

@@ -159,6 +159,12 @@ holders itself (`world.holders(marker)`). A Flow's default `select` does it for
 it (see [How-to: add a flow](../how-to/add-a-flow.md)). A change of scope is not
 a skip: `ctx.resumed` does not tell it.
 
+A world can also go back to a [checkpoint](./saves.md#checkpoints). An observer needs
+nothing for that: what the photo changed back reads as written now, and so does what the
+observer had still to look at when the photo was taken. A system that keeps
+something of the world *outside* it, such as the bodies of a physics library, asks
+`world.returned_at() > ctx.since`: true means that what it kept is of a moment undone.
+
 ## Forgetting quietly
 
 Row ticks cost eight bytes per row. A column that has been quiet for a while —

@@ -21,6 +21,7 @@
 
 mod authored_physics;
 mod authored_physics_edges;
+mod bodies_after_a_return;
 mod bodies_replaced_between_frames;
 pub mod fixtures;
 mod physics_agent_tests;

@@ -14,6 +14,7 @@
 
 //! The named index against the full scan: what a refresh reads again, and that it answers as the scan.
 
+mod laid_photos;
 mod matches_the_scan;
 
 use khora_core::asset::{

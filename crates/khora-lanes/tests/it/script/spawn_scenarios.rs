@@ -76,6 +76,7 @@ fn view_of(behavior: &str, delta: f32, arrival: Option<ScriptArrival>) -> Script
         input: Default::default(),
         components: Default::default(),
         resumed: false,
+        starts_over: false,
         programs: vec![ScriptProgram {
             module: MODULE.to_owned(),
             behavior: behavior.to_owned(),

@@ -85,6 +85,16 @@ impl PersistentIds {
             .unwrap_or_else(|| PersistentId::seeded(self.seed, self.next))
     }
 
+    /// Returns the number of the next created identity.
+    pub(super) fn next_number(&self) -> u64 {
+        self.next
+    }
+
+    /// Creates identities from the number `next` on.
+    pub(super) fn go_on_from(&mut self, next: u64) {
+        self.next = next;
+    }
+
     /// Counts as given the created identities next in turn that entities hold already.
     pub(super) fn count_held(&mut self) {
         while self

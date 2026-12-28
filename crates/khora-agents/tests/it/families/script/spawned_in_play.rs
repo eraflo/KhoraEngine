@@ -300,6 +300,7 @@ fn a_spawn_through_the_scripting_agent_takes_its_id_from_the_worlds_reserver() {
             fixed_steps: 0,
             fixed_delta_seconds: 0.0,
             resumed: false,
+            starts_over: false,
             delta_seconds: 0.016,
             input: Default::default(),
             components: Default::default(),

@@ -63,8 +63,19 @@ fn write_notes(world: &mut World, note: ComponentKey, entity: EntityId, n: i32) 
 }
 
 /// Plays turn `n` on `world`: one change, picked by `rng` among every way there is.
-fn play(world: &mut World, cast: &Cast, rng: &mut Rng, n: i32) {
+pub(in crate::ecs::tests) fn play(world: &mut World, cast: &Cast, rng: &mut Rng, n: i32) {
     let live: Vec<EntityId> = world.iter_entities().collect();
+    play_among(world, cast, &live, rng, n);
+}
+
+/// Plays turn `n` as [`play`] does, picking who it changes in `live`, every entity of `world`.
+pub(in crate::ecs::tests) fn play_among(
+    world: &mut World,
+    cast: &Cast,
+    live: &[EntityId],
+    rng: &mut Rng,
+    n: i32,
+) {
     if live.is_empty() {
         world.spawn((Position(n), Velocity(n), RenderId(n)));
         return;

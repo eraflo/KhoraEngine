@@ -48,6 +48,7 @@ mod script_delivery_test;
 mod script_fuel_each_frame;
 mod script_intake;
 mod script_offer_rows;
+mod scripts_after_a_return;
 mod shipped_script_runs_test;
 mod spawned_in_play;
 mod staged_reloads;

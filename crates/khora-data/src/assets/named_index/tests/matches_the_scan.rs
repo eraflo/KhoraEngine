@@ -23,7 +23,7 @@ use crate::gpu::ibl::EnvironmentMap;
 use crate::ui::UiImage;
 
 /// A seeded xorshift source: each sequence replays from its seed.
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
     fn new(seed: u64) -> Self {
@@ -41,7 +41,7 @@ impl Rng {
     }
 
     /// A number in `0..n`.
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
@@ -52,11 +52,11 @@ impl Rng {
 }
 
 /// The meshes, materials, textures and sounds the sequences name.
-struct Pools {
-    meshes: [AssetUUID; 4],
-    materials: [AssetUUID; 3],
-    textures: [AssetUUID; 4],
-    sounds: [AssetUUID; 2],
+pub(super) struct Pools {
+    pub(super) meshes: [AssetUUID; 4],
+    pub(super) materials: [AssetUUID; 3],
+    pub(super) textures: [AssetUUID; 4],
+    pub(super) sounds: [AssetUUID; 2],
 }
 
 impl Pools {
@@ -71,21 +71,21 @@ impl Pools {
 }
 
 /// One world, runtime and store edited at random, and the one index read after each edit.
-struct Sequence {
-    rng: Rng,
-    pools: Pools,
-    store: AssetStore,
-    runtime: Runtime,
-    world: World,
-    entities: Vec<EntityId>,
+pub(super) struct Sequence {
+    pub(super) rng: Rng,
+    pub(super) pools: Pools,
+    pub(super) store: AssetStore,
+    pub(super) runtime: Runtime,
+    pub(super) world: World,
+    pub(super) entities: Vec<EntityId>,
     turret: Option<ComponentKey>,
     turret_kind: AssetKind,
     turret_domain: SemanticDomain,
-    index: NamedIndex,
+    pub(super) index: NamedIndex,
 }
 
 impl Sequence {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self {
             rng: Rng::new(seed),
             pools: Pools::new(),
@@ -135,7 +135,7 @@ impl Sequence {
     }
 
     /// Applies one random edit; returns what it was, for the failure message.
-    fn edit(&mut self) -> &'static str {
+    pub(super) fn edit(&mut self) -> &'static str {
         match self.rng.below(14) {
             0 | 1 => self.spawn(),
             2 => self.despawn(),

@@ -18,6 +18,7 @@
 //! destroy.
 
 mod cpu_copies;
+mod laid_photos;
 mod liveness;
 mod orphans;
 mod pins;

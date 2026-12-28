@@ -136,6 +136,17 @@ fn empty_channel<T: Supersedes + Clone + Send + Sync + 'static>(runtime: &Runtim
     }
 }
 
+/// Empties every [`BetweenSessions::Drop`] mailbox, whichever family reads it.
+///
+/// The world went back to an earlier moment: what was sent since belongs to none.
+pub fn discard_session_mail(runtime: &Runtime) {
+    for mailbox in inventory::iter::<Mailbox> {
+        if mailbox.between_sessions == BetweenSessions::Drop {
+            mailbox.empty(runtime);
+        }
+    }
+}
+
 /// Empties the [`BetweenSessions::Drop`] mailboxes of every family off in `activation`.
 pub fn discard_mail_of_inactive(activation: &Activation, runtime: &Runtime) {
     discard_mail_of(&activation.inactive(), runtime);
@@ -339,5 +350,43 @@ mod tests {
 
         assert!(channel::<Taken>(&runtime).is_empty());
         assert_eq!(channel::<Kept>(&runtime).len(), 2, "only its own channel");
+    }
+
+    /// **The world put back, what was sent since reaches no one.**
+    ///
+    /// Every `Drop` mailbox is emptied, a family on or off, as a discard and no overflow;
+    /// the `Hold` one waits, and another reader of a watched channel keeps its place.
+    #[test]
+    fn the_session_mail_of_every_family_is_discarded() {
+        let runtime = runtime_with_mail();
+        let watched = channel::<Watched>(&runtime);
+        assert_eq!(watched.read_for("someone_else").len(), 2);
+        watched.send(Watched(2));
+
+        discard_session_mail(&runtime);
+
+        let taken = channel::<Taken>(&runtime);
+        assert!(taken.is_empty(), "the taken mail");
+        assert_eq!((taken.discarded(), taken.dropped()), (2, 0));
+        assert!(watched.read_for("watcher").is_empty(), "the cursor's mail");
+        assert_eq!(watched.read_for("someone_else"), [Watched(2)]);
+        assert_eq!(channel::<Kept>(&runtime).len(), 2, "held between sessions");
+
+        taken.send(Taken(9));
+        watched.send(Watched(9));
+        assert_eq!(taken.len(), 1, "what is sent next is delivered");
+        assert_eq!(watched.read_for("watcher"), [Watched(9)]);
+    }
+
+    /// A host without a mailbox's channel, a tool's or a test's, has nothing to empty.
+    #[test]
+    fn discarding_the_session_mail_asks_for_no_channel() {
+        discard_session_mail(&Runtime::new());
+        let mut runtime = Runtime::new();
+        let taken = Channel::<Taken>::bounded(8, WhenFull::DropOldest);
+        taken.send(Taken(0));
+        runtime.resources.insert(taken);
+        discard_session_mail(&runtime);
+        assert!(channel::<Taken>(&runtime).is_empty());
     }
 }

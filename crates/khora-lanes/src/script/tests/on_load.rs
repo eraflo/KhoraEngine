@@ -132,6 +132,7 @@ fn view(delta: f32, arrival: Option<ScriptArrival>) -> ScriptView {
         input: Default::default(),
         components: Default::default(),
         resumed: false,
+        starts_over: false,
         programs: vec![ScriptProgram {
             module: MODULE.to_owned(),
             behavior: "Guard".to_owned(),

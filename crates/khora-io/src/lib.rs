@@ -20,6 +20,7 @@
 
 pub mod asset;
 mod asset_stamps;
+pub mod checkpoints;
 pub mod fs;
 pub mod game_saves;
 pub mod profiles;

@@ -21,6 +21,9 @@ use khora_core::agent::ExecutionPhase;
 use khora_core::event::Channel;
 use khora_core::telemetry::TelemetryEvent;
 use khora_core::Runtime;
+use khora_io::checkpoints::CheckpointHub;
+use khora_io::game_saves::GameSaveHub;
+use khora_io::scene_loads::SceneLoadHub;
 use khora_telemetry::TelemetryService;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -140,6 +143,7 @@ impl<A: EngineApp> EngineBootstrap<A> {
         if let Some(target) = runtime.resources.get::<FrameTarget>() {
             self.dcc.set_frame_target(*target);
         }
+        super::runtime_entries::bound_checkpoints(&runtime);
         let shared = Arc::new(runtime);
         self.lane_agents = register_lane_agents(&self.dcc, &shared, &self.phase_order);
         refuse_stranded_agents(&self.dcc, &self.phase_order);
@@ -357,17 +361,14 @@ fn create_game_world(runtime: &mut Runtime) -> GameWorld {
     if let Some(assets) = runtime.resources.get::<khora_data::AssetStore>() {
         game_world.set_assets(assets.clone());
     }
-    if let Some(loads) = runtime
-        .resources
-        .get::<Arc<khora_io::scene_loads::SceneLoadHub>>()
-    {
+    if let Some(loads) = runtime.resources.get::<Arc<SceneLoadHub>>() {
         game_world.set_scene_loads(Arc::clone(loads));
     }
-    if let Some(saves) = runtime
-        .resources
-        .get::<Arc<khora_io::game_saves::GameSaveHub>>()
-    {
+    if let Some(saves) = runtime.resources.get::<Arc<GameSaveHub>>() {
         game_world.set_game_saves(Arc::clone(saves));
+    }
+    if let Some(checkpoints) = runtime.resources.get::<Arc<CheckpointHub>>() {
+        game_world.set_checkpoints(Arc::clone(checkpoints));
     }
     if let Some(assets) = runtime
         .services

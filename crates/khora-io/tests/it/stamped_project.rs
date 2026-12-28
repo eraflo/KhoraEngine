@@ -37,6 +37,7 @@ use khora_data::scene::{
 };
 use khora_data::AssetStore;
 use khora_io::asset::{AssetIdRegistry, AssetService};
+use khora_io::checkpoints::{install_checkpoints, CheckpointHub};
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::{ReaderStamps, SerializationService};
 use khora_telemetry::MetricsRegistry;
@@ -145,11 +146,11 @@ fn open(root: &Path) -> AssetService {
     .expect("the project opens")
 }
 
-/// A world, and a runtime wired as the engine wires the scene loads and the
-/// stamps of a project.
+/// A world, and a runtime wired as the engine wires the scene loads, the
+/// checkpoints and the stamps of a project.
 pub(super) struct Engine {
     pub(super) world: World,
-    runtime: Runtime,
+    pub(super) runtime: Runtime,
     reserve: Reserve,
     problems: Arc<Problems>,
     assets: Arc<Mutex<AssetService>>,
@@ -170,6 +171,7 @@ impl Engine {
         runtime.resources.insert(AssetStore::new());
         runtime.services.insert(Arc::clone(&assets));
         install_scene_loading(&mut runtime);
+        install_checkpoints(&mut runtime);
         let revisions = runtime
             .resources
             .get::<Arc<StampRevisions>>()
@@ -231,7 +233,15 @@ impl Engine {
         }
     }
 
-    fn hub(&self) -> Arc<SceneLoadHub> {
+    /// Returns the hub the checkpoints of the world are laid with.
+    pub(super) fn checkpoints(&self) -> Arc<CheckpointHub> {
+        (self.runtime.resources.get::<Arc<CheckpointHub>>())
+            .cloned()
+            .expect("`install_checkpoints` installs the hub")
+    }
+
+    /// Returns the hub the scene loads are filed with.
+    pub(super) fn hub(&self) -> Arc<SceneLoadHub> {
         (self.runtime.resources.get::<Arc<SceneLoadHub>>())
             .cloned()
             .expect("`install_scene_loading` installs the hub")

@@ -134,6 +134,9 @@ if let Some(ticket) = self.saving {
 }
 ```
 
+To let the player try a fight again without a file, lay a
+[checkpoint](../concepts/saves.md#checkpoints) and go back to it.
+
 The file holds the world as it was when you filed the save. It is written whole or not at
 all, and a save filed just before quitting is still written. See
 [Saving while the game runs](../concepts/saves.md#saving-while-the-game-runs).

@@ -211,6 +211,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 | Hierarchy | `set_parent` |
 | Assets | `add_asset` (a value made in code, of any kind whose values are registered: published in the world's asset store, returned as an `AssetRef::<A>::Made` that saves leave out; a kind with no `AssetValueRegistration` for `A` is refused with `UnregisteredAsset`, naming the kind, and nothing is stored — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
 | Game saves | `save_game`, `load_game`; off the frame, `file_save_game` and `take_save_outcome`, `file_load_game` and `take_load_outcome` |
+| Checkpoints | `lay_checkpoint`, `return_to_checkpoint`, `keep_checkpoint`, `checkpoints` (how many are laid), `is_returning`; `set_checkpoints` (the engine sets its own on the world it runs) |
 | Internal | `inner_world`, `inner_world_mut` (low-level; prefer the wrapped surface) |
 
 After mutating a `Transform`, call `sync_global_transform(entity)` (or use
@@ -242,6 +243,13 @@ While frames run, prefer `file_save_game(GameSave { path, level, base, goal })`:
 is written off the frame, holding the world as it was at the call, and
 `take_save_outcome(ticket)` returns how it ended, `SaveEnd::Written` or `Replaced`, or why
 the former file still stands.
+
+**A checkpoint** is a moment to come back to while the game runs, in memory: see
+[Checkpoints](../concepts/saves.md#checkpoints). `lay_checkpoint` takes it at the call.
+`return_to_checkpoint` is done at the next frame's boundary, once the scene loads filed
+before it landed, and leaves the checkpoint laid; `keep_checkpoint` forgets it. Past
+`CheckpointConfig::max_laid`, 8 unless the app provides the resource, a lay is refused
+with `CheckpointRefused::TooMany`.
 
 `load_game` replaces the world's contents atomically: if the save cannot be
 loaded, the world is left exactly as it was. While frames run, prefer
@@ -421,6 +429,7 @@ The exact list is in
 | Run a query | `world.query::<...>()` / `world.query_mut::<...>()` |
 | Load an asset | `runtime.services.get::<Arc<Mutex<AssetService>>>()` |
 | Save or load a game | `world.save_game(...)` / `world.load_game(...)`; while frames run, `world.file_save_game(...)` / `world.file_load_game(...)` |
+| Go back to an earlier moment | `world.lay_checkpoint()`, then `world.return_to_checkpoint()` |
 | Save or load a scene | `SerializationService::new()` + `save_world` / `replace_world` |
 | Choose which families run | `activate` / `deactivate` on the `Arc<Activation>` resource |
 | Switch backends | Edit your `run_winit` bootstrap closure (`runtime.backends.insert(...)`) |

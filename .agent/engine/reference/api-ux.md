@@ -9,13 +9,13 @@ The `khora-sdk` surface that game developers touch: `EngineApp`, `GameWorld` (in
 private.
 
 ## Key files
-- SDK: `crates/khora-sdk/src/` (`lib.rs`, `engine/`, `game_world.rs`, `vessel.rs`, `traits.rs`, `window_provider.rs`, `run_default/`, `scripts.rs`).
+- SDK: `crates/khora-sdk/src/` (`lib.rs`, `engine/`, `game_world/`, `vessel.rs`, `traits.rs`, `window_provider.rs`, `run_default/`, `scripts.rs`).
 - A shipped game's assets: `game_assets.rs` (`open_game_assets`) and `game_seal.rs` — every start checks
   the pack's seal before anything (`EngineBootstrap::begin_with`); a stamped binary refuses loose assets.
 - I/O surface: `khora-io` (asset/serialization).
 
 ## Persistence surface
-- `GameWorld` (`game_world.rs`): `save_game(level, &base, goal) -> SceneFile`,
+- `GameWorld` (`game_world/`): `save_game(level, &base, goal) -> SceneFile`,
   `load_game(&save, level, &base) -> LoadReport` (atomic: on error, another level's save included, the world is unchanged), and
   `set_stamps(Arc<dyn StampSource + Send + Sync>)` — the bootstrap already sets `AssetStamps` when an
   `AssetService` is present (`engine/bootstrap.rs`). A save is always taken against a base scene.

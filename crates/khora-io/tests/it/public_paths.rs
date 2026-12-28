@@ -129,6 +129,7 @@ mod every_pub_mod {
     use khora_io::asset::script as _;
     use khora_io::asset::shader as _;
     use khora_io::asset::texture as _;
+    use khora_io::checkpoints as _;
     use khora_io::game_saves as _;
     use khora_io::script as _;
     use khora_io::script::compile as _;
@@ -263,6 +264,13 @@ fn save_end_variants(x: &khora_io::game_saves::SaveEnd) {
             let _: &Vec<khora_data::scene::record::ReportEntry> = left_out;
         }
         khora_io::game_saves::SaveEnd::Replaced => {}
+    }
+}
+fn checkpoint_refused_variants(x: &khora_io::checkpoints::CheckpointRefused) {
+    match x {
+        khora_io::checkpoints::CheckpointRefused::TooMany { max } => {
+            let _: &usize = max;
+        }
     }
 }
 
@@ -925,6 +933,31 @@ fn module_serialization_paths_still_resolve() {
     let _ = khora_io::game_saves::GameSaveHub::is_pending;
     let _ = khora_io::game_saves::GameSaveHub::finish;
     let _: fn(&mut khora_core::Runtime) = khora_io::game_saves::install_game_saving;
+}
+
+#[test]
+fn every_checkpoint_path_is_public() {
+    is_send_sync_static::<khora_io::checkpoints::CheckpointHub>();
+    let _ = khora_io::checkpoints::CheckpointHub::new;
+    let _ = khora_io::checkpoints::CheckpointHub::configure;
+    let _ = khora_io::checkpoints::CheckpointHub::lay;
+    let _ = khora_io::checkpoints::CheckpointHub::go_back;
+    let _ = khora_io::checkpoints::CheckpointHub::keep;
+    let _ = khora_io::checkpoints::CheckpointHub::laid;
+    let _ = khora_io::checkpoints::CheckpointHub::is_returning;
+    let _: fn(&mut khora_core::Runtime) = khora_io::checkpoints::install_checkpoints;
+    let khora_io::checkpoints::CheckpointConfig { max_laid } =
+        khora_io::checkpoints::CheckpointConfig::default();
+    let _: usize = max_laid;
+    is_copy::<khora_io::checkpoints::CheckpointConfig>();
+    is_eq::<khora_io::checkpoints::CheckpointConfig>();
+    is_debug::<khora_io::checkpoints::CheckpointConfig>();
+    let _ = checkpoint_refused_variants as fn(&khora_io::checkpoints::CheckpointRefused);
+    is_copy::<khora_io::checkpoints::CheckpointRefused>();
+    is_eq::<khora_io::checkpoints::CheckpointRefused>();
+    is_debug::<khora_io::checkpoints::CheckpointRefused>();
+    let _: &dyn std::error::Error =
+        &khora_io::checkpoints::CheckpointRefused::TooMany { max: max_laid };
 }
 
 #[test]

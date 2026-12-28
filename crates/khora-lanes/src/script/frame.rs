@@ -150,6 +150,10 @@ fn see_off_departed(
         .collect();
     let is_live = |entity, behavior: &str| live.contains(&(entity, behavior));
 
+    // The world went back to an earlier moment: none of what ran since did.
+    if view.starts_over {
+        runtime.retain_behaviors(|_, _| false);
+    }
     // An entity that left while the game was not running left without the
     // game: no `OnDespawn` for it, only forgetting.
     if view.resumed {

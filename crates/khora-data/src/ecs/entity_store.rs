@@ -29,6 +29,9 @@ pub(crate) struct EntityStore {
     /// Indices held back for a load: not alive, not on the free list, so
     /// neither a spawn nor a recycle can hand them out.
     reserved: HashSet<u32>,
+    /// Indices of entities destroyed that a photo laid on the world holds alive:
+    /// given to no one, so going back to it finds their ids free.
+    parked: Vec<u32>,
     /// How many slots hold a live entity.
     ///
     /// Kept rather than counted: the DCC reads it every frame.
@@ -42,6 +45,7 @@ impl EntityStore {
             entities: Vec::new(),
             freed_entities: Vec::new(),
             reserved: HashSet::new(),
+            parked: Vec::new(),
             alive: 0,
         }
     }
@@ -159,16 +163,66 @@ impl EntityStore {
         self.alive
     }
 
-    /// Kills the live entity `id`, frees its index and returns its metadata.
+    /// Returns whether `id` names a live entity.
+    pub(crate) fn is_alive(&self, id: EntityId) -> bool {
+        let slot = self.entities.get(id.index as usize);
+        slot.is_some_and(|(slot, metadata)| *slot == id && metadata.is_some())
+    }
+
+    /// Returns whether slot `index` holds a live entity.
+    fn lives_at(&self, index: u32) -> bool {
+        let slot = self.entities.get(index as usize);
+        slot.is_some_and(|(_, metadata)| metadata.is_some())
+    }
+
+    /// Brings back the entities `photo`, taken of this store, holds, under their ids.
+    ///
+    /// Those made since are gone, their ids never given again. Ids held back stay so.
+    pub(crate) fn put_back(&mut self, photo: &EntityStore) {
+        for (index, slot) in self.entities.iter_mut().enumerate() {
+            match photo.entities.get(index) {
+                Some((id, Some(metadata))) => {
+                    debug_assert_eq!(slot.0, *id, "a parked index was given away");
+                    *slot = (*id, Some(*metadata));
+                }
+                _ if slot.1.take().is_some() => self.freed_entities.push(index as u32),
+                _ => {}
+            }
+        }
+        self.parked.retain(|index| !photo.lives_at(*index));
+        self.alive = photo.alive;
+    }
+
+    /// Returns whether an index is kept for a photo laid on the world.
+    pub(crate) fn has_parked(&self) -> bool {
+        !self.parked.is_empty()
+    }
+
+    /// Frees the indices parked for a photo forgotten, but those one of `laid` holds alive.
+    pub(crate) fn unpark<'p>(&mut self, laid: impl Iterator<Item = &'p EntityStore> + Clone) {
+        let (kept, freed): (Vec<u32>, Vec<u32>) = self
+            .parked
+            .drain(..)
+            .partition(|index| laid.clone().any(|photo| photo.lives_at(*index)));
+        self.parked = kept;
+        self.freed_entities.extend(freed);
+    }
+
+    /// Kills the live entity `id` and returns its metadata; its index is freed, or parked
+    /// when `photo`, the last laid on the world, holds the entity alive.
     ///
     /// `None`, changing nothing, when `id` names no live entity.
-    pub fn despawn(&mut self, id: EntityId) -> Option<EntityMetadata> {
+    pub fn despawn(&mut self, id: EntityId, photo: Option<&EntityStore>) -> Option<EntityMetadata> {
         let (slot, metadata) = self.entities.get_mut(id.index as usize)?;
         if *slot != id {
             return None;
         }
         let metadata = metadata.take()?;
-        self.freed_entities.push(id.index);
+        if photo.is_some_and(|photo| photo.is_alive(id)) {
+            self.parked.push(id.index);
+        } else {
+            self.freed_entities.push(id.index);
+        }
         self.alive -= 1;
         Some(metadata)
     }
@@ -224,7 +278,10 @@ mod tests {
         let b = store.create_entity();
         let c = store.create_entity();
 
-        assert!(store.despawn(b).is_some(), "a live entity is despawned");
+        assert!(
+            store.despawn(b, None).is_some(),
+            "a live entity is despawned"
+        );
         assert_eq!(store.alive(), 2);
         assert!(!is_alive(&store, b), "a despawned entity is dead");
         assert!(
@@ -239,8 +296,11 @@ mod tests {
         let a = store.create_entity();
         store.create_entity();
 
-        assert!(store.despawn(a).is_some());
-        assert!(store.despawn(a).is_none(), "a dead entity cannot die again");
+        assert!(store.despawn(a, None).is_some());
+        assert!(
+            store.despawn(a, None).is_none(),
+            "a dead entity cannot die again"
+        );
         assert_eq!(store.alive(), 1);
     }
 
@@ -248,8 +308,8 @@ mod tests {
     fn despawning_twice_frees_the_index_once() {
         let mut store = EntityStore::new();
         let a = store.create_entity();
-        assert!(store.despawn(a).is_some());
-        assert!(store.despawn(a).is_none());
+        assert!(store.despawn(a, None).is_some());
+        assert!(store.despawn(a, None).is_none());
 
         // One free index, so the second creation allocates a new slot rather
         // than handing the same index out twice.
@@ -263,13 +323,13 @@ mod tests {
     fn despawning_a_stale_id_changes_nothing() {
         let mut store = EntityStore::new();
         let old = store.create_entity();
-        assert!(store.despawn(old).is_some());
+        assert!(store.despawn(old, None).is_some());
         let recycled = store.create_entity();
         assert_eq!(recycled.index, old.index, "the freed index is recycled");
         assert_ne!(recycled.generation, old.generation);
 
         assert!(
-            store.despawn(old).is_none(),
+            store.despawn(old, None).is_none(),
             "an id of an earlier generation names no live entity"
         );
         assert_eq!(store.alive(), 1);
@@ -287,7 +347,7 @@ mod tests {
             index: 42,
             generation: 0,
         };
-        assert!(store.despawn(unknown).is_none());
+        assert!(store.despawn(unknown, None).is_none());
         assert_eq!(store.alive(), 1);
         assert_eq!(store.len(), 1, "no slot is allocated for an unknown id");
     }
@@ -297,7 +357,7 @@ mod tests {
         let mut store = EntityStore::new();
         let a = store.create_entity();
         store.create_entity();
-        assert!(store.despawn(a).is_some());
+        assert!(store.despawn(a, None).is_some());
 
         let recycled = store.create_entity();
         assert_eq!(recycled.index, a.index);
@@ -313,7 +373,7 @@ mod tests {
         for _ in 0..10 {
             let churn = store.create_entity();
             assert_eq!(store.alive(), 2);
-            assert!(store.despawn(churn).is_some());
+            assert!(store.despawn(churn, None).is_some());
             assert_eq!(store.alive(), 1);
         }
         assert!(is_alive(&store, keep));
@@ -335,7 +395,10 @@ mod tests {
         store.create_entity();
         let held = store.reserve();
 
-        assert!(store.despawn(held).is_none(), "a reserved id is not alive");
+        assert!(
+            store.despawn(held, None).is_none(),
+            "a reserved id is not alive"
+        );
         assert_eq!(store.alive(), 1);
         assert!(
             store.commit_reserved(held),
@@ -368,7 +431,7 @@ mod tests {
 
         // Reserved on a recycled index, then released.
         let dead = store.create_entity();
-        assert!(store.despawn(dead).is_some());
+        assert!(store.despawn(dead, None).is_some());
         let held = store.reserve();
         assert_eq!(held.index, dead.index, "the reservation recycles the index");
         store.release_reserved(held);
@@ -380,7 +443,7 @@ mod tests {
         let mut store = EntityStore::new();
         let held = store.reserve();
         assert!(store.commit_reserved(held));
-        assert!(store.despawn(held).is_some());
+        assert!(store.despawn(held, None).is_some());
         assert_eq!(store.alive(), 0);
     }
 
@@ -391,14 +454,14 @@ mod tests {
         let b = store.create_entity();
         let held = store.reserve();
         let c = store.create_entity();
-        assert!(store.despawn(b).is_some());
+        assert!(store.despawn(b, None).is_some());
         let released = store.reserve();
         assert!(store.commit_reserved(held));
         store.release_reserved(released);
         store.create_entity();
-        assert!(store.despawn(a).is_some());
-        assert!(store.despawn(a).is_none());
-        assert!(store.despawn(c).is_some());
+        assert!(store.despawn(a, None).is_some());
+        assert!(store.despawn(a, None).is_none());
+        assert!(store.despawn(c, None).is_some());
         store.create_entity();
 
         let live = store.iter().filter(|(_, meta)| meta.is_some()).count();

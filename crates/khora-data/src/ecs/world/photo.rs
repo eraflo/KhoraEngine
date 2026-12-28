@@ -25,7 +25,7 @@ use super::World;
 ///
 /// It shares the world's columns until the world writes one.
 /// See the book: concepts/saves.md, "A photo of the world".
-pub struct WorldPhoto(World);
+pub struct WorldPhoto(pub(super) World);
 
 impl World {
     /// Returns a photo of this world, each live entity having its persistent identity.
@@ -45,6 +45,8 @@ impl World {
             instance_id: super::next_instance_id(),
             clock: self.clock.clone(),
             load_catalog: Mutex::new(None),
+            laid: Vec::new(),
+            returned_at: self.returned_at,
         })
     }
 }

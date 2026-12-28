@@ -16,6 +16,7 @@
 
 mod page_names;
 mod shared;
+mod sheets;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
@@ -28,7 +29,7 @@ use super::{
     declared_names_assets, declared_page_references, AssetPins, AssetReferenceRegistration,
     AssetStore, AssetValueRegistration, NamedSet, ReferenceScan,
 };
-use crate::ecs::{ComponentKey, World};
+use crate::ecs::{ComponentKey, ComponentPage, SheetId, Tick, World};
 use page_names::PageNames;
 
 pub use shared::SharedNamedIndex;
@@ -68,6 +69,8 @@ pub struct NamedIndex {
     holders: HashMap<ComponentKey, Holder>,
     /// What each page holding a holder column named, by page id.
     pages: HashMap<usize, PageNames>,
+    /// What the photo under each sheet laid on the world names.
+    sheets: HashMap<SheetId, Vec<Root>>,
     /// What each resource holder named, by its registration's address: two
     /// registrations may share a name.
     resources: HashMap<usize, Vec<NamedAsset>>,
@@ -86,6 +89,7 @@ pub struct NamedIndex {
 impl NamedIndex {
     /// Brings the set up to what `world`, its declared fields and `runtime`'s resources name, closed over `store`.
     ///
+    /// What the photos laid on `world` name is named too: going back to one finds it.
     /// Reads again only the pages whose rows or order moved since the last
     /// refresh, every resource, and what the store's arrivals change. A
     /// refresh on another world than the last starts afresh.
@@ -101,12 +105,13 @@ impl NamedIndex {
         }
         let generation = world.components().generation();
         if self.catalog != Some(generation) {
-            self.sort_holders(world);
+            self.holders = holders_of(world);
             for (_, page) in std::mem::take(&mut self.pages) {
                 self.uncount(&page.names);
             }
             self.catalog = Some(generation);
         }
+        self.read_sheets(world);
         self.read_pages(world);
         self.read_resources(runtime);
         self.read_pins(store);
@@ -126,63 +131,21 @@ impl NamedIndex {
         self.recounted
     }
 
-    /// Sorts the world's components naming assets: the registered holders and the declared ones.
-    fn sort_holders(&mut self, world: &World) {
-        self.holders.clear();
-        for registration in AssetReferenceRegistration::holders() {
-            if let ReferenceScan::Component { key, scan_page, .. } = registration.scan {
-                let holder = registration.holder;
-                self.holders
-                    .insert(key(), Holder::Registered { holder, scan_page });
-            }
-        }
-        for vtable in world.components().iter() {
-            if vtable.rust.is_none() && declared_names_assets(world, vtable.key) {
-                self.holders.insert(vtable.key, Holder::Declared);
-            }
-        }
-    }
-
     /// Reads again each page whose holder rows moved since it was last read.
     fn read_pages(&mut self, world: &World) {
         let mut seen = HashSet::new();
         for (page_id, page) in world.storage.pages.iter().enumerate() {
-            let columns: Vec<(ComponentKey, Holder)> = page
-                .keys
-                .iter()
-                .filter_map(|key| self.holders.get(key).map(|holder| (*key, *holder)))
-                .collect();
+            let columns = columns_of(page, &self.holders);
             if columns.is_empty() || page.row_count() == 0 {
                 continue;
             }
             seen.insert(page_id);
-            let summaries: Option<Vec<_>> = columns
-                .iter()
-                .map(|(key, _)| page.column_ticks(*key).map(|ticks| ticks.summary))
-                .collect();
-            let unmoved = self.pages.get(&page_id).is_some_and(|names| {
-                names.order == page.order()
-                    && names.rows == page.row_count()
-                    && summaries.as_ref() == Some(&names.summaries)
-            });
-            if unmoved {
+            let summaries = summaries_of(page, &columns);
+            let known = self.pages.get(&page_id);
+            if known.is_some_and(|names| names.are_of(page, summaries.as_ref())) {
                 continue;
             }
-            let mut names = Vec::new();
-            for (key, holder) in &columns {
-                let mut named = Vec::new();
-                let holder = match holder {
-                    Holder::Registered { holder, scan_page } => {
-                        scan_page(world, page_id, &mut named);
-                        Some(*holder)
-                    }
-                    Holder::Declared => {
-                        declared_page_references(world, *key, page_id, &mut named);
-                        None
-                    }
-                };
-                names.extend(named.into_iter().map(|asset| (holder, asset)));
-            }
+            let names = names_of(world, page_id, &columns);
             self.recounted += 1;
             self.count(&names);
             let read = PageNames {
@@ -310,6 +273,62 @@ impl NamedIndex {
         self.closed = Arc::new(NamedSet::closed(named_by, pinned, roots, store));
         self.stale = false;
     }
+}
+
+/// Returns the components of `world` naming assets: the registered holders and the declared ones.
+fn holders_of(world: &World) -> HashMap<ComponentKey, Holder> {
+    let mut holders = HashMap::new();
+    for registration in AssetReferenceRegistration::holders() {
+        if let ReferenceScan::Component { key, scan_page, .. } = registration.scan {
+            let holder = registration.holder;
+            holders.insert(key(), Holder::Registered { holder, scan_page });
+        }
+    }
+    for vtable in world.components().iter() {
+        if vtable.rust.is_none() && declared_names_assets(world, vtable.key) {
+            holders.insert(vtable.key, Holder::Declared);
+        }
+    }
+    holders
+}
+
+/// Returns the columns of `page` whose rows can name assets.
+fn columns_of(
+    page: &ComponentPage,
+    holders: &HashMap<ComponentKey, Holder>,
+) -> Vec<(ComponentKey, Holder)> {
+    page.keys
+        .iter()
+        .filter_map(|key| holders.get(key).map(|holder| (*key, *holder)))
+        .collect()
+}
+
+/// Returns when each of `columns` was last written; `None` when one keeps no ticks.
+fn summaries_of(page: &ComponentPage, columns: &[(ComponentKey, Holder)]) -> Option<Vec<Tick>> {
+    columns
+        .iter()
+        .map(|(key, _)| page.column_ticks(*key).map(|ticks| ticks.summary))
+        .collect()
+}
+
+/// Returns what the rows of page `page_id` of `world` name in `columns`.
+fn names_of(world: &World, page_id: usize, columns: &[(ComponentKey, Holder)]) -> Vec<Root> {
+    let mut names = Vec::new();
+    for (key, holder) in columns {
+        let mut named = Vec::new();
+        let holder = match holder {
+            Holder::Registered { holder, scan_page } => {
+                scan_page(world, page_id, &mut named);
+                Some(*holder)
+            }
+            Holder::Declared => {
+                declared_page_references(world, *key, page_id, &mut named);
+                None
+            }
+        };
+        names.extend(named.into_iter().map(|asset| (holder, asset)));
+    }
+    names
 }
 
 #[cfg(test)]

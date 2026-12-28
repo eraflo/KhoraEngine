@@ -18,6 +18,7 @@
 use khora_core::event::Channel;
 use khora_core::Runtime;
 use khora_data::render::{FrameGraph, SharedFrameGraph};
+use khora_io::checkpoints::{CheckpointConfig, CheckpointHub};
 use std::sync::{Arc, Mutex};
 
 use crate::InputEvent;
@@ -148,6 +149,8 @@ pub(super) fn install_scripting_and_loading(runtime: &mut Runtime) {
     khora_io::scene_loads::install_scene_loading(runtime);
     // The hub hosts file game saves with, which the same family writes.
     khora_io::game_saves::install_game_saving(runtime);
+    // The game's checkpoints, whose returns land in turn with the scene loads.
+    khora_io::checkpoints::install_checkpoints(runtime);
     // What a tool's startup waits on — the tickets it files with the hubs
     // above — settled at every frame's boundary.
     if runtime
@@ -158,6 +161,15 @@ pub(super) fn install_scripting_and_loading(runtime: &mut Runtime) {
         runtime
             .resources
             .insert(Arc::new(super::readiness::Readiness::new()));
+    }
+}
+
+/// Bounds the installed checkpoints by the [`CheckpointConfig`] the app provided, if it did.
+pub(super) fn bound_checkpoints(runtime: &Runtime) {
+    let config = runtime.resources.get::<CheckpointConfig>();
+    let checkpoints = runtime.resources.get::<Arc<CheckpointHub>>();
+    if let (Some(config), Some(checkpoints)) = (config, checkpoints) {
+        checkpoints.configure(*config);
     }
 }
 

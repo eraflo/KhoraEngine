@@ -33,11 +33,14 @@ use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::saving::{GameSave, SaveTicket};
 use khora_data::scene::{NoStamps, StampSource};
 use khora_data::AssetStore;
+use khora_io::checkpoints::{CheckpointConfig, CheckpointHub};
 use khora_io::game_saves::{GameSaveHub, GameSaveOutcome};
 use khora_io::scene_loads::{LoadOutcome, SceneLoadHub};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
 
 use crate::{UnregisteredAsset, UnregisteredReason};
+
+mod checkpoints;
 
 /// Why [`GameWorld::add_declared_component`] attached nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +96,10 @@ pub struct GameWorld {
     saves: Option<Arc<GameSaveHub>>,
     /// The game saves of a world no engine runs, written as they are filed.
     saved_here: GameSaveHub,
+    /// The engine's checkpoints, `None` when no engine runs this world.
+    checkpoints: Option<Arc<CheckpointHub>>,
+    /// The checkpoints of a world no engine runs.
+    laid_here: CheckpointHub,
     /// The ticket the next of those is filed under.
     next_ticket: u64,
     /// Where a mesh made in code is published: the engine's asset store on
@@ -122,6 +129,8 @@ impl GameWorld {
             next_ticket: 1,
             saves: None,
             saved_here: GameSaveHub::new(Arc::default()),
+            checkpoints: None,
+            laid_here: CheckpointHub::new(CheckpointConfig::default(), None),
             assets: AssetStore::new(),
         }
     }
@@ -170,6 +179,13 @@ impl GameWorld {
     /// The engine sets its hub on the world it runs.
     pub fn set_game_saves(&mut self, saves: Arc<GameSaveHub>) {
         self.saves = Some(saves);
+    }
+
+    /// Gives this world the engine's checkpoints, whose returns land at a frame's boundary.
+    ///
+    /// The engine sets its hub on the world it runs.
+    pub fn set_checkpoints(&mut self, checkpoints: Arc<CheckpointHub>) {
+        self.checkpoints = Some(checkpoints);
     }
 
     /// Returns the hub this world's loads are filed with; `None` when no engine runs it.

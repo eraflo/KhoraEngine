@@ -99,6 +99,7 @@ fn a_scene_with_one_hovering_sphere(delta_seconds: f32) -> ScriptView {
         fixed_steps: 0,
         fixed_delta_seconds: 0.0,
         resumed: false,
+        starts_over: false,
         delta_seconds,
         input: Default::default(),
         components: Default::default(),

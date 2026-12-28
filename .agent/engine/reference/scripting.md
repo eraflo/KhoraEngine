@@ -65,7 +65,7 @@ switches it off while editing.
   resumable by `khora-io/src/script/declarations.rs`; its fields `khora-data/src/flow/companion/`),
   written back by `khora-data/src/ecs/systems/behavior_writeback/` from `BehaviorWriteback`
   (`khora-core/src/script/writeback.rs`).
-- Activation gate: `ScriptFlow` (`khora-data/src/flow/script.rs`, `const ROLE = Role::Serves(SCRIPT)`) and
+- Activation gate: `ScriptFlow` (`khora-data/src/flow/script/mod.rs`, `const ROLE = Role::Serves(SCRIPT)`) and
   the script DataSystems (`script_intake`, `script_systems`, `script_commands`, `behavior_writeback`,
   `collision_to_script`) serve SCRIPT, so they are skipped while it is off, as the family's agent is.
   `script_hot_reload`, `script_components`, `script_problems` are `Upkeep`. Mailboxes: `ScriptEvent`

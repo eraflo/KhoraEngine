@@ -354,3 +354,29 @@ fn a_change_during_a_read_is_kept_when_a_forgotten_read_ends() {
         "what is held may be the former file"
     );
 }
+
+/// Going back to a moment holds the revisions of that moment: one replaced since is the former
+/// again, and stale so that a follow reads its file; the others are not to be read again.
+#[test]
+fn revisions_put_back_are_those_held_then_and_only_the_replaced_are_stale() {
+    let revisions = StampRevisions::new();
+    let (edited, untouched, since) = (AssetUUID::new(), AssetUUID::new(), AssetUUID::new());
+    let (first, second) = (a_crate(), SceneRecord::default());
+    for stamp in [edited, untouched] {
+        revisions.as_laid(stamp, read_as(&first)).expect("read");
+    }
+    let then = revisions.held_now();
+
+    revisions.restore(vec![(edited, second.clone())]);
+    revisions.as_laid(since, read_as(&second)).expect("read");
+    assert_eq!(held(&revisions, edited), second, "premise");
+    let generation = revisions.generation();
+
+    revisions.put_back(&then);
+
+    assert_eq!(held(&revisions, edited), first);
+    assert_eq!(held(&revisions, untouched), first);
+    assert!(revisions.is_stale(edited) && !revisions.is_stale(untouched));
+    assert!(revisions.holds(since), "one read since is still right");
+    assert_ne!(revisions.generation(), generation);
+}

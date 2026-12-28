@@ -704,6 +704,25 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_sdk::SaveEnd>,
         PhantomData::<khora_io::game_saves::SaveEnd>,
     );
+    let _: fn(&mut khora_sdk::GameWorld) -> Result<(), khora_io::checkpoints::CheckpointRefused> =
+        khora_sdk::GameWorld::lay_checkpoint;
+    let _: fn(&mut khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::return_to_checkpoint;
+    let _: fn(&mut khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::keep_checkpoint;
+    let _: fn(&khora_sdk::GameWorld) -> usize = khora_sdk::GameWorld::checkpoints;
+    let _: fn(&khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::is_returning;
+    same_type(
+        PhantomData::<khora_sdk::CheckpointHub>,
+        PhantomData::<khora_io::checkpoints::CheckpointHub>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::CheckpointConfig>,
+        PhantomData::<khora_io::checkpoints::CheckpointConfig>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::CheckpointRefused>,
+        PhantomData::<khora_io::checkpoints::CheckpointRefused>,
+    );
+    let _: fn(&mut khora_sdk::Runtime) = khora_sdk::install_checkpoints;
     let _ = |refusal: khora_sdk::SerializationServiceError| match refusal {
         khora_sdk::SerializationServiceError::OtherLevel { saved, loaded } => Some((saved, loaded)),
         _ => None,

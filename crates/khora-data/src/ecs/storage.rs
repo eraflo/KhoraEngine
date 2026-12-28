@@ -77,6 +77,32 @@ impl StorageManager {
         }
     }
 
+    /// Puts back what `photo`, taken of this storage, holds; its components stay the photo's.
+    ///
+    /// Returns the storage as it was, and each page that changed with the components written.
+    pub(crate) fn put_back(&mut self, photo: &mut Self) -> (Self, Vec<(u32, Vec<ComponentKey>)>) {
+        let mut now = std::mem::replace(self, photo.photo());
+        let mut changed = Vec::new();
+        for (page_id, was) in now.pages.iter_mut().enumerate() {
+            let written = match self.pages.get_mut(page_id) {
+                Some(page) => {
+                    let written = page.take_over(was);
+                    // The photo holds the same rows: the next return finds them in place.
+                    photo.pages[page_id].order = page.order;
+                    written
+                }
+                // Made since: its slot stays, for its order version to carry on.
+                None => {
+                    self.free_pages.push(page_id as u32);
+                    self.pages.push(was.emptied());
+                    (was.row_count() > 0).then(Vec::new)
+                }
+            };
+            changed.extend(written.map(|written| (page_id as u32, written)));
+        }
+        (now, changed)
+    }
+
     /// Allocates a page of `domain` for `keys` with `columns`, reusing a freed slot first; returns its id.
     fn alloc_page(
         &mut self,

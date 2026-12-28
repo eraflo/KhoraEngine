@@ -4098,6 +4098,7 @@ fn activation_and_mailbox_paths_are_public() {
     let _ = khora_core::event::BetweenSessions::Drop;
     let _ = khora_core::event::BetweenSessions::Hold;
     let _ = khora_core::event::discard_mail_of_inactive;
+    let _: fn(&khora_core::Runtime) = khora_core::event::discard_session_mail;
     let _ = khora_core::event::Channel::<khora_core::script::ScriptEvent>::discard_unread;
     let _ = khora_core::event::Channel::<khora_core::script::ScriptEvent>::skip_to_end;
     let _ = khora_core::event::Channel::<khora_core::script::ScriptEvent>::discarded;

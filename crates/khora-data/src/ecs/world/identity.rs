@@ -42,6 +42,17 @@ impl IdentityCell {
         Self(Mutex::new(self.lock().clone()))
     }
 
+    /// Puts back the identities `photo`, taken of these, holds; no created one is given twice.
+    pub(crate) fn put_back(&mut self, photo: &Self) {
+        let next = self.get_mut().next_number();
+        *self = photo.photo();
+        // Written only when it moved: the identities stay shared otherwise.
+        let ids = self.get_mut();
+        if ids.next_number() != next {
+            ids.go_on_from(next);
+        }
+    }
+
     /// Locks the identities from a shared world.
     ///
     /// A poisoned lock is taken as it is: every write is one insert or
