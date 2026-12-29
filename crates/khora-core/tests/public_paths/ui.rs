@@ -325,8 +325,7 @@ fn editor_state_fields(x: &khora_core::ui::editor::state::EditorState) {
         &x.project_engine_version,
         &x.play_mode,
         &x.followed_play_mode,
-        &x.scene_snapshot,
-        &x.played_choice,
+        &x.restoring,
         &x.current_scene_path,
         &x.addable_components,
         &x.active_mode,
@@ -1093,6 +1092,10 @@ fn module_ui_paths_still_resolve() {
     let _ = khora_core::ui::editor::state::EditorState::toggle_select;
     let _ = khora_core::ui::editor::state::EditorState::clear_selection;
     let _ = khora_core::ui::editor::state::EditorState::clear_entity_references;
+    let _: fn(
+        &mut khora_core::ui::editor::state::EditorState,
+        fn(khora_core::ecs::entity::EntityId) -> bool,
+    ) = khora_core::ui::editor::state::EditorState::forget_entities_gone;
     let _ = khora_core::ui::editor::state::EditorState::single_selected;
     let _ = khora_core::ui::editor::state::EditorState::push_edit;
     let _ = khora_core::ui::editor::state::EditorState::drain_edits;
@@ -1114,6 +1117,7 @@ fn module_ui_paths_still_resolve() {
     let _ = transport_variants as fn(&khora_core::ui::editor::Transport);
     let _ = trust_answer_variants as fn(&khora_core::ui::editor::TrustAnswer);
     let _ = khora_core::ui::editor::EditorRequest::names_the_project;
+    let _ = khora_core::ui::editor::EditorRequest::is_made_of_the_world;
     let _ = type_name::<khora_core::ui::editor::SceneInProject>();
     let _ = |assets: std::path::PathBuf, key: String| {
         khora_core::ui::editor::SceneInProject::new(assets, key)

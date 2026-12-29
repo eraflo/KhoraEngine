@@ -260,8 +260,8 @@ with the scene loads; it brings back the stamps' revisions and files again the l
 **Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
 traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose
 `traced().summary.complete` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.
-A game save asking for `FastestLoad` is written compact. The snapshot is a same-build cache (editor
-Play/Stop, `khora-editor/src/scene_io/mod.rs`) — never a project's only copy.
+A game save asking for `FastestLoad` is written compact. The snapshot is a same-build cache, never a project's
+only copy; the editor's Play and Stop lay a checkpoint instead.
 
 **Format version.** `SCENE_FORMAT_VERSION` is 3 (`khora-core/src/scene/format.rs`); the compact layout is 4, the only one read. Older files fail with
 `SceneFileReadError::OldFormat` — the v1 readers were removed after a one-time upgrade (commit `2daeeb9`).

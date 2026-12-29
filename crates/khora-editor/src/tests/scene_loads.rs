@@ -13,31 +13,35 @@
 // limitations under the License.
 
 //! The engine's side of a scene load, played by hand for the editor's
-//! tests: the scene load hub installed in a runtime, the `loading` family's
-//! run, and the boundary's `scene_intake` that commits what it prepared.
+//! tests: the scene load hub and the checkpoints installed in a runtime, the
+//! `loading` family's run, and the boundary's `scene_intake` that commits what
+//! it prepared and does the returns to a checkpoint.
 
 use std::sync::Arc;
 
 use khora_sdk::khora_core::event::Channel;
 use khora_sdk::khora_core::lane::{OutputDeck, Reserve, Staging};
 use khora_sdk::khora_data::ecs::{DataSystemRegistration, SystemContext, Tick};
-use khora_sdk::khora_data::scene::loading::{
-    LoadKind, SceneLoadRequest, SceneLoading, SceneSource,
+use khora_sdk::khora_data::scene::loading::{LoadKind, SceneLoadRequest, SceneLoading};
+use khora_sdk::khora_data::scene::StampSource;
+use khora_sdk::{
+    install_checkpoints, install_scene_loading, CheckpointHub, GameWorld, LoadOutcome, Runtime,
+    SceneLoadHub,
 };
-use khora_sdk::khora_data::scene::{NoStamps, StampSource};
-use khora_sdk::{install_scene_loading, GameWorld, LoadOutcome, Runtime, SceneLoadHub};
 
 /// How many frames a load may take to land here: the family's run, then the
 /// boundary that commits it, with room to spare.
 pub(crate) const SETTLE_FRAMES: usize = 8;
 
 /// Installs in `runtime` what the engine holds for scene loads: the reserve
-/// the background stages into, and the scene load hub.
+/// the background stages into, the scene load hub, and the checkpoints whose
+/// returns land in turn with the loads.
 pub(crate) fn install(runtime: &mut Runtime) {
     if runtime.resources.get::<Reserve>().is_none() {
         runtime.resources.insert(Reserve::new());
     }
     install_scene_loading(runtime);
+    install_checkpoints(runtime);
 }
 
 /// A runtime holding only what scene loads need.
@@ -104,13 +108,16 @@ pub(crate) fn background(runtime: &Runtime) {
     reserve.receive(staging);
 }
 
-/// Gives `world` `runtime`'s hub, as the engine gives the world it runs at
-/// boot: the editor files and withdraws its loads through the world's hub.
+/// Gives `world` `runtime`'s hubs, as the engine gives the world it runs at
+/// boot: the editor files and withdraws its loads through the world's hub, and
+/// lays its checkpoints with the world's own.
 pub(crate) fn wire(runtime: &Runtime, world: &mut GameWorld) {
     world.set_scene_loads(hub(runtime));
+    let checkpoints = runtime.resources.get::<Arc<CheckpointHub>>().cloned();
+    world.set_checkpoints(checkpoints.expect("the runtime holds the checkpoints"));
 }
 
-/// A world the engine runs over `runtime`: empty, and holding its hub.
+/// A world the engine runs over `runtime`: empty, and holding its hubs.
 pub(crate) fn engine_world(runtime: &Runtime) -> GameWorld {
     let mut world = GameWorld::new();
     wire(runtime, &mut world);
@@ -142,20 +149,4 @@ pub(crate) fn load(
         }
     }
     panic!("the scene load did not land within {SETTLE_FRAMES} frames");
-}
-
-/// Restores `world` from the Play snapshot `snapshot` as Stop does: a
-/// replace filed with the hub, prepared off the frame and committed at a
-/// boundary. Panics when the restore fails.
-pub(crate) fn restore(world: &mut GameWorld, snapshot: &[u8]) {
-    let runtime = runtime();
-    let outcome = load(
-        &runtime,
-        world,
-        LoadKind::Replace(SceneSource::Bytes(Arc::from(snapshot))),
-        Arc::new(NoStamps),
-    );
-    if let Err(error) = outcome {
-        panic!("the restore failed: {error}");
-    }
 }

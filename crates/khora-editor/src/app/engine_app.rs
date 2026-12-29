@@ -185,6 +185,20 @@ impl EngineApp for EditorApp {
     }
 
     fn update(&mut self, world: &mut GameWorld, inputs: &[InputEvent]) {
+        // Done at this frame's boundary, unless a scene load filed before is in flight.
+        let mut inputs = inputs;
+        if commands::finish_stop(world, &self.editor_state) {
+            commands::forget_history(&self.command_history);
+            // Received over the play. A key held is let go: its release may be among them.
+            inputs = &[];
+            self.input.release_all();
+        }
+        // Before anything is asked of the world: a save goes to the scene that landed.
+        if let Some(loads) = &self.scene_loads {
+            if commands::land_scene_loads(world, &self.editor_state, loads) {
+                commands::forget_history(&self.command_history);
+            }
+        }
         // The scenes asked to open (the asset browser, a drop, File > Open),
         // filed in the order asked: the last one asked lands last.
         let opens = self
@@ -213,20 +227,9 @@ impl EngineApp for EditorApp {
             }
         }
 
-        // Until Stop's restore lands, the world is still the last play's: an
-        // edit made to it now would be undone by the restore. Edits wait, and
-        // those already made of it are refused.
-        let restoring = match self.editor_state.lock() {
-            Ok(mut state) if state.restoring.is_some() => {
-                let refused = state.drain_edits().len();
-                if refused > 0 {
-                    log::info!("{refused} edit(s) refused while the scene is being restored");
-                }
-                true
-            }
-            _ => false,
-        };
-        if restoring {
+        // Until a Stop is done, the world is still the last play's: what is asked of
+        // it waits, and goes with it.
+        if (self.editor_state.lock()).is_ok_and(|state| state.restoring) {
             self.tick_state(world);
             return;
         }
@@ -368,14 +371,6 @@ impl EngineApp for EditorApp {
 
     fn before_frame(&mut self, world: &mut GameWorld, runtime: &Runtime, window: &dyn KhoraWindow) {
         self.show_frame(runtime, window);
-        // The shell was just shown, so a click on Play this frame is pending:
-        // processed now, before the engine fixes the frame, it is wholly edited
-        // or wholly played. What landed at the last boundary comes first.
-        if let Some(loads) = &self.scene_loads {
-            if commands::land_scene_loads(world, &self.editor_state, loads) {
-                commands::forget_history(&self.command_history);
-            }
-        }
         // The user's answers about trust; a project picked by File > Open
         // Project, opened at its trust.
         self.follow_trust_answers(runtime);
@@ -415,6 +410,8 @@ impl EngineApp for EditorApp {
             let actions = hot_reload::land_reindex(pvfs, &self.editor_state);
             commands::apply_after_index(world, actions);
         }
+        // A click on Play, just shown, is processed before the engine fixes the
+        // frame: it is wholly edited or wholly played.
         commands::process_transport(world, &self.editor_state, runtime);
     }
 

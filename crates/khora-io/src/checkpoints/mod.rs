@@ -115,6 +115,21 @@ impl CheckpointHub {
         true
     }
 
+    /// Forgets every checkpoint laid on `world` and every gesture filed; `world` stays as it is.
+    ///
+    /// Call it before `world` becomes another level.
+    pub fn forget_all(&self, world: &mut World) {
+        let mut state = self.state.lock_recovered();
+        let forgotten = (
+            std::mem::take(&mut state.filed),
+            std::mem::take(&mut state.beside),
+            std::mem::take(&mut state.landed),
+        );
+        drop(state);
+        while world.press_sheet().is_some() {}
+        drop(forgotten);
+    }
+
     /// Returns how many checkpoints are laid on `world`, once everything filed is done.
     pub fn laid(&self, world: &World) -> usize {
         let state = self.state.lock_recovered();

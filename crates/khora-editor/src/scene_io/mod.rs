@@ -33,26 +33,6 @@ use khora_sdk::DEFAULT_SCENE_REL_PATH as DEFAULT_SCENE_REL;
 use khora_sdk::{GameWorld, SerializationGoal, SerializationService};
 use std::path::Path;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Play-mode snapshot. See the book: concepts/serialization.md, "Play-mode snapshots".
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Serializes the whole world in memory, for Stop to restore.
-///
-/// The stamps its imprints were laid from go with it, so that an edit of one made
-/// while playing reaches them once restored. Returns an empty `Vec` on failure: Stop then leaves the live state in
-/// place, better than a panic mid-play.
-pub fn snapshot_scene(world: &GameWorld) -> Vec<u8> {
-    let svc = SerializationService::with_stamps(world.stamps());
-    match svc.save_world(world.inner_world(), SerializationGoal::FastestLoad) {
-        Ok(scene) => scene.to_bytes(),
-        Err(e) => {
-            log::error!("Play-mode snapshot failed: {:?}", e);
-            Vec::new()
-        }
-    }
-}
-
 /// Says what a load adapted — a field defaulted, dropped, renamed — so an
 /// older scene loading into newer code is never silent about it.
 pub(crate) fn log_report(what: &str, report: &khora_sdk::khora_data::scene::record::LoadReport) {

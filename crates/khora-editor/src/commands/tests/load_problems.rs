@@ -16,15 +16,16 @@
 //! commands.**
 //!
 //! A load hands its problems over, the next load replaces them, a new scene
-//! clears them — and after Play and Stop, which respawns every entity under a
-//! fresh id, a load problem's row still selects the entity it is about, not a
-//! slot that holds nothing.
+//! clears them — and after Play and Stop, a load problem's row still selects the
+//! entity it is about.
 
 use std::path::PathBuf;
 
 use khora_sdk::khora_core::problems::{ProblemSource, Problems};
 
 use super::*;
+use crate::tests::editor_frames::EditorFrames;
+use khora_sdk::editor_ui::Transport;
 
 /// A folder on disk, removed when the test ends.
 struct Folder(PathBuf);
@@ -105,42 +106,42 @@ fn a_clean_load_or_a_new_scene_clears_the_load_problems() {
     );
 }
 
+/// **The load's problems still name their entities after Stop**: the camera reported is the
+/// one Play found, moved in play or deleted there, and Stop reports nothing else.
 #[test]
-fn a_load_problem_still_selects_its_camera_after_stop() {
+fn the_load_problems_still_name_their_entities_after_stop() {
     let dir = folder("load-problems-after-stop");
     let path = dir.0.join("broken.kscene");
     // A scene whose camera's near plane sits at its eye.
     save_camera_scene(&path, 0.0);
-
-    let mut world = GameWorld::new();
+    let engine = EditorFrames::new();
+    let mut world = engine.world();
     let state = Arc::new(Mutex::new(EditorState::default()));
     let problems = Problems::default();
-    open_and_land(&mut world, &state, &path);
+    engine.open(&mut world, &state, &path);
     mirror(&problems, &state);
     let before = problems.of_source(&ProblemSource::Load);
-    assert!(
-        before.iter().any(|p| p
-            .entity
-            .is_some_and(|e| world.get_component::<Camera>(e).is_some())),
-        "the load reports the camera, on the loaded entity: {before:#?}"
-    );
+    let camera = (before.iter().find_map(|problem| problem.entity))
+        .expect("the premise: the load reports the camera");
+    assert!(world.get_component::<Camera>(camera).is_some(), "premise");
 
-    apply_play(&mut world, &state);
-    mirror(&problems, &state);
-    stop_and_land(&mut world, &state);
-    mirror(&problems, &state);
+    for deleted in [false, true] {
+        engine.play(&mut world, &state);
+        if deleted {
+            world.despawn(camera);
+        }
+        world.spawn((Transform::identity(), Name::new("Spawned in play")));
+        engine.press(Transport::Stop, &mut world, &state);
+        mirror(&problems, &state);
 
-    let after = problems.of_source(&ProblemSource::Load);
-    for problem in after
-        .iter()
-        .filter(|p| p.component.as_deref() == Some("Camera"))
-    {
-        let entity = problem
-            .entity
-            .unwrap_or_else(|| panic!("the camera's load problem lost its entity: {problem:#?}"));
+        assert_eq!(problems.of_source(&ProblemSource::Load), before);
+        let held = state.lock().expect("the editor state");
+        assert_eq!(held.load_problems, before);
+        assert!(!held.restoring, "the premise: the Stop is done");
+        drop(held);
         assert!(
-            world.get_component::<Camera>(entity).is_some(),
-            "the row selects the restored camera, not a dead id: {problem:#?}"
+            world.get_component::<Camera>(camera).is_some(),
+            "the row selects a dead id (deleted in play: {deleted})"
         );
     }
 }

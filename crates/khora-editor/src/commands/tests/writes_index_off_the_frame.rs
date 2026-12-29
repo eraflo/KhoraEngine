@@ -192,7 +192,6 @@ fn a_material_landing_spares_an_entity_despawned_or_reassigned_since() {
                 entity: gone,
                 uuid: saved,
                 saved: String::new(),
-                persistent: None,
                 choice: 0,
                 played: false,
             },
@@ -200,7 +199,6 @@ fn a_material_landing_spares_an_entity_despawned_or_reassigned_since() {
                 entity: reassigned,
                 uuid: saved,
                 saved: String::new(),
-                persistent: None,
                 choice: 0,
                 played: false,
             },
@@ -893,9 +891,9 @@ fn a_material_saved_just_before_play_is_worn_after_stop() {
 
     apply_play(&mut world, &state);
     settle(&engine, &project, &state, &mut world);
-    super::stop_and_land(&mut world, &state);
-    // The `before_frame` that landed the restore then reads the project's
-    // landing and applies what waited for it, in that order.
+    super::stop_and_finish(&mut world, &state);
+    // The next `before_frame` reads the project's landing and applies what
+    // waited for it, once the Stop is done.
     let actions = land_reindex(&project.vfs, &state);
     apply_after_index(&mut world, actions);
 
@@ -1048,8 +1046,7 @@ fn a_material_landing_spares_the_same_entity_of_a_scene_opened_since() {
 /// **The material saved last is worn, across a Stop.**
 ///
 /// An authored entity's inline material is saved as `Steel`; Play and Stop come
-/// before its reindex lands, and the restored entity — the same identity under
-/// another id — is saved again as `Iron`. Once both landed, the entity wears
+/// before its reindex lands, and the entity Stop gives back is saved again as `Iron`. Once both landed, the entity wears
 /// `Iron`, the author's last choice.
 #[test]
 fn the_material_saved_last_is_worn_across_a_stop() {
@@ -1081,14 +1078,11 @@ fn the_material_saved_last_is_worn_across_a_stop() {
     save_queued_materials(Some(&project.vfs), &mut world, &state);
 
     apply_play(&mut world, &state);
-    super::stop_and_land(&mut world, &state);
+    super::stop_and_finish(&mut world, &state);
     let actions = land_reindex(&project.vfs, &state);
     apply_after_index(&mut world, actions);
-    let restored = named(&world, "Crate").expect("the restore brings the crate back");
-    assert_ne!(
-        restored, entity,
-        "the premise: the restore gave it another id"
-    );
+    let restored = named(&world, "Crate").expect("Stop gives the crate back");
+    assert_eq!(restored, entity, "under the id it had");
 
     state
         .lock()
@@ -1162,11 +1156,11 @@ fn a_material_saved_while_editing_is_worn_after_a_save_during_play() {
         });
     save_queued_materials(Some(&project.vfs), &mut world, &state);
     settle(&engine, &project, &state, &mut world);
-    super::stop_and_land(&mut world, &state);
+    super::stop_and_finish(&mut world, &state);
     let actions = land_reindex(&project.vfs, &state);
     apply_after_index(&mut world, actions);
 
-    let restored = named(&world, "Crate").expect("the restore brings the crate back");
+    let restored = named(&world, "Crate").expect("Stop gives the crate back");
     assert_eq!(
         worn(&world, restored),
         Some(Some(project.uuid(STEEL))),
@@ -1178,7 +1172,7 @@ fn a_material_saved_while_editing_is_worn_after_a_save_during_play() {
 ///
 /// As [`a_material_saved_just_before_play_is_worn_after_stop`], with a material
 /// whose fields are not the defaults: a base color texture, colors and factors
-/// no short decimal writes. The restore brings back the same material, so the
+/// no short decimal writes. Stop gives back the same material, so the
 /// landing recognises it.
 #[test]
 fn a_textured_material_saved_just_before_play_is_worn_after_stop() {
@@ -1215,11 +1209,11 @@ fn a_textured_material_saved_just_before_play_is_worn_after_stop() {
 
     apply_play(&mut world, &state);
     settle(&engine, &project, &state, &mut world);
-    super::stop_and_land(&mut world, &state);
+    super::stop_and_finish(&mut world, &state);
     let actions = land_reindex(&project.vfs, &state);
     apply_after_index(&mut world, actions);
 
-    let restored = named(&world, "Crate").expect("the restore brings the crate back");
+    let restored = named(&world, "Crate").expect("Stop gives the crate back");
     assert_eq!(
         worn(&world, restored),
         Some(Some(project.uuid(STEEL))),

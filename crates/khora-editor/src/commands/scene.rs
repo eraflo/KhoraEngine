@@ -111,6 +111,7 @@ pub(crate) fn report_save(state: &mut EditorState, world: &GameWorld, left_out: 
 
 /// Opens the scene at `abs` off the frame, replacing the open one; returns the load's ticket.
 ///
+/// A play under way is stopped first, once there is a load to file.
 /// The load lands at a later frame's boundary, where [`land_scene_loads`]
 /// finishes it; a scene of the project becomes the scene a save writes to. A
 /// scene outside the project's `assets/` is read from its path
@@ -148,6 +149,10 @@ pub fn open_scene_dispatch(
         }
     }
     let (source, stamps) = opened.unwrap_or_else(|| scene_io::scene_on_disk(abs, reads, None));
+    // Filed behind the play's end: whether it loads or not, no game goes on.
+    if let Ok(mut state) = editor_state.lock() {
+        super::stop_play(world, &mut state);
+    }
     let ticket = loads.file(
         world.inner_world_mut(),
         khora_sdk::khora_data::scene::loading::LoadKind::Replace(source),
@@ -166,7 +171,7 @@ pub fn open_scene_dispatch(
     Some(ticket)
 }
 
-/// Finishes the scene loads the editor filed (an opened scene, Stop's restore) that landed.
+/// Finishes the scenes the editor opened that landed.
 ///
 /// Clears the editor's entity references, maps the load's problems onto the
 /// entities it brought, and makes an opened scene's file the one a save writes
@@ -181,49 +186,6 @@ pub fn land_scene_loads(
         return false;
     };
     let mut replaced = false;
-    if let Some(ticket) = state.restoring {
-        if let Some(outcome) = loads.take_outcome(ticket) {
-            state.restoring = None;
-            state.played_choice = None;
-            let remembered = std::mem::take(&mut state.restore_problems);
-            match outcome {
-                Ok(report) => {
-                    scene_io::log_report("play-mode restore", &report);
-                    // The last load's problems, onto the entities the
-                    // restore brought under the identities they named.
-                    let remapped: Vec<_> = remembered
-                        .into_iter()
-                        .map(|(id, mut problem)| {
-                            if problem.entity.is_some() {
-                                problem.entity =
-                                    id.and_then(|id| world.inner_world().entity_with_id(id));
-                            }
-                            problem
-                        })
-                        .collect();
-                    state.load_problems = remapped.clone();
-                    state.push_request(EditorRequest::ReportLoadProblems { problems: remapped });
-                    // Every entity was respawned: what named one names
-                    // nothing now, or another once a slot is reused.
-                    state.clear_entity_references();
-                    replaced = true;
-                    log::info!("Play mode: stopped - scene restored");
-                }
-                Err(error) => {
-                    log::error!("Play-mode restore failed: {error}");
-                    // The world is still as play left it: its entities are
-                    // those the remembered problems name.
-                    let mut problems: Vec<_> =
-                        remembered.into_iter().map(|(_, problem)| problem).collect();
-                    problems.push(load_failed(format!(
-                        "the scene as Play found it could not be restored, the world is as play left it: {error}"
-                    )));
-                    state.load_problems = problems.clone();
-                    state.push_request(EditorRequest::ReportLoadProblems { problems });
-                }
-            }
-        }
-    }
     let opening = std::mem::take(&mut state.opening);
     for opened in opening {
         let Some(outcome) = loads.take_outcome(opened.ticket) else {

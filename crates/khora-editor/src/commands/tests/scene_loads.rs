@@ -12,172 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! **The scenes the editor loads land at a later boundary.**
+//! **The scenes the editor opens land at a later boundary.**
 //!
-//! Opening a scene and Stop's restore are filed to the engine's scene load hub,
-//! prepared off the frame and committed at a frame's boundary; the editor
-//! finishes each once its outcome landed. The engine's side of a frame is
-//! played here by hand, around the editor's own per-frame calls: the boundary's
-//! `scene_intake`, the `loading` family's run, then `land_scene_loads` and
-//! `process_transport`.
+//! Opening a scene is filed to the engine's scene load hub, prepared off the
+//! frame and committed at a frame's boundary; the editor finishes it once its
+//! outcome landed. The engine's side of a frame is played by hand, around the
+//! editor's own per-frame calls ([`EditorFrames`]).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::RwLock;
 
-use khora_sdk::editor_ui::{EditorRequest, Transport};
-use khora_sdk::khora_core::agent::gorna::AgentId;
-use khora_sdk::khora_core::agent::Activation;
-use khora_sdk::prelude::{SharedTime, Time};
-use khora_sdk::{Runtime, SceneLoadHub};
+use khora_sdk::editor_ui::EditorRequest;
 
-use super::super::PLAY_FAMILIES;
 use super::*;
-use crate::tests::scene_loads::{engine_frame, install, SETTLE_FRAMES};
-
-/// A runtime as the engine holds it for the editor: its activation, knowing
-/// the play families; its clock; the reserve the background stages into;
-/// and the scene load hub.
-struct Engine {
-    runtime: Runtime,
-    activation: Arc<Activation>,
-}
-
-fn engine() -> Engine {
-    let activation = Arc::new(Activation::new(PLAY_FAMILIES));
-    let time: SharedTime = Arc::new(RwLock::new(Time::default()));
-    let mut runtime = Runtime::new();
-    runtime.resources.insert(Arc::clone(&activation));
-    runtime.resources.insert(time);
-    install(&mut runtime);
-    Engine {
-        runtime,
-        activation,
-    }
-}
-
-impl Engine {
-    /// The world the engine runs: empty, and holding its hub.
-    fn world(&self) -> GameWorld {
-        crate::tests::scene_loads::engine_world(&self.runtime)
-    }
-
-    fn hub(&self) -> Arc<SceneLoadHub> {
-        crate::tests::scene_loads::hub(&self.runtime)
-    }
-
-    /// The families off once the frame boundary settles what was asked.
-    fn off_at_the_boundary(&self) -> BTreeSet<AgentId> {
-        self.activation.settle();
-        self.activation.inactive()
-    }
-
-    /// One whole frame around the editor: the boundary commits what landed,
-    /// the background prepares what was filed, then the editor finishes its
-    /// landed loads and processes its transport, as `before_frame` does.
-    fn frame(&self, world: &mut GameWorld, state: &Arc<Mutex<EditorState>>) {
-        engine_frame(&self.runtime, world);
-        land_scene_loads(world, state, &self.hub());
-        process_transport(world, state, &self.runtime);
-    }
-}
-
-fn ask(state: &Arc<Mutex<EditorState>>, request: EditorRequest) {
-    state
-        .lock()
-        .expect("the editor state")
-        .push_request(request);
-}
-
-fn play_mode(state: &Arc<Mutex<EditorState>>) -> PlayMode {
-    state.lock().expect("the editor state").play_mode
-}
-
-fn restoring(state: &Arc<Mutex<EditorState>>) -> bool {
-    state.lock().expect("the editor state").restoring.is_some()
-}
-
-fn play_families() -> BTreeSet<AgentId> {
-    PLAY_FAMILIES.into_iter().collect()
-}
-
-/// **Stop restores the scene at a later boundary.**
-///
-/// The mode goes to Editing on the frame Stop is pressed, and the play families
-/// — the scripts among them — are off from that frame on. The restore is filed
-/// and in flight: the world is still the played one, and Play is refused
-/// meanwhile. Once its outcome lands, the world is the scene as Play found it,
-/// and the refused Play never fires later.
-#[test]
-fn stop_restores_the_scene_at_a_later_boundary() {
-    let engine = engine();
-    start_editing(&engine.runtime);
-    let mut world = engine.world();
-    let root = world.spawn((
-        Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
-        GlobalTransform::identity(),
-        Name::new("Root"),
-    ));
-    world
-        .inner_world_mut()
-        .mark_authored(root)
-        .expect("authored");
-    let before = observed(&world);
-    let state = Arc::new(Mutex::new(EditorState::default()));
-    ask(&state, EditorRequest::Transport(Transport::Play));
-    process_transport(&mut world, &state, &engine.runtime);
-    assert_eq!(play_mode(&state), PlayMode::Playing, "the premise: playing");
-    world.spawn((Transform::identity(), Name::new("Spawned in play")));
-    let played = world.iter_entities().count();
-
-    ask(&state, EditorRequest::Transport(Transport::Stop));
-    process_transport(&mut world, &state, &engine.runtime);
-
-    assert_eq!(play_mode(&state), PlayMode::Editing, "Editing at once");
-    assert_eq!(
-        engine.off_at_the_boundary(),
-        play_families(),
-        "the scripts are off from this frame on"
-    );
-    assert!(restoring(&state), "the restore is in flight");
-    assert_eq!(
-        world.iter_entities().count(),
-        played,
-        "the world is restored only once the restore lands"
-    );
-
-    ask(&state, EditorRequest::Transport(Transport::Play));
-    process_transport(&mut world, &state, &engine.runtime);
-    assert_eq!(
-        play_mode(&state),
-        PlayMode::Editing,
-        "Play is refused while restoring"
-    );
-    assert!(
-        state
-            .lock()
-            .expect("the editor state")
-            .scene_snapshot
-            .is_none(),
-        "a refused Play takes no snapshot"
-    );
-
-    for _ in 0..SETTLE_FRAMES {
-        engine.frame(&mut world, &state);
-        if !restoring(&state) {
-            break;
-        }
-    }
-
-    assert!(!restoring(&state), "the restore landed");
-    assert_eq!(observed(&world), before, "the scene as Play found it");
-    assert_eq!(
-        play_mode(&state),
-        PlayMode::Editing,
-        "the Play refused while restoring never fires"
-    );
-    assert_eq!(engine.off_at_the_boundary(), play_families());
-}
+use crate::tests::editor_frames::EditorFrames;
+use crate::tests::scene_loads::{engine_frame, SETTLE_FRAMES};
 
 /// A folder on disk, removed when the test ends.
 struct Folder(PathBuf);
@@ -222,7 +71,7 @@ fn opening_a_scene_lands_its_problems_after_the_commit() {
             .expect("authored");
         crate::tests::scene_files::write_scene(&authored, &path);
     }
-    let engine = engine();
+    let engine = EditorFrames::new();
     start_editing(&engine.runtime);
     let mut world = engine.world();
     let old = world.spawn((Transform::identity(), Name::new("Old")));
@@ -324,7 +173,7 @@ fn a_new_scene_made_while_a_scene_opens_is_not_replaced_by_it() {
             .expect("authored");
         crate::tests::scene_files::write_scene(&authored, &path);
     }
-    let engine = engine();
+    let engine = EditorFrames::new();
     start_editing(&engine.runtime);
     let mut world = engine.world();
     world.spawn((Transform::identity(), Name::new("Old")));
@@ -360,57 +209,6 @@ fn a_new_scene_made_while_a_scene_opens_is_not_replaced_by_it() {
     );
 }
 
-/// **An edit made between Stop and its restore is not silently lost.**
-///
-/// Stop is pressed — Editing at once — and before the restore lands the user
-/// deletes the selected entity. Either the edit is refused while the world is
-/// still the played one, or it holds once the restore has landed.
-#[test]
-fn an_edit_made_while_the_scene_is_restored_is_refused_or_kept() {
-    let engine = engine();
-    start_editing(&engine.runtime);
-    let mut world = engine.world();
-    let root = world.spawn((
-        Transform::identity(),
-        GlobalTransform::identity(),
-        Name::new("Root"),
-    ));
-    world
-        .inner_world_mut()
-        .mark_authored(root)
-        .expect("authored");
-    let state = Arc::new(Mutex::new(EditorState::default()));
-    ask(&state, EditorRequest::Transport(Transport::Play));
-    process_transport(&mut world, &state, &engine.runtime);
-    ask(&state, EditorRequest::Transport(Transport::Stop));
-    process_transport(&mut world, &state, &engine.runtime);
-    assert_eq!(play_mode(&state), PlayMode::Editing, "the premise: editing");
-    assert!(restoring(&state), "the premise: the restore is in flight");
-
-    state
-        .lock()
-        .expect("the editor state")
-        .selection
-        .insert(root);
-    super::super::apply_delete(&mut world, &state);
-    let deleted = !names_of(&world).contains("Root");
-
-    for _ in 0..SETTLE_FRAMES {
-        engine.frame(&mut world, &state);
-        if !restoring(&state) {
-            break;
-        }
-    }
-
-    assert!(!restoring(&state), "the restore landed");
-    if deleted {
-        assert!(
-            !names_of(&world).contains("Root"),
-            "the delete made in Editing was accepted, then undone by the restore"
-        );
-    }
-}
-
 /// **A new scene made once an open is prepared stays the new scene.**
 ///
 /// The frames run in the editor's order: the transport and the landed loads
@@ -436,7 +234,7 @@ fn a_new_scene_made_after_an_open_was_prepared_is_not_replaced_by_it() {
             .expect("authored");
         crate::tests::scene_files::write_scene(&authored, &path);
     }
-    let engine = engine();
+    let engine = EditorFrames::new();
     start_editing(&engine.runtime);
     let mut world = engine.world();
     world.spawn((Transform::identity(), Name::new("Old")));

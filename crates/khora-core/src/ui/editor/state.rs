@@ -140,8 +140,7 @@ pub struct EditorState {
     pub problems_generation: u64,
     /// The open scene's load problems as they were handed over: what the runtime's `Problems` list as `Load`.
     ///
-    /// Kept so a Stop, which respawns every entity, can point them at the
-    /// restored ones. They leave with the scene.
+    /// They leave with the scene.
     pub load_problems: Vec<crate::problems::Problem>,
     /// The problems the components' own checks find in the current world (the `Data` source).
     ///
@@ -211,22 +210,8 @@ pub struct EditorState {
     /// The viewport says so over the image. `None` when the game's camera
     /// renders or no game runs.
     pub broken_play_camera: Option<(EntityId, String)>,
-    /// The scene's snapshot taken at Play, restored at Stop.
-    ///
-    /// Dropped by a project change, which ends the play, unless the scene it
-    /// holds was chosen since the project's open was filed (`played_choice`).
-    pub scene_snapshot: Option<Vec<u8>>,
-    /// The `scene_choices` Play took `scene_snapshot` at, kept until its Stop's restore lands.
-    ///
-    /// Names the scene the snapshot and that restore hold: the one chosen
-    /// then. `None` when no play holds a scene.
-    pub played_choice: Option<u64>,
-    /// The restore Stop filed, being prepared off the frame: Play waits for it.
-    pub restoring: Option<crate::scene::LoadTicket>,
-    /// The last load's problems as Stop found them, keyed by their entity's persistent id.
-    ///
-    /// Mapped onto the restored entities.
-    pub restore_problems: Vec<(Option<crate::ecs::PersistentId>, crate::problems::Problem)>,
+    /// Whether a Stop is under way: the world is still the play's, so Play and edits wait.
+    pub restoring: bool,
     /// The scenes opening off the frame, in the order filed.
     pub opening: Vec<SceneOpening>,
     /// Moves at each scene chosen (new, opened): what waited for one before is void.
@@ -337,8 +322,8 @@ impl EditorState {
 
     /// Drops every piece of state that names an [`EntityId`].
     ///
-    /// Call it whenever the world is replaced wholesale (new scene, scene load,
-    /// Stop). Entity slots are recycled, so an old id can name another entity:
+    /// Call it whenever the world is replaced wholesale (new scene, scene load).
+    /// Entity slots are recycled, so an old id can name another entity:
     /// a surviving selection would make `Delete` act on it. Card state, keyed
     /// by entity, is cleared too.
     pub fn clear_entity_references(&mut self) {
@@ -348,6 +333,25 @@ impl EditorState {
         self.renaming_entity = None;
         self.rename_buffer.clear();
         self.inspector_card_open.clear();
+        self.scene_roots.clear();
+        self.entity_count = 0;
+    }
+
+    /// Drops what names an [`EntityId`] that `is_alive` refuses, and keeps the rest.
+    ///
+    /// The selection, the hidden entities, the inspector's cards and the renaming keep
+    /// the entities alive. The inspected entity and the scene tree are emptied, to be
+    /// read again: call it once the world went back to an earlier moment.
+    pub fn forget_entities_gone(&mut self, is_alive: impl Fn(EntityId) -> bool) {
+        self.selection.retain(|entity| is_alive(*entity));
+        self.hidden_entities.retain(|entity| is_alive(*entity));
+        self.inspector_card_open
+            .retain(|card, _| entity_of_card(card).is_some_and(&is_alive));
+        if !self.renaming_entity.is_some_and(&is_alive) {
+            self.renaming_entity = None;
+            self.rename_buffer.clear();
+        }
+        self.inspected = None;
         self.scene_roots.clear();
         self.entity_count = 0;
     }
@@ -524,10 +528,21 @@ pub struct QuarantinedAsset {
     pub content: String,
 }
 
+/// Returns the entity an inspector card's id names, `"<index>.<generation>::<title>"`.
+fn entity_of_card(card: &str) -> Option<EntityId> {
+    let (entity, _title) = card.split_once("::")?;
+    let (index, generation) = entity.split_once('.')?;
+    Some(EntityId {
+        index: index.parse().ok()?,
+        generation: generation.parse().ok()?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::EditorState;
-    use crate::ui::editor::{EditorRequest, MenuAction, SpawnShape, Transport};
+    use super::{EditorState, EntityIcon, SceneNode};
+    use crate::ecs::entity::EntityId;
+    use crate::ui::editor::{EditorRequest, InspectedEntity, MenuAction, SpawnShape, Transport};
 
     fn menu(request: EditorRequest) -> Result<MenuAction, EditorRequest> {
         match request {
@@ -580,5 +595,87 @@ mod tests {
         let mut state = EditorState::default();
         assert!(state.take_requests(menu).is_empty());
         assert!(state.requests.is_empty());
+    }
+
+    fn entity(index: u32, generation: u32) -> EntityId {
+        EntityId { index, generation }
+    }
+
+    /// A state naming `entities` wherever it can name several, and inspecting the first.
+    fn naming(entities: &[EntityId]) -> EditorState {
+        let cards = entities.iter().map(|entity| {
+            let card = format!("{}.{}::Transform", entity.index, entity.generation);
+            (card, false)
+        });
+        EditorState {
+            selection: entities.iter().copied().collect(),
+            hidden_entities: entities.iter().copied().collect(),
+            inspector_card_open: cards.collect(),
+            inspected: Some(InspectedEntity {
+                entity: entities[0],
+                name: "First".to_owned(),
+                components_json: Vec::new(),
+                stamp: None,
+                declared: Vec::new(),
+            }),
+            scene_roots: vec![SceneNode {
+                entity: entities[0],
+                name: "First".to_owned(),
+                icon: EntityIcon::Empty,
+                children: Vec::new(),
+                tag_count: 0,
+            }],
+            ..EditorState::default()
+        }
+    }
+
+    /// **What names an entity alive stays, what names one gone goes**: a slot used again
+    /// names another entity, and an index that begins as another's is another entity's.
+    #[test]
+    fn forget_entities_gone_keeps_what_is_alive() {
+        let alive = [entity(1, 0), entity(3, 2)];
+        let gone = [entity(2, 0), entity(3, 1), entity(11, 0)];
+        let mut state = naming(&[alive.as_slice(), &gone].concat());
+
+        state.forget_entities_gone(|entity| alive.contains(&entity));
+
+        assert_eq!(state.selection, alive.into());
+        assert_eq!(state.hidden_entities, alive.into());
+        let mut cards: Vec<_> = state.inspector_card_open.into_iter().collect();
+        cards.sort();
+        let kept = ["1.0::Transform", "3.2::Transform"].map(|card| (card.to_owned(), false));
+        assert_eq!(cards, kept, "each as it was, folded");
+    }
+
+    /// The renaming goes on for an entity alive; for one gone, its text goes too.
+    #[test]
+    fn forgetting_the_entities_gone_ends_the_renaming_of_one_of_them() {
+        let named = entity(4, 1);
+        for (is_alive, renaming, text) in [(true, Some(named), "Lam"), (false, None, "")] {
+            let mut state = EditorState {
+                renaming_entity: Some(named),
+                rename_buffer: "Lam".to_owned(),
+                ..EditorState::default()
+            };
+
+            state.forget_entities_gone(|_| is_alive);
+
+            assert_eq!(state.renaming_entity, renaming);
+            assert_eq!(state.rename_buffer, text);
+        }
+    }
+
+    /// The inspected entity and the tree are read again, alive or not: what they show is
+    /// the world before.
+    #[test]
+    fn forgetting_the_entities_gone_has_the_inspector_and_the_tree_read_again() {
+        for is_alive in [true, false] {
+            let mut state = naming(&[entity(1, 0)]);
+
+            state.forget_entities_gone(|_| is_alive);
+
+            assert!(state.inspected.is_none(), "alive: {is_alive}");
+            assert!(state.scene_roots.is_empty(), "alive: {is_alive}");
+        }
     }
 }

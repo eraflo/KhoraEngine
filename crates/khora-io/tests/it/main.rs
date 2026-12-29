@@ -26,6 +26,7 @@ mod assets_resolved_once_decoded;
 mod behavior_components;
 mod checkpoints;
 mod checkpoints_after_a_filed_return;
+mod checkpoints_forgotten;
 mod checkpoints_over_followed_stamps;
 mod checkpoints_over_scene_loads;
 mod compile_problems;

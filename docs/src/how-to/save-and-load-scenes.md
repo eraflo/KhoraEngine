@@ -46,8 +46,9 @@ readable as your component types change.
 `FastestLoad` is different: it writes a **snapshot**, positional and about nine times
 faster to load, but readable only by a build whose component schemas are the same —
 change a component and the snapshot is refused. Keep a named save beside it, and use
-snapshots for what the same build writes and reads (a shipped build's data, an
-in-memory checkpoint).
+snapshots for what the same build writes and reads (a shipped build's data). To come
+back to a moment of the running game, no file is needed: lay a
+[checkpoint](../concepts/saves.md#checkpoints).
 
 ## Load the world
 
@@ -295,13 +296,11 @@ Any other component name the engine does not know makes the load fail with an
 error naming it — the world is left as it was. Fields need nothing: one the
 code gained takes its default, one it lost is dropped, both reported.
 
-## Play-mode snapshot note
+## Play and Stop are not a save
 
-The editor takes a `FastestLoad` snapshot of the world on **Play** and restores it
-on **Stop**, so gameplay never mutates the authored scene. That is not a game
-save: Stop throws the game away, and the next Play starts fresh. Physics state is
-**not** preserved across the snapshot — bodies rebuild from component data, and
-velocities and contacts reset to defaults.
+The editor lays a [checkpoint](../concepts/saves.md#checkpoints) on the scene at **Play**
+and goes back to it at **Stop**, so gameplay never changes the authored scene. Stop throws
+the game away, and the next Play starts fresh, its bodies at rest.
 
 ## Expected result
 

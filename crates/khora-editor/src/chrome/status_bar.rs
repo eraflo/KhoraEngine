@@ -204,7 +204,7 @@ impl From<&EditorState> for Snapshot {
             project: s.project_name.clone(),
             git_branch: s.current_git_branch.clone(),
             engine_version: s.project_engine_version.clone(),
-            loading: if s.restoring.is_some() {
+            loading: if s.restoring {
                 Some("restoring scene")
             } else if !s.opening.is_empty() {
                 Some("opening scene")

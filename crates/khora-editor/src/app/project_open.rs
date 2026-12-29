@@ -48,7 +48,7 @@ pub(crate) struct OpeningProject {
     pub(crate) choice: u64,
     /// The scene loads in flight when it was filed: the held project's, which land nothing once it is let go.
     ///
-    /// An opened scene's, and Stop's restore.
+    /// Those of the scenes opened.
     pub(crate) filed_before: Vec<LoadTicket>,
 }
 
@@ -133,9 +133,7 @@ pub(crate) fn start_opening_project(
     let mut filed_before = Vec::new();
     if let Ok(mut state) = editor_state.lock() {
         choice = state.scene_choices;
-        filed_before = (state.opening.iter().map(|opening| opening.ticket))
-            .chain(state.restoring)
-            .collect();
+        filed_before = (state.opening.iter().map(|opening| opening.ticket)).collect();
         state.project_folder = Some(root.to_string_lossy().to_string());
         state.project_name = text("name");
         state.project_engine_version = text("engine_version");
@@ -479,14 +477,10 @@ pub(crate) fn land_opened_project(
 /// Every project change goes through it, from [`land_opened_project`]. The
 /// scene loads in flight when the open was filed (`filed_before`) are
 /// withdrawn through the world's `SceneLoadHub`, and land nothing. The play
-/// under way ends with the project it played: unless it plays the scene the
-/// user chose since the open was filed (`chosen_since`, and the play started
-/// on that choice, `EditorState::played_choice`), its snapshot is dropped and
-/// a Stop's restore in flight withdrawn, so no Stop restores a scene of
-/// another project. A play of the scene chosen ends as Stop ends it
-/// ([`stop_play`]): its restore, or the one its Stop filed, lands the scene as
-/// it was chosen, in Editing. Unless the user chose a scene since the open
-/// was filed, the world is emptied as New Scene empties it ([`clear_scene`]):
+/// under way ends with the project it played, and so does a Stop not done yet: a play
+/// of the scene the user chose since the open was filed (`chosen_since`) ends as Stop
+/// ends it ([`stop_play`]), the scene kept as it was chosen. Unless the user chose a
+/// scene since the open was filed, the world is emptied as New Scene empties it ([`clear_scene`]):
 /// every entity, what names one, what its load reported and every other load
 /// in flight; a scene chosen keeps its load problems. Either way it forgets
 /// the scene a save writes to, the requests and edits queued against the
@@ -508,26 +502,15 @@ fn leave_project(
 ) {
     if let Ok(mut state) = editor_state.lock() {
         let loads = world.scene_loads().cloned();
-        // The play, or the restore its Stop filed, of the scene chosen since
-        // the open was filed: it holds that scene as chosen, and is kept.
-        let plays_the_choice =
-            loads.is_some() && chosen_since && state.played_choice == Some(state.scene_choices);
-        let mut withdrawn = filed_before.to_vec();
-        if !plays_the_choice {
-            withdrawn.extend(state.restoring.take());
-        }
         match &loads {
             Some(loads) => {
-                for ticket in &withdrawn {
+                for ticket in filed_before {
                     loads.cancel(*ticket);
                     // Landed already, its outcome is the former project's.
                     let _ = loads.take_outcome(*ticket);
                 }
-                if plays_the_choice {
-                    crate::commands::stop_play(world, &mut state, loads);
-                }
             }
-            None if !withdrawn.is_empty() => {
+            None if !filed_before.is_empty() => {
                 log::error!("the former project's scene loads in flight cannot be withdrawn");
             }
             None => {}
@@ -535,16 +518,11 @@ fn leave_project(
         state
             .opening
             .retain(|opening| !filed_before.contains(&opening.ticket));
-        // Play ends with the project it played: the scene Stop would restore
-        // is the former project's, unless it is the one chosen since.
-        state.play_mode = khora_sdk::PlayMode::Editing;
-        if !plays_the_choice {
-            state.scene_snapshot = None;
-            state.played_choice = None;
-            state.restore_problems.clear();
-        }
         if !chosen_since {
             crate::commands::clear_scene(world, &mut state);
+        } else {
+            // Of the scene chosen: choosing one ends the play before it.
+            crate::commands::stop_play(world, &mut state);
         }
         state.current_scene_path = None;
         let _ = state.take_requests(|request| {

@@ -16,7 +16,6 @@
 
 use khora_sdk::editor_ui::KeyChange;
 use khora_sdk::khora_core::asset::AssetUUID;
-use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::prelude::ecs::EntityId;
 
 /// What waits for a reindex of the project to land, because it needs the
@@ -36,12 +35,10 @@ pub enum AfterIndex {
     ///
     /// Only if the entity is alive, still wears the inline material saved
     /// (`saved`, its RON text), and no other scene was chosen since `choice`.
-    /// The entity is found by `persistent` when it has one: a restore at Stop
-    /// gives it another id. Saved while `played`, it is for the played scene
-    /// only; saved while editing, it waits for the edited scene to come back.
+    /// Saved while `played`, it is for the played scene only; saved while
+    /// editing, it waits for the edited scene to come back.
     AssignMaterial {
         entity: EntityId,
-        persistent: Option<PersistentId>,
         uuid: AssetUUID,
         saved: String,
         choice: u64,
@@ -55,25 +52,13 @@ impl AfterIndex {
     pub(crate) fn assigns_as(&self, other: &AfterIndex) -> bool {
         match (self, other) {
             (
-                AfterIndex::AssignMaterial {
-                    entity,
-                    persistent,
-                    played,
-                    ..
-                },
+                AfterIndex::AssignMaterial { entity, played, .. },
                 AfterIndex::AssignMaterial {
                     entity: other_entity,
-                    persistent: other_persistent,
                     played: other_played,
                     ..
                 },
-            ) => {
-                played == other_played
-                    && match (persistent, other_persistent) {
-                        (Some(id), Some(other_id)) => id == other_id,
-                        _ => entity == other_entity,
-                    }
-            }
+            ) => played == other_played && entity == other_entity,
             _ => false,
         }
     }
@@ -116,7 +101,6 @@ mod tests {
                 index: 0,
                 generation: 0,
             },
-            persistent: None,
             uuid,
             saved: String::new(),
             choice: 0,

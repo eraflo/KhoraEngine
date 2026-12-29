@@ -109,8 +109,8 @@ own. Exported again, the glTF is what changes: the engine takes every stamp read
 that file as changed with it.
 
 **Play, then Stop.** Stop brings back the world as it was at Play, on the revisions of
-that moment. The snapshot carries them, so a stamp edited while playing is followed
-once more after Stop.
+that moment. They come back with it, so a stamp edited while playing is followed once
+more after Stop.
 
 ### The rule, written down
 

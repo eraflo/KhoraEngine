@@ -439,7 +439,6 @@ fn follow_key_change_rewrites_or_drops_what_waits() -> Result<()> {
                 index: 0,
                 generation: 0,
             },
-            persistent: None,
             uuid: gone,
             saved: String::new(),
             choice: 0,

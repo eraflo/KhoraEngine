@@ -46,6 +46,16 @@ impl GameWorld {
         engine.unwrap_or(&self.laid_here).keep(&mut self.world)
     }
 
+    /// Forgets every checkpoint, and every return not done yet; this world stays as it is.
+    ///
+    /// Call it before this world becomes another level.
+    pub fn forget_checkpoints(&mut self) {
+        let engine = self.checkpoints.as_deref();
+        engine
+            .unwrap_or(&self.laid_here)
+            .forget_all(&mut self.world);
+    }
+
     /// Returns how many checkpoints are laid.
     pub fn checkpoints(&self) -> usize {
         let engine = self.checkpoints.as_deref();

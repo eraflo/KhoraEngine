@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use khora_script::toolchain::{CompileDone, CompileRequest, ScriptCompiler};
-use khora_sdk::editor_ui::EditorState;
+use khora_sdk::editor_ui::{EditorRequest, EditorState, Transport};
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::event::Channel;
 use khora_sdk::khora_core::lane::{OutputDeck, Reserve, Staging};
@@ -39,15 +39,16 @@ use khora_sdk::khora_data::ecs::{DataSystemRegistration, SystemContext, Tick, Wo
 use khora_sdk::khora_data::scene::loading::SceneLoadRequest;
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::{
-    AssetWatch, GameWorld, IndexKind, Readiness, ReadinessHold, ReadinessProgress, ReadinessState,
-    SerializationGoal, SerializationService, DEFAULT_SCENE_REL_PATH,
+    AssetWatch, GameWorld, IndexKind, PlayMode, Readiness, ReadinessHold, ReadinessProgress,
+    ReadinessState, SerializationGoal, SerializationService, DEFAULT_SCENE_REL_PATH,
 };
 
 use crate::app::project_open::{
     land_opened_project, mount_opened_scripts, start_opening_project, OpeningProject,
 };
-use crate::commands::land_scene_loads;
+use crate::commands::{land_scene_loads, open_scene_dispatch};
 use crate::project_vfs::ProjectVfs;
+use crate::tests::editor_frames::{assert_nothing_laid, end_a_stop};
 use crate::tests::project_index::IndexingEngine;
 use crate::tests::scene_loads::{self, SETTLE_FRAMES};
 
@@ -199,16 +200,61 @@ impl Opening {
     }
 
     /// The engine's frames for scene loads, and the editor's landing of them
-    /// in `before_frame`, until one replaced the world.
+    /// in `update`, until one replaced the world.
     fn settle_scenes(&mut self) {
         let hub = scene_loads::hub(&self.engine.runtime);
         for _ in 0..SETTLE_FRAMES {
             scene_loads::engine_frame(&self.engine.runtime, &mut self.world);
+            end_a_stop(&mut self.world, &self.state);
             if land_scene_loads(&mut self.world, &self.state, &hub) {
                 return;
             }
         }
         panic!("no scene load landed within {SETTLE_FRAMES} frames");
+    }
+
+    /// `before_frame`'s transport, asked as its buttons do.
+    fn press(&mut self, transport: Transport) {
+        self.state()
+            .push_request(EditorRequest::Transport(transport));
+        crate::commands::process_transport(&mut self.world, &self.state, &self.engine.runtime);
+    }
+
+    /// Plays a scene holding "Former", of the project held; "Spawned in play" since.
+    fn play_the_former(&mut self) {
+        let former = (self.world).spawn((Transform::identity(), Name::new("Former")));
+        (self.world.inner_world_mut().mark_authored(former)).expect("authored");
+        self.press(Transport::Play);
+        assert_eq!(self.state().play_mode, PlayMode::Playing, "the premise");
+        self.spawn_in_play();
+    }
+
+    fn spawn_in_play(&mut self) {
+        (self.world).spawn((Transform::identity(), Name::new("Spawned in play")));
+    }
+
+    /// Opens the scene at `path`, of no project, as the user chooses one meanwhile.
+    fn choose(&mut self, path: &Path) {
+        let hub = scene_loads::hub(&self.engine.runtime);
+        let reads = crate::project_vfs::ProjectReads::of(&self.engine.runtime);
+        open_scene_dispatch(None, &mut self.world, &self.state, &hub, &reads, path)
+            .expect("the chosen scene is filed");
+        self.settle_scenes();
+    }
+
+    /// The project started opening lands, then every scene load and Stop in flight.
+    fn land_whole(&mut self) {
+        self.engine.frame();
+        assert!(self.land().is_some(), "the project lands");
+        run_scene_frames(self);
+    }
+
+    /// Asserts the editor edits, no play nor Stop left of the one before.
+    fn assert_the_play_is_over(&self) {
+        assert_eq!(self.state().play_mode, PlayMode::Editing);
+        assert!(!self.state().restoring, "a Stop is still under way");
+        assert_nothing_laid(&self.world);
+        assert!(!self.holds("Spawned in play"), "the play came back");
     }
 
     /// The `loading` family's run over the script compiles filed, then the
@@ -292,6 +338,7 @@ fn run_scene_frames(opening: &mut Opening) {
     let hub = scene_loads::hub(&opening.engine.runtime);
     for _ in 0..SETTLE_FRAMES {
         scene_loads::engine_frame(&opening.engine.runtime, &mut opening.world);
+        end_a_stop(&mut opening.world, &opening.state);
         land_scene_loads(&mut opening.world, &opening.state, &hub);
     }
 }
@@ -809,28 +856,27 @@ fn a_project_that_does_not_open_shows_no_version() {
 
 /// **A project opened while playing opens in editing.**
 ///
-/// Play ends with the project it played: the scene it would restore at Stop
-/// is the former project's, so it goes, and the new project is edited.
+/// Play ends with the project it played, stopped as the project opened or not: nothing
+/// of the scene it played comes back over the new project's.
 #[test]
 fn a_project_opened_while_playing_opens_in_editing() {
-    let project = Project::with("opened-while-playing", &[]);
-    let mut opening = Opening::new();
-    {
-        let mut state = opening.state();
-        state.play_mode = khora_sdk::PlayMode::Playing;
-        state.scene_snapshot = Some(b"the former project's scene".to_vec());
+    for stopped in [false, true] {
+        let project = Project::with("opened-while-playing", &[]);
+        let mut opening = Opening::new();
+        opening.play_the_former();
+
+        opening.start(project.root());
+        if stopped {
+            opening.press(Transport::Stop);
+        }
+        opening.land_whole();
+
+        opening.assert_the_play_is_over();
+        assert!(
+            !opening.holds("Former"),
+            "the former project's scene is back (stopped: {stopped})"
+        );
     }
-
-    opening.start(project.root());
-    opening.engine.frame();
-    assert!(opening.land().is_some(), "the project lands");
-
-    let state = opening.state();
-    assert_eq!(state.play_mode, khora_sdk::PlayMode::Editing);
-    assert!(
-        state.scene_snapshot.is_none(),
-        "the former project's scene would be restored at Stop"
-    );
 }
 
 /// **A landed project reads through the run's refusals, at the trust of the
@@ -1071,7 +1117,7 @@ fn a_default_scene_made_after_another_project_holds_none_of_its_entities() {
     );
 }
 
-/// **A project opened while playing opens in editing, a scene chosen as it opened kept**: the scene stays, the play and the scene it would restore at Stop go with the former project.
+/// **A project opened while playing opens in editing, a scene chosen as it opened kept**: the scene stays, the play and the scene it found go with the former project.
 #[test]
 fn a_project_opened_while_playing_opens_in_editing_with_a_scene_chosen_meanwhile() {
     let scene = scene_holding("Chosen");
@@ -1081,37 +1127,17 @@ fn a_project_opened_while_playing_opens_in_editing_with_a_scene_chosen_meanwhile
     );
     let project = Project::with("opened-while-playing-chosen", &[]);
     let mut opening = Opening::new();
-    {
-        let mut state = opening.state();
-        state.play_mode = khora_sdk::PlayMode::Playing;
-        state.scene_snapshot = Some(b"the former project's scene".to_vec());
-    }
+    opening.play_the_former();
 
     opening.start(project.root());
-    let hub = scene_loads::hub(&opening.engine.runtime);
-    let reads = crate::project_vfs::ProjectReads::of(&opening.engine.runtime);
-    crate::commands::open_scene_dispatch(
-        None,
-        &mut opening.world,
-        &opening.state,
-        &hub,
-        &reads,
-        &chosen.asset("chosen.kscene"),
-    )
-    .expect("the chosen scene is filed");
-    opening.settle_scenes();
-    opening.engine.frame();
-    assert!(opening.land().is_some(), "the project lands");
+    opening.choose(&chosen.asset("chosen.kscene"));
+    opening.land_whole();
 
+    opening.assert_the_play_is_over();
+    assert!(opening.holds("Chosen"), "the chosen scene went");
     assert!(
-        opening.holds("Chosen"),
-        "the premise: the chosen scene stays"
-    );
-    let state = opening.state();
-    assert_eq!(state.play_mode, khora_sdk::PlayMode::Editing);
-    assert!(
-        state.scene_snapshot.is_none(),
-        "the former project's scene would be restored at Stop"
+        !opening.holds("Former"),
+        "the former project's scene is back"
     );
 }
 
@@ -1123,47 +1149,22 @@ fn a_scene_chosen_then_played_as_the_project_opens_is_kept_as_chosen() {
     let project = Project::with("opened-over-a-played-scene", &[]);
     let mut opening = Opening::new();
     opening.start(project.root());
-    let hub = scene_loads::hub(&opening.engine.runtime);
-    let reads = crate::project_vfs::ProjectReads::of(&opening.engine.runtime);
-    crate::commands::open_scene_dispatch(
-        None,
-        &mut opening.world,
-        &opening.state,
-        &hub,
-        &reads,
-        &chosen.asset("chosen.kscene"),
-    )
-    .expect("the chosen scene is filed");
-    opening.settle_scenes();
-    // Play, as the toolbar starts it; the play then changes the scene.
-    opening
-        .state()
-        .push_request(khora_sdk::editor_ui::EditorRequest::Transport(
-            khora_sdk::editor_ui::Transport::Play,
-        ));
-    crate::commands::process_transport(&mut opening.world, &opening.state, &opening.engine.runtime);
+    opening.choose(&chosen.asset("chosen.kscene"));
+    opening.press(Transport::Play);
     assert_eq!(
         opening.state().play_mode,
-        khora_sdk::PlayMode::Playing,
+        PlayMode::Playing,
         "the premise: the chosen scene is played"
     );
     let played: Vec<_> = opening.world.iter_entities().collect();
     for entity in played {
         opening.world.despawn(entity);
     }
-    opening
-        .world
-        .spawn((Transform::identity(), Name::new("Spawned in play")));
+    opening.spawn_in_play();
 
-    opening.engine.frame();
-    assert!(opening.land().is_some(), "the project lands");
-    run_scene_frames(&mut opening);
+    opening.land_whole();
 
-    assert_eq!(opening.state().play_mode, khora_sdk::PlayMode::Editing);
-    assert!(
-        !opening.holds("Spawned in play"),
-        "the scene kept is the play's, not the one chosen"
-    );
+    opening.assert_the_play_is_over();
     assert!(
         opening.holds("Chosen"),
         "the chosen scene went with the play"
@@ -1240,46 +1241,27 @@ fn a_scene_chosen_as_the_project_opened_keeps_its_load_problems() {
     );
 }
 
-/// **A Stop filed as the project opens restores nothing of the former project**: the play ends with its project, the restore in flight is withdrawn, and the scene chosen meanwhile stays.
+/// **A Stop asked as the project opens brings back nothing of the former project** over the scene chosen since, which stays.
 #[test]
-fn a_stop_filed_as_the_project_opens_restores_nothing_of_the_former_project() {
-    use khora_sdk::khora_data::scene::loading::{LoadKind, SceneSource};
-
+fn a_stop_asked_as_the_project_opens_brings_back_nothing_of_the_former_project() {
     let scene = scene_holding("Chosen");
     let chosen = Project::with("stop-chosen", &[("chosen.kscene", scene.as_slice())]);
     let project = Project::with("stop-while-opening", &[]);
     let mut opening = Opening::new();
+    opening.play_the_former();
     opening.start(project.root());
-    let hub = scene_loads::hub(&opening.engine.runtime);
-    let reads = crate::project_vfs::ProjectReads::of(&opening.engine.runtime);
-    crate::commands::open_scene_dispatch(
-        None,
-        &mut opening.world,
-        &opening.state,
-        &hub,
-        &reads,
-        &chosen.asset("chosen.kscene"),
-    )
-    .expect("the chosen scene is filed");
-    opening.settle_scenes();
-    // The restore a Stop files, of a scene the former project played.
-    let ticket = hub.file(
-        opening.world.inner_world_mut(),
-        LoadKind::Replace(SceneSource::Bytes(Arc::from(scene_holding("Former")))),
-        Arc::new(khora_sdk::khora_data::scene::NoStamps),
-    );
-    opening.state().restoring = Some(ticket);
+    opening.press(Transport::Stop);
+    assert!(opening.state().restoring, "the premise: it is not done yet");
 
-    opening.engine.frame();
-    assert!(opening.land().is_some(), "the project lands");
-    run_scene_frames(&mut opening);
+    opening.choose(&chosen.asset("chosen.kscene"));
+    opening.land_whole();
 
+    opening.assert_the_play_is_over();
     assert!(
         !opening.holds("Former"),
-        "Stop restored a scene of the former project"
+        "Stop brought back a scene of the former project"
     );
     assert!(opening.holds("Chosen"), "the chosen scene went");
-    assert_eq!(opening.state().restoring, None);
 }
 
 /// **A Play asked as the project opens waits for its scene**: the project's
@@ -1287,8 +1269,6 @@ fn a_stop_filed_as_the_project_opens_restores_nothing_of_the_former_project() {
 /// refused; asked once the scene landed, it plays that scene.
 #[test]
 fn a_play_asked_as_the_project_opens_waits_for_its_scene() {
-    use khora_sdk::editor_ui::{EditorRequest, Transport};
-
     let scene = scene_holding("Lantern");
     let project = Project::with(
         "play-as-it-opens",
@@ -1310,10 +1290,7 @@ fn a_play_asked_as_the_project_opens_waits_for_its_scene() {
         khora_sdk::PlayMode::Editing,
         "Play started before the project's scene landed"
     );
-    assert!(
-        opening.state().scene_snapshot.is_none(),
-        "a refused Play keeps a snapshot"
-    );
+    assert_nothing_laid(&opening.world);
 
     opening.settle_scenes();
     opening
@@ -1328,60 +1305,22 @@ fn a_play_asked_as_the_project_opens_waits_for_its_scene() {
     );
 }
 
-/// **A Stop filed as the project opens, of the scene chosen meanwhile, is kept**: it restores the scene as it was chosen, and the play's changes go.
+/// **A Stop asked as the project opens, of the scene chosen meanwhile, is kept**: the scene is back as it was chosen, and the play's changes go.
 #[test]
-fn a_stop_of_the_scene_chosen_as_the_project_opens_restores_it_as_chosen() {
-    use khora_sdk::editor_ui::{EditorRequest, Transport};
-
+fn a_stop_of_the_scene_chosen_as_the_project_opens_gives_it_back_as_chosen() {
     let scene = scene_holding("Chosen");
     let chosen = Project::with("stopped-chosen", &[("chosen.kscene", scene.as_slice())]);
     let project = Project::with("opened-over-a-stopped-scene", &[]);
     let mut opening = Opening::new();
     opening.start(project.root());
-    let hub = scene_loads::hub(&opening.engine.runtime);
-    let reads = crate::project_vfs::ProjectReads::of(&opening.engine.runtime);
-    crate::commands::open_scene_dispatch(
-        None,
-        &mut opening.world,
-        &opening.state,
-        &hub,
-        &reads,
-        &chosen.asset("chosen.kscene"),
-    )
-    .expect("the chosen scene is filed");
-    opening.settle_scenes();
-    for transport in [Transport::Play, Transport::Stop] {
-        opening
-            .state()
-            .push_request(EditorRequest::Transport(transport));
-        crate::commands::process_transport(
-            &mut opening.world,
-            &opening.state,
-            &opening.engine.runtime,
-        );
-        if transport == Transport::Play {
-            opening
-                .world
-                .spawn((Transform::identity(), Name::new("Spawned in play")));
-        }
-    }
-    assert!(
-        opening.state().restoring.is_some(),
-        "the premise: Stop's restore is in flight"
-    );
+    opening.choose(&chosen.asset("chosen.kscene"));
+    opening.press(Transport::Play);
+    opening.spawn_in_play();
+    opening.press(Transport::Stop);
+    assert!(opening.state().restoring, "the premise: it is not done yet");
 
-    opening.engine.frame();
-    assert!(opening.land().is_some(), "the project lands");
-    assert!(
-        opening.state().restoring.is_some(),
-        "the restore of the scene chosen is withdrawn"
-    );
-    run_scene_frames(&mut opening);
+    opening.land_whole();
 
-    assert_eq!(opening.state().restoring, None);
-    assert!(
-        !opening.holds("Spawned in play"),
-        "the scene kept is the play's, not the one chosen"
-    );
+    opening.assert_the_play_is_over();
     assert!(opening.holds("Chosen"), "the chosen scene went");
 }

@@ -101,7 +101,7 @@ identity — `PersistentId::named("system:Regeneration")` — and holding the
 system's component (its fields) and its state companion
 `Regeneration#state`. Both are `Runtime` and resumable:
 
-- **No scene holds it**, whatever the encoding — and Play's snapshot neither, so
+- **No scene holds it**, whatever the encoding. It is made while playing, so
   Stop takes it away. An authored entity that happens to hold a system's
   component is still the author's.
 - **A game save keeps it**, with its fields and timers; a load finds the entity

@@ -407,7 +407,7 @@ life — whether it has spawned, whether it faulted and under which code.
 
 A system's state lives on an entity no author made: the one the engine keeps
 for each system while the game plays, named `system:Regeneration`. A scene never
-holds it — whatever the encoding, the Play snapshot included — so pressing Stop
+holds it, whatever the encoding, and it is made while playing, so pressing Stop
 takes it away. A game save holds it as an entity the game made, under that
 named id rather than a created number, with the system's fields and companion:
 its timers, a sweep it stood part-way through, a fault. Loading finds the entity
@@ -433,15 +433,16 @@ waits behind it and resumes once `OnLoad` is done.
 
 ## Pressing Play is not saving a game
 
-The editor's Play button does not take a game save. It takes a **snapshot** of
-the scene — the fastest encoding there is, bound to the build that wrote it —
-and Stop puts it back. A snapshot holds the scene, not a game: Stop throws
-away what the game did, and the next Play starts fresh, with `OnSpawn`, never
-`OnLoad`. See [the editor's play modes](../reference/editor.md#04--play-mode).
+The editor's Play button does not take a game save. It lays a
+[checkpoint](#checkpoints) on the scene, and Stop goes back to it, then forgets it.
+Stop throws away what the game did, and the next Play starts fresh, with `OnSpawn`,
+never `OnLoad`: at the moment Play was pressed, no script had run yet. See
+[the editor's play modes](../reference/editor.md#04--play-mode).
 
-A game save, by contrast, never uses the snapshot encoding even when asked for
-the fastest load: it holds state the engine wrote while running, which a
-snapshot refuses, so it is written compactly instead.
+A game save, by contrast, is a file, and outlives the run. It never uses the
+[snapshot encoding](./serialization.md#goals-and-encodings), even when asked
+for the fastest load: it holds state the engine wrote while running, which a snapshot
+refuses, so it is written compactly instead.
 
 ## In code
 

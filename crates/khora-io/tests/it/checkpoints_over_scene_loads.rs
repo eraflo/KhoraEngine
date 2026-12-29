@@ -49,7 +49,7 @@ const CASES: [Case; 2] = [
 ];
 
 /// Returns the scene of one authored entity called `name`.
-fn scene_of(name: &str) -> SceneSource {
+pub(super) fn scene_of(name: &str) -> SceneSource {
     let mut world = World::new();
     spawn(&mut world, name);
     let file = SerializationService::new()

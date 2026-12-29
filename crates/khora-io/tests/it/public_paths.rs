@@ -943,6 +943,8 @@ fn every_checkpoint_path_is_public() {
     let _ = khora_io::checkpoints::CheckpointHub::lay;
     let _ = khora_io::checkpoints::CheckpointHub::go_back;
     let _ = khora_io::checkpoints::CheckpointHub::keep;
+    let _: fn(&khora_io::checkpoints::CheckpointHub, &mut khora_data::ecs::World) =
+        khora_io::checkpoints::CheckpointHub::forget_all;
     let _ = khora_io::checkpoints::CheckpointHub::laid;
     let _ = khora_io::checkpoints::CheckpointHub::is_returning;
     let _: fn(&mut khora_core::Runtime) = khora_io::checkpoints::install_checkpoints;

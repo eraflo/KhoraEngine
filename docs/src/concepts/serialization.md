@@ -180,7 +180,7 @@ hold one, and the save code knows no component by name.
 | Scene (`save_world`; `save_world_reporting` returns the report) | left out: the entity is saved without it, reported `NotSaved` on that entity |
 | Game save (`save_game`; `save_game_reporting`) | left out, reported, as from a scene |
 | Stamp (`capture_subtree`, `serialize_stamp`, `serialize_subtree`; each has a `_reporting` form) | left out, reported, on the member holding it |
-| Snapshot (`FastestLoad`, Play/Stop) | kept: read back in the same session, where the store still holds the mesh |
+| Snapshot (`FastestLoad`) | kept: read back in the same session, where the store still holds the mesh |
 
 Every save that leaves a value out says so. Each reporting form returns the
 entries beside the file; the plain form returns the file alone, and
@@ -492,7 +492,7 @@ refused like the three. Games are written in Ergon, which offers none of them.
 The rule the boot keeps is wider than these shapes: **every saved value must trace
 complete**. A snapshot is guarded by the fingerprint of the value's traced form,
 so a value whose form is known only in part could be saved, never kept by a
-snapshot: the editor's Play and Stop could not restore it. A trace also stops at
+snapshot. A trace also stops at
 a field whose type refuses every value the trace answers, a colour read only as
 `#rrggbb` for instance, and never sees what lies past it: an untagged enum in the
 next field goes unseen, and the trace is incomplete with no shape to name. The
@@ -565,21 +565,6 @@ name a Rust component holds can never be declared. A file read later holds the
 fields it was saved with, and is read onto the declaration as it is now, as
 above. The language side of the same table is in
 [Ergon — writing components](../reference/ergon.md).
-
-## Play-mode snapshots
-
-Pressing Play snapshots the world: a `save_world` into memory under `FastestLoad`,
-by a service with no stamp source — the same build writes and reads it, so the
-positional form is safe. Pressing Stop files the snapshot with the `SceneLoadHub`
-as a `Replace`; it is prepared off the frame and lands at a later frame's boundary,
-atomically, every persistent id kept and every runtime `EntityId` fresh (so the
-editor clears its selection). Play is refused until it has landed. Stop is a fresh
-start, not a restored game: scripts run `OnSpawn` again on the next Play, never
-`OnLoad`.
-
-**Physics state is not kept** across a snapshot: `BodyMotion` is runtime state,
-so on restore each body starts again from its authored `RigidBody` — its initial
-velocity — and the physics engine rebuilds from the component data.
 
 ## Under the hood
 

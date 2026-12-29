@@ -22,8 +22,8 @@ use khora_sdk::editor_ui::{EditorRequest, MenuAction, SceneInProject, SpawnShape
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::{EditorState, GameWorld, PlayMode};
 
+use crate::ops;
 use crate::project_vfs::ProjectVfs;
-use crate::{ops, scene_io};
 
 mod asset_ops;
 pub(crate) mod history;
@@ -156,31 +156,30 @@ pub(crate) fn forget_history(command_history: &Arc<Mutex<CommandHistory>>) {
 
 /// Empties `world` of every entity and `state` of the scene it held; returns how many entities went.
 ///
-/// What names an entity goes with them, the play under way ends (its
-/// snapshot dropped), every scene still opening or being restored is
+/// What names an entity goes with them, the play under way ends, its checkpoint and
+/// any Stop not done yet forgotten, every scene still opening is
 /// withdrawn through the world's `SceneLoadHub` (it lands nothing), what the
 /// last load adapted is forgotten and asked cleared from the runtime's
 /// `Problems` ([`EditorRequest::ReportLoadProblems`]), and so is the scene's
 /// file: a save then asks where. Moves `scene_choices`, so an open waiting
 /// for the index opens nothing over the empty world.
 pub(crate) fn clear_scene(world: &mut GameWorld, state: &mut EditorState) -> usize {
+    world.forget_checkpoints();
+    state.restoring = false;
     let all: Vec<EntityId> = world.iter_entities().collect();
     for entity in &all {
         world.despawn(*entity);
     }
     state.clear_entity_references();
     state.play_mode = PlayMode::Editing;
-    state.scene_snapshot = None;
-    state.played_choice = None;
     state.scene_choices = state.scene_choices.wrapping_add(1);
-    // The empty world has the last word over a scene still opening or being
-    // restored: withdrawn now, before a boundary lands it.
-    let opening: Vec<_> = state
+    // The empty world has the last word over a scene still opening:
+    // withdrawn now, before a boundary lands it.
+    let withdrawn: Vec<_> = state
         .opening
         .drain(..)
         .map(|opening| opening.ticket)
         .collect();
-    let withdrawn: Vec<_> = opening.into_iter().chain(state.restoring.take()).collect();
     match world.scene_loads() {
         Some(loads) => withdrawn
             .into_iter()
@@ -190,7 +189,6 @@ pub(crate) fn clear_scene(world: &mut GameWorld, state: &mut EditorState) -> usi
         }
         None => {}
     }
-    state.restore_problems.clear();
     // What the last load reported described the scene that went.
     state.load_problems.clear();
     state.push_request(EditorRequest::ReportLoadProblems {
@@ -210,8 +208,8 @@ fn apply_new_scene(world: &mut GameWorld, editor_state: &Arc<Mutex<EditorState>>
 
 fn apply_delete(world: &mut GameWorld, editor_state: &Arc<Mutex<EditorState>>) {
     if let Ok(mut state) = editor_state.lock() {
-        if state.restoring.is_some() {
-            // The world is still the last play's: its restore would undo
+        if state.restoring {
+            // The world is still the last play's: going back would undo
             // the delete.
             log::info!("Delete: refused while the scene is being restored");
             return;
@@ -220,15 +218,14 @@ fn apply_delete(world: &mut GameWorld, editor_state: &Arc<Mutex<EditorState>>) {
     }
 }
 
-/// Plays the scene, or resumes it when paused; refused, logged, while a scene is restored or opened.
+/// Plays the scene, or resumes it when paused; refused, logged, while a Stop is under way or a scene opens.
 ///
-/// Until a restore or an opened scene lands, the world is not the scene the
-/// editor holds: a snapshot of it would be restored at Stop as the wrong
-/// scene. A play started snapshots the world and records the scene choice it
-/// played (`EditorState::played_choice`).
+/// Until then the world is not the scene the editor holds, and Stop would come
+/// back to the wrong one. A play started lays a checkpoint; refused one, it does not
+/// start, and `EditorState::refusal` says why.
 fn apply_play(world: &mut GameWorld, editor_state: &Arc<Mutex<EditorState>>) {
     if let Ok(mut state) = editor_state.lock() {
-        if state.restoring.is_some() {
+        if state.restoring {
             log::info!("Play mode: refused while the scene is being restored");
             return;
         }
@@ -240,8 +237,13 @@ fn apply_play(world: &mut GameWorld, editor_state: &Arc<Mutex<EditorState>>) {
         }
         match state.play_mode {
             PlayMode::Editing => {
-                state.scene_snapshot = Some(scene_io::snapshot_scene(world));
-                state.played_choice = Some(state.scene_choices);
+                // A value typed, then Play clicked: it is of the scene.
+                ops::apply_edits(world, &mut state);
+                if let Err(refused) = world.lay_checkpoint() {
+                    log::warn!("Play is refused: {refused}");
+                    state.refusal = Some(format!("Play is refused: {refused}."));
+                    return;
+                }
                 state.play_mode = PlayMode::Playing;
                 log::info!("Play mode: started");
             }
@@ -263,57 +265,60 @@ fn apply_pause(editor_state: &Arc<Mutex<EditorState>>) {
     }
 }
 
-/// Stops the play: Editing at once, the scene as Play found it filed with `loads`, as [`stop_play`] does.
-fn apply_stop(
-    world: &mut GameWorld,
-    editor_state: &Arc<Mutex<EditorState>>,
-    loads: &khora_sdk::SceneLoadHub,
-) {
+/// Stops the play: Editing at once, the scene as Play found it asked back, as [`stop_play`] does.
+fn apply_stop(world: &mut GameWorld, editor_state: &Arc<Mutex<EditorState>>) {
     if let Ok(mut state) = editor_state.lock() {
-        stop_play(world, &mut state, loads);
+        stop_play(world, &mut state);
     }
 }
 
-/// Stops the play `state` holds: Editing at once, the scene as Play found it filed with `loads`.
+/// Stops the play `state` holds: Editing at once, `world` asked back to the scene Play found.
 ///
-/// Nothing is done unless playing or paused. The restore lands at a later
-/// frame's boundary, where [`land_scene_loads`] finishes it; Play is refused
-/// until it does.
-pub(crate) fn stop_play(
-    world: &mut GameWorld,
-    state: &mut EditorState,
-    loads: &khora_sdk::SceneLoadHub,
-) {
+/// Nothing is done unless playing or paused. The world is back at the next frame's
+/// boundary, once the scene loads filed before landed; Play and edits are refused
+/// until [`finish_stop`] sees it.
+pub(crate) fn stop_play(world: &mut GameWorld, state: &mut EditorState) {
     if state.play_mode != PlayMode::Playing && state.play_mode != PlayMode::Paused {
         return;
     }
     state.play_mode = PlayMode::Editing;
-    let Some(snapshot) = state.scene_snapshot.take() else {
-        log::info!("Play mode: stopped - no snapshot to restore");
+    // What the game laid goes into Play's own checkpoint, the first one.
+    while world.checkpoints() > 1 {
+        world.keep_checkpoint();
+    }
+    if !world.return_to_checkpoint() {
+        log::error!("Play mode: stopped - no checkpoint to go back to, the world stays as played");
         return;
+    }
+    world.keep_checkpoint();
+    state.restoring = true;
+    log::info!("Play mode: stopped");
+}
+
+/// Ends the Stop under way once `world` is back to the scene Play found; returns whether one ended just now.
+///
+/// What `state` holds of the entities the play made is forgotten then, and so is every
+/// change asked before: it was asked of the play.
+pub fn finish_stop(world: &GameWorld, state: &Arc<Mutex<EditorState>>) -> bool {
+    let Ok(mut state) = state.lock() else {
+        return false;
     };
-    // The last load's problems name entities the restore is about to
-    // respawn: remember who they are, by persistent identity.
-    state.restore_problems = state
-        .load_problems
-        .iter()
-        .map(|problem| {
-            let id = problem
-                .entity
-                .and_then(|entity| world.inner_world().persistent_id(entity));
-            (id, problem.clone())
-        })
-        .collect();
-    let stamps = world.stamps();
-    let ticket = loads.file(
-        world.inner_world_mut(),
-        khora_sdk::khora_data::scene::loading::LoadKind::Replace(
-            khora_sdk::khora_data::scene::loading::SceneSource::Bytes(Arc::from(snapshot)),
-        ),
-        stamps,
-    );
-    state.restoring = Some(ticket);
-    log::info!("Play mode: stopped - restoring the scene");
+    if !state.restoring || world.is_returning() {
+        return false;
+    }
+    state.restoring = false;
+    // The panels showed the play until this frame's boundary: what they asked is of it.
+    let asked = state.take_requests(|request| match request.is_made_of_the_world() {
+        true => Ok(()),
+        false => Err(request),
+    });
+    let refused = asked.len() + state.drain_edits().len();
+    if refused > 0 {
+        log::info!("Play mode: {refused} change(s) asked of the play are gone with it");
+    }
+    state.forget_entities_gone(|entity| world.inner_world().contains(entity));
+    log::info!("Play mode: the scene is as Play found it");
+    true
 }
 
 /// Saves the scene to its file in the project open, or, with none, to the file a dialog picks, as Save As does.

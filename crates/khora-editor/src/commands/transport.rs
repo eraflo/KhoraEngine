@@ -23,7 +23,7 @@ use khora_sdk::editor_ui::{EditorRequest, Transport};
 use khora_sdk::khora_core::agent::gorna::AgentId;
 use khora_sdk::khora_core::agent::Activation;
 use khora_sdk::prelude::SharedTime;
-use khora_sdk::{EditorState, GameWorld, PlayMode, Runtime, SceneLoadHub};
+use khora_sdk::{EditorState, GameWorld, PlayMode, Runtime};
 
 use crate::ops;
 
@@ -45,8 +45,8 @@ pub fn start_editing(runtime: &Runtime) {
 
 /// Processes the transport requests the editor's state holds, leaving any other for `update`.
 ///
-/// Play snapshots the scene and is refused while a restore or a scene open is
-/// under way; Stop files the scene's restore with the runtime's scene loads.
+/// Play lays a checkpoint on the scene and is refused while a Stop or a scene open is
+/// under way; Stop asks the world back to it.
 /// Whatever moved the transport, the families and the clock follow where it
 /// stands once it has moved: a family scoped meanwhile, as a sound preview
 /// does, keeps its scope.
@@ -70,14 +70,7 @@ pub fn process_transport(
     let restricted = khora_sdk::trust::ProjectTrustState::is_restricted(runtime);
     if restricted && play_mode(editor_state) != PlayMode::Editing {
         log::warn!("Play stops: the project is restricted");
-        match runtime.resources.get::<Arc<SceneLoadHub>>() {
-            Some(loads) => super::apply_stop(world, editor_state, loads),
-            None => {
-                if let Ok(mut state) = editor_state.lock() {
-                    state.play_mode = PlayMode::Editing;
-                }
-            }
-        }
+        super::apply_stop(world, editor_state);
         if let Ok(mut state) = editor_state.lock() {
             state.refusal = Some(PLAY_REFUSED.to_owned());
         }
@@ -98,19 +91,7 @@ pub fn process_transport(
                 }
             }
             Transport::Pause => super::apply_pause(editor_state),
-            Transport::Stop => match runtime.resources.get::<Arc<SceneLoadHub>>() {
-                Some(loads) => super::apply_stop(world, editor_state, loads),
-                None => {
-                    // Play stops all the same: the families go off, and the
-                    // world stays as play left it.
-                    log::error!(
-                        "Stop: the engine holds no scene load hub, so the scene cannot be restored"
-                    );
-                    if let Ok(mut state) = editor_state.lock() {
-                        state.play_mode = PlayMode::Editing;
-                    }
-                }
-            },
+            Transport::Stop => super::apply_stop(world, editor_state),
         }
         ops::sync_scene_cameras_for_mode(world, play_mode(editor_state));
     }

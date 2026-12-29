@@ -14,7 +14,7 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   widgets; `widgets/inspector/` = cards, tabs, field `walker.rs`, `imprint_band.rs`, add-component),
   `ops/` (pure ECS ops: hierarchy, inspect, spawn, scene tree, `stamp_overrides/`), `commands/` (take the
   `EditorRequest`s queued on `EditorState::requests`: menu, scene, stamp, material, asset file ops), `scene_io/` (project-relative save/
-  load, Play snapshot/restore), `gizmo/`, `project_vfs/`, `hot_reload.rs`.
+  load, link stamps), `gizmo/`, `project_vfs/`, `hot_reload.rs`.
 - Editor UI types: `crates/khora-core/src/ui/editor/` (gizmos, viewport, panels, theme).
 - UI lanes / layout: `crates/khora-lanes/src/ui/`, `crates/khora-infra/src/ui/{taffy,egui}/`.
 - SDK surface: `khora_sdk::editor_ui` / `tool_ui` re-exports (panels import from the SDK only).
@@ -88,8 +88,9 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
 - The engine has no mode; Play/Stop are the editor's. `start_editing` (in `setup`) switches SCRIPT, PHYSICS
   and AUDIO off; `process_transport` (`commands/transport.rs`, in `before_frame`) switches them on at Play
   and off at Stop, Pause only sets the time scale to 0. Never run gameplay while editing.
-- Play captures a `FastestLoad` snapshot in memory; Stop restores it atomically with the same
-  `PersistentId`s. Scenes on disk are `EditorInterchange` (compact).
+- Play lays a checkpoint (`GameWorld::lay_checkpoint`); Stop goes back to it and forgets it (`stop_play`, then `finish_stop`),
+  at the boundary of its own frame: every `EntityId` survives. A scene opened while playing stops the play first; a new scene
+  or a project let go forgets the checkpoint (`forget_checkpoints`). Scenes on disk are `EditorInterchange` (compact).
 
 ## Skills
 - **`/impeccable`** — the primary design tool. Always run it for UI/UX work:

@@ -21,10 +21,13 @@ mod load_problems;
 #[cfg(windows)]
 mod material;
 mod menu_requests;
+mod play_and_stop;
 mod play_edits_of_declared_fields;
 mod save_problems;
+mod scene_changes_during_play;
 mod scene_loads;
 mod scene_save_as;
+mod script_targets_after_stop;
 mod stamp;
 mod stamp_apply;
 mod stamp_apply_of_declared_fields;
@@ -32,15 +35,11 @@ mod stamp_newer_than_its_imprints;
 mod transport;
 mod writes_index_off_the_frame;
 
-use khora_sdk::prelude::math::Vec3;
-use khora_sdk::SceneFile;
-
 use super::*;
 
 /// Plays frames of the engine around the editor's `land_scene_loads` until
-/// every load the editor filed through `runtime`'s hub — Stop's restore, an
-/// opened scene — has landed. Panics when one is still in flight after a
-/// bounded number of frames.
+/// every scene the editor opened through `runtime`'s hub has landed. Panics
+/// when one is still in flight after a bounded number of frames.
 fn land_filed_loads(
     runtime: &khora_sdk::Runtime,
     world: &mut GameWorld,
@@ -51,8 +50,7 @@ fn land_filed_loads(
     for _ in 0..SETTLE_FRAMES {
         engine_frame(runtime, world);
         land_scene_loads(world, state, &loads);
-        let state = state.lock().expect("the editor state");
-        if state.restoring.is_none() && state.opening.is_empty() {
+        if state.lock().expect("the editor state").opening.is_empty() {
             return;
         }
     }
@@ -83,12 +81,10 @@ fn take_save_problems(
         .pop()
 }
 
-/// Stop, as the editor presses it, played until its restore has landed.
-fn stop_and_land(world: &mut GameWorld, state: &Arc<Mutex<EditorState>>) {
-    let runtime = crate::tests::scene_loads::runtime();
-    crate::tests::scene_loads::wire(&runtime, world);
-    apply_stop(world, state, &crate::tests::scene_loads::hub(&runtime));
-    land_filed_loads(&runtime, world, state);
+/// Stop, as the editor presses it, on a `world` no engine runs: done at the call.
+fn stop_and_finish(world: &mut GameWorld, state: &Arc<Mutex<EditorState>>) {
+    apply_stop(world, state);
+    assert!(finish_stop(world, state), "the Stop is not done");
 }
 
 /// Opens the scene file at `path`, outside any project, as the editor opens
@@ -147,89 +143,5 @@ fn apply_to_stamp(
         edits.is_empty(),
         "the imprints follow the file, not {} edit(s) of the apply",
         edits.len()
-    );
-}
-
-/// What Stop must bring back of an entity: identity, name, translation,
-/// parent's identity, whether it is lit.
-type Observed = (
-    khora_sdk::khora_core::ecs::PersistentId,
-    Option<String>,
-    Option<Vec3>,
-    Option<khora_sdk::khora_core::ecs::PersistentId>,
-    bool,
-);
-
-/// The authored scene as Stop must restore it, sorted by identity.
-fn observed(world: &GameWorld) -> Vec<Observed> {
-    let inner = world.inner_world();
-    let mut seen: Vec<_> = world
-        .iter_entities()
-        .map(|e| {
-            (
-                inner.persistent_id(e).expect("every entity has an id"),
-                world
-                    .get_component::<Name>(e)
-                    .map(|n| n.as_str().to_owned()),
-                world.get_component::<Transform>(e).map(|t| t.translation),
-                inner
-                    .get::<Parent>(e)
-                    .and_then(|p| inner.persistent_id(p.0)),
-                world.get_component::<Light>(e).is_some(),
-            )
-        })
-        .collect();
-    seen.sort_by_key(|(id, ..)| *id);
-    seen
-}
-
-/// Play snapshots the scene for the fastest load — the snapshot encoding,
-/// read back by the same build at Stop — and Stop restores it exactly: the
-/// same entities under the same identities, the same values, the hierarchy.
-#[test]
-fn play_stop_uses_the_snapshot() {
-    let mut world = GameWorld::new();
-    let root = world.spawn((
-        Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
-        GlobalTransform::identity(),
-        Name::new("Root"),
-    ));
-    let lamp = world.spawn((
-        Transform::from_translation(Vec3::new(0.0, 4.0, 0.0)),
-        GlobalTransform::identity(),
-        Name::new("Lamp"),
-        Light::directional(),
-    ));
-    world.inner_world_mut().set_parent(lamp, Some(root));
-    for entity in [root, lamp] {
-        world
-            .inner_world_mut()
-            .mark_authored(entity)
-            .expect("authored");
-    }
-    let before = observed(&world);
-    let state = Arc::new(Mutex::new(EditorState::default()));
-
-    apply_play(&mut world, &state);
-    let snapshot = state
-        .lock()
-        .expect("the editor state")
-        .scene_snapshot
-        .clone()
-        .expect("Play keeps a snapshot");
-    let file = SceneFile::from_bytes(&snapshot).expect("the snapshot is a scene file");
-    let encoding = String::from_utf8_lossy(&file.header.encoding_id)
-        .trim_end_matches('\0')
-        .to_owned();
-    assert_eq!(encoding, "KH_SNAPSHOT_V1", "Play snapshots for FastestLoad");
-
-    // Play rearranges the world; Stop brings the authored one back.
-    world.despawn(lamp);
-    world.spawn((Transform::identity(), Name::new("Spawned in play")));
-    stop_and_land(&mut world, &state);
-    assert_eq!(observed(&world), before, "Stop restores the scene exactly");
-    assert_eq!(
-        state.lock().expect("the editor state").play_mode,
-        PlayMode::Editing
     );
 }

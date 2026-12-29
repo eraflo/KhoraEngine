@@ -136,7 +136,7 @@ pub fn land_reindex(
             .lock()
             .map_or((false, false, 0, true), |state| {
                 (
-                    state.play_mode == khora_sdk::PlayMode::Editing && state.restoring.is_none(),
+                    state.play_mode == khora_sdk::PlayMode::Editing && !state.restoring,
                     state.play_mode != khora_sdk::PlayMode::Editing,
                     state.scene_choices,
                     (state.requests.iter())
@@ -211,8 +211,8 @@ pub fn land_reindex(
 /// One for a scene chosen before the open one is dropped. One saved while the
 /// scene was played is for the played scene: applied while it plays, dropped
 /// once it stopped. One saved while editing is for the edited scene: applied
-/// while editing, kept in `pvfs` while the scene is played or restored, else
-/// the restore at Stop would undo it.
+/// while editing, kept in `pvfs` while the scene is played or a Stop is not
+/// done yet, else the Stop would undo it.
 fn assignable(
     actions: Vec<AfterIndex>,
     pvfs: &mut ProjectVfs,

@@ -409,3 +409,54 @@ fn a_return_while_the_scripts_are_off_starts_them_over_once_back_on() {
     assert_eq!(session.seen(guard).fired, 1, "the attack ends");
     assert_eq!(session.seen(guard).loaded, 1, "it started over once");
 }
+
+/// **A game played after a stop spawns again**, as the editor's Play and Stop run it: the
+/// checkpoint is laid before any script ran, so what goes back there has yet to spawn. From
+/// the frame of the stop on, no script takes a turn on the world given back.
+#[test]
+fn a_play_after_a_stop_spawns_again() {
+    let mut session = Session::new();
+    session.activation.deactivate(SCRIPT).expect("known");
+    let guard = session.spawn_guard();
+    session.frame(BLINK);
+    let found = session.seen(guard);
+    let untouched = Seen {
+        spawned: 0,
+        loaded: 0,
+        fired: 0,
+        heard: 0,
+        hits: 0,
+        echoes: 0,
+    };
+    assert_eq!(found, untouched, "premise: no script ran");
+
+    for _ in 0..3 {
+        session.lay();
+        session.activation.activate(SCRIPT).expect("known");
+        session.frame(BLINK);
+        let spawned = Seen {
+            spawned: 1,
+            ..found
+        };
+        assert_eq!(session.seen(guard), spawned, "a fresh start, not a load");
+        session.tell(guard, "Hit", 1);
+        session.tell(guard, "Spotted", 1);
+        session.frame(BLINK);
+        session.frame(1.5);
+        let played = session.seen(guard);
+        assert!(played.fired == 1 && played.hits == 1, "premise: {played:?}");
+        let since = session.spawn_guard();
+        session.tell(guard, "Hit", 100);
+
+        session.activation.deactivate(SCRIPT).expect("known");
+        session.go_back();
+        assert!(session.checkpoints.keep(&mut session.world));
+        for _ in 0..2 {
+            session.frame(1.5);
+            assert_eq!(session.seen(guard), found, "a script took a turn");
+            assert_eq!(session.mail(), [""; 0]);
+            assert!(!session.world.contains(since));
+        }
+        assert_eq!(session.checkpoints.laid(&session.world), 0);
+    }
+}

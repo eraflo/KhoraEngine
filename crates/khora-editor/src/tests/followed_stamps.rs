@@ -65,13 +65,19 @@ pub(crate) fn hear_writes(vfs: &Mutex<ProjectVfs>) {
 /// Plays frames until the imprints of `world` followed what was announced.
 pub(crate) fn settle(runtime: &Runtime, world: &mut GameWorld) {
     for _ in 0..SETTLE_FRAMES {
-        scene_loads::boundary(runtime, world);
-        run("imprint_follow", runtime, world);
-        run("asset_reload", runtime, world);
-        scene_loads::background(runtime);
-        prepare_follows(runtime);
-        world.inner_world_mut().release_unspent();
+        frame(runtime, world);
     }
+}
+
+/// Plays one frame: a stamp's file is heard of in one, its follow filed and prepared in
+/// the next, and landed in the one after.
+pub(crate) fn frame(runtime: &Runtime, world: &mut GameWorld) {
+    scene_loads::boundary(runtime, world);
+    run("imprint_follow", runtime, world);
+    run("asset_reload", runtime, world);
+    scene_loads::background(runtime);
+    prepare_follows(runtime);
+    world.inner_world_mut().release_unspent();
 }
 
 /// Runs the registered data system `name` once.

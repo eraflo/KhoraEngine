@@ -122,7 +122,7 @@ fn a_scene_saved_beside_a_newer_stamp_takes_its_edit_when_opened_again() {
     {
         let mut pvfs = project.vfs.lock().expect("the project");
         assert!(
-            scene_io::save_scene_in_project(&mut pvfs, &world, Path::new(LEVEL)),
+            crate::scene_io::save_scene_in_project(&mut pvfs, &world, Path::new(LEVEL)),
             "the level saves"
         );
     }
@@ -131,7 +131,7 @@ fn a_scene_saved_beside_a_newer_stamp_takes_its_edit_when_opened_again() {
     let mut pvfs = ProjectVfs::open(project.root.clone(), Arc::new(MetricsRegistry::new()))
         .expect("the project opens again");
     assert!(
-        scene_io::load_scene_in_project(&mut pvfs, &mut opened, LEVEL),
+        crate::scene_io::load_scene_in_project(&mut pvfs, &mut opened, LEVEL),
         "the level opens"
     );
 

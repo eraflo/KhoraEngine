@@ -99,11 +99,11 @@ node graph, animation, shader graph) will be added as they are built.
 
 </div>
 
-**Play waits for the scene.** While a scene is opening (one opened, a project's default scene) or Stop's restore is in flight, the world is not the scene the editor holds yet, and a snapshot of it would be restored at Stop as the wrong scene: Play is refused, and the log says why. Press it again once the scene landed.
+**Play waits for the scene.** While a scene is opening (one opened, a project's default scene), the world is not the scene the editor holds yet, and Stop would come back to the wrong one: Play is refused, and the log says why. Press it again once the scene landed. So it is in the moment a Stop is being done.
 
 When you press **Play**:
 
-1. The current world is serialized using `SerializationGoal::FastestLoad` (a schema-bound snapshot), in memory.
+1. A [checkpoint](../concepts/saves.md#checkpoints) is laid on the world: a photo of the scene, taken in microseconds whatever its size, since nothing is copied until the game writes it.
 2. The editor's `PlayMode` (UI state) becomes `Playing`.
 3. The scripting, physics and audio families are switched on: scripts start, and every scripted entity arrives fresh and runs `OnSpawn`.
 4. The simulation clock scale stays at `1.0`.
@@ -113,13 +113,17 @@ When you press **Play**:
 
 When you press **Stop** — from playing or paused:
 
-1. The snapshot is restored with `replace_world`: atomic, every persistent id kept, every runtime `EntityId` fresh — the selection is cleared.
-2. The editor's `PlayMode` becomes `Editing`; scripting, physics and audio are switched off, and the clock scale goes back to `1.0`.
+1. The editor's `PlayMode` becomes `Editing`; scripting, physics and audio are switched off, and the clock scale goes back to `1.0`.
+2. The world goes back to the checkpoint, which is then forgotten. It is done at the start of that same frame, once the scene loads filed before it landed: no script takes a turn on the scene given back.
 3. The editor camera resumes.
 
-Opening a project ends the play. Played from the scene the project let go, it ends without a restore: the snapshot is a scene of that project, so it is dropped, and a restore still in flight lands nothing. Played from a scene the user chose while the open was in flight, it ends as Stop ends it: that scene is restored as it was chosen ([Switching projects](#switching-projects)).
+Everything is as Play found it: values, hierarchy, edits not saved yet, a mesh made in code. Every entity keeps its id, so what was selected stays selected; an entity the game made is gone, from the scene and from the selection. What you changed while playing was a change of the play, and goes with it.
 
-Stop is not a load of a game save: the next Play is a fresh start again, with `OnSpawn`, never `OnLoad`. A component whose schema the engine cannot trace whole is not guarded by the snapshot's fingerprint, so a world holding one is snapshotted as a compact record instead. See [Serialization](../concepts/serialization.md).
+**Opening a scene while playing stops the play first**, as Stop does, then opens the scene: if it cannot be loaded, you are back on the scene you were editing. **New scene** ends the play and starts empty: nothing comes back over it.
+
+Opening a project ends the play. Played from the scene the project let go, it ends with nothing to come back to: the checkpoint is forgotten with that project. Played from a scene the user chose while the open was in flight, it ends as Stop ends it, and that scene is kept as it was chosen ([Switching projects](#switching-projects)).
+
+Stop is not a load of a game save: the next Play is a fresh start again, with `OnSpawn`, never `OnLoad`.
 
 | Aspect | Editing | Playing | Paused |
 |---|---|---|---|
@@ -130,7 +134,7 @@ Stop is not a load of a game save: the next Play is a fresh start again, with `O
 | Simulation clock | `1.0` — nothing that steps runs | `1.0` | `0.0` — no fixed sub-steps run |
 | Camera | Editor camera (free orbit) | Scene cameras (active ones) | Scene cameras |
 | Input | Editor input (gizmos, selection) | Game input (player controls) | Game input |
-| ECS | Mutable — user edits directly | Snapshot taken — original world preserved | as Playing |
+| ECS | Mutable — user edits directly | Changed by the game — the scene waits under the checkpoint | as Playing |
 
 > **Two things cross from the editor into the engine, both set when the play
 > mode changes** (`process_transport` in `khora-editor/src/commands/transport.rs`,
@@ -155,7 +159,7 @@ Stop is not a load of a game save: the next Play is a fresh start again, with `O
 > dropped. A shipped game keeps every family on. The Control Plane summary shows
 > the families off.
 
-> **Physics state is not preserved across play mode.** Velocities, contacts, and sleep state are reset on restore. The ECS components are restored exactly; the physics world rebuilds from those components.
+> **Physics state is not preserved across play mode.** The scene was at rest when Play was pressed, and it is at rest again after Stop: velocities, contacts and sleep belong to the play. The bodies are made again from their components.
 
 ## 05 — Scene I/O
 
@@ -164,11 +168,11 @@ The editor uses `SerializationService` for all scene operations. As of v0.4 it g
 | Action | What happens |
 |---|---|
 | **Open project** | `ProjectVfs::open` recursively scans `<project>/assets/`, builds the in-memory UUID index, registers all decoders, arms a filesystem watcher. The asset browser reads off the resulting VFS. |
-| **New scene** | Editor creates an empty world, ready for editing. A scene still opening or being restored is withdrawn, and the new scene has no file yet: `Ctrl+S` asks for one. |
+| **New scene** | Editor creates an empty world, ready for editing. A scene still opening is withdrawn, a play under way ends, and the new scene has no file yet: `Ctrl+S` asks for one. |
 | **Save scene** (`Ctrl+S`) | Encoded with `SerializationGoal::EditorInterchange` (compact, records by name), imprints written as [links](#stamps), and written via `AssetWriter` so the new file enters the VFS index immediately. The scene's file is named inside its project (`SceneInProject`: the project's `assets/` and the file's key under it), never by a bare path: a save of a scene of another project than the one open is refused and writes nothing. A scene with no file — a new one, one opened from outside the project, or any once its project is let go — is saved as **Save scene as** does. |
 | **Save scene as** | Same, with a new path. The file picked is a scene file, by its extension in any case (`.kscene`, as the kind registry names a scene's), so the scene's file is only ever a scene: a name with no extension is saved as the `.kscene` of that name, as a file dialog adds it (`levels/forest` saves `levels/forest.kscene`), and a name with another kind's extension or an unknown one is refused, the log saying why. A file of another kind is never written over: **Save scene as** onto `textures/wall.png` writes nothing. A path inside the project's `assets/` — however it names the project's folder or a folder in it: through a link, a relative `--project`, or in another case where file names ignore case — is saved through the project (`ProjectVfs::in_project`, the one test the editor makes of it), named as its folders and file are spelled on disk, so it gets the identity a save there gives and opens again as the scene the index lists. Whether it is inside is decided on the path resolved. A path under `assets/` the project cannot keep is **refused**, and nothing is written, neither in the project nor beside it: a new name that is no [portable name](formats.md#asset-identity-registry) (ending with a dot or a space, a device name such as `nul.kscene`, a `:`…), never trimmed to fit, or a link in `assets/` leading out of them. The log says why. A path **outside** the project's `assets/` is refused too: a scene is saved in its project, where the index, the identity registry and Build Game see it, and never elsewhere; with no project open, nothing is saved. The dialog starts in the project's `assets/`. The file picked becomes the scene's only once the save landed: a save refused or failed changes nothing, the scene keeps the file it had and the Problems tab what it listed. Opening a scene and saving a stamp as tell inside from outside the same way. |
 | **Load scene** | Double-click a `.kscene` in the asset browser, or File → Open. Project-internal paths route through `AssetService::load_raw` (UUID-keyed); stamp links expand from the project's stamps, and the file becomes the one a save writes to. A file outside the project is read through a guard, without stamps, and has no file a save writes to. A file that cannot be loaded leaves the open scene as it was. |
-| **Play / Stop** | World snapshot + restore via `SerializationService` with `FastestLoad` — a schema-bound snapshot, in memory. |
+| **Play / Stop** | A checkpoint laid on the world, and gone back to: in memory, no file and no encoding. |
 
 ### Switching projects
 
@@ -179,10 +183,10 @@ one step, as the open resolves (`leave_project`, `app/project_open.rs`):
 - every scene load the former project filed and that has not landed (an opened
   scene) is withdrawn through the engine's `SceneLoadHub`: it lands nothing;
 - the play under way ends, always, and the editor is back in Editing. A play
-  of the former project's scene ends without a restore: its snapshot is
-  dropped and a Stop's restore still in flight is withdrawn, so no Stop can
-  restore a scene of another project. A play of a scene chosen since the open
-  was filed (below) ends as Stop ends it;
+  of the former project's scene ends with nothing to come back to: its
+  checkpoint is forgotten, and so is a Stop not done yet, so no Stop can bring
+  back a scene of another project. A play of a scene chosen since the open was
+  filed (below) ends as Stop ends it;
 - the world is emptied as **New scene** empties it: every entity, the
   selection and what else names an entity, what the last load adapted and its
   `Load` problems;
@@ -198,11 +202,8 @@ The new project's default scene then starts from an empty world: opened by
 ticket, or created and saved when there is none, and either becomes the scene
 `Ctrl+S` writes to. A scene the user chose while the open was in flight (the
 loading film gave up waiting) is kept, with its `Load` problems: only what was
-filed before the open is withdrawn. Played since it was chosen (the editor
-records the scene choice a Play started on, `EditorState::played_choice`), it
-is kept as it was chosen, not as the play left it: the play ends through Stop's
-restore of its snapshot, filed with the `SceneLoadHub`, and a Stop's restore
-already filed for it is kept and lands. A Play asked as the project lands
+filed before the open is withdrawn. Played since it was chosen, it is kept as it
+was chosen, not as the play left it: the play ends as Stop ends it. A Play asked as the project lands
 waits for the project's default scene, as any Play waits for a scene opening
 ([Play mode](#04--play-mode)).
 
@@ -430,7 +431,7 @@ the value; a value it refuses is logged and the row stays as it was.
 |---|---|
 | **+ Add Component** | Rust components and the project's declared components and behaviors, grouped by domain, a script's entry marked with its `.erg` — never a behavior's state, a system's fields, or what the entity already holds |
 | A behavior removed | its state companion goes with it |
-| **Playing** | each behavior's state companion (`Guard#state`: state, timers, pending body, fault) as a read-only card; edits change live values, and Stop restores the snapshot |
+| **Playing** | each behavior's state companion (`Guard#state`: state, timers, pending body, fault) as a read-only card; edits change live values, and Stop undoes them |
 | Editing | no state companion — there is no run to show |
 | A system | its one entity is listed in the Hierarchy as `system:Name`; its card is read-only |
 | No module declares it any more | the card stays, flagged in amber, editable and removable — its data is kept until you decide |
@@ -739,7 +740,7 @@ The editor depends on `khora-sdk` and `khora-tool-ui`, and nothing else from the
 - **Editor as a separate binary.** The editor is a different application from a shipping game — different lifecycle, different active agents, different input.
 - **Mode-first layouts.** Each mode opens on a default chosen with care; most users never change it.
 - **A dock under the defaults.** A tab drags onto another group, or onto one of its edges to split it, so a user who needs another arrangement is never stuck with ours.
-- **Play mode through scene snapshot.** Press Play, run the game; press Stop, you are back where you were. No state pollution.
+- **Play mode over a checkpoint.** Press Play, run the game; press Stop, you are back where you were. No state pollution.
 - **The editor is an ordinary SDK application.** It depends on `khora-sdk` plus the first-party `khora-tool-ui` design system, which the SDK deliberately does not re-export so a game never compiles the engine vendor's brand.
 
 ### We said no to

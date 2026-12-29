@@ -201,3 +201,47 @@ fn past_the_limit_a_checkpoint_is_refused() {
         assert_eq!(world.lay_checkpoint(), Ok(()), "there is room again");
     }
 }
+
+/// Lays two checkpoints in `world`, walking on after each, files a return and a checkpoint
+/// behind it, then forgets them all; asserts the world is as it was walked.
+fn forget_after_two(world: &mut GameWorld) {
+    for _ in 0..2 {
+        world.lay_checkpoint().expect("room");
+        walk(world);
+    }
+    assert!(world.return_to_checkpoint());
+    // Done at the call where no engine runs, filed otherwise: go on from there.
+    walk(world);
+    world.lay_checkpoint().expect("room");
+    let before = walked(world);
+    assert_eq!(world.checkpoints(), 3, "premise");
+
+    world.forget_checkpoints();
+
+    assert_eq!(walked(world), before);
+    assert_eq!(world.checkpoints(), 0);
+    assert!(!world.is_returning());
+    assert!(!world.return_to_checkpoint(), "none is left");
+    assert!(!world.keep_checkpoint(), "none is left");
+    assert_eq!(walked(world), before);
+}
+
+/// **Forgetting the checkpoints leaves the world as it is**, whether an engine runs it or
+/// not: the return filed is never done, and the game goes on from where it is.
+#[test]
+fn forgetting_the_checkpoints_leaves_the_world_as_it_is() {
+    let mut alone = GameWorld::new();
+    spawn_hero(&mut alone);
+    forget_after_two(&mut alone);
+
+    let mut engine = running(None);
+    engine.tick();
+    forget_after_two(world(&mut engine));
+    let (at, crumbs) = walked(world(&mut engine));
+    for step in 1..=3_u8 {
+        engine.tick();
+        let further = (at + f32::from(step), crumbs + usize::from(step));
+        assert_eq!(walked(world(&mut engine)), further);
+    }
+    assert_eq!(world(&mut engine).checkpoints(), 0);
+}

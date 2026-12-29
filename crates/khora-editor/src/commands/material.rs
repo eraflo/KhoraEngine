@@ -73,9 +73,7 @@ fn save_as_material(
     let stem = crate::project_vfs::new_name_from(name, "material");
     let rel_fwd = format!("materials/{stem}.kmat");
 
-    // Its identity, which a restore at Stop keeps: the assignment may land
-    // after one. And the scene it was saved in: chosen how, edited or played.
-    let persistent = world.inner_world().persistent_id(entity);
+    // The scene it was saved in: chosen how, edited or played.
     let (choice, played) = editor_state.lock().map_or((0, false), |state| {
         (
             state.scene_choices,
@@ -107,7 +105,6 @@ fn save_as_material(
         // decode of it is asked for before.
         pvfs.after_index(AfterIndex::AssignMaterial {
             entity,
-            persistent,
             uuid,
             saved: ron_text.clone(),
             choice,
@@ -156,20 +153,12 @@ pub fn apply_after_index(world: &mut GameWorld, actions: Vec<AfterIndex>) {
     for action in actions {
         let AfterIndex::AssignMaterial {
             entity,
-            persistent,
             uuid,
             saved,
             ..
         } = action
         else {
             continue;
-        };
-        let entity = match persistent {
-            Some(id) => match world.inner_world().entity_with_id(id) {
-                Some(entity) => entity,
-                None => continue,
-            },
-            None => entity,
         };
         // An entity despawned since, or whose material was given another
         // asset or edited since the save, is left as it is.

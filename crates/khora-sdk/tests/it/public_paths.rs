@@ -708,6 +708,7 @@ fn module_crate_root_paths_still_resolve() {
         khora_sdk::GameWorld::lay_checkpoint;
     let _: fn(&mut khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::return_to_checkpoint;
     let _: fn(&mut khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::keep_checkpoint;
+    let _: fn(&mut khora_sdk::GameWorld) = khora_sdk::GameWorld::forget_checkpoints;
     let _: fn(&khora_sdk::GameWorld) -> usize = khora_sdk::GameWorld::checkpoints;
     let _: fn(&khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::is_returning;
     same_type(

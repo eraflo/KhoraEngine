@@ -144,8 +144,7 @@ fn every_record_goal_round_trips_a_declared_component() {
     }
 }
 
-/// `FastestLoad` on Play, `replace_world` on Stop: the declared component
-/// is back as it was on Play.
+/// The declared component is back as it was saved, through `replace_world`.
 #[test]
 fn a_fastest_load_snapshot_restores_a_declared_component() {
     let service = SerializationService::new();

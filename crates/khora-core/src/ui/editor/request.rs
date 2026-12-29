@@ -192,6 +192,38 @@ impl EditorRequest {
             | Self::AssetFile(_) => true,
         }
     }
+
+    /// Returns whether the request is made of the entities shown, and so means nothing once the world went back to an earlier moment.
+    ///
+    /// One that names an entity, that makes one, or that acts on the selection.
+    pub fn is_made_of_the_world(&self) -> bool {
+        match self {
+            Self::Menu(action) => matches!(action, MenuAction::Delete | MenuAction::SpawnEmpty),
+            Self::Spawn(_)
+            | Self::DeleteEntity { .. }
+            | Self::DuplicateEntity { .. }
+            | Self::Reparent { .. }
+            | Self::AddComponent { .. }
+            | Self::RevertToStamp { .. }
+            | Self::ApplyToStamp { .. }
+            | Self::SaveAsStamp { .. }
+            | Self::SaveAsMaterial { .. }
+            | Self::SpawnStamp { .. }
+            | Self::SaveAsStampAt { .. }
+            | Self::PlaceAsset { .. }
+            | Self::AssignAsset { .. } => true,
+            Self::Transport(_)
+            | Self::ToggleWireframe
+            | Self::Trust(_)
+            | Self::ConfirmTrust
+            | Self::ReportLoadProblems { .. }
+            | Self::ReportSaveProblems { .. }
+            | Self::OpenScene { .. }
+            | Self::RevealAsset { .. }
+            | Self::ReleaseAsset { .. }
+            | Self::AssetFile(_) => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -219,6 +251,31 @@ mod tests {
             path: "level.kscene".to_owned()
         }
         .names_the_project());
+    }
+
+    /// A save, a scene to open or a file operation is still wanted once the play is over.
+    #[test]
+    fn what_is_made_of_the_world_shown_is_told_apart() {
+        let entity = EntityId {
+            index: 0,
+            generation: 0,
+        };
+        for asked in [
+            EditorRequest::DuplicateEntity { entity },
+            EditorRequest::Spawn(crate::ui::editor::SpawnShape::Cube),
+            EditorRequest::Menu(MenuAction::Delete),
+        ] {
+            assert!(asked.is_made_of_the_world(), "{asked:?}");
+        }
+        for kept in [
+            EditorRequest::Menu(MenuAction::Save),
+            EditorRequest::Transport(crate::ui::editor::Transport::Play),
+            EditorRequest::ReportLoadProblems {
+                problems: Vec::new(),
+            },
+        ] {
+            assert!(!kept.is_made_of_the_world(), "{kept:?}");
+        }
     }
 
     /// An asset placed or given to an entity names the project open: a project switch drops it.

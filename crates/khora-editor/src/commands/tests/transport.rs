@@ -14,81 +14,27 @@
 
 //! **Play, Pause and Stop, as the engine sees them.**
 //!
-//! Editing, the scene's scripts, physics and sounds are off; Play snapshots the
-//! scene and switches them on; Stop restores the scene and switches them off;
-//! Pause stops the clock and switches nothing. While editing, the clock runs at
-//! 1.
+//! Editing, the scene's scripts, physics and sounds are off; Play lays a
+//! checkpoint on the scene and switches them on; Stop goes back to it and
+//! switches them off; Pause stops the clock and switches nothing. While editing,
+//! the clock runs at 1.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::{EditorRequest, MenuAction, Transport};
-use khora_sdk::khora_core::agent::Activation;
-use khora_sdk::prelude::{SharedTime, Time};
-use khora_sdk::{EditorState, GameWorld, PlayMode, Runtime};
-
-use super::super::{process_transport, start_editing, PLAY_FAMILIES};
 use khora_sdk::prelude::ecs::*;
+use khora_sdk::{CheckpointConfig, EditorState, GameWorld, PlayMode, Runtime};
 
-/// A runtime holding the engine's activation — knowing the play families and
-/// a family the editor never switches — and its clock.
-struct Engine {
-    runtime: Runtime,
-    activation: Arc<Activation>,
-    time: SharedTime,
-}
-
-/// A family the transport leaves alone.
-const RENDERER: khora_sdk::khora_core::agent::gorna::AgentId =
-    khora_sdk::khora_core::agent::gorna::AgentId::new("renderer");
-
-fn engine() -> Engine {
-    let activation = Arc::new(Activation::new(PLAY_FAMILIES.into_iter().chain([RENDERER])));
-    let time: SharedTime = Arc::new(RwLock::new(Time::default()));
-    let mut runtime = Runtime::new();
-    runtime.resources.insert(Arc::clone(&activation));
-    runtime.resources.insert(Arc::clone(&time));
-    // Where Stop files the restore of the scene.
-    crate::tests::scene_loads::install(&mut runtime);
-    Engine {
-        runtime,
-        activation,
-        time,
-    }
-}
-
-impl Engine {
-    /// The families off once the frame boundary settles what was asked.
-    fn off_at_the_boundary(&self) -> BTreeSet<khora_sdk::khora_core::agent::gorna::AgentId> {
-        self.activation.settle();
-        self.activation.inactive()
-    }
-
-    fn scale(&self) -> f32 {
-        self.time.read().expect("the clock").scale()
-    }
-}
-
-fn play_families() -> BTreeSet<khora_sdk::khora_core::agent::gorna::AgentId> {
-    PLAY_FAMILIES.into_iter().collect()
-}
-
-/// Asks `action` of the transport, as its buttons do.
-fn ask(state: &Arc<Mutex<EditorState>>, request: EditorRequest) {
-    state
-        .lock()
-        .expect("the editor state")
-        .push_request(request);
-}
-
-fn play_mode(state: &Arc<Mutex<EditorState>>) -> PlayMode {
-    state.lock().expect("the editor state").play_mode
-}
+use super::super::{open_scene_dispatch, process_transport, start_editing};
+use crate::project_vfs::ProjectReads;
+use crate::tests::editor_frames::{
+    ask, assert_nothing_laid, is_restoring, names, play_families, play_mode, EditorFrames, RENDERER,
+};
 
 /// An editor opened over `engine`, its world holding one authored entity.
-fn editing(engine: &Engine) -> (GameWorld, Arc<Mutex<EditorState>>) {
+fn editing(engine: &EditorFrames) -> (GameWorld, Arc<Mutex<EditorState>>) {
     start_editing(&engine.runtime);
-    let mut world = crate::tests::scene_loads::engine_world(&engine.runtime);
+    let mut world = engine.world();
     let root = world.spawn((Transform::identity(), Name::new("Root")));
     world
         .inner_world_mut()
@@ -101,7 +47,7 @@ fn editing(engine: &Engine) -> (GameWorld, Arc<Mutex<EditorState>>) {
 /// physics and sounds off, and nothing else, with the clock at 1.
 #[test]
 fn setup_switches_the_play_families_off() {
-    let engine = engine();
+    let engine = EditorFrames::new();
 
     start_editing(&engine.runtime);
 
@@ -110,14 +56,14 @@ fn setup_switches_the_play_families_off() {
         engine.activation.is_active(RENDERER),
         "the scene still draws"
     );
-    assert_eq!(engine.scale(), 1.0, "editing keeps the clock at 1");
+    assert_eq!(engine.clock_scale(), 1.0, "editing keeps the clock at 1");
 }
 
-/// **Play snapshots the scene, then switches the play families on**, the
+/// **Play lays a checkpoint, then switches the play families on**, the
 /// clock at 1.
 #[test]
-fn play_snapshots_the_scene_then_switches_the_play_families_on() {
-    let engine = engine();
+fn play_lays_a_checkpoint_then_switches_the_play_families_on() {
+    let engine = EditorFrames::new();
     let (mut world, state) = editing(&engine);
     assert_eq!(engine.off_at_the_boundary(), play_families());
 
@@ -125,79 +71,74 @@ fn play_snapshots_the_scene_then_switches_the_play_families_on() {
     process_transport(&mut world, &state, &engine.runtime);
 
     assert_eq!(play_mode(&state), PlayMode::Playing);
-    assert!(
-        state
-            .lock()
-            .expect("the editor state")
-            .scene_snapshot
-            .is_some(),
-        "Play keeps a snapshot"
-    );
+    assert_eq!(world.checkpoints(), 1, "what Stop goes back to");
+    assert_eq!(state.lock().expect("the editor state").refusal, None);
     assert!(
         engine.off_at_the_boundary().is_empty(),
         "every play family is on"
     );
-    assert_eq!(engine.scale(), 1.0);
+    assert_eq!(engine.clock_scale(), 1.0);
 }
 
-/// **Stop restores the scene and switches the play families off**, the
-/// clock back at 1. The families and the clock follow on the frame Stop is
-/// pressed; the restore is filed with the engine's scene loads and lands at
-/// a later boundary: what play spawned is gone.
+/// **Play is refused when its checkpoint is**: nothing is laid, the families stay
+/// off, and the editor's state says why.
 #[test]
-fn stop_restores_the_scene_then_switches_the_play_families_off() {
-    use crate::tests::scene_loads::{engine_frame, hub, SETTLE_FRAMES};
-
-    let engine = engine();
+fn play_is_refused_when_its_checkpoint_is() {
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(CheckpointConfig { max_laid: 0 });
+    let engine = EditorFrames::over(runtime);
     let (mut world, state) = editing(&engine);
+
     ask(&state, EditorRequest::Transport(Transport::Play));
     process_transport(&mut world, &state, &engine.runtime);
-    let authored = world.iter_entities().count();
+
+    assert_eq!(play_mode(&state), PlayMode::Editing, "Play is refused");
+    let refusal = state.lock().expect("the editor state").refusal.clone();
+    assert!(refusal.is_some_and(|why| !why.trim().is_empty()));
+    assert_nothing_laid(&world);
+    assert_eq!(engine.off_at_the_boundary(), play_families());
+}
+
+/// **Stop switches the play families off, then the scene is back**, the clock at
+/// 1: the families are off before the world goes back, so no script takes a turn on it.
+#[test]
+fn stop_switches_the_play_families_off_then_the_scene_is_back() {
+    let engine = EditorFrames::new();
+    let (mut world, state) = editing(&engine);
+    engine.play(&mut world, &state);
+    assert!(engine.off_at_the_boundary().is_empty(), "premise");
     world.spawn((Transform::identity(), Name::new("Spawned in play")));
 
     ask(&state, EditorRequest::Transport(Transport::Stop));
-    process_transport(&mut world, &state, &engine.runtime);
+    engine.before(&mut world, &state);
 
     assert_eq!(play_mode(&state), PlayMode::Editing);
+    assert_eq!(engine.clock_scale(), 1.0, "editing keeps the clock at 1");
     assert_eq!(engine.off_at_the_boundary(), play_families());
-    assert_eq!(engine.scale(), 1.0, "editing keeps the clock at 1");
+    assert_eq!(names(&world), ["Root", "Spawned in play"], "not back yet");
 
-    let loads = hub(&engine.runtime);
-    for _ in 0..SETTLE_FRAMES {
-        engine_frame(&engine.runtime, &mut world);
-        super::super::land_scene_loads(&mut world, &state, &loads);
-        if state.lock().expect("the editor state").restoring.is_none() {
-            break;
-        }
-    }
-    assert_eq!(
-        world.iter_entities().count(),
-        authored,
-        "the scene is restored"
-    );
+    engine.boundary(&mut world);
+    assert_eq!(names(&world), ["Root"]);
+    engine.settle(&mut world, &state);
     assert_eq!(engine.off_at_the_boundary(), play_families());
 }
 
 /// **Pause stops the clock and nothing else**: the play families stay on;
-/// Play again resumes the clock without a new snapshot.
+/// Play again resumes the clock without a new checkpoint.
 #[test]
 fn pause_stops_the_clock_and_switches_nothing() {
-    let engine = engine();
+    let engine = EditorFrames::new();
     let (mut world, state) = editing(&engine);
     ask(&state, EditorRequest::Transport(Transport::Play));
     process_transport(&mut world, &state, &engine.runtime);
     engine.off_at_the_boundary();
-    let snapshot = state
-        .lock()
-        .expect("the editor state")
-        .scene_snapshot
-        .clone();
+    assert_eq!(world.checkpoints(), 1, "premise");
 
     ask(&state, EditorRequest::Transport(Transport::Pause));
     process_transport(&mut world, &state, &engine.runtime);
 
     assert_eq!(play_mode(&state), PlayMode::Paused);
-    assert_eq!(engine.scale(), 0.0, "paused: the clock stops");
+    assert_eq!(engine.clock_scale(), 0.0, "paused: the clock stops");
     assert!(
         engine.off_at_the_boundary().is_empty(),
         "paused, the play families stay on"
@@ -206,23 +147,15 @@ fn pause_stops_the_clock_and_switches_nothing() {
     ask(&state, EditorRequest::Transport(Transport::Play));
     process_transport(&mut world, &state, &engine.runtime);
     assert_eq!(play_mode(&state), PlayMode::Playing);
-    assert_eq!(engine.scale(), 1.0, "resumed");
-    assert_eq!(
-        state
-            .lock()
-            .expect("the editor state")
-            .scene_snapshot
-            .clone(),
-        snapshot,
-        "resuming keeps the snapshot Play took"
-    );
+    assert_eq!(engine.clock_scale(), 1.0, "resumed");
+    assert_eq!(world.checkpoints(), 1, "the one Play laid");
 }
 
 /// **Only the transport is processed before the frame**: another action is
 /// left for `update`.
 #[test]
 fn another_action_is_left_for_update() {
-    let engine = engine();
+    let engine = EditorFrames::new();
     let (mut world, state) = editing(&engine);
 
     ask(&state, EditorRequest::Menu(MenuAction::Save));
@@ -238,7 +171,7 @@ fn another_action_is_left_for_update() {
 // ─── In a restricted project ────────────────────────────────────────────────
 
 /// `engine` serving a project open at `trust`, as the editor's open sets it.
-fn at_trust(engine: &mut Engine, trust: khora_sdk::trust::ProjectTrust) {
+fn at_trust(engine: &mut EditorFrames, trust: khora_sdk::trust::ProjectTrust) {
     engine
         .runtime
         .resources
@@ -248,11 +181,11 @@ fn at_trust(engine: &mut Engine, trust: khora_sdk::trust::ProjectTrust) {
 /// **Play is refused in a restricted project.**
 ///
 /// Nothing of a project the user has not trusted runs. Play leaves the editor
-/// editing — no snapshot, the scene's scripts, physics and sounds still off —
+/// editing — no checkpoint, the scene's scripts, physics and sounds still off —
 /// and the editor's state says why, for the transport to show.
 #[test]
 fn play_is_refused_in_a_restricted_project() {
-    let mut engine = engine();
+    let mut engine = EditorFrames::new();
     at_trust(&mut engine, khora_sdk::trust::ProjectTrust::Restricted);
     let (mut world, state) = editing(&engine);
     assert_eq!(engine.off_at_the_boundary(), play_families());
@@ -263,7 +196,6 @@ fn play_is_refused_in_a_restricted_project() {
     assert_eq!(play_mode(&state), PlayMode::Editing, "Play is refused");
     {
         let state = state.lock().expect("the editor state");
-        assert!(state.scene_snapshot.is_none(), "no snapshot is taken");
         assert!(
             state
                 .refusal
@@ -277,6 +209,7 @@ fn play_is_refused_in_a_restricted_project() {
             "the refused action is consumed, not asked again every frame"
         );
     }
+    assert_nothing_laid(&world);
     assert_eq!(
         engine.off_at_the_boundary(),
         play_families(),
@@ -288,7 +221,7 @@ fn play_is_refused_in_a_restricted_project() {
 /// the play families on, and no refusal is said.
 #[test]
 fn play_runs_in_a_trusted_project() {
-    let mut engine = engine();
+    let mut engine = EditorFrames::new();
     at_trust(&mut engine, khora_sdk::trust::ProjectTrust::Trusted);
     let (mut world, state) = editing(&engine);
 
@@ -348,7 +281,7 @@ fn build_game_is_refused_in_a_restricted_project() {
 /// scene, never runs.
 #[test]
 fn a_project_turned_restricted_during_play_runs_no_script() {
-    let mut engine = engine();
+    let mut engine = EditorFrames::new();
     at_trust(&mut engine, khora_sdk::trust::ProjectTrust::Trusted);
     let (mut world, state) = editing(&engine);
     ask(&state, EditorRequest::Transport(Transport::Play));
@@ -385,7 +318,7 @@ fn a_project_turned_restricted_during_play_runs_no_script() {
 /// back.
 #[test]
 fn a_family_scoped_while_editing_stays_scoped_until_play() {
-    let engine = engine();
+    let engine = EditorFrames::new();
     let (mut world, state) = editing(&engine);
     process_transport(&mut world, &state, &engine.runtime);
     engine
@@ -418,7 +351,7 @@ fn a_family_scoped_while_editing_stays_scoped_until_play() {
 /// transport pass follows it, the families off and the clock at 1.
 #[test]
 fn a_new_scene_made_while_playing_switches_the_play_families_off() {
-    let engine = engine();
+    let engine = EditorFrames::new();
     let (mut world, state) = editing(&engine);
     ask(&state, EditorRequest::Transport(Transport::Play));
     process_transport(&mut world, &state, &engine.runtime);
@@ -437,43 +370,27 @@ fn a_new_scene_made_while_playing_switches_the_play_families_off() {
 
     assert_eq!(play_mode(&state), PlayMode::Editing);
     assert_eq!(engine.off_at_the_boundary(), play_families());
-    assert_eq!(engine.scale(), 1.0);
+    assert_eq!(engine.clock_scale(), 1.0);
 }
 
-/// **Play waits for the scene opening**: asked before it lands, Play is
-/// refused and keeps no snapshot; asked once it landed, the scene played, and
-/// restored at Stop, is the one opened.
+/// **Play waits for the scene opening**: asked before it lands, Play is refused and
+/// lays nothing; asked once it landed, the scene played, and given back at Stop, is
+/// the one opened.
 #[test]
 fn play_is_refused_while_a_scene_is_opening() {
-    use crate::tests::scene_loads::{engine_frame, hub, restore, SETTLE_FRAMES};
-    use khora_sdk::editor_ui::SceneOpening;
-    use khora_sdk::khora_data::scene::loading::{LoadKind, SceneSource};
-
-    let engine = engine();
-    let (mut world, state) = editing(&engine);
+    let file = std::env::temp_dir().join(format!(
+        "khora-editor-play-while-opening-{}.kscene",
+        std::process::id()
+    ));
     let mut opened = GameWorld::new();
     let entity = opened.spawn((Transform::identity(), Name::new("Opened")));
-    opened
-        .inner_world_mut()
-        .mark_authored(entity)
-        .expect("authored");
-    let loads = hub(&engine.runtime);
-    let ticket = loads.file(
-        world.inner_world_mut(),
-        LoadKind::Replace(SceneSource::Bytes(Arc::from(
-            crate::scene_io::snapshot_scene(&opened),
-        ))),
-        Arc::new(khora_sdk::khora_data::scene::NoStamps),
-    );
-    state
-        .lock()
-        .expect("the editor state")
-        .opening
-        .push(SceneOpening {
-            ticket,
-            path: "opened.kscene".to_owned(),
-            scene: None,
-        });
+    (opened.inner_world_mut().mark_authored(entity)).expect("authored");
+    crate::tests::scene_files::write_scene(&opened, &file);
+    let engine = EditorFrames::new();
+    let (mut world, state) = editing(&engine);
+    let reads = ProjectReads::default();
+    open_scene_dispatch(None, &mut world, &state, &engine.hub(), &reads, &file)
+        .expect("the scene is filed");
 
     ask(&state, EditorRequest::Transport(Transport::Play));
     process_transport(&mut world, &state, &engine.runtime);
@@ -483,42 +400,17 @@ fn play_is_refused_while_a_scene_is_opening() {
         PlayMode::Editing,
         "Play started on the scene before it opened"
     );
-    assert!(
-        state
-            .lock()
-            .expect("the editor state")
-            .scene_snapshot
-            .is_none(),
-        "a refused Play keeps a snapshot"
-    );
+    assert_nothing_laid(&world);
 
-    for _ in 0..SETTLE_FRAMES {
-        engine_frame(&engine.runtime, &mut world);
-        super::super::land_scene_loads(&mut world, &state, &loads);
-        if state.lock().expect("the editor state").opening.is_empty() {
-            break;
-        }
-    }
-    ask(&state, EditorRequest::Transport(Transport::Play));
-    process_transport(&mut world, &state, &engine.runtime);
+    engine.settle(&mut world, &state);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(names(&world), ["Opened"], "the premise: the scene landed");
+    assert_eq!(play_mode(&state), PlayMode::Editing, "nor fires later");
+    engine.play(&mut world, &state);
+    let played = world.iter_entities().next().expect("Opened");
+    world.despawn(played);
+    engine.press(Transport::Stop, &mut world, &state);
 
-    assert_eq!(
-        play_mode(&state),
-        PlayMode::Playing,
-        "Play once the scene opened"
-    );
-    let snapshot = (state
-        .lock()
-        .expect("the editor state")
-        .scene_snapshot
-        .clone())
-    .expect("Play keeps a snapshot");
-    let mut restored = GameWorld::new();
-    restore(&mut restored, &snapshot);
-    assert!(
-        restored.iter_entities().any(|e| restored
-            .get_component::<Name>(e)
-            .is_some_and(|name| name.0 == "Opened")),
-        "the scene played is not the one opened"
-    );
+    assert!(!is_restoring(&state));
+    assert_eq!(names(&world), ["Opened"], "the scene played is another");
 }

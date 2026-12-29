@@ -294,7 +294,7 @@ switches it off while editing.
   Script domain, fixed fields `state, state_fields, timers, pending, spawned, fault,
   resume_failed`; `<any>` = `ErgonType::Any`). Registration: the companion is `Runtime` + `resumable`
   (`ComponentVTable.resumable`); a behavior refused or unregistered takes its companion with it.
-  Persistence: `is_saved_declared(vtable, kept)` — a scene and the Play snapshot keep `Guard`, a game save
+  Persistence: `is_saved_declared(vtable, kept)` — a scene or a snapshot keeps `Guard`, a game save
   both; `DeclaredRecord.resumable`; a scene load reports a companion
   `NotSaved` and registers nothing for it. Names are global (a behavior named like any component is
   refused). Unknown behavior attributes are refused.
