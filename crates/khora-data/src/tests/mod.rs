@@ -16,3 +16,4 @@
 
 pub(crate) mod logs;
 pub(crate) mod rng;
+pub(crate) mod zone;

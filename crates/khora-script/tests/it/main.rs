@@ -99,6 +99,7 @@ mod sites;
 mod sized_operation_sites;
 mod source_positions;
 mod source_positions_across_the_import_graph;
+mod spawn_makers;
 mod spawned_entities;
 mod stamp_spawns;
 mod state_call_resolution;

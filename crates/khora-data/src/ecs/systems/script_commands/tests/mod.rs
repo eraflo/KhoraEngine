@@ -567,6 +567,7 @@ fn a_non_finite_number_is_refused_rather_than_written_as_nothing() {
 
 // ─── Value conversion ───────────────────────────────────────────────────────
 
+mod makers;
 mod reserved_spawns;
 mod set_materials;
 mod stamp_spawns;
@@ -1366,7 +1367,7 @@ mod column {
 
     fn run(world: &mut World, commands: impl IntoIterator<Item = WorldCommand>) -> ApplyReport {
         let mut buffer = CommandBuffer::new();
-        buffer.extend(commands);
+        buffer.extend(Vec::from_iter(commands));
         apply_all_reporting(world, &buffer)
     }
 

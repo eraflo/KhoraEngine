@@ -14,10 +14,14 @@
 
 //! The entity slots of a world: ids, generations, and each live entity's metadata.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
+use crate::ecs::domain_locations::DomainLocations;
 use crate::ecs::entity::EntityMetadata;
+use crate::ecs::zone_table::{ZoneNumber, ZoneTable};
 use khora_core::ecs::entity::EntityId;
+use khora_core::ecs::ZoneId;
 
 /// A world's entity slots, each with its id and, while alive, its metadata.
 #[derive(Clone)]
@@ -36,6 +40,14 @@ pub(crate) struct EntityStore {
     ///
     /// Kept rather than counted: the DCC reads it every frame.
     alive: usize,
+    /// The zone an entity is of as it comes to life, `None` for the game's own.
+    active: ZoneNumber,
+    /// The zones its entities are of, and how many each holds.
+    zones: ZoneTable,
+    /// The entities of each zone taken out and not back, by the number of that taking out.
+    ///
+    /// Not alive and on no list, so their ids are given to no one.
+    out: BTreeMap<u64, Arc<[EntityId]>>,
 }
 
 impl EntityStore {
@@ -47,17 +59,95 @@ impl EntityStore {
             reserved: HashSet::new(),
             parked: Vec::new(),
             alive: 0,
+            active: ZoneNumber::default(),
+            zones: ZoneTable::default(),
+            out: BTreeMap::new(),
+        }
+    }
+
+    /// Creates a store of the entities `living`, all of `zone`, and `nowhere`, never alive.
+    pub(crate) fn holding(
+        zone: ZoneId,
+        living: Vec<(EntityId, DomainLocations)>,
+        nowhere: Option<EntityId>,
+    ) -> Self {
+        let mut store = Self::new();
+        let ids = living.iter().map(|(entity, _)| entity).chain(&nowhere);
+        let slots = ids.map(|id| id.index + 1).max().unwrap_or(0);
+        let slot = |index| {
+            (
+                EntityId {
+                    index,
+                    generation: 0,
+                },
+                None,
+            )
+        };
+        store.entities = (0..slots).map(slot).collect();
+        if let Some(nowhere) = nowhere {
+            store.entities[nowhere.index as usize].0 = nowhere;
+            store.reserved.insert(nowhere.index);
+        }
+        for (entity, _) in &living {
+            store.entities[entity.index as usize].0 = *entity;
+        }
+        store.set_active_zone(Some(zone));
+        store.put_in(0, zone, living.into_iter());
+        store
+    }
+
+    /// Returns the zone an entity is of as it comes to life.
+    pub(crate) fn active_zone(&self) -> Option<ZoneId> {
+        self.zones.zone(self.active)
+    }
+
+    /// Says which zone an entity is of as it comes to life.
+    pub(crate) fn set_active_zone(&mut self, zone: Option<ZoneId>) {
+        self.active = self.zones.number(zone);
+    }
+
+    /// Returns the zones of its entities, with how many live ones each holds.
+    pub(crate) fn zones(&self) -> &ZoneTable {
+        &self.zones
+    }
+
+    /// Returns the zone `id` is of; `None` for one of the game's, or one not alive.
+    #[inline]
+    pub(crate) fn zone_of(&self, id: EntityId) -> Option<ZoneId> {
+        let (held, metadata) = self.entities.get(id.index as usize)?;
+        let metadata = metadata.as_ref().filter(|_| *held == id)?;
+        self.zones.zone(metadata.zone)
+    }
+
+    /// Makes the live entity `id` one of `zone`.
+    pub(crate) fn set_zone(&mut self, id: EntityId, zone: Option<ZoneId>) {
+        let number = self.zones.number(zone);
+        let Some(metadata) = self.get_metadata_mut(id) else {
+            return;
+        };
+        let was = std::mem::replace(&mut metadata.zone, number);
+        self.zones.lose(was, 1);
+        self.zones.gain(number, 1);
+    }
+
+    /// Counts one entity coming to life in the active zone, and returns its metadata.
+    fn born(&mut self) -> EntityMetadata {
+        self.alive += 1;
+        self.zones.gain(self.active, 1);
+        EntityMetadata {
+            zone: self.active,
+            ..EntityMetadata::default()
         }
     }
 
     /// Allocates a live `EntityId`, recycling a freed index under a new generation.
     pub fn create_entity(&mut self) -> EntityId {
-        self.alive += 1;
+        let metadata = self.born();
         if let Some(index) = self.freed_entities.pop() {
             let index = index as usize;
             let (id_slot, metadata_slot) = &mut self.entities[index];
             id_slot.generation += 1;
-            *metadata_slot = Some(EntityMetadata::default());
+            *metadata_slot = Some(metadata);
             *id_slot
         } else {
             let index = self.entities.len() as u32;
@@ -65,8 +155,7 @@ impl EntityStore {
                 index,
                 generation: 0,
             };
-            self.entities
-                .push((new_id, Some(EntityMetadata::default())));
+            self.entities.push((new_id, Some(metadata)));
             new_id
         }
     }
@@ -100,8 +189,7 @@ impl EntityStore {
             return false;
         }
         self.reserved.remove(&id.index);
-        self.entities[id.index as usize].1 = Some(EntityMetadata::default());
-        self.alive += 1;
+        self.entities[id.index as usize].1 = Some(self.born());
         true
     }
 
@@ -163,12 +251,6 @@ impl EntityStore {
         self.alive
     }
 
-    /// Returns whether `id` names a live entity.
-    pub(crate) fn is_alive(&self, id: EntityId) -> bool {
-        let slot = self.entities.get(id.index as usize);
-        slot.is_some_and(|(slot, metadata)| *slot == id && metadata.is_some())
-    }
-
     /// Returns whether slot `index` holds a live entity.
     fn lives_at(&self, index: u32) -> bool {
         let slot = self.entities.get(index as usize);
@@ -177,20 +259,93 @@ impl EntityStore {
 
     /// Brings back the entities `photo`, taken of this store, holds, under their ids.
     ///
-    /// Those made since are gone, their ids never given again. Ids held back stay so.
-    pub(crate) fn put_back(&mut self, photo: &EntityStore) {
+    /// Those made since are gone, their ids never given again. Ids held back stay so, and
+    /// those of a zone out both then and now. `below` are the photos laid before this one.
+    pub(crate) fn put_back<'p>(
+        &mut self,
+        photo: &EntityStore,
+        below: impl Iterator<Item = &'p EntityStore> + Clone,
+    ) {
+        let mut gone = Vec::new();
         for (index, slot) in self.entities.iter_mut().enumerate() {
             match photo.entities.get(index) {
                 Some((id, Some(metadata))) => {
                     debug_assert_eq!(slot.0, *id, "a parked index was given away");
                     *slot = (*id, Some(*metadata));
                 }
-                _ if slot.1.take().is_some() => self.freed_entities.push(index as u32),
+                _ if slot.1.take().is_some() => gone.push(index as u32),
                 _ => {}
             }
         }
         self.parked.retain(|index| !photo.lives_at(*index));
         self.alive = photo.alive;
+        self.active = photo.active;
+        self.zones.clone_from(&photo.zones);
+        let taken_since = |number: &u64| !photo.out.contains_key(number);
+        for (_, entities) in self.out.extract_if(.., |number, _| taken_since(number)) {
+            let entities = entities.iter().map(|entity| entity.index);
+            gone.extend(entities.filter(|index| !photo.lives_at(*index)));
+        }
+        self.let_go(gone, below);
+    }
+
+    /// Frees the indices `gone`, or parks those that a photo of `laid` holds alive.
+    fn let_go<'p>(
+        &mut self,
+        gone: impl IntoIterator<Item = u32>,
+        laid: impl Iterator<Item = &'p EntityStore> + Clone,
+    ) {
+        for index in gone {
+            if laid.clone().any(|photo| photo.lives_at(index)) {
+                self.parked.push(index);
+            } else {
+                self.freed_entities.push(index);
+            }
+        }
+    }
+
+    /// Takes `entities`, all those of `zone`, out of life, their ids held back under `number`.
+    pub(crate) fn take_out(&mut self, number: u64, zone: ZoneId, entities: Arc<[EntityId]>) {
+        for entity in &*entities {
+            self.entities[entity.index as usize].1 = None;
+        }
+        self.alive -= entities.len();
+        let zone = self.zones.number(Some(zone));
+        self.zones.lose(zone, entities.len());
+        self.out.insert(number, entities);
+    }
+
+    /// Returns whether the ids taken out under `number` are held back still.
+    pub(crate) fn is_out(&self, number: u64) -> bool {
+        self.out.contains_key(&number)
+    }
+
+    /// Brings back to life the entities taken out of `zone` under `number`, at `rows`.
+    pub(crate) fn put_in(
+        &mut self,
+        number: u64,
+        zone: ZoneId,
+        rows: impl ExactSizeIterator<Item = (EntityId, DomainLocations)>,
+    ) {
+        self.out.remove(&number);
+        self.alive += rows.len();
+        let zone = self.zones.number(Some(zone));
+        self.zones.gain(zone, rows.len());
+        for (entity, locations) in rows {
+            self.entities[entity.index as usize].1 = Some(EntityMetadata { locations, zone });
+        }
+    }
+
+    /// Gives back the ids held back under `number`; one a photo of `laid` holds alive waits
+    /// for it.
+    pub(crate) fn forget_out<'p>(
+        &mut self,
+        number: u64,
+        laid: impl Iterator<Item = &'p EntityStore> + Clone,
+    ) {
+        if let Some(entities) = self.out.remove(&number) {
+            self.let_go(entities.iter().map(|entity| entity.index), laid);
+        }
     }
 
     /// Returns whether an index is kept for a photo laid on the world.
@@ -200,29 +355,25 @@ impl EntityStore {
 
     /// Frees the indices parked for a photo forgotten, but those one of `laid` holds alive.
     pub(crate) fn unpark<'p>(&mut self, laid: impl Iterator<Item = &'p EntityStore> + Clone) {
-        let (kept, freed): (Vec<u32>, Vec<u32>) = self
-            .parked
-            .drain(..)
-            .partition(|index| laid.clone().any(|photo| photo.lives_at(*index)));
-        self.parked = kept;
-        self.freed_entities.extend(freed);
+        let parked = std::mem::take(&mut self.parked);
+        self.let_go(parked, laid);
     }
 
     /// Kills the live entity `id` and returns its metadata; its index is freed, or parked
-    /// when `photo`, the last laid on the world, holds the entity alive.
+    /// when a photo of `laid`, those laid on the world, holds the entity alive.
     ///
     /// `None`, changing nothing, when `id` names no live entity.
-    pub fn despawn(&mut self, id: EntityId, photo: Option<&EntityStore>) -> Option<EntityMetadata> {
+    pub fn despawn<'p, L>(&mut self, id: EntityId, laid: L) -> Option<EntityMetadata>
+    where
+        L: IntoIterator<Item = &'p EntityStore, IntoIter: Clone>,
+    {
         let (slot, metadata) = self.entities.get_mut(id.index as usize)?;
         if *slot != id {
             return None;
         }
         let metadata = metadata.take()?;
-        if photo.is_some_and(|photo| photo.is_alive(id)) {
-            self.parked.push(id.index);
-        } else {
-            self.freed_entities.push(id.index);
-        }
+        self.let_go([id.index], laid.into_iter());
+        self.zones.lose(metadata.zone, 1);
         self.alive -= 1;
         Some(metadata)
     }

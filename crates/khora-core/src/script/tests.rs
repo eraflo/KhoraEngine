@@ -77,6 +77,47 @@ fn draining_empties_the_buffer() {
     assert!(buffer.is_empty());
 }
 
+/// Whose script gave each command of `buffer`, by its index.
+fn makers(buffer: &CommandBuffer) -> Vec<Option<EntityId>> {
+    (0..buffer.len()).map(|n| buffer.maker_of(n)).collect()
+}
+
+/// However commands join and leave a buffer, each keeps the maker it was queued with.
+#[test]
+fn the_buffer_says_who_made_what() {
+    let mut turn = CommandBuffer::new();
+    turn.push(place(1, 1.0));
+    turn.push_made_by(entity(7), place(2, 2.0));
+    turn.push_made_by(entity(8), place(3, 3.0));
+    assert_eq!(makers(&turn), [None, Some(entity(7)), Some(entity(8))]);
+    assert_eq!(turn.as_slice()[1], place(2, 2.0), "queued like any other");
+    assert_eq!(turn.maker_of(3), None, "past the last");
+
+    let mut frame = CommandBuffer::new();
+    frame.push_made_by(entity(5), nudge(5, 1.0));
+    frame.extend(vec![nudge(6, 1.0)]);
+    frame.extend(turn);
+    let joined = [
+        Some(entity(5)),
+        None,
+        None,
+        Some(entity(7)),
+        Some(entity(8)),
+    ];
+    assert_eq!(makers(&frame), joined, "one buffer into another");
+    assert_eq!(frame.as_slice()[3], place(2, 2.0));
+
+    frame.truncate(4);
+    assert_eq!(frame.maker_of(4), None, "what was cut");
+    frame.push(place(9, 9.0));
+    let recut = [Some(entity(5)), None, None, Some(entity(7)), None];
+    assert_eq!(makers(&frame), recut, "a command in the place of one cut");
+
+    assert_eq!(frame.drain().count(), 5);
+    frame.push(place(1, 1.0));
+    assert_eq!(makers(&frame), [None], "refilled after a drain");
+}
+
 /// **The reporting guarantee.** Last-one-wins is a defensible rule and an awful
 /// thing to debug in silence, so the discarded write is named.
 #[test]

@@ -149,7 +149,7 @@ impl Machine {
                 // In the working set at once, so `b.Get(…)` reads what the
                 // spawn gave it.
                 host.components.observe(&command);
-                host.commands.push(command);
+                queue_made(host, command);
             }
             Instruction::SpawnStamp {
                 dst,
@@ -182,7 +182,7 @@ impl Machine {
                     components,
                 };
                 host.components.observe(&command);
-                host.commands.push(command);
+                queue_made(host, command);
             }
             _ => unreachable!("step_command is reached only for component writes"),
         }
@@ -402,6 +402,14 @@ impl Machine {
             ComponentName::new(declared.component.as_str()),
             ScriptValue::Struct(fields),
         ))
+    }
+}
+
+/// Queues `command`, what the script of the host's entity makes, naming it as the maker.
+fn queue_made(host: &mut Host, command: WorldCommand) {
+    match host.entity {
+        Some(maker) => host.commands.push_made_by(maker, command),
+        None => host.commands.push(command),
     }
 }
 

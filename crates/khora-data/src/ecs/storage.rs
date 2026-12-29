@@ -18,18 +18,27 @@ use crate::ecs::component_key::{KeyMap, SignatureMap};
 use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::marker_column::MarkerColumn;
 use crate::ecs::page::ComponentPage;
-use crate::ecs::{ColumnMap, ComponentKey, DomainBitset, SemanticDomain};
-use std::collections::VecDeque;
+use crate::ecs::page_group::PageGroup;
+use crate::ecs::signature_pages::SignaturePages;
+use crate::ecs::{ComponentKey, DomainBitset, SemanticDomain};
+use khora_core::ecs::ZoneId;
+use std::collections::{BTreeSet, VecDeque};
+
+/// How many rows of a signature give a zone a page of its own.
+///
+/// Measured: a query pays about 20 ns per page it visits, a zone leaving about 300 ns per
+/// row on a page it shares. At 128 a zone leaves few rows behind, and a page is worth its visit.
+const ZONE_ROWS: usize = 128;
 
 /// A world's component pages, with the signature map and the per-domain bitsets.
 pub(crate) struct StorageManager {
     /// Every page slot, indexed by page id.
     pub(crate) pages: Vec<ComponentPage>,
-    /// The page of each signature (sorted component keys), per domain by [`SemanticDomain::index`].
+    /// The pages of each signature (sorted component keys), per domain by [`SemanticDomain::index`].
     ///
     /// By domain too: the page of a component since moved to another domain
     /// keeps its signature until its dead rows are compacted.
-    archetype_map: [SignatureMap<u32>; SemanticDomain::COUNT],
+    archetype_map: [SignatureMap<SignaturePages>; SemanticDomain::COUNT],
     /// The pages with a column of each component, or a mark of it, in page order.
     ///
     /// A query reads the pages of its rarest component, never every page.
@@ -48,6 +57,10 @@ pub(crate) struct StorageManager {
     /// Kept in place: removing one would shift every higher page id, which
     /// entity metadata stores. No metadata names an empty page.
     pub(crate) free_pages: Vec<u32>,
+    /// How many rows of one signature give a zone a page of its own.
+    pub(crate) zone_rows: usize,
+    /// The groups whose rows may be on the wrong page for their size: a page, and the zone.
+    pub(crate) regroup: BTreeSet<(u32, ZoneId)>,
 }
 
 impl StorageManager {
@@ -61,6 +74,8 @@ impl StorageManager {
             domain_bitsets: Default::default(),
             dirty_pages: VecDeque::new(),
             free_pages: Vec::new(),
+            zone_rows: ZONE_ROWS,
+            regroup: BTreeSet::new(),
         }
     }
 
@@ -74,6 +89,8 @@ impl StorageManager {
             domain_bitsets: self.domain_bitsets.clone(),
             dirty_pages: self.dirty_pages.clone(),
             free_pages: self.free_pages.clone(),
+            zone_rows: self.zone_rows,
+            regroup: self.regroup.clone(),
         }
     }
 
@@ -103,29 +120,16 @@ impl StorageManager {
         (now, changed)
     }
 
-    /// Allocates a page of `domain` for `keys` with `columns`, reusing a freed slot first; returns its id.
-    fn alloc_page(
-        &mut self,
-        domain: SemanticDomain,
-        keys: Vec<ComponentKey>,
-        columns: ColumnMap,
-    ) -> u32 {
-        let page = ComponentPage {
-            domain,
-            keys: keys.clone(),
-            columns,
-            markers: Default::default(),
-            entities: Vec::new(),
-            ticks: Default::default(),
-            order: 0,
-            has_orphans: false,
-        };
-
+    /// Gives `page` a slot, a freed one first, as the page of its signature and group; returns
+    /// its id.
+    pub(crate) fn put_page(&mut self, page: ComponentPage) -> u32 {
+        let (domain, group, keys) = (page.domain, page.group, page.keys.clone());
+        let named: Vec<ComponentKey> = keys.iter().chain(page.markers.keys()).copied().collect();
         let page_id = if let Some(reused) = self.free_pages.pop() {
             // The slot's order version carries on: (page id, ω) never names two
             // states of the slot.
             let mut page = page;
-            page.order = self.pages[reused as usize].order + 1;
+            page.order = page.order.max(self.pages[reused as usize].order) + 1;
             self.pages[reused as usize] = page;
             reused
         } else {
@@ -134,11 +138,39 @@ impl StorageManager {
             id
         };
 
-        for key in &keys {
-            self.name_page(*key, page_id);
+        for key in named {
+            self.name_page(key, page_id);
         }
-        self.archetype_map[domain.index()].insert(keys, page_id);
+        let pages = self.archetype_map[domain.index()].entry(keys).or_default();
+        pages.set(group, Some(page_id));
         page_id
+    }
+
+    /// Takes page `page_id` out with all its rows, leaving its slot free.
+    pub(crate) fn take_page(&mut self, page_id: u32) -> ComponentPage {
+        self.forget_page(page_id);
+        let slot = &mut self.pages[page_id as usize];
+        let empty = slot.emptied();
+        self.free_pages.push(page_id);
+        std::mem::replace(slot, empty)
+    }
+
+    /// Forgets page `page_id` as the page of its signature and group, and as naming its
+    /// components.
+    fn forget_page(&mut self, page_id: u32) {
+        let page = &self.pages[page_id as usize];
+        for key in page.keys.iter().chain(page.markers.keys()) {
+            if let Some(naming) = self.pages_naming.get_mut(key) {
+                naming.retain(|id| *id != page_id);
+            }
+        }
+        let signatures = &mut self.archetype_map[page.domain.index()];
+        if let Some(pages) = signatures.get_mut(&page.keys) {
+            pages.set(page.group, None);
+            if pages.is_empty() {
+                signatures.remove(&page.keys);
+            }
+        }
     }
 
     /// Lets rows of page `page_id` hold the marker `key`, if they could not yet.
@@ -174,13 +206,7 @@ impl StorageManager {
         if !page.entities.is_empty() {
             return;
         }
-
-        for key in page.keys.iter().chain(page.markers.keys()) {
-            if let Some(naming) = self.pages_naming.get_mut(key) {
-                naming.retain(|id| *id != page_id);
-            }
-        }
-        self.archetype_map[page.domain.index()].remove(&page.keys);
+        self.forget_page(page_id);
         self.free_pages.push(page_id);
     }
 
@@ -205,21 +231,87 @@ impl StorageManager {
             })
     }
 
-    /// Returns the id of the page of `domain` whose signature is `signature`, creating it if needed.
+    /// Returns the page of `domain` a row of `zone` with `signature` goes on, creating it if needed.
     ///
+    /// A zone with no page of its own writes on the shared one.
     /// `signature` holds sorted keys, all of `domain`, and no marker: it is empty
     /// for an entity that holds only markers there.
     pub(crate) fn find_or_create_page(
         &mut self,
         domain: SemanticDomain,
         signature: &[ComponentKey],
+        zone: Option<ZoneId>,
     ) -> u32 {
-        if let Some(&page_id) = self.archetype_map[domain.index()].get(signature) {
+        let pages = self.archetype_map[domain.index()].get(signature);
+        let shared = zone.map_or(PageGroup::Game, |_| PageGroup::Shared);
+        let group = pages.map_or(shared, |pages| pages.group_for(zone));
+        // Every spawn and migration asks: the signature is looked up once.
+        if let Some(page_id) = pages.and_then(|pages| pages.of(group)) {
             return page_id;
         }
+        self.find_or_create_page_of(domain, signature, group)
+    }
 
+    /// Returns the page of `domain`, `signature` and `group`, if there is one.
+    pub(crate) fn find_page_of(
+        &self,
+        domain: SemanticDomain,
+        signature: &[ComponentKey],
+        group: PageGroup,
+    ) -> Option<u32> {
+        let pages = self.archetype_map[domain.index()].get(signature)?;
+        pages.of(group)
+    }
+
+    /// Returns the page of `domain`, `signature` and `group`, creating it if needed.
+    pub(crate) fn find_or_create_page_of(
+        &mut self,
+        domain: SemanticDomain,
+        signature: &[ComponentKey],
+        group: PageGroup,
+    ) -> u32 {
+        if let Some(page_id) = self.find_page_of(domain, signature, group) {
+            return page_id;
+        }
         let columns = self.registry.create_columns_for_signature(signature);
-        self.alloc_page(domain, signature.to_vec(), columns)
+        self.put_page(ComponentPage::new(
+            domain,
+            group,
+            signature.to_vec(),
+            columns,
+        ))
+    }
+
+    /// Counts a live row of `zone` more on page `page_id`.
+    pub(crate) fn gain_row(&mut self, page_id: u32, zone: Option<ZoneId>) {
+        let Some(zone) = zone else { return };
+        let page = &mut self.pages[page_id as usize];
+        let rows = page.zones.gain(zone);
+        // The first row on a page of its own: written on as it emptied, it may be too few.
+        let asks = match page.group {
+            PageGroup::Shared => self.zone_rows,
+            _ => 1,
+        };
+        if rows == asks {
+            self.regroup.insert((page_id, zone));
+        }
+    }
+
+    /// Counts a live row of `zone` less on page `page_id`.
+    pub(crate) fn lose_row(&mut self, page_id: u32, zone: Option<ZoneId>) {
+        let Some(zone) = zone else { return };
+        let page = &mut self.pages[page_id as usize];
+        let rows = page.zones.lose(zone);
+        if page.group != PageGroup::Shared && rows < self.fewest_rows_of_its_own().max(1) {
+            self.regroup.insert((page_id, zone));
+        }
+    }
+
+    /// Returns the fewest rows with which a zone keeps a page of its own.
+    ///
+    /// Well under what gives it one, so a group near either does not go back and forth.
+    pub(crate) fn fewest_rows_of_its_own(&self) -> usize {
+        self.zone_rows / 4
     }
 }
 
@@ -228,10 +320,15 @@ mod tests {
     //! The index of pages by component agrees with the pages.
 
     use super::*;
-    use crate::ecs::Transform;
+    use crate::ecs::{ColumnMap, Transform};
 
     /// The domain of every page here: the index reads the components alone.
     const DOMAIN: SemanticDomain = SemanticDomain::Spatial;
+
+    /// A page of `keys` with no column.
+    fn page(keys: Vec<ComponentKey>) -> ComponentPage {
+        ComponentPage::new(DOMAIN, PageGroup::Game, keys, ColumnMap::default())
+    }
 
     /// The pages naming every key of `signature`, found by reading every page in use.
     fn by_reading_every_page(storage: &StorageManager, signature: &[ComponentKey]) -> Vec<u32> {
@@ -273,7 +370,7 @@ mod tests {
         };
         let ids: Vec<u32> = signatures
             .iter()
-            .map(|keys| storage.alloc_page(DOMAIN, sorted(keys.clone()), ColumnMap::default()))
+            .map(|keys| storage.put_page(page(sorted(keys.clone()))))
             .collect();
         check(&storage, "allocated");
 
@@ -282,15 +379,15 @@ mod tests {
         check(&storage, "two freed");
 
         // The freed slots come back under other signatures, below pages in use.
-        storage.alloc_page(DOMAIN, sorted(vec![a, c]), ColumnMap::default());
-        storage.alloc_page(DOMAIN, vec![c], ColumnMap::default());
+        storage.put_page(page(sorted(vec![a, c])));
+        storage.put_page(page(vec![c]));
         check(&storage, "slots reused");
     }
 
     #[test]
     fn an_unknown_component_and_an_empty_signature_match_no_page() {
         let mut storage = StorageManager::new(ComponentRegistry::default());
-        storage.alloc_page(DOMAIN, vec![ComponentKey::named("A")], ColumnMap::default());
+        storage.put_page(page(vec![ComponentKey::named("A")]));
         let unknown = [ComponentKey::named("Never")];
         assert_eq!(storage.pages_naming_all(&unknown).count(), 0);
         assert_eq!(storage.pages_naming_all(&[]).count(), 0);

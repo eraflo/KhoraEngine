@@ -18,12 +18,16 @@ use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::component_key::{KeyMap, KeySet};
 use crate::ecs::marker_column::MarkerColumn;
-use crate::ecs::{ColumnMap, ColumnTicks, ComponentKey, PageColumn, SemanticDomain, Tick};
+use crate::ecs::page_group::PageGroup;
+use crate::ecs::zone_rows::ZoneRows;
+use crate::ecs::{
+    ColumnMap, ColumnTicks, ComponentKey, ComponentRegistry, PageColumn, SemanticDomain, Tick,
+};
 
 pub use super::any_vec::AnyVec;
 pub use super::page_index::PageIndex;
 
-/// The rows of the entities that share one signature in one domain: one column per component.
+/// Rows of entities that share one signature in one domain: one column per component.
 ///
 /// A marker, a component with nothing in it, is not in the signature: each row
 /// says for itself which it holds.
@@ -31,6 +35,12 @@ pub use super::page_index::PageIndex;
 pub struct ComponentPage {
     /// The semantic domain of every component of the signature.
     pub(crate) domain: SemanticDomain,
+
+    /// Whose rows it holds.
+    pub(crate) group: PageGroup,
+
+    /// How many of its live rows are of each zone.
+    pub(crate) zones: ZoneRows,
 
     /// Each component's column, by its own [`ComponentKey`].
     pub(crate) columns: ColumnMap,
@@ -99,6 +109,8 @@ impl ComponentPage {
         let markers = self.markers.iter_mut();
         Self {
             domain: self.domain,
+            group: self.group,
+            zones: self.zones.clone(),
             columns: columns.map(|(key, c)| (*key, c.share())).collect(),
             entities: self.entities.clone(),
             keys: self.keys.clone(),
@@ -109,17 +121,46 @@ impl ComponentPage {
         }
     }
 
-    /// Returns this page's slot with nothing in it, its order version moved on.
-    pub(crate) fn emptied(&self) -> Self {
+    /// Creates a page of `domain` for `keys`, sorted, with no row yet in `columns`.
+    pub(crate) fn new(
+        domain: SemanticDomain,
+        group: PageGroup,
+        keys: Vec<ComponentKey>,
+        columns: ColumnMap,
+    ) -> Self {
         Self {
-            domain: self.domain,
-            columns: Default::default(),
+            domain,
+            group,
+            zones: ZoneRows::default(),
+            columns,
             entities: Vec::new(),
-            keys: Vec::new(),
+            keys,
             markers: Default::default(),
             ticks: Default::default(),
-            order: self.order + 1,
+            order: 0,
             has_orphans: false,
+        }
+    }
+
+    /// Returns a page for the same rows as this one, with none.
+    pub(crate) fn blank(&self, registry: &ComponentRegistry) -> Self {
+        let columns = registry.create_columns_for_signature(&self.keys);
+        let mut page = Self::new(self.domain, self.group, self.keys.clone(), columns);
+        for key in self.markers.keys() {
+            if let Some(vtable) = registry.vtable(*key) {
+                let marker = MarkerColumn::new(vtable.columns.create_column());
+                page.markers.insert(*key, marker);
+            }
+        }
+        page
+    }
+
+    /// Returns this page's slot with nothing in it, its order version moved on.
+    pub(crate) fn emptied(&self) -> Self {
+        let group = PageGroup::Game;
+        Self {
+            order: self.order + 1,
+            ..Self::new(self.domain, group, Vec::new(), ColumnMap::default())
         }
     }
 

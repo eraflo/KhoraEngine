@@ -42,6 +42,7 @@ fn same_type<T: ?Sized>(_: PhantomData<T>, _: PhantomData<T>) {}
 /// `fn` items never share a type, and `&fn-item` does not coerce).
 fn same_item<T>(_: &T, _: &T) {}
 
+fn is_send<T: Send>() {}
 fn is_clone<T: Clone>() {}
 fn is_copy<T: Copy>() {}
 fn is_debug<T: std::fmt::Debug + ?Sized>() {}
@@ -1758,6 +1759,31 @@ fn module_ecs_paths_still_resolve() {
     let _ = khora_data::ecs::World::laid_sheets;
     let _: fn(&khora_data::ecs::World) -> khora_data::ecs::Tick =
         khora_data::ecs::World::returned_at;
+    let _: fn(&khora_data::ecs::World) -> Option<khora_core::ecs::ZoneId> =
+        khora_data::ecs::World::active_zone;
+    let _: fn(&mut khora_data::ecs::World, Option<khora_core::ecs::ZoneId>) =
+        khora_data::ecs::World::set_active_zone;
+    let _ = khora_data::ecs::World::zone_of;
+    let _ = khora_data::ecs::World::move_to_zone;
+    let _ = khora_data::ecs::World::zones;
+    let _: fn(
+        &mut khora_data::ecs::World,
+        khora_core::ecs::ZoneId,
+    ) -> khora_data::ecs::DetachedZone = khora_data::ecs::World::take_zone_out;
+    let _: fn(
+        &mut khora_data::ecs::World,
+        khora_data::ecs::DetachedZone,
+    ) -> Result<(), khora_data::ecs::DetachedZone> = khora_data::ecs::World::put_zone_in;
+    let _: fn(&mut khora_data::ecs::World, khora_data::ecs::DetachedZone) =
+        khora_data::ecs::World::forget_zone;
+    let _ = type_name::<khora_data::ecs::DetachedZone>();
+    is_send::<khora_data::ecs::DetachedZone>();
+    let _ = khora_data::ecs::DetachedZone::zone;
+    let _ = khora_data::ecs::DetachedZone::len;
+    let _ = khora_data::ecs::DetachedZone::is_empty;
+    let _ = khora_data::ecs::DetachedZone::entities;
+    let _: fn(&khora_data::ecs::DetachedZone) -> khora_data::ecs::WorldPhoto =
+        khora_data::ecs::DetachedZone::to_world;
     let _ = khora_data::ecs::World::spawn::<khora_data::ecs::Transform>;
     let _ = khora_data::ecs::World::try_spawn::<khora_data::ecs::Transform>;
     let _ = khora_data::ecs::World::contains;

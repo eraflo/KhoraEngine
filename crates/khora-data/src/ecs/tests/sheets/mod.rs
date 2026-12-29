@@ -15,11 +15,11 @@
 
 mod change_detection;
 mod edited_scripts;
-mod entity_ids;
+pub(super) mod entity_ids;
 mod gestures;
 mod moved_values;
 mod pressed;
-mod random_play;
+pub(super) mod random_play;
 mod stacked;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -42,13 +42,13 @@ use crate::tests::rng::Rng;
 
 /// Returns the sheet laid last on `world`, with its photo.
 #[track_caller]
-fn last_laid(world: &World) -> (SheetId, &WorldPhoto) {
+pub(super) fn last_laid(world: &World) -> (SheetId, &WorldPhoto) {
     world.laid_sheets().next_back().expect("a sheet is laid")
 }
 
 /// Wipes the sheet laid last on `world`, and fails unless it is `sheet` and stays laid.
 #[track_caller]
-fn wipe(world: &mut World, sheet: SheetId) -> WipedSheet {
+pub(super) fn wipe(world: &mut World, sheet: SheetId) -> WipedSheet {
     let wiped = world.wipe_sheet().expect("a sheet is laid");
     assert_eq!(wiped.sheet, sheet, "the sheet laid last is wiped");
     assert_eq!(last_laid(world).0, sheet, "a wiped sheet stays laid");
@@ -202,7 +202,7 @@ fn relations(
 /// Fails if an index of `world` is lost to spawns: each one is alive or
 /// is taken before the store grows. No id may be held back.
 #[track_caller]
-fn assert_every_index_serves(world: &mut World, context: &str) {
+pub(super) fn assert_every_index_serves(world: &mut World, context: &str) {
     world.settle_reservations();
     let slots = world.entities.slots();
     // One slot is the entity that a reference to nothing names.

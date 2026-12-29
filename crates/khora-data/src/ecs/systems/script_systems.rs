@@ -58,6 +58,7 @@ fn script_systems(
                 world.despawn(entity);
             }
             (Some(entity), true) => {
+                world.move_to_zone(entity, None);
                 // An entity a restore brought back with nothing on it.
                 if world.row(entity, key).is_none() {
                     attach(world, entity, key, &name);
@@ -65,6 +66,8 @@ fn script_systems(
             }
             (None, true) => {
                 let entity = world.spawn(());
+                // The game's, whatever zone is open: it leaves with none.
+                world.move_to_zone(entity, None);
                 world.set_persistent_id(entity, id);
                 attach(world, entity, key, &name);
             }

@@ -71,6 +71,16 @@ impl DomainLocations {
             .filter_map(|domain| Some((domain, self.get(domain)?)))
     }
 
+    /// Returns these rows, each on the page `page_of` says for the one it is on.
+    pub(crate) fn moved(mut self, page_of: impl Fn(u32) -> u32) -> Self {
+        for slot in &mut self.slots {
+            if slot.page_id != NO_ROW.page_id {
+                slot.page_id = page_of(slot.page_id);
+            }
+        }
+        self
+    }
+
     /// Returns the number of domains that have a row.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

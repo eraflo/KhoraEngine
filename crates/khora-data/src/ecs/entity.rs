@@ -13,10 +13,13 @@
 // limitations under the License.
 
 use crate::ecs::domain_locations::DomainLocations;
+use crate::ecs::zone_table::ZoneNumber;
 
-/// Where an entity's components live: one page row per semantic domain.
+/// Whose a live entity is, and where its components live: one page row per semantic domain.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EntityMetadata {
     /// The entity's row in each domain it has components in.
     pub(crate) locations: DomainLocations,
+    /// The zone it is of, or the game: the truth its pages follow.
+    pub(crate) zone: ZoneNumber,
 }

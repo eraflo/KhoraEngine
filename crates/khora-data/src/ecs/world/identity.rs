@@ -130,7 +130,7 @@ impl World {
         }
         let id = loop {
             let candidate = PersistentId::random_authored();
-            if ids.entity(candidate).is_none() {
+            if !ids.is_taken(candidate) {
                 break candidate;
             }
         };

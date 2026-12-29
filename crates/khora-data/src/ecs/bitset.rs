@@ -65,6 +65,22 @@ impl DomainBitset {
         }
     }
 
+    /// Clears the bits set in `other`.
+    pub(crate) fn subtract(&mut self, other: &DomainBitset) {
+        for (word, gone) in self.bits.iter_mut().zip(&other.bits) {
+            *word &= !gone;
+        }
+    }
+
+    /// Returns the indices of the bits set, in order.
+    pub(crate) fn indices(&self) -> impl Iterator<Item = u32> + '_ {
+        self.bits.iter().enumerate().flat_map(|(at, &word)| {
+            let words = std::iter::successors(Some(word), |word| Some(word & (word - 1)));
+            let words = words.take(word.count_ones() as usize);
+            words.map(move |word| at as u32 * 64 + word.trailing_zeros())
+        })
+    }
+
     /// Performs a bitwise AND with another bitset.
     pub fn intersect(&mut self, other: &DomainBitset) {
         let len = self.bits.len().min(other.bits.len());

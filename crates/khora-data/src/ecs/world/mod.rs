@@ -30,6 +30,7 @@ mod clock;
 mod column_write;
 mod compaction;
 mod component_access;
+mod detached_zone;
 mod hierarchy;
 mod identity;
 mod laid;
@@ -39,15 +40,19 @@ mod persistent_ids;
 mod photo;
 mod projection;
 mod queries;
+mod regrouping;
 mod relayout_report;
 mod reservations;
+mod row_copy;
 mod rows;
 mod runtime;
 mod spawn_error;
+mod zones;
 
 pub use column_write::ColumnWriteReport;
 pub use component_access::AddComponentError;
 pub use component_access::RemoveComponentError;
+pub use detached_zone::DetachedZone;
 pub use hierarchy::HierarchyWrite;
 pub(crate) use hierarchy::LoadedHierarchy;
 pub use laid::{SheetId, WipedSheet};
@@ -408,11 +413,12 @@ impl World {
             _ => return false,
         }
 
+        let zone = self.zone_of(entity);
         let mut taken = [None; SemanticDomain::COUNT];
         for domain in named() {
             let page_id = self
                 .storage
-                .find_or_create_page(domain, &parts[domain.index()]);
+                .find_or_create_page(domain, &parts[domain.index()], zone);
             taken[domain.index()] = Some(page_id);
             for &key in &markers[domain.index()] {
                 self.storage.make_marker(page_id, key);
@@ -427,10 +433,7 @@ impl World {
                 continue;
             };
             self.note_page_changed(location.page_id);
-            if let Some(metadata) = self.entities.get_metadata_mut(entity) {
-                metadata.locations.insert(domain, location);
-            }
-            self.storage.domain_bitsets[domain.index()].set(entity.index);
+            self.point_at(entity, domain, location);
         }
         true
     }
@@ -479,14 +482,16 @@ impl World {
                 self.storage.pages[location.page_id as usize].make_own();
             }
         }
-        let photo = self.laid.last().map(laid::LaidSheet::entities);
-        let Some(metadata) = self.entities.despawn(entity_id, photo) else {
+        let zone = self.zone_of(entity_id);
+        let laid = self.laid.iter().map(laid::LaidSheet::entities);
+        let Some(metadata) = self.entities.despawn(entity_id, laid) else {
             return false;
         };
         self.forget_identity(entity_id);
 
         let locations = metadata.locations;
-        for (domain, _) in locations.iter() {
+        for (domain, location) in locations.iter() {
+            self.storage.lose_row(location.page_id, zone);
             self.storage.domain_bitsets[domain.index()].clear(entity_id.index);
         }
         let mut rows = locations.iter().map(|(_, location)| location);

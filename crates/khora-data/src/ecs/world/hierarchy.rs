@@ -107,6 +107,9 @@ impl World {
     /// already below `child`, since every walk of the hierarchy would hang on
     /// the cycle.
     ///
+    /// The child goes to its parent's zone with all beneath it. Let go, it keeps its zone;
+    /// one the game's own entity lets go is of the active zone.
+    ///
     /// [`Parent`]: crate::ecs::Parent
     /// [`Children`]: crate::ecs::Children
     pub fn set_parent(&mut self, child: EntityId, new_parent: Option<EntityId>) -> bool {
@@ -121,16 +124,14 @@ impl World {
 
         // Detached first, even on a re-parent, or the child stays listed
         // under its old parent too.
-        if let Some(former) = self.get::<Parent>(child).map(|p| p.0) {
-            if let Some(mut children) = self.get_mut::<Children>(former) {
-                children.0.retain(|listed| *listed != child);
-            }
-        }
-
+        let hung = self.unlist(child);
         let Some(parent) = new_parent else {
             // Surgical: drop only `Parent`, keeping the entity's other Spatial
             // components — a detached entity is still in the scene.
             self.remove_component::<Parent>(child).ok();
+            if hung && self.zone_of(child).is_none() {
+                self.bring_to_zone(child, self.active_zone());
+            }
             return true;
         };
 
@@ -147,7 +148,39 @@ impl World {
         } else {
             self.add_component(parent, Children(vec![child])).ok();
         }
+        self.bring_to_zone(child, self.zone_of(parent));
         true
+    }
+
+    /// Takes `child` off the list of the parent it names; `false` when it names none.
+    fn unlist(&mut self, child: EntityId) -> bool {
+        let Some(former) = self.get::<Parent>(child).map(|p| p.0) else {
+            return false;
+        };
+        if let Some(mut children) = self.get_mut::<Children>(former) {
+            children.0.retain(|listed| *listed != child);
+        }
+        true
+    }
+
+    /// Returns `root` and every entity beneath it, each once, a parent before its children.
+    pub(super) fn subtree_of(&self, root: EntityId) -> Vec<EntityId> {
+        let mut found = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut frontier = vec![root];
+        while let Some(entity) = frontier.pop() {
+            // `set_parent` refuses cycles, but a scene loaded from a corrupted
+            // file has not been through it — and a frozen frame is a worse
+            // failure than a wrong one.
+            if !self.contains(entity) || !seen.insert(entity) {
+                continue;
+            }
+            found.push(entity);
+            if let Some(children) = self.get::<Children>(entity) {
+                frontier.extend(children.0.iter().copied());
+            }
+        }
+        found
     }
 
     /// Despawns `root` and every entity beneath it, returning how many went.
@@ -163,24 +196,9 @@ impl World {
 
         // Collected before anything is removed: reading the hierarchy while
         // dismantling it would miss half of it.
-        let mut doomed = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut frontier = vec![root];
-        while let Some(entity) = frontier.pop() {
-            // `set_parent` refuses cycles, but a scene loaded from a corrupted
-            // file has not been through it — and a frozen frame is a worse
-            // failure than a wrong one.
-            if !seen.insert(entity) {
-                continue;
-            }
-            doomed.push(entity);
-            if let Some(children) = self.get::<Children>(entity) {
-                frontier.extend(children.0.iter().copied());
-            }
-        }
-
+        let doomed = self.subtree_of(root);
         // The root's surviving parent must not keep it in `Children`.
-        self.set_parent(root, None);
+        self.unlist(root);
         doomed.iter().filter(|e| self.despawn(**e)).count()
     }
 

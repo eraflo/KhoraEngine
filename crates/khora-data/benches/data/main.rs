@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The data layer's benchmarks, in one binary: queries, scene loads, game
-//! saves, the script commands' writes, and the imprints of an edited stamp. One binary links the crate and criterion once,
+//! saves, the script commands' writes, the imprints of an edited stamp, and zones. One binary links the crate and criterion once,
 //! where one per benchmark linked them each time.
 
 mod game_save;
@@ -21,11 +21,13 @@ mod query;
 mod scene_load;
 mod script_commands;
 mod stamp_follow;
+mod zones;
 
 criterion::criterion_main!(
     game_save::benches,
     query::benches,
     scene_load::benches,
     script_commands::benches,
-    stamp_follow::benches
+    stamp_follow::benches,
+    zones::benches
 );

@@ -242,6 +242,53 @@ signature is empty.
 A declared component that gains its first field stops being a marker, and one that loses
 its last becomes one: the entities that hold it keep it either way.
 
+### Zones
+
+A **zone** is one opening of a level: the forest you walked into, a dungeon loaded
+beside it. An entity is of one zone, or of the game itself, like the hero, and
+`World::zone_of` tells which. A zone leaves the world all at once
+(`World::take_zone_out`), comes back as it was (`put_zone_in`), or is dropped for good
+(`forget_zone`). While it is out, its entities' ids are held back, so nothing else takes
+them.
+
+Which zone an entity is of follows from how it came:
+
+| The entity… | …is of |
+|---|---|
+| is put under a parent | the parent's zone, with everything beneath it |
+| is made by a script's behavior on another entity | that entity's zone; its last one, if it died in the same frame |
+| is made otherwise | the **active** zone (`World::set_active_zone`), the game's when none is |
+| is taken off its parent | the zone it was of; the active one, if it was the game's |
+| holds a script system's state | the game's, always |
+
+`World::move_to_zone` says otherwise, for an entity that is no other zone's child.
+
+To leave fast, the rows of a zone must sit together. But a page per zone and per
+signature would scatter a world of many small zones over as many tiny pages, and a query
+pays for each page it visits. So the rows of one signature are on three sorts of page:
+
+- **the game's**, for entities of no zone;
+- **shared**, for the zones with few rows of this signature;
+- **a zone's own**, once it has 128 of them.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/data/zone-pages.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Small zones share a page.</strong> The hero sits on the game's page. The forest and the cave have few entities with these components, so their rows sit together.</li>
+<li><strong>The forest grows.</strong> It has enough rows for a page of its own. Maintenance moves them there, a bounded number per frame.</li>
+<li><strong>Each zone where it fits.</strong> New trees go straight to the forest's page. If the forest shrinks to a quarter of that size, its rows go back to the shared page.</li>
+<li><strong>The forest leaves.</strong> Its page is taken out whole, no row looked at. Rows it had left on the shared page would have been copied out one by one.</li>
+</ol>
+</figure>
+
+This is layout and nothing else: an entity keeps its id, its values and its ticks when
+its row moves, so no observer hears of it, and a query reads the three sorts alike. A
+world that opens no zone has the game's pages alone.
+
 ### What a page guarantees
 
 **A column always holds one value per entity of its page.** A component's code — its
@@ -347,6 +394,9 @@ written by name at all; a script asking for a cycle is refused with an error
 (`WouldCycle`). A load reads the tree from the saved `Parent`s, refuses a file
 whose `Parent`s form a cycle, and builds each `Children` in the saved order.
 
+**One zone per branch.** `set_parent` also brings the child, with all beneath it, into its
+new parent's [zone](#zones): a zone never leaves with half a branch.
+
 **Removing a branch.** `World::despawn` removes one entity and touches no other:
 its children keep a `Parent` naming it, and its parent's `Children` still lists
 it — dead ids, which fail every lookup. To remove an entity with everything
@@ -418,8 +468,10 @@ the layout is chosen per component are covered in [AGDF](./agdf.md).
 Migrations leave orphan rows behind. Reclaiming them is **`EcsMaintenance`**'s
 job: a runtime resource the `ecs_maintenance` DataSystem ticks in the
 `Maintenance` phase, at the end of the frame, after the families ran. Each tick it
-compacts up to 10 dirty pages — pages a migration left an orphan in — and the rest
-wait for the next frame, queries skipping their orphans meanwhile. The same system
+moves up to 1,024 rows of the [zones](#zones) that outgrew the page they share, or shrank
+under what a page of their own takes. It then compacts up to 10 dirty pages — pages a
+migration left an orphan in — and the rest wait for the next frame, queries skipping
+their orphans meanwhile. The same system
 frees the row ticks no observer needs any more. A drained page's slot is reused
 rather than growing the page list; a page's slot is never removed, since entity
 locations name pages by slot. A reused slot carries its predecessor's
@@ -459,6 +511,20 @@ row of the same signature in *d′* goes to another page.
 those of its live rows. Putting a marker on, or taking it off, changes *M(p, r)* alone:
 *L*, *S* and the order of *p* stay, so no other row is touched and no orphan is made.
 A row that moves from *(p, r)* to *(q, s)* gives *M(q, s) = M(p, r)*.
+
+**Zones.** Let *z(e)* be the zone of entity *e*, or ∅ for the game's, and *g(p)* the group
+of page *p*: the game's, shared, or one zone's own. *Invariant:* a live row of *e* on *p*
+has *g(p)* the game's if and only if *z(e)* = ∅, and *g(p) = own(ζ)* only if *z(e) = ζ*.
+Write *n(S, ζ)* for the number of live rows zone *ζ* has of signature *S*, on both its
+sorts of page, and *T* = 128. Once maintenance has nothing left to move, a pair *(S, ζ)*
+with *n ≥ T* has its own page, one with *n < T/4* has none, and one between keeps what it
+had. That gap is what stops a zone hovering around *T* from moving back and forth: between
+two moves of a pair, at least 3*T*/4 of its rows came or went.
+
+*Bound.* At rest, a world of *s* signatures and *R* live rows has at most 2*s* + 4*R/T*
+pages in use, however many zones it holds. *Proof.* Each signature has at most one page of
+the game's and one shared. A pair with its own page has at least *T/4* rows, and the pairs
+share no row, so there are at most 4*R/T* of them. ∎
 
 **Orphans.** A row *r* of page *p*, naming entity *(i, g)*, is **live** when that
 entity is alive and *L(i, D(p)) = (p, r)*, and an orphan otherwise. Every query yields
@@ -516,7 +582,9 @@ about a sixth more than in one, and every later change of the entity is cheaper 
 it, moving one domain's components only. An entity's row in a domain is one read of
 a fixed table; a column lookup is one hash-map probe on a key that is already a
 hash. Setting up a query visits the pages of its rarest component in each domain it
-names. Maintenance does at most 10 page compactions per frame, so a burst of *N*
+names. Taking a zone out costs one step per entity, plus a copy of each of its rows on a shared
+page: fewer than *T* per signature once at rest. The rows on its own pages are not
+touched. Maintenance does at most 10 page compactions per frame, so a burst of *N*
 dirtied pages is cleared within ⌈*N* / 10⌉ frames.
 
 **The epoch contract.** For a domain *d*, write *E_d(t)* for its epoch read at

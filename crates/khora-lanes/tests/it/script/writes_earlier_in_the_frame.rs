@@ -194,7 +194,7 @@ impl Stage {
             view.resumed,
         );
         let mut deck = OutputDeck::new();
-        deck.slot::<CommandBuffer>().extend(before.iter().cloned());
+        deck.slot::<CommandBuffer>().extend(before.to_vec());
         let catalog = Arc::clone(&self.catalog);
         run_lane_beside(
             LaneFrame::of(view),

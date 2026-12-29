@@ -68,6 +68,8 @@ impl Conflict {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CommandBuffer {
     commands: Vec<WorldCommand>,
+    /// The commands queued with their maker, by index, in order.
+    makers: Vec<(usize, EntityId)>,
 }
 
 impl CommandBuffer {
@@ -81,6 +83,18 @@ impl CommandBuffer {
         self.commands.push(command);
     }
 
+    /// Queues a command the script of `maker` gave, whose zone what it makes goes to.
+    pub fn push_made_by(&mut self, maker: EntityId, command: WorldCommand) {
+        self.makers.push((self.commands.len(), maker));
+        self.commands.push(command);
+    }
+
+    /// Returns whose script gave the command at `index`, when it was queued with its maker.
+    pub fn maker_of(&self, index: usize) -> Option<EntityId> {
+        let at = self.makers.binary_search_by_key(&index, |(at, _)| *at);
+        at.ok().map(|at| self.makers[at].1)
+    }
+
     /// Returns how many commands are queued.
     pub fn len(&self) -> usize {
         self.commands.len()
@@ -90,6 +104,18 @@ impl CommandBuffer {
     /// faulted queued, which the frame's end must not apply.
     pub fn truncate(&mut self, len: usize) {
         self.commands.truncate(len);
+        let kept = self.makers.partition_point(|(at, _)| *at < len);
+        self.makers.truncate(kept);
+    }
+
+    /// Queues the commands of `more` after these, each with its maker.
+    pub fn extend(&mut self, more: impl Into<CommandBuffer>) {
+        let more = more.into();
+        let queued = self.commands.len();
+        let makers = more.makers.into_iter();
+        self.makers
+            .extend(makers.map(|(at, maker)| (queued + at, maker)));
+        self.commands.extend(more.commands);
     }
 
     /// Returns whether nothing is queued.
@@ -113,6 +139,7 @@ impl CommandBuffer {
     /// the buffer is refilled every frame, and a frame that had to grow it once
     /// should not have to grow it again.
     pub fn drain(&mut self) -> std::vec::Drain<'_, WorldCommand> {
+        self.makers.clear();
         self.commands.drain(..)
     }
 
@@ -222,9 +249,13 @@ impl CommandBuffer {
     }
 }
 
-impl Extend<WorldCommand> for CommandBuffer {
-    fn extend<T: IntoIterator<Item = WorldCommand>>(&mut self, iter: T) {
-        self.commands.extend(iter);
+impl From<Vec<WorldCommand>> for CommandBuffer {
+    /// Queues `commands`, none with a maker.
+    fn from(commands: Vec<WorldCommand>) -> Self {
+        Self {
+            commands,
+            makers: Vec::new(),
+        }
     }
 }
 

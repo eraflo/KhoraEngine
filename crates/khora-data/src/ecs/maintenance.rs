@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! ECS maintenance: compacts the pages migrations left orphaned rows in, a few per frame.
+//! ECS maintenance, a little per frame: moves each zone's rows to a page that fits how many
+//! it has, and compacts the pages left with orphaned rows.
 //!
 //! See the book: concepts/ecs.md, "Maintenance is a service, not an agent".
 //!
@@ -32,7 +33,11 @@ use super::World;
 
 const DEFAULT_MAX_PER_FRAME: usize = 10;
 
-/// The ECS maintenance service: compacts up to `max_per_frame` dirty pages each frame.
+/// How many rows a tick moves between the pages zones share and those of their own.
+const REGROUPED_ROWS: usize = 1024;
+
+/// The ECS maintenance service: compacts up to `max_per_frame` dirty pages each frame, once
+/// the rows of the zones are on the pages that fit them.
 pub struct EcsMaintenance {
     max_per_frame: usize,
     last_compacted_count: usize,
@@ -55,10 +60,12 @@ impl EcsMaintenance {
         }
     }
 
-    /// Compacts up to `max_per_frame` dirty pages.
+    /// Moves a slice of the zones' rows to the pages that fit them, then compacts up to
+    /// `max_per_frame` dirty pages.
     ///
     /// Pages beyond the budget wait for the next frame; queries skip orphan rows meanwhile.
     pub fn tick(&mut self, world: &mut World) {
+        world.regroup_zones(REGROUPED_ROWS);
         self.last_compacted_count = world.run_compaction(self.max_per_frame);
 
         if self.last_compacted_count > 0 {

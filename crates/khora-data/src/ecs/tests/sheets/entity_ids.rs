@@ -19,7 +19,11 @@ use super::*;
 /// Fails unless spawns, reservations and holds, `many` of each, all give new ids, none of
 /// them at an index of `kept`.
 #[track_caller]
-fn assert_none_is_given(world: &mut World, kept: &[EntityId], many: usize) {
+pub(in crate::ecs::tests) fn assert_none_is_given(
+    world: &mut World,
+    kept: &[EntityId],
+    many: usize,
+) {
     let reserver = world.reserver();
     let mut given: Vec<EntityId> = (0..many).map(|_| world.spawn(Position(-1))).collect();
     given.extend((0..many).map(|_| reserver.reserve()));

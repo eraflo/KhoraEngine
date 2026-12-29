@@ -63,7 +63,6 @@ fn is_display<T: std::fmt::Display>() {}
 fn is_eq<T: Eq>() {}
 fn is_error<T: std::error::Error>() {}
 fn is_extend_behavior_update<T: Extend<khora_core::script::writeback::BehaviorUpdate>>() {}
-fn is_extend_world_command<T: Extend<khora_core::script::command::WorldCommand>>() {}
 fn is_from_render_pass_error<T: From<khora_core::renderer::traits::RenderPassError>>() {}
 fn is_from_str<T: From<&'static str>>() {}
 fn is_from_string<T: From<String>>() {}
@@ -2043,6 +2042,30 @@ fn module_ecs_persistent_id_paths_still_resolve() {
 }
 
 #[test]
+fn module_ecs_zone_id_paths_still_resolve() {
+    let _ = type_name::<khora_core::ecs::zone_id::ZoneId>();
+    same_type(
+        PhantomData::<khora_core::ecs::ZoneId>,
+        PhantomData::<khora_core::ecs::zone_id::ZoneId>,
+    );
+    let _: fn(khora_core::asset::AssetUUID) -> khora_core::ecs::ZoneId =
+        khora_core::ecs::zone_id::ZoneId::of_level;
+    let _: fn(&str) -> khora_core::ecs::ZoneId = khora_core::ecs::zone_id::ZoneId::named;
+    let _: fn(khora_core::ecs::ZoneId) -> khora_core::ecs::PersistentId =
+        khora_core::ecs::zone_id::ZoneId::as_id;
+    is_debug::<khora_core::ecs::zone_id::ZoneId>();
+    is_clone::<khora_core::ecs::zone_id::ZoneId>();
+    is_copy::<khora_core::ecs::zone_id::ZoneId>();
+    is_partial_eq::<khora_core::ecs::zone_id::ZoneId>();
+    is_eq::<khora_core::ecs::zone_id::ZoneId>();
+    is_partial_ord::<khora_core::ecs::zone_id::ZoneId>();
+    is_ord::<khora_core::ecs::zone_id::ZoneId>();
+    is_hash::<khora_core::ecs::zone_id::ZoneId>();
+    is_serialize::<khora_core::ecs::zone_id::ZoneId>();
+    is_deserialize_owned::<khora_core::ecs::zone_id::ZoneId>();
+}
+
+#[test]
 fn module_event_paths_still_resolve() {
     let _ = type_name::<khora_core::event::Channel<khora_core::physics::Collision>>();
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::bounded;
@@ -2869,6 +2892,16 @@ fn module_script_paths_still_resolve() {
     );
     let _ = khora_core::script::buffer::CommandBuffer::new;
     let _ = khora_core::script::buffer::CommandBuffer::push;
+    let _: fn(
+        &mut khora_core::script::CommandBuffer,
+        khora_core::ecs::entity::EntityId,
+        khora_core::script::WorldCommand,
+    ) = khora_core::script::buffer::CommandBuffer::push_made_by;
+    let _: fn(
+        &khora_core::script::CommandBuffer,
+        usize,
+    ) -> Option<khora_core::ecs::entity::EntityId> =
+        khora_core::script::buffer::CommandBuffer::maker_of;
     let _ = khora_core::script::buffer::CommandBuffer::len;
     let _ = khora_core::script::buffer::CommandBuffer::is_empty;
     let _ = khora_core::script::buffer::CommandBuffer::as_slice;
@@ -2880,7 +2913,8 @@ fn module_script_paths_still_resolve() {
     is_clone::<khora_core::script::buffer::CommandBuffer>();
     is_default::<khora_core::script::buffer::CommandBuffer>();
     is_partial_eq::<khora_core::script::buffer::CommandBuffer>();
-    is_extend_world_command::<khora_core::script::buffer::CommandBuffer>();
+    let _: fn(&mut khora_core::script::CommandBuffer, Vec<khora_core::script::WorldCommand>) =
+        khora_core::script::buffer::CommandBuffer::extend;
     is_into_iterator::<&'static khora_core::script::buffer::CommandBuffer>();
     is_into_iterator::<khora_core::script::buffer::CommandBuffer>();
     let _ = type_name::<khora_core::script::buffer::Conflict>();

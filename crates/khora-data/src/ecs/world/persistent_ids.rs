@@ -25,7 +25,10 @@ use khora_core::ecs::PersistentId;
 pub(super) struct PersistentIds {
     /// The entity last given an identity at each index, and that identity.
     by_index: Vec<Option<(EntityId, PersistentId)>>,
+    /// The entity each identity was last given to: alive, or out with its zone.
     by_id: HashMap<PersistentId, EntityId, SeededHash>,
+    /// How many entities hold an identity, those out with their zone left out.
+    holders: usize,
     /// What this world's created identities are drawn from.
     seed: u64,
     /// The number of the next created identity, each number given once.
@@ -44,7 +47,7 @@ impl PersistentIds {
 
     /// Returns how many entities hold an identity.
     pub(super) fn len(&self) -> usize {
-        self.by_id.len()
+        self.holders
     }
 
     /// Returns the identity `entity` holds.
@@ -54,9 +57,15 @@ impl PersistentIds {
             .map(|(_, id)| *id)
     }
 
-    /// Returns the entity that holds `id`.
+    /// Returns the entity that holds `id`, none while it is out with its zone.
     pub(super) fn entity(&self, id: PersistentId) -> Option<EntityId> {
-        self.by_id.get(&id).copied()
+        let entity = self.by_id.get(&id).copied();
+        entity.filter(|entity| self.of(*entity) == Some(id))
+    }
+
+    /// Returns whether an entity holds `id`, alive or out with its zone.
+    pub(super) fn is_taken(&self, id: PersistentId) -> bool {
+        self.by_id.contains_key(&id)
     }
 
     /// Makes room for `more` identities.
@@ -66,22 +75,27 @@ impl PersistentIds {
 
     /// Gives `entity`, alive, the next created identity no one holds.
     pub(super) fn assign_created(&mut self, entity: EntityId) -> PersistentId {
-        let id = loop {
-            let candidate = PersistentId::seeded(self.seed, self.next);
-            self.next += 1;
-            if !self.by_id.contains_key(&candidate) {
-                break candidate;
-            }
-        };
+        let id = self.draw();
         self.bind(entity, id);
         id
+    }
+
+    /// Returns the next created identity no one holds, given to no one yet.
+    fn draw(&mut self) -> PersistentId {
+        loop {
+            let candidate = PersistentId::seeded(self.seed, self.next);
+            self.next += 1;
+            if !self.is_taken(candidate) {
+                return candidate;
+            }
+        }
     }
 
     /// Returns the created identity [`Self::assign_created`] would give next, without giving it.
     pub(super) fn next_created(&self) -> PersistentId {
         (self.next..)
             .map(|number| PersistentId::seeded(self.seed, number))
-            .find(|candidate| !self.by_id.contains_key(candidate))
+            .find(|candidate| !self.is_taken(*candidate))
             .unwrap_or_else(|| PersistentId::seeded(self.seed, self.next))
     }
 
@@ -97,10 +111,7 @@ impl PersistentIds {
 
     /// Counts as given the created identities next in turn that entities hold already.
     pub(super) fn count_held(&mut self) {
-        while self
-            .by_id
-            .contains_key(&PersistentId::seeded(self.seed, self.next))
-        {
+        while self.is_taken(PersistentId::seeded(self.seed, self.next)) {
             self.next += 1;
         }
     }
@@ -109,6 +120,26 @@ impl PersistentIds {
     pub(super) fn forget(&mut self, entity: EntityId) {
         if let Some(id) = self.of(entity) {
             self.by_index[entity.index as usize] = None;
+            self.holders -= 1;
+            self.by_id.remove(&id);
+        }
+    }
+
+    /// Returns the identity `entity` leaves with, a created one if it had none.
+    ///
+    /// It is given to no other until [`Self::free`], but by a load.
+    pub(super) fn take_out(&mut self, entity: EntityId) -> PersistentId {
+        let Some(id) = self.of(entity) else {
+            return self.draw();
+        };
+        self.by_index[entity.index as usize] = None;
+        self.holders -= 1;
+        id
+    }
+
+    /// Frees the identity `id` that `entity` left with, unless another has it since.
+    pub(super) fn free(&mut self, entity: EntityId, id: PersistentId) {
+        if self.by_id.get(&id) == Some(&entity) {
             self.by_id.remove(&id);
         }
     }
@@ -116,11 +147,14 @@ impl PersistentIds {
     /// Gives `entity`, alive, the identity `id`, taken from whoever held it.
     pub(super) fn bind(&mut self, entity: EntityId, id: PersistentId) {
         self.forget(entity);
-        if let Some(previous) = self.by_id.insert(id, entity) {
+        if let Some(previous) = self.entity(id) {
             // The identity moves: whoever held it is left without one until
             // given another.
             self.by_index[previous.index as usize] = None;
+            self.holders -= 1;
         }
+        self.by_id.insert(id, entity);
+        self.holders += 1;
         let index = entity.index as usize;
         if index >= self.by_index.len() {
             self.by_index.resize(index + 1, None);
@@ -202,6 +236,25 @@ mod tests {
         assert_eq!(ids.of(entity(0, 0)), None);
         assert_eq!(ids.entity(id), Some(entity(5, 0)));
         assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
+    fn an_identity_out_is_no_ones_and_given_to_no_other() {
+        let mut ids = PersistentIds::seeded(7);
+        let id = ids.next_created();
+        ids.bind(entity(4, 0), id);
+        assert_eq!(ids.take_out(entity(4, 0)), id);
+        assert_eq!(
+            (ids.entity(id), ids.of(entity(4, 0)), ids.len()),
+            (None, None, 0)
+        );
+        assert!(ids.is_taken(id));
+        assert_ne!(ids.next_created(), id);
+        assert_ne!(ids.assign_created(entity(5, 0)), id);
+        ids.free(entity(6, 0), id);
+        assert!(ids.is_taken(id), "freed by its own entity alone");
+        ids.free(entity(4, 0), id);
+        assert!(!ids.is_taken(id));
     }
 
     #[test]

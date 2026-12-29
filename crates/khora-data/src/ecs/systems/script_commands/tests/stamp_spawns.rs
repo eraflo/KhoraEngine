@@ -75,7 +75,7 @@ fn bullet_stamp() -> (SceneRecord, PersistentId) {
 }
 
 /// A runtime whose library holds the bullet as `stamp`.
-fn with_bullet(stamp: AssetUUID) -> (Runtime, PersistentId) {
+pub(super) fn with_bullet(stamp: AssetUUID) -> (Runtime, PersistentId) {
     let (record, trail) = bullet_stamp();
     let mut runtime = Runtime::default();
     runtime

@@ -218,7 +218,7 @@ impl SystemSession {
         };
         view.delta_seconds = delta;
         let mut deck = OutputDeck::new();
-        deck.slot::<CommandBuffer>().extend(before.iter().cloned());
+        deck.slot::<CommandBuffer>().extend(before.to_vec());
         if playing {
             // Where a spawn takes its entity's id, as the flow publishes it.
             let frame = LaneFrame {

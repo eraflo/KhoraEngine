@@ -56,6 +56,7 @@ mod unit_fields;
 mod world_clock;
 mod write_invariants;
 mod write_stamps;
+mod zones;
 
 use crate::ecs::query::Without;
 use crate::ecs::SemanticDomain;

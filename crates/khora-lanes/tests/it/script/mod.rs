@@ -51,6 +51,7 @@ mod scoped_scripts;
 mod script_intake;
 mod script_lane_run;
 mod script_levels;
+mod spawn_makers;
 mod spawn_scenarios;
 mod starved_turn;
 mod state_entry_across_edits;

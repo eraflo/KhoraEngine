@@ -117,8 +117,18 @@ snapshot, atomic loads, game saves and stamp links.
   without it yields ghosts.
 - **One row per domain.** A page has one domain (`ComponentPage.domain`), an entity one row in each domain it has
   components in, none when it has none. Every new row goes through `World::place_row` (spawn, `spawn_at`, a load) or a
-  migration, and pages through `StorageManager::find_or_create_page(domain, signature)`. "Is this row real" has one
+  migration, and pages through `StorageManager::find_or_create_page(domain, signature, zone)`. "Is this row real" has one
   answer, `World::is_live_row`.
+- **A zone's rows are three sorts of page** (`PageGroup`: `Game`, `Shared`, `Own(zone)`), chosen by how many rows of the
+  signature the zone has (`storage.rs::ZONE_ROWS`). The truth of whose an entity is lives in `EntityMetadata.zone` alone;
+  `ComponentPage.zones` counts live rows per zone, so a route that adds a live row calls `StorageManager::gain_row` (or
+  `World::point_at`) and one that ends one calls `lose_row` (or `World::part_from_row`). Rows are regrouped by
+  `World::regroup_zones` in maintenance only, never by a query or a spawn, and keep their ticks. A row is copied to
+  another page through `world/row_copy.rs::RowWriter` only. Never find a zone's entities by page alone: one with no
+  component has no row.
+- **A zone taken out** (`World::take_zone_out` → `DetachedZone`) holds its ids back in `EntityStore.out` under a number no
+  other taking out has: put back in, forgotten, or held for the world's life. It goes back only into the world it left,
+  as long as no component was declared since; a sheet wiped below it makes it stale. Read it with `to_world()`.
 - **A marker is a bit, not a column.** A component of size 0 (Rust) or without fields (declared) — `ComponentVTable.marker` —
   is never in a page's `keys`: `ComponentPage.markers` keeps one bit per row (`ecs/marker_column.rs`), its ticks in `ticks`
   under its key. Putting it on or taking it off leaves ω, the rows and `has_orphans` alone, and raises the domain epoch.

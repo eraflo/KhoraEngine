@@ -20,6 +20,7 @@ use khora_core::math::Vec3;
 use super::*;
 use crate::ecs::{Light, Member, Parent};
 use crate::scene::record::{ReportEntry, ReportKind};
+use crate::tests::zone::zone;
 
 /// The follow, asked for on the frame, read off it, landed at a boundary.
 #[test]
@@ -389,4 +390,27 @@ fn a_gained_part_comes_after_the_imprint_root_hung_there() {
     let lid_id = running.world.persistent_id(lid);
     assert_eq!(under[&lid_id], parts, "as the scene opens");
     assert_eq!(running.children(lid), ["crate", "hinge"]);
+}
+
+/// A part the stamp gained lands where its imprint is, whatever zone is active then.
+#[test]
+fn a_part_an_imprint_gains_is_of_its_zone() {
+    let mut running = Running::new();
+    let stamp = running.stamp(a_crate());
+    let zones = [Some(zone(1)), Some(zone(2)), None];
+    let roots = zones.map(|zone| {
+        running.world.set_active_zone(zone);
+        running.lay(stamp)
+    });
+    running.world.set_active_zone(Some(zone(2)));
+
+    running.edit(stamp, with_part(&a_crate(), 3, "handle"));
+    let prepared = running.prepared().expect("a follow is asked for");
+    let outcome = prepared.commit(&mut running.world);
+
+    assert_eq!(outcome.followed, [stamp]);
+    let of = |part| roots.map(|root| running.world.zone_of(running.part(root, part)));
+    assert_eq!(of(3), zones, "the handle gained");
+    assert_eq!(of(2), zones, "the lid kept");
+    assert_eq!(running.world.active_zone(), Some(zone(2)));
 }

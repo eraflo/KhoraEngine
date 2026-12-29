@@ -1,0 +1,87 @@
+<svg id="fig-data-zone-pages" class="kp-figure" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-data-zones-title kp-data-zones-desc">
+  <title id="kp-data-zones-title">Small zones share a page, a big one gets its own, which leaves the world whole</title>
+  <desc id="kp-data-zones-desc">Three pages of one signature. The first holds the game's own entities, the hero and the score. The second is shared by the zones: a tree of the forest between a bat and a chest of the cave. The forest gains entities until it has enough rows for a page of its own; maintenance moves them to a third page, and the shared page keeps the cave alone. When the forest leaves the world, its page goes whole.</desc>
+  <style>
+    #fig-data-zone-pages { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-data-zone-pages .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-data-zone-pages .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-data-zone-pages .kp-cell { fill: var(--k-bg-3, #1f2636); }
+    #fig-data-zone-pages .kp-cell-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.5; }
+    #fig-data-zone-pages .kp-orphan { fill: none; stroke: var(--k-fg-3, #5d646c); stroke-width: 1; stroke-dasharray: 3 3; }
+    #fig-data-zone-pages .kp-card { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-data-zone-pages .kp-thread { stroke: var(--k-gold, #e4b65c); stroke-width: 1.5; fill: none; }
+    #fig-data-zone-pages .kp-arrowhead { fill: var(--k-gold, #e4b65c); }
+    #fig-data-zone-pages .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-data-zone-pages .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-data-zone-pages .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-data-zone-pages .kp-mono { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11px; }
+    #fig-data-zone-pages .kp-mono-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11px; }
+    #fig-data-zone-pages .kp-note { fill: var(--k-fg-3, #5d646c); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 10.5px; }
+  </style>
+  <defs>
+    <marker id="kp-data-zones-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="330" rx="8"/>
+  <rect class="kp-panel" x="30" y="30" width="226" height="130" rx="6"/>
+  <rect class="kp-panel" x="267" y="30" width="226" height="130" rx="6"/>
+  <rect class="kp-panel" x="504" y="30" width="226" height="130" rx="6" data-on="2 3"/>
+  <rect class="kp-orphan" x="504" y="30" width="226" height="130" rx="6" data-on="1 4"/>
+  <text class="kp-mono" x="44" y="50">the game</text>
+  <text class="kp-mono" x="281" y="50">shared by the zones</text>
+  <text class="kp-mono-gold" x="518" y="50" data-on="2 3">the forest's own</text>
+  <text class="kp-note" x="518" y="50" data-on="1 4">no page</text>
+  <rect class="kp-cell" x="44" y="62" width="198" height="20" rx="3"/>
+  <text class="kp-mono" x="54" y="76">hero</text>
+  <rect class="kp-cell" x="44" y="88" width="198" height="20" rx="3"/>
+  <text class="kp-mono" x="54" y="102">score</text>
+  <rect class="kp-cell" x="281" y="62" width="198" height="20" rx="3"/>
+  <text class="kp-mono" x="291" y="76">cave · bat</text>
+  <rect class="kp-cell" x="281" y="88" width="198" height="20" rx="3" data-on="1"/>
+  <text class="kp-mono" x="291" y="102" data-on="1">forest · tree</text>
+  <rect class="kp-cell" x="281" y="114" width="198" height="20" rx="3" data-on="1"/>
+  <text class="kp-mono" x="291" y="128" data-on="1">cave · chest</text>
+  <rect class="kp-orphan" x="281" y="88" width="198" height="20" rx="3" data-on="2"/>
+  <text class="kp-note" x="291" y="102" data-on="2">forest · tree, moved</text>
+  <rect class="kp-cell" x="281" y="114" width="198" height="20" rx="3" data-on="2"/>
+  <text class="kp-mono" x="291" y="128" data-on="2">cave · chest</text>
+  <rect class="kp-cell" x="281" y="88" width="198" height="20" rx="3" data-on="3 4"/>
+  <text class="kp-mono" x="291" y="102" data-on="3 4">cave · chest</text>
+  <rect class="kp-cell-hot" x="518" y="62" width="198" height="20" rx="3" data-on="2 3"/>
+  <text class="kp-mono-gold" x="528" y="76" data-on="2 3">tree</text>
+  <rect class="kp-cell-hot" x="518" y="88" width="198" height="20" rx="3" data-on="2 3"/>
+  <text class="kp-mono-gold" x="528" y="102" data-on="2 3">tree</text>
+  <rect class="kp-cell-hot" x="518" y="114" width="198" height="20" rx="3" data-on="2 3"/>
+  <text class="kp-mono-gold" x="528" y="128" data-on="2 3">… hundreds more</text>
+  <path class="kp-thread" d="M479,98 L514,98" marker-end="url(#kp-data-zones-arrow)" data-on="2"/>
+  <text class="kp-note" x="30" y="184">rows of the forest</text>
+  <text class="kp-mono" x="180" y="184" data-on="1">a few</text>
+  <text class="kp-mono-gold" x="180" y="184" data-on="2 3">enough for a page</text>
+  <text class="kp-mono" x="180" y="184" data-on="4">none</text>
+  <rect class="kp-card" x="30" y="200" width="700" height="110" rx="8"/>
+  <g data-on="1">
+  <text class="kp-title" x="50" y="230">Small zones share a page</text>
+  <text class="kp-label" x="50" y="256">The hero is the game's own: no zone will take it away. The forest and the cave have few</text>
+  <text class="kp-label" x="50" y="276">entities with these components yet, so their rows sit together.</text>
+  <text class="kp-strong" x="50" y="298">A thousand small zones do not make a thousand small pages.</text>
+  </g>
+  <g data-on="2">
+  <text class="kp-title" x="50" y="230">The forest grows</text>
+  <text class="kp-label" x="50" y="256">It has enough rows for a page of its own. Maintenance moves them there, a bounded number</text>
+  <text class="kp-label" x="50" y="276">per frame. The entities keep their ids, their values and their ticks.</text>
+  <text class="kp-strong" x="50" y="298">Nothing in the game changes: only where the rows are.</text>
+  </g>
+  <g data-on="3">
+  <text class="kp-title" x="50" y="230">Each zone where it fits</text>
+  <text class="kp-label" x="50" y="256">The forest has its page, the cave stays on the shared one. New trees go straight to the</text>
+  <text class="kp-label" x="50" y="276">forest's page; a query reads all three pages the same way.</text>
+  <text class="kp-strong" x="50" y="298">The forest shrinks a lot, and its rows go back to the shared page.</text>
+  </g>
+  <g data-on="4">
+  <text class="kp-title" x="50" y="230">The forest leaves</text>
+  <text class="kp-label" x="50" y="256">Its page is taken out of the world whole, no row looked at. Had it left some rows on the</text>
+  <text class="kp-label" x="50" y="276">shared page, those alone would have been copied out.</text>
+  <text class="kp-strong" x="50" y="298">The bigger the zone, the more of it leaves in one piece.</text>
+  </g>
+</svg>

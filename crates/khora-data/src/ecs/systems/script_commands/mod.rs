@@ -27,6 +27,7 @@ mod applied;
 pub use applied::AppliedWrites;
 mod apply;
 mod json;
+mod makers;
 mod stamp_spawn;
 
 pub use apply::ApplyError;
@@ -35,6 +36,7 @@ use crate::ecs::SystemContext;
 use khora_core::lane::OutputDeck;
 use khora_core::script::CommandBuffer;
 use khora_core::Runtime;
+use makers::Makers;
 
 use crate::ecs::{DataSystemRegistration, TickPhase, World};
 
@@ -78,6 +80,7 @@ fn apply_each(
     // Column writes skip the check: a refused spawn is rolled back, so its id
     // names no live entity (unless a reserver the world does not own gave it).
     let mut refused: Vec<khora_core::ecs::entity::EntityId> = Vec::new();
+    let mut makers = Makers::of(world, buffer);
     for (index, command) in buffer.iter().enumerate() {
         let names_refused = command.entity().is_some_and(|e| refused.contains(&e))
             || matches!(command, WorldCommand::SetParent { parent: Some(p), .. } if refused.contains(p));
@@ -85,20 +88,34 @@ fn apply_each(
             log::error!("script command ignored: it names an entity whose spawn was refused");
             continue;
         }
-        match apply::apply_with(world, command, stamps) {
+        let spawned = match command {
+            WorldCommand::Spawn { entity, .. } | WorldCommand::SpawnStamp { entity, .. } => {
+                Some(*entity)
+            }
+            _ => None,
+        };
+        let result = match spawned {
+            Some(_) => {
+                let zone = makers.zone_for(world, buffer.maker_of(index));
+                world.made_in(zone, |world| apply::apply_with(world, command, stamps))
+            }
+            None => apply::apply_with(world, command, stamps),
+        };
+        match result {
             Ok(rows) => {
+                if let Some(entity) = spawned {
+                    makers.note_made(world, entity);
+                }
                 applied(index, command);
                 report.applied += 1;
                 report.rows_written += rows.written;
                 report.rows_skipped += rows.missing + rows.refused;
             }
             Err(error) => {
-                match command {
-                    // A column write refused whole skips every row it carried.
-                    WorldCommand::WriteColumn { batch, .. } => report.rows_skipped += batch.len(),
-                    WorldCommand::Spawn { entity, .. }
-                    | WorldCommand::SpawnStamp { entity, .. } => refused.push(*entity),
-                    _ => {}
+                refused.extend(spawned);
+                // A column write refused whole skips every row it carried.
+                if let WorldCommand::WriteColumn { batch, .. } = command {
+                    report.rows_skipped += batch.len();
                 }
                 log::error!("script command ignored: {error}");
             }

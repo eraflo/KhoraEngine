@@ -72,7 +72,8 @@ impl World {
         let mut laid = self.laid.pop()?;
         let photo = &mut laid.photo.0;
         if !self.entities.is_one_with(&photo.entities) {
-            self.entities.put_back(&photo.entities);
+            let below = self.laid.iter().map(LaidSheet::entities);
+            self.entities.put_back(&photo.entities, below);
         }
         self.identity.put_back(&photo.identity);
         let (mut former, changed) = self.storage.put_back(&mut photo.storage);

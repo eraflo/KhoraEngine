@@ -89,11 +89,11 @@ fn reserve(world: &mut World, rng: &mut Rng) -> Vec<EntityId> {
 ///
 /// Whoever kept them for a page state must find them as they were.
 #[derive(Default)]
-struct PagesSeen(HashMap<(usize, u64, usize), Rows>);
+pub(in crate::ecs::tests) struct PagesSeen(HashMap<(usize, u64, usize), Rows>);
 
 impl PagesSeen {
     #[track_caller]
-    fn look(&mut self, world: &World, context: &str) {
+    pub(in crate::ecs::tests) fn look(&mut self, world: &World, context: &str) {
         for (slot, page) in world.storage.pages.iter().enumerate() {
             let state = (slot, page.order(), page.entities.len());
             let rows = (page.domain, page.keys.clone(), page.entities.clone());
@@ -114,7 +114,7 @@ fn values_of(world: &World) -> Values {
 }
 
 /// Every `(entity, component)` an observer that last ran at `since` is told of.
-fn told(world: &World, since: Tick) -> HashSet<(EntityId, String)> {
+pub(in crate::ecs::tests) fn told(world: &World, since: Tick) -> HashSet<(EntityId, String)> {
     fn add<T: Component>(world: &World, since: Tick, told: &mut HashSet<(EntityId, String)>) {
         let changed = world.query::<(EntityId, Changed<T>)>().since(since);
         told.extend(changed.map(|(entity, ())| (entity, std::any::type_name::<T>().to_owned())));
@@ -156,7 +156,11 @@ fn domain_named(world: &World, name: &str) -> SemanticDomain {
 /// Fails unless each value that differs after `change` is told as changed to who ran
 /// before it, and its domain's epoch moved.
 #[track_caller]
-fn assert_told(world: &mut World, context: &str, change: impl FnOnce(&mut World)) {
+pub(in crate::ecs::tests) fn assert_told(
+    world: &mut World,
+    context: &str,
+    change: impl FnOnce(&mut World),
+) {
     let before = values_of(world);
     let since = world.begin_run();
     world.end_run();
