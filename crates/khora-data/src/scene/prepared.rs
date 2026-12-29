@@ -14,7 +14,7 @@
 
 //! A load read and checked, waiting to be committed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
@@ -22,9 +22,12 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
 use super::component_registration::{Kept, PendingComponent};
+use super::load_catalog::LoadCatalog;
 use super::record::LoadReport;
 use super::scene_record::SceneRecord;
-use crate::ecs::{ComponentKey, LoadedHierarchy, RuntimeComponentDecl};
+use crate::ecs::{
+    ComponentKey, ComponentRegistry, LooseRows, RowsBuilder, RuntimeComponentDecl, SemanticDomain,
+};
 
 /// A record read and checked, its entities reserved, nothing added yet.
 ///
@@ -36,15 +39,7 @@ pub struct Prepared {
     pub(super) entities: Vec<(PersistentId, EntityId)>,
     /// The id reserved before the load, which giving up does not release.
     pub(super) given: Option<EntityId>,
-    pub(super) pages: Vec<PreparedPage>,
-    /// Declared components this world keeps in another domain than the file did.
-    ///
-    /// Attached once the pages are placed, each into its entity's page of the world's domain.
-    pub(super) moved: Vec<(EntityId, ComponentKey, Box<dyn PendingComponent>)>,
-    /// Each loaded child and its loaded parent, checked for cycles.
-    ///
-    /// A `Parent` naming an entity outside the record is not kept.
-    pub(super) hierarchy: LoadedHierarchy,
+    pub(super) rows: Rows,
     /// The declarations the file describes and the world does not have yet:
     /// registered when the load commits, never before.
     pub(super) register: Vec<RuntimeComponentDecl>,
@@ -102,6 +97,17 @@ impl Prepared {
         })
     }
 
+    /// Returns the load with its pages built, for the frame it lands in only to put them in.
+    ///
+    /// One that registers a declaration is built as it commits: `catalog` lacks the component.
+    pub(super) fn built(mut self, catalog: &LoadCatalog) -> Self {
+        if self.register.is_empty() {
+            let rows = std::mem::replace(&mut self.rows, Rows::Staged(Vec::new()));
+            self.rows = Rows::Built(rows.on_pages(&self.entities, catalog.components()));
+        }
+        self
+    }
+
     /// Records what the load was read from, to prepare it again should its
     /// world's components change before it commits.
     pub(super) fn set_source(&mut self, source: Source) {
@@ -123,12 +129,56 @@ pub(super) enum Source {
     Snapshot(Arc<khora_core::scene::SceneFile>),
 }
 
-/// One page record, read: its signature and, per row, a value per column.
-pub(super) struct PreparedPage {
-    /// The page's components, sorted as CRPECS keys a page.
-    pub(super) signature: Vec<ComponentKey>,
-    /// Each row's entity and its values, one per signature component.
-    pub(super) rows: Vec<(EntityId, StagedRow)>,
+/// The components of a load's entities, their hierarchy included.
+pub(super) enum Rows {
+    /// Read, in the order the file lists them.
+    Staged(Vec<StagedCell>),
+    /// On pages, ready to land.
+    Built(LooseRows),
+}
+
+impl Rows {
+    /// Returns the rows of `entities` on pages of `components`, built if they are not yet.
+    ///
+    /// A page takes its rows in the order the file has them, so saving the scene again keeps
+    /// it.
+    pub(super) fn on_pages(
+        self,
+        entities: &[(PersistentId, EntityId)],
+        components: &ComponentRegistry,
+    ) -> LooseRows {
+        let staged = match self {
+            Self::Staged(staged) => staged,
+            Self::Built(built) => return built,
+        };
+        // One row per entity and domain, whichever pages of the file hold its components.
+        let mut row_of: HashMap<(EntityId, SemanticDomain), usize> = HashMap::new();
+        let mut rows: Vec<(EntityId, StagedRow)> = Vec::new();
+        for (entity, key, value) in staged {
+            let Some(domain) = components.domain_of(key) else {
+                log::error!("a loaded {key:?} is not registered: {entity:?} goes without");
+                continue;
+            };
+            let row = *row_of.entry((entity, domain)).or_insert_with(|| {
+                rows.push((entity, Vec::new()));
+                rows.len() - 1
+            });
+            rows[row].1.push((key, value));
+        }
+        let mut builder = RowsBuilder::new(components, entities.iter().map(|(_, entity)| *entity));
+        for (entity, mut row) in rows {
+            row.sort_unstable_by_key(|(key, _)| *key);
+            let keys: Vec<ComponentKey> = row.iter().map(|(key, _)| *key).collect();
+            builder.add(entity, keys, |columns| {
+                for (key, value) in row {
+                    if let Some(column) = columns.column_mut(key) {
+                        value.push_into(column);
+                    }
+                }
+            });
+        }
+        builder.finish()
+    }
 }
 
 /// The zone a load opens, and its level's travellers.
@@ -141,5 +191,8 @@ pub(super) struct Lands {
     pub(super) left: Vec<PersistentId>,
 }
 
-/// One row's values, staged: a value per component of its page.
+/// One component read: whose, which, and its value.
+pub(super) type StagedCell = (EntityId, ComponentKey, Box<dyn PendingComponent>);
+
+/// The components of one row, each with its value.
 pub(super) type StagedRow = Vec<(ComponentKey, Box<dyn PendingComponent>)>;

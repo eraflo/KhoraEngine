@@ -28,16 +28,18 @@ impl ZoneRows {
 
     /// Counts one more row of `zone`, and returns how many it has.
     pub(crate) fn gain(&mut self, zone: ZoneId) -> usize {
-        match self.at(zone) {
-            Ok(at) => {
-                self.0[at].1 += 1;
-                self.0[at].1
-            }
-            Err(at) => {
-                self.0.insert(at, (zone, 1));
-                1
-            }
-        }
+        self.gain_many(zone, 1)
+    }
+
+    /// Counts `more` rows of `zone`, at least one, and returns how many it has.
+    pub(crate) fn gain_many(&mut self, zone: ZoneId, more: usize) -> usize {
+        debug_assert_ne!(more, 0, "no zone is kept at zero");
+        let at = self.at(zone).unwrap_or_else(|at| {
+            self.0.insert(at, (zone, 0));
+            at
+        });
+        self.0[at].1 += more;
+        self.0[at].1
     }
 
     /// Counts one row of `zone` less, and returns how many are left.

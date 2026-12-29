@@ -233,7 +233,7 @@ pub fn prepare_snapshot_with(
     let file = file.into();
     let mut prepared = prepare_parsed(world, hold, parse(&file)?)?;
     prepared.set_source(super::apply::Source::Snapshot(file));
-    Ok(prepared)
+    Ok(prepared.built(world))
 }
 
 /// Reads the snapshot `file` holds, once.

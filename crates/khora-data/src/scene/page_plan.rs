@@ -22,7 +22,7 @@ use khora_core::ecs::PersistentId;
 
 use super::load_catalog::LoadCatalog;
 use super::loaded::Loaded;
-use crate::ecs::{ComponentKey, SemanticDomain};
+use crate::ecs::ComponentKey;
 
 /// One page of a load, its names resolved.
 ///
@@ -36,15 +36,11 @@ pub(super) struct PagePlan<'r> {
 ///
 /// Every entity is listed once, a page holds only listed entities, once each,
 /// and an entity holds a component once, whichever of its pages names it.
-///
-/// Returns the entities several of whose pages hold components of one domain
-/// of `world`: a component changed domain since the file was written, and
-/// their rows are to be joined into one.
 pub(super) fn check_plans(
     world: &LoadCatalog,
     entities: &[PersistentId],
     plans: &[PagePlan<'_>],
-) -> Result<HashSet<PersistentId>, String> {
+) -> Result<(), String> {
     let mut known = HashSet::new();
     for id in entities {
         if !known.insert(*id) {
@@ -52,21 +48,18 @@ pub(super) fn check_plans(
         }
     }
 
-    let mut scattered = HashSet::new();
-    let mut held: HashMap<PersistentId, Held> = HashMap::new();
+    let mut held: HashMap<PersistentId, Vec<ComponentKey>> = HashMap::new();
     for plan in plans {
-        let mut page = Held::default();
+        let mut keys = Vec::with_capacity(plan.columns.len());
         for (index, (_, loaded)) in plan.columns.iter().enumerate() {
-            let domain = match loaded {
-                Loaded::Rust(reg) => world.domain_of(ComponentKey::Rust(reg.type_id)),
-                Loaded::Declared(load) => Some(load.domain),
-            };
-            let Some(domain) = domain else {
+            // A declared one is the world's, or registers as the load commits.
+            let is_rust = matches!(loaded, Loaded::Rust(_));
+            if is_rust && world.domain_of(loaded.key()).is_none() {
                 return Err(format!(
                     "component `{}` is not registered in this world",
                     loaded.name()
                 ));
-            };
+            }
             if plan.columns[..index]
                 .iter()
                 .any(|(_, known)| known.key() == loaded.key())
@@ -76,11 +69,7 @@ pub(super) fn check_plans(
                     loaded.name()
                 ));
             }
-            page.keys.push(loaded.key());
-            // One moved after the rows are placed takes part in none of them.
-            if !loaded.changes_domain() {
-                page.domains[domain.index()] = true;
-            }
+            keys.push(loaded.key());
         }
         let mut in_page = HashSet::new();
         for id in plan.rows {
@@ -97,29 +86,15 @@ pub(super) fn check_plans(
                 ));
             }
             let held = held.entry(*id).or_default();
-            if let Some(at) = page.keys.iter().position(|key| held.keys.contains(key)) {
+            if let Some(at) = keys.iter().position(|key| held.contains(key)) {
                 return Err(format!(
                     "entity {:#x} holds `{}` in two pages",
                     id.to_bits(),
                     plan.columns[at].1.name()
                 ));
             }
-            held.keys.extend(&page.keys);
-            for (held, named) in held.domains.iter_mut().zip(page.domains) {
-                if *held && named {
-                    scattered.insert(*id);
-                }
-                *held |= named;
-            }
+            held.extend(&keys);
         }
     }
-    Ok(scattered)
-}
-
-/// What a page, or the pages of one entity read so far, hold.
-#[derive(Default)]
-struct Held {
-    keys: Vec<ComponentKey>,
-    /// Whether a component of each domain is among them, by [`SemanticDomain::index`].
-    domains: [bool; SemanticDomain::COUNT],
+    Ok(())
 }

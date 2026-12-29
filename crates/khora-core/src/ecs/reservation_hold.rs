@@ -51,13 +51,17 @@ impl ReservationHold {
         id
     }
 
-    /// Commits `id`, one this hold reserved: the hold gives it back no more,
-    /// and the world brings it to life. `false` for an id it does not hold.
-    pub fn commit(&self, id: EntityId) -> bool {
-        if !self.ids.lock_recovered().remove(&id) {
+    /// Commits `ids`, each one this hold reserved: the hold gives them back no more,
+    /// and the world brings them to life. `false`, committing none, if it does not hold one.
+    pub fn commit(&self, ids: &[EntityId]) -> bool {
+        let mut held = self.ids.lock_recovered();
+        if !ids.iter().all(|id| held.contains(id)) {
             return false;
         }
-        self.reserver.commit_held(id)
+        for id in ids {
+            held.remove(id);
+        }
+        self.reserver.commit_held(ids)
     }
 
     /// Makes the ids this hold reserved and did not commit ready to reserve
@@ -166,12 +170,30 @@ mod tests {
         let hold = reserver.hold();
         let committed = hold.reserve();
         let kept = hold.reserve();
-        assert!(hold.commit(committed));
+        assert!(hold.commit(&[committed]));
 
         hold.recycle();
 
         assert_eq!(hold.reserve(), kept);
         assert_ne!(hold.reserve(), committed, "a committed id is never reused");
+    }
+
+    /// **A batch commits whole or not at all**: with an id of another hold in it, the hold keeps
+    /// its own and gives them back.
+    #[test]
+    fn a_batch_with_an_id_the_hold_does_not_hold_commits_none() {
+        let reserver = Arc::new(EntityReserver::new());
+        let (hold, other) = (reserver.hold(), reserver.hold());
+        let own = [hold.reserve(), hold.reserve()];
+        let foreign = other.reserve();
+
+        assert!(!hold.commit(&[own[0], foreign, own[1]]));
+
+        hold.recycle();
+        assert_eq!([hold.reserve(), hold.reserve()], own, "still its own");
+        assert!(hold.commit(&own));
+        assert!(!hold.commit(&own), "committed already");
+        assert!(other.commit(&[foreign]), "the other's is untouched");
     }
 
     /// **Ids come back in one order**, lowest first, whether the hold recycles them or is dropped.
@@ -214,7 +236,7 @@ mod tests {
 
         assert_eq!(hold.reserve(), given);
         assert!(reserver.take_unspent().is_empty(), "held, not unspent");
-        assert!(hold.commit(given));
+        assert!(hold.commit(&[given]));
     }
 
     /// **A hold's ids are its own.** Holds, and ordinary reservations, taken

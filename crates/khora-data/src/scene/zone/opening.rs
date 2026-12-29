@@ -89,7 +89,7 @@ pub fn prepare_zone_with(
         brought,
         left,
     });
-    Ok((prepared, report))
+    Ok((prepared.built(catalog), report))
 }
 
 /// Returns `zone` with the entities of `newcomers`, each as its record holds it.

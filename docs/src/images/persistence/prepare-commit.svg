@@ -1,6 +1,6 @@
 <svg id="fig-persistence-prepare-commit" class="kp-figure" viewBox="0 0 760 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-pc-title kp-pc-desc">
   <title id="kp-pc-title">A load is prepared, touching nothing the world shows, then committed, or abandoned</title>
-  <desc id="kp-pc-desc">Prepare reads the whole scene record: it refuses a record still linking stamps, reads every page's component names and column shapes, checks the plan for entities recorded twice, rows not listed, a component twice in a page and an entity holding one component in two pages, reserves an entity id per saved entity without bringing it to life, stages every value field by field with references bound, and reads the hierarchy from Parent, refusing a cycle. Any failure gives the reserved ids back and returns the reason with the report; the world is unchanged. Commit registers what the file declares, keeps each saved identity unless another entity holds it, places every row in its final page and builds Children, and returns the entities and the report. A load prepared for another world adds nothing; one prepared before the world's components changed is prepared again.</desc>
+  <desc id="kp-pc-desc">Prepare reads the whole scene record: it refuses a record still linking stamps, reads every page's component names and column shapes, checks the plan for entities recorded twice, rows not listed, a component twice in a page and an entity holding one component in two pages, reserves an entity id per saved entity without bringing it to life, stages every value field by field with references bound, and reads the hierarchy from Parent, refusing a cycle. Any failure gives the reserved ids back and returns the reason with the report; the world is unchanged. Commit registers what the file declares, keeps each saved identity unless another entity holds it, puts the pages in, and returns the entities and the report. A load prepared for another world adds nothing; one prepared before the world's components changed is prepared again.</desc>
   <style>
     #fig-persistence-prepare-commit { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
     #fig-persistence-prepare-commit .kp-bg { fill: var(--k-bg-0, #090d17); }
@@ -45,8 +45,8 @@
   <text class="kp-step-text" x="484" y="72">hierarchy</text>
   <text class="kp-step-text" x="484" y="88">read</text>
   <rect class="kp-step" x="604" y="48" width="122" height="76" rx="5"/>
-  <text class="kp-step-text" x="614" y="72">rows placed</text>
-  <text class="kp-step-text" x="614" y="88">in their pages</text>
+  <text class="kp-step-text" x="614" y="72">pages put in</text>
+  <text class="kp-step-text" x="614" y="88">whole</text>
   <path class="kp-flow" d="M134,86 L142,86" marker-end="url(#kp-pc-arrow)"/>
   <path class="kp-flow" d="M244,86 L252,86" marker-end="url(#kp-pc-arrow)"/>
   <path class="kp-flow" d="M354,86 L362,86" marker-end="url(#kp-pc-arrow)"/>
@@ -91,8 +91,8 @@
   <g data-on="6">
     <text class="kp-title" x="44" y="188">Commit</text>
     <text class="kp-label" x="44" y="214">What the file declares and the world lacks is registered. Each saved identity is kept,</text>
-    <text class="kp-label" x="44" y="234">unless another entity already holds it. Every row lands in its final page at once, and</text>
-    <text class="kp-label" x="44" y="254">Children is built beside each Parent. The result: the entities, and the report.</text>
+    <text class="kp-label" x="44" y="234">unless another entity already holds it. The pages go in whole, Children beside each</text>
+    <text class="kp-label" x="44" y="254">Parent already. The result: the entities, and the report.</text>
     <text class="kp-label" x="44" y="288">Commit returns no error. Prepared for another world, it adds nothing (NotLoaded);</text>
     <text class="kp-label" x="44" y="308">prepared before the world's components changed, it is prepared again first.</text>
   </g>

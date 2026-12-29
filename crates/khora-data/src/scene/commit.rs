@@ -108,61 +108,23 @@ impl Prepared {
         // Which saved identities are free is decided against the world as
         // it was before this load: only an entity the load did not bring can
         // make a newcomer give its identity up.
-        let kept: Vec<bool> = self
-            .entities
-            .iter()
-            .map(|&(id, _)| identity == Identity::Keep && world.entity_with_id(id).is_none())
-            .collect();
-        for &(_, entity) in &self.entities {
-            if Some(entity) == self.given {
-                world.entities.commit_reserved(entity);
-            } else if !world.commit_held(&self.hold, entity) {
-                log::error!("a loaded entity's id {entity:?} was not held for the load");
-            }
+        let is_kept = |id| identity == Identity::Keep && world.entity_with_id(id).is_none();
+        let (kept, fresh): (Vec<_>, Vec<_>) = (self.entities.iter())
+            .map(|&(id, entity)| (entity, id))
+            .partition(|&(_, id)| is_kept(id));
+        let rows = self.rows.on_pages(&self.entities, world.components());
+        if !world.land_loaded(rows, &self.hold, self.given) {
+            log::error!("a load's ids are not held back for it; nothing is added");
+            return not_loaded(self.report, "its ids are not held back for it".to_owned());
         }
-        for (&(id, entity), &kept) in self.entities.iter().zip(&kept) {
-            if kept {
-                world.set_persistent_id(entity, id);
-            }
-        }
+        world.identify(&kept);
         // The rest take a fresh identity of their kind; under `Fresh`, every
         // entity is a new authored one.
-        for (&(id, entity), &kept) in self.entities.iter().zip(&kept) {
-            if kept {
-                continue;
-            }
+        for (entity, id) in fresh {
             if identity == Identity::Keep && id.is_created() {
                 world.assign_created_id(entity);
             } else {
                 world.mark_authored(entity);
-            }
-        }
-
-        // `Parent` is recorded; `Children` is derived from it. The hierarchy
-        // module writes both as the rows are placed.
-        let mut hierarchy = self.hierarchy;
-        for page in self.pages {
-            if page.signature.is_empty() {
-                continue;
-            }
-            for (entity, values) in page.rows {
-                let placed =
-                    world.place_loaded_row(entity, &page.signature, &mut hierarchy, |target| {
-                        for (key, value) in values {
-                            if let Some(column) = target.column_mut(key) {
-                                value.push_into(column);
-                            }
-                        }
-                    });
-                if !placed {
-                    log::error!("a loaded row could not be placed for {entity:?}");
-                }
-            }
-        }
-        world.finish_loaded_hierarchy(hierarchy);
-        for (entity, key, value) in self.moved {
-            if let Err(error) = value.commit(world, entity) {
-                log::error!("a loaded {key:?} could not join {entity:?}: {error}");
             }
         }
         Applied {

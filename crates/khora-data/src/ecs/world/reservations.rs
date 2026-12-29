@@ -71,20 +71,25 @@ impl World {
         self.reserver.refill(recycled);
     }
 
-    /// Brings `entity`, an id `hold` reserved, to life as a load commits it.
+    /// Brings `entities`, ids `hold` reserved, to life as a load commits them.
     ///
-    /// `false`, changing nothing, for an id the hold does not hold, or one
-    /// another world's reserver gave.
+    /// `false`, changing nothing, if the hold does not hold one, or another
+    /// world's reserver gave them.
     pub(crate) fn commit_held(
         &mut self,
         hold: &khora_core::ecs::ReservationHold,
-        entity: EntityId,
+        entities: &[EntityId],
     ) -> bool {
         if !hold.is_over(&self.reserver) {
             return false;
         }
         self.settle_reservations();
-        hold.commit(entity) && self.entities.commit_reserved(entity)
+        if !hold.commit(entities) {
+            return false;
+        }
+        let store = &mut self.entities;
+        let committed = entities.iter().filter(|id| store.commit_reserved(**id));
+        committed.count() == entities.len()
     }
 
     /// Turns the ids the reserver handed out past the end of the store into

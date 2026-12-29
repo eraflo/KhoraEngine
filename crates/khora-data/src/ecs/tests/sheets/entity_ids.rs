@@ -171,8 +171,8 @@ fn ids_held_for_a_load_stay_held_over_a_wipe() {
 
     let count = world.entity_count();
     for (hold, id) in [(&before, early[1]), (&since, late[0]), (&since, late[2])] {
-        assert!(world.commit_held(hold, id), "{id:?} is still held");
-        assert!(!world.commit_held(hold, id), "{id:?} is committed once");
+        assert!(world.commit_held(hold, &[id]), "{id:?} is still held");
+        assert!(!world.commit_held(hold, &[id]), "{id:?} is committed once");
         world.add_component(id, Position(31)).expect("alive");
     }
     assert_eq!(world.entity_count(), count + 3);
@@ -185,12 +185,12 @@ fn an_id_held_at_the_lay_and_committed_since_is_gone_for_good() {
     let hold = world.hold_reservations();
     let id = hold.reserve();
     let sheet = world.lay_sheet();
-    assert!(world.commit_held(&hold, id));
+    assert!(world.commit_held(&hold, &[id]));
     world.add_component(id, Position(40)).expect("alive");
 
     wipe(&mut world, sheet);
     assert!(!world.contains(id));
-    assert!(!world.commit_held(&hold, id), "it was committed");
+    assert!(!world.commit_held(&hold, &[id]), "it was committed");
     drop(hold);
     for _ in 0..20 {
         assert_ne!(world.spawn(()), id);

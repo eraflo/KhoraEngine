@@ -68,6 +68,14 @@ impl PersistentIds {
         self.by_id.contains_key(&id)
     }
 
+    /// Gives each entity of `people` the identity beside it.
+    pub(super) fn bind_all(&mut self, people: &[(EntityId, PersistentId)]) {
+        self.reserve(people.len());
+        for (entity, id) in people {
+            self.bind(*entity, *id);
+        }
+    }
+
     /// Makes room for `more` identities.
     pub(super) fn reserve(&mut self, more: usize) {
         self.by_id.reserve(more);

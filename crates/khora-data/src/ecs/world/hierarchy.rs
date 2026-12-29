@@ -19,14 +19,13 @@
 //! [`Parent`]: crate::ecs::Parent
 //! [`Children`]: crate::ecs::Children
 
-use std::any::TypeId;
 use std::collections::HashMap;
 
 use khora_core::ecs::entity::EntityId;
 
 use super::World;
 
-use crate::ecs::{Children, Component, ComponentKey, NewRows, Parent};
+use crate::ecs::{Children, Parent};
 
 /// What a by-name write does to a component — see
 /// [`World::write_hierarchy_by_name`].
@@ -38,38 +37,29 @@ pub enum HierarchyWrite<'v> {
     Remove,
 }
 
-/// The hierarchy a scene load brings in, checked before anything is placed.
+/// Returns the children of each loaded parent, in `order`, from `parents` (child to parent).
 ///
-/// Each parent's `Children` is derived from the saved `Parent`s, in save
-/// order. Only links between two entities of the same load count.
-pub(crate) struct LoadedHierarchy {
-    /// Each loaded child, and its loaded parent.
-    parents: HashMap<EntityId, EntityId>,
-    /// Each loaded parent's children not yet placed with it.
-    children: HashMap<EntityId, Vec<EntityId>>,
-}
-
-impl LoadedHierarchy {
-    /// Builds the hierarchy of `parents` (child → parent), each parent listing
-    /// its children in `order`.
-    ///
-    /// `Err(entity)` when the links loop through `entity`: a save is input,
-    /// and a cycle would hang every walk up the hierarchy.
-    pub(crate) fn new(
-        parents: HashMap<EntityId, EntityId>,
-        order: impl IntoIterator<Item = EntityId>,
-    ) -> Result<Self, EntityId> {
-        if let Some(looping) = cycle_in(&parents) {
-            return Err(looping);
-        }
-        let mut children: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
-        for entity in order {
-            if let Some(parent) = parents.get(&entity) {
-                children.entry(*parent).or_default().push(entity);
-            }
-        }
-        Ok(Self { parents, children })
+/// # Errors
+///
+/// An entity the links loop through: a save is input, and a cycle would hang every walk up the
+/// hierarchy.
+pub(crate) fn children_of(
+    parents: &HashMap<EntityId, EntityId>,
+    order: impl IntoIterator<Item = EntityId>,
+) -> Result<HashMap<EntityId, Children>, EntityId> {
+    if let Some(looping) = cycle_in(parents) {
+        return Err(looping);
     }
+    let mut children: HashMap<EntityId, Children> = HashMap::new();
+    for entity in order {
+        if let Some(parent) = parents.get(&entity) {
+            let list = children
+                .entry(*parent)
+                .or_insert_with(|| Children(Vec::new()));
+            list.0.push(entity);
+        }
+    }
+    Ok(children)
 }
 
 /// Returns an entity the links loop through, if they do, walking each entity once.
@@ -260,63 +250,6 @@ impl World {
                     .to_owned(),
             )),
             _ => None,
-        }
-    }
-
-    /// Places a loaded row as [`place_row`](Self::place_row) does, with its
-    /// hierarchy made to agree.
-    ///
-    /// A `Parent` naming an entity outside the load is left out; a parent's
-    /// `Children` joins the row when it holds the hierarchy's domain, so no
-    /// migration follows. `fill` skips values for columns the row lacks.
-    pub(crate) fn place_loaded_row(
-        &mut self,
-        entity: EntityId,
-        signature: &[ComponentKey],
-        hierarchy: &mut LoadedHierarchy,
-        fill: impl FnOnce(&mut NewRows<'_>),
-    ) -> bool {
-        let parent_key = ComponentKey::of::<Parent>();
-        let children_type = TypeId::of::<Children>();
-        let children_key = ComponentKey::Rust(children_type);
-        let mut keys = signature.to_vec();
-        if !hierarchy.parents.contains_key(&entity) {
-            keys.retain(|key| *key != parent_key);
-        }
-        let children_domain = self.component_domain(children_type);
-        let registry = &self.storage.registry;
-        let holds_children_domain = children_domain.is_some()
-            && keys
-                .iter()
-                .any(|key| registry.domain_of(*key) == children_domain);
-        let list = if holds_children_domain {
-            hierarchy.children.remove(&entity)
-        } else {
-            None
-        };
-        if list.is_some() {
-            keys.push(children_key);
-            keys.sort();
-        }
-        self.place_row(entity, keys, |rows| {
-            fill(rows);
-            if let (Some(list), Some(column)) = (list, rows.column_mut(children_key)) {
-                Children(list).push_into_column(column);
-            }
-        })
-    }
-
-    /// Adds `Children` to each loaded parent whose row did not take it.
-    ///
-    /// Such a parent has no component in the hierarchy's domain, so nothing migrates.
-    pub(crate) fn finish_loaded_hierarchy(&mut self, hierarchy: LoadedHierarchy) {
-        // In one order at every load: it is the order of the rows these make.
-        let mut children: Vec<_> = hierarchy.children.into_iter().collect();
-        children.sort_unstable_by_key(|(parent, _)| (parent.index, parent.generation));
-        for (parent, list) in children {
-            if let Err(error) = self.add_component(parent, Children(list)) {
-                log::error!("a loaded parent could not list its children: {error:?}");
-            }
         }
     }
 }

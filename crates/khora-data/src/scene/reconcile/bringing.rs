@@ -48,7 +48,7 @@ impl Bringing {
     /// Writes it all into `world`, whose ids `hold` reserved, and returns what was adapted.
     pub(in crate::scene) fn write(self, world: &mut World, hold: &ReservationHold) -> LoadReport {
         for (entity, id, row) in self.made {
-            if !world.commit_held(hold, entity) {
+            if !world.commit_held(hold, &[entity]) {
                 log::error!("an entity to make has an id, {entity:?}, that was not held for it");
                 continue;
             }

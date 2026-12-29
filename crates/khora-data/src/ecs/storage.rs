@@ -16,7 +16,6 @@
 
 use crate::ecs::component_key::{KeyMap, SignatureMap};
 use crate::ecs::component_registry::ComponentRegistry;
-use crate::ecs::marker_column::MarkerColumn;
 use crate::ecs::page::ComponentPage;
 use crate::ecs::page_group::PageGroup;
 use crate::ecs::signature_pages::SignaturePages;
@@ -175,17 +174,9 @@ impl StorageManager {
 
     /// Lets rows of page `page_id` hold the marker `key`, if they could not yet.
     pub(crate) fn make_marker(&mut self, page_id: u32, key: ComponentKey) {
-        let page = &mut self.pages[page_id as usize];
-        if page.markers.contains_key(&key) {
-            return;
+        if self.pages[page_id as usize].make_marker(key, &self.registry) {
+            self.name_page(key, page_id);
         }
-        let Some(vtable) = self.registry.vtable(key) else {
-            return;
-        };
-        let marker = MarkerColumn::new(vtable.columns.create_column());
-        page.markers.insert(key, marker);
-        page.ticks.entry(key).or_default();
-        self.name_page(key, page_id);
     }
 
     /// Lists page `page_id` among those naming component `key`.

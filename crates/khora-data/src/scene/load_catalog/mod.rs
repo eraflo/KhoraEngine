@@ -15,7 +15,7 @@
 //! What preparing a load reads of a world, frozen as a [`LoadCatalog`] so a
 //! load can be prepared off the frame, without the `World`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use khora_core::ecs::entity::EntityId;
@@ -29,14 +29,11 @@ pub use catalog_declared::CatalogDeclared;
 /// What a load prepared off the frame reads of a world, as it was when taken.
 #[derive(Debug)]
 pub struct LoadCatalog {
-    generation: u64,
     nowhere: EntityId,
-    /// The domain of every component the world registers.
-    domains: HashMap<ComponentKey, SemanticDomain>,
+    /// The world's components.
+    components: ComponentRegistry,
     /// The components declared while the engine runs, by name.
     declared: HashMap<String, CatalogDeclared>,
-    /// The names of the Rust components the world registers.
-    rust: HashSet<String>,
 }
 
 impl LoadCatalog {
@@ -45,12 +42,12 @@ impl LoadCatalog {
     /// Two catalogues of one world have the same generation exactly when its
     /// components did not change between them.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.components.generation()
     }
 
     /// Returns the domain the world keeps component `key` in, `None` when it does not know it.
     pub fn domain_of(&self, key: ComponentKey) -> Option<SemanticDomain> {
-        self.domains.get(&key).copied()
+        self.components.domain_of(key)
     }
 
     /// Returns the component declared under `name` while the engine runs.
@@ -79,21 +76,22 @@ impl LoadCatalog {
         ))
     }
 
+    /// Returns the world's components.
+    pub(crate) fn components(&self) -> &ComponentRegistry {
+        &self.components
+    }
+
     /// Returns whether the world registers a Rust component under `name`.
     pub(crate) fn names_rust(&self, name: &str) -> bool {
-        self.rust.contains(name)
+        let key = self.components.key_named(name);
+        key.is_some_and(|key| matches!(key, ComponentKey::Rust(_)))
     }
 
     /// Takes the catalogue of a world's `registry`, whose reference to nothing names `nowhere`.
     pub(crate) fn of(registry: &ComponentRegistry, nowhere: EntityId) -> Self {
-        let mut domains = HashMap::with_capacity(registry.len());
         let mut declared = HashMap::new();
-        let mut rust = HashSet::new();
         for vtable in registry.iter() {
-            domains.insert(vtable.key, vtable.domain);
-            if vtable.rust.is_some() {
-                rust.insert(vtable.name.to_string());
-            } else if let Some(layout) = vtable.columns.packed() {
+            if let Some(layout) = vtable.columns.packed() {
                 declared.insert(
                     vtable.name.to_string(),
                     CatalogDeclared {
@@ -106,11 +104,9 @@ impl LoadCatalog {
             }
         }
         Self {
-            generation: registry.generation(),
             nowhere,
-            domains,
+            components: registry.photo(),
             declared,
-            rust,
         }
     }
 }

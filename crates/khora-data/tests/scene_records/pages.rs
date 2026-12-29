@@ -90,7 +90,7 @@ fn pages_of(record: &SceneRecord, id: PersistentId) -> Vec<&PageRecord> {
 
 /// Runs a maintenance pass that may compact every page and returns how many
 /// pages it had to: the pages a migration left orphan rows in.
-fn pages_to_compact(world: &mut World) -> usize {
+pub(super) fn pages_to_compact(world: &mut World) -> usize {
     let mut maintenance = EcsMaintenance::with_budget(usize::MAX);
     maintenance.tick(world);
     maintenance.last_compacted_count()

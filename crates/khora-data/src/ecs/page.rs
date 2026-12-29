@@ -103,6 +103,57 @@ impl ComponentPage {
         }
     }
 
+    /// Moves every row of `from`, of the same signature, to the end of this page, as written at
+    /// `now`. Returns the row the first has.
+    ///
+    /// Nothing is copied: both pages' columns are their own already
+    /// ([`make_own`](Self::make_own)), and this one knows every marker of `from`.
+    pub(crate) fn append(&mut self, mut from: Self, observed: &KeySet, now: Tick) -> u32 {
+        let base = self.entities.len();
+        self.entities.append(&mut from.entities);
+        for (key, column) in &mut self.columns {
+            if let Some(more) = from.columns.get_mut(key) {
+                column.append_from(&mut **more);
+            }
+        }
+        for (key, more) in from.markers {
+            if let Some(marker) = self.markers.get_mut(&key) {
+                marker.append(more, base);
+            }
+        }
+        for row in base..self.entities.len() {
+            for key in &self.keys {
+                let ticks = self.ticks.entry(*key).or_default();
+                ticks.push(now, row, observed.contains(key));
+            }
+            for (key, marker) in &self.markers {
+                let tick = if marker.holds(row) {
+                    now
+                } else {
+                    Tick::default()
+                };
+                let ticks = self.ticks.entry(*key).or_default();
+                ticks.push(tick, row, observed.contains(key));
+            }
+        }
+        base as u32
+    }
+
+    /// Lets rows of the page hold the marker `key`; `false` when they could already, or
+    /// `registry` does not know it.
+    pub(crate) fn make_marker(&mut self, key: ComponentKey, registry: &ComponentRegistry) -> bool {
+        if self.markers.contains_key(&key) {
+            return false;
+        }
+        let Some(vtable) = registry.vtable(key) else {
+            return false;
+        };
+        let marker = MarkerColumn::new(vtable.columns.create_column());
+        self.markers.insert(key, marker);
+        self.ticks.entry(key).or_default();
+        true
+    }
+
     /// Returns the page as it is now, sharing its columns with this one until either writes.
     pub(crate) fn photo(&mut self) -> Self {
         let columns = self.columns.iter_mut();
@@ -147,10 +198,7 @@ impl ComponentPage {
         let columns = registry.create_columns_for_signature(&self.keys);
         let mut page = Self::new(self.domain, self.group, self.keys.clone(), columns);
         for key in self.markers.keys() {
-            if let Some(vtable) = registry.vtable(*key) {
-                let marker = MarkerColumn::new(vtable.columns.create_column());
-                page.markers.insert(*key, marker);
-            }
+            page.make_marker(*key, registry);
         }
         page
     }

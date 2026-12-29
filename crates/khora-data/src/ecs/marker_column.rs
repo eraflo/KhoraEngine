@@ -88,6 +88,15 @@ impl MarkerColumn {
         self.drop_spare_values();
     }
 
+    /// Takes over the rows of `other`, the same marker over a page whose rows now start at `base`.
+    pub(crate) fn append(&mut self, mut other: Self, base: usize) {
+        self.values.append_from(&mut *other.values);
+        for row in other.rows.indices() {
+            self.rows.set(row + base as u32);
+        }
+        self.count += other.count;
+    }
+
     /// Follows the removal of row `row` of the page, whose last row `last` takes its place.
     ///
     /// The value of a removed row is left spare: see

@@ -103,12 +103,11 @@ records, each with its rows' ids and one column of values per component, a
 [marker](./ecs.md#markers) included, so that entities with different markers are in
 different page records; an
 entity whose components span several domains has a row in one page record per
-domain. Capture walks the live pages; load builds pages directly, row by row, so a
+domain. Capture walks the live pages; load builds pages directly, so a
 loaded entity lands in its final pages at once — no entity migrates from page to
 page while a scene loads. The domains are the loading world's, never the file's: when a
-Rust component changed domain since the save, the rows that now belong together are
-joined first; a declared component whose domain changed joins its entity's row once the
-pages are placed. A save holds named values, not the memory of a page, so
+component changed domain since the save, the components that now belong together make
+one row. A save holds named values, not the memory of a page, so
 a layout the data layer adapts at runtime is never written to disk.
 
 <div class="kp-figure-frame">
@@ -204,7 +203,7 @@ wrote it.
 Loading is two steps — after a first one for scenes that link to stamps, which
 are [expanded](./stamps.md) from the stamps as they are now. **Prepare** reads
 the whole record, reserves the entities and stages every value, touching nothing
-the world shows. **Commit** then places the staged rows. A file that fails at any
+the world shows. **Commit** then puts them in, by whole pages. A file that fails at any
 point of prepare leaves the world exactly as it was, and the caller gets the reason
 (`LoadFailure`) with the report of what had been read so far. Replacing a scene
 uses the same split: the new scene is staged before the old one is removed.
@@ -221,10 +220,19 @@ uses the same split: the new scene is staged before the old one is removed.
 <li><strong>Ids reserved.</strong> One entity id per saved entity, held for this load, not alive, handed to no one else.</li>
 <li><strong>Values staged.</strong> Fields read by name, references bound to the reserved ids or to nowhere, every adaptation reported.</li>
 <li><strong>Hierarchy read.</strong> The tree comes from each <code>Parent</code>; a cycle refuses the load. The result is a <code>Prepared</code> load.</li>
-<li><strong>Commit.</strong> The file's declarations registered, each saved identity kept unless taken, every row placed in its final page, <code>Children</code> built: the entities and the report.</li>
+<li><strong>Commit.</strong> The file's declarations registered, each saved identity kept unless taken, the pages put in: the entities and the report.</li>
 <li><strong>Or nothing.</strong> A failure in prepare gives the ids back; the world is exactly as it was.</li>
 </ol>
 </figure>
+
+**A load lands by whole pages.** Its pages are built from the staged values and the
+world's components alone, so a load prepared off the frame builds them there too. The frame that
+commits it only puts them in: a page of a signature the world has none of goes in as it is;
+otherwise its columns move, whole, to the end of the page already there. No value is copied, except
+one a [photo](./saves.md) shares. Built of no [zone](./zones.md), a page is told whose it is as it
+lands, and everything it brings counts as written at that moment. Ten thousand entities take about
+1.5 ms of the frame. A load prepared with the world, or one whose file declares a component
+the world lacks, builds its pages as it commits: the same steps, later.
 
 `Prepared::commit(world, identity)` returns no error. `Identity::Keep` keeps each
 saved identity unless another entity holds it; `Identity::Fresh` gives every

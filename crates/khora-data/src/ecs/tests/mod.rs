@@ -28,6 +28,7 @@ mod entity_count_unwind;
 mod entity_reservations;
 mod hierarchy;
 mod hierarchy_writers;
+mod landed_loads;
 mod load_catalog;
 mod markers;
 mod mut_guard;

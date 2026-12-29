@@ -23,6 +23,7 @@ use crate::ecs::component_registry::ComponentRegistry;
 use crate::ecs::entity_store::EntityStore;
 use crate::ecs::page::PageIndex;
 use crate::ecs::shared::Shared;
+use crate::ecs::split_signature::SplitSignature;
 use crate::ecs::storage::StorageManager;
 use crate::ecs::{ComponentBundle, ComponentKey, LayoutPolicy, NewRows, SemanticDomain};
 
@@ -35,6 +36,7 @@ mod detached_zone;
 mod hierarchy;
 mod identity;
 mod laid;
+mod landing;
 mod lost_value;
 mod migration;
 mod persistent_ids;
@@ -55,8 +57,8 @@ pub use column_write::ColumnWriteReport;
 pub use component_access::AddComponentError;
 pub use component_access::RemoveComponentError;
 pub use detached_zone::DetachedZone;
+pub(crate) use hierarchy::children_of;
 pub use hierarchy::HierarchyWrite;
-pub(crate) use hierarchy::LoadedHierarchy;
 pub use laid::{SheetId, WipedSheet};
 pub use lost_value::{LossCause, LostValue};
 pub use photo::WorldPhoto;
@@ -393,47 +395,30 @@ impl World {
         signature: impl IntoIterator<Item = ComponentKey>,
         push: impl FnOnce(&mut NewRows<'_>),
     ) -> bool {
-        let mut parts: [Vec<ComponentKey>; SemanticDomain::COUNT] = Default::default();
-        let mut markers: [Vec<ComponentKey>; SemanticDomain::COUNT] = Default::default();
-        let mut in_domain = [false; SemanticDomain::COUNT];
-        for key in signature {
-            let Some(vtable) = self.storage.registry.vtable(key) else {
-                return false;
-            };
-            in_domain[vtable.domain.index()] = true;
-            if vtable.marker {
-                markers[vtable.domain.index()].push(key);
-            } else {
-                parts[vtable.domain.index()].push(key);
-            }
-        }
-        let named = || {
-            SemanticDomain::ALL
-                .into_iter()
-                .filter(|domain| in_domain[domain.index()])
+        let Some(split) = SplitSignature::of(&self.storage.registry, signature) else {
+            return false;
         };
         match self.entities.get(entity.index as usize) {
             Some((id, Some(metadata)))
-                if *id == entity && named().all(|d| !metadata.locations.contains(d)) => {}
+                if *id == entity && split.domains().all(|d| !metadata.locations.contains(d)) => {}
             _ => return false,
         }
 
         let zone = self.zone_of(entity);
         let mut taken = [None; SemanticDomain::COUNT];
-        for domain in named() {
-            let page_id = self
-                .storage
-                .find_or_create_page(domain, &parts[domain.index()], zone);
+        for domain in split.domains() {
+            let columns = &split.columns[domain.index()];
+            let page_id = self.storage.find_or_create_page(domain, columns, zone);
             taken[domain.index()] = Some(page_id);
-            for &key in &markers[domain.index()] {
+            for &key in &split.markers[domain.index()] {
                 self.storage.make_marker(page_id, key);
             }
         }
         let storage = &mut self.storage;
-        let mut rows = NewRows::new(&mut storage.pages, taken, &markers, &storage.registry);
+        let mut rows = NewRows::new(&mut storage.pages, taken, &split.markers, &storage.registry);
         push(&mut rows);
         let placed = rows.complete(entity, &self.clock.observed, self.clock.tick);
-        for domain in named() {
+        for domain in split.domains() {
             let Some(location) = placed[domain.index()] else {
                 continue;
             };

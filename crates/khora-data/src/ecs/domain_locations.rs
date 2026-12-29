@@ -71,11 +71,13 @@ impl DomainLocations {
             .filter_map(|domain| Some((domain, self.get(domain)?)))
     }
 
-    /// Returns these rows, each on the page `page_of` says for the one it is on.
-    pub(crate) fn moved(mut self, page_of: impl Fn(u32) -> u32) -> Self {
+    /// Returns these rows once their pages moved: `came_to` says where one's first row is now.
+    pub(crate) fn moved(mut self, came_to: impl Fn(u32) -> (u32, u32)) -> Self {
         for slot in &mut self.slots {
             if slot.page_id != NO_ROW.page_id {
-                slot.page_id = page_of(slot.page_id);
+                let (page_id, first) = came_to(slot.page_id);
+                slot.page_id = page_id;
+                slot.row_index += first;
             }
         }
         self

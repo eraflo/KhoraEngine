@@ -296,7 +296,7 @@ fn a_photo_is_unmoved_by_ids_held_back_that_come_to_life() {
         let ids = [hold.reserve(), hold.reserve()];
         let photo = world.photo();
         for id in ids {
-            assert!(world.commit_held(&hold, id));
+            assert!(world.commit_held(&hold, &[id]));
             world.add_component(id, Position(70)).expect("new");
             assert!(!photo.contains(id));
         }

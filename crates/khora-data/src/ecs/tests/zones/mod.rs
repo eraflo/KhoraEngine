@@ -136,7 +136,7 @@ fn assert_zones_agree(world: &World, context: &str) {
 }
 
 /// The live rows of each page that has any, by its page id.
-fn live_rows(world: &World) -> BTreeMap<u32, Vec<EntityId>> {
+pub(super) fn live_rows(world: &World) -> BTreeMap<u32, Vec<EntityId>> {
     let mut rows = BTreeMap::new();
     for (id, page) in world.storage.pages.iter().enumerate() {
         let live = page.entities.iter().enumerate();
@@ -152,7 +152,7 @@ fn live_rows(world: &World) -> BTreeMap<u32, Vec<EntityId>> {
 /// Fails unless each live row is on a page that may hold its entity's zone, no two pages
 /// stand for the same rows, and each domain knows who has a row in it.
 #[track_caller]
-fn assert_pages_keep_their_zones(world: &World, context: &str) {
+pub(super) fn assert_pages_keep_their_zones(world: &World, context: &str) {
     let mut kept = HashMap::new();
     let mut placed: HashSet<(usize, u32)> = HashSet::new();
     for (id, live) in live_rows(world) {
@@ -204,7 +204,7 @@ fn assert_grouped_by_size(world: &World, rows: usize, context: &str) {
 
 /// Returns whose page `entity`'s row of `domain` is on, and which.
 #[track_caller]
-fn page_of(world: &World, entity: EntityId, domain: SemanticDomain) -> (PageGroup, u32) {
+pub(super) fn page_of(world: &World, entity: EntityId, domain: SemanticDomain) -> (PageGroup, u32) {
     let mut pages = world.rows_of(entity).map(|at| at.page_id);
     let page = pages.find(|id| world.storage.pages[*id as usize].domain == domain);
     let page = page.unwrap_or_else(|| panic!("{entity:?} has no row of {domain:?}"));
@@ -212,7 +212,7 @@ fn page_of(world: &World, entity: EntityId, domain: SemanticDomain) -> (PageGrou
 }
 
 /// Runs the world's maintenance `runs` times, as the frames do.
-fn maintain(world: &mut World, runs: usize) {
+pub(super) fn maintain(world: &mut World, runs: usize) {
     let mut maintenance = EcsMaintenance::new();
     for _ in 0..runs {
         maintenance.tick(world);

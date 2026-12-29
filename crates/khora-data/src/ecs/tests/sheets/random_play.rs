@@ -67,7 +67,7 @@ fn reserve(world: &mut World, rng: &mut Rng) -> Vec<EntityId> {
                 _ => world.hold_reservations(),
             };
             let ids = vec![hold.reserve(), hold.reserve(), hold.reserve()];
-            assert!(world.commit_held(&hold, ids[1]));
+            assert!(world.commit_held(&hold, &[ids[1]]));
             world.add_component(ids[1], Position(-2)).expect("new");
             ids
         }

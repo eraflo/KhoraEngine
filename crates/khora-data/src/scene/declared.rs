@@ -392,10 +392,6 @@ pub(crate) struct DeclaredLoad {
     pub(crate) name: Arc<str>,
     /// Its key, the same in every world.
     pub(crate) key: ComponentKey,
-    /// The domain the file stored it in.
-    pub(crate) file_domain: SemanticDomain,
-    /// The domain it lives in once loaded: the world's, else the file's.
-    pub(crate) domain: SemanticDomain,
     /// The fields rows are built with, as the load plans them.
     layout: Arc<PackedLayout>,
     /// The file's fields, in its declaration's order: what a snapshot's
@@ -568,17 +564,13 @@ pub(crate) fn plan_fields(
     if world.names_rust(name) {
         return Err(refused());
     }
-    let live = world.declared(name).map(|declared| {
-        (
-            declared.domain,
-            Arc::clone(&declared.layout),
-            declared.resumable,
-        )
-    });
+    let live = world
+        .declared(name)
+        .map(|declared| (Arc::clone(&declared.layout), declared.resumable));
     let file_fields = fields.iter().map(|field| field.name.clone()).collect();
     let file_types = types.clone();
-    let (domain, layout, register, resumable) = match live {
-        Some((domain, layout, live_resumable)) => (domain, layout, None, live_resumable),
+    let (layout, register, resumable) = match live {
+        Some((layout, live_resumable)) => (layout, None, live_resumable),
         None => {
             let provenance = if resumable {
                 ComponentProvenance::Runtime
@@ -597,14 +589,12 @@ pub(crate) fn plan_fields(
                 resumable,
                 layout: layout.clone(),
             };
-            (file_domain, Arc::new(layout), Some(register), resumable)
+            (Arc::new(layout), Some(register), resumable)
         }
     };
     Ok(DeclaredLoad {
         name: Arc::from(name),
         key: ComponentKey::named(name),
-        file_domain,
-        domain,
         layout,
         file_fields,
         file_types,

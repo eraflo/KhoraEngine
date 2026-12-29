@@ -14,9 +14,10 @@
 
 //! The entity slots of a world: ids, generations, and each live entity's metadata.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::ecs::bitset::DomainBitset;
 use crate::ecs::domain_locations::DomainLocations;
 use crate::ecs::entity::EntityMetadata;
 use crate::ecs::zone_table::{ZoneNumber, ZoneTable};
@@ -32,7 +33,7 @@ pub(crate) struct EntityStore {
     pub(crate) freed_entities: Vec<u32>,
     /// Indices held back for a load: not alive, not on the free list, so
     /// neither a spawn nor a recycle can hand them out.
-    reserved: HashSet<u32>,
+    reserved: DomainBitset,
     /// Indices of entities destroyed that a photo laid on the world holds alive:
     /// given to no one, so going back to it finds their ids free.
     parked: Vec<u32>,
@@ -56,7 +57,7 @@ impl EntityStore {
         Self {
             entities: Vec::new(),
             freed_entities: Vec::new(),
-            reserved: HashSet::new(),
+            reserved: DomainBitset::new(),
             parked: Vec::new(),
             alive: 0,
             active: ZoneNumber::default(),
@@ -86,7 +87,7 @@ impl EntityStore {
         store.entities = (0..slots).map(slot).collect();
         if let Some(nowhere) = nowhere {
             store.entities[nowhere.index as usize].0 = nowhere;
-            store.reserved.insert(nowhere.index);
+            store.reserved.set(nowhere.index);
         }
         for (entity, _) in &living {
             store.entities[entity.index as usize].0 = *entity;
@@ -174,21 +175,23 @@ impl EntityStore {
             self.entities.push((id, None));
             id
         };
-        self.reserved.insert(id.index);
+        self.reserved.set(id.index);
         id
+    }
+
+    /// Returns whether this store is holding `id` back.
+    pub(crate) fn is_reserved(&self, id: EntityId) -> bool {
+        let slot = self.entities.get(id.index as usize);
+        self.reserved.is_set(id.index)
+            && slot.is_some_and(|(held, metadata)| *held == id && metadata.is_none())
     }
 
     /// Brings a reserved id to life; `false` when this store is not holding `id` back.
     pub fn commit_reserved(&mut self, id: EntityId) -> bool {
-        let held = self.reserved.contains(&id.index)
-            && self
-                .entities
-                .get(id.index as usize)
-                .is_some_and(|(slot, meta)| *slot == id && meta.is_none());
-        if !held {
+        if !self.is_reserved(id) {
             return false;
         }
-        self.reserved.remove(&id.index);
+        self.reserved.clear(id.index);
         self.entities[id.index as usize].1 = Some(self.born());
         true
     }
@@ -197,7 +200,7 @@ impl EntityStore {
     pub(crate) fn hold_fresh(&mut self, id: EntityId) {
         debug_assert_eq!(id.index as usize, self.entities.len());
         self.entities.push((id, None));
-        self.reserved.insert(id.index);
+        self.reserved.set(id.index);
     }
 
     /// Holds back a recycled id for a reserver, `None` when no index is free.
@@ -208,7 +211,7 @@ impl EntityStore {
         let (id_slot, _) = &mut self.entities[index as usize];
         id_slot.generation += 1;
         let id = *id_slot;
-        self.reserved.insert(index);
+        self.reserved.set(index);
         Some(id)
     }
 
@@ -224,11 +227,8 @@ impl EntityStore {
 
     /// Gives a reserved id back to the free list, never having lived.
     pub fn release_reserved(&mut self, id: EntityId) {
-        let held = self
-            .entities
-            .get(id.index as usize)
-            .is_some_and(|(slot, meta)| *slot == id && meta.is_none());
-        if held && self.reserved.remove(&id.index) {
+        if self.is_reserved(id) {
+            self.reserved.clear(id.index);
             self.freed_entities.push(id.index);
         }
     }

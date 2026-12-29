@@ -22,7 +22,7 @@ use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::ecs::any_vec::sealed;
+use crate::ecs::any_vec::{of_the_same_type, sealed};
 use crate::ecs::component::Component;
 use crate::ecs::page::AnyVec;
 
@@ -145,6 +145,13 @@ impl<T: SoaLayout> AnyVec for FieldSoaColumn<T> {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn append_from(&mut self, rows: &mut dyn AnyVec) {
+        let rows = of_the_same_type::<Self>(rows);
+        for (field, more) in self.fields.iter_mut().zip(&mut rows.fields) {
+            field.append(more);
+        }
     }
 
     fn move_into_arc(&mut self) -> Arc<dyn AnyVec> {

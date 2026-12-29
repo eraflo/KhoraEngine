@@ -16,7 +16,7 @@
 //!
 //! See the book: concepts/serialization.md, "Atomic loading".
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use khora_core::ecs::entity::EntityId;
@@ -31,13 +31,14 @@ pub use super::load_failure::LoadFailure;
 use super::loaded::Loaded;
 use super::page_plan::{check_plans, PagePlan};
 pub use super::prepared::Prepared;
-pub(super) use super::prepared::{PreparedPage, Source, StagedRow};
+pub(super) use super::prepared::{Rows, Source, StagedCell, StagedRow};
 use super::record::{LoadReport, RecordError, ReferenceReader, ReportEntry, ReportKind};
 use super::resolver::Resolver;
 use super::retired::is_retired;
 use super::scene_record::SceneRecord;
 use super::session_only_read::SessionOnlyRead;
-use crate::ecs::{ComponentKey, LoadedHierarchy, Parent, RuntimeComponentDecl, World};
+use super::staged_value::StagedValue;
+use crate::ecs::{children_of, Children, ComponentKey, Parent, RuntimeComponentDecl, World};
 
 /// Which identities the entities brought in take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +152,7 @@ pub fn prepare_with(
     hold: ReservationHold,
     record: impl Into<Arc<SceneRecord>>,
 ) -> Result<Prepared, LoadFailure> {
-    prepare_kept_with(catalog, hold, record.into(), Kept::Scene)
+    Ok(prepare_kept_with(catalog, hold, record.into(), Kept::Scene)?.built(catalog))
 }
 
 /// Prepares a load as [`prepare`] does, landing the entity known as `given.0` at `given.1`.
@@ -366,30 +367,11 @@ pub(super) fn prepare_given(
     Ok(prepared)
 }
 
-/// Returns `rows` as pages, one per set of components held.
-///
-/// Ordered by what they hold, so one scene fills its pages in one order.
-fn pages_of(rows: impl IntoIterator<Item = (EntityId, StagedRow)>) -> Vec<PreparedPage> {
-    let mut by_signature: BTreeMap<Vec<ComponentKey>, Vec<(EntityId, StagedRow)>> = BTreeMap::new();
-    for (entity, values) in rows {
-        let mut signature: Vec<ComponentKey> = values.iter().map(|(key, _)| *key).collect();
-        signature.sort();
-        by_signature
-            .entry(signature)
-            .or_default()
-            .push((entity, values));
-    }
-    by_signature
-        .into_iter()
-        .map(|(signature, rows)| PreparedPage { signature, rows })
-        .collect()
-}
-
 /// Prepares a load whose names are resolved, whatever its values are held as.
 ///
 /// `stage` reads one value, given its component, page, file column and row.
-/// A value only a session holds is kept or refused as `session_only` says; a
-/// row refused one is placed without it. On any failure, nothing stays reserved.
+/// A value only a session holds is kept or refused as `session_only` says; its
+/// entity is loaded without one refused. On any failure, nothing stays reserved.
 #[expect(
     clippy::too_many_arguments,
     reason = "a record load and a snapshot load differ in these inputs and in how they stage"
@@ -410,10 +392,9 @@ pub(super) fn prepare_pages(
         &mut dyn ReferenceReader,
     ) -> Result<StagedComponent, RecordError>,
 ) -> Result<Prepared, LoadFailure> {
-    let scattered = match check_plans(world, entities, &plans) {
-        Ok(scattered) => scattered,
-        Err(message) => return Err(failure(message, report)),
-    };
+    if let Err(message) = check_plans(world, entities, &plans) {
+        return Err(failure(message, report));
+    }
 
     let reserved: HashMap<PersistentId, EntityId> = entities
         .iter()
@@ -434,26 +415,11 @@ pub(super) fn prepare_pages(
     };
 
     let parent_key = ComponentKey::of::<Parent>();
-    let mut pages = Vec::with_capacity(plans.len());
-    let mut moved = Vec::new();
-    // Each scattered entity's values, gathered from its pages.
-    let mut joined: HashMap<PersistentId, StagedRow> = HashMap::new();
+    let mut staged: Vec<StagedCell> = Vec::new();
     let mut parents: HashMap<EntityId, EntityId> = HashMap::new();
     let mut error = None;
     'read: for (page, plan) in plans.iter().enumerate() {
-        let mut signature: Vec<ComponentKey> = plan
-            .columns
-            .iter()
-            .filter(|(_, loaded)| !loaded.changes_domain())
-            .map(|(_, loaded)| loaded.key())
-            .collect();
-        signature.sort();
-        let mut rows = Vec::with_capacity(plan.rows.len());
-        // The rows a refused value left with fewer components.
-        let mut narrowed = Vec::new();
         for (row, id) in plan.rows.iter().enumerate() {
-            let mut values = Vec::with_capacity(plan.columns.len());
-            let mut refused = false;
             for (column, loaded) in &plan.columns {
                 references.current = Some((*id, loaded.clone()));
                 references.bound = None;
@@ -466,20 +432,16 @@ pub(super) fn prepare_pages(
                             path: String::new(),
                             kind: ReportKind::Dropped,
                         });
-                        refused = true;
                     }
                     Ok(read) => {
-                        // A `Parent` names the entity it was read as: the
-                        // one the resolver bound, if the load brings it.
-                        if loaded.key() == parent_key {
-                            if let Some(parent) = references.bound {
-                                parents.insert(reserved[id], parent);
-                            }
+                        // A `Parent` is kept when the load brings the entity it was
+                        // read as, the one the resolver bound.
+                        let parent = references.bound.filter(|_| loaded.key() == parent_key);
+                        if let Some(parent) = parent {
+                            parents.insert(reserved[id], parent);
                         }
-                        if loaded.changes_domain() {
-                            moved.push((reserved[id], loaded.key(), read.component));
-                        } else {
-                            values.push((loaded.key(), read.component));
+                        if loaded.key() != parent_key || parent.is_some() {
+                            staged.push((reserved[id], loaded.key(), read.component));
                         }
                         report
                             .entries
@@ -499,27 +461,14 @@ pub(super) fn prepare_pages(
                     }
                 }
             }
-            if scattered.contains(id) {
-                joined.entry(*id).or_default().extend(values);
-            } else if refused {
-                narrowed.push((reserved[id], values));
-            } else {
-                rows.push((reserved[id], values));
-            }
         }
-        pages.push(PreparedPage { signature, rows });
-        pages.extend(pages_of(narrowed));
     }
-    let joined = entities
-        .iter()
-        .filter_map(|id| Some((reserved[id], joined.remove(id)?)));
-    pages.extend(pages_of(joined));
     report.entries.append(&mut references.entries);
 
-    let hierarchy = match error {
+    let children = match error {
         Some(_) => None,
-        None => match LoadedHierarchy::new(parents, entities.iter().map(|id| reserved[id])) {
-            Ok(hierarchy) => Some(hierarchy),
+        None => match children_of(&parents, entities.iter().map(|id| reserved[id])) {
+            Ok(children) => Some(children),
             Err(entity) => {
                 let id = reserved
                     .iter()
@@ -530,17 +479,23 @@ pub(super) fn prepare_pages(
             }
         },
     };
-    let (None, Some(hierarchy)) = (&error, hierarchy) else {
+    let (None, Some(mut children)) = (&error, children) else {
         // The hold, dropped here, gives every id it reserved back.
         let message = error.unwrap_or_default();
         return Err(failure(message, report));
     };
+    let entities: Vec<_> = entities.iter().map(|id| (*id, reserved[id])).collect();
+    // `Parent` is recorded; `Children` is derived from it.
+    for (_, entity) in &entities {
+        if let Some(children) = children.remove(entity) {
+            let key = ComponentKey::of::<Children>();
+            staged.push((*entity, key, Box::new(StagedValue(children))));
+        }
+    }
     Ok(Prepared {
-        entities: entities.iter().map(|id| (*id, reserved[id])).collect(),
+        entities,
         given,
-        pages,
-        moved,
-        hierarchy,
+        rows: Rows::Staged(staged),
         register: Vec::new(),
         report,
         hold,

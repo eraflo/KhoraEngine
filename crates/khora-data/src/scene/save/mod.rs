@@ -211,7 +211,7 @@ pub fn prepare_game_with(
     hold: khora_core::ecs::ReservationHold,
     record: impl Into<Arc<SceneRecord>>,
 ) -> Result<Prepared, LoadFailure> {
-    prepare_kept_with(catalog, hold, record.into(), Kept::Game)
+    Ok(prepare_kept_with(catalog, hold, record.into(), Kept::Game)?.built(catalog))
 }
 
 /// Returns `save` written with `encoding` behind a save header.

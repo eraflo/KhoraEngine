@@ -28,7 +28,7 @@ thread_local! {
 }
 
 /// Counts one clone, and panics if it is the one to.
-fn cloned() {
+pub(in crate::ecs::tests) fn cloned() {
     if std::thread::panicking() {
         CLONED_UNWINDING.with(|cell| cell.set(true));
     }

@@ -35,6 +35,13 @@ pub trait AnyVec: Any + Send + Sync + sealed::EngineColumn {
     /// Drops every row past the first `len`; a column no longer than that is left as it is.
     fn truncate(&mut self, len: usize);
 
+    /// Moves every row of `rows`, a column of the same type, to the end of this one.
+    ///
+    /// # Panics
+    ///
+    /// If `rows` is a column of another type.
+    fn append_from(&mut self, rows: &mut dyn AnyVec);
+
     /// Moves the rows into a column to share, leaving this one empty.
     fn move_into_arc(&mut self) -> Arc<dyn AnyVec>;
 
@@ -53,6 +60,17 @@ pub trait AnyVec: Any + Send + Sync + sealed::EngineColumn {
     }
 }
 
+/// Returns `rows` as the column type `C`, the one it is appended to.
+///
+/// # Panics
+///
+/// If it is of another type.
+pub(super) fn of_the_same_type<C: 'static>(rows: &mut dyn AnyVec) -> &mut C {
+    rows.as_any_mut()
+        .downcast_mut()
+        .expect("two columns of one component are of one type")
+}
+
 /// Keeps [`AnyVec`] to the column types of this crate.
 pub(super) mod sealed {
     /// A column type of the engine.
@@ -68,6 +86,10 @@ impl<T: Clone + 'static + Send + Sync> AnyVec for Vec<T> {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn append_from(&mut self, rows: &mut dyn AnyVec) {
+        self.append(of_the_same_type::<Self>(rows));
     }
 
     fn move_into_arc(&mut self) -> Arc<dyn AnyVec> {

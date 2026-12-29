@@ -35,18 +35,10 @@ use crate::ecs::page::PageIndex;
 use crate::ecs::page_group::PageGroup;
 use crate::ecs::shared::Shared;
 use crate::ecs::storage::StorageManager;
-use crate::ecs::{ComponentKey, ComponentPage, ComponentRegistry, SemanticDomain};
+use crate::ecs::{ComponentPage, ComponentRegistry, LooseRows, SemanticDomain};
 
 /// Source of the number of each taking out in this process.
 static NEXT_TAKEN: AtomicU64 = AtomicU64::new(1);
-
-/// One entity out of its world.
-struct Person {
-    entity: EntityId,
-    id: PersistentId,
-    /// Its rows, on the pages of the zone, each under the id the page had in the world.
-    rows: DomainLocations,
-}
 
 /// What a zone keeps of the world it left, as it was then.
 struct Origin {
@@ -64,9 +56,10 @@ pub struct DetachedZone {
     zone: ZoneId,
     /// The number its world holds its ids back under, one no other taking out has.
     number: u64,
-    people: Vec<Person>,
-    /// Its pages, by the id each had in the world. Locked to share their columns.
-    pages: Mutex<BTreeMap<u32, ComponentPage>>,
+    /// Its entities, each with the identity a save knows it by.
+    people: Vec<(EntityId, PersistentId)>,
+    /// Their rows. Locked to share their columns.
+    loose: Mutex<LooseRows>,
     origin: Box<Origin>,
 }
 
@@ -88,7 +81,7 @@ impl DetachedZone {
 
     /// Returns its entities, each with the identity a save knows it by.
     pub fn entities(&self) -> impl Iterator<Item = (EntityId, PersistentId)> + '_ {
-        self.people.iter().map(|person| (person.entity, person.id))
+        self.people.iter().copied()
     }
 
     /// Returns a world of its entities alone, under the ids they had, for any thread to read.
@@ -98,21 +91,20 @@ impl DetachedZone {
         let origin = &self.origin;
         let mut storage = StorageManager::new(origin.registry.photo());
         let mut placed = HashMap::new();
-        for (page_id, page) in self.pages.lock_recovered().iter_mut() {
-            placed.insert(*page_id, storage.put_page(page.photo()));
+        let mut loose = self.loose.lock_recovered();
+        for (page_id, page) in &mut loose.pages {
+            placed.insert(*page_id, (storage.put_page(page.photo()), 0));
+        }
+        let mut living = Vec::with_capacity(loose.rows.len());
+        for (entity, rows) in &loose.rows {
+            let rows = rows.moved(|page_id| placed[&page_id]);
+            for (domain, _) in rows.iter() {
+                storage.domain_bitsets[domain.index()].set(entity.index);
+            }
+            living.push((*entity, rows));
         }
         let mut identity = IdentityCell::seeded(0);
-        let ids = identity.get_mut();
-        ids.reserve(self.people.len());
-        let mut living = Vec::with_capacity(self.people.len());
-        for person in &self.people {
-            let rows = person.rows.moved(|page_id| placed[&page_id]);
-            for (domain, _) in rows.iter() {
-                storage.domain_bitsets[domain.index()].set(person.entity.index);
-            }
-            ids.bind(person.entity, person.id);
-            living.push((person.entity, rows));
-        }
+        identity.get_mut().bind_all(&self.people);
         WorldPhoto(World {
             entities: Shared::new(EntityStore::holding(self.zone, living, origin.nowhere)),
             storage,
@@ -156,13 +148,9 @@ impl World {
 
         // Nothing fails from here on but the drop of a value.
         let ids = self.identity.get_mut();
-        let people: Vec<Person> = (leaving.iter().zip(rows))
-            .map(|(&entity, rows)| Person {
-                entity,
-                id: ids.take_out(entity),
-                rows,
-            })
-            .collect();
+        let people = leaving.iter().map(|&entity| (entity, ids.take_out(entity)));
+        let people: Vec<_> = people.collect();
+        let rows = leaving.iter().copied().zip(rows).collect();
         for holders in &mut self.storage.domain_bitsets {
             holders.subtract(&of_zone);
         }
@@ -183,7 +171,7 @@ impl World {
             zone,
             number,
             people,
-            pages: Mutex::new(pages),
+            loose: Mutex::new(LooseRows { pages, rows }),
             origin: Box::new(Origin {
                 registry: self.storage.registry.photo(),
                 clock: self.clock.clone(),
@@ -208,40 +196,17 @@ impl World {
         let ids = self.identity.get_mut();
         let fits = self.entities.is_out(zone.number)
             && self.storage.registry.generation() == zone.origin.registry.generation()
-            && zone.people.iter().all(|one| ids.entity(one.id).is_none());
+            && zone.people.iter().all(|(_, id)| ids.entity(*id).is_none());
         if !fits {
             return Err(zone);
         }
-        let mut pages = zone
-            .pages
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut people = zone.people;
-
-        // Every copy first, which a component's `Clone` may cut short by a panic.
-        let onto = self.pages_to_join(zone.zone, &pages);
-        let joined = self.join_rows(&onto, &pages, &people);
-
-        let whole: Vec<u32> = pages.keys().copied().collect();
-        let whole = whole.into_iter().filter(|id| !onto.contains_key(id));
-        let whole: Vec<(u32, u32)> = whole
-            .filter_map(|id| Some((id, self.storage.put_page(pages.remove(&id)?))))
-            .collect();
-        for person in &mut people {
-            person.rows = person.rows.moved(|page_id| {
-                let at = whole.binary_search_by_key(&page_id, |(had, _)| *had);
-                at.map_or(page_id, |at| whole[at].1)
-            });
-        }
-        for (n, domain, at) in joined {
-            people[n].rows.insert(domain, at);
-        }
-        let living = people.iter().map(|one| (one.entity, one.rows));
-        self.entities.put_in(zone.number, zone.zone, living);
+        let loose = zone.loose.into_inner();
+        let loose = loose.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rows = self.land_rows(loose, Some(zone.zone));
+        self.entities
+            .put_in(zone.number, zone.zone, rows.into_iter());
+        self.identity.get_mut().bind_all(&zone.people);
         self.departures.cancel(zone.number);
-        self.note_returned(zone.zone, &people, &whole, !onto.is_empty());
-        // Last, with the pages joined to others: a value whose drop panics leaves all in place.
-        drop(pages);
         Ok(())
     }
 
@@ -368,128 +333,6 @@ impl World {
                 self.orphan_row(at.page_id);
             }
             resume_unwind(panic);
-        }
-    }
-
-    /// Returns, for each of `pages` whose rows are to join a page of `zone` already here, which.
-    fn pages_to_join(
-        &self,
-        zone: ZoneId,
-        pages: &BTreeMap<u32, ComponentPage>,
-    ) -> BTreeMap<u32, u32> {
-        let own = PageGroup::Own(zone);
-        let joined = pages.iter().filter_map(|(id, page)| {
-            let of = |group| self.storage.find_page_of(page.domain, &page.keys, group);
-            let there = of(own).or_else(|| of(page.group))?;
-            Some((*id, there))
-        });
-        joined.collect()
-    }
-
-    /// Copies the rows of `people` on the pages of `onto` to the page each is to join.
-    ///
-    /// Returns each row made: whose, by place in `people`, and in which domain.
-    fn join_rows(
-        &mut self,
-        onto: &BTreeMap<u32, u32>,
-        pages: &BTreeMap<u32, ComponentPage>,
-        people: &[Person],
-    ) -> Vec<(usize, SemanticDomain, PageIndex)> {
-        let mut rows = Vec::new();
-        if onto.is_empty() {
-            return rows;
-        }
-        for (page_id, dest) in onto {
-            for marker in pages[page_id].markers.keys() {
-                self.storage.make_marker(*dest, *marker);
-            }
-        }
-        let joined = catch_unwind(AssertUnwindSafe(|| {
-            let storage = &mut self.storage;
-            let writer = RowWriter {
-                registry: &storage.registry,
-                observed: &self.clock.observed,
-            };
-            for (n, person) in people.iter().enumerate() {
-                for (domain, at) in person.rows.iter() {
-                    let Some(&dest) = onto.get(&at.page_id) else {
-                        continue;
-                    };
-                    let source = Some((&pages[&at.page_id], at.row_index as usize));
-                    let page = &mut storage.pages[dest as usize];
-                    let row_index = writer.write(page, person.entity, source, None, |_| {});
-                    let page_id = dest;
-                    rows.push((n, domain, PageIndex { page_id, row_index }));
-                }
-            }
-        }));
-        if let Err(panic) = joined {
-            // The rows already there are no one's.
-            for dest in onto.values() {
-                self.orphan_row(*dest);
-            }
-            resume_unwind(panic);
-        }
-        rows
-    }
-
-    /// Notes `people`, back in `zone`, as entities written now.
-    ///
-    /// That is their identities, the domains they have a row in, and their ticks. `whole` are
-    /// the pages back as they were; `joined` says whether rows went to others.
-    fn note_returned(
-        &mut self,
-        zone: ZoneId,
-        people: &[Person],
-        whole: &[(u32, u32)],
-        joined: bool,
-    ) {
-        let ids = self.identity.get_mut();
-        ids.reserve(people.len());
-        for person in people {
-            ids.bind(person.entity, person.id);
-        }
-        let mut back: Vec<u32> = whole.iter().map(|(_, page_id)| *page_id).collect();
-        back.sort_unstable();
-        for &page_id in &back {
-            let page = &self.storage.pages[page_id as usize];
-            if page.has_orphans {
-                self.storage.dirty_pages.push_back(page_id);
-            }
-            let page = &self.storage.pages[page_id as usize];
-            let keys: Vec<ComponentKey> = page
-                .keys
-                .iter()
-                .chain(page.markers.keys())
-                .copied()
-                .collect();
-            for key in keys {
-                self.stamp_column(page_id, key);
-            }
-            self.storage.regroup.insert((page_id, zone));
-            self.note_page_changed(page_id);
-        }
-        for person in people {
-            for (domain, at) in person.rows.iter() {
-                self.storage.domain_bitsets[domain.index()].set(person.entity.index);
-                if !joined || back.binary_search(&at.page_id).is_ok() {
-                    continue;
-                }
-                self.storage.gain_row(at.page_id, Some(zone));
-                self.storage.regroup.insert((at.page_id, zone));
-                let page = &self.storage.pages[at.page_id as usize];
-                let row = at.row_index as usize;
-                let held: Vec<ComponentKey> = page
-                    .keys
-                    .iter()
-                    .copied()
-                    .chain(page.markers_of(row))
-                    .collect();
-                for key in held {
-                    self.stamp_row(at.page_id, key, row);
-                }
-                self.note_page_changed(at.page_id);
-            }
         }
     }
 }

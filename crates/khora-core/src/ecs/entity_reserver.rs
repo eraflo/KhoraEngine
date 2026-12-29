@@ -70,10 +70,12 @@ impl EntityReserver {
         self.state.lock_recovered().held.extend(ids.iter().copied());
     }
 
-    /// Returns whether `id` is held and not committed nor given back — and, if so,
-    /// forgets it: the load holding it commits it.
-    pub fn commit_held(&self, id: EntityId) -> bool {
-        self.state.lock_recovered().held.remove(&id)
+    /// Forgets `ids`, the load holding them committing them; returns whether each was held and
+    /// not committed nor given back.
+    pub fn commit_held(&self, ids: &[EntityId]) -> bool {
+        let mut state = self.state.lock_recovered();
+        let removed = ids.iter().filter(|id| state.held.remove(id));
+        removed.count() == ids.len()
     }
 
     /// Gives back the held `ids` still held: handed out first by the next
@@ -265,9 +267,9 @@ mod tests {
     fn a_held_id_is_committed_once() {
         let reserver = EntityReserver::new();
         let held = reserver.reserve_held();
-        assert!(!reserver.commit_held(id(9, 0)), "never held");
-        assert!(reserver.commit_held(held));
-        assert!(!reserver.commit_held(held), "committed already");
+        assert!(!reserver.commit_held(&[id(9, 0)]), "never held");
+        assert!(reserver.commit_held(&[held]));
+        assert!(!reserver.commit_held(&[held]), "committed already");
     }
 
     #[test]

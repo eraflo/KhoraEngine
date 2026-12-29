@@ -20,7 +20,7 @@ use std::sync::Arc;
 use khora_core::script::{FieldValueError, ScriptValue};
 
 use super::{decode, encode, FieldError, PackedLayout, Place};
-use crate::ecs::any_vec::sealed;
+use crate::ecs::any_vec::{of_the_same_type, sealed};
 use crate::ecs::{AnyVec, ColumnOps, ColumnSnapshot, FieldWriteError, LossCause};
 
 /// The rows of one run-time component in one page: the inline parts packed
@@ -204,6 +204,18 @@ impl AnyVec for PackedColumn {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn append_from(&mut self, rows: &mut dyn AnyVec) {
+        let rows = of_the_same_type::<Self>(rows);
+        debug_assert_eq!(
+            self.layout.fields(),
+            rows.layout.fields(),
+            "two layouts of one component"
+        );
+        self.bytes.append(&mut rows.bytes);
+        self.boxed.append(&mut rows.boxed);
+        self.rows += std::mem::take(&mut rows.rows);
     }
 
     fn move_into_arc(&mut self) -> Arc<dyn AnyVec> {

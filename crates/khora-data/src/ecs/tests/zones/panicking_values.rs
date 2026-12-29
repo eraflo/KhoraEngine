@@ -122,6 +122,41 @@ fn a_zone_whose_copy_panics_as_it_returns_harms_no_other() {
     }
 }
 
+/// Breaks a putting in at each clone it makes in turn, the zone's columns being those of the
+/// world it is read as: no row of it is there, and those two worlds are as they were.
+#[track_caller]
+fn assert_a_failed_return_of_a_zone_read_harms_no_other<const N: usize>() {
+    for spared in 0.. {
+        let context = format!("order {N}, broken after {spared} clones");
+        let (mut world, _) = divided::<N>(usize::MAX);
+        let whole = rows::<N>(&world);
+        let out = world.take_zone_out(zone(1));
+        let before = rows::<N>(&world);
+        let read = out.to_world();
+        let left = rows::<N>(&read);
+        let broken = breaks(spared, || put_in(&mut world, out));
+        assert!(broken || spared > 0, "{context}: its columns are shared");
+        let expected = if broken { &before } else { &whole };
+        assert_eq!(rows::<N>(&world), *expected, "{context}");
+        assert_eq!(rows::<N>(&read), left, "{context}: the zone read");
+        assert_zones_agree(&world, &context);
+        world.spawn((Position(50), RenderId(50)));
+        maintain(&mut world, 2);
+        assert_eq!(rows::<N>(&world).len(), expected.len() + 1, "{context}");
+        if !broken {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_zone_read_as_a_world_whose_copy_panics_as_it_returns_harms_no_other() {
+    assert_a_failed_return_of_a_zone_read_harms_no_other::<0>();
+    assert_a_failed_return_of_a_zone_read_harms_no_other::<1>();
+    assert_a_failed_return_of_a_zone_read_harms_no_other::<2>();
+    assert_a_failed_return_of_a_zone_read_harms_no_other::<3>();
+}
+
 thread_local! {
     /// How many drops of a [`Brittle`] succeed before one panics.
     static SPARED: Cell<Option<usize>> = const { Cell::new(None) };

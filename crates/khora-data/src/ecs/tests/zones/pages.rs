@@ -134,3 +134,37 @@ fn with_no_zone_the_pages_are_todays() {
     assert_eq!(rows_of_pages(&world), after);
     assert_eq!(live_rows(&world).len(), before.len());
 }
+
+/// Whether its page goes back in whole, or its rows join those made in the zone meanwhile.
+#[test]
+fn a_dead_row_that_left_with_its_zone_is_compacted_once_it_is_back() {
+    for beside in [false, true] {
+        let context = format!("beside others: {beside}");
+        let (mut world, _) = empty_world();
+        world.set_zone_layout(1);
+        world.set_active_zone(Some(zone(1)));
+        let made: Vec<EntityId> = (0..4).map(|n| world.spawn(Position(n))).collect();
+        maintain(&mut world, 2);
+        world.add_component(made[0], Velocity(0)).expect("new");
+        let out = world.take_zone_out(zone(1));
+        if beside {
+            world.spawn(Position(9));
+        }
+        // What waited for compaction as the zone left is seen to while it is out.
+        maintain(&mut world, 2);
+        put_in(&mut world, out);
+        let rows = |world: &World| -> usize {
+            let pages = world.storage.pages.iter();
+            pages.map(|page| page.row_count()).sum()
+        };
+        let alive = 4 + usize::from(beside);
+        assert_eq!(rows(&world), alive + 1, "{context}: the dead row is back");
+        let before = Seen::of(&world);
+
+        maintain(&mut world, 2);
+
+        assert_eq!(rows(&world), alive, "{context}: no dead row is left");
+        assert_eq!(Seen::of(&world), before, "{context}: maintained");
+        assert_pages_keep_their_zones(&world, &context);
+    }
+}

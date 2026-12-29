@@ -147,6 +147,11 @@ impl World {
         }
     }
 
+    /// Gives each entity of `people`, all alive, the identity beside it.
+    pub(crate) fn identify(&mut self, people: &[(EntityId, PersistentId)]) {
+        self.identity.get_mut().bind_all(people);
+    }
+
     /// Reserves an entity id for a load: not alive, and handed to no one until spawned or released.
     pub fn reserve_entity(&mut self) -> EntityId {
         self.settle_reservations();

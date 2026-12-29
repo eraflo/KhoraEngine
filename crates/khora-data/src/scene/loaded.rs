@@ -46,15 +46,4 @@ impl Loaded {
             Self::Declared(load) => load.key,
         }
     }
-
-    /// Returns whether this world keeps the declared component in another domain than the file did.
-    ///
-    /// Its values leave the page: each joins its entity's row of the world's
-    /// domain once the pages are placed.
-    pub(super) fn changes_domain(&self) -> bool {
-        match self {
-            Self::Rust(_) => false,
-            Self::Declared(load) => load.domain != load.file_domain,
-        }
-    }
 }
