@@ -202,6 +202,33 @@ which folder that is stays the game's decision. A save
 never uses the snapshot encoding: asked for `FastestLoad`, it is written
 compactly.
 
+## Go from level to level
+
+Open a level as a [zone](../concepts/zones.md) by its asset id, and close it when the player
+is gone. Opened again, it is as it was left.
+
+1. Put a `Traveller` on what goes along, in every level that places it:
+
+   ```rust
+   world.add_component(player, Traveller { name: "player".into() });
+   ```
+
+2. Open the next level, and wait for it:
+
+   ```rust
+   let ticket = world.open_zone(cave)?;
+   // … each frame:
+   if let Some(outcome) = world.take_load_outcome(ticket) {
+       outcome?; // why it did not open; nothing changed then
+       world.close_zone(ZoneId::of_level(wood));
+   }
+   ```
+
+3. Say where new things belong, if two stay open: `world.set_active_zone(Some(ZoneId::of_level(cave)))`.
+
+`close_zone` returns `false` for a zone that is not there. `zones()` lists them all, and why
+one that was left could not be written, if it could not.
+
 ## Scenes that link to stamps
 
 A scene the editor saved holds its [imprints](../concepts/stamps.md) as

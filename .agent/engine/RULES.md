@@ -151,6 +151,8 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
   - A world **goes back** to an earlier moment only through a sheet laid on it (`World::lay_sheet`, `wipe_sheet`; a game through
     `GameWorld::lay_checkpoint`), never by loading over itself. What a system or a Flow keeps of the world's entities outside it
     (handles, instances, pairs seen) is forgotten when `World::returned_at()` moved past its last run.
+  - A game goes from level to level through **zones** (`GameWorld::open_zone` / `close_zone`), never by spawning and despawning a level's
+    entities. What goes along holds a `Traveller`.
   - An unknown component name fails the **whole** load. Rename a type or a field only with `#[component(formerly = "…")]` (on a field it becomes a serde alias). Remove a type only by declaring it retired: `inventory::submit!{ RetiredComponent { name: "…" } }` (`khora-data/src/scene/retired.rs`).
   - A component **declared while the engine runs** (an Ergon `component`, `ComponentKey::Declared`) has no registration, so a record holding one carries its declaration (`SceneRecord.declared`, `khora-data/src/scene/declared.rs`): name, domain, fields. Such a name is *known by the file*; a load reads its fields onto the world's declaration by name, or registers the file's at `commit` (never at `prepare`). A file declaration named like a Rust component fails the load.
   - A scene holds what was authored; a game save (`SaveRecord`) holds only how the running world differs from its level, as a `Sheet` (values, not components), merged three-way on load; an imprint in a scene is a `Sheet` over its stamp. Never put engine-written state in a scene.

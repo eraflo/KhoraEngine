@@ -103,6 +103,23 @@ pub fn transform_propagation_system(world: &mut World) {
     }
 }
 
+/// Returns where `entity` stands in the world now, with its size, by its own place and those above it.
+///
+/// `None` for one with no `Transform`; what hangs from one stands where it says itself.
+pub(crate) fn world_pose(world: &World, entity: EntityId) -> Option<Mat4> {
+    let above = |entity: &EntityId| world.get::<Parent>(*entity).map(|parent| parent.0);
+    let chain: Vec<EntityId> = std::iter::successors(Some(entity), above).collect();
+    chain.into_iter().rev().fold(None, |above, entity| {
+        let own = world.get::<Transform>(entity)?.to_mat4();
+        let placed = above.map_or(own, |above: Mat4| above * own);
+        let pose = world.get::<SimulatedTransform>(entity);
+        match pose.filter(|_| world.get::<Teleported>(entity).is_none()) {
+            Some(pose) => Some(with_scale_of(&pose.0, &placed.into()).into()),
+            None => Some(placed),
+        }
+    })
+}
+
 /// Sizes a simulated pose as the authored hierarchy sizes the entity.
 ///
 /// A provider reports where a body is and how it is turned — never its size,

@@ -131,6 +131,7 @@ mod every_pub_mod {
     use khora_io::asset::texture as _;
     use khora_io::checkpoints as _;
     use khora_io::game_saves as _;
+    use khora_io::levels as _;
     use khora_io::script as _;
     use khora_io::script::compile as _;
     use khora_io::script::declared_relayout as _;
@@ -142,6 +143,7 @@ mod every_pub_mod {
     use khora_io::systems as _;
     use khora_io::systems::asset_resolver as _;
     use khora_io::systems::shader_hot_reload as _;
+    use khora_io::zones as _;
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +272,26 @@ fn checkpoint_refused_variants(x: &khora_io::checkpoints::CheckpointRefused) {
     match x {
         khora_io::checkpoints::CheckpointRefused::TooMany { max } => {
             let _: &usize = max;
+        }
+    }
+}
+
+fn zone_refused_variants(x: &khora_io::zones::ZoneRefused) {
+    match x {
+        khora_io::zones::ZoneRefused::AlreadyOpen { zone } => {
+            let _: &khora_core::ecs::ZoneId = zone;
+        }
+        khora_io::zones::ZoneRefused::OtherLevel { zone, kept } => {
+            let _: (&khora_core::ecs::ZoneId, &khora_core::asset::AssetUUID) = (zone, kept);
+        }
+        khora_io::zones::ZoneRefused::NoLevels => {}
+    }
+}
+fn zone_stage_variants(x: &khora_io::zones::ZoneStage) {
+    match x {
+        khora_io::zones::ZoneStage::Opening | khora_io::zones::ZoneStage::Open => {}
+        khora_io::zones::ZoneStage::Closed { problem } => {
+            let _: &Option<String> = problem;
         }
     }
 }
@@ -964,6 +986,43 @@ fn every_checkpoint_path_is_public() {
     is_debug::<khora_io::checkpoints::CheckpointRefused>();
     let _: &dyn std::error::Error =
         &khora_io::checkpoints::CheckpointRefused::TooMany { max: max_laid };
+}
+
+#[test]
+fn every_zone_path_is_public() {
+    is_send_sync_static::<khora_io::zones::ZoneHub>();
+    is_default::<khora_io::zones::ZoneHub>();
+    let _: fn(&khora_io::zones::ZoneHub) -> Vec<khora_io::zones::ZoneState> =
+        khora_io::zones::ZoneHub::states;
+    let _ = |x: &khora_io::zones::ZoneState| {
+        let _ = (&x.zone, &x.level, &x.stage);
+    };
+    is_clone::<khora_io::zones::ZoneState>();
+    is_eq::<khora_io::zones::ZoneState>();
+    is_debug::<khora_io::zones::ZoneState>();
+    let _ = zone_stage_variants as fn(&khora_io::zones::ZoneStage);
+    is_clone::<khora_io::zones::ZoneStage>();
+    is_eq::<khora_io::zones::ZoneStage>();
+    is_debug::<khora_io::zones::ZoneStage>();
+    let _ = zone_refused_variants as fn(&khora_io::zones::ZoneRefused);
+    is_copy::<khora_io::zones::ZoneRefused>();
+    is_eq::<khora_io::zones::ZoneRefused>();
+    is_debug::<khora_io::zones::ZoneRefused>();
+    let _: &dyn std::error::Error = &khora_io::zones::ZoneRefused::NoLevels;
+    is_send_sync_static::<khora_io::scene_loads::SceneLoadHub>();
+    let _ = khora_io::scene_loads::SceneLoadHub::new;
+    let _ = khora_io::scene_loads::SceneLoadHub::zones;
+    let _ = khora_io::scene_loads::SceneLoadHub::open_zone;
+    let _ = khora_io::scene_loads::SceneLoadHub::close_zone;
+    let _: fn(&khora_io::scene_loads::SceneLoadHub, &mut khora_data::ecs::World) =
+        khora_io::scene_loads::SceneLoadHub::land_here;
+    let _ = khora_io::checkpoints::CheckpointHub::with_zones;
+    let _ = khora_io::levels::AssetLevels::new;
+    let _: fn(
+        &khora_io::levels::AssetLevels,
+        khora_core::asset::AssetUUID,
+    ) -> Result<Vec<u8>, String> = khora_io::levels::LevelSource::level;
+    is_send_sync_static::<std::sync::Arc<dyn khora_io::levels::LevelSource>>();
 }
 
 #[test]

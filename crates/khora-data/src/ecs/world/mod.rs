@@ -30,6 +30,7 @@ mod clock;
 mod column_write;
 mod compaction;
 mod component_access;
+mod departures;
 mod detached_zone;
 mod hierarchy;
 mod identity;
@@ -47,6 +48,7 @@ mod row_copy;
 mod rows;
 mod runtime;
 mod spawn_error;
+mod travellers;
 mod zones;
 
 pub use column_write::ColumnWriteReport;
@@ -102,6 +104,8 @@ pub struct World {
     laid: Vec<laid::LaidSheet>,
     /// The tick it last went back to a photo at.
     returned_at: crate::ecs::Tick,
+    /// Who left with a zone lately.
+    departures: departures::Departures,
 }
 
 impl World {
@@ -194,6 +198,7 @@ impl World {
             load_catalog: std::sync::Mutex::new(None),
             laid: Vec::new(),
             returned_at: crate::ecs::Tick::default(),
+            departures: Default::default(),
         };
         // The entity a reference to nothing names exists from the start: a
         // load prepared off the frame names it without touching the world.

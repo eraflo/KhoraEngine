@@ -243,6 +243,8 @@ fn module_render_lane_paths_still_resolve() {
     is_typed_lane::<khora_lanes::render::SimpleUnlitLane>();
     let _ = type_name::<khora_lanes::render::GpuCopyWork>();
     is_work::<khora_lanes::render::GpuCopyWork>();
+    is_work::<khora_lanes::loading::ZoneSheetWork>();
+    is_default::<khora_lanes::loading::ZoneSheetOutputs>();
     let _ = |inputs: khora_lanes::render::GpuCopyInputs<'static>| {
         (
             inputs.copies,

@@ -83,3 +83,4 @@ mod stamps_read_off_the_frame;
 mod system_components;
 mod unit_typed_declarations;
 mod user_dirs;
+mod zones;

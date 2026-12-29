@@ -211,6 +211,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 | Hierarchy | `set_parent` |
 | Assets | `add_asset` (a value made in code, of any kind whose values are registered: published in the world's asset store, returned as an `AssetRef::<A>::Made` that saves leave out; a kind with no `AssetValueRegistration` for `A` is refused with `UnregisteredAsset`, naming the kind, and nothing is stored — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
 | Game saves | `save_game`, `load_game`; off the frame, `file_save_game` and `take_save_outcome`, `file_load_game` and `take_load_outcome` |
+| Zones | `open_zone`, `open_zone_as`, `close_zone`, `zones`, `active_zone`, `set_active_zone`, `zone_of`, `move_to_zone`; `set_levels` (where levels are read from: the engine sets the app's assets) |
 | Checkpoints | `lay_checkpoint`, `return_to_checkpoint`, `keep_checkpoint`, `forget_checkpoints`, `checkpoints` (how many are laid), `first_checkpoint` (the world as it was when the first was laid), `is_returning`; `set_checkpoints` (the engine sets its own on the world it runs) |
 | Internal | `inner_world`, `inner_world_mut` (low-level; prefer the wrapped surface) |
 
@@ -252,6 +253,13 @@ before it landed, and leaves the checkpoint laid; `keep_checkpoint` forgets it.
 world becomes another level. Past
 `CheckpointConfig::max_laid`, 8 unless the app provides the resource, a lay is refused
 with `CheckpointRefused::TooMany`.
+
+**A zone** is a level opened beside what the world holds, left, and found again as it was
+left: see [Zones](../concepts/zones.md). `open_zone(level)` returns a `LoadTicket`, whose
+outcome `take_load_outcome` tells once it landed; `close_zone(ZoneId::of_level(level))`
+takes it out at the call, but for the entities holding a `Traveller`. A zone that cannot be
+opened says why with `ZoneRefused`. A game that opened one is refused a save, which holds one
+level.
 
 `load_game` replaces the world's contents atomically: if the save cannot be
 loaded, the world is left exactly as it was. While frames run, prefer

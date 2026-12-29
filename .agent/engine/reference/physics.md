@@ -18,6 +18,8 @@ ECS↔physics synchronization.
 - Components / flow: `crates/khora-data/src/ecs/components/physics/`, `crates/khora-data/src/flow/physics.rs`.
 
 ## Hard rules
+- A handle the provider does not hold (a zone put back whole after its bodies left, a world gone back) is taken off by the
+  sync (`forget_handles`), and the body made again from its pose and `BodyMotion`. Never write a handle kept elsewhere.
 - Route physics through `PhysicsProvider` + the physics lane, which locks the provider (`#[locked]`) and
   steps it, reading no View: `physics_provider_sync` (`PreExtract`) feeds the provider, `physics_world_writeback`
   (`Maintenance`) writes the deck's `PhysicsStepResult` back. **Never** call Rapier outside `khora-infra`.

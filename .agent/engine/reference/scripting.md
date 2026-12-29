@@ -283,7 +283,8 @@ switches it off while editing.
   instance takes its fields from its row and its state from its companion — no base/override merge (the
   game save's field-by-field merge carries a scene edit to a field the game left alone); hot reload carries
   from the layout an instance was built for (`Instance.built_for`). Removing a behavior's component
-  farewells it (`OnDespawn`) and drops its companion. Writeback (`systems/behavior_writeback/`): changed
+  farewells it (`OnDespawn`) and drops its companion; an entity that left with its zone is forgotten without
+  one (`World::left_with_its_zone`). Writeback (`systems/behavior_writeback/`): changed
   fields as `World::write_column` per `(behavior, fields)` — a value a field refuses is left out — and the
   companion whole (`flow/companion` ↔ `ScriptSnapshot`). `collision_to_script` tells every holder of a
   behavior component. The legacy `Script`/`ScriptState` components are retired (`scene/retired.rs`): an old

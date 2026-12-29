@@ -107,10 +107,10 @@ pub struct ScriptView {
     ///
     /// Every instance is forgotten without a farewell, then arrives as after a load.
     pub starts_over: bool,
-    /// The instances that left the scripting family's scope this frame, by
-    /// entity and behavior.
+    /// The instances that left the scripting family's scope this frame, or the
+    /// world with their zone, by entity and behavior.
     ///
-    /// Still attached, so not despawned: forgotten, not bid farewell.
+    /// Not despawned: forgotten, not bid farewell.
     pub left_scope: Vec<(EntityId, String)>,
     /// The distinct behaviors in the scene, referenced by index.
     ///
@@ -174,8 +174,9 @@ pub struct ScriptFlow {
     /// The pairs attached for the first time this frame, computed in
     /// `select` for `project` — which is `&self` and cannot work it out.
     attached_newcomers: Pairs,
-    /// The pairs that left the family's scope this frame while still
-    /// attached: forgotten, not bid farewell — they were not despawned.
+    /// The pairs that left the family's scope, or the world with their zone, this frame.
+    ///
+    /// Forgotten, not bid farewell: they were not despawned.
     left_scope: Vec<(EntityId, String)>,
     /// The pairs outside the scope since they left it, still attached.
     ///
@@ -221,8 +222,8 @@ impl Flow for ScriptFlow {
         );
         let everywhere = &self.everywhere;
         // Only what the scope admits is attached for the family; what it
-        // stops admitting while still attached left the scope, and what it
-        // starts admitting arrives.
+        // stops admitting while still attached left the scope, as what is
+        // gone with its zone did, and what it starts admitting arrives.
         let mut attached = std::mem::take(&mut self.spare_attached);
         attached.clear();
         attached.extend(
@@ -233,7 +234,10 @@ impl Flow for ScriptFlow {
         let left: Vec<_> = self
             .attached
             .iter()
-            .filter(|pair| everywhere.contains(*pair) && !attached.contains(*pair))
+            .filter(|pair| {
+                !attached.contains(*pair)
+                    && (everywhere.contains(*pair) || world.left_with_its_zone(pair.0))
+            })
             .copied()
             .collect();
         self.returning.clear();

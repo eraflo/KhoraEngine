@@ -125,6 +125,14 @@ impl GameSaveHub {
         ticket
     }
 
+    /// Files a save that cannot be made for `error`, and returns the ticket of that outcome.
+    pub fn refuse(&self, error: SerializationServiceError) -> SaveTicket {
+        log::warn!("game save: {error}");
+        let ticket = SaveTicket(self.next.fetch_add(1, Ordering::Relaxed));
+        self.tickets.lock_recovered().end(ticket, Err(error));
+        ticket
+    }
+
     /// Takes the outcome of the save filed as `ticket`: `None` while in flight, and once taken.
     ///
     /// The last 64 outcomes nobody took are kept.

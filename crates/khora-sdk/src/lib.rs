@@ -154,6 +154,8 @@ pub use khora_infra::telemetry::memory_monitor::MemoryMonitor;
 
 // I/O
 pub use khora_core::asset::{AssetSource, IndexKind, IndexTicket};
+/// The levels a game opens as zones, and the zones it opened.
+pub use khora_core::ecs::ZoneId;
 pub use khora_core::scene::{SceneFile, SerializationGoal};
 /// How long an asset nothing names sleeps before it is freed: an app provides its own in `EngineApp::provide`.
 pub use khora_data::assets::LivenessConfig;
@@ -182,6 +184,7 @@ pub use khora_io::checkpoints::{
 /// bounded reads, walking a tree.
 pub use khora_io::fs;
 pub use khora_io::game_saves::{install_game_saving, GameSaveHub, GameSaveOutcome, SaveEnd};
+pub use khora_io::levels::{AssetLevels, LevelSource};
 pub use khora_io::scene_loads::{install_scene_loading, LoadOutcome, SceneLoadHub};
 pub use khora_io::serialization::{
     read_stamp, stamp_catalog, ReaderStamps, SerializationService, SerializationServiceError,
@@ -195,6 +198,7 @@ pub use khora_io::trust;
 /// The user's folders the engine keeps its files in: `~/.khora`, a game's
 /// data folder.
 pub use khora_io::user_dirs;
+pub use khora_io::zones::{ZoneHub, ZoneRefused, ZoneStage, ZoneState};
 pub use khora_telemetry::MetricsRegistry;
 
 // Mesh type (used by editor ops)

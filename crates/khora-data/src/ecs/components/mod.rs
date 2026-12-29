@@ -28,6 +28,7 @@ mod simulated_transform;
 mod tag;
 mod teleported;
 mod transform;
+mod traveller;
 
 #[doc(hidden)]
 pub use asset_ref::__forms as __asset_ref_forms;
@@ -47,3 +48,4 @@ pub use simulated_transform::*;
 pub use tag::*;
 pub use teleported::*;
 pub use transform::*;
+pub use traveller::*;

@@ -712,6 +712,48 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::GameWorld::first_checkpoint;
     let _: fn(&khora_sdk::GameWorld) -> usize = khora_sdk::GameWorld::checkpoints;
     let _: fn(&khora_sdk::GameWorld) -> bool = khora_sdk::GameWorld::is_returning;
+    let _ = khora_sdk::GameWorld::set_levels;
+    let _ = khora_sdk::GameWorld::open_zone;
+    let _ = khora_sdk::GameWorld::open_zone_as;
+    let _: fn(&mut khora_sdk::GameWorld, khora_sdk::ZoneId) -> bool =
+        khora_sdk::GameWorld::close_zone;
+    let _: fn(&mut khora_sdk::GameWorld, Option<khora_sdk::ZoneId>) -> bool =
+        khora_sdk::GameWorld::set_active_zone;
+    let _: fn(&khora_sdk::GameWorld) -> Option<khora_sdk::ZoneId> =
+        khora_sdk::GameWorld::active_zone;
+    let _: fn(&khora_sdk::GameWorld) -> Vec<khora_sdk::ZoneState> = khora_sdk::GameWorld::zones;
+    let _ = khora_sdk::GameWorld::zone_of;
+    let _ = khora_sdk::GameWorld::move_to_zone;
+    same_type(
+        PhantomData::<khora_sdk::ZoneId>,
+        PhantomData::<khora_sdk::prelude::ecs::ZoneId>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::ZoneHub>,
+        PhantomData::<khora_io::zones::ZoneHub>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::ZoneState>,
+        PhantomData::<khora_io::zones::ZoneState>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::ZoneStage>,
+        PhantomData::<khora_io::zones::ZoneStage>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::ZoneRefused>,
+        PhantomData::<khora_io::zones::ZoneRefused>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::AssetLevels>,
+        PhantomData::<khora_io::levels::AssetLevels>,
+    );
+    let _: PhantomData<dyn khora_sdk::LevelSource> =
+        PhantomData::<dyn khora_io::levels::LevelSource>;
+    same_type(
+        PhantomData::<khora_sdk::prelude::ecs::Traveller>,
+        PhantomData::<khora_data::ecs::Traveller>,
+    );
     same_type(
         PhantomData::<khora_sdk::CheckpointHub>,
         PhantomData::<khora_io::checkpoints::CheckpointHub>,

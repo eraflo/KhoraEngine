@@ -22,7 +22,7 @@
 use crate::ecs::SystemContext;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
-use khora_core::math::{AffineTransform, Mat4, Quaternion, Vec3, Vec4};
+use khora_core::math::{AffineTransform, Mat4, Vec3};
 use khora_core::Runtime;
 
 use crate::ecs::{
@@ -90,7 +90,7 @@ fn handed_back(world: &World, entity: EntityId) -> Option<Transform> {
         None => drawn,
     };
     let authored = world.get::<Transform>(entity)?;
-    decompose(local, authored)
+    Transform::from_mat4(local, authored)
 }
 
 /// Returns the inverse of a parent's world matrix, whatever its size.
@@ -107,49 +107,6 @@ fn inverse_of(parent: Mat4) -> Option<Mat4> {
     let unit = parent * Mat4::from_scale(Vec3::new(1.0 / scale.x, 1.0 / scale.y, 1.0 / scale.z));
     let inverse = unit.affine_inverse()?;
     Some(Mat4::from_scale(Vec3::new(1.0 / scale.x, 1.0 / scale.y, 1.0 / scale.z)) * inverse)
-}
-
-/// Splits `local` into a translation, a rotation and a scale, the mirror
-/// where the author put it.
-///
-/// A mirrored matrix has several decompositions — (1, 1, −1) is also
-/// (−1, 1, 1) after a half turn — and they draw the same. The one kept is the
-/// one with the signs of the entity's own `Transform`, so a mirrored crate set
-/// down keeps the numbers its author typed; the first axis takes the mirror
-/// when those signs differ.
-fn decompose(local: Mat4, authored: &Transform) -> Option<Transform> {
-    let affine = AffineTransform::from(local);
-    let lengths = affine.scale();
-    if !(lengths.min_element() > f32::EPSILON && is_finite(lengths)) {
-        return None;
-    }
-    let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
-    let mut signs = Vec3::new(
-        sign(authored.scale.x),
-        sign(authored.scale.y),
-        sign(authored.scale.z),
-    );
-    let mirrored = local.determinant() < 0.0;
-    if (signs.x * signs.y * signs.z < 0.0) != mirrored {
-        signs = Vec3::new(if mirrored { -1.0 } else { 1.0 }, 1.0, 1.0);
-    }
-    let scale = Vec3::new(
-        lengths.x * signs.x,
-        lengths.y * signs.y,
-        lengths.z * signs.z,
-    );
-    let axis = |column: usize, by: f32| {
-        let c = local.cols[column];
-        Vec4::new(c.x / by, c.y / by, c.z / by, 0.0)
-    };
-    let basis = Mat4::from_cols(
-        axis(0, scale.x),
-        axis(1, scale.y),
-        axis(2, scale.z),
-        Vec4::new(0.0, 0.0, 0.0, 1.0),
-    );
-    let rotation = Quaternion::from_rotation_matrix(&basis).normalize();
-    Some(Transform::new(affine.translation(), rotation, scale))
 }
 
 fn is_finite(v: Vec3) -> bool {

@@ -1,0 +1,88 @@
+<svg id="fig-persistence-zones" class="kp-figure" viewBox="0 0 760 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-zones-title kp-zones-desc">
+  <title id="kp-zones-title">A player leaves a wood for a cave, and finds the wood as it was left</title>
+  <desc id="kp-zones-desc">The world holds the wood, where a tree was felled, and the player. The wood closes: its sheet keeps the felled tree, and the player stays alone in the world. The cave opens beside the player without its own copy of the player. The wood opens again: the level is read, the sheet laid over it, and the tree is still felled.</desc>
+  <style>
+    #fig-persistence-zones { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-zones .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-zones .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-zones .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-zones .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-zones .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-zones .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-zones .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-zones .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-zones .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-zones .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-zones .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-zones .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-zones .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-zones .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-zones-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="390" rx="8"/>
+  <!-- the world, what is kept outside it -->
+  <rect class="kp-panel" x="24" y="24" width="312" height="190" rx="6"/>
+  <text class="kp-station" x="44" y="52">The world</text>
+  <rect class="kp-panel" x="424" y="24" width="312" height="190" rx="6"/>
+  <text class="kp-station" x="444" y="52">Kept outside it</text>
+    <rect class="kp-col-hot" x="44" y="70" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="91">the player, and the bag</text>
+  <g data-on="1 4">
+    <rect class="kp-col" x="44" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="137">wood: tree, felled</text>
+    <rect class="kp-col" x="44" y="162" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="183">wood: rock</text>
+  </g>
+  <g data-on="2">
+    <rect class="kp-gone" x="44" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-gone-text" x="56" y="137">wood, left</text>
+    <path class="kp-flow" d="M316,133 L441,87" marker-end="url(#kp-zones-arrow)"/>
+    <text class="kp-label" x="380" y="84" text-anchor="middle">close</text>
+  </g>
+  <g data-on="3">
+    <rect class="kp-col" x="44" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="137">cave: a pool</text>
+    <rect class="kp-gone" x="44" y="162" width="272" height="34" rx="4"/>
+    <text class="kp-gone-text" x="56" y="183">cave: its own player, not brought</text>
+  </g>
+  <g data-on="2 3">
+    <rect class="kp-col" x="444" y="70" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="91">the wood’s sheet: tree, felled</text>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col" x="444" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="137">the cave’s sheet</text>
+    <path class="kp-flow" d="M424,133 L319,133" marker-end="url(#kp-zones-arrow)"/>
+    <text class="kp-label" x="380" y="122" text-anchor="middle">open</text>
+  </g>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="230" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="260">The wood is open</text>
+    <text class="kp-label" x="44" y="288">The player walks in the wood and fells a tree. The tree and the rock belong to the wood;</text>
+    <text class="kp-label" x="44" y="308">the player and the bag belong to the game.</text>
+    <text class="kp-strong" x="44" y="352">Two sorts of things in one world: the zone’s, and the game’s.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="260">The player leaves, the wood closes</text>
+    <text class="kp-label" x="44" y="288">All that belongs to the wood goes at once. What was done there is written on a sheet,</text>
+    <text class="kp-label" x="44" y="308">off the frame. The player stays, the very same entity, with the bag.</text>
+    <text class="kp-strong" x="44" y="352">The rock was not touched: it is not on the sheet.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="260">The cave opens</text>
+    <text class="kp-label" x="44" y="288">Its level is read off the frame, then its entities join the world. The cave’s author placed</text>
+    <text class="kp-label" x="44" y="308">a player there too, to test it: the game has one already, so that one is not brought.</text>
+    <text class="kp-gold" x="44" y="352">However many levels hold a player, there is one.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="260">The wood opens again</text>
+    <text class="kp-label" x="44" y="288">The level is read, and its sheet laid over it. The tree is on the ground, where it fell.</text>
+    <text class="kp-label" x="44" y="308">If the author moved the rock since, the rock has moved.</text>
+    <text class="kp-gold" x="44" y="352">What the player did, over the level as it is today.</text>
+  </g>
+</svg>

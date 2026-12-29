@@ -24,7 +24,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use khora_core::ecs::EntityReserver;
+use khora_core::asset::AssetUUID;
+use khora_core::ecs::{EntityReserver, ReservationHold, ZoneId};
 use khora_core::event::{Channel, WhenFull};
 use khora_core::lane::Lease;
 use khora_core::scene::SceneFile;
@@ -32,14 +33,19 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::loading::{
-    LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
+    LoadKind, LoadTicket, PreparedLoad, Refile, SceneFetch, SceneLoadRequest, SceneLoading,
+    SceneSource,
 };
 use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::{
-    FollowRequest, LoadCatalog, LoadFailure, Prepared, StampRevisions, StampSource,
+    prepare_with, prepare_zone_with, FollowRequest, LoadCatalog, LoadFailure, Prepared,
+    SceneRecord, StampRevisions, StampSource, ZoneOpening, ZoneSheetRequest,
 };
 
+use crate::levels::LevelSource;
 use crate::serialization::{SerializationService, SerializationServiceError};
+use crate::systems::scene_intake::land_in_turn;
+use crate::zones::{ZoneHub, ZoneRefused};
 
 /// What a scene load filed off the frame came to: what it adapted, or why
 /// it changed nothing.
@@ -86,17 +92,104 @@ pub struct SceneLoadHub {
     tickets: Mutex<Tickets>,
     /// The stamps the world's imprints were laid from.
     revisions: Arc<StampRevisions>,
+    /// The zones the game opened.
+    zones: Arc<ZoneHub>,
+    /// The sheets of the zones left, to be written off the frame.
+    sheets: Channel<ZoneSheetRequest>,
 }
 
 impl SceneLoadHub {
-    fn new(revisions: Arc<StampRevisions>) -> Self {
+    /// Returns a hub with nothing filed, whose loads lay imprints from `revisions`.
+    ///
+    /// For a world no engine runs: a runtime's is installed by [`install_scene_loading`].
+    pub fn new(revisions: Arc<StampRevisions>) -> Self {
         Self {
             requests: Channel::bounded(LOAD_BACKLOG, WhenFull::Reject),
             next: AtomicU64::new(1),
             target: Mutex::new(None),
             tickets: Mutex::new(Tickets::default()),
             revisions,
+            zones: Arc::default(),
+            sheets: Channel::bounded(LOAD_BACKLOG, WhenFull::Reject),
         }
+    }
+
+    /// Returns the zones the game opened.
+    pub fn zones(&self) -> &Arc<ZoneHub> {
+        &self.zones
+    }
+
+    /// Files the opening of `level`, read from `levels`, as `zone`, over what it kept if it was left.
+    ///
+    /// It lands at a frame's boundary, in its turn among the loads filed. The stamps it
+    /// links to are read from `stamps`.
+    ///
+    /// # Errors
+    ///
+    /// [`ZoneRefused::AlreadyOpen`] for a zone open or being opened, and
+    /// [`ZoneRefused::OtherLevel`] for one left that was opened from another level.
+    pub fn open_zone(
+        &self,
+        world: &mut World,
+        zone: ZoneId,
+        level: AssetUUID,
+        levels: Arc<dyn LevelSource>,
+        stamps: Arc<dyn StampSource + Send + Sync>,
+    ) -> Result<LoadTicket, ZoneRefused> {
+        self.zones.check(zone, level)?;
+        self.zones.meet(world);
+        let ticket = self.new_ticket();
+        self.zones.begin(zone, level, ticket);
+        let source = SceneSource::Fetch(Arc::new(LevelFetch { levels, level }));
+        let kind = LoadKind::Zone {
+            zone,
+            level,
+            source,
+        };
+        self.file_as(ticket, world, kind, stamps);
+        Ok(ticket)
+    }
+
+    /// Closes `zone`, keeping what was done in it, or withdraws its opening.
+    ///
+    /// The travellers in it stay, as the game's. Returns `false` for a zone neither open nor
+    /// being opened.
+    pub fn close_zone(
+        &self,
+        world: &mut World,
+        zone: ZoneId,
+        stamps: Arc<dyn StampSource + Send + Sync>,
+    ) -> bool {
+        if let Some(ticket) = self.zones.opening(zone) {
+            self.cancel(ticket);
+            return true;
+        }
+        let Some(sheet) = self.zones.close(world, zone, &self.revisions, stamps) else {
+            return false;
+        };
+        let dropped = self.sheets.dropped();
+        self.sheets.send(sheet.clone());
+        if self.sheets.dropped() != dropped {
+            // Given back past the channel's bound: a zone left is always written.
+            self.sheets.restore(vec![sheet]);
+        }
+        true
+    }
+
+    /// Prepares and lands everything filed, at the call, in a world no engine runs.
+    pub fn land_here(&self, world: &mut World) {
+        self.publish(world);
+        // A load prepared again is filed again: until none is.
+        while !self.requests.is_empty() {
+            let filed = self.requests.drain().into_iter();
+            let prepared = filed.map(|request| self.prepare_leased(request).0);
+            land_in_turn(prepared.collect(), None, world, None, self);
+        }
+        for request in self.sheets.drain() {
+            // One that cannot be written says so itself.
+            let _ = request.sheet.write();
+        }
+        self.zones.release_written(world);
     }
 
     /// Files `kind` to be loaded into `world`, and returns the ticket its outcome lands under.
@@ -110,8 +203,24 @@ impl SceneLoadHub {
         kind: LoadKind,
         stamps: Arc<dyn StampSource + Send + Sync>,
     ) -> LoadTicket {
+        let ticket = self.new_ticket();
+        self.file_as(ticket, world, kind, stamps);
+        ticket
+    }
+
+    fn new_ticket(&self) -> LoadTicket {
+        LoadTicket(self.next.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Files `kind` under `ticket`, as [`file`](Self::file) does.
+    fn file_as(
+        &self,
+        ticket: LoadTicket,
+        world: &mut World,
+        kind: LoadKind,
+        stamps: Arc<dyn StampSource + Send + Sync>,
+    ) {
         self.publish(world);
-        let ticket = LoadTicket(self.next.fetch_add(1, Ordering::Relaxed));
         self.tickets.lock_recovered().pending.insert(ticket);
         let dropped = self.requests.dropped();
         self.requests.send(SceneLoadRequest {
@@ -129,6 +238,12 @@ impl SceneLoadHub {
                 Err(SerializationServiceError::LoadFailed(failed(message))),
             );
         }
+    }
+
+    /// Files `outcome`, of a load done at the call, and returns the ticket it is taken by.
+    pub fn file_done(&self, outcome: LoadOutcome) -> LoadTicket {
+        let ticket = self.new_ticket();
+        self.tickets.lock_recovered().landed.insert(ticket, outcome);
         ticket
     }
 
@@ -158,6 +273,7 @@ impl SceneLoadHub {
             }
             waiting
         };
+        self.zones.end(ticket);
         // Dropped past the lock: its hold gives its ids back.
         drop(withdrawn);
     }
@@ -263,6 +379,7 @@ impl SceneLoadHub {
     ///
     /// Landed once already, it gives this one only if nobody took the first.
     pub(crate) fn land(&self, ticket: LoadTicket, outcome: LoadOutcome) {
+        self.zones.end(ticket);
         let mut tickets = self.tickets.lock_recovered();
         tickets.pending.remove(&ticket);
         tickets.read_at.remove(&ticket);
@@ -287,13 +404,53 @@ impl SceneLoadHub {
     fn target(&self) -> Option<Arc<Target>> {
         self.target.lock_recovered().clone()
     }
+
+    /// Reads and prepares what `request` loads against `catalog`, its ids held by `hold`.
+    fn prepare(
+        &self,
+        request: &SceneLoadRequest,
+        catalog: &LoadCatalog,
+        hold: ReservationHold,
+    ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
+        let stamps = &*request.stamps;
+        match &request.kind {
+            LoadKind::Add(source) | LoadKind::Replace(source) => {
+                let file = Arc::new(read(source)?);
+                SerializationService::prepare_file_with(file, catalog, hold, stamps)
+            }
+            LoadKind::Game { save, level, base } => {
+                let (save, base) = (read(save)?, read(base)?);
+                SerializationService::prepare_game_with(&save, *level, &base, catalog, hold, stamps)
+            }
+            LoadKind::Zone { zone, .. } if self.zones.is_whole(*zone) => {
+                // Put back as it was left: nothing is read, nothing is brought.
+                let nothing = prepare_with(catalog, hold, SceneRecord::default());
+                let nothing = nothing.map_err(SerializationServiceError::LoadFailed)?;
+                Ok((nothing, Vec::new()))
+            }
+            LoadKind::Zone { zone, source, .. } => {
+                let file = Arc::new(read(source)?);
+                let (sheet, had) = self.zones.kept(*zone);
+                let opening = ZoneOpening {
+                    zone: *zone,
+                    file: &file,
+                    sheet: sheet.as_deref(),
+                    had: &had,
+                };
+                let prepared = prepare_zone_with(catalog, hold, opening, stamps);
+                let prepared = prepared.map_err(SerializationServiceError::LoadFailed)?;
+                self.zones.note_read(request.ticket, file, sheet);
+                Ok(prepared)
+            }
+        }
+    }
 }
 
 impl SceneLoading for SceneLoadHub {
     fn prepare_leased(&self, mut request: SceneLoadRequest) -> (PreparedLoad, Option<Lease>) {
         let again = request.clone();
         let ticket = request.ticket;
-        let replaces = !matches!(request.kind, LoadKind::Add(_));
+        let replaces = matches!(request.kind, LoadKind::Replace(_) | LoadKind::Game { .. });
         let refile = Some(Refile {
             requests: self.requests.clone(),
             request: again,
@@ -325,7 +482,7 @@ impl SceneLoading for SceneLoadHub {
         // A fetch or a decoder that panics fails this load alone: its outcome
         // is filed, so the loads filed after it are not held back for it.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            prepare(&request.kind, &target.catalog, hold, &*request.stamps)
+            self.prepare(&request, &target.catalog, hold)
         }))
         .unwrap_or_else(|panic| {
             let why = panic
@@ -366,22 +523,15 @@ impl SceneLoading for SceneLoadHub {
     }
 }
 
-/// Reads and prepares what `kind` loads against `catalog`, its ids held by `hold`.
-fn prepare(
-    kind: &LoadKind,
-    catalog: &LoadCatalog,
-    hold: khora_core::ecs::ReservationHold,
-    stamps: &dyn StampSource,
-) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-    match kind {
-        LoadKind::Add(source) | LoadKind::Replace(source) => {
-            let file = Arc::new(read(source)?);
-            SerializationService::prepare_file_with(file, catalog, hold, stamps)
-        }
-        LoadKind::Game { save, level, base } => {
-            let (save, base) = (read(save)?, read(base)?);
-            SerializationService::prepare_game_with(&save, *level, &base, catalog, hold, stamps)
-        }
+/// A level's scene file, read off the frame.
+struct LevelFetch {
+    levels: Arc<dyn LevelSource>,
+    level: AssetUUID,
+}
+
+impl SceneFetch for LevelFetch {
+    fn fetch(&self) -> Result<Vec<u8>, String> {
+        self.levels.level(self.level)
     }
 }
 
@@ -417,8 +567,9 @@ fn failed(message: String) -> LoadFailure {
 /// Installs in `runtime` a [`SceneLoadHub`], its request channel and its [`SceneLoading`].
 ///
 /// The hub is held as `Arc<SceneLoadHub>` for the hosts that file loads. With it come
-/// the [`StampRevisions`] its loads lay imprints from, a host's own when it
-/// installed one, and the channel their follows are filed on. Replaces nothing installed.
+/// the [`StampRevisions`] its loads lay imprints from, a host's own when it installed one,
+/// and the channels their follows and the sheets of the zones left are filed on. Replaces
+/// nothing installed.
 pub fn install_scene_loading(runtime: &mut Runtime) {
     if runtime.resources.get::<Arc<SceneLoadHub>>().is_some() {
         return;
@@ -428,6 +579,7 @@ pub fn install_scene_loading(runtime: &mut Runtime) {
     let follows = Channel::<FollowRequest>::bounded(1, WhenFull::Reject);
     runtime.resources.insert(follows);
     let hub = Arc::new(SceneLoadHub::new(revisions));
+    runtime.resources.insert(hub.sheets.clone());
     runtime.resources.insert(hub.requests.clone());
     let loading: Arc<dyn SceneLoading> = Arc::clone(&hub) as Arc<dyn SceneLoading>;
     runtime.resources.insert(loading);

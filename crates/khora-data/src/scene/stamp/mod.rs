@@ -61,7 +61,8 @@ use loops::{hung_in, undo_moves};
 pub(super) use membership::laid_in;
 pub use membership::{detach_imprint, imprint_of};
 pub use overrides::{apply_to_stamp, apply_to_stamp_reporting, stamp_world, ImprintOf, StampApply};
-use rekey::{members, moved_record, rekeyed};
+pub(super) use rekey::remap_record;
+use rekey::{members, moved, moved_record, rekeyed};
 pub use revisions::StampRevisions;
 use siblings::{children_of, orders, restore};
 use sources::{AsFiled, ReadOnce};
@@ -401,6 +402,28 @@ pub fn expand_reporting(
     let (expanded, report) = expand_in(record, &ReadOnce::new(stamps), &mut Stack::new())?;
     let report = about_what_loads(&expanded, report);
     Ok((expanded, report))
+}
+
+/// Returns where each member of the imprints `record` links to goes, their roots gone where `to` says.
+///
+/// A member that `known` knows goes there, with the imprint it roots, if it does.
+///
+/// # Errors
+/// A missing stamp, or one that contains itself.
+pub(super) fn members_moved(
+    record: &SceneRecord,
+    to: impl Fn(PersistentId) -> PersistentId,
+    known: impl Fn(PersistentId) -> Option<PersistentId>,
+    stamps: &dyn StampSource,
+) -> Result<HashMap<PersistentId, PersistentId>, LoadFailure> {
+    let stamps = ReadOnce::new(stamps);
+    let mut all = HashMap::new();
+    for ImprintRecord { stamp, root, .. } in &record.imprints {
+        let place = (*root, to(*root));
+        let mut stack = Stack::new();
+        moved(*stamp, place, &known, &stamps, &mut stack, &mut all)?;
+    }
+    Ok(all)
 }
 
 /// Returns `record` with each outermost imprint written as a link and its differences.

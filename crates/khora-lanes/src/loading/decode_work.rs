@@ -54,7 +54,7 @@ pub struct DecodeWork;
 impl Work for DecodeWork {
     type Family = LoadingFamily;
     const NAME: &'static str = "decodes";
-    const AFTER: &'static [&'static str] = &["saves"];
+    const AFTER: &'static [&'static str] = &["saves", "zone sheets"];
     type Inputs<'f> = DecodeInputs<'f>;
     type Outputs = DecodeOutputs;
 

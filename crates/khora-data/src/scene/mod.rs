@@ -56,6 +56,7 @@ pub mod snapshot;
 mod staged_declared;
 mod staged_value;
 pub mod stamp;
+pub mod zone;
 
 pub use component_registration::*;
 pub use material_registration::*;
@@ -92,3 +93,4 @@ pub use stamp::{
     HeldStamps, ImprintOf, LaidStamps, NoStamps, PreparedFollow, StampApply, StampAsset,
     StampCatalog, StampLibrary, StampRevisions, StampSource,
 };
+pub use zone::{prepare_zone_with, ZoneOpening, ZoneSheet, ZoneSheetRequest};

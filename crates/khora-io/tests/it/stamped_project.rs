@@ -190,7 +190,7 @@ impl Engine {
         }
     }
 
-    fn library(&self) -> Arc<dyn StampSource + Send + Sync> {
+    pub(super) fn library(&self) -> Arc<dyn StampSource + Send + Sync> {
         Arc::clone(&self.stamps) as _
     }
 

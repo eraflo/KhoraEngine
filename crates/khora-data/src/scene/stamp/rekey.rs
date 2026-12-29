@@ -101,21 +101,32 @@ pub(super) fn slots(
     Ok(())
 }
 
-/// Returns the re-keying that moves an imprint of `stamp` from `from` to `to`.
+/// Adds to `map` the re-keying that moves an imprint of `stamp` from `from` to `to`.
+///
+/// A member that `known` knows goes under that id instead, and the members of the imprint
+/// it roots, if it does, within it.
 pub(super) fn moved(
     stamp: AssetUUID,
-    from: PersistentId,
-    to: PersistentId,
+    (from, to): (PersistentId, PersistentId),
+    known: &dyn Fn(PersistentId) -> Option<PersistentId>,
     stamps: &dyn StampSource,
     stack: &mut Stack,
-) -> Result<HashMap<PersistentId, PersistentId>, LoadFailure> {
-    let old = members(stamp, from, stamps, stack)?;
-    let new: HashMap<Vec<PersistentId>, PersistentId> =
-        members(stamp, to, stamps, stack)?.into_iter().collect();
-    Ok(old
-        .into_iter()
-        .filter_map(|(path, id)| new.get(&path).map(|moved| (id, *moved)))
-        .collect())
+    map: &mut HashMap<PersistentId, PersistentId>,
+) -> Result<(), LoadFailure> {
+    let record = read_stamp(stamp, stamps, stack)?;
+    let stamp_root = record.entities[0];
+    let place = |id: PersistentId| {
+        let was = rekeyed(id, stamp_root, from);
+        let own = (id != stamp_root).then(|| known(was)).flatten();
+        (was, own.unwrap_or_else(|| rekeyed(id, stamp_root, to)))
+    };
+    map.extend(record.entities.iter().map(|id| place(*id)));
+    stack.push(stamp);
+    for nested in &record.imprints {
+        moved(nested.stamp, place(nested.root), known, stamps, stack, map)?;
+    }
+    stack.pop();
+    Ok(())
 }
 
 /// Returns `value` with every entity it refers to re-keyed through `map`.
@@ -183,7 +194,7 @@ pub(super) fn remap_ids(
 /// Returns `record` with every entity it names re-keyed through `map`.
 ///
 /// That covers its ids, its references, its imprints' roots and their differences.
-pub(super) fn remap_record(
+pub(in crate::scene) fn remap_record(
     record: &SceneRecord,
     map: &HashMap<PersistentId, PersistentId>,
 ) -> SceneRecord {
@@ -287,8 +298,8 @@ pub(super) fn moved_record(
     for imprint in &record.imprints {
         let to = map.get(&imprint.root).copied().unwrap_or(imprint.root);
         if to != imprint.root {
-            let members = moved(imprint.stamp, imprint.root, to, stamps, stack)?;
-            map.extend(members);
+            let place = (imprint.root, to);
+            moved(imprint.stamp, place, &|_| None, stamps, stack, map)?;
         }
     }
     Ok(remap_record(record, map))

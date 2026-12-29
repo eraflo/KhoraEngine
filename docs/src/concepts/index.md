@@ -32,7 +32,7 @@ family of lanes in `khora-lanes`:
 
 - [Rendering](./rendering.md) · [Physics](./physics.md) · [Audio](./audio.md) · [UI](./ui.md)
 - [Assets](./assets.md) · [Residency](./residency.md) — an asset's copy kept where a device can use it
-- [Serialization](./serialization.md) · [Scenes and game saves](./saves.md) · [Stamps](./stamps.md) · [Telemetry](./telemetry.md)
+- [Serialization](./serialization.md) · [Scenes and game saves](./saves.md) · [Zones](./zones.md) · [Stamps](./stamps.md) · [Telemetry](./telemetry.md)
 
 And one that is not a subsystem but guards them all: [Trust](./trust.md) — what a project you did not make may do, and how its files are checked.
 

@@ -874,6 +874,12 @@ resumable: never in a scene or a snapshot, kept by a game save. Behaviors and
 systems take their turns in one list, by module path, then source order. See
 [Scripting](../concepts/scripting/behaviors-and-systems.md#a-system-at-a-glance).
 
+### Traveller
+
+An entity that goes from level to level, such as the player: it stays in the world as a
+[zone](#zone) closes, and no level brings a second of its name. See
+[Zones](../concepts/zones.md#travellers).
+
 ### Trust / trust layer
 
 How much the engine trusts a file it reads (`khora_io::trust::Trust`): `Engine`
@@ -922,7 +928,7 @@ waiting, and how units are done. A family's lanes read every kind through one
 (`WorkOutputs<F>`); the kinds go in the order their `AFTER` gives. Each kind's
 fields are declared as the lane's own, so the family's
 [contention](#contention) stays derived. The `loading` family's kinds: project
-indexes, scene loads, script compiles, asset decodes, device copies. See
+indexes, scene loads, script compiles, game saves, zones left, asset decodes, device copies. See
 [Add a family](../how-to/add-a-family.md#kinds-of-work-added-by-registration).
 
 ### Watchdog (Ergon)
@@ -936,6 +942,11 @@ any other reason, adds nothing; resuming from an `await` restarts the count). At
 `WATCHDOG_FAULT` (60 s) the instance faults like any fault — disabled until an
 edit to its module. The count is saved with the body. See
 [Scripting](../concepts/scripting/turns.md#a-body-that-never-finishes).
+
+### Zone
+
+A level opened in the running world, beside others: closed, it keeps how it differs from its
+level; opened again, it is as it was left. See [Zones](../concepts/zones.md).
 
 ---
 

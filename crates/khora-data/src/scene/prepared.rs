@@ -14,11 +14,12 @@
 
 //! A load read and checked, waiting to be committed.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
-use khora_core::ecs::{PersistentId, ReservationHold};
+use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
 use super::component_registration::{Kept, PendingComponent};
 use super::record::LoadReport;
@@ -62,6 +63,8 @@ pub struct Prepared {
     pub(super) source: Option<Source>,
     /// The stamps a snapshot's imprints were laid from.
     pub(super) stamps: Vec<(AssetUUID, SceneRecord)>,
+    /// The zone it opens, `None` for a load of no zone.
+    pub(super) lands: Option<Lands>,
 }
 
 impl Prepared {
@@ -88,6 +91,15 @@ impl Prepared {
     /// Takes those [`stamps`](Self::stamps) out, for the load to commit without them.
     pub fn take_stamps(&mut self) -> Vec<(AssetUUID, SceneRecord)> {
         std::mem::take(&mut self.stamps)
+    }
+
+    /// Returns whether it opens `zone`, bringing the travellers of its level that `had` does
+    /// not hold, and those alone.
+    pub fn opens(&self, zone: ZoneId, had: &BTreeSet<PersistentId>) -> bool {
+        self.lands.as_ref().is_some_and(|lands| {
+            let is_new = lands.brought.iter().all(|one| !had.contains(one));
+            lands.zone == zone && is_new && lands.left.iter().all(|one| had.contains(one))
+        })
     }
 
     /// Records what the load was read from, to prepare it again should its
@@ -117,6 +129,16 @@ pub(super) struct PreparedPage {
     pub(super) signature: Vec<ComponentKey>,
     /// Each row's entity and its values, one per signature component.
     pub(super) rows: Vec<(EntityId, StagedRow)>,
+}
+
+/// The zone a load opens, and its level's travellers.
+#[derive(Clone)]
+pub(super) struct Lands {
+    pub(super) zone: ZoneId,
+    /// Those it brings.
+    pub(super) brought: Vec<PersistentId>,
+    /// Those it does not, which the game has had.
+    pub(super) left: Vec<PersistentId>,
 }
 
 /// One row's values, staged: a value per component of its page.

@@ -32,6 +32,7 @@ use khora_data::scene::loading::{LoadTicket, SceneLoadRequest};
 use khora_data::scene::HeldStamps;
 
 use crate::scene_loads::SceneLoadHub;
+use crate::zones::{ZoneHub, Zones};
 
 pub use checkpoint::Checkpoint;
 pub use config::CheckpointConfig;
@@ -44,6 +45,8 @@ pub use refused::CheckpointRefused;
 pub struct CheckpointHub {
     /// The loads a return waits for; `None` when no engine runs the world.
     loads: Option<Arc<SceneLoadHub>>,
+    /// The zones kept with each checkpoint.
+    zones: Arc<ZoneHub>,
     // Whole after every write: read through the poison.
     state: Mutex<State>,
 }
@@ -57,10 +60,19 @@ impl CheckpointHub {
             config,
             ..State::default()
         };
+        let zones = loads.as_ref().map(|loads| Arc::clone(loads.zones()));
         Self {
+            zones: zones.unwrap_or_default(),
             loads,
             state: Mutex::new(state),
         }
+    }
+
+    /// Returns the hub keeping `zones` with each checkpoint, and putting them back on a return.
+    ///
+    /// One given loads keeps theirs already.
+    pub fn with_zones(self, zones: Arc<ZoneHub>) -> Self {
+        Self { zones, ..self }
     }
 
     /// Bounds the checkpoints by `config` from now on; those laid stay.
@@ -153,7 +165,7 @@ impl CheckpointHub {
         let beside = state.beside.get(&sheet);
         Some(Checkpoint {
             photo,
-            stamps: beside.map(|beside| beside.stamps.clone()),
+            stamps: beside.and_then(|beside| beside.stamps.clone()),
         })
     }
 
@@ -223,20 +235,19 @@ impl CheckpointHub {
 
     /// Lays a checkpoint on `world`, asked for before the load of ticket `asked` was filed.
     fn lay_now(&self, world: &mut World, asked: Option<LoadTicket>) {
-        let beside = self.loads.as_ref().map(|loads| {
-            let mut in_flight = loads.in_flight();
-            // Filed since: not of the moment laid, though in flight now.
-            if let Some(asked) = asked {
-                in_flight.split_off(&asked);
-            }
-            Beside {
-                stamps: loads.revisions().held_now(),
-                in_flight,
-            }
-        });
+        let loads = self.loads.as_ref();
+        let mut in_flight = loads.map(|loads| loads.in_flight()).unwrap_or_default();
+        // Filed since: not of the moment laid, though in flight now.
+        if let Some(asked) = asked {
+            in_flight.split_off(&asked);
+        }
+        let beside = Beside {
+            stamps: loads.map(|loads| loads.revisions().held_now()),
+            in_flight,
+            zones: self.zones.known(),
+        };
         let sheet = world.lay_sheet();
-        let mut state = self.state.lock_recovered();
-        state.beside.extend(beside.map(|beside| (sheet, beside)));
+        self.state.lock_recovered().beside.insert(sheet, beside);
     }
 
     fn keep_now(&self, world: &mut World) {
@@ -258,7 +269,8 @@ impl CheckpointHub {
         let Some((sheet, _)) = world.laid_sheets().next_back() else {
             return;
         };
-        let (stamps, landed) = self.state.lock_recovered().taken_back(sheet);
+        let (beside, landed) = self.state.lock_recovered().taken_back(sheet);
+        let (stamps, zones) = beside.map_or_else(Default::default, |b| (b.stamps, b.zones));
         if let Some(loads) = &self.loads {
             if let Some(stamps) = stamps {
                 loads.revisions().put_back(&stamps);
@@ -267,6 +279,9 @@ impl CheckpointHub {
                 loads.file_again(request);
             }
         }
+        let loads = self.loads.as_ref();
+        let is_pending = |ticket| loads.is_some_and(|loads| loads.is_pending(ticket));
+        let left_since = self.zones.go_back(zones, is_pending);
         // What was sent since belongs to no moment any more.
         if let Some(runtime) = runtime {
             discard_session_mail(runtime);
@@ -282,6 +297,7 @@ impl CheckpointHub {
                 report.lost.len()
             );
         }
+        left_since.forget(world);
     }
 }
 
@@ -297,15 +313,14 @@ struct State {
 }
 
 impl State {
-    /// Returns the stamps held when `sheet` was laid, and takes the loads in flight then
-    /// that landed since.
-    fn taken_back(&mut self, sheet: SheetId) -> (Option<HeldStamps>, Vec<SceneLoadRequest>) {
+    /// Returns what went with `sheet`, and takes the loads in flight then that landed since.
+    fn taken_back(&mut self, sheet: SheetId) -> (Option<Beside>, Vec<SceneLoadRequest>) {
         let Some(beside) = self.beside.get(&sheet) else {
             return (None, Vec::new());
         };
         let landed = beside.in_flight.iter();
         let landed = landed.filter_map(|ticket| self.landed.remove(ticket));
-        (Some(beside.stamps.clone()), landed.collect())
+        (Some(beside.clone()), landed.collect())
     }
 }
 
@@ -324,11 +339,13 @@ enum Gesture {
 }
 
 /// What goes with a checkpoint outside the world.
+#[derive(Clone)]
 struct Beside {
-    /// The stamps the world's imprints were laid from.
-    stamps: HeldStamps,
+    /// The stamps the world's imprints were laid from; `None` without loads.
+    stamps: Option<HeldStamps>,
     /// The scene loads filed and not landed.
     in_flight: BTreeSet<LoadTicket>,
+    zones: Zones,
 }
 
 /// Installs in `runtime` a [`CheckpointHub`], as `Arc<CheckpointHub>`.

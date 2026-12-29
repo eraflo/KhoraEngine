@@ -546,7 +546,8 @@ already gone is logged and skipped. `OnDespawn` is the behavior's goodbye:
 - an `OnDespawn` cut short by fuel or waiting on an `await` is never resumed,
   and one that faults leaves nothing;
 - an instance that left the script family's scope, or whose entity left while
-  scripts were off, is forgotten without a goodbye.
+  scripts were off or [with its zone](../concepts/zones.md), is forgotten
+  without a goodbye.
 
 ## Reading components
 

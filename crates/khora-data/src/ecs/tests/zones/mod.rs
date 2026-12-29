@@ -22,6 +22,7 @@ mod held_ids;
 mod hierarchy;
 mod identities;
 mod layouts;
+mod leaving;
 mod moves_cut_short;
 mod pages;
 mod panicking_values;
@@ -29,6 +30,7 @@ mod random_play;
 mod regrouping;
 mod shrunk_pages;
 mod taken_out;
+mod travellers;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

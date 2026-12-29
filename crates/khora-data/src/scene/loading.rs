@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
-use khora_core::ecs::ReservationHold;
+use khora_core::ecs::{ReservationHold, ZoneId};
 use khora_core::event::{Channel, Supersedes};
 use khora_core::lane::{Lease, Staged};
 
@@ -74,6 +74,15 @@ pub enum LoadKind {
         level: AssetUUID,
         /// That level's scene file.
         base: SceneSource,
+    },
+    /// Opens a level as a zone, beside what the world holds.
+    Zone {
+        /// The zone it opens as.
+        zone: ZoneId,
+        /// The level it is opened from.
+        level: AssetUUID,
+        /// That level's scene file.
+        source: SceneSource,
     },
 }
 

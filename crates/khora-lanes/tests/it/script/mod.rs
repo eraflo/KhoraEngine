@@ -70,3 +70,4 @@ mod watchdog_timers;
 mod withdrawn_modules;
 mod world_gone_back;
 mod writes_earlier_in_the_frame;
+mod zone_left;

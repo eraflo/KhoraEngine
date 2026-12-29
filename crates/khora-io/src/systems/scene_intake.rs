@@ -17,10 +17,11 @@
 
 use std::sync::Arc;
 
+use khora_core::ecs::ZoneId;
 use khora_core::lane::{OutputDeck, Reserve, Staged};
 use khora_core::Runtime;
 use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
-use khora_data::scene::loading::{LoadTicket, PreparedLoad};
+use khora_data::scene::loading::{LoadKind, LoadTicket, PreparedLoad, SceneLoadRequest};
 use khora_data::scene::record::LoadReport;
 use khora_data::scene::{Identity, LoadFailure};
 
@@ -38,6 +39,7 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
         return;
     };
     hub.publish(world);
+    hub.zones().release_written(world);
     let checkpoints = runtime.resources.get::<Arc<CheckpointHub>>();
     let reserve = runtime.look_up::<Reserve>();
     let mut prepared = reserve.map_or_else(Vec::new, |reserve| reserve.take::<PreparedLoad>());
@@ -45,7 +47,13 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
         // A return waits for the loads filed before it, and holds back those
         // filed after it.
         let until = checkpoints.and_then(|checkpoints| checkpoints.next_return());
-        land_in_turn(std::mem::take(&mut prepared), until, world, runtime, hub);
+        land_in_turn(
+            std::mem::take(&mut prepared),
+            until,
+            world,
+            checkpoints,
+            hub,
+        );
         let (Some(checkpoints), Some(until)) = (checkpoints, until) else {
             return;
         };
@@ -58,14 +66,15 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
 }
 
 /// Commits `prepared` and the loads waiting whose turn came, up to the one of ticket `until`.
-fn land_in_turn(
+///
+/// Each landed is noted for `checkpoints`: a return may load it again.
+pub(crate) fn land_in_turn(
     prepared: Vec<PreparedLoad>,
     until: Option<LoadTicket>,
     world: &mut World,
-    runtime: &Runtime,
+    checkpoints: Option<&Arc<CheckpointHub>>,
     hub: &SceneLoadHub,
 ) {
-    let checkpoints = runtime.resources.get::<Arc<CheckpointHub>>();
     // In the order the loads were filed, whatever order they were prepared
     // in: one prepared again holds back those filed after it.
     let mut turn = hub.in_turn(prepared, until).into_iter();
@@ -93,24 +102,36 @@ fn land_in_turn(
 /// Commits `load` into `world`, and returns the ticket and the outcome to file.
 ///
 /// `None` when it was filed again: prepared against components the world
-/// changed since, or stamps the world's imprints have left.
+/// changed since, stamps the world's imprints have left, or a zone that is to open otherwise.
 fn land(
     load: PreparedLoad,
     world: &mut World,
     hub: &SceneLoadHub,
 ) -> Option<(LoadTicket, LoadOutcome)> {
     let ticket = load.ticket;
+    let zone = load
+        .refile
+        .as_ref()
+        .and_then(|refile| zone_of(&refile.request));
+    if let Some(zone) = zone {
+        let zones = hub.zones();
+        if zones.opening(zone) != Some(ticket) {
+            let message =
+                "the zone is there already, is kept over another level, or was not asked for"
+                    .to_owned();
+            return Some((ticket, Err(load_failed(message))));
+        }
+        if load.outcome.is_ok() && zones.put_back_whole(world, zone, hub.revisions()) {
+            return Some((ticket, Ok(LoadReport::default())));
+        }
+        zones.meet(world);
+    }
     let (prepared, left_out) = match load.outcome {
         Ok(prepared) => prepared,
-        Err(message) => {
-            let failure = LoadFailure {
-                message,
-                report: LoadReport::default(),
-            };
-            return Some((ticket, Err(SerializationServiceError::LoadFailed(failure))));
-        }
+        Err(message) => return Some((ticket, Err(load_failed(message)))),
     };
-    let is_current = prepared.is_current(world) && !hub.is_outdated(ticket);
+    let suits = zone.is_none_or(|zone| hub.zones().suits(zone, &prepared));
+    let is_current = suits && prepared.is_current(world) && !hub.is_outdated(ticket);
     if prepared.is_for(world) && !is_current {
         // Prepared again off the frame rather than on it, and never after a
         // replace emptied the world.
@@ -123,15 +144,35 @@ fn land(
         .abandon();
         return None;
     }
-    let mut report = if load.replaces && prepared.is_for(world) {
+    let is_for_it = prepared.is_for(world);
+    let mut report = if load.replaces && is_for_it {
+        hub.zones().forget_all(world);
         let revisions = hub.revisions();
         SerializationService::replace_with(prepared, world, |stamps| revisions.restore(stamps))
     } else {
         // A load prepared for another world adds nothing and says so.
         prepared.commit(world, Identity::Keep).report
     };
+    if let Some(zone) = zone.filter(|_| is_for_it) {
+        hub.zones().open(world, zone);
+    }
     report.entries.extend(left_out);
     Some((ticket, Ok(report)))
+}
+
+/// Returns the zone `request` opens, if it opens one.
+fn zone_of(request: &SceneLoadRequest) -> Option<ZoneId> {
+    match request.kind {
+        LoadKind::Zone { zone, .. } => Some(zone),
+        _ => None,
+    }
+}
+
+fn load_failed(message: String) -> SerializationServiceError {
+    SerializationServiceError::LoadFailed(LoadFailure {
+        message,
+        report: LoadReport::default(),
+    })
 }
 
 fn scene_intake_system(

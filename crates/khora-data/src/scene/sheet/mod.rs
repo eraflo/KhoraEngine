@@ -33,7 +33,7 @@ mod trait_column;
 pub use super::record::Digest;
 pub(super) use child_order::{place, placed_among, places};
 pub use child_order::{ChildOrder, Placed};
-pub(super) use compose::{about, is_broken, refuse};
+pub(super) use compose::{about, is_broken, refuse, Apart};
 pub(super) use hierarchy::{named_by, undo_loops, PARENT};
 pub use leaf_path::{LeafPath, LeafStep};
 pub use leaves::steps_to_leaf;

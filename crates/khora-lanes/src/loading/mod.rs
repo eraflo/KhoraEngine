@@ -29,6 +29,7 @@ mod rush;
 mod save_work;
 mod scene_work;
 mod work;
+mod zone_sheet_work;
 
 pub use compile_work::*;
 pub use decode_work::*;
@@ -40,3 +41,4 @@ pub use paced::*;
 pub use rush::*;
 pub use save_work::*;
 pub use scene_work::*;
+pub use zone_sheet_work::*;

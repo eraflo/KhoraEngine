@@ -43,6 +43,7 @@ fn same_type<T: ?Sized>(_: PhantomData<T>, _: PhantomData<T>) {}
 fn same_item<T>(_: &T, _: &T) {}
 
 fn is_send<T: Send>() {}
+fn is_sync<T: Sync>() {}
 fn is_clone<T: Clone>() {}
 fn is_copy<T: Copy>() {}
 fn is_debug<T: std::fmt::Debug + ?Sized>() {}
@@ -103,6 +104,7 @@ mod every_pub_mod {
     use khora_data::scene::record as _;
     use khora_data::scene::shape as _;
     use khora_data::scene::sheet as _;
+    use khora_data::scene::zone as _;
     use khora_data::ui as _;
     use khora_data::ui::components as _;
     use khora_data::ui::image_atlas as _;
@@ -1522,6 +1524,14 @@ fn module_ecs_paths_still_resolve() {
     is_copy::<khora_data::ecs::Teleported>();
     is_debug::<khora_data::ecs::Teleported>();
     is_default::<khora_data::ecs::Teleported>();
+    let _ = type_name::<khora_data::ecs::Traveller>();
+    let _ = |traveller: khora_data::ecs::Traveller| -> String { traveller.name };
+    let _ = khora_data::ecs::Traveller::id;
+    is_clone::<khora_data::ecs::Traveller>();
+    is_component::<khora_data::ecs::Traveller>();
+    is_debug::<khora_data::ecs::Traveller>();
+    is_default::<khora_data::ecs::Traveller>();
+    is_eq::<khora_data::ecs::Traveller>();
     let _ = type_name::<khora_data::ecs::Transform>();
     let _ = transform_fields as fn(&khora_data::ecs::Transform);
     let _ = khora_data::ecs::Transform::new;
@@ -1784,6 +1794,16 @@ fn module_ecs_paths_still_resolve() {
     let _ = khora_data::ecs::DetachedZone::entities;
     let _: fn(&khora_data::ecs::DetachedZone) -> khora_data::ecs::WorldPhoto =
         khora_data::ecs::DetachedZone::to_world;
+    let _: fn(
+        &khora_data::ecs::World,
+    ) -> Vec<(
+        khora_core::ecs::entity::EntityId,
+        khora_core::ecs::PersistentId,
+    )> = khora_data::ecs::World::travellers;
+    let _: fn(
+        &mut khora_data::ecs::World,
+        khora_core::ecs::ZoneId,
+    ) -> Vec<khora_core::ecs::entity::EntityId> = khora_data::ecs::World::let_travellers_off;
     let _ = khora_data::ecs::World::spawn::<khora_data::ecs::Transform>;
     let _ = khora_data::ecs::World::try_spawn::<khora_data::ecs::Transform>;
     let _ = khora_data::ecs::World::contains;
@@ -2584,6 +2604,7 @@ fn save_error_variants(x: &khora_data::scene::SaveError) {
         khora_data::scene::SaveError::Unguarded(..) => {}
         khora_data::scene::SaveError::Base(..) => {}
         khora_data::scene::SaveError::Stamp(..) => {}
+        khora_data::scene::SaveError::Zones => {}
     }
 }
 
@@ -2710,6 +2731,50 @@ fn module_scene_save_paths_still_resolve() {
     let _ = khora_data::scene::read_save_file;
     let _ = scene_file_read_error_save_variants as fn(&khora_data::scene::SceneFileReadError);
     let _ = khora_data::scene::ComponentRegistration::is_resumed;
+}
+
+#[test]
+fn every_zone_path_is_public() {
+    same_type(
+        PhantomData::<khora_data::scene::ZoneSheet>,
+        PhantomData::<khora_data::scene::zone::ZoneSheet>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::ZoneSheetRequest>,
+        PhantomData::<khora_data::scene::zone::ZoneSheetRequest>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::ZoneOpening<'static>>,
+        PhantomData::<khora_data::scene::zone::ZoneOpening<'static>>,
+    );
+    is_send::<khora_data::scene::ZoneSheet>();
+    is_sync::<khora_data::scene::ZoneSheet>();
+    let _ = khora_data::scene::ZoneSheet::of;
+    let _ = khora_data::scene::ZoneSheet::level;
+    let _: fn(&khora_data::scene::ZoneSheet) -> Result<(), String> =
+        khora_data::scene::ZoneSheet::write;
+    let _ = khora_data::scene::ZoneSheet::is_written;
+    let _: fn(&khora_data::scene::ZoneSheet) -> Option<String> =
+        khora_data::scene::ZoneSheet::problem;
+    let _: fn(&khora_data::scene::ZoneSheet) -> Vec<khora_data::scene::record::ReportEntry> =
+        khora_data::scene::ZoneSheet::left_out;
+    is_clone::<khora_data::scene::ZoneSheetRequest>();
+    is_debug::<khora_data::scene::ZoneSheetRequest>();
+    let _ = |request: &khora_data::scene::ZoneSheetRequest| {
+        let _ = (&request.zone, &request.entities, &request.sheet);
+    };
+    let _ = |opening: &khora_data::scene::ZoneOpening<'_>| {
+        let _ = (&opening.zone, &opening.file, &opening.sheet, &opening.had);
+    };
+    let _ = khora_data::scene::prepare_zone_with;
+    let _ = |kind: khora_data::scene::loading::LoadKind| match kind {
+        khora_data::scene::loading::LoadKind::Zone {
+            zone,
+            level,
+            source,
+        } => Some((zone, level, source)),
+        _ => None,
+    };
 }
 
 #[test]
@@ -3180,6 +3245,8 @@ fn derive_generated_mirrors_still_resolve() {
     is_from::<khora_data::ecs::Tag, khora_data::ecs::SerializableTag>();
     let _ = type_name::<khora_data::ecs::SerializableTeleported>();
     is_from::<khora_data::ecs::Teleported, khora_data::ecs::SerializableTeleported>();
+    let _ = type_name::<khora_data::ecs::SerializableTraveller>();
+    is_from::<khora_data::ecs::Traveller, khora_data::ecs::SerializableTraveller>();
     let _ = type_name::<khora_data::ecs::SerializableTransform>();
     is_from::<khora_data::ecs::Transform, khora_data::ecs::SerializableTransform>();
     let _ = type_name::<khora_data::ui::components::SerializableUiNode>();

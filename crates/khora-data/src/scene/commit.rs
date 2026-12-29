@@ -54,7 +54,20 @@ impl Prepared {
     /// Never fails: a load prepared for another world, or one that fails when
     /// prepared again against changed components, adds nothing and reports
     /// `NotLoaded`.
-    pub fn commit(self, world: &mut World, identity: Identity) -> Applied {
+    ///
+    /// An opening lands in its zone, and its level's travellers are let off it.
+    pub fn commit(mut self, world: &mut World, identity: Identity) -> Applied {
+        let Some(lands) = self.lands.take() else {
+            return self.commit_here(world, identity);
+        };
+        let zone = lands.zone;
+        let applied = world.made_in(Some(zone), |world| self.commit_here(world, identity));
+        world.let_travellers_off(zone);
+        applied
+    }
+
+    /// Adds everything the load read to the active zone.
+    fn commit_here(self, world: &mut World, identity: Identity) -> Applied {
         // Ids another world's reserver holds name nothing here — maybe this
         // world's own live entities: the load adds nothing.
         if !self.hold.is_over(&world.reserver()) {

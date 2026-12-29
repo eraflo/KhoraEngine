@@ -47,6 +47,7 @@ impl World {
             load_catalog: Mutex::new(None),
             laid: Vec::new(),
             returned_at: self.returned_at,
+            departures: Default::default(),
         })
     }
 }

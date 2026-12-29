@@ -49,6 +49,8 @@ pub enum SaveError {
     Base(String),
     /// A stamp an imprint links to could not be read.
     Stamp(String),
+    /// The game opened levels as zones, and a save holds one level.
+    Zones,
 }
 
 impl std::fmt::Display for SaveError {
@@ -59,6 +61,10 @@ impl std::fmt::Display for SaveError {
             Self::Encoding(error) => write!(f, "{error}"),
             Self::Base(error) => write!(f, "the scene the save is taken against: {error}"),
             Self::Stamp(error) => write!(f, "{error}"),
+            Self::Zones => write!(
+                f,
+                "the game opened levels as zones, and a save holds one level"
+            ),
             Self::Unguarded(component) => write!(
                 f,
                 "`{component}` has a schema no fingerprint can guard: it cannot be snapshotted"

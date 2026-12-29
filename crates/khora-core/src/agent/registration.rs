@@ -142,6 +142,15 @@ pub fn check_registrations_in(
         agents.push((registration.agent, registration.family_name));
     }
 
+    // Before what the lanes read: a family that never runs is why a slot has no writer,
+    // and is what is named, whichever of the two is registered first.
+    for registration in registrations {
+        let (family, phase) = (registration.family_name, registration.phase);
+        if phase != ExecutionPhase::BACKGROUND && !phase_order.contains(&phase) {
+            return Err(BootError::PhaseNotRun { family, phase });
+        }
+    }
+
     // Each family's lanes that run on this device, built once.
     let menus: Vec<Vec<Box<dyn AnyLane>>> = registrations
         .iter()
@@ -164,12 +173,6 @@ pub fn check_registrations_in(
             super::background_checks::check_background(family, lanes)?;
         } else {
             super::background_checks::check_nothing_staged(family, lanes)?;
-        }
-        if !background && !phase_order.contains(&registration.phase) {
-            return Err(BootError::PhaseNotRun {
-                family,
-                phase: registration.phase,
-            });
         }
         if registration.fixed_step.is_some_and(|step| step.is_zero()) {
             return Err(BootError::ZeroFixedStep { family });

@@ -125,6 +125,7 @@ impl DetachedZone {
             load_catalog: Mutex::new(None),
             laid: Vec::new(),
             returned_at: Default::default(),
+            departures: Default::default(),
         })
     }
 }
@@ -167,7 +168,9 @@ impl World {
         }
         let number = NEXT_TAKEN.fetch_add(1, Ordering::Relaxed);
         if !people.is_empty() {
-            self.entities.take_out(number, zone, leaving.into());
+            let leaving: Arc<[EntityId]> = leaving.into();
+            self.departures.note(number, Arc::clone(&leaving));
+            self.entities.take_out(number, zone, leaving);
         }
         let mut pages = copies;
         for page_id in self.pages_of_zone(zone) {
@@ -235,6 +238,7 @@ impl World {
         }
         let living = people.iter().map(|one| (one.entity, one.rows));
         self.entities.put_in(zone.number, zone.zone, living);
+        self.departures.cancel(zone.number);
         self.note_returned(zone.zone, &people, &whole, !onto.is_empty());
         // Last, with the pages joined to others: a value whose drop panics leaves all in place.
         drop(pages);

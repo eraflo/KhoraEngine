@@ -249,7 +249,7 @@ beside it. An entity is of one zone, or of the game itself, like the hero, and
 `World::zone_of` tells which. A zone leaves the world all at once
 (`World::take_zone_out`), comes back as it was (`put_zone_in`), or is dropped for good
 (`forget_zone`). While it is out, its entities' ids are held back, so nothing else takes
-them.
+them. A game does not call these: it [opens and closes levels](./zones.md), which does.
 
 Which zone an entity is of follows from how it came:
 

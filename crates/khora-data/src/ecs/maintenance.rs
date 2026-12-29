@@ -65,6 +65,7 @@ impl EcsMaintenance {
     ///
     /// Pages beyond the budget wait for the next frame; queries skip orphan rows meanwhile.
     pub fn tick(&mut self, world: &mut World) {
+        world.age_departures();
         world.regroup_zones(REGROUPED_ROWS);
         self.last_compacted_count = world.run_compaction(self.max_per_frame);
 

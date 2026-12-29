@@ -26,6 +26,9 @@ private.
   (done at the next boundary), `keep_checkpoint`, `first_checkpoint`
   (the world as it was, to read or save), and `forget_checkpoints` when the world becomes another scene. The
   editor's Play and Stop use the same calls.
+- Zones (`game_world/zones.rs`): `open_zone(level) -> LoadTicket`, `open_zone_as(zone, level)`, `close_zone(zone)`, `zones()`, `active_zone` /
+  `set_active_zone`, `zone_of`, `move_to_zone`; the boot sets `AssetLevels`. A world no engine runs has a `SceneLoadHub` of its own
+  (`loads_here`), landed at the call.
 - Re-exports (`lib.rs`): `SceneFile`, `SerializationGoal`, `LoadReport`, `SerializationService`,
   `SerializationServiceError`, `serialize_subtree` / `instantiate_subtree`, `ComponentRegistration`;
   everything else (`StampSource`, `lay_stamp`, `ReportKind`) via the `khora_sdk::khora_data`

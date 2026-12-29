@@ -111,6 +111,8 @@ whoever can read a world can read it. Nothing can write to it.
 - **Quitting is safe.** A save filed on the last frame, or from the app's `on_shutdown`,
   is written before the engine stops.
 - **Eight files at most wait at once**; one more is refused at once, and its ticket says so.
+- **One level.** A game that opened a [zone](./zones.md) is refused a save: the file would hold
+  neither what is in the zone nor what was left in one closed.
 
 ## Checkpoints
 
@@ -156,6 +158,7 @@ The world is not alone in remembering things. Going back reaches the rest too:
   at. `OnLoad` runs, `OnDespawn` does not. What was sent since is never heard.
 - **Sounds** go on from where they were.
 - **Assets** the photo names stay in memory, even when the world names them no more.
+- **Zones** are again open or closed, each with what it [had kept](./zones.md).
 - **Imprints** are again on the stamp they were laid from, then follow the stamp's file if
   it was edited since.
 
@@ -478,6 +481,7 @@ against, so a loader can find the right scene file before loading.
   game saves and stamps with the real API.
 - [Serialization](./serialization.md) — records by name, persistent ids, the
   load report, encodings.
+- [Zones](./zones.md) — levels opened, left and found again: a sheet for each.
 - [Stamps](./stamps.md) — the other place a sheet is used: a copy over its stamp.
 - [Scripting](./scripting/index.md) — what a script's saved state is, and how a body
   resumes after an edit.

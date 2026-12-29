@@ -17,7 +17,9 @@
 use std::any::TypeId;
 
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::registration::{check_registrations, AgentRegistration, BootError};
+use khora_core::agent::registration::{
+    check_registrations, check_registrations_in, AgentRegistration, BootError,
+};
 use khora_core::agent::{AgentImportance, ExecutionPhase};
 use khora_core::gpu::DeviceCaps;
 use khora_core::lane::erased::{AnyLane, Erased};
@@ -182,6 +184,29 @@ fn an_optional_resource_is_declared_and_boots_without_it() {
     let checked = check_registrations(&[&mix], &Runtime::new(), &DeviceCaps::default());
 
     assert_eq!(checked, Ok(()), "boot does not require an optional read");
+}
+
+/// **The family that never runs is the one named**, not the reader of what it would have
+/// written, whichever of the two the binary links first.
+#[test]
+fn boot_names_the_cause_whatever_the_order_of_the_families() {
+    let echo = registration::<EchoFamily>(ExecutionPhase::OUTPUT, &[echo_lane]);
+    let mix = registration::<MixFamily>(ExecutionPhase::OBSERVE, &[mix_lane]);
+    let order = ExecutionPhase::DEFAULT_ORDER.iter().copied();
+    let without_observe: Vec<ExecutionPhase> = order
+        .filter(|phase| *phase != ExecutionPhase::OBSERVE)
+        .collect();
+    let runtime = runtime_with_mix_settings();
+
+    for registrations in [[&echo, &mix], [&mix, &echo]] {
+        let caps = DeviceCaps::default();
+        let checked = check_registrations_in(&registrations, &runtime, &caps, &without_observe);
+        let named = BootError::PhaseNotRun {
+            family: "mix",
+            phase: ExecutionPhase::OBSERVE,
+        };
+        assert_eq!(checked, Err(named));
+    }
 }
 
 /// A `#[deck]` input reads what an earlier phase wrote. Its writer running in

@@ -267,6 +267,15 @@ A `DataSystem` holding something of the world outside it compares `World::return
 one it saw. The game's checkpoints are `khora-io/src/checkpoints/` (`CheckpointHub`): a return is done by `scene_intake`, in turn
 with the scene loads; it brings back the stamps' revisions and files again the loads that were in flight at the lay.
 
+**Zones of a game** (`scene/zone/`, hub `khora-io/src/zones/`, gestures `SceneLoadHub::{open_zone, close_zone, land_here}`). An opening is a
+`LoadKind::Zone`: `prepare_zone_with` expands the level, tells its `Traveller`s, keys every entity (`within(zone, id)`; a traveller by its name, what
+it holds within it), lays the `ZoneSheet` kept, leaves out the travellers met; `Prepared::commit` lands in the zone and calls
+`World::let_travellers_off`. A close lets the travellers off, takes the zone out and files its `ZoneSheet` (a photo until written, by whoever needs it
+first), compared with **the file it was opened from**, never the level read again. A zone is held whole until its sheet is written: `put_zone_in` when it
+fits, else the sheet. An opening is checked as it lands (`ZoneHub::suits`): prepared over another sheet than the one kept
+now, or for other travellers met, it is prepared again. A game with a zone is refused a save (`SaveError::Zones`): a save holds one level. A
+checkpoint keeps the hub's `Zones` with it; `Replace` and a game load forget them. Never despawn a zone by hand, nor take one out around the hub.
+
 **Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
 traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose
 `traced().summary.complete` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.

@@ -376,6 +376,8 @@ fn create_game_world(runtime: &mut Runtime) -> GameWorld {
         .cloned()
     {
         game_world.set_stamps(crate::stamps::laid(runtime, &assets));
+        let levels = khora_io::levels::AssetLevels::new(Arc::clone(&assets));
+        game_world.set_levels(Arc::new(levels));
         crate::stamps::install(runtime, assets);
     }
     game_world

@@ -91,7 +91,8 @@ fn physics_provider_sync(
     ctx: SystemContext,
 ) {
     if world.returned_at() > ctx.since {
-        forget_handles(world);
+        // The provider's bodies went on since the photo: none is where the world has it.
+        forget_handles(world, &Held::default());
     }
     let Some(provider_arc) = runtime
         .backends
@@ -122,21 +123,41 @@ inventory::submit! {
     }
 }
 
-/// Takes off every body and collider the handle it had before the world went back to a photo.
+/// The bodies and colliders a provider holds.
+#[derive(Default)]
+struct Held {
+    bodies: HashSet<RigidBodyHandle>,
+    colliders: HashSet<ColliderHandle>,
+}
+
+impl Held {
+    fn by(provider: &dyn PhysicsProvider) -> Self {
+        Self {
+            bodies: provider.get_all_bodies().into_iter().collect(),
+            colliders: provider.get_all_colliders().into_iter().collect(),
+        }
+    }
+}
+
+/// Takes off every body and collider the handle it has of one that `held` does not hold.
 ///
-/// Each is then made again where the photo left it, going on as a loaded one
-/// does; the provider's former ones, held by no entity, are removed.
-fn forget_handles(world: &mut World) {
+/// Each is then made again where it stands, going on as a loaded one does. That is all of
+/// them in a world gone back to a photo, and those of a zone put back once its bodies left.
+fn forget_handles(world: &mut World, held: &Held) {
     let mut made = Vec::new();
     for (entity, mut body) in world.query_mut::<(EntityId, &mut RigidBody)>() {
-        if body.handle.is_some() {
+        if body
+            .handle
+            .is_some_and(|handle| !held.bodies.contains(&handle))
+        {
             body.handle = None;
             body.origin = BodyOrigin::Read;
             made.push(entity);
         }
     }
     for mut collider in world.query_mut::<&mut Collider>() {
-        if collider.handle.is_some() {
+        let handle = collider.handle;
+        if handle.is_some_and(|handle| !held.colliders.contains(&handle)) {
             collider.handle = None;
         }
     }
@@ -160,12 +181,14 @@ fn active_camera_position(world: &World) -> Option<Vec3> {
 /// Each new handle is written into its component, where the
 /// `physics_world_writeback` `DataSystem` finds it.
 fn sync_to_provider(world: &mut World, provider: &mut dyn PhysicsProvider) {
+    let held = Held::by(provider);
+    forget_handles(world, &held);
     let mut active_bodies = HashSet::new();
     let mut active_colliders = HashSet::new();
 
     let rb_map = sync_rigid_bodies(world, provider, &mut active_bodies);
     sync_colliders(world, provider, &mut active_colliders, &rb_map);
-    cleanup_orphans(provider, &active_bodies, &active_colliders);
+    cleanup_orphans(provider, held, &active_bodies, &active_colliders);
 }
 
 fn sync_rigid_bodies(
@@ -388,17 +411,19 @@ fn find_parent_body(
     (None, None)
 }
 
+/// Removes from `provider` what it held before this frame's bodies and no entity has.
 fn cleanup_orphans(
     provider: &mut dyn PhysicsProvider,
+    held: Held,
     active_bodies: &HashSet<RigidBodyHandle>,
     active_colliders: &HashSet<ColliderHandle>,
 ) {
-    for h in provider.get_all_bodies() {
+    for h in held.bodies {
         if !active_bodies.contains(&h) {
             provider.remove_body(h);
         }
     }
-    for h in provider.get_all_colliders() {
+    for h in held.colliders {
         if !active_colliders.contains(&h) {
             provider.remove_collider(h);
         }

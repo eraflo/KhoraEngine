@@ -35,6 +35,8 @@ each step stands on the ones before it.
    taken off without moving their entity ([Data and the ECS](./concepts/ecs.md)).
 4. **Layered saves, then stamps with parameters.** A save becomes a sheet laid
    over the scene, and a stamp is given knobs each of its imprints can turn.
+   Between the two, a pass over the code itself: simpler where it can be,
+   tidier, and faster where a profile says so.
 5. **Ergon.** Scripts become a kind of asset like the others; then enums, a
    complete `await`, sounds and input bindings from a script.
 6. **A trial game** in `examples/sandbox`, all its gameplay in Ergon: the real

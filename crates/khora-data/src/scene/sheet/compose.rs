@@ -92,7 +92,7 @@ impl Sheet {
 /// Reads each entity as one of its own, so a check that compares two tells them apart.
 ///
 /// No world holds them: the value is read to be checked, never kept.
-pub(super) struct Apart;
+pub(in crate::scene) struct Apart;
 
 impl ReferenceReader for Apart {
     fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {

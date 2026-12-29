@@ -15,7 +15,6 @@
 //! [`GameWorld`], the game's typed facade over the ECS world, and its game saves.
 
 use std::any::TypeId;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, InlineMaterial, Material};
@@ -28,19 +27,21 @@ use khora_data::ecs::{
     AssetRef, Camera, Component, ComponentBundle, ComponentKey, GlobalTransform, Mut, Query,
     QueryMut, ReadOnlyWorldQuery, RowError, ScriptRole, Transform, World, WorldQuery,
 };
-use khora_data::scene::loading::{LoadKind, LoadTicket, SceneSource};
-use khora_data::scene::record::{LoadReport, ReportEntry};
+use khora_data::scene::record::ReportEntry;
 use khora_data::scene::saving::{GameSave, SaveTicket};
 use khora_data::scene::{NoStamps, StampSource};
 use khora_data::AssetStore;
 use khora_io::checkpoints::{CheckpointConfig, CheckpointHub};
 use khora_io::game_saves::{GameSaveHub, GameSaveOutcome};
-use khora_io::scene_loads::{LoadOutcome, SceneLoadHub};
+use khora_io::levels::LevelSource;
+use khora_io::scene_loads::SceneLoadHub;
 use khora_io::serialization::{SerializationService, SerializationServiceError};
 
 use crate::{UnregisteredAsset, UnregisteredReason};
 
 mod checkpoints;
+mod loads;
+mod zones;
 
 /// Why [`GameWorld::add_declared_component`] attached nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +90,10 @@ pub struct GameWorld {
     /// The engine's scene loads, where a game load is filed to be prepared
     /// off the frame; `None` for a world no engine runs.
     loads: Option<Arc<SceneLoadHub>>,
-    /// The outcomes of the game loads a world no engine runs loaded at once,
-    /// by ticket.
-    loaded_here: HashMap<LoadTicket, LoadOutcome>,
+    /// The loads of a world no engine runs, landed as they are filed.
+    loads_here: Arc<SceneLoadHub>,
+    /// Where the levels opened as zones are read from.
+    levels: Option<Arc<dyn LevelSource>>,
     /// The engine's hub game saves are filed with; `None` when no engine runs this world.
     saves: Option<Arc<GameSaveHub>>,
     /// The game saves of a world no engine runs, written as they are filed.
@@ -100,8 +102,6 @@ pub struct GameWorld {
     checkpoints: Option<Arc<CheckpointHub>>,
     /// The checkpoints of a world no engine runs.
     laid_here: CheckpointHub,
-    /// The ticket the next of those is filed under.
-    next_ticket: u64,
     /// Where a mesh made in code is published: the engine's asset store on
     /// the world it runs, a store of the world's own otherwise.
     assets: AssetStore,
@@ -121,16 +121,18 @@ impl GameWorld {
 
     /// Wraps an existing ECS `World`, such as a snapshot restored for play.
     pub fn from_world(world: World) -> Self {
+        let loads_here = Arc::new(SceneLoadHub::new(Arc::default()));
+        let laid_here = CheckpointHub::new(CheckpointConfig::default(), None);
         Self {
             world,
             stamps: None,
             loads: None,
-            loaded_here: HashMap::new(),
-            next_ticket: 1,
+            levels: None,
             saves: None,
             saved_here: GameSaveHub::new(Arc::default()),
             checkpoints: None,
-            laid_here: CheckpointHub::new(CheckpointConfig::default(), None),
+            laid_here: laid_here.with_zones(Arc::clone(loads_here.zones())),
+            loads_here,
             assets: AssetStore::new(),
         }
     }
@@ -166,14 +168,6 @@ impl GameWorld {
         }
     }
 
-    /// Files this world's game loads with `loads`, the engine's scene-load hub.
-    ///
-    /// They are then prepared off the frame and land at a later frame's
-    /// boundary. The engine sets its hub on the world it runs.
-    pub fn set_scene_loads(&mut self, loads: Arc<SceneLoadHub>) {
-        self.loads = Some(loads);
-    }
-
     /// Files this world's game saves with `saves`, the engine's hub, written off the frame.
     ///
     /// The engine sets its hub on the world it runs.
@@ -186,11 +180,6 @@ impl GameWorld {
     /// The engine sets its hub on the world it runs.
     pub fn set_checkpoints(&mut self, checkpoints: Arc<CheckpointHub>) {
         self.checkpoints = Some(checkpoints);
-    }
-
-    /// Returns the hub this world's loads are filed with; `None` when no engine runs it.
-    pub fn scene_loads(&self) -> Option<&Arc<SceneLoadHub>> {
-        self.loads.as_ref()
     }
 
     /// Returns the serialization service, reading this world's stamps.
@@ -566,7 +555,8 @@ impl GameWorld {
     ///
     /// # Errors
     ///
-    /// When `base` cannot be read or expanded, or the world cannot be written.
+    /// When `base` cannot be read or expanded, the world cannot be written, or the game
+    /// opened a level as a zone: a save holds one level.
     pub fn save_game(
         &self,
         level: AssetUUID,
@@ -597,67 +587,9 @@ impl GameWorld {
         base: &SceneFile,
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
+        self.check_one_level()?;
         self.serialization()
             .save_game_reporting(&self.world, level, base, goal)
-    }
-
-    /// Replaces this world's contents with the game `save` holds, over a level.
-    ///
-    /// `base` holds the level, as it is today, and `level` names it: the one
-    /// [`save_game`](Self::save_game) was given. Returns what the load adapted. See the book: concepts/saves.md,
-    /// "Loading a save: a three-way merge".
-    ///
-    /// # Errors
-    ///
-    /// When `save` was taken against another level, or either file cannot be read
-    /// or loaded; the world is then exactly as it was.
-    pub fn load_game(
-        &mut self,
-        save: &SceneFile,
-        level: AssetUUID,
-        base: &SceneFile,
-    ) -> Result<LoadReport, SerializationServiceError> {
-        let service = self.serialization();
-        service.load_game(&mut self.world, save, level, base)
-    }
-
-    /// Files the game `save` holds, over the level `base` holds, to be loaded off the frame.
-    ///
-    /// `level` names the level, as for [`load_game`](Self::load_game).
-    /// It lands at a later frame's boundary, or leaves the world as it was if
-    /// it cannot be loaded; read its outcome with
-    /// [`take_load_outcome`](Self::take_load_outcome). A world no engine runs
-    /// loads it at once.
-    pub fn file_load_game(
-        &mut self,
-        save: &SceneFile,
-        level: AssetUUID,
-        base: &SceneFile,
-    ) -> LoadTicket {
-        let Some(loads) = self.loads.clone() else {
-            // No engine runs this world, so no frame would land the load:
-            // it is loaded at once, its outcome kept for its ticket.
-            let ticket = LoadTicket(self.next_ticket);
-            self.next_ticket += 1;
-            let outcome = self.load_game(save, level, base);
-            self.loaded_here.insert(ticket, outcome);
-            return ticket;
-        };
-        let stamps = self.stamps();
-        let kind = LoadKind::Game {
-            save: SceneSource::Bytes(Arc::from(save.to_bytes())),
-            level,
-            base: SceneSource::Bytes(Arc::from(base.to_bytes())),
-        };
-        loads.file(&mut self.world, kind, stamps)
-    }
-
-    /// Takes the outcome of the load filed as `ticket`; `None` while in flight or once taken.
-    pub fn take_load_outcome(&mut self, ticket: LoadTicket) -> Option<LoadOutcome> {
-        match &self.loads {
-            Some(loads) => loads.take_outcome(ticket),
-            None => self.loaded_here.remove(&ticket),
-        }
     }
 
     /// Files `save` of this world as it is now, to be written off the frame.
@@ -667,6 +599,10 @@ impl GameWorld {
     /// filed before it is written replaces it. A world no engine runs writes it at once.
     /// See the book: concepts/saves.md, "Saving while the game runs".
     pub fn file_save_game(&mut self, save: GameSave) -> SaveTicket {
+        if let Err(error) = self.check_one_level() {
+            let engine = self.saves.as_deref();
+            return engine.unwrap_or(&self.saved_here).refuse(error);
+        }
         let stamps = self.stamps();
         if let Some(saves) = &self.saves {
             return saves.file(&mut self.world, save, stamps);

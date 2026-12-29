@@ -30,7 +30,7 @@ use khora_core::ui::types::{UiFlexDirection, UiRect, UiVal};
 use khora_data::ecs::{
     ActiveEvents, AssetRef, AudioListener, AudioSource, BodyMotion, Camera, Collider, FieldKind,
     GlobalTransform, Imprint, KinematicCharacterController, Light, Member, Name, PackedField,
-    RigidBody, Tag, Transform, World,
+    RigidBody, Tag, Transform, Traveller, World,
 };
 use khora_data::flow::companion::companion_row;
 use khora_data::ui::{
@@ -213,6 +213,13 @@ pub fn sample_world() -> (World, Sample) {
         },
     );
     world.set_parent(grandchild, Some(child));
+    add(
+        &mut world,
+        grandchild,
+        Traveller {
+            name: "scout".to_owned(),
+        },
+    );
 
     let body = world.spawn((
         Transform::from_translation(Vec3::new(4.0, 0.0, -4.0)),

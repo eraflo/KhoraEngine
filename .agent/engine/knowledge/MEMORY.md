@@ -5,7 +5,7 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10337 tests, 12 doc, xtask 222). Treat the live count as truth.
+- **Build**: `cargo gate` green (10450 tests, 12 doc, xtask 222). Treat the live count as truth.
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
 - **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): the bug batch and the ECS core (one
@@ -15,7 +15,9 @@ Deep history lives in git and `docs/plans/`.
   through `khora-editor merge`; a game saves off the frame from a photo of the world, `ecs/world/photo.rs`, `khora-io/src/game_saves.rs`;
   a game goes back to a checkpoint in place, `ecs/world/laid.rs`, `khora-io/src/checkpoints/`; the editor's
   Play lays one and Stop returns to it, `khora-editor/src/commands/mod.rs`; pages and
-  entities know their zone, which leaves the world and comes back whole, `ecs/world/{zones,detached_zone}.rs`; next, opening and closing zones, travellers), then stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
+  entities know their zone, which leaves the world and comes back whole, `ecs/world/{zones,detached_zone}.rs`;
+  a game opens a level as a zone, leaves it and finds it as it was, its travellers going along, `scene/zone/`, `khora-io/src/zones/`;
+  next, an opening landed by whole pages, sleeping references, the save of several levels), then stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.

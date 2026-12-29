@@ -159,8 +159,9 @@ fn see_off_departed(
     if view.resumed {
         runtime.retain_behaviors(is_live);
     }
-    // An instance that left the family's scope is still attached: it was not
-    // despawned, and is forgotten without a farewell.
+    // An instance that left the family's scope is still attached, one that left
+    // with its zone is kept with it: neither was despawned, and both are
+    // forgotten without a farewell.
     runtime.forget(&view.left_scope);
     // Where each entity still in the view is: a behavior detached from one
     // reads its position in its farewell.

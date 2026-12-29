@@ -54,13 +54,14 @@ pub mod ecs {
     //! Core ECS types for game logic.
     pub use khora_core::asset::{ProceduralMesh, ProceduralMeshKind};
     pub use khora_core::ecs::entity::EntityId;
+    pub use khora_core::ecs::ZoneId;
     pub use khora_core::physics::{BodyType, ColliderShape};
     pub use khora_core::renderer::api::gpu_scene::Mesh;
     pub use khora_core::renderer::light::{DirectionalLight, LightType, PointLight, SpotLight};
     pub use khora_data::ecs::{
         AssetRef, AudioSource, Camera, CameraProblem, Changed, Children, Collider, Component,
         ComponentBundle, GlobalTransform, Light, Mut, Name, Parent, ProjectionType, RigidBody, Tag,
-        Transform, Without,
+        Transform, Traveller, Without,
     };
     // A behavior is attached by its component, by name —
     // `GameWorld::add_declared_component` — with its fields as script values.

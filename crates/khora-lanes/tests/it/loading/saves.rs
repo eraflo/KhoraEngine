@@ -27,7 +27,7 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::saving::{GameSave, GameSaveRequest, GameSaving, SaveTicket};
-use khora_data::scene::NoStamps;
+use khora_data::scene::{NoStamps, ZoneSheetRequest};
 use khora_lanes::loading::{SaveInputs, SaveOutputs, SaveWork, LOADING};
 
 use super::{asset, paced, run, rush, script, Filed};
@@ -51,12 +51,14 @@ impl GameSaving for FakeSaving {
     }
 }
 
-/// Installs in `runtime` the channel the game saves are filed on, and who writes them:
-/// the family's lanes read both whatever kind of load a test files.
+/// Installs in `runtime` the channels the game saves and the zones' sheets are filed on, and
+/// who writes the saves: the family's lanes read them whatever kind of load a test files.
 pub(crate) fn install_saves(runtime: &mut Runtime) -> (Channel<GameSaveRequest>, Arc<FakeSaving>) {
     let saves = Channel::<GameSaveRequest>::bounded(64, WhenFull::Reject);
     let saving = Arc::new(FakeSaving::default());
     runtime.resources.insert(saves.clone());
+    let sheets = Channel::<ZoneSheetRequest>::bounded(64, WhenFull::Reject);
+    runtime.resources.insert(sheets);
     runtime
         .resources
         .insert(Arc::clone(&saving) as Arc<dyn GameSaving>);

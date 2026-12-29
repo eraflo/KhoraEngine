@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use khora_core::math::{Mat4, Quaternion, Vec3};
+use khora_core::math::{AffineTransform, Mat4, Quaternion, Vec3, Vec4};
 use khora_macros::Component;
 
 /// An entity's authored position, rotation and scale, relative to its `Parent` or the world.
@@ -66,6 +66,44 @@ impl Transform {
         Mat4::from_translation(self.translation)
             * Mat4::from_quat(self.rotation)
             * Mat4::from_scale(self.scale)
+    }
+
+    /// Splits `matrix` into a translation, a rotation and a scale, mirrored as `like` is.
+    ///
+    /// `None` for one that has no size or no place. A mirrored matrix has several decompositions — (1, 1, −1) is also
+    /// (−1, 1, 1) after a half turn — and they draw the same. The one kept is the
+    /// one with the signs of `like`, so a mirrored crate set
+    /// down keeps the numbers its author typed; the first axis takes the mirror
+    /// when those signs differ.
+    pub(crate) fn from_mat4(matrix: Mat4, like: &Transform) -> Option<Transform> {
+        let affine = AffineTransform::from(matrix);
+        let lengths = affine.scale();
+        if !(lengths.min_element() > f32::EPSILON && lengths.length().is_finite()) {
+            return None;
+        }
+        let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+        let mut signs = Vec3::new(sign(like.scale.x), sign(like.scale.y), sign(like.scale.z));
+        let mirrored = matrix.determinant() < 0.0;
+        if (signs.x * signs.y * signs.z < 0.0) != mirrored {
+            signs = Vec3::new(if mirrored { -1.0 } else { 1.0 }, 1.0, 1.0);
+        }
+        let scale = Vec3::new(
+            lengths.x * signs.x,
+            lengths.y * signs.y,
+            lengths.z * signs.z,
+        );
+        let axis = |column: usize, by: f32| {
+            let c = matrix.cols[column];
+            Vec4::new(c.x / by, c.y / by, c.z / by, 0.0)
+        };
+        let basis = Mat4::from_cols(
+            axis(0, scale.x),
+            axis(1, scale.y),
+            axis(2, scale.z),
+            Vec4::new(0.0, 0.0, 0.0, 1.0),
+        );
+        let rotation = Quaternion::from_rotation_matrix(&basis).normalize();
+        Some(Transform::new(affine.translation(), rotation, scale))
     }
 }
 

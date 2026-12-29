@@ -547,6 +547,7 @@ pub(super) fn prepare_pages(
         generation: world.generation(),
         source: None,
         stamps: Vec::new(),
+        lands: None,
     })
 }
 

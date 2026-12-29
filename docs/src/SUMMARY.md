@@ -63,6 +63,7 @@
 - [Trust](./concepts/trust.md)
 - [Serialization](./concepts/serialization.md)
 - [Scenes and game saves](./concepts/saves.md)
+- [Zones](./concepts/zones.md)
 - [Stamps](./concepts/stamps.md)
 - [Telemetry](./concepts/telemetry.md)
 
