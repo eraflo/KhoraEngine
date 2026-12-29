@@ -283,6 +283,57 @@ fn a_stamp_edited_in_play_is_followed_by_the_scene_stop_gives_back() {
     assert!(world.get_component::<Name>(barrel).is_some());
 }
 
+/// **A level saved in play overrides nothing its stamp changed since Play**: its imprints
+/// are compared with the stamp they were laid from, the one of the scene Play found.
+#[test]
+fn a_level_saved_in_play_takes_a_stamp_edited_since() {
+    use super::stamp_apply::{project, spawn_turrets, transform_mut, translation, LEVEL};
+
+    let mut project = project("save-in-play-over-a-stamp");
+    let engine = EditorFrames::over(std::mem::take(&mut project.runtime));
+    start_editing(&engine.runtime);
+    let mut world = engine.world();
+    let state = Arc::new(Mutex::new(EditorState::default()));
+    let turret = spawn_turrets(&project, &mut world, 1).remove(0);
+    let ids = [project.ids.barrel, project.ids.sight];
+    let [barrel, sight] = ids.map(|inner| PersistentId::within(turret.id, inner));
+    let kept = Vec3::new(0.0, 0.0, 7.0);
+    let member = turret.member(&world, project.ids.sight);
+    transform_mut(&mut world, member).translation = kept;
+    engine.play(&mut world, &state);
+    transform_mut(&mut world, turret.root).translation = Vec3::new(9.0, 0.0, 0.0);
+    let edited = Vec3::new(5.0, 1.0, 0.0);
+    project.edit_turret_file(|stamp| {
+        let barrel = stamp.entity_with_id(project.ids.barrel).expect("there");
+        let mut transform = stamp.get_mut::<Transform>(barrel).expect("placed");
+        transform.translation = edited;
+    });
+    followed_stamps::hear_writes(&project.vfs);
+    followed_stamps::settle(&engine.runtime, &mut world);
+    assert_eq!(translation(world.inner_world(), barrel), edited, "premise");
+
+    let mut opened = GameWorld::new();
+    let mut pvfs = project.vfs.lock().expect("the project");
+    let level = std::path::Path::new(LEVEL);
+    assert!(crate::scene_io::save_scene_in_project(
+        &mut pvfs, &world, level
+    ));
+    assert!(crate::scene_io::load_scene_in_project(
+        &mut pvfs,
+        &mut opened,
+        LEVEL
+    ));
+
+    let opened = opened.inner_world();
+    assert_eq!(translation(opened, turret.id), Vec3::ZERO, "the play's");
+    assert_eq!(translation(opened, sight), kept, "an override is lost");
+    assert_eq!(
+        translation(opened, barrel),
+        edited,
+        "an override is made up"
+    );
+}
+
 /// Does what `then` says on top of two checkpoints a game laid in its play, "Loot" and
 /// "Trap" spawned since each.
 fn lay_two(world: &mut GameWorld, then: impl FnOnce(&mut GameWorld)) {

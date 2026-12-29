@@ -23,7 +23,8 @@ private.
   (`SaveEnd::Written(left_out)` | `Replaced`, or `NotWritten`: the former file stands). The hub is
   `khora-io/src/game_saves.rs`; `EngineCore::shutdown` writes what still waits, after the app's `on_shutdown`.
 - Checkpoints (`game_world/checkpoints.rs`, hub `khora-io/src/checkpoints/`): `lay_checkpoint`, `return_to_checkpoint`
-  (done at the next boundary), `keep_checkpoint`, and `forget_checkpoints` when the world becomes another scene. The
+  (done at the next boundary), `keep_checkpoint`, `first_checkpoint`
+  (the world as it was, to read or save), and `forget_checkpoints` when the world becomes another scene. The
   editor's Play and Stop use the same calls.
 - Re-exports (`lib.rs`): `SceneFile`, `SerializationGoal`, `LoadReport`, `SerializationService`,
   `SerializationServiceError`, `serialize_subtree` / `instantiate_subtree`, `ComponentRegistration`;

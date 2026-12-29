@@ -317,6 +317,7 @@ fn editor_state_fields(x: &khora_core::ui::editor::state::EditorState) {
         &x.asset_entries,
         &x.viewport_hovered,
         &x.viewport_screen_rect,
+        &x.viewport_covers,
         &x.gizmo_mode,
         &x.selected_asset,
         &x.inspected_asset_path,
@@ -1088,6 +1089,7 @@ fn module_ui_paths_still_resolve() {
     );
     let _ = editor_state_fields as fn(&khora_core::ui::editor::state::EditorState);
     let _ = khora_core::ui::editor::state::EditorState::is_selected;
+    let _ = khora_core::ui::editor::state::EditorState::viewport_takes;
     let _ = khora_core::ui::editor::state::EditorState::select;
     let _ = khora_core::ui::editor::state::EditorState::toggle_select;
     let _ = khora_core::ui::editor::state::EditorState::clear_selection;

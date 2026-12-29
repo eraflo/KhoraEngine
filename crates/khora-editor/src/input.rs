@@ -109,12 +109,9 @@ pub(crate) fn process_events(
             InputEvent::FocusLost => state.release_all(),
             InputEvent::MouseButtonPressed { button } => {
                 // Arm camera navigation only when the press starts in the
-                // viewport: a drag begun over the inspector never grabs it.
-                let started_in_viewport = state
-                    .last_cursor_pos
-                    .map(|(x, y)| in_viewport(viewport_rect, x, y))
-                    .unwrap_or(false);
-                if started_in_viewport {
+                // viewport: a drag begun over the inspector, or over a card
+                // drawn on the viewport, never grabs it.
+                if on_the_scene(state, editor_state) {
                     match button {
                         MouseButton::Middle => state.middle_down = true,
                         MouseButton::Right => state.right_down = true,
@@ -157,11 +154,7 @@ pub(crate) fn process_events(
                 editor_cam_navigable,
             ),
             InputEvent::MouseWheelScrolled { delta_y, .. } => {
-                let in_view = state
-                    .last_cursor_pos
-                    .map(|(x, y)| in_viewport(viewport_rect, x, y))
-                    .unwrap_or(false);
-                if editor_cam_navigable && in_view {
+                if editor_cam_navigable && on_the_scene(state, editor_state) {
                     if let Ok(mut cam) = camera.lock() {
                         cam.zoom(*delta_y);
                     }
@@ -171,11 +164,18 @@ pub(crate) fn process_events(
     }
 }
 
-/// Tells whether a screen position falls inside the laid-out viewport.
+/// Tells whether a screen position falls inside the laid-out viewport, whatever is drawn over it.
 fn in_viewport(viewport: Option<[f32; 4]>, x: f32, y: f32) -> bool {
     viewport
         .map(|[rx, ry, rw, rh]| x >= rx && x < rx + rw && y >= ry && y < ry + rh)
         .unwrap_or(false)
+}
+
+/// Tells whether the cursor is on the scene the viewport shows, on nothing drawn over it.
+fn on_the_scene(state: &InputState, editor_state: &Arc<Mutex<EditorState>>) -> bool {
+    let shown = editor_state.lock();
+    let mut at = state.last_cursor_pos.into_iter();
+    shown.is_ok_and(|shown| at.any(|(x, y)| shown.viewport_takes(x, y)))
 }
 
 /// Grabs the gizmo handle under the cursor, or picks the entity there.
@@ -337,6 +337,7 @@ fn move_mouse(
         return;
     }
 
+    // A drag begun on the scene goes on over a card.
     if editor_cam_navigable && in_viewport(viewport_rect, x, y) {
         if let Some((px, py)) = state.prev_cursor {
             let dx = x - px;

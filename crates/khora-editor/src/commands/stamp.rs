@@ -212,7 +212,7 @@ fn report_stamp_save(
         log::warn!("stamp save: {entry}");
     }
     if let Ok(mut state) = editor_state.lock() {
-        super::scene::report_save(&mut state, world, &left_out);
+        super::scene::report_save(&mut state, world.inner_world(), &left_out);
     }
 }
 

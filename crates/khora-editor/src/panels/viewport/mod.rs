@@ -84,6 +84,7 @@ impl EditorPanel for ViewportPanel {
         if let Ok(mut state) = self.state.lock() {
             state.viewport_hovered = false;
             state.viewport_screen_rect = None;
+            state.viewport_covers.clear();
         }
 
         // No mode check here: the workbench keeps a dock layout per workspace,
@@ -138,6 +139,14 @@ impl EditorPanel for ViewportPanel {
 }
 
 impl ViewportPanel {
+    /// Notes that `rect` is drawn over the viewport, in points: a press on it is not the scene's.
+    fn cover(&self, ui: &dyn UiBuilder, rect: [f32; 4]) {
+        let ppp = ui.pixels_per_point();
+        if let Ok(mut state) = self.state.lock() {
+            state.viewport_covers.push(rect.map(|side| side * ppp));
+        }
+    }
+
     fn paint_tool_pill(&self, ui: &mut dyn UiBuilder, viewport_min: [f32; 2]) {
         let theme = &self.theme;
         let (current_gizmo, play_mode) = match self.state.lock() {
@@ -158,6 +167,7 @@ impl ViewportPanel {
             (Icon::Scale, GizmoMode::Scale, "h-tool-scale"),
         ];
         let total_w = btn_w * tools.len() as f32 + 8.0;
+        self.cover(ui, [pill_x, pill_y, total_w, pill_h]);
 
         ui.paint_rect_filled(
             [pill_x, pill_y],
@@ -239,6 +249,7 @@ impl ViewportPanel {
         if viewport_size[0] < pill_w + 24.0 || viewport_size[1] < 80.0 {
             return;
         }
+        self.cover(ui, [pill_x, pill_y, pill_w, pill_h]);
 
         fill_stroke(
             ui,
@@ -360,6 +371,7 @@ impl ViewportPanel {
         let card_w = avail_w.min(320.0);
         let card_x = viewport_min[0] + 12.0;
         let card_y = viewport_min[1] + viewport_size[1] - card_h - 12.0;
+        self.cover(ui, [card_x, card_y, card_w, card_h]);
 
         ui.paint_rect_filled(
             [card_x, card_y],
@@ -460,6 +472,7 @@ impl ViewportPanel {
         let label_h = 22.0;
         let lx = viewport_min[0] + (viewport_size[0] - label_w) * 0.5;
         let ly = viewport_min[1] + 12.0;
+        self.cover(ui, [lx, ly, label_w, label_h]);
         ui.paint_rect_filled(
             [lx, ly],
             [label_w, label_h],

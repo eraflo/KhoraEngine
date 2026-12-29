@@ -15,8 +15,10 @@
 //! The editor application's own state, kept across frames.
 
 mod app_frames;
+mod presses_over_the_viewport;
 mod project_opens_behind_the_film;
 mod saves_as_a_scene_lands;
+mod saves_while_playing;
 mod stamps_as_the_project_changes;
 mod stop_ends_with_its_frame;
 mod trust_gates_the_project_open;

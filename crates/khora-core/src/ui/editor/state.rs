@@ -173,6 +173,10 @@ pub struct EditorState {
     /// sized from it, and input tests the live cursor against it. `None`
     /// outside Scene mode or before the viewport is laid out.
     pub viewport_screen_rect: Option<[f32; 4]>,
+    /// Screen-space rects of what is drawn over the viewport this frame, in the same pixels.
+    ///
+    /// Its buttons and cards: a press there is theirs, never the scene's.
+    pub viewport_covers: Vec<[f32; 4]>,
     /// The active gizmo tool.
     pub gizmo_mode: GizmoMode,
     /// Index of the currently selected asset in the asset browser (if any).
@@ -300,6 +304,14 @@ impl EditorState {
     /// Returns `true` if the entity is currently selected.
     pub fn is_selected(&self, entity: EntityId) -> bool {
         self.selection.contains(&entity)
+    }
+
+    /// Returns whether a press at `(x, y)`, in physical pixels, is the scene's: inside the viewport, on none of its covers.
+    pub fn viewport_takes(&self, x: f32, y: f32) -> bool {
+        let holds =
+            |[left, top, w, h]: [f32; 4]| x >= left && x < left + w && y >= top && y < top + h;
+        let covers = self.viewport_covers.iter();
+        self.viewport_screen_rect.is_some_and(holds) && !covers.copied().any(holds)
     }
 
     /// Selects `entity` alone, clearing the previous selection.
@@ -549,6 +561,23 @@ mod tests {
             EditorRequest::Menu(action) => Ok(action),
             other => Err(other),
         }
+    }
+
+    /// A press on a cover is the cover's, its first pixel included; around it, the scene's.
+    #[test]
+    fn a_press_on_a_cover_of_the_viewport_is_not_the_scenes() {
+        let mut state = EditorState::default();
+        assert!(!state.viewport_takes(50.0, 50.0), "no viewport is shown");
+        state.viewport_screen_rect = Some([10.0, 10.0, 100.0, 100.0]);
+        state.viewport_covers = vec![[20.0, 20.0, 10.0, 10.0], [60.0, 60.0, 5.0, 5.0]];
+
+        for (x, y) in [(20.0, 20.0), (29.0, 25.0), (62.0, 62.0)] {
+            assert!(!state.viewport_takes(x, y), "({x}, {y}) is on a cover");
+        }
+        for (x, y) in [(10.0, 10.0), (30.0, 25.0), (50.0, 50.0)] {
+            assert!(state.viewport_takes(x, y), "({x}, {y}) is the scene's");
+        }
+        assert!(!state.viewport_takes(110.0, 50.0), "outside");
     }
 
     /// Two requests asked in one frame are both kept: neither overwrites the other.

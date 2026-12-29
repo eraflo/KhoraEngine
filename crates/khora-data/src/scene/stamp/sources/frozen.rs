@@ -21,7 +21,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::sync::LockExt;
 
 use super::super::super::scene_record::SceneRecord;
-use super::super::{StampRevisions, StampSource};
+use super::super::{HeldStamps, StampRevisions, StampSource};
 
 /// What was read of a stamp: its record, or why there is none.
 type Read = Result<Arc<SceneRecord>, String>;
@@ -39,8 +39,13 @@ pub struct FrozenStamps {
 impl FrozenStamps {
     /// Freezes what `revisions` holds, the others read from `library`.
     pub fn of(revisions: &StampRevisions, library: Arc<dyn StampSource + Send + Sync>) -> Self {
+        Self::then(revisions.held_now(), library)
+    }
+
+    /// Returns the stamps as `held` has them, the others read from `library`.
+    pub fn then(held: HeldStamps, library: Arc<dyn StampSource + Send + Sync>) -> Self {
         Self {
-            held: revisions.all_held(),
+            held: held.0,
             library,
             read: Mutex::new(HashMap::new()),
         }

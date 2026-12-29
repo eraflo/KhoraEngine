@@ -21,9 +21,10 @@ use crate::project_vfs::{AfterIndex, ProjectVfs};
 #[cfg(test)]
 use khora_sdk::khora_core::problems::ProblemSource;
 use khora_sdk::khora_core::problems::{Problem, ProblemSeverity};
+use khora_sdk::khora_data::ecs::World;
 use khora_sdk::khora_data::scene::loading::{SceneFetch, SceneSource};
 use khora_sdk::khora_data::scene::record::ReportEntry;
-use khora_sdk::khora_data::scene::{NoStamps, StampSource};
+use khora_sdk::khora_data::scene::{FrozenStamps, NoStamps, StampSource};
 use khora_sdk::prelude::ecs::*;
 use khora_sdk::prelude::math::{LinearRgba, Vec3};
 #[cfg(test)]
@@ -32,6 +33,7 @@ use khora_sdk::SceneFile;
 use khora_sdk::DEFAULT_SCENE_REL_PATH as DEFAULT_SCENE_REL;
 use khora_sdk::{GameWorld, SerializationGoal, SerializationService};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Says what a load adapted — a field defaulted, dropped, renamed — so an
 /// older scene loading into newer code is never silent about it.
@@ -45,7 +47,12 @@ pub(crate) fn log_report(what: &str, report: &khora_sdk::khora_data::scene::reco
 // Project-relative saves and loads — primary path used by Save / Open / auto-load
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Saves the world as a `.kscene` at `rel_path` under the project's `assets/`, then reindexes.
+/// Returns the scene being edited: `world`, or while it is played, the scene Play found.
+pub(crate) fn edited_scene(world: &GameWorld) -> &World {
+    (world.first_checkpoint()).map_or(world.inner_world(), |found| found.photo)
+}
+
+/// Saves the scene being edited as a `.kscene` at `rel_path` under the project's `assets/`, then reindexes.
 ///
 /// Under the `EditorInterchange` goal; [`save_scene_in_project_with_goal`]
 /// picks another (`HumanReadableDebug` for JSON, `PortableBinary` for MessagePack).
@@ -74,9 +81,17 @@ pub(crate) fn save_scene_in_project_reporting(
     goal: SerializationGoal,
 ) -> Option<Vec<ReportEntry>> {
     // Imprints are written as links to their stamps, against the stamps
-    // they were laid from: a file edited since overrides nothing.
-    let service = SerializationService::with_stamps(std::sync::Arc::new(pvfs.stamps()));
-    let saved = service.save_world_reporting(world.inner_world(), goal);
+    // they were laid from: a file edited since overrides nothing. While the
+    // scene is played, the world's may have followed theirs: Play's have not.
+    let mut stamps: Arc<dyn StampSource + Send + Sync> = Arc::new(pvfs.stamps());
+    if let Some(found) = world.first_checkpoint() {
+        log::info!("The scene is saved as Play found it: what the play changed is left out");
+        if let Some(held) = found.stamps {
+            stamps = Arc::new(FrozenStamps::then(held, stamps));
+        }
+    }
+    let service = SerializationService::with_stamps(stamps);
+    let saved = service.save_world_reporting(edited_scene(world), goal);
     let (scene_file, left_out) = match saved {
         Ok(saved) => saved,
         Err(e) => {

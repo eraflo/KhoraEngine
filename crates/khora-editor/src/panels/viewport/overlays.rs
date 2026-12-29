@@ -53,6 +53,7 @@ impl ViewportPanel {
             w,
             h,
         ];
+        self.cover(ui, rect);
         // A card of its own: the picture behind it is whatever clear colour
         // the game left, which the empty state's text was not drawn for.
         ui.paint_rect_filled(
@@ -95,6 +96,7 @@ impl ViewportPanel {
             viewport_min[1] + viewport_size[1] - preview_h - margin,
         ];
         let size = [preview_w, preview_h];
+        self.cover(ui, [min[0], min[1], preview_w, preview_h]);
 
         ui.paint_rect_filled(min, size, [0.05, 0.06, 0.09, 0.86], 6.0 * scale);
 
@@ -168,6 +170,8 @@ impl ViewportPanel {
             viewport_min[0] + viewport_size[0] - margin - plate_half,
             viewport_min[1] + margin + plate_half,
         ];
+        let plate = [center[0] - plate_half, center[1] - plate_half];
+        self.cover(ui, [plate[0], plate[1], plate_half * 2.0, plate_half * 2.0]);
 
         // Translucent, so the gizmo stays legible over any scene without
         // hiding it.

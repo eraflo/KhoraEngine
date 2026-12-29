@@ -17,6 +17,7 @@
 //! A return is filed, and done by the `scene_intake` `DataSystem` in its turn among the
 //! scene loads. See the book: concepts/saves.md, "Checkpoints".
 
+mod checkpoint;
 mod config;
 mod refused;
 
@@ -32,6 +33,7 @@ use khora_data::scene::HeldStamps;
 
 use crate::scene_loads::SceneLoadHub;
 
+pub use checkpoint::Checkpoint;
 pub use config::CheckpointConfig;
 pub use refused::CheckpointRefused;
 
@@ -142,6 +144,17 @@ impl CheckpointHub {
                 Gesture::GoBack { .. } => laid,
                 Gesture::Keep => laid.saturating_sub(1),
             })
+    }
+
+    /// Returns the checkpoint laid first on `world`; `None` with none laid.
+    pub fn first_laid<'w>(&self, world: &'w World) -> Option<Checkpoint<'w>> {
+        let (sheet, photo) = world.laid_sheets().next()?;
+        let state = self.state.lock_recovered();
+        let beside = state.beside.get(&sheet);
+        Some(Checkpoint {
+            photo,
+            stamps: beside.map(|beside| beside.stamps.clone()),
+        })
     }
 
     /// Returns whether a return is filed and not done yet.

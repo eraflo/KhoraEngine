@@ -5,7 +5,7 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10258 tests, 12 doc, xtask 222). Treat the live count as truth.
+- **Build**: `cargo gate` green (10269 tests, 12 doc, xtask 222). Treat the live count as truth.
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
 - **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): the bug batch and the ECS core (one

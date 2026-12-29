@@ -202,6 +202,34 @@ fn past_the_limit_a_checkpoint_is_refused() {
     }
 }
 
+/// **The checkpoint laid first is read as the world was then**, whatever was walked and laid
+/// since, whether an engine runs the world or not; and there is none before nor after.
+#[test]
+fn the_first_checkpoint_is_the_world_as_it_was_then() {
+    let read = |world: &mut GameWorld| {
+        assert!(world.first_checkpoint().is_none());
+        let then = world.iter_entities().count();
+        for _ in 0..2 {
+            world.lay_checkpoint().expect("room");
+            walk(world);
+        }
+        assert_eq!(world.iter_entities().count(), then + 2, "premise");
+
+        let first = world.first_checkpoint().expect("laid");
+        assert_eq!(first.photo.iter_entities().count(), then);
+
+        world.forget_checkpoints();
+        assert!(world.first_checkpoint().is_none());
+    };
+    let mut alone = GameWorld::new();
+    spawn_hero(&mut alone);
+    read(&mut alone);
+
+    let mut engine = running(None);
+    engine.tick();
+    read(world(&mut engine));
+}
+
 /// Lays two checkpoints in `world`, walking on after each, files a return and a checkpoint
 /// behind it, then forgets them all; asserts the world is as it was walked.
 fn forget_after_two(world: &mut GameWorld) {

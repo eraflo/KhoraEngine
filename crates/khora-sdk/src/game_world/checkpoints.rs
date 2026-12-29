@@ -14,7 +14,7 @@
 
 //! The checkpoints of a [`GameWorld`]: a moment to come back to, in memory.
 
-use khora_io::checkpoints::CheckpointRefused;
+use khora_io::checkpoints::{Checkpoint, CheckpointRefused};
 
 use super::GameWorld;
 
@@ -60,6 +60,12 @@ impl GameWorld {
     pub fn checkpoints(&self) -> usize {
         let engine = self.checkpoints.as_deref();
         engine.unwrap_or(&self.laid_here).laid(&self.world)
+    }
+
+    /// Returns the checkpoint laid first, to read this world as it was then; `None` with none laid.
+    pub fn first_checkpoint(&self) -> Option<Checkpoint<'_>> {
+        let engine = self.checkpoints.as_deref();
+        engine.unwrap_or(&self.laid_here).first_laid(&self.world)
     }
 
     /// Returns whether a return to a checkpoint is asked for and not done yet.

@@ -946,6 +946,10 @@ fn every_checkpoint_path_is_public() {
     let _: fn(&khora_io::checkpoints::CheckpointHub, &mut khora_data::ecs::World) =
         khora_io::checkpoints::CheckpointHub::forget_all;
     let _ = khora_io::checkpoints::CheckpointHub::laid;
+    let _ = khora_io::checkpoints::CheckpointHub::first_laid;
+    let _ = |x: &khora_io::checkpoints::Checkpoint<'_>| {
+        let _ = (&x.photo, &x.stamps);
+    };
     let _ = khora_io::checkpoints::CheckpointHub::is_returning;
     let _: fn(&mut khora_core::Runtime) = khora_io::checkpoints::install_checkpoints;
     let khora_io::checkpoints::CheckpointConfig { max_laid } =

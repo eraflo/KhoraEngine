@@ -397,7 +397,7 @@ fn save_scene_as(
     landed
 }
 
-/// Saves the scene to `scene` and asks to report what the save left out, as
+/// Saves the scene being edited to `scene` and asks to report what the save left out, as
 /// the `Save` problems; returns whether the scene reached disk.
 ///
 /// A save that did not reach disk reports nothing.
@@ -415,7 +415,7 @@ fn save_and_report(
     );
     let landed = saved.is_some();
     if let (Some(left_out), Ok(mut state)) = (saved, editor_state.lock()) {
-        scene::report_save(&mut state, world, &left_out);
+        scene::report_save(&mut state, crate::scene_io::edited_scene(world), &left_out);
     }
     landed
 }

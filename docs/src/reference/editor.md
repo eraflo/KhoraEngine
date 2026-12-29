@@ -119,6 +119,8 @@ When you press **Stop** — from playing or paused:
 
 Everything is as Play found it: values, hierarchy, edits not saved yet, a mesh made in code. Every entity keeps its id, so what was selected stays selected; an entity the game made is gone, from the scene and from the selection. What you changed while playing was a change of the play, and goes with it.
 
+**Saving while playing writes the scene Play found**, not the one the game is changing: the file is the same as if you had pressed Stop first, and the play goes on.
+
 **Opening a scene while playing stops the play first**, as Stop does, then opens the scene: if it cannot be loaded, you are back on the scene you were editing. **New scene** ends the play and starts empty: nothing comes back over it.
 
 Opening a project ends the play. Played from the scene the project let go, it ends with nothing to come back to: the checkpoint is forgotten with that project. Played from a scene the user chose while the open was in flight, it ends as Stop ends it, and that scene is kept as it was chosen ([Switching projects](#switching-projects)).
@@ -474,7 +476,8 @@ cursor and meets each entity's **box**: a mesh's box from its vertices, and for
 anything without a mesh (a light, a camera, a sound, an empty) a small cube,
 0.35 units from its origin each way. The nearest box hit wins; a box the camera
 stands inside cannot be picked. `Ctrl`+click adds or removes the entity from the
-selection; a click on empty space clears it, unless `Ctrl` is held. Picking and
+selection; a click on empty space clears it, unless `Ctrl` is held. A click on a
+button or a card drawn over the viewport is never one on the scene. Picking and
 the gizmos work while playing too.
 
 **The camera.** While editing, with the cursor in the viewport: drag with the

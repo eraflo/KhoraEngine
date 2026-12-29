@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::{EditorRequest, SceneInProject, SceneOpening};
 use khora_sdk::khora_core::asset::kinds;
+use khora_sdk::khora_data::ecs::World;
 use khora_sdk::khora_data::scene::record::ReportEntry;
 use khora_sdk::{EditorState, GameWorld, SerializationGoal};
 
@@ -101,11 +102,11 @@ pub(crate) fn save_scene_reporting(
     )
 }
 
-/// Asks to report what a save of a scene or a stamp left out, as the `Save` problems.
+/// Asks to report what a save of `world`, or of a stamp in it, left out, as the `Save` problems.
 ///
 /// Replaces what the last save reported; a save that left nothing out clears it.
-pub(crate) fn report_save(state: &mut EditorState, world: &GameWorld, left_out: &[ReportEntry]) {
-    let problems = scene_io::report_problems(world.inner_world(), left_out);
+pub(crate) fn report_save(state: &mut EditorState, world: &World, left_out: &[ReportEntry]) {
+    let problems = scene_io::report_problems(world, left_out);
     state.push_request(EditorRequest::ReportSaveProblems { problems });
 }
 

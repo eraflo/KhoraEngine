@@ -90,7 +90,10 @@ transform gizmos, dock layout, theme, and the egui/Taffy plumbing.
   and off at Stop, Pause only sets the time scale to 0. Never run gameplay while editing.
 - Play lays a checkpoint (`GameWorld::lay_checkpoint`); Stop goes back to it and forgets it (`stop_play`, then `finish_stop`),
   at the boundary of its own frame: every `EntityId` survives. A scene opened while playing stops the play first; a new scene
-  or a project let go forgets the checkpoint (`forget_checkpoints`). Scenes on disk are `EditorInterchange` (compact).
+  or a project let go forgets the checkpoint (`forget_checkpoints`). A save while playing
+  writes Play's checkpoint, against the stamps it holds (`edited_scene`). Scenes on disk are `EditorInterchange` (compact).
+- What the viewport draws over the scene is noted in `EditorState::viewport_covers` (`ViewportPanel::cover`): a press there is not
+  the scene's (`viewport_takes`). A new button or card over the viewport calls `cover`.
 
 ## Skills
 - **`/impeccable`** — the primary design tool. Always run it for UI/UX work:

@@ -42,6 +42,23 @@ fn a_frozen_stamp_is_the_revision_held_whatever_its_file_becomes() {
     assert_eq!(running.shelf.reads(), reads_since, "no file is read");
 }
 
+/// Frozen after the fact: from what was held at a former moment, not from what is held now.
+#[test]
+fn stamps_are_frozen_as_they_were_held_at_a_former_moment() {
+    let mut running = Running::new();
+    let first = a_crate();
+    let stamp = running.stamp(first.clone());
+    running.lay(stamp);
+    let held = running.revisions.held_now();
+    running.edit(stamp, renamed(&first, 1, "chest"));
+    running.follow();
+
+    let then = FrozenStamps::then(held, running.shelf.clone());
+
+    assert_eq!(then.stamp(stamp), Ok(first.clone()));
+    assert_ne!(frozen(&running).stamp(stamp), Ok(first), "premise");
+}
+
 #[test]
 fn a_frozen_stamp_outlives_the_revisions_it_was_taken_from() {
     let mut running = Running::new();

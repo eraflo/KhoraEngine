@@ -17,6 +17,7 @@
 //! for itself, a part of a file for itself.
 
 mod broken_play_camera;
+mod covers;
 mod restricted_play;
 
 use std::sync::{Arc, Mutex};
