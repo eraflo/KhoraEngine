@@ -14,8 +14,8 @@
 
 //! What a scene that fails leaves for `cargo xtask accept-render` to take.
 
-use super::assert_is_drawn_as_its_reference;
 use super::drawn_image::{Image, SIZE};
+use super::{assert_is_drawn_as, assert_is_drawn_as_its_reference};
 use std::panic::{catch_unwind, UnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -90,4 +90,31 @@ fn a_scene_without_a_reference_fails_and_leaves_its_image_to_accept() {
         "{message}"
     );
     assert!(folder.got_png().exists(), "{message}");
+}
+
+/// **The command a failure gives accepts the picture it shows**, or there is
+/// none: a scene held to another's reference left its own image elsewhere, and
+/// the command would take the other scene's, drawn by an earlier run.
+#[test]
+fn a_scene_held_to_anothers_reference_gives_no_command_that_accepts_another_picture() {
+    let (reference, scene) = ("lit_shapes", "held_to_the_lit_shapes");
+    let folder = RenderFolder::emptied(scene);
+
+    let panic = catch_unwind(|| assert_is_drawn_as(reference, scene, || grey(100)))
+        .expect_err("a grey is not the lit shapes");
+
+    assert!(folder.got_png().exists(), "the image drawn is kept");
+    let message = panic.downcast::<String>().expect("what differs");
+    let Some((_, accepted)) = message.split_once("cargo xtask accept-render ") else {
+        return;
+    };
+    let accepted: String = (accepted.chars())
+        .take_while(|c| *c == '_' || c.is_alphanumeric())
+        .collect();
+    let taken = folder.0.with_file_name(&accepted).join("got.png");
+    assert!(
+        Image::open(&taken).is_ok_and(|taken| taken == grey(100)),
+        "`accept-render {accepted}` takes {}, not the image drawn:\n{message}",
+        taken.display()
+    );
 }

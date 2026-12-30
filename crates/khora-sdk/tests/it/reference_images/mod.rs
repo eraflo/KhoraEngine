@@ -21,10 +21,14 @@
 mod compared_images;
 mod comparison;
 mod drawn_image;
+mod editor_overlays;
+mod glass_before_the_sky;
 mod images_left_to_accept;
+mod interface_text;
 mod lit_shapes;
 mod rendering;
 mod scene;
+mod shadows;
 
 use khora_sdk::OffscreenAdapter;
 use std::path::Path;
@@ -42,26 +46,42 @@ fn assert_looks_as_its_reference(scene: &scene::Scene) {
 
 /// Compares what `draw` gives with the reference image of the scene named `scene`.
 ///
+/// # Panics
+///
+/// Panics when they differ, saying by how much and where to look.
+fn assert_is_drawn_as_its_reference(scene: &str, draw: impl FnOnce() -> drawn_image::Image) {
+    assert_is_drawn_as(scene, scene, draw);
+}
+
+/// Compares what `draw` gives with the image `reference`, its own images kept under `name`.
+///
 /// The images of an earlier run are removed first: a scene that breaks before
 /// it is drawn leaves none that could be accepted.
 ///
 /// # Panics
 ///
 /// Panics when they differ, saying by how much and where to look.
-fn assert_is_drawn_as_its_reference(scene: &str, draw: impl FnOnce() -> drawn_image::Image) {
+fn assert_is_drawn_as(reference: &str, name: &str, draw: impl FnOnce() -> drawn_image::Image) {
+    let is_its_own = reference == name;
     let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     let reference = crate_folder
         .join("tests")
         .join("it")
         .join("reference_images")
-        .join(scene)
+        .join(reference)
         .with_extension("png");
     let repository = (crate_folder.ancestors().nth(2)).expect("the crate lies in the repository");
-    let out = repository.join("target").join("render").join(scene);
+    let out = repository.join("target").join("render").join(name);
     if out.exists() {
         std::fs::remove_dir_all(&out).expect("the images of the earlier run are removed");
     }
-    if let Err(why) = comparison::compare(&reference, &draw(), &out) {
+    let compared = if is_its_own {
+        comparison::compare(&reference, &draw(), &out)
+    } else {
+        // The picture is another scene's to accept.
+        comparison::compare_with(&reference, &draw(), &out)
+    };
+    if let Err(why) = compared {
         panic!("{why}");
     }
 }

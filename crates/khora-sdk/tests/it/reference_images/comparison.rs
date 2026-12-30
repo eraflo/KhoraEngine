@@ -57,6 +57,21 @@ impl Difference {
     }
 }
 
+/// Compares `got` with its own reference image, as [`compare_with`] does.
+///
+/// # Errors
+///
+/// What [`compare_with`] says, and the command that accepts the image.
+pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> {
+    compare_with(reference, got, out).map_err(|why| {
+        let scene = reference.file_stem().unwrap_or_default().display();
+        format!(
+            "{why}\nIf this is the picture wanted, once a person has looked at it: \
+             cargo xtask accept-render {scene}"
+        )
+    })
+}
+
 /// Compares `got` with the image kept at `reference`, and writes into `out` what a person needs to judge.
 ///
 /// `out/got.png` is always written; `out/compare.png` (expected, got,
@@ -64,9 +79,8 @@ impl Difference {
 ///
 /// # Errors
 ///
-/// Says what differs, or why there is nothing to compare with, and how to
-/// accept the image.
-pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> {
+/// Says what differs, or why there is nothing to compare with.
+pub fn compare_with(reference: &Path, got: &Image, out: &Path) -> Result<(), String> {
     std::fs::create_dir_all(out).expect("the folder of the images is made");
     let got_path = out.join("got.png");
     got.save(&got_path);
@@ -76,18 +90,15 @@ pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> 
     }
 
     let scene = reference.file_stem().unwrap_or_default().display();
-    let accept = format!(
-        "If this is the picture wanted, once a person has looked at it: cargo xtask accept-render {scene}"
-    );
     if !reference.exists() {
         return Err(format!(
-            "`{scene}` has no reference image. It was drawn as {}\n{accept}",
+            "`{scene}` has no reference image. It was drawn as {}",
             got_path.display()
         ));
     }
     let expected = Image::open(reference).map_err(|why| {
         format!(
-            "the reference image {why}\nThe scene was drawn as {}\n{accept}",
+            "the reference image {why}\nThe scene was drawn as {}",
             got_path.display()
         )
     })?;
@@ -99,7 +110,7 @@ pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> 
     Err(format!(
         "`{scene}` is not drawn as in its reference image: mean difference {:.4} (at most {MEAN_BAR}), \
          {} pixels more than 1 away (at most {PIXELS_BAR})\n\
-         Expected, drawn, difference x{SHOWN_TIMES}: {}\n{accept}",
+         Expected, drawn, difference x{SHOWN_TIMES}: {}",
         difference.mean,
         difference.pixels,
         sheet_path.display()

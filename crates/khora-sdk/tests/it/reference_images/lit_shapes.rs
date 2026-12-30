@@ -15,20 +15,21 @@
 //! Lit shapes: spheres from rough to smooth and from plastic to metal, a
 //! textured cube with a normal map, under a sun, a point and a spot light.
 
-use super::assert_looks_as_its_reference;
-use super::scene::{add_texture, spawn_camera, Scene};
+use super::rendering::draw;
+use super::scene::{add_texture, spawn_camera, Scene, FORWARD_PLUS, LIT, UNLIT};
+use super::{assert_is_drawn_as, assert_looks_as_its_reference};
+use khora_sdk::khora_core::renderer::light::MAX_POINT_LIGHTS;
 use khora_sdk::prelude::ecs::{Light, LightType};
 use khora_sdk::prelude::materials::StandardMaterial;
 use khora_sdk::prelude::math::{LinearRgba, Quaternion, Vec3};
-use khora_sdk::{spawn_cube_at, spawn_plane, spawn_sphere, AgentId, GameWorld, StrategyId, Vessel};
+use khora_sdk::{spawn_cube_at, spawn_plane, spawn_sphere, GameWorld, OffscreenAdapter, Vessel};
 
+/// The scene, on the lane most games are drawn by.
 const LIT_SHAPES: Scene = Scene {
     name: "lit_shapes",
     build,
-    levels: &[
-        (AgentId::new("renderer"), StrategyId::Balanced),
-        (AgentId::new("shadows"), StrategyId::HighPerformance),
-    ],
+    provide: |_| {},
+    levels: LIT,
 };
 
 fn build(world: &mut GameWorld) {
@@ -111,4 +112,45 @@ fn spawn_lights(world: &mut GameWorld) {
 #[test]
 fn the_lit_shapes_look_as_in_their_reference_image() {
     assert_looks_as_its_reference(&LIT_SHAPES);
+}
+
+/// Builds the scene after as many lamps as the lit forward lane shades, all out of reach.
+///
+/// They light nothing, so the picture is the same; but that lane has no room
+/// left for the lamp of the scene, and Forward+ is the better one.
+fn build_past_the_lamps_of_lit_forward(world: &mut GameWorld) {
+    for lamp in 0..MAX_POINT_LIGHTS {
+        let mut light = Light::point();
+        if let LightType::Point(point) = &mut light.light_type {
+            point.range = 1.0;
+        }
+        Vessel::at(world, Vec3::new(lamp as f32, -100.0, 0.0))
+            .with_component(light)
+            .build();
+    }
+    build(world);
+}
+
+/// **Forward+ draws what the lit forward lane draws**: it is held to the same
+/// reference image, not to one of its own.
+#[test]
+fn forward_plus_draws_what_lit_forward_draws() {
+    let on_forward_plus = Scene {
+        build: build_past_the_lamps_of_lit_forward,
+        levels: FORWARD_PLUS,
+        ..LIT_SHAPES
+    };
+    assert_is_drawn_as(LIT_SHAPES.name, "lit_shapes_on_forward_plus", || {
+        draw(&on_forward_plus, OffscreenAdapter::Software)
+    });
+}
+
+/// **The unlit lane draws the same shapes flat**: their colour alone, before the sky.
+#[test]
+fn the_unlit_shapes_look_as_in_their_reference_image() {
+    assert_looks_as_its_reference(&Scene {
+        name: "unlit_shapes",
+        levels: UNLIT,
+        ..LIT_SHAPES
+    });
 }

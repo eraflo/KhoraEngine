@@ -108,13 +108,16 @@ fn is_loaded(engine: &mut EngineCore<SceneApp>) -> bool {
     loaded
 }
 
-/// Returns whether each family of `scene`'s levels last ran the level it is held at.
+/// Returns whether each family of `scene`'s levels last ran the level it is held at, to its end.
+///
+/// A lane that failed names its level all the same, over an image it did not draw.
 fn is_on_its_levels(engine: &EngineCore<SceneApp>, scene: &Scene) -> bool {
     let dcc = engine.dcc().expect("the engine booted");
     let registry = dcc.agent_registry().lock_recovered();
     scene.levels.iter().all(|(family, level)| {
         (registry.get_by_id(*family))
-            .is_some_and(|agent| agent.lock_recovered().report().row == *level)
+            .map(|agent| agent.lock_recovered().report())
+            .is_some_and(|report| report.row == *level && report.message.is_none())
     })
 }
 

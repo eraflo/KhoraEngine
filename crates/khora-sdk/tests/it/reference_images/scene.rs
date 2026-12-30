@@ -31,19 +31,46 @@ pub struct Scene {
     pub name: &'static str,
     /// Spawns what the scene holds, its camera included.
     pub build: fn(&mut GameWorld),
+    /// Installs what the scene takes from the runtime rather than from the world.
+    pub provide: fn(&mut Runtime),
     /// The level each family that has several is held at.
-    pub levels: &'static [(AgentId, StrategyId)],
+    pub levels: Levels,
 }
+
+/// The level some families are held at.
+pub type Levels = &'static [(AgentId, StrategyId)];
+
+/// Lit by the forward lane, the shadows at their finest.
+pub const LIT: Levels = &[
+    (AgentId::new("renderer"), StrategyId::Balanced),
+    (AgentId::new("shadows"), StrategyId::HighPerformance),
+];
+
+/// Lit by the lane that sorts the lights by screen tile, the shadows at their finest.
+pub const FORWARD_PLUS: Levels = &[
+    (AgentId::new("renderer"), StrategyId::HighPerformance),
+    (AgentId::new("shadows"), StrategyId::HighPerformance),
+];
+
+/// Drawn by the lane that reads no light.
+pub const UNLIT: Levels = &[
+    (AgentId::new("renderer"), StrategyId::LowPower),
+    (AgentId::new("shadows"), StrategyId::HighPerformance),
+];
 
 /// The application that shows one scene and nothing else.
 pub struct SceneApp {
     build: fn(&mut GameWorld),
+    provide: fn(&mut Runtime),
 }
 
 impl SceneApp {
     /// Returns the application showing `scene`.
     pub fn showing(scene: &Scene) -> Self {
-        Self { build: scene.build }
+        Self {
+            build: scene.build,
+            provide: scene.provide,
+        }
     }
 }
 
@@ -55,7 +82,10 @@ impl EngineApp for SceneApp {
     }
 
     fn new() -> Self {
-        Self { build: |_| {} }
+        Self {
+            build: |_| {},
+            provide: |_| {},
+        }
     }
 
     fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
@@ -66,6 +96,7 @@ impl EngineApp for SceneApp {
     /// misses would press the engine to leave the levels the scene is held at.
     fn provide(&self, runtime: &mut Runtime) {
         runtime.resources.insert(FrameTarget::Rate(1.0));
+        (self.provide)(runtime);
     }
 
     fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
