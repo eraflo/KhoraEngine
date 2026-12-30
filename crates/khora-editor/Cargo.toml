@@ -23,7 +23,7 @@ anyhow = "1.0"
 rfd = "0.17"
 open = "5"
 # Move deleted assets to the OS recycle bin (reversible) instead of hard-deleting.
-trash = "5"
+trash = "5.4.2"
 # Enumerate real directories under assets/ so empty folders are browsable.
 walkdir = "2.5"
 serde = { version = "1", features = ["derive"] }
