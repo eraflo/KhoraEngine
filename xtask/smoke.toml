@@ -21,26 +21,6 @@ at_most = 2
 sometimes = true
 
 [[sandbox]]
-line = 'WARN wgpu_hal::vulkan::instance: PERFORMANCE [WARNING-Shader-OutputNotConsumed (*)] * Vertex attribute at location 1 not consumed by vertex shader.'
-why = "The shadow and wireframe pipelines are given the mesh's whole vertex layout and read part of it: a performance warning, not an error."
-at_most = 1
-
-[[sandbox]]
-line = 'WARN wgpu_hal::vulkan::instance: PERFORMANCE [WARNING-Shader-OutputNotConsumed (*)] * Vertex attribute at location 2 not consumed by vertex shader.'
-why = "The shadow and wireframe pipelines are given the mesh's whole vertex layout and read part of it: a performance warning, not an error."
-at_most = 2
-
-[[sandbox]]
-line = 'WARN wgpu_hal::vulkan::instance: PERFORMANCE [WARNING-Shader-OutputNotConsumed (*)] * Vertex attribute at location 3 not consumed by vertex shader.'
-why = "The shadow and wireframe pipelines are given the mesh's whole vertex layout and read part of it: a performance warning, not an error."
-at_most = 2
-
-[[sandbox]]
-line = 'WARN wgpu_hal::vulkan::instance: objects: (type: SHADER_MODULE, hndl: *, name: ?)'
-why = "The shader of each vertex attribute message above."
-at_most = 5
-
-[[sandbox]]
 line = 'WARN khora_control::analysis: Heuristic: Frame time critically high (*ms). Forcing negotiation.'
 why = "The first frames build pipelines, and a busy machine slows the others. The report's frame times tell a real slowdown."
 sometimes = true
@@ -78,26 +58,6 @@ line = 'ERROR wgpu_hal::vulkan::instance: objects: (type: INSTANCE, hndl: *, nam
 why = "The object of each loader message above."
 at_most = 2
 sometimes = true
-
-[[editor]]
-line = 'WARN wgpu_hal::vulkan::instance: PERFORMANCE [WARNING-Shader-OutputNotConsumed (*)] * Vertex attribute at location 1 not consumed by vertex shader.'
-why = "The shadow and wireframe pipelines are given the mesh's whole vertex layout and read part of it: a performance warning, not an error."
-at_most = 1
-
-[[editor]]
-line = 'WARN wgpu_hal::vulkan::instance: PERFORMANCE [WARNING-Shader-OutputNotConsumed (*)] * Vertex attribute at location 2 not consumed by vertex shader.'
-why = "The shadow and wireframe pipelines are given the mesh's whole vertex layout and read part of it: a performance warning, not an error."
-at_most = 2
-
-[[editor]]
-line = 'WARN wgpu_hal::vulkan::instance: PERFORMANCE [WARNING-Shader-OutputNotConsumed (*)] * Vertex attribute at location 3 not consumed by vertex shader.'
-why = "The shadow and wireframe pipelines are given the mesh's whole vertex layout and read part of it: a performance warning, not an error."
-at_most = 2
-
-[[editor]]
-line = 'WARN wgpu_hal::vulkan::instance: objects: (type: SHADER_MODULE, hndl: *, name: ?)'
-why = "The shader of each vertex attribute message above."
-at_most = 5
 
 [[editor]]
 line = 'WARN khora_control::analysis: Heuristic: Frame time critically high (*ms). Forcing negotiation.'
