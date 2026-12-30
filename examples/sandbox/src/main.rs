@@ -45,11 +45,7 @@ static GLOBAL: SaaTrackingAllocator = SaaTrackingAllocator::new(std::alloc::Syst
 fn main() -> Result<()> {
     use env_logger::{Builder, Env};
 
-    Builder::from_env(Env::default().default_filter_or("info"))
-        // Suppress Epic Games / EOS overlay Vulkan loader JSON-not-found noise.
-        // These are harmless OS-level loader warnings, not engine errors.
-        .filter_module("wgpu_hal::vulkan::instance", log::LevelFilter::Off)
-        .init();
+    Builder::from_env(Env::default().default_filter_or("info")).init();
 
     run_winit::<WinitWindowProvider, SandboxGame>(|window, runtime, _event_loop| {
         let mut rs = WgpuRenderSystem::new();
