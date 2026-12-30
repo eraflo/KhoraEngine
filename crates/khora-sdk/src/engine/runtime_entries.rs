@@ -173,6 +173,17 @@ pub(super) fn bound_checkpoints(runtime: &Runtime) {
     }
 }
 
+/// Has the sections saved with a game be those `runtime` holds now that the app provided its own.
+pub(super) fn adopt_sections(runtime: &mut Runtime) {
+    if let Some(loads) = runtime
+        .resources
+        .get::<Arc<khora_io::scene_loads::SceneLoadHub>>()
+        .cloned()
+    {
+        loads.zones().sections().adopt(runtime);
+    }
+}
+
 /// Installs the GPU copies' channel, and the shared samplers made on the device.
 ///
 /// The residencies file their GPU copies on the channel; the samplers are made

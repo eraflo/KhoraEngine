@@ -162,6 +162,20 @@ fn vertex_buffer_layout_declares_the_attribute_table() {
     assert_eq!(layout.attributes.as_ref(), Mesh::VERTEX_ATTRIBUTES);
 }
 
+#[test]
+fn position_layout_reads_the_position_alone_out_of_the_same_buffer() {
+    let whole = Mesh::vertex_buffer_layout();
+    let layout = Mesh::position_layout();
+    assert_eq!(layout.array_stride, whole.array_stride);
+    assert_eq!(layout.step_mode, whole.step_mode);
+    let [position] = layout.attributes.as_ref() else {
+        panic!("one attribute, not {:?}", layout.attributes);
+    };
+    assert_eq!(position.shader_location, 0);
+    assert_eq!(position.format, VertexFormat::Float32x3);
+    assert_eq!(position.offset, 0);
+}
+
 // ─── The interleaved vertex buffer ──────────────────────────────────────
 
 #[test]

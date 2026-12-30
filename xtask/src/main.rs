@@ -82,6 +82,21 @@ enum Commands {
         paths: Vec<std::path::PathBuf>,
     },
 
+    /// Run the sandbox and the editor for a while and check their logs.
+    ///
+    /// Builds both, runs them one at a time, closes each window, and compares
+    /// the warnings, errors, panics and Vulkan validation lines to the known
+    /// ones of `xtask/smoke.toml`. Fails on a line it does not know, an early
+    /// exit, a crash or a hang at shutdown. Logs stay in `target/smoke/`.
+    Smoke {
+        /// Run this application only.
+        #[clap(long)]
+        only: Option<commands::smoke::App>,
+        /// How long each application runs [default: 50 for the sandbox, 78 for the editor].
+        #[clap(long, value_parser = clap::value_parser!(u64).range(1..))]
+        secs: Option<u64>,
+    },
+
     /// Commands for asset pipeline management.
     #[clap(subcommand)]
     Assets(AssetCommand),
@@ -122,6 +137,8 @@ fn main() -> Result<()> {
 
             Commands::HubDev => commands::dev::hub_dev()?,
             Commands::LintFile { paths } => std::process::exit(commands::lint_file::run(&paths)),
+
+            Commands::Smoke { only, secs } => commands::smoke::run(only, secs)?,
 
             Commands::Assets(command) => match command {
                 AssetCommand::Pack => commands::assets::pack()?,

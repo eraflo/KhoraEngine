@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use super::temporary::{aside_beside, previous_beside, temporary_beside, temporary_of, Leftover};
 
 mod bounded_read;
+mod keeping_former;
 mod paths;
 mod rename;
 mod replace_dir;

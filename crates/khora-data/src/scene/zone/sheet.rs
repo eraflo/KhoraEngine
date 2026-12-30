@@ -337,7 +337,7 @@ pub(in crate::scene) fn write_zone(
 }
 
 /// Returns what a panic said.
-pub(super) fn said(panic: &(dyn Any + Send)) -> String {
+pub(in crate::scene) fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<&str>().map(|why| (*why).to_owned());
     let text = text.or_else(|| panic.downcast_ref::<String>().cloned());
     let text = text.unwrap_or_else(|| "no message".to_owned());

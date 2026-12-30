@@ -39,6 +39,8 @@ pub enum SceneFileReadError {
     NotASave,
     /// A part of a game save is not as it was written: this sheet, or `None` for its index.
     Damaged(Option<SheetKey>),
+    /// The section of this name of a game save is not as it was written.
+    DamagedSection(String),
 }
 
 impl std::fmt::Display for SceneFileReadError {
@@ -58,6 +60,9 @@ impl std::fmt::Display for SceneFileReadError {
             Self::NotASave => f.write_str("a scene, where a game save was expected"),
             Self::Damaged(Some(sheet)) => write!(f, "the game save is damaged: {sheet}"),
             Self::Damaged(None) => f.write_str("the game save is damaged: its index"),
+            Self::DamagedSection(name) => {
+                write!(f, "the game save is damaged: its section `{name}`")
+            }
         }
     }
 }

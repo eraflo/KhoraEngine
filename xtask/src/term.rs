@@ -79,6 +79,10 @@ pub fn print_custom_help() {
         ROCKET, RED, BOLD, RESET
     );
     println!(
+        "  {} {} {}smoke{}   - Run the sandbox and the editor, and check their logs.",
+        MAGNIFIER, CYAN, BOLD, RESET
+    );
+    println!(
         "  {} {} {}assets{}  - Commands for asset pipeline management (use `assets help` for more).",
         GEAR, CYAN, BOLD, RESET
     );

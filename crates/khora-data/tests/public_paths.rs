@@ -388,6 +388,9 @@ fn scene_file_read_error_save_variants(x: &khora_data::scene::SceneFileReadError
         khora_data::scene::SceneFileReadError::Damaged(sheet) => {
             let _: &Option<khora_data::scene::SheetKey> = sheet;
         }
+        khora_data::scene::SceneFileReadError::DamagedSection(name) => {
+            let _: &String = name;
+        }
         _ => {}
     }
 }
@@ -2612,6 +2615,9 @@ fn save_error_variants(x: &khora_data::scene::SaveError) {
         khora_data::scene::SaveError::Zone { zone, why } => {
             let _: (&khora_core::ecs::ZoneId, &String) = (zone, why);
         }
+        khora_data::scene::SaveError::Section { name, why } => {
+            let _: [&String; 2] = [name, why];
+        }
     }
 }
 
@@ -2842,6 +2848,61 @@ fn every_path_to_a_saved_game_is_public() {
     };
     let _: fn(&khora_data::ecs::WorldPhoto) -> khora_data::ecs::World =
         khora_data::ecs::WorldPhoto::to_world;
+}
+
+/// A section of this test crate, registered through the exported macro.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct ProbeSection {
+    count: u32,
+}
+
+khora_data::register_save_section!(ProbeSection, "public_paths_probe_section");
+
+#[test]
+fn every_path_to_a_section_of_a_save_is_public() {
+    use khora_data::scene::{
+        save, GameZones, HeldSections, SaveError, SaveFile, SaveSection, SaveSectionRegistration,
+        SaveSections, SectionUnread,
+    };
+    type Bytes = std::collections::BTreeMap<String, Vec<u8>>;
+    let named = SaveSectionRegistration::all().map(|registration| registration.name);
+    assert!(named.into_iter().any(|name| name == ProbeSection::NAME));
+    let _ = |x: &SaveSectionRegistration| {
+        let _: fn() -> &'static khora_data::scene::schema::Traced = x.traced;
+    };
+    let _ = SaveSectionRegistration::of::<ProbeSection>;
+    let _ = |none: std::iter::Empty<&SaveSectionRegistration>| -> Result<(), String> {
+        khora_data::scene::check_save_sections(none)
+    };
+    is_default::<SaveSections>();
+    let _: fn(&SaveSections, &mut khora_core::Runtime) = SaveSections::adopt;
+    let _: fn(&SaveSections) -> HeldSections = SaveSections::now;
+    let _: fn(&SaveSections, HeldSections) -> Result<HeldSections, SectionUnread> =
+        SaveSections::read;
+    let _: fn(&SaveSections, &HeldSections) = SaveSections::put;
+    let _: fn(&SaveSections) = SaveSections::reset;
+    is_clone::<HeldSections>();
+    is_default::<HeldSections>();
+    is_debug::<HeldSections>();
+    let _: fn(&SaveFile) -> HeldSections = HeldSections::of_file;
+    let _: fn(&HeldSections) -> Result<Bytes, SaveError> = HeldSections::to_bytes;
+    let _ = |x: &SectionUnread| {
+        let _: [&String; 2] = [&x.name, &x.why];
+    };
+    is_debug::<SectionUnread>();
+    is_display::<SectionUnread>();
+    is_error::<SectionUnread>();
+    let _ = |file: &SaveFile, zones: &GameZones| {
+        let _: (&Bytes, &HeldSections) = (&file.sections, &zones.sections);
+    };
+    same_type(
+        PhantomData::<HeldSections>,
+        PhantomData::<save::HeldSections>,
+    );
+    same_type(
+        PhantomData::<SaveSections>,
+        PhantomData::<save::SaveSections>,
+    );
 }
 
 #[test]

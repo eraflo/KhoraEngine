@@ -2799,6 +2799,7 @@ fn module_renderer_paths_still_resolve() {
     let _ = khora_core::renderer::api::gpu_scene::mesh::Mesh::VERTEX_STRIDE;
     let _ = khora_core::renderer::api::gpu_scene::mesh::Mesh::VERTEX_ATTRIBUTES;
     let _ = khora_core::renderer::api::gpu_scene::mesh::Mesh::vertex_buffer_layout;
+    let _ = khora_core::renderer::api::gpu_scene::mesh::Mesh::position_layout;
     let _ = khora_core::renderer::api::gpu_scene::mesh::Mesh::generate_flat_normals;
     let _ = khora_core::renderer::api::gpu_scene::mesh::Mesh::create_vertex_buffer;
     let _ = khora_core::renderer::api::gpu_scene::mesh::create_cube;

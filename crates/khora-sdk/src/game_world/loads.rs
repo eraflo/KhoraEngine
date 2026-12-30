@@ -105,6 +105,13 @@ impl GameWorld {
         loads.file(&mut self.world, kind, stamps)
     }
 
+    /// Starts over what the game keeps outside its world: each section at its default.
+    ///
+    /// For a new game. What a save held of a section no build registers is forgotten too.
+    pub fn reset_sections(&mut self) {
+        self.loads().zones().sections().reset();
+    }
+
     /// Returns where the levels of zones are read from.
     fn levels_read(&self) -> Arc<dyn LevelSource> {
         self.levels.clone().unwrap_or_else(|| Arc::new(NoLevels))

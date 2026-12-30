@@ -33,8 +33,8 @@ use khora_core::sync::LockExt;
 use khora_data::ecs::{DetachedZone, EntityDirectory, World};
 use khora_data::scene::loading::LoadTicket;
 use khora_data::scene::{
-    Away, FrozenStamps, GameZones, OpenZone, Prepared, SleepSweep, StampRevisions, StampSource,
-    ZoneSheet, ZoneSheetRequest,
+    Away, FrozenStamps, GameZones, OpenZone, Prepared, SaveSections, SleepSweep, StampRevisions,
+    StampSource, ZoneSheet, ZoneSheetRequest,
 };
 
 use known::Opening;
@@ -51,22 +51,31 @@ pub use state::{ZoneStage, ZoneState};
 pub struct ZoneHub {
     // Whole after every write: read through the poison.
     state: Mutex<State>,
+    /// Reached with the lock let go: a section's values are the game's own code.
+    sections: SaveSections,
 }
 
 impl ZoneHub {
     /// Returns every zone the game opened, in the order of their names.
     pub fn states(&self) -> Vec<ZoneState> {
-        self.known().states()
+        self.state.lock_recovered().zones.states()
     }
 
-    /// Returns the zones as they are now, for a checkpoint to put back.
+    /// Returns what the game keeps outside its world, saved and gone back to with its zones.
+    pub fn sections(&self) -> &SaveSections {
+        &self.sections
+    }
+
+    /// Returns the zones and the sections as they are now, for a checkpoint to put back.
     pub(crate) fn known(&self) -> Zones {
-        self.state.lock_recovered().zones.clone()
+        let mut zones = self.state.lock_recovered().zones.clone();
+        zones.game.sections = self.sections.now();
+        zones
     }
 
-    /// Returns the zones a save of the game is given.
+    /// Returns the zones and the sections a save of the game is given.
     pub(crate) fn game(&self) -> GameZones {
-        self.state.lock_recovered().zones.game.clone()
+        self.known().game
     }
 
     /// Refuses the opening of `level` as `zone` where it is there, or kept over another level.
@@ -281,7 +290,7 @@ impl ZoneHub {
         if world.active_zone() == Some(zone) {
             world.set_active_zone(oldest);
         }
-        let game = self.game();
+        let game = self.state.lock_recovered().zones.game.clone();
         let away = Away::but_home(&game.away, world, zone);
         let back = Away::back_home(&game.away, world, zone);
         let left = world.take_zone_out(zone);
@@ -382,21 +391,25 @@ impl ZoneHub {
         self.state.lock_recovered().games.remove(&ticket)
     }
 
-    /// Has the zones be those of `game`, just landed in the place of one forgotten.
+    /// Has the zones and the sections be those of `game`, just landed in the place of one
+    /// forgotten.
     ///
     /// An opening filed since stays, but of a zone it has open, or kept over another level.
-    pub(crate) fn go_on_with(&self, game: GameZones) {
+    pub(crate) fn go_on_with(&self, mut game: GameZones) {
+        self.sections.put(&std::mem::take(&mut game.sections));
         let mut state = self.state.lock_recovered();
         let openings = std::mem::take(&mut state.zones.opening);
         state.zones.game = game;
         state.zones.go_on(openings);
     }
 
-    /// Puts the zones back as `then` has them; the world goes back too, who sleeps with it.
+    /// Puts the zones and the sections back as `then` has them; the world goes back too, who
+    /// sleeps with it.
     ///
     /// `is_pending` says which loads are in flight: an opening filed since, not landed, stays,
     /// but of a zone that is there then, or was kept over another level.
     pub(crate) fn go_back(&self, mut then: Zones, is_pending: impl Fn(LoadTicket) -> bool) {
+        self.sections.put(&std::mem::take(&mut then.game.sections));
         then.opening.retain(|_, opening| is_pending(opening.ticket));
         let mut state = self.state.lock_recovered();
         let State {
@@ -451,3 +464,6 @@ struct Whole {
     /// The generation of the stamps' revisions when it was left.
     revision: u64,
 }
+
+#[cfg(test)]
+mod tests;

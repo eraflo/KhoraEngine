@@ -99,6 +99,7 @@ line says why.
 | Mesh (glTF, OBJ, FBX) and a glTF's external files | 1 GiB | 256 MiB |
 | Sound | 512 MiB | 128 MiB |
 | Font, text, script, shader, other | 64 MiB | 16 MiB |
+| A game save, read by `read_save` | 256 MiB | 256 MiB |
 
 Beyond the file's size, each decoder has limits of its own — the bytes it may
 decode to, how many elements it may hold, an image's largest side (16 384 pixels

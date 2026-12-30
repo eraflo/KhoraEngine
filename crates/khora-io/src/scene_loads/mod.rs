@@ -204,8 +204,7 @@ impl SceneLoadHub {
             levels,
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_freed());
-        let prepared = SerializationService::prepare_save(game, &catalog, hold, stamps);
-        let (prepared, left_out, zones) = prepared?;
+        let (prepared, left_out, zones) = self.prepare_game(game, &catalog, hold, stamps)?;
         let mut report = self.replace(world, prepared, Some(zones));
         report.entries.extend(left_out);
         Ok(report)
@@ -512,7 +511,8 @@ fn failed(message: String) -> LoadFailure {
 ///
 /// The hub is held as `Arc<SceneLoadHub>` for the hosts that file loads. With it come
 /// the [`StampRevisions`] its loads lay imprints from, a host's own when it installed one,
-/// and the channels their follows, the sheets of the zones left and the searches of their ids
+/// every registered [`SaveSection`](khora_data::scene::SaveSection), and the channels their
+/// follows, the sheets of the zones left and the searches of their ids
 /// are filed on. Replaces nothing installed.
 pub fn install_scene_loading(runtime: &mut Runtime) {
     if runtime.resources.get::<Arc<SceneLoadHub>>().is_some() {
@@ -523,6 +523,7 @@ pub fn install_scene_loading(runtime: &mut Runtime) {
     let follows = Channel::<FollowRequest>::bounded(1, WhenFull::Reject);
     runtime.resources.insert(follows);
     let hub = Arc::new(SceneLoadHub::new(revisions));
+    hub.zones.sections().adopt(runtime);
     runtime.resources.insert(hub.sheets.clone());
     runtime.resources.insert(hub.sweeps.clone());
     runtime.resources.insert(hub.requests.clone());

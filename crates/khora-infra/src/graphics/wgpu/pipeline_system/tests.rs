@@ -2561,6 +2561,19 @@ fn mesh_pipeline_vertex_inputs_are_in_the_mesh_vertex() {
     }
 }
 
+/// The shaders drawn with `Mesh::position_layout` ask for the position alone, and read it.
+#[test]
+fn position_only_pipelines_ask_for_the_position_alone() {
+    for name in [
+        "khora::pipelines::wireframe",
+        "khora::pipelines::shadow_pass",
+    ] {
+        let inputs = vs_main_location_inputs(&compose_pipeline(name));
+        let asked: Vec<(u32, bool)> = inputs.iter().map(|i| (i.location, i.read)).collect();
+        assert_eq!(asked, [(0, true)], "{name}: (location, read)");
+    }
+}
+
 /// The lit and unlit mesh pipelines take the vertex colour (location 3) and
 /// use it: a mesh coloured per vertex must not render white.
 #[test]

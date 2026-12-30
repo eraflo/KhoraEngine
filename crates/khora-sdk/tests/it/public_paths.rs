@@ -776,6 +776,22 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_io::checkpoints::CheckpointRefused>,
     );
     let _: fn(&mut khora_sdk::Runtime) = khora_sdk::install_checkpoints;
+    let _: fn(&mut khora_sdk::GameWorld) = khora_sdk::GameWorld::reset_sections;
+    let _: fn(
+        &std::path::Path,
+    ) -> Result<khora_sdk::SceneFile, khora_sdk::SerializationServiceError> = khora_sdk::read_save;
+    let _: fn(
+        &std::path::Path,
+        &khora_sdk::SceneFile,
+    ) -> Result<(), khora_sdk::SerializationServiceError> = khora_sdk::write_save;
+    same_type(
+        PhantomData::<khora_sdk::SaveUnreadable>,
+        PhantomData::<khora_io::game_saves::SaveUnreadable>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::SectionUnread>,
+        PhantomData::<khora_data::scene::SectionUnread>,
+    );
     let _ = |refusal: khora_sdk::SerializationServiceError| match refusal {
         khora_sdk::SerializationServiceError::OtherLevel { saved, loaded } => Some((saved, loaded)),
         _ => None,

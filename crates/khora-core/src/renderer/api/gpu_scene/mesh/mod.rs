@@ -70,8 +70,7 @@ impl Mesh {
 
     /// The engine's mesh vertex layout, written by [`Mesh::create_vertex_buffer`].
     ///
-    /// Every mesh pipeline declares it: location 0 position, 1 normal, 2 UV,
-    /// 3 linear RGBA colour.
+    /// Location 0 position, 1 normal, 2 UV, 3 linear RGBA colour.
     pub const VERTEX_ATTRIBUTES: &'static [VertexAttributeDescriptor] = &[
         VertexAttributeDescriptor {
             shader_location: 0,
@@ -95,12 +94,23 @@ impl Mesh {
         },
     ];
 
-    /// Returns the vertex buffer layout every mesh pipeline binds.
+    /// Returns the vertex buffer layout a mesh pipeline binds, every attribute included.
     pub fn vertex_buffer_layout() -> VertexBufferLayoutDescriptor<'static> {
         VertexBufferLayoutDescriptor {
             array_stride: Self::VERTEX_STRIDE,
             step_mode: VertexStepMode::Vertex,
             attributes: Cow::Borrowed(Self::VERTEX_ATTRIBUTES),
+        }
+    }
+
+    /// Returns the layout of a pipeline that draws meshes from their position alone.
+    ///
+    /// The same buffer as [`Mesh::vertex_buffer_layout`], location 0 only: a
+    /// shader is given no attribute it does not read.
+    pub fn position_layout() -> VertexBufferLayoutDescriptor<'static> {
+        VertexBufferLayoutDescriptor {
+            attributes: Cow::Borrowed(&Self::VERTEX_ATTRIBUTES[..1]),
+            ..Self::vertex_buffer_layout()
         }
     }
 

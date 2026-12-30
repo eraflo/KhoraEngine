@@ -75,6 +75,8 @@ mod scripts_outside_the_script_folder;
 mod scripts_scoped_to_a_marker;
 mod scripts_switched_on_in_before_frame;
 mod scripts_unmounted_after_play;
+mod sections_at_boot;
+mod sections_of_a_game;
 mod staged_bootstrap;
 mod stamp_library;
 mod startup_readiness;

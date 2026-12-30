@@ -145,7 +145,8 @@ base the lane picks — 4 in lit forward, 8 in Forward+, whose own group 3 holds
 light lists at 0 and 4 to 7 (see
 [Rendering — Group 3 of the lit lanes](../concepts/rendering.md#group-3-of-the-lit-lanes)).
 The layout entries, the bind group and the WGSL must use the same base. A mesh pipeline binds
-`Mesh::vertex_buffer_layout()`. Compute pipelines own their layout and are exempt.
+`Mesh::vertex_buffer_layout()`, or `Mesh::position_layout()` when its vertex shader reads
+the position alone (a depth pass): Vulkan warns of an attribute no shader reads. Compute pipelines own their layout and are exempt.
 A pipeline that does not draw meshes (the sky, the grid, the interface) may give
 inline layouts of its own (`LayoutSpec::Inline`, cached by a unique label), still
 within four.

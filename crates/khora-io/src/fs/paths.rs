@@ -16,9 +16,27 @@
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
+/// The most links followed one after the other to a missing file, as Linux does.
+const MAX_LINKS: usize = 40;
+
 /// Returns `path` as the file system resolves it, or as given when it does not resolve.
+///
+/// A link to a missing file is resolved to where that file would be.
 pub fn real_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let mut at = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        if let Ok(real) = std::fs::canonicalize(&at) {
+            return real;
+        }
+        let Ok(target) = std::fs::read_link(&at) else {
+            return at;
+        };
+        // One that is absolute takes the whole path's place.
+        at = at
+            .parent()
+            .map_or(target.clone(), |folder| folder.join(target));
+    }
+    path.to_path_buf()
 }
 
 /// Returns `path` as the file system spells it: the part of it that exists resolved, the rest as given.

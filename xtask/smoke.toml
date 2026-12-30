@@ -1,0 +1,85 @@
+# The warnings and errors `cargo xtask smoke` accepts from each application.
+#
+# `line` is the whole message, `LEVEL target: text`, its lines joined by one
+# space; `*` stands for any run of characters. `why` says why it is accepted.
+# `at_most` fails a run that logs it more often. `sometimes = true` is for a
+# line that depends on the machine or on its load: its absence is not told.
+# A message counts for the first line it matches. No line accepts a panic.
+
+# The demo game.
+
+[[sandbox]]
+line = 'ERROR wgpu_hal::vulkan::instance: GENERAL [Loader Message (0x0)] loader_get_json: Failed to open JSON file *EOSOverlayVkLayer-Win*.json'
+why = "The Epic Games overlay left its Vulkan layer registered and its files are gone: the machine's, not the engine's."
+at_most = 2
+sometimes = true
+
+[[sandbox]]
+line = 'ERROR wgpu_hal::vulkan::instance: objects: (type: INSTANCE, hndl: *, name: ?)'
+why = "The object of each loader message above."
+at_most = 2
+sometimes = true
+
+[[sandbox]]
+line = 'WARN khora_control::analysis: Heuristic: Frame time critically high (*ms). Forcing negotiation.'
+why = "The first frames build pipelines, and a busy machine slows the others. The report's frame times tell a real slowdown."
+sometimes = true
+
+[[sandbox]]
+line = 'WARN khora_control::analysis: Heuristic: CPU load critical (*). Triggering negotiation.'
+why = "Another program, a build for instance, keeps the processor busy."
+sometimes = true
+
+[[sandbox]]
+line = 'WARN khora_control::analysis: Heuristic: GPU load critical (*). Triggering negotiation.'
+why = "Another program keeps the graphics card busy."
+sometimes = true
+
+[[sandbox]]
+line = 'WARN khora_control::gorna: GORNA: agent * was busy through the round; it keeps its envelope'
+why = "A long frame, at startup or on a busy machine, holds the agent past the round's lock wait."
+sometimes = true
+
+[[sandbox]]
+line = 'WARN khora_infra::graphics::wgpu::system::render_system: WgpuRenderSystem::resize called with zero size (0, 0). Ignoring.'
+why = "The window was minimised during the run."
+sometimes = true
+
+# The editor, opened with no project.
+
+[[editor]]
+line = 'ERROR wgpu_hal::vulkan::instance: GENERAL [Loader Message (0x0)] loader_get_json: Failed to open JSON file *EOSOverlayVkLayer-Win*.json'
+why = "The Epic Games overlay left its Vulkan layer registered and its files are gone: the machine's, not the engine's."
+at_most = 2
+sometimes = true
+
+[[editor]]
+line = 'ERROR wgpu_hal::vulkan::instance: objects: (type: INSTANCE, hndl: *, name: ?)'
+why = "The object of each loader message above."
+at_most = 2
+sometimes = true
+
+[[editor]]
+line = 'WARN khora_control::analysis: Heuristic: Frame time critically high (*ms). Forcing negotiation.'
+why = "The first frames build pipelines, and a busy machine slows the others. The report's frame times tell a real slowdown."
+sometimes = true
+
+[[editor]]
+line = 'WARN khora_control::analysis: Heuristic: CPU load critical (*). Triggering negotiation.'
+why = "Another program, a build for instance, keeps the processor busy."
+sometimes = true
+
+[[editor]]
+line = 'WARN khora_control::analysis: Heuristic: GPU load critical (*). Triggering negotiation.'
+why = "Another program keeps the graphics card busy."
+sometimes = true
+
+[[editor]]
+line = 'WARN khora_control::gorna: GORNA: agent * was busy through the round; it keeps its envelope'
+why = "A long frame, at startup or on a busy machine, holds the agent past the round's lock wait."
+sometimes = true
+
+[[editor]]
+line = 'WARN khora_infra::graphics::wgpu::system::render_system: WgpuRenderSystem::resize called with zero size (0, 0). Ignoring.'
+why = "The window was minimised during the run."
+sometimes = true

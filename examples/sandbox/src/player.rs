@@ -51,7 +51,7 @@ impl PlayerController {
         Self {
             speed: 5.0,
             sensitivity: 0.003,
-            yaw: std::f32::consts::PI,
+            yaw: 0.0,
             pitch: 0.0,
             mouse_captured: false,
             last_mouse: (0.0, 0.0),
@@ -141,11 +141,11 @@ impl PlayerController {
         delta_time: f32,
         input_map: &InputMap,
     ) {
-        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
-        let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
-
-        let forward = Vec3::new(sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch);
-        let right = Vec3::new(cos_yaw, 0.0, -sin_yaw);
+        let rotation = Quaternion::from_axis_angle(Vec3::Y, self.yaw)
+            * Quaternion::from_axis_angle(Vec3::X, self.pitch);
+        // A camera looks to its own -Z.
+        let forward = rotation * Vec3::NEG_Z;
+        let right = rotation * Vec3::X;
 
         let (move_forward, move_right, move_up) = Self::movement_axes(input_map);
 
@@ -154,9 +154,6 @@ impl PlayerController {
             + forward * (-move_forward) * velocity
             + right * move_right * velocity
             + Vec3::Y * move_up * velocity;
-
-        let yaw_quat = Quaternion::from_axis_angle(Vec3::Y, self.yaw);
-        let pitch_quat = Quaternion::from_axis_angle(Vec3::X, self.pitch);
-        transform.rotation = yaw_quat * pitch_quat;
+        transform.rotation = rotation;
     }
 }

@@ -370,7 +370,7 @@ fn shadow_pipeline_spec() -> khora_core::renderer::api::pipeline::PipelineSpec {
                 entries: Cow::Owned(shadow_model_layout_entries()),
             },
         ],
-        vertex_buffers: vec![Mesh::vertex_buffer_layout()],
+        vertex_buffers: vec![Mesh::position_layout()],
         vs_entry: "vs_main",
         fs_entry: None,
         primitive: PrimitiveStateDescriptor {
@@ -405,7 +405,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shadow_pass_pipeline_binds_the_mesh_vertex() {
-        crate::tests::assert_binds_the_mesh_vertex(&shadow_pipeline_spec());
+    fn shadow_pass_pipeline_reads_the_mesh_position_alone() {
+        crate::tests::assert_binds_the_mesh_position(&shadow_pipeline_spec());
     }
 }

@@ -233,10 +233,10 @@ Two operations, two different documents — see
 ```rust
 // `level` is the scene file the game started from, known as `level_id`.
 let save: SceneFile = world.save_game(level_id, &level, SerializationGoal::SmallestFileSize)?;
-khora_sdk::fs::write_atomic(path, &save.to_bytes())?;
+write_save(path, &save)?; // the one it replaces is kept beside it
 
 // Later: the scene as it is now, with the save's differences on top.
-let save = SceneFile::from_bytes(&std::fs::read(path)?)?;
+let save = read_save(path)?; // every part checked
 let report: LoadReport = world.load_game(&save, level_id, &level)?;
 ```
 
@@ -440,6 +440,8 @@ The exact list is in
 | Run a query | `world.query::<...>()` / `world.query_mut::<...>()` |
 | Load an asset | `runtime.services.get::<Arc<Mutex<AssetService>>>()` |
 | Save or load a game | `world.save_game(...)` / `world.load_game(...)`; while frames run, `world.file_save_game(...)` / `world.file_load_game(...)` |
+| Save a value no entity holds | `register_save_section!(QuestLog, "quest_log")`; `world.reset_sections()` for a new game |
+| Read or write a save's file | `read_save(path)` / `write_save(path, &save)`; the save replaced is kept as `<name>.previous` |
 | Go back to an earlier moment | `world.lay_checkpoint()`, then `world.return_to_checkpoint()` |
 | Save or load a scene | `SerializationService::new()` + `save_world` / `replace_world` |
 | Choose which families run | `activate` / `deactivate` on the `Arc<Activation>` resource |
