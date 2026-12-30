@@ -132,12 +132,12 @@ impl FileGuard {
             let key = QuarantineKey::of_content(&bytes);
             if self.refusals.is_quarantined(&named, &key) {
                 self.refusals.note_refused_again(&named);
-                return Err(ReadError::Refused(SecurityRefusal {
+                return Err(ReadError::Refused(Box::new(SecurityRefusal {
                     path: named,
                     trust,
                     layer: TrustLayer::File,
                     reason: SecurityReason::Quarantined,
-                }));
+                })));
             }
             self.refusals.note_read(&named, &key);
         }
@@ -236,7 +236,7 @@ impl FileGuard {
             reason,
         };
         self.refusals.refuse(refusal.clone(), key);
-        ReadError::Refused(refusal)
+        ReadError::Refused(Box::new(refusal))
     }
 }
 

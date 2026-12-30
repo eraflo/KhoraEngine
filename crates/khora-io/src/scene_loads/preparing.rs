@@ -26,7 +26,8 @@ use khora_data::scene::loading::{
 };
 use khora_data::scene::record::ReportEntry;
 use khora_data::scene::{
-    prepare_with, prepare_zone_with, GameToOpen, LoadCatalog, Prepared, SceneRecord, ZoneOpening,
+    prepare_with, prepare_zone_with, GameToOpen, GameZones, LoadCatalog, Prepared, SceneRecord,
+    StampSource, ZoneOpening,
 };
 
 use super::{failed, SceneLoadHub};
@@ -34,6 +35,21 @@ use crate::serialization::{SerializationService, SerializationServiceError};
 use crate::zones::Kept;
 
 impl SceneLoadHub {
+    /// Prepares the saved game `game`, its sections read: whatever is wrong with it is told here.
+    pub(super) fn prepare_game(
+        &self,
+        game: GameToOpen<'_>,
+        catalog: &LoadCatalog,
+        hold: ReservationHold,
+        stamps: &dyn StampSource,
+    ) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SerializationServiceError> {
+        let prepared = SerializationService::prepare_save(game, catalog, hold, stamps);
+        let (prepared, left_out, mut zones) = prepared?;
+        let sections = self.zones.sections().read(zones.sections);
+        zones.sections = sections.map_err(SerializationServiceError::SectionUnread)?;
+        Ok((prepared, left_out, zones))
+    }
+
     /// Reads and prepares what `request` loads against `catalog`, its ids held by `hold`.
     fn prepare(
         &self,
@@ -60,7 +76,7 @@ impl SceneLoadHub {
                     level: level.as_ref().map(|(id, file)| (*id, file)),
                     levels: &**levels,
                 };
-                let prepared = SerializationService::prepare_save(game, catalog, hold, stamps);
+                let prepared = self.prepare_game(game, catalog, hold, stamps);
                 let (prepared, left_out, zones) = prepared?;
                 self.zones.note_game(request.ticket, zones);
                 Ok((prepared, left_out))

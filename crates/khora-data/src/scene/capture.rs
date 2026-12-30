@@ -59,6 +59,13 @@ pub enum SaveError {
         /// Why.
         why: String,
     },
+    /// What a game keeps outside its world could not be written.
+    Section {
+        /// The section.
+        name: String,
+        /// Why.
+        why: String,
+    },
 }
 
 impl std::fmt::Display for SaveError {
@@ -72,6 +79,9 @@ impl std::fmt::Display for SaveError {
             Self::Stamp(error) => write!(f, "{error}"),
             Self::Zone { zone, why } => {
                 write!(f, "what was done in {zone:?} cannot be written: {why}")
+            }
+            Self::Section { name, why } => {
+                write!(f, "the section `{name}` cannot be written: {why}")
             }
             Self::Unguarded(component) => write!(
                 f,

@@ -39,6 +39,7 @@ mod phase_order;
 pub(crate) mod profiles;
 pub(crate) mod readiness;
 pub(crate) mod refusals;
+mod registrations;
 mod render_frame;
 mod runtime_entries;
 mod scheduler_boot;

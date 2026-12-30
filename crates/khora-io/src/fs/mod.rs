@@ -18,6 +18,7 @@
 mod bounded_read;
 mod bounded_read_error;
 mod file_stamp;
+mod keeping_former;
 mod keyed;
 mod path_lock;
 mod paths;
@@ -33,6 +34,7 @@ mod write;
 pub use bounded_read::{read_bounded, read_bounded_to_string};
 pub use bounded_read_error::BoundedReadError;
 pub use file_stamp::FileStamp;
+pub use keeping_former::{former_of, write_keeping_former};
 pub use keyed::Keyed;
 pub use path_lock::PathLock;
 pub(crate) use paths::resolved_within;

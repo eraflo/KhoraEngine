@@ -71,6 +71,7 @@ impl Limits {
             | FileKind::Registry
             | FileKind::GitHead
             | FileKind::GitIgnore
+            | FileKind::Save
             | FileKind::Other => Limits {
                 max_bytes,
                 max_decoded_bytes: max_bytes,

@@ -1,0 +1,89 @@
+<svg id="fig-persistence-former-save" class="kp-figure" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-former-title kp-former-desc">
+  <title id="kp-former-title">A save written over a former one, which is kept beside it</title>
+  <desc id="kp-former-desc">A slot holds Tuesday’s game, and Monday’s beside it. Tuesday’s file is given a second name, Wednesday’s game takes the slot in one move, then Tuesday’s takes the name of the former save. At every step the slot holds a whole game.</desc>
+  <style>
+    #fig-persistence-former-save { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-former-save .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-former-save .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-former-save .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-former-save .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-former-save .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-former-save .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-former-save .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-former-save .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-former-save .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-former-save .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-former-save .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-former-save .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-former-save .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-former-save .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-former-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="330" rx="8"/>
+  <rect class="kp-panel" x="24" y="24" width="712" height="120" rx="6"/>
+  <text class="kp-station" x="44" y="54">The folder of the saves</text>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="164" width="712" height="142" rx="6"/>
+  <g data-on="1">
+    <rect class="kp-col" x="36" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="48" y="94">slot_1.ksave</text>
+    <text class="kp-mono" x="48" y="113">Tuesday’s game</text>
+    <rect class="kp-gone" x="280" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="292" y="94">a scratch name</text>
+    <text class="kp-gone-text" x="292" y="113">nothing</text>
+    <rect class="kp-col" x="524" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="536" y="94">slot_1.ksave.previous</text>
+    <text class="kp-mono" x="536" y="113">Monday’s game</text>
+    <text class="kp-title" x="44" y="196">Two saves stand</text>
+    <text class="kp-label" x="44" y="226">The slot holds Tuesday’s game. The one it replaced, Monday’s, is beside it.</text>
+    <text class="kp-strong" x="44" y="286">Now the player saves again.</text>
+  </g>
+  <g data-on="2">
+    <rect class="kp-col" x="36" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="48" y="94">slot_1.ksave</text>
+    <text class="kp-mono" x="48" y="113">Tuesday’s game</text>
+    <rect class="kp-col" x="280" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="292" y="94">a scratch name</text>
+    <text class="kp-mono" x="292" y="113">Tuesday’s game</text>
+    <rect class="kp-col" x="524" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="536" y="94">slot_1.ksave.previous</text>
+    <text class="kp-mono" x="536" y="113">Monday’s game</text>
+    <path class="kp-flow" d="M236,99 L277,99" marker-end="url(#kp-former-arrow)"/>
+    <text class="kp-title" x="44" y="196">Tuesday’s file is given a second name</text>
+    <text class="kp-label" x="44" y="226">Nothing is moved or copied: one file, two names. Losing the first name cannot lose it.</text>
+    <text class="kp-strong" x="44" y="286">Power cut here: the slot holds Tuesday’s game.</text>
+  </g>
+  <g data-on="3">
+    <rect class="kp-col-hot" x="36" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="48" y="94">slot_1.ksave</text>
+    <text class="kp-gold" x="48" y="113">Wednesday’s game</text>
+    <rect class="kp-col" x="280" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="292" y="94">a scratch name</text>
+    <text class="kp-mono" x="292" y="113">Tuesday’s game</text>
+    <rect class="kp-col" x="524" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="536" y="94">slot_1.ksave.previous</text>
+    <text class="kp-mono" x="536" y="113">Monday’s game</text>
+    <text class="kp-title" x="44" y="196">The new one takes the slot</text>
+    <text class="kp-label" x="44" y="226">Wednesday’s game was written whole under a name of its own, then took the slot in one move.</text>
+    <text class="kp-strong" x="44" y="286">Power cut here: the slot holds Wednesday’s game.</text>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col-hot" x="36" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="48" y="94">slot_1.ksave</text>
+    <text class="kp-gold" x="48" y="113">Wednesday’s game</text>
+    <rect class="kp-gone" x="280" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="292" y="94">a scratch name</text>
+    <text class="kp-gone-text" x="292" y="113">nothing</text>
+    <rect class="kp-col" x="524" y="74" width="200" height="50" rx="4"/>
+    <text class="kp-label" x="536" y="94">slot_1.ksave.previous</text>
+    <text class="kp-mono" x="536" y="113">Tuesday’s game</text>
+    <path class="kp-flow" d="M480,99 L521,99" marker-end="url(#kp-former-arrow)"/>
+    <text class="kp-title" x="44" y="196">The former one is kept</text>
+    <text class="kp-label" x="44" y="226">Tuesday’s game takes the name of the former save. Monday’s is let go.</text>
+    <text class="kp-gold" x="44" y="286">At every step, the slot held a whole game.</text>
+  </g>
+</svg>

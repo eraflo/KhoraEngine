@@ -47,6 +47,8 @@ pub enum FileKind {
     GitHead,
     /// A project's `.gitignore`.
     GitIgnore,
+    /// A game's save.
+    Save,
     /// Anything else.
     Other,
 }
@@ -86,6 +88,7 @@ pub fn size_cap(kind: FileKind, trust: Trust) -> u64 {
         FileKind::Font | FileKind::Text | FileKind::Registry | FileKind::Other => {
             (64 * MIB, 16 * MIB)
         }
+        FileKind::Save => (256 * MIB, 256 * MIB),
         FileKind::Manifest | FileKind::GitIgnore => (MIB, 256 * KIB),
         FileKind::GitHead => (4 * KIB, 4 * KIB),
     };

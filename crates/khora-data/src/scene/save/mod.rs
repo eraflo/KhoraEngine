@@ -45,6 +45,7 @@ mod opening;
 mod read;
 mod reports;
 mod save_file;
+mod sections;
 mod writing;
 mod written_sheet;
 pub use game_zones::{GameZones, OpenZone};
@@ -54,6 +55,10 @@ use read::scene_as_world;
 pub(super) use read::{as_held, as_read};
 pub use reports::about_what_loads;
 pub use save_file::{SaveFile, SavedZone, SheetKey, SAVE_ENCODING_ID};
+pub use sections::{
+    check_save_sections, HeldSections, SaveSection, SaveSectionRegistration, SaveSections,
+    SectionUnread,
+};
 pub use writing::{write_game, GameToSave};
 pub(super) use written_sheet::WrittenSheet;
 
