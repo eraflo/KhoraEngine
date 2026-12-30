@@ -76,8 +76,10 @@ impl OffscreenRenderSystem {
     ///
     /// # Errors
     ///
-    /// [`RenderError::NotInitialized`] after a shutdown, and an error when the
-    /// device is lost or cannot copy the pixels out.
+    /// [`RenderError::NotInitialized`] after a shutdown,
+    /// [`RenderError::RenderingFailed`] once the device has refused a command (the
+    /// image may miss a part), and an error when the device is lost or cannot
+    /// copy the pixels out.
     pub fn read_pixels(&self) -> Result<Vec<u8>, RenderError> {
         let opened = self.opened.as_ref().ok_or(RenderError::NotInitialized)?;
         opened.device.check_health()?;

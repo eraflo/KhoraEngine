@@ -366,6 +366,21 @@ impl WgpuDevice {
         Ok(())
     }
 
+    /// Refuses once the device has refused a command: wgpu dropped all that was
+    /// submitted with it, so an image may miss a part.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::RenderingFailed`], with what wgpu said of the first refusal.
+    pub(crate) fn check_nothing_refused(&self) -> Result<(), RenderError> {
+        match self.internal.health.refused() {
+            Some(why) => Err(RenderError::RenderingFailed(format!(
+                "the device refused a command: {why}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Creates a texture view for a raw `wgpu::Texture` (e.g., from the swap chain)
     /// and registers it with the device, returning an abstract ID.
     pub(crate) fn register_texture_view(

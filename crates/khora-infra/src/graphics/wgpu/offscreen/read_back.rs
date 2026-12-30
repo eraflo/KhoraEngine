@@ -27,8 +27,9 @@ const PIXEL_BYTES: u32 = 4;
 ///
 /// # Errors
 ///
-/// The device's fatal error once it is lost or out of memory, and
-/// [`RenderError::Internal`] when the copy cannot be read.
+/// The device's fatal error once it is lost or out of memory;
+/// [`RenderError::RenderingFailed`] once it has refused a command, for the image
+/// may miss a part; [`RenderError::Internal`] when the copy cannot be read.
 pub(super) fn read_pixels(
     device: &WgpuDevice,
     texture: &wgpu::Texture,
@@ -68,6 +69,7 @@ pub(super) fn read_pixels(
     let polled = gpu.poll(wgpu::PollType::wait_indefinitely());
     // A device lost since its last use is known only once polled.
     device.check_health()?;
+    device.check_nothing_refused()?;
     polled.map_err(|e| failed(e.to_string()))?;
     receiver
         .recv()

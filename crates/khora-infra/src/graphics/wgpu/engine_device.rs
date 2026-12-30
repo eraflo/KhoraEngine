@@ -75,6 +75,7 @@ fn report_errors(device: &wgpu::Device, health: &Arc<GpuHealth>) {
     device.on_uncaptured_error(Arc::new(move |e| {
         // Out-of-memory is fatal and non-recoverable in place; validation
         // and internal errors are logged but only an OOM forces teardown.
+        // A refused command stops no frame: whoever reads an image back asks.
         match &e {
             wgpu::Error::OutOfMemory { .. } => {
                 log::error!("WGPU uncaptured out-of-memory error: {e:?}");
@@ -86,6 +87,7 @@ fn report_errors(device: &wgpu::Device, health: &Arc<GpuHealth>) {
             }
             wgpu::Error::Validation { .. } => {
                 log::error!("WGPU uncaptured validation error: {e:?}");
+                uncaptured_health.mark_refused(e.to_string());
             }
         }
     }));

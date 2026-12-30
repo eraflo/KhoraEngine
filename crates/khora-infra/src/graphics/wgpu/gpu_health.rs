@@ -12,14 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The `GpuHealth` flags: whether a GPU device was lost or ran out of memory.
+//! The `GpuHealth` flags: whether a GPU device was lost, ran out of memory or refused a command.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 /// Shared, lock-free health flags for a GPU device.
 ///
 /// Raised by the device's error callbacks, read by the render system before it
-/// submits. Sticky: the device cannot recover these conditions in place.
+/// submits. Sticky: the device cannot recover a loss in place, and an image
+/// drawn before a refusal may miss what was refused.
 /// See the book: concepts/rendering.md, "Device-loss resilience".
 #[derive(Debug, Default)]
 pub(crate) struct GpuHealth {
@@ -28,6 +30,8 @@ pub(crate) struct GpuHealth {
     device_lost: AtomicBool,
     /// Set when the device/surface reported an out-of-memory condition.
     out_of_memory: AtomicBool,
+    /// What the device said of the first command it refused.
+    refused: OnceLock<String>,
 }
 
 impl GpuHealth {
@@ -41,6 +45,17 @@ impl GpuHealth {
     /// wgpu callback thread.
     pub(crate) fn mark_out_of_memory(&self) {
         self.out_of_memory.store(true, Ordering::SeqCst);
+    }
+
+    /// Records that the device refused a command, and why; only the first is kept.
+    pub(crate) fn mark_refused(&self, why: String) {
+        // Set already: an earlier refusal is the one that tells the cause.
+        let _ = self.refused.set(why);
+    }
+
+    /// Returns why the device refused a command, the first it refused.
+    pub(crate) fn refused(&self) -> Option<&str> {
+        self.refused.get().map(String::as_str)
     }
 
     /// Returns whether the device has been reported lost.

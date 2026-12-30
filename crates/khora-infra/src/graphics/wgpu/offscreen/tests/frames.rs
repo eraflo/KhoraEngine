@@ -183,6 +183,65 @@ impl Stage {
         self.renderer.end_frame().expect("the frame ends");
     }
 
+    /// Runs a frame whose one draw the device refuses: its pass has a depth, its pipeline none.
+    fn draw_refused(&mut self) {
+        let pipeline = diagonal_pipeline(self.renderer.graphics_device().as_ref());
+        let targets = self.begin();
+        let depth = targets.depth.expect("the frame has a depth");
+        let depth = RenderPassDepthStencilAttachment {
+            view: &depth,
+            depth_ops: Some(Operations {
+                load: LoadOp::Clear(1.0),
+                store: StoreOp::Store,
+            }),
+            stencil_ops: None,
+            base_array_layer: 0,
+        };
+        self.submit_pass(&targets, CLEAR_GREEN.0, Some(depth), Some(pipeline));
+        self.renderer.end_frame().expect("the frame ends");
+    }
+
+    /// Asks the device for a buffer named `label` that it refuses: vertices the host maps.
+    fn make_refused_buffer(&self, label: &str) {
+        let _ = self.gpu().create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: false,
+        });
+    }
+
+    /// Returns wgpu's message on the first command of `refused` the device refuses.
+    ///
+    /// The refusal is caught in an error scope, so the device reports nothing.
+    fn message_on(&mut self, refused: impl FnOnce(&mut Self)) -> String {
+        let scope = self.gpu().push_error_scope(wgpu::ErrorFilter::Validation);
+        refused(self);
+        match pollster::block_on(scope.pop()) {
+            Some(wgpu::Error::Validation { description, .. }) => description.trim().to_owned(),
+            other => panic!("the device refuses a command: {other:?}"),
+        }
+    }
+
+    /// Returns the wgpu device the renderer draws with.
+    fn gpu(&self) -> wgpu::Device {
+        let opened = self.renderer.opened.as_ref().expect("the renderer is open");
+        opened.device.wgpu_device().clone()
+    }
+
+    /// Asserts that reading fails with wgpu's `message`, and that the renderer can go on.
+    fn assert_read_fails_with(&self, message: &str, when: &str) {
+        let read = self.renderer.read_pixels().map(|pixels| pixels.len());
+        let Err(error) = read else {
+            panic!("{when}: {read:?} bytes are read, though the device said: {message}");
+        };
+        assert!(!error.is_fatal(), "{when}: {error:?}");
+        let RenderError::RenderingFailed(told) = &error else {
+            panic!("{when}: {error:?}");
+        };
+        assert!(told.contains(message), "{when}: {told:?} lacks {message:?}");
+    }
+
     fn pixels(&self) -> Vec<u8> {
         self.renderer.read_pixels().expect("the pixels are read")
     }
@@ -331,6 +390,47 @@ fn rows_and_channels_come_back_in_order() {
     stage.draw_diagonal();
 
     assert_is_the_diagonal(&stage.pixels());
+}
+
+// ─── A refused command ──────────────────────────────────────────────────────
+
+/// **An image missing a refused draw is not read back**: the read fails with wgpu's own message.
+#[test]
+fn an_image_missing_a_refused_draw_is_not_read_back() {
+    let test = "an_image_missing_a_refused_draw_is_not_read_back";
+    let Some(mut stage) = Stage::new(test, DIAGONAL) else {
+        return;
+    };
+    stage.clear_frame(MAGENTA.0);
+    assert!(stage.pixels() == filled(DIAGONAL, MAGENTA.1), "before it");
+    let message = stage.message_on(Stage::draw_refused);
+
+    stage.draw_refused();
+
+    stage.assert_read_fails_with(&message, "after the refused draw");
+}
+
+/// **Every read after a refused command tells the first one**, whatever is
+/// refused, drawn or resized since; the frames themselves go on.
+#[test]
+fn every_read_after_a_refused_command_tells_the_first_one() {
+    let test = "every_read_after_a_refused_command_tells_the_first_one";
+    let Some(mut stage) = Stage::new(test, PADDED) else {
+        return;
+    };
+    let first = stage.message_on(|stage| stage.make_refused_buffer("first refused"));
+    stage.clear_frame(MAGENTA.0);
+
+    stage.make_refused_buffer("first refused");
+    stage.assert_read_fails_with(&first, "after the refused buffer");
+    stage.assert_read_fails_with(&first, "read again");
+
+    stage.make_refused_buffer("second refused");
+    stage.assert_read_fails_with(&first, "after a second refused buffer");
+
+    stage.renderer.resize(33, 5);
+    stage.clear_frame(CLEAR_GREEN.0);
+    stage.assert_read_fails_with(&first, "after a whole frame at another size");
 }
 
 // ─── The targets ────────────────────────────────────────────────────────────

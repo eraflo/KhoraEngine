@@ -82,8 +82,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Calculate SDF
     let dist = sdf_rounded_rect(p, half_size, instance.params.x);
     
-    // Antialiasing using fwidth
-    let edge_softness = fwidth(dist);
+    // Antialiasing using fwidth. It is zero where two pixels lie as far from the
+    // edge as each other, astride the middle or a diagonal, and `smoothstep` has
+    // no value between equal bounds.
+    let edge_softness = max(fwidth(dist), 1e-4);
     let alpha = 1.0 - smoothstep(-edge_softness, edge_softness, dist);
     
     if (alpha <= 0.0) {

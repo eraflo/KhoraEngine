@@ -302,7 +302,8 @@ The engine's per-frame choices are visible live in the editor's GORNA panel.
 
 `OffscreenRenderSystem` is a second `RenderSystem`: the same device, the same lanes,
 the same frame, but it draws into a colour and a depth texture of its own, and there is
-nothing to present. `read_pixels` gives the last frame back as RGBA8 bytes. It is what
+nothing to present. `read_pixels` gives the last frame back as RGBA8 bytes; it fails once
+the device has refused a command, because the image may then miss a part. It is what
 draws a picture where nobody looks at a screen: a test, a thumbnail.
 
 It is made from a size and an `OffscreenAdapter`. `Software` is the adapter that
