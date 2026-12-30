@@ -40,6 +40,7 @@ mod overlay;
 mod render_system;
 
 mod resize_debounce;
+pub(super) use self::resize_debounce::clamp_extent;
 
 mod swapchain_target;
 
@@ -231,18 +232,7 @@ impl WgpuRenderSystem {
     /// Checked before any submission, so the host can tear down cleanly.
     /// See the book: concepts/rendering.md, "Device-loss resilience".
     fn check_device_health(&self) -> Result<(), RenderError> {
-        let Some(device) = self.wgpu_device.as_ref() else {
-            return Ok(());
-        };
-        if device.is_device_out_of_memory() {
-            return Err(RenderError::DeviceOutOfMemory(
-                "device reported out-of-memory via wgpu error callback".to_string(),
-            ));
-        }
-        if device.is_device_lost() {
-            return Err(RenderError::DeviceLost);
-        }
-        Ok(())
+        (self.wgpu_device.as_ref()).map_or(Ok(()), |device| device.check_health())
     }
 
     /// Acquires the swapchain texture; `Ok(None)` means skip this frame, not an error.

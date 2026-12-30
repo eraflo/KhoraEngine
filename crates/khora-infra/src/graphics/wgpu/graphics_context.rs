@@ -17,9 +17,10 @@ use anyhow::Result;
 use khora_core::platform::window::KhoraWindowHandle;
 use std::sync::Arc;
 use wgpu::SurfaceTargetUnsafe;
-use wgpu::{Adapter, Features, Instance};
+use wgpu::{Adapter, Instance};
 use winit::dpi::PhysicalSize;
 
+use super::engine_device::EngineDevice;
 use super::resilience::GpuHealth;
 
 /// The wgpu state a window's surface renders with: adapter, device, queue and
@@ -89,57 +90,13 @@ impl WgpuGraphicsContext {
             adapter_info.backend
         );
 
-        let required_features_for_engine: Features = wgpu::Features::TIMESTAMP_QUERY;
-        let features_to_enable: Features = adapter.features() & required_features_for_engine;
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("Khora Engine Logical Device"),
-                required_features: features_to_enable,
-                required_limits: wgpu::Limits::default(),
-                experimental_features: wgpu::ExperimentalFeatures::default(),
-                memory_hints: wgpu::MemoryHints::default(),
-                trace: wgpu::Trace::default(),
-            })
-            .await
-            .map_err(|e| anyhow!("Failed to create logical device: {}", e))?;
-        log::info!("Logical device and command queue created.");
-
-        // The error callbacks run on wgpu's own threads and outlive any borrow
-        // of the context: each holds its own `Arc` of the flags.
-        let health = Arc::new(GpuHealth::default());
-
-        let uncaptured_health = Arc::clone(&health);
-        device.on_uncaptured_error(std::sync::Arc::new(move |e| {
-            // Out-of-memory is fatal and non-recoverable in place; validation
-            // and internal errors are logged but only an OOM forces teardown.
-            match &e {
-                wgpu::Error::OutOfMemory { .. } => {
-                    log::error!("WGPU uncaptured out-of-memory error: {e:?}");
-                    uncaptured_health.mark_out_of_memory();
-                }
-                wgpu::Error::Internal { .. } => {
-                    log::error!("WGPU uncaptured internal device error: {e:?}");
-                    uncaptured_health.mark_device_lost();
-                }
-                wgpu::Error::Validation { .. } => {
-                    log::error!("WGPU uncaptured validation error: {e:?}");
-                }
-            }
-        }));
-
-        // A driver crash, reset or destroy lands here: the sticky flag stops
-        // the next frame's submission with a fatal, non-panicking error.
-        let lost_health = Arc::clone(&health);
-        device.set_device_lost_callback(move |reason, message| {
-            log::error!("WGPU device lost ({reason:?}): {message}");
-            lost_health.mark_device_lost();
-        });
-
+        let EngineDevice {
+            device,
+            queue,
+            health,
+        } = EngineDevice::open(&adapter).await?;
         let active_device_features = device.features();
         let device_limits = device.limits();
-        log::info!("Active device features: {active_device_features:?}");
-        log::info!("Device limits: {device_limits:?}");
 
         let surface_caps = surface.get_capabilities(&adapter);
         // A surface with no format to offer (a window not shown yet, on some

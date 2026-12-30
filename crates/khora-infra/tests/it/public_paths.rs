@@ -181,6 +181,25 @@ fn module_crate_root_paths_still_resolve() {
     is_render_system::<khora_infra::WgpuRenderSystem>();
     is_send::<khora_infra::WgpuRenderSystem>();
     is_sync::<khora_infra::WgpuRenderSystem>();
+    same_type(
+        PhantomData::<khora_infra::graphics::wgpu::OffscreenRenderSystem>,
+        PhantomData::<khora_infra::OffscreenRenderSystem>,
+    );
+    let _ = khora_infra::OffscreenRenderSystem::new;
+    let _ = khora_infra::OffscreenRenderSystem::read_pixels;
+    is_debug::<khora_infra::OffscreenRenderSystem>();
+    is_render_system::<khora_infra::OffscreenRenderSystem>();
+    is_send::<khora_infra::OffscreenRenderSystem>();
+    is_sync::<khora_infra::OffscreenRenderSystem>();
+    same_type(
+        PhantomData::<khora_infra::graphics::wgpu::OffscreenAdapter>,
+        PhantomData::<khora_infra::OffscreenAdapter>,
+    );
+    let _ = khora_infra::OffscreenAdapter::Software;
+    let _ = khora_infra::OffscreenAdapter::Native;
+    is_clone::<khora_infra::OffscreenAdapter>();
+    is_copy::<khora_infra::OffscreenAdapter>();
+    is_debug::<khora_infra::OffscreenAdapter>();
     let _ = type_name::<khora_infra::DefaultMixBus>();
     same_type(
         PhantomData::<khora_infra::DefaultMixBus>,

@@ -298,6 +298,19 @@ The engine's per-frame choices are visible live in the editor's GORNA panel.
   submission so far, from every thread: acquiring sooner trips Vulkan's
   `VUID-vkAcquireNextImageKHR-semaphore-01286`.
 
+### A renderer without a window
+
+`OffscreenRenderSystem` is a second `RenderSystem`: the same device, the same lanes,
+the same frame, but it draws into a colour and a depth texture of its own, and there is
+nothing to present. `read_pixels` gives the last frame back as RGBA8 bytes. It is what
+draws a picture where nobody looks at a screen: a test, a thumbnail.
+
+It is made from a size and an `OffscreenAdapter`. `Software` is the adapter that
+computes on the processor (WARP, which ships with Windows; Vulkan's elsewhere, when one
+is installed): slow, but the same rasteriser on every machine. `Native` is the card a
+window would get. On DX12 it asks for the FXC shader compiler by name, since wgpu's own
+choice depends on the DLLs found in the `PATH`.
+
 ### Group 3 of the lit lanes
 
 Group 3 holds what lights a surface. Both lit lanes share the shadow part of it

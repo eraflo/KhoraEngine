@@ -70,7 +70,7 @@ fn buffer_descriptor<'a>(
     }
 }
 
-use khora_core::renderer::ResourceError;
+use khora_core::renderer::{RenderError, ResourceError};
 
 use crate::graphics::wgpu::conversions::IntoWgpu;
 
@@ -347,6 +347,23 @@ impl WgpuDevice {
     /// Returns `true` if the device reported an out-of-memory condition.
     pub(crate) fn is_device_out_of_memory(&self) -> bool {
         self.internal.health.is_out_of_memory()
+    }
+
+    /// Refuses once the device was lost or ran out of memory.
+    ///
+    /// # Errors
+    ///
+    /// The fatal [`RenderError::DeviceOutOfMemory`] or [`RenderError::DeviceLost`].
+    pub(crate) fn check_health(&self) -> Result<(), RenderError> {
+        if self.is_device_out_of_memory() {
+            return Err(RenderError::DeviceOutOfMemory(
+                "device reported out-of-memory via wgpu error callback".to_string(),
+            ));
+        }
+        if self.is_device_lost() {
+            return Err(RenderError::DeviceLost);
+        }
+        Ok(())
     }
 
     /// Creates a texture view for a raw `wgpu::Texture` (e.g., from the swap chain)

@@ -89,7 +89,7 @@ impl WgpuBackendSelector {
     }
 
     /// Converts a wgpu adapter's info to the engine's `GraphicsAdapterInfo`.
-    fn adapter_to_info(adapter: &Adapter) -> GraphicsAdapterInfo {
+    pub(super) fn adapter_to_info(adapter: &Adapter) -> GraphicsAdapterInfo {
         let info = adapter.get_info();
         GraphicsAdapterInfo {
             name: info.name.clone(),

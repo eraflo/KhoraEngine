@@ -1144,6 +1144,14 @@ fn module_crate_root_paths_still_resolve() {
         PhantomData::<khora_sdk::WgpuRenderSystem>,
         PhantomData::<khora_infra::WgpuRenderSystem>,
     );
+    same_type(
+        PhantomData::<khora_sdk::OffscreenRenderSystem>,
+        PhantomData::<khora_infra::OffscreenRenderSystem>,
+    );
+    same_type(
+        PhantomData::<khora_sdk::OffscreenAdapter>,
+        PhantomData::<khora_infra::OffscreenAdapter>,
+    );
     let _ = type_name::<khora_sdk::prelude::WindowConfig>();
     let _ = type_name::<khora_sdk::WindowConfig>();
     same_type(

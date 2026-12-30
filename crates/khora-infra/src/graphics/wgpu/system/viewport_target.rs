@@ -15,19 +15,19 @@
 //! The editor viewport's offscreen target: its textures, its size and the egui texture showing it.
 
 use super::resize_debounce::ResizeDebounce;
-use crate::graphics::wgpu::conversions::IntoWgpu;
+use crate::graphics::wgpu::color_depth_target::ColorDepthTarget;
 use crate::graphics::wgpu::device::WgpuDevice;
 use khora_core::renderer::api::resource::{TextureFormat, TextureViewId};
-use khora_core::renderer::{GraphicsDevice, RenderError};
+use khora_core::renderer::RenderError;
 use std::time::Instant;
 
 /// The viewport's colour format: always bindable in shaders, so the editor can show it in a panel.
-pub(super) const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+pub(super) const COLOR_FORMAT: TextureFormat = ColorDepthTarget::COLOR_FORMAT;
 
 /// The offscreen target the editor's viewport is drawn into, built whole or not at all.
 #[derive(Default)]
 pub(super) struct ViewportTarget {
-    built: Option<BuiltViewport>,
+    built: Option<ColorDepthTarget>,
     /// The size the viewport's panel asks for, until it settles.
     resize: ResizeDebounce,
     egui: Option<EguiBinding>,
@@ -41,7 +41,7 @@ impl ViewportTarget {
 
     /// Returns the size to rebuild the target at, if it is time; `None` before the target exists.
     pub(super) fn settle(&mut self, now: Instant) -> Option<(u32, u32)> {
-        let current = self.built.as_ref()?.size;
+        let current = self.built.as_ref()?.size();
         self.resize.poll(current, now)
     }
 
@@ -57,77 +57,35 @@ impl ViewportTarget {
         device: &WgpuDevice,
         size: (u32, u32),
     ) -> Result<(), RenderError> {
-        let gpu = device.wgpu_device();
-        let (width, height) = size;
-        let extent = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-
-        let color_tex = gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("viewport_color"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: COLOR_FORMAT.into_wgpu(),
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-
-        let depth_tex = gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("viewport_depth"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-
-        let color_id = device
-            .register_texture_view(&color_tex, Some("viewport_color_view"))
-            .map_err(|e| RenderError::Internal(format!("register viewport color view: {e}")))?;
-        let depth_id = device
-            .register_texture_view(&depth_tex, Some("viewport_depth_view"))
-            .map_err(|e| RenderError::Internal(format!("register viewport depth view: {e}")))?;
-
-        let old = self.built.replace(BuiltViewport {
+        let target = ColorDepthTarget::new(
+            device,
+            "viewport",
             size,
-            color: color_tex.create_view(&wgpu::TextureViewDescriptor::default()),
-            color_id,
-            depth_id,
-        });
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        )?;
+        let old = self.built.replace(target);
         if let Some(egui) = &mut self.egui {
             egui.stale = true;
         }
-        // Only the ids go: the GPU keeps the old textures alive while
-        // submitted work or egui's bind group still references them.
-        for id in old.iter().flat_map(|old| [old.color_id, old.depth_id]) {
-            if let Err(e) = device.destroy_texture_view(id) {
-                log::warn!("Viewport target: old view not unregistered: {e}");
-            }
+        if let Some(old) = old {
+            old.release(device);
         }
-
-        log::debug!("Viewport target built: {width}x{height} ({COLOR_FORMAT:?})");
         Ok(())
     }
 
     /// Returns the target's size in pixels, `(0, 0)` before it exists.
     pub(super) fn size(&self) -> (u32, u32) {
-        self.built.as_ref().map_or((0, 0), |built| built.size)
+        self.built.as_ref().map_or((0, 0), ColorDepthTarget::size)
     }
 
     /// Returns the ids of the colour and depth views, `None` before the target exists.
     pub(super) fn view_ids(&self) -> Option<(TextureViewId, TextureViewId)> {
-        (self.built.as_ref()).map(|built| (built.color_id, built.depth_id))
+        self.built.as_ref().map(ColorDepthTarget::view_ids)
     }
 
     /// Returns the colour view, `None` before the target exists.
     pub(super) fn color_view(&self) -> Option<&wgpu::TextureView> {
-        self.built.as_ref().map(|built| &built.color)
+        self.built.as_ref().map(ColorDepthTarget::color)
     }
 
     /// Records that `texture` shows the target as it is built.
@@ -141,7 +99,7 @@ impl ViewportTarget {
     /// Takes the egui texture to re-point and the colour view to give it, once after each rebuild.
     pub(super) fn take_retarget(&mut self) -> Option<(egui::TextureId, wgpu::TextureView)> {
         let egui = self.egui.as_mut().filter(|egui| egui.stale)?;
-        let view = self.built.as_ref()?.color.clone();
+        let view = self.built.as_ref()?.color().clone();
         egui.stale = false;
         Some((egui.texture, view))
     }
@@ -156,19 +114,9 @@ impl ViewportTarget {
     /// Unregisters the target's views and forgets it, its pending size and the egui texture included.
     pub(super) fn release(&mut self, device: &WgpuDevice) {
         if let Some(built) = std::mem::take(self).built {
-            for view in [built.color_id, built.depth_id] {
-                let _ = device.destroy_texture_view(view);
-            }
+            built.release(device);
         }
     }
-}
-
-/// A target's textures, reached through their views, and the size they have.
-struct BuiltViewport {
-    size: (u32, u32),
-    color: wgpu::TextureView,
-    color_id: TextureViewId,
-    depth_id: TextureViewId,
 }
 
 /// The egui texture that shows the target.

@@ -419,7 +419,7 @@ alone. The major groups:
 | Core types | `ExecutionPhase`, `ExecutionTiming`, `AgentId`, `StrategyId`, `AgentImportance` |
 | Telemetry | `TelemetryService`, `TelemetryEvent`, `MonitoredResourceType`, `MetricsRegistry`, `MonitorRegistry` |
 | Monitors | `MemoryMonitor` |
-| Backends + traits | `WgpuRenderSystem`, `RenderSystem`, `WgpuPipelineSystem`, `PipelineSystem`, `RapierPhysicsWorld`, `PhysicsProvider`, `CpalAudioDevice`, `AudioDevice`, `DefaultMixBus`, `AudioMixBus`, `TaffyLayoutSystem`, `LayoutSystem` |
+| Backends + traits | `WgpuRenderSystem`, `OffscreenRenderSystem`, `OffscreenAdapter`, `RenderSystem`, `WgpuPipelineSystem`, `PipelineSystem`, `RapierPhysicsWorld`, `PhysicsProvider`, `CpalAudioDevice`, `AudioDevice`, `DefaultMixBus`, `AudioMixBus`, `TaffyLayoutSystem`, `LayoutSystem` |
 | Scene I/O | `SerializationService`, `SerializationServiceError`, `SceneFile`, `SerializationGoal`, `LoadReport`, `SceneLoadHub`, `LoadOutcome`, `ComponentRegistration`, `serialize_subtree`, `instantiate_subtree` |
 | Assets | `open_game_assets`, `LivenessConfig` (how long a copy nothing names sleeps; insert one in `provide`), `AssetService`, `AssetIo`, `FileLoader`, `PackLoader`, `PackBuilder`, `IndexBuilder`, `IndexHub`, `AssetWatcher`, `AssetSource` |
 | Signed packs | `PackKey`, `PackSigner`, `SignedManifest`, `PackSealError`, `stamp_pack_key`, `stamped_pack_key` |

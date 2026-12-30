@@ -56,7 +56,7 @@ The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, 
 | `khora-control` | `DccService`, GORNA (rounds, the arbiter, the cost book), the frame governor, the `ExecutionScheduler` (lending, layers, waves, background pool), the Substrate dispatcher. |
 | `khora-script` | Ergon: lexer, parser, checker, bytecode, VM, resume tiers. |
 | `khora-telemetry` | `TelemetryService`, metrics, monitors. |
-| `khora-infra` | Default backends: wgpu (`WgpuRenderSystem`, `WgpuDevice`, `WgpuPipelineSystem` + the `.wgsl` tree), winit, Rapier, CPAL + `DefaultMixBus`, Taffy, text (Parley + swash), monitors. |
+| `khora-infra` | Default backends: wgpu (`WgpuRenderSystem`, `OffscreenRenderSystem`, `WgpuDevice`, `WgpuPipelineSystem` + the `.wgsl` tree), winit, Rapier, CPAL + `DefaultMixBus`, Taffy, text (Parley + swash), monitors. |
 | `khora-tool-ui` | The tools' design system (editor and hub); never reached by the SDK. |
 | `khora-io` | `AssetService`, decoders, VFS, packs (signed), the trust boundary (`trust/`), `SerializationService`, `SceneLoadHub`, `GameSaveHub`, the project script compiler. |
 | `khora-lanes` | One folder per family: its `LaneFamily`, its lanes, its `registration.rs`. |
@@ -74,7 +74,7 @@ The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, 
 | `PassSlot` | `lane/contract/io/pass.rs` | the pass slots, ordered by `register_pass!` |
 | `Agent` | `agent/mod.rs` | `LaneAgent` only (xtask `only_lane_agent_implements_agent`) |
 | `Residency` | `residency/mod.rs` | `MeshOnGpu`, `TextureOnGpu`, `MaterialOnGpu`, `ImageOnGpu` (`khora-data/src/residency/`) |
-| `RenderSystem`, `GraphicsDevice`, `PipelineSystem` | `renderer/traits/` | `WgpuRenderSystem`, `WgpuDevice`, `WgpuPipelineSystem` |
+| `RenderSystem`, `GraphicsDevice`, `PipelineSystem` | `renderer/traits/` | `WgpuRenderSystem` and `OffscreenRenderSystem`, `WgpuDevice`, `WgpuPipelineSystem` |
 | `PhysicsProvider` | `physics/mod.rs` | `RapierPhysicsWorld` |
 | `AudioDevice`, `AudioMixBus` | `audio/` | `CpalAudioDevice`, `DefaultMixBus` |
 | `LayoutSystem` | `ui/layout.rs` | `TaffyLayoutSystem` |

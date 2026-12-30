@@ -25,7 +25,7 @@ pub mod telemetry;
 pub mod ui;
 
 pub use audio::DefaultMixBus;
-pub use graphics::wgpu::WgpuRenderSystem;
+pub use graphics::wgpu::{OffscreenAdapter, OffscreenRenderSystem, WgpuRenderSystem};
 pub use memory::SaaTrackingAllocator;
 pub use platform::winit::{WinitWindow, WinitWindowBuilder};
 pub use telemetry::memory_monitor::MemoryMonitor;

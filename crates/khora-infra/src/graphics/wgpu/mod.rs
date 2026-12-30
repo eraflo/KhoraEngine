@@ -15,18 +15,22 @@
 //! The wgpu graphics backend: device, pipeline system, render system and their support.
 
 mod backend;
+mod color_depth_target;
 mod command;
 mod conversions;
 mod device;
+mod engine_device;
 mod flag_bridge;
 mod gpu_health;
 mod gpu_readings;
 pub(crate) mod graphics_context;
+mod offscreen;
 mod pipeline_system;
 mod profiler;
 mod resilience;
 mod system;
 
+pub use self::offscreen::{OffscreenAdapter, OffscreenRenderSystem};
 pub use self::pipeline_system::WgpuPipelineSystem;
 pub use self::system::WgpuRenderSystem;
 

@@ -21,7 +21,7 @@ HDR/tone mapping, post-processing, GPU occupancy and synchronization (no Vulkan 
   target out of room frees the sleeping copies first; a stored value's CPU bytes are shed once its device copies
   are made, unless a `CpuReaderRegistration` reads its kind. No VRAM budget is read in the data layer.
 - Shaders: `crates/khora-infra/src/graphics/shader/shaders/` — `pipelines/` (entry points), `lib/` (`std`/`lighting`/`shadow`), `standalone/egui.wgsl` (the one raw string). `graphics/wgpu/pipeline_system/mod.rs` (the `PipelineSystem` backend) composes them via `naga_oil #import`.
-- Backend: `crates/khora-infra/src/graphics/wgpu/` (`WgpuRenderSystem`, `WgpuDevice`).
+- Backend: `crates/khora-infra/src/graphics/wgpu/` (`WgpuRenderSystem` into a window, `OffscreenRenderSystem` into textures read back, `WgpuDevice`).
 - Render API traits: `crates/khora-core/src/renderer/`.
 
 ## Hard rules

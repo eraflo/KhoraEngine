@@ -211,8 +211,8 @@ pub use khora_data::EnvironmentMap;
 /// Renderer API modules: the GPU scene, GPU resources and lights.
 pub mod renderer;
 
-// WgpuRenderSystem (used by editor main)
-pub use khora_infra::WgpuRenderSystem;
+// The renderers: into a window, and into textures of their own.
+pub use khora_infra::{OffscreenAdapter, OffscreenRenderSystem, WgpuRenderSystem};
 
 // Backend implementations and their traits — apps insert these into
 // `Runtime::backends` / `Runtime::resources` during the `run_winit`

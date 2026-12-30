@@ -2924,6 +2924,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
+ "image",
  "inventory",
  "khora-agents",
  "khora-control",
