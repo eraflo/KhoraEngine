@@ -94,6 +94,25 @@ pub enum WhenFull {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cursor(u64);
 
+/// What a named reader gets when it catches up with a [`Channel`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaughtUp<T> {
+    /// How many items left the channel before the reader read them, since its last read.
+    pub missed: u64,
+    /// The items it had not read, oldest first.
+    pub unread: Vec<T>,
+}
+
+impl<T> CaughtUp<T> {
+    /// Returns what a reader of a poisoned channel gets.
+    fn nothing() -> Self {
+        Self {
+            missed: 0,
+            unread: Vec::new(),
+        }
+    }
+}
+
 /// A typed stream: someone sends, one or several read later.
 ///
 /// No item is dropped while the stream is locked: one whose drop is slow delays no other
@@ -189,23 +208,31 @@ impl<T: Supersedes> Channel<T> {
     where
         T: Clone,
     {
+        self.advance(cursor).unread
+    }
+
+    /// Moves `cursor` to the end; returns what it had not seen, and how many items left unseen.
+    fn advance(&self, cursor: &mut Cursor) -> CaughtUp<T>
+    where
+        T: Clone,
+    {
         let Ok(ring) = self.ring.read() else {
             log::error!(
                 "the {} channel is poisoned; a reader hears nothing",
                 std::any::type_name::<T>()
             );
-            return Vec::new();
+            return CaughtUp::nothing();
         };
 
         let from = cursor.0.max(ring.base);
-        let end = ring.base + ring.items.len() as u64;
-        cursor.0 = end;
+        let missed = from - cursor.0;
+        cursor.0 = ring.base + ring.items.len() as u64;
 
-        ring.items
-            .iter()
+        let unread = (ring.items.iter())
             .skip((from - ring.base) as usize)
             .cloned()
-            .collect()
+            .collect();
+        CaughtUp { missed, unread }
     }
 
     /// Returns everything `reader` has not seen, remembering its position by name.
@@ -217,17 +244,27 @@ impl<T: Supersedes> Channel<T> {
     where
         T: Clone,
     {
+        self.catch_up(reader).unread
+    }
+
+    /// Returns everything `reader` has not seen, and how many items it missed since its last read.
+    ///
+    /// For a reader that must know its history has a hole. It shares its
+    /// position with [`read_for`](Self::read_for). An item it did not read is
+    /// missed however it left: dropped by a full channel, but also drained or
+    /// discarded. A reader whose name is new missed everything that has left.
+    pub fn catch_up(&self, reader: &'static str) -> CaughtUp<T>
+    where
+        T: Clone,
+    {
         let Ok(mut named) = self.named.lock() else {
             log::error!(
                 "the {} channel's cursors are poisoned; {reader} hears nothing",
                 std::any::type_name::<T>()
             );
-            return Vec::new();
+            return CaughtUp::nothing();
         };
-        let mut cursor = *named.entry(reader).or_default();
-        let unread = self.read(&mut cursor);
-        named.insert(reader, cursor);
-        unread
+        self.advance(named.entry(reader).or_default())
     }
 
     /// Takes everything, leaving the channel empty.

@@ -474,6 +474,10 @@ fn entity_id_fields(x: &khora_core::ecs::entity::EntityId) {
     let _ = (&x.index, &x.generation);
 }
 
+fn caught_up_fields(x: &khora_core::event::CaughtUp<khora_core::physics::Collision>) {
+    let _: (&u64, &Vec<khora_core::physics::Collision>) = (&x.missed, &x.unread);
+}
+
 fn when_full_variants(x: &khora_core::event::WhenFull) {
     match x {
         khora_core::event::WhenFull::DropOldest => {}
@@ -2072,12 +2076,16 @@ fn module_event_paths_still_resolve() {
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::send;
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::read;
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::read_for;
+    let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::catch_up;
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::drain;
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::dropped;
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::len;
     let _ = <khora_core::event::Channel<khora_core::physics::Collision>>::is_empty;
     is_clone::<khora_core::event::Channel<khora_core::physics::Collision>>();
     is_debug::<khora_core::event::Channel<khora_core::physics::Collision>>();
+    let _ = caught_up_fields as fn(&khora_core::event::CaughtUp<khora_core::physics::Collision>);
+    is_debug::<khora_core::event::CaughtUp<khora_core::physics::Collision>>();
+    is_clone::<khora_core::event::CaughtUp<khora_core::physics::Collision>>();
     let _ = type_name::<khora_core::event::Cursor>();
     is_debug::<khora_core::event::Cursor>();
     is_clone::<khora_core::event::Cursor>();

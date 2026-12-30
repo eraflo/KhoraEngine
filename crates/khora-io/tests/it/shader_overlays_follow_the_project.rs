@@ -137,7 +137,25 @@ impl Tool {
     /// Opens `project` at `trust`, as [`Tool::opening`] does, with `pipelines`
     /// as the pipeline system.
     fn opening_with(project: &Project, trust: ProjectTrust, pipelines: RecordingPipelines) -> Self {
-        let watch = Arc::new(AssetWatch::default());
+        Tool::opening_through(AssetWatch::default(), project, trust, pipelines)
+    }
+
+    /// Opens `project` at `trust`, as [`Tool::opening`] does, through a watch
+    /// that drops every change: the pump hears only the rescans.
+    fn opening_dropping_every_change(project: &Project, trust: ProjectTrust) -> Self {
+        let watch = AssetWatch::with_events_per_second(0);
+        Tool::opening_through(watch, project, trust, RecordingPipelines::default())
+    }
+
+    /// Opens `project` at `trust` through `watch`, with `pipelines` as the
+    /// pipeline system.
+    fn opening_through(
+        watch: AssetWatch,
+        project: &Project,
+        trust: ProjectTrust,
+        pipelines: RecordingPipelines,
+    ) -> Self {
+        let watch = Arc::new(watch);
         watch.watch(&project.assets()).expect("watches the assets");
         let mut runtime = Runtime::default();
         runtime.resources.insert(Arc::clone(&watch));
@@ -462,30 +480,24 @@ fn an_overlay_folder_moved_out_of_a_trusted_project_gives_its_modules_back() {
     );
 }
 
-/// **An overlay deleted in a flood of changes gives its module back.** A
-/// trusted project's overlay is saved and applied. A tool then writes
-/// thousands of files at once and deletes the overlay in the same burst: the
-/// watch drops what is past its budget and, once the burst is quiet, asks
-/// for a rescan of the root instead. Once the pump has run the rescan, the
-/// pipeline system holds none of the deleted overlay.
+/// **An overlay whose deletion the watch dropped gives its module back.** A
+/// trusted project's overlay is saved and applied, then deleted. The watch
+/// lets no change through and, once the root is quiet, asks for a rescan of
+/// it instead. Once the pump has run the rescan, the pipeline system holds
+/// none of the deleted overlay.
 #[test]
-fn an_overlay_deleted_in_a_flood_of_changes_gives_its_module_back() {
+fn an_overlay_whose_deletion_was_dropped_gives_its_module_back() {
     let project = Project::with(&[("x.wgsl", "// x")]);
-    let tool = Tool::opening(&project, ProjectTrust::Trusted);
+    let tool = Tool::opening_dropping_every_change(&project, ProjectTrust::Trusted);
     let module = module_of("x.wgsl");
     tool.saved_and_applied(&project.shader("x.wgsl"), &module, "// x, saved");
 
-    let junk = project.assets().join("junk");
-    std::fs::create_dir_all(&junk).expect("a folder for the flood");
-    for i in 0..3000 {
-        std::fs::write(junk.join(format!("{i}.txt")), b"x").expect("a file of the flood");
-    }
     std::fs::remove_file(project.shader("x.wgsl")).expect("the overlay is deleted");
     pump_until(&tool.runtime, || !tool.held().contains_key(&module));
 
     assert!(
         !tool.held().contains_key(&module),
-        "an overlay deleted in a flood no longer replaces its module: {:?}",
+        "an overlay whose deletion was dropped no longer replaces its module: {:?}",
         tool.held()
     );
 }

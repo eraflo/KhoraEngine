@@ -47,7 +47,7 @@ symphonia = { version = "0.5", features = ["all-formats", "all-codecs"] }
 inventory = "0.3"
 
 # Filesystem watching for hot-reload (cross-platform: inotify/FSEvents/RDCW)
-notify = "6"
+notify = "9.0.1"
 crossbeam-channel = "0.5"
 
 # Stable sorting / hashing helpers used by IndexBuilder (forward-slash rel paths)

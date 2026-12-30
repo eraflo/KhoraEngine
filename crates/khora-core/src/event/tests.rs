@@ -143,6 +143,139 @@ fn a_cursor_left_behind_by_drops_resumes_at_the_oldest_held() {
     assert!(events.read(&mut cursor).is_empty());
 }
 
+// ─── Catching up ────────────────────────────────────────────────────────────
+
+/// Returns the happenings numbered `numbers`, in order.
+fn happenings(numbers: std::ops::RangeInclusive<u32>) -> Vec<Happening> {
+    numbers.map(Happening).collect()
+}
+
+/// Sends the happenings numbered `numbers`, in order.
+fn send_all(events: &Channel<Happening>, numbers: std::ops::RangeInclusive<u32>) {
+    for happening in happenings(numbers) {
+        events.send(happening);
+    }
+}
+
+#[test]
+fn catching_up_misses_nothing_while_nothing_left() {
+    let events = channel(3);
+    send_all(&events, 1..=3);
+
+    let caught_up = events.catch_up("reader");
+
+    assert_eq!(caught_up.missed, 0, "a full channel has lost nothing");
+    assert_eq!(caught_up.unread, happenings(1..=3));
+}
+
+/// The count is since the reader's last read: what it had read before it left is not missed.
+#[test]
+fn catching_up_counts_exactly_what_left_unread() {
+    let events = channel(2);
+    send_all(&events, 1..=2);
+    assert_eq!(events.catch_up("reader").unread, happenings(1..=2));
+
+    send_all(&events, 3..=7);
+    let caught_up = events.catch_up("reader");
+
+    assert_eq!(caught_up.missed, 3, "3, 4 and 5 left before they were read");
+    assert_eq!(caught_up.unread, happenings(6..=7));
+}
+
+#[test]
+fn a_loss_is_told_once_to_the_reader_that_missed_it() {
+    let events = channel(2);
+    send_all(&events, 1..=5);
+    assert_eq!(events.catch_up("reader").missed, 3);
+
+    let nothing_sent = events.catch_up("reader");
+    assert_eq!(nothing_sent.missed, 0);
+    assert!(nothing_sent.unread.is_empty(), "{nothing_sent:?}");
+
+    send_all(&events, 6..=6);
+    let one_sent = events.catch_up("reader");
+    assert_eq!(one_sent.missed, 0, "what left now had been read");
+    assert_eq!(one_sent.unread, happenings(6..=6));
+}
+
+#[test]
+fn a_loss_is_told_only_to_the_reader_that_fell_behind() {
+    let events = channel(2);
+    events.catch_up("late");
+    for number in 1..=4 {
+        send_all(&events, number..=number);
+        let kept_up = events.catch_up("punctual");
+        assert_eq!(kept_up.missed, 0, "happening {number}");
+        assert_eq!(kept_up.unread, happenings(number..=number));
+    }
+
+    let late = events.catch_up("late");
+
+    assert_eq!(late.missed, 2);
+    assert_eq!(late.unread, happenings(3..=4));
+}
+
+#[test]
+fn a_reader_whose_name_is_new_missed_everything_that_left() {
+    let events = channel(2);
+    send_all(&events, 1..=5);
+    events.catch_up("first");
+
+    let newcomer = events.catch_up("newcomer");
+
+    assert_eq!(newcomer.missed, 3);
+    assert_eq!(newcomer.unread, happenings(4..=5));
+}
+
+/// An item refused never entered the channel: it is dropped, and no reader missed its place.
+#[test]
+fn a_refused_item_is_not_one_that_left() {
+    let events: Channel<Happening> = Channel::bounded(2, WhenFull::Reject);
+    send_all(&events, 1..=3);
+    assert_eq!(events.dropped(), 1, "the premise: one was refused");
+
+    let caught_up = events.catch_up("reader");
+
+    assert_eq!(caught_up.missed, 0);
+    assert_eq!(caught_up.unread, happenings(1..=2));
+}
+
+/// An item missed is one that left by any way but the reader's own: a skip is the reader's.
+#[test]
+fn an_item_drained_or_discarded_is_missed_and_one_skipped_is_not() {
+    let events = channel(8);
+    send_all(&events, 1..=2);
+    events.drain();
+    send_all(&events, 3..=5);
+    events.discard_unread();
+    send_all(&events, 6..=6);
+
+    let caught_up = events.catch_up("reader");
+    assert_eq!(caught_up.missed, 5, "two drained, three discarded");
+    assert_eq!(caught_up.unread, happenings(6..=6));
+
+    send_all(&events, 7..=8);
+    events.skip_to_end("reader");
+    let skipped = events.catch_up("reader");
+    assert_eq!(skipped.missed, 0, "what it skipped counts as read");
+    assert!(skipped.unread.is_empty(), "{skipped:?}");
+}
+
+#[test]
+fn read_for_and_catch_up_share_a_readers_position() {
+    let events = channel(2);
+    send_all(&events, 1..=5);
+    assert_eq!(events.read_for("reader"), happenings(4..=5));
+
+    let caught_up = events.catch_up("reader");
+    assert_eq!(caught_up.missed, 0, "what left before the last read");
+    assert!(caught_up.unread.is_empty(), "{caught_up:?}");
+
+    send_all(&events, 6..=6);
+    assert_eq!(events.catch_up("reader").unread, happenings(6..=6));
+    assert!(events.read_for("reader").is_empty());
+}
+
 // ─── Coalescing ─────────────────────────────────────────────────────────────
 
 /// **Two saves of the same file between frames are one reload.** Applying the

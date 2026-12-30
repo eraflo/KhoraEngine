@@ -29,8 +29,10 @@ pub enum AssetChangeKind {
     Modified,
     /// An asset file was deleted.
     Removed,
-    /// Too many changes came at once and some were dropped: everything
-    /// under the root is to be read again. Its `rel_path` is empty.
+    /// Changes were lost: everything under the root is to be read again.
+    ///
+    /// The system lost them, too many came at once, or the reader polled too
+    /// late. Its `rel_path` is empty.
     Rescan,
 }
 
