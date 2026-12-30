@@ -83,6 +83,10 @@ pub fn print_custom_help() {
         MAGNIFIER, CYAN, BOLD, RESET
     );
     println!(
+        "  {} {} {}accept-render{} - Make the last image drawn of a scene its reference image.",
+        BRUSH, MAGENTA, BOLD, RESET
+    );
+    println!(
         "  {} {} {}assets{}  - Commands for asset pipeline management (use `assets help` for more).",
         GEAR, CYAN, BOLD, RESET
     );

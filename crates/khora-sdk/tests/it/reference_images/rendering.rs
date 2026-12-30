@@ -14,10 +14,10 @@
 
 //! The whole engine drawing a scene without a window, until its image is still.
 
+use super::drawn_image::{Image, SIZE};
 use super::scene::{Scene, SceneApp};
 use khora_sdk::khora_core::agent::gorna::AdaptationMode;
 use khora_sdk::khora_core::asset::Material;
-use khora_sdk::khora_core::math::Extent2D;
 use khora_sdk::khora_core::renderer::api::frame::FrameContext;
 use khora_sdk::khora_core::renderer::api::gpu_scene::GpuMesh;
 use khora_sdk::khora_core::renderer::api::material::GpuMaterial;
@@ -28,52 +28,13 @@ use khora_sdk::{
     EngineCore, HostMonitors, LayoutSystem, Mesh, OffscreenAdapter, OffscreenRenderSystem,
     PipelineSystem, RenderSystem, Runtime, TaffyLayoutSystem, WgpuPipelineSystem, PRIMARY_VIEWPORT,
 };
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-/// The size every scene is drawn at.
-pub const SIZE: Extent2D = Extent2D {
-    width: 320,
-    height: 180,
-};
 
 /// How long a scene may take to become still; a scene that never does is broken.
 const PATIENCE: Duration = Duration::from_secs(120);
 
 type SharedRenderer = Arc<Mutex<Box<dyn RenderSystem>>>;
-
-/// What a scene looks like once it is still: RGBA8 rows from the top.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Image {
-    pub rgba: Vec<u8>,
-}
-
-impl Image {
-    /// Writes the image as `target/render/<scene>/got.png` and returns its path.
-    pub fn save_as_got(&self, scene: &Scene) -> PathBuf {
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/render")
-            .join(scene.name);
-        std::fs::create_dir_all(&folder).expect("the image's folder is made");
-        let path = folder.join("got.png");
-        image::save_buffer(
-            &path,
-            &self.rgba,
-            SIZE.width,
-            SIZE.height,
-            image::ColorType::Rgba8,
-        )
-        .expect("the image is written");
-        path
-    }
-
-    /// Returns how many colours the image holds.
-    pub fn colours(&self) -> usize {
-        let texels = self.rgba.as_chunks::<4>().0.iter();
-        texels.collect::<std::collections::HashSet<_>>().len()
-    }
-}
 
 /// Draws `scene` on `adapter` until it is loaded, on its levels, and two frames in a row are the same.
 ///
@@ -163,5 +124,5 @@ fn read(renderer: &SharedRenderer) -> Image {
     let offscreen = (renderer.as_any().downcast_ref::<OffscreenRenderSystem>())
         .expect("the renderer is the offscreen one");
     let rgba = offscreen.read_pixels().expect("the image reads back");
-    Image { rgba }
+    Image::new(rgba)
 }

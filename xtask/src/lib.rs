@@ -15,5 +15,6 @@
 //! The workspace's convention checks, shared by `cargo xtask lint-file` and
 //! the layout tests in `xtask/tests/`, and the reading of a smoke run's log.
 
+pub mod accept_render;
 pub mod lint;
 pub mod smoke;

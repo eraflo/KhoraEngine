@@ -97,6 +97,18 @@ enum Commands {
         secs: Option<u64>,
     },
 
+    /// Make the last image drawn of a scene its reference image.
+    ///
+    /// Copies `target/render/<scene>/got.png`, which the scene's test wrote,
+    /// over the reference the test compares with. Draws nothing: what is
+    /// accepted is the image that was looked at. An agent never runs it
+    /// before a person has seen that image and said yes.
+    AcceptRender {
+        /// The scenes, named as their folders in `target/render/`.
+        #[clap(required = true)]
+        scenes: Vec<String>,
+    },
+
     /// Commands for asset pipeline management.
     #[clap(subcommand)]
     Assets(AssetCommand),
@@ -140,6 +152,7 @@ fn main() -> Result<()> {
 
             Commands::Smoke { only, secs } => commands::smoke::run(only, secs)?,
 
+            Commands::AcceptRender { scenes } => commands::accept_render::run(&scenes)?,
             Commands::Assets(command) => match command {
                 AssetCommand::Pack => commands::assets::pack()?,
             },

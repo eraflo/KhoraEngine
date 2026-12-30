@@ -18,6 +18,50 @@
 //! that ships with Windows: another system has another rasteriser, or none, so
 //! the scenes are drawn on Windows only.
 
+mod compared_images;
+mod comparison;
+mod drawn_image;
+mod images_left_to_accept;
 mod lit_shapes;
 mod rendering;
 mod scene;
+
+use khora_sdk::OffscreenAdapter;
+use std::path::Path;
+
+/// Draws `scene` on WARP and compares it with the reference image that has its name.
+///
+/// # Panics
+///
+/// Panics when they differ, saying by how much and where to look.
+fn assert_looks_as_its_reference(scene: &scene::Scene) {
+    assert_is_drawn_as_its_reference(scene.name, || {
+        rendering::draw(scene, OffscreenAdapter::Software)
+    });
+}
+
+/// Compares what `draw` gives with the reference image of the scene named `scene`.
+///
+/// The images of an earlier run are removed first: a scene that breaks before
+/// it is drawn leaves none that could be accepted.
+///
+/// # Panics
+///
+/// Panics when they differ, saying by how much and where to look.
+fn assert_is_drawn_as_its_reference(scene: &str, draw: impl FnOnce() -> drawn_image::Image) {
+    let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let reference = crate_folder
+        .join("tests")
+        .join("it")
+        .join("reference_images")
+        .join(scene)
+        .with_extension("png");
+    let repository = (crate_folder.ancestors().nth(2)).expect("the crate lies in the repository");
+    let out = repository.join("target").join("render").join(scene);
+    if out.exists() {
+        std::fs::remove_dir_all(&out).expect("the images of the earlier run are removed");
+    }
+    if let Err(why) = comparison::compare(&reference, &draw(), &out) {
+        panic!("{why}");
+    }
+}

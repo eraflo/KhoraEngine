@@ -15,15 +15,12 @@
 //! Lit shapes: spheres from rough to smooth and from plastic to metal, a
 //! textured cube with a normal map, under a sun, a point and a spot light.
 
-use super::rendering::draw;
+use super::assert_looks_as_its_reference;
 use super::scene::{add_texture, spawn_camera, Scene};
 use khora_sdk::prelude::ecs::{Light, LightType};
 use khora_sdk::prelude::materials::StandardMaterial;
 use khora_sdk::prelude::math::{LinearRgba, Quaternion, Vec3};
-use khora_sdk::{
-    spawn_cube_at, spawn_plane, spawn_sphere, AgentId, GameWorld, OffscreenAdapter, StrategyId,
-    Vessel,
-};
+use khora_sdk::{spawn_cube_at, spawn_plane, spawn_sphere, AgentId, GameWorld, StrategyId, Vessel};
 
 const LIT_SHAPES: Scene = Scene {
     name: "lit_shapes",
@@ -110,16 +107,8 @@ fn spawn_lights(world: &mut GameWorld) {
         .build();
 }
 
-/// **The whole engine draws the lit shapes without a window**, on the levels
-/// they are held at, and their image becomes still.
+/// **The lit shapes look as in their reference image.**
 #[test]
-fn the_engine_draws_the_lit_shapes_without_a_window() {
-    let image = draw(&LIT_SHAPES, OffscreenAdapter::Software);
-    let path = image.save_as_got(&LIT_SHAPES);
-    let colours = image.colours();
-    assert!(
-        colours > 1000,
-        "{colours} colours only: see {}",
-        path.display()
-    );
+fn the_lit_shapes_look_as_in_their_reference_image() {
+    assert_looks_as_its_reference(&LIT_SHAPES);
 }
