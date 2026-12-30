@@ -21,6 +21,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
+use super::away::Away;
 use super::component_registration::{Kept, PendingComponent};
 use super::elsewhere::{Named, SheetNames};
 use super::lands::{Lands, Part};
@@ -44,7 +45,9 @@ pub struct Prepared {
     pub(super) given: Vec<EntityId>,
     /// Who its values name that it does not bring, as the world had them.
     pub(super) named: Vec<Named>,
-    /// The number the entities of the zone it opens sleep under, those given among them.
+    /// Those it brings that are asleep, under the ids they sleep under.
+    pub(super) woken: Vec<EntityId>,
+    /// The number the entities of the zone it opens sleep under.
     pub(super) wakes: Option<u64>,
     pub(super) rows: Rows,
     /// The declarations the file describes and the world does not have yet:
@@ -65,6 +68,12 @@ pub struct Prepared {
     pub(super) source: Option<Source>,
     /// The stamps a snapshot's imprints were laid from.
     pub(super) stamps: Vec<(AssetUUID, SceneRecord)>,
+    /// Whom it brings that came from a level they are away from, as that level had them.
+    pub(super) away: Vec<Arc<Away>>,
+    /// Those of other levels it brings for the first time, their holder being there.
+    pub(super) newcomers: Vec<PersistentId>,
+    /// Those it leaves asleep until the one they hang from, gone elsewhere, is there.
+    pub(super) waiting: Vec<(EntityId, PersistentId)>,
     pub(super) lands: Lands,
 }
 
@@ -94,6 +103,11 @@ impl Prepared {
         std::mem::take(&mut self.stamps)
     }
 
+    /// Returns those it brings that are away from the level they came from, as it had them.
+    pub fn away(&self) -> &[Arc<Away>] {
+        &self.away
+    }
+
     /// Returns whether it opens `zone`, bringing the travellers of its level that `had` does
     /// not hold, and those alone.
     pub fn opens(&self, zone: ZoneId, had: &BTreeSet<PersistentId>) -> bool {
@@ -104,15 +118,27 @@ impl Prepared {
         opening.zone == zone && is_new && opening.left.iter().all(|one| had.contains(one))
     }
 
-    /// Returns whether each name it bound outside itself says the same entity in `world` still,
-    /// and those it wakes are asleep still.
+    /// Returns whether all it was bound to outside itself is in `world` as it was.
     ///
+    /// Each name says the same entity, those it wakes are asleep still, and no one else has
+    /// the identity of a newcomer of another level, or of one it has wait.
     /// A load that does not is prepared again as it commits.
     pub fn binds_as_now(&self, world: &World) -> bool {
-        let still = self.wakes.and_then(|number| world.sleepers(number));
-        let is_asleep = |entity: &EntityId| still.as_ref().is_some_and(|still| still.hold(*entity));
-        let are_asleep = self.wakes.is_none() || self.given.iter().all(is_asleep);
-        are_asleep && world.are_known_as(&self.named)
+        let are_asleep = self.woken.iter().all(|entity| world.is_asleep(*entity));
+        let is_new = |id: &PersistentId| {
+            let holder = world.holder_of(*id);
+            holder.is_none_or(|one| self.woken.contains(&one))
+        };
+        let is_to_wait = |(entity, id): &(EntityId, PersistentId)| {
+            let holder = world.holder_of(*id);
+            holder.map_or(!world.is_asleep(*entity), |one| {
+                one == *entity && world.is_asleep(one)
+            })
+        };
+        are_asleep
+            && self.newcomers.iter().all(is_new)
+            && self.waiting.iter().all(is_to_wait)
+            && world.are_known_as(&self.named)
     }
 
     /// Returns the load without what it was read from, which is let go of here, not where it lands.
@@ -167,6 +193,8 @@ pub(super) struct ZoneRead {
     pub(super) kept: Kept,
     /// Its entities asleep.
     pub(super) sleepers: Option<Sleepers>,
+    /// Those of them, and of its level, that wait for one gone elsewhere.
+    pub(super) waiting: Vec<PersistentId>,
     /// Whom its sheet names by a name of their own.
     pub(super) names: SheetNames,
 }

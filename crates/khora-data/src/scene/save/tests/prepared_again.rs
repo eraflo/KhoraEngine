@@ -22,7 +22,7 @@ use crate::ecs::{
     ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl, SemanticDomain,
 };
 use crate::scene::record::ReportKind;
-use crate::scene::{prepare_zone_with, ZoneOpening};
+use crate::scene::{prepare_zone_with, NoLevels, ZoneOpening};
 
 /// Declares in `world` a script's component `name`, of one field `at` of `kind`.
 fn declare(world: &mut World, name: &str, kind: FieldKind, default: ScriptValue) {
@@ -129,10 +129,13 @@ fn a_game_read_before_the_components_changed_lands_whole() {
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let opening = ZoneOpening {
             zone: zone(3),
+            level: asset(WOOD),
             file: &file(&trees()),
             sheet: Some(&zones.closed[&zone(3)]),
             had: &zones.met,
             directory: &world.directory(),
+            away: &[],
+            levels: &NoLevels,
         };
         let opened = prepare_zone_with(&catalog, hold, opening, &NoStamps);
         land(opened.expect("it opens").0, &mut world);

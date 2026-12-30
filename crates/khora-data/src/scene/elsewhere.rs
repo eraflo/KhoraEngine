@@ -37,6 +37,8 @@ pub(super) struct Elsewhere<'d> {
     directory: &'d EntityDirectory,
     /// The zone's own, asleep.
     own: Option<&'d Sleepers>,
+    /// Those of the zone that sleep on once it is read, under the ids they will have.
+    waiting: BTreeMap<PersistentId, EntityId>,
     names: SheetNames,
     named: RefCell<BTreeMap<PersistentId, Option<EntityId>>>,
 }
@@ -52,9 +54,17 @@ impl<'d> Elsewhere<'d> {
         Self {
             directory,
             own,
+            waiting: BTreeMap::new(),
             names,
             named: RefCell::default(),
         }
+    }
+
+    /// Returns it with `people`, of the zone, told to sleep on under the ids beside them.
+    pub(super) fn with_waiting(mut self, people: &[(EntityId, PersistentId)]) -> Self {
+        let people = people.iter().map(|(entity, id)| (*id, *entity));
+        self.waiting = people.collect();
+        self
     }
 
     /// Returns whether an entity answers to `id`.
@@ -72,6 +82,10 @@ impl<'d> Elsewhere<'d> {
     /// Returns the entity known by `id`, noted as named; none for one of the zone itself, which
     /// is gone with it.
     pub(super) fn entity(&self, id: PersistentId) -> Option<EntityId> {
+        // Not noted: the world may not know it yet, and the load alone says it.
+        if let Some(waiting) = self.waiting.get(&id) {
+            return Some(*waiting);
+        }
         let mut note = |id| {
             let entity = self.directory.entity(id);
             self.named.borrow_mut().insert(id, entity);
@@ -83,15 +97,18 @@ impl<'d> Elsewhere<'d> {
         entity.filter(|entity| !self.is_own(*entity))
     }
 
-    /// Returns those of `ids` that sleep in the zone, each with the id it sleeps under.
-    pub(super) fn asleep_here<'i>(
+    /// Returns those of `ids` that sleep, in the zone or waiting elsewhere, each with the id it
+    /// sleeps under.
+    pub(super) fn asleep<'i>(
         &'i self,
         ids: &'i [PersistentId],
     ) -> impl Iterator<Item = (PersistentId, EntityId)> + 'i {
         let found = ids
             .iter()
             .map(|id| Some((*id, self.directory.entity(*id)?)));
-        found.flatten().filter(|(_, entity)| self.is_own(*entity))
+        found
+            .flatten()
+            .filter(|(_, entity)| self.directory.is_asleep(*entity))
     }
 
     /// Returns every entity named, by who it is.
@@ -108,6 +125,7 @@ impl<'d> Elsewhere<'d> {
     }
 
     fn is_own(&self, entity: EntityId) -> bool {
-        self.own.is_some_and(|own| own.hold(entity))
+        // One of its own that came elsewhere since is there, awake.
+        self.own.is_some_and(|own| own.hold(entity)) && self.directory.is_asleep(entity)
     }
 }

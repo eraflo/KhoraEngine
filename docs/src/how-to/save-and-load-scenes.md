@@ -207,6 +207,9 @@ compactly.
 Nothing more to do: the [zones](../concepts/zones.md) are saved with the game and come back with it,
 open or left as they were. The engine finds their levels by itself, in the project's assets.
 
+A patch reaches what changed place too. Correct the player in the first level, and a player
+saved in the third is corrected. See [What left its level](../concepts/saves.md#what-left-its-level).
+
 A game whose levels are all zones has no level of its own: pass `level: None` to
 `file_save_game`, and `None` to `file_load_game`. See
 [A game of several places](../concepts/saves.md#a-game-of-several-places).

@@ -131,23 +131,31 @@ pub(super) fn moved(
 
 /// Returns `value` with every entity it refers to re-keyed through `map`.
 pub(super) fn remap_value(value: &Record, map: &HashMap<PersistentId, PersistentId>) -> Record {
-    let all = |items: &[Record]| items.iter().map(|item| remap_value(item, map)).collect();
+    referring(value, &|id| {
+        EntityRef::Id(map.get(&id).copied().unwrap_or(id))
+    })
+}
+
+/// Returns `value` with every entity it refers to written as `to` says.
+pub(in crate::scene) fn referring(
+    value: &Record,
+    to: &impl Fn(PersistentId) -> EntityRef,
+) -> Record {
+    let all = |items: &[Record]| items.iter().map(|item| referring(item, to)).collect();
     let named = |fields: &[(String, Record)]| {
         fields
             .iter()
-            .map(|(name, value)| (name.clone(), remap_value(value, map)))
+            .map(|(name, value)| (name.clone(), referring(value, to)))
             .collect()
     };
     match value {
-        Record::Entity(EntityRef::Id(id)) => {
-            Record::Entity(EntityRef::Id(map.get(id).copied().unwrap_or(*id)))
-        }
-        Record::Some(inner) => Record::Some(Box::new(remap_value(inner, map))),
+        Record::Entity(EntityRef::Id(id)) => Record::Entity(to(*id)),
+        Record::Some(inner) => Record::Some(Box::new(referring(inner, to))),
         Record::Seq(items) => Record::Seq(all(items)),
         Record::Map(entries) => Record::Map(
             entries
                 .iter()
-                .map(|(key, value)| (remap_value(key, map), remap_value(value, map)))
+                .map(|(key, value)| (referring(key, to), referring(value, to)))
                 .collect(),
         ),
         Record::Struct { name, fields } => Record::Struct {
@@ -160,7 +168,7 @@ pub(super) fn remap_value(value: &Record, map: &HashMap<PersistentId, Persistent
         },
         Record::Newtype { name, value } => Record::Newtype {
             name: name.clone(),
-            value: Box::new(remap_value(value, map)),
+            value: Box::new(referring(value, to)),
         },
         Record::Variant {
             enum_name,
@@ -172,7 +180,7 @@ pub(super) fn remap_value(value: &Record, map: &HashMap<PersistentId, Persistent
             payload: match payload {
                 VariantPayload::Unit => VariantPayload::Unit,
                 VariantPayload::Newtype(inner) => {
-                    VariantPayload::Newtype(Box::new(remap_value(inner, map)))
+                    VariantPayload::Newtype(Box::new(referring(inner, to)))
                 }
                 VariantPayload::Tuple(items) => VariantPayload::Tuple(all(items)),
                 VariantPayload::Struct(fields) => VariantPayload::Struct(named(fields)),

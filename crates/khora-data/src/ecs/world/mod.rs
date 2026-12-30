@@ -60,6 +60,7 @@ pub use component_access::AddComponentError;
 pub use component_access::RemoveComponentError;
 pub use detached_zone::DetachedZone;
 pub use directory::EntityDirectory;
+pub(crate) use directory::Fates;
 pub(crate) use hierarchy::children_of;
 pub use hierarchy::HierarchyWrite;
 pub use laid::{SheetId, WipedSheet};

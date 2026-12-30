@@ -25,12 +25,12 @@ use khora_core::scene::SceneFile;
 use khora_core::sync::LockExt;
 
 use super::level::ZoneLevel;
-use crate::ecs::{DetachedZone, EntityDirectory, Sleepers, World, WorldPhoto};
+use crate::ecs::{DetachedZone, EntityDirectory, Fates, Sleepers, World, WorldPhoto};
 use crate::scene::elsewhere::SheetNames;
 use crate::scene::record::ReportEntry;
-use crate::scene::save::WrittenSheet;
+use crate::scene::save::{SavedZone, WrittenSheet};
 use crate::scene::{
-    read_save_file, read_scene_file, CompactEncoding, SaveRecord, SceneEncoding, StampSource,
+    read_save_file, read_scene_file, Away, CompactEncoding, SaveRecord, SceneEncoding, StampSource,
 };
 
 /// How a zone left differs from the level it was opened from.
@@ -64,6 +64,7 @@ impl ZoneSheet {
             file,
             stamps,
             directory,
+            back: Vec::new(),
         };
         Self {
             zone: zone.zone(),
@@ -77,12 +78,24 @@ impl ZoneSheet {
         }
     }
 
+    /// Returns the sheet, not written yet, told of those that came back to the zone from
+    /// elsewhere: the ones its level lacks are away from it still.
+    pub fn with_back(mut self, back: Vec<Arc<Away>>) -> Self {
+        let state = self.state.get_mut();
+        let state = state.unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let State::Unwritten { left, .. } = state {
+            if let Some(left) = Arc::get_mut(left) {
+                left.back = back;
+            }
+        }
+        self
+    }
+
     /// Creates the sheet of `zone` read back from a saved game: `file`, which names `names`.
     ///
     /// `sleepers` are those of its entities something else in the game names.
     pub(in crate::scene) fn of_file(
-        zone: ZoneId,
-        level: AssetUUID,
+        saved: &SavedZone,
         file: SceneFile,
         names: SheetNames,
         sleepers: Sleepers,
@@ -91,10 +104,14 @@ impl ZoneSheet {
             file,
             left_out: Vec::new(),
             names,
+            drawn: saved.guests.clone(),
+            whole: Vec::new(),
+            // The game keeps them already.
+            gone: Vec::new(),
         };
         Self {
-            zone,
-            level,
+            zone: saved.zone,
+            level: saved.level,
             sleepers,
             writing: Mutex::new(()),
             state: Mutex::new(State::Written(Arc::new(written))),
@@ -175,6 +192,31 @@ impl ZoneSheet {
         }
     }
 
+    /// Returns the entities the sheet draws, not its level, once written; for one read from a
+    /// saved game, those that came from another level alone.
+    pub(in crate::scene) fn drawn(&self) -> Vec<PersistentId> {
+        match &*self.state.lock_recovered() {
+            State::Unwritten { .. } => Vec::new(),
+            State::Written(written) => written.drawn.clone(),
+        }
+    }
+
+    /// Returns those that came from its level and are not of it, as far as is known: until it
+    /// is written, those told as it was left alone.
+    pub(in crate::scene) fn gone(&self) -> Vec<Arc<Away>> {
+        match &*self.state.lock_recovered() {
+            State::Unwritten { left, .. } => left.back.clone(),
+            State::Written(written) => written.gone.clone(),
+        }
+    }
+
+    /// Returns what the sheet did of its level's own; nothing for one that cannot be written
+    /// or read, which its opening tells.
+    pub(in crate::scene) fn fates(&self) -> Fates {
+        let read = self.read();
+        read.map_or_else(|_| Fates::default(), |(save, _)| save.sheet.fates())
+    }
+
     /// Gives `world` back the ids of the zone still asleep.
     pub fn forget(&self, world: &mut World) {
         world.let_sleepers_go(self.sleepers.number, |_| true);
@@ -236,6 +278,8 @@ struct Left {
     stamps: Arc<dyn StampSource + Send + Sync>,
     /// Who the entities outside it were.
     directory: EntityDirectory,
+    /// Those that came back to it from elsewhere.
+    back: Vec<Arc<Away>>,
 }
 
 impl Left {
@@ -246,6 +290,7 @@ impl Left {
             zone,
             over,
             &self.directory,
+            &self.back,
             stamps,
             &CompactEncoding,
         )
@@ -268,7 +313,7 @@ impl Supersedes for ZoneSheetRequest {}
 /// Writes what was done in `zone`, whose entities alone `world` holds, with `encoding`.
 ///
 /// `over` is the level it was opened from and its file as it was then; the entities outside it
-/// are who `directory` says.
+/// are who `directory` says, and `back` those that came back to it.
 ///
 /// # Errors
 ///
@@ -278,15 +323,17 @@ pub(in crate::scene) fn write_zone(
     zone: ZoneId,
     over: (AssetUUID, &SceneFile),
     directory: &EntityDirectory,
+    back: &[Arc<Away>],
     stamps: &dyn StampSource,
     encoding: &dyn SceneEncoding,
 ) -> Result<WrittenSheet, String> {
     let (level, file) = over;
     let read = read_scene_file(file).map_err(|error| error.to_string())?;
-    let read = ZoneLevel::read(&read, zone, stamps);
+    let read = ZoneLevel::read(&read, Some(zone), stamps);
     let (read, _) = read.map_err(|failure| failure.message)?;
-    let below = (Some(level), &read.of_the_zone());
-    WrittenSheet::of(world, below, directory, stamps, encoding).map_err(|error| error.to_string())
+    let over = Some((level, &read));
+    let written = WrittenSheet::of(world, over, directory, back, stamps, encoding);
+    written.map_err(|error| error.to_string())
 }
 
 /// Returns what a panic said.

@@ -14,6 +14,7 @@
 
 //! Saved games: their file, and a game with zones written and read back.
 
+mod away;
 mod damaged;
 mod file;
 mod hostile;
@@ -127,6 +128,7 @@ fn saved_zone(n: u64, is_open: bool) -> SavedZone {
         is_open,
         names: Vec::new(),
         asleep: Vec::new(),
+        guests: Vec::new(),
     }
 }
 

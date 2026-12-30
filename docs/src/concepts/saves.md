@@ -96,6 +96,9 @@ The game itself may have a level, or none when all of it is in zones.
 A zone being opened as the game is saved is not in the file: it was not there yet. If it was
 left before, it is saved as it was left.
 
+What the author changes of someone who is no longer where they were placed [reaches them
+too](#what-left-its-level).
+
 A traveller the author adds to a level that is open in the save comes the next time that level
 opens, not with the save.
 
@@ -259,6 +262,50 @@ level's id beside its file, and refuses a save of another level (`OtherLevel`).
 The whole load is [atomic](./serialization.md#atomic-loading): if anything
 cannot be read, a stamp that an imprint of the save links to included, the world is
 exactly as it was before the call.
+
+### What left its level
+
+The player comes from the first level and is in the third. A crate of the wood was carried to
+the town. The author opens the wood, and corrects them both. Where should the correction go?
+To them, wherever they are.
+
+For that, the game keeps each one that left as its level had it, the way one keeps the
+photo of a thing lent. The three versions the merge needs are then there: as it was, as the
+player left it, as the level has it today.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/away.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Placed.</strong> The author puts a brown crate in the wood.</li>
+<li><strong>Carried.</strong> The player takes it to the town. The game keeps the crate as the wood had it.</li>
+<li><strong>Edited.</strong> The author paints it red, in the wood's level.</li>
+<li><strong>Loaded.</strong> It is red, and in the town: the author's colour, the player's place.</li>
+</ol>
+</figure>
+
+The rules are those of any entity of a level, and a few follow from the distance:
+
+- What the author hangs from someone who left comes with them: a map put in the player's bag
+  is there at the next load, once. What the player threw out of the bag does not come back.
+  One that was in the level already goes with them too, unless the player hung it elsewhere or
+  destroyed it: then it stays as the player left it. If the place they went to is closed, it
+  waits for them, and whatever named it still does.
+- An author's move never ties a knot with one of the player's. The author hangs a lid from a
+  crate; the player had put that crate on a chest, and the chest on the lid: the lid stays
+  where it was, and the report says `MergeRefused`.
+- One the author takes out of its level stays where the player has it. It left: it is not
+  the level's to remove.
+- A place left is caught up as it opens, a place open as the game loads. Only the levels its
+  guests came from are read. If one cannot be, the guest stays as the player left it, the report
+  says `NotLoaded`, and the next load tries again.
+- One that is back in its own level is an entity of that level again, if the level still has
+  it, and one destroyed is forgotten.
+- A part the player took off an imprint follows its stamp from then on by itself, wherever the
+  rest of the imprint is.
 
 **A save outlives the code that wrote it.** A sheet holds a piece of a component, such as
 the `range` of a light, and no type reads a piece alone. So the load puts each piece into
@@ -442,6 +489,33 @@ the entity it left, or to no one if that one is gone.
 *Asleep.* Let *N* be all the identities the sheets name. The index keeps, for a zone left,
 the entities of *N* ∩ *W*<sub>z</sub> alone. The load reserves |*N* ∩ *W*<sub>z</sub>| ids, not |*W*<sub>z</sub>|: what no one names is
 found by no one, so giving it an id only as its zone opens cannot be seen.
+
+*What left.* Write ℓ(*e*) for the place whose level brought *e*, and *A* for the entities *e* that are in
+another place than ℓ(*e*), or in ℓ(*e*) again though its level, as last opened, lacks them. The game keeps, for *e* in *A*, *b*(*e*): what its level held of *e* and of all that hung from it,
+down to the next traveller, when *e* was brought, or when it was last caught up. A tie, `Parent` or `Member`, to an entity
+outside *b*(*e*) is left out: it says where *e* is, and that is the game's. With *w*(*e*) the entity as the sheet
+of its place draws it, and *b*′(*e*) what its level holds today, the load reads
+
+> *w*′ = *b*′ ⊕ (*w* ⊖ *b*), then keeps *b*′ in the place of *b*.
+
+It is the merge of one place, applied to a part of a level. Hence, for *e* in *A*:
+
+1. *Nothing moved, nothing changes.* If *b*′ = *b*, then *w*′ = *w* by the first law; the load does not even
+   merge.
+2. *The author's edits arrive*, on every value the player did not touch, by the third law.
+3. *Once.* As *b*′ is kept, the next load over the same level is case 1: an edit is applied once, and
+   a disagreement told once.
+4. *Nobody is in two places, nor lost.* Let *b*′ hang *x* from *e*, *x* not in *A* and not gone with *e*. If the sheet
+   of ℓ(*e*) hangs *x* elsewhere or erases it, *x* is that sheet's: *e* comes without it. If not, ℓ(*e*), read without *A*, drops *x* with
+   *e*, and *x* comes with *e*. Both read the same sheet and the same level, so they agree, whichever opens first. When ℓ(*e*) is
+   read and the place of *e* is not, *x* joins the set *V* of those that wait: it keeps its id, the save lists it, the sheet of
+   ℓ(*e*) does not call it erased, and it leaves *V* as the place of *e* is read. ∎
+
+The merge can close a loop no side holds, through an entity *e*'s level does not know. The author's moves on it are
+undone one by one, the first in the order of the sheet, until none is left; the player's tree alone holds none.
+
+An entity counts in *A* only while a sheet of the game draws it, so the dead take no room: the file grows with
+|*A*|, not with the levels. Reading costs one level per level of origin met, and none when *A* is empty.
 
 *One place.* Loading *S* over unchanged levels gives a world equal to the one saved on every value,
 zone and reference, by the first law applied to each place.

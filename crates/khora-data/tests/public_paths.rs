@@ -2752,6 +2752,10 @@ fn sheet_key_variants(x: khora_data::scene::SheetKey) -> Option<khora_core::ecs:
     match x {
         khora_data::scene::SheetKey::Game => None,
         khora_data::scene::SheetKey::Zone(zone) => Some(zone),
+        khora_data::scene::SheetKey::Away(place) => {
+            let _: u32 = place;
+            None
+        }
     }
 }
 
@@ -2780,6 +2784,7 @@ fn every_path_to_a_saved_game_is_public() {
     is_partial_eq::<SaveFile>();
     let _ = |x: &SaveFile| {
         let _ = (&x.level, &x.zones, &x.names, &x.active, &x.met);
+        let _: &Vec<std::sync::Arc<khora_data::scene::Away>> = &x.away;
     };
     let _: fn(&SceneFile) -> Result<SaveFile, khora_data::scene::SceneFileReadError> =
         SaveFile::read;
@@ -2795,6 +2800,7 @@ fn every_path_to_a_saved_game_is_public() {
     is_display::<SheetKey>();
     let _ = |x: &khora_data::scene::SavedZone| {
         let _ = (&x.zone, &x.level, &x.is_open, &x.names, &x.asleep);
+        let _: &Vec<khora_core::ecs::PersistentId> = &x.guests;
     };
     is_clone::<khora_data::scene::SavedZone>();
     is_eq::<khora_data::scene::SavedZone>();
@@ -2802,6 +2808,7 @@ fn every_path_to_a_saved_game_is_public() {
 
     let _ = |x: &khora_data::scene::GameZones| {
         let _ = (&x.open, &x.closed, &x.met);
+        let _: &Vec<std::sync::Arc<khora_data::scene::Away>> = &x.away;
     };
     is_clone::<khora_data::scene::GameZones>();
     is_default::<khora_data::scene::GameZones>();
@@ -2835,6 +2842,20 @@ fn every_path_to_a_saved_game_is_public() {
     };
     let _: fn(&khora_data::ecs::WorldPhoto) -> khora_data::ecs::World =
         khora_data::ecs::WorldPhoto::to_world;
+}
+
+#[test]
+fn every_path_to_what_left_its_level_is_public() {
+    use khora_data::scene::{Away, Prepared};
+    let _ = |x: &Away| {
+        let _: &Option<khora_core::ecs::ZoneId> = &x.home;
+        let _: &khora_core::asset::AssetUUID = &x.level;
+        let _: &std::collections::BTreeSet<khora_core::ecs::PersistentId> = &x.ids;
+    };
+    is_clone::<Away>();
+    is_debug::<Away>();
+    is_partial_eq::<Away>();
+    let _: fn(&Prepared) -> &[std::sync::Arc<Away>] = Prepared::away;
 }
 
 #[test]
@@ -2921,14 +2942,17 @@ fn every_zone_path_is_public() {
     let _ = |opening: &khora_data::scene::ZoneOpening<'_>| {
         let _ = (&opening.zone, &opening.file, &opening.sheet, &opening.had);
         let _: &khora_data::ecs::EntityDirectory = opening.directory;
+        let _: &khora_core::asset::AssetUUID = &opening.level;
+        let _: &[std::sync::Arc<khora_data::scene::Away>] = opening.away;
+        let _: &dyn khora_data::scene::LevelSource = opening.levels;
     };
     let _ = khora_data::scene::prepare_zone_with;
     let _ = |kind: khora_data::scene::loading::LoadKind| match kind {
         khora_data::scene::loading::LoadKind::Zone {
             zone,
             level,
-            source,
-        } => Some((zone, level, source)),
+            levels,
+        } => Some((zone, level, levels)),
         _ => None,
     };
     let _ = |kind: khora_data::scene::loading::LoadKind| match kind {

@@ -505,6 +505,10 @@ pub(super) fn prepare_pages(
         generation: world.generation(),
         source: None,
         stamps: Vec::new(),
+        away: Vec::new(),
+        newcomers: Vec::new(),
+        waiting: Vec::new(),
+        woken: Vec::new(),
         lands: Lands::Whole,
     })
 }

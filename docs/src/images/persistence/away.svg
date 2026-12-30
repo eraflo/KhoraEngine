@@ -1,0 +1,97 @@
+<svg id="fig-persistence-away" class="kp-figure" viewBox="0 0 760 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-away-title kp-away-desc">
+  <title id="kp-away-title">An author’s edit follows a crate the player carried to another level</title>
+  <desc id="kp-away-desc">The crate of a wood is carried to a town. The game keeps the crate as the wood’s level had it. The author then paints it red in the wood. At the load, the crate as it was, as the player left it and as the author has it now are put together: it is red, and stands in the town.</desc>
+  <style>
+    #fig-persistence-away { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-away .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-away .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-away .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-away .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-away .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-away .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-away .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-away .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-away .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-away .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-away .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-away .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-away .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-away .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-away-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="390" rx="8"/>
+  <!-- the three versions of the crate -->
+  <rect class="kp-panel" x="24" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="44" y="52">The wood’s level</text>
+  <rect class="kp-panel" x="268" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="288" y="52">Kept by the game</text>
+  <rect class="kp-panel" x="512" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="532" y="52">The town</text>
+  <g data-on="1">
+    <rect class="kp-col" x="44" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="56" y="91">crate: brown</text>
+    <text class="kp-mono" x="56" y="110">by the oak</text>
+  </g>
+  <g data-on="2">
+    <rect class="kp-col" x="44" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="56" y="91">crate: brown</text>
+    <text class="kp-mono" x="56" y="110">by the oak</text>
+    <path class="kp-flow" d="M228,95 L285,95" marker-end="url(#kp-away-arrow)"/>
+    <text class="kp-label" x="258" y="86" text-anchor="middle">note</text>
+  </g>
+  <g data-on="3 4">
+    <rect class="kp-col-hot" x="44" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-gold" x="56" y="91">crate: red</text>
+    <text class="kp-mono" x="56" y="110">by the oak</text>
+  </g>
+  <g data-on="2 3 4">
+    <rect class="kp-col" x="288" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="300" y="91">it was brown</text>
+    <text class="kp-mono" x="300" y="110">by the oak</text>
+  </g>
+  <g data-on="1">
+    <rect class="kp-gone" x="532" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-gone-text" x="544" y="100">no crate</text>
+  </g>
+  <g data-on="2 3">
+    <rect class="kp-col" x="532" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="544" y="91">crate: brown</text>
+    <text class="kp-mono" x="544" y="110">by the well</text>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col-hot" x="532" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-gold" x="544" y="91">crate: red</text>
+    <text class="kp-mono" x="544" y="110">by the well</text>
+    <path class="kp-flow" d="M136,120 L136,166 L624,166 L624,123" marker-end="url(#kp-away-arrow)"/>
+    <text class="kp-label" x="380" y="186" text-anchor="middle">brown became red: the author’s</text>
+  </g>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="230" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="260">The author places a crate</text>
+    <text class="kp-label" x="44" y="288">It is in the wood’s level, brown, by the oak. The player opens the wood, and finds it there.</text>
+    <text class="kp-strong" x="44" y="352">So far the crate is the wood’s, like the oak.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="260">The player carries it to the town</text>
+    <text class="kp-label" x="44" y="288">The crate is written whole with the town, where it stands. The game also keeps it as the wood</text>
+    <text class="kp-label" x="44" y="308">had it: without that, nobody could tell later who chose what.</text>
+    <text class="kp-strong" x="44" y="352">Kept: only those who left, never a whole level.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="260">The author paints it red</text>
+    <text class="kp-label" x="44" y="288">The edit is made where the crate was placed, in the wood. The author does not know that a</text>
+    <text class="kp-label" x="44" y="308">player somewhere has it in the town.</text>
+    <text class="kp-strong" x="44" y="352">The save has not moved.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="260">The game is loaded</text>
+    <text class="kp-label" x="44" y="288">Red differs from what was kept: the author changed it. The place differs from what was kept:</text>
+    <text class="kp-label" x="44" y="308">the player did. Each has their own.</text>
+    <text class="kp-gold" x="44" y="352">A red crate, by the well.</text>
+  </g>
+</svg>

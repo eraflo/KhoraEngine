@@ -14,15 +14,16 @@
 
 //! A level as one zone knows it: its entities keyed within the zone, its travellers told.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::{PersistentId, ZoneId};
 
 use crate::ecs::{SerializableTraveller, Traveller};
 use crate::scene::entity_refs::parent_in;
-use crate::scene::pages::{components_of, owned, Pages};
+use crate::scene::pages::{component, components_of, owned, Pages};
 use crate::scene::record::{from_record, Record, ReportEntry, ReportKind};
-use crate::scene::sheet::Apart;
+use crate::scene::sheet::{named_by, Apart, PARENT};
 use crate::scene::stamp::{members_moved, remap_record};
 use crate::scene::{expand_reporting, LoadFailure, SceneRecord, StampSource};
 
@@ -30,8 +31,11 @@ use crate::scene::{expand_reporting, LoadFailure, SceneRecord, StampSource};
 const TRAVELLER: &str = "Traveller";
 
 /// A level read for a zone: its stamps expanded, every entity under the identity it has there.
-pub(super) struct ZoneLevel {
-    pub(super) record: SceneRecord,
+///
+/// The level of the game itself is one too, of no zone: its entities keep the identities it gives.
+pub(in crate::scene) struct ZoneLevel {
+    zone: Option<ZoneId>,
+    record: SceneRecord,
     /// The nearest traveller at or above each entity that travels.
     travelling: HashMap<PersistentId, PersistentId>,
     /// The nearest traveller above each traveller that hangs from one.
@@ -39,19 +43,28 @@ pub(super) struct ZoneLevel {
 }
 
 impl ZoneLevel {
-    /// Reads `level` for `zone`, and returns what expanding it adapted.
+    /// Reads `level` for `zone`, or for the game itself, and returns what expanding it adapted.
     ///
-    /// Of two travellers of one name, the first is kept, and the second reported.
+    /// Of two travellers of one name a zone would bring, the first is kept, and the second reported.
     ///
     /// # Errors
     /// A stamp cannot be read.
-    pub(super) fn read(
+    pub(in crate::scene) fn read(
         level: &SceneRecord,
-        zone: ZoneId,
+        zone: Option<ZoneId>,
         stamps: &dyn StampSource,
     ) -> Result<(Self, Vec<ReportEntry>), LoadFailure> {
         let (record, mut report) = expand_reporting(level, stamps)?;
         let family = Family::of(&record);
+        let Some(zone) = zone else {
+            let level = Self {
+                zone: None,
+                record,
+                travelling: family.nearest,
+                carriers: family.outer,
+            };
+            return Ok((level, report));
+        };
         let mut met = HashSet::new();
         let mut twins = HashSet::new();
         for id in &record.entities {
@@ -96,11 +109,51 @@ impl ZoneLevel {
         }
         let record = remap_record(&record, &map);
         let level = Self {
+            zone: Some(zone),
             record,
             travelling,
             carriers,
         };
         Ok((level, report))
+    }
+
+    /// Returns the zone the level is read for; `None` for that of the game itself.
+    pub(in crate::scene) fn zone(&self) -> Option<ZoneId> {
+        self.zone
+    }
+
+    /// Returns whether the level has the entity `id`.
+    pub(in crate::scene) fn holds(&self, id: PersistentId) -> bool {
+        self.record.entities.contains(&id)
+    }
+
+    /// Returns whether `id` is of the place the level is read for, not of a traveller's.
+    pub(in crate::scene) fn holds_in_place(&self, id: PersistentId) -> bool {
+        self.holds(id) && (self.zone.is_none() || !self.travelling.contains_key(&id))
+    }
+
+    /// Returns those of the level `ids` names, with what hangs from them, down to the next
+    /// traveller and to those `is_followed` refuses.
+    pub(in crate::scene) fn beneath<'i>(
+        &self,
+        ids: impl IntoIterator<Item = &'i PersistentId>,
+        is_followed: impl Fn(PersistentId) -> bool,
+    ) -> SceneRecord {
+        let mut children: HashMap<PersistentId, Vec<PersistentId>> = HashMap::new();
+        for (id, components) in components_of(&self.record) {
+            let parent = component(&components, PARENT).and_then(named_by);
+            // A traveller goes its own way, whatever it hangs from.
+            if let Some(parent) = parent.filter(|_| self.travelling.get(&id) != Some(&id)) {
+                children.entry(parent).or_default().push(id);
+            }
+        }
+        let mut found: HashSet<PersistentId> = ids.into_iter().copied().collect();
+        let mut next: Vec<PersistentId> = found.iter().copied().collect();
+        while let Some(one) = next.pop() {
+            let under = children.get(&one).into_iter().flatten().copied();
+            next.extend(under.filter(|id| is_followed(*id) && found.insert(*id)));
+        }
+        kept(&self.record, |id| found.contains(&id))
     }
 
     /// Returns every traveller of the level.
@@ -109,9 +162,13 @@ impl ZoneLevel {
         entities.filter(|id| self.travelling.get(id) == Some(id))
     }
 
-    /// Returns the level without its travellers and what is beneath them: what is the zone's.
-    pub(super) fn of_the_zone(&self) -> SceneRecord {
-        kept(&self.record, |id| !self.travelling.contains_key(&id))
+    /// Returns what is of the place the level is read for: for a zone, all but its travellers
+    /// and what is beneath them.
+    pub(in crate::scene) fn of_the_place(&self) -> Cow<'_, SceneRecord> {
+        if self.zone.is_none() || self.travelling.is_empty() {
+            return Cow::Borrowed(&self.record);
+        }
+        Cow::Owned(kept(&self.record, |id| !self.travelling.contains_key(&id)))
     }
 
     /// Returns the travellers alone, with what is beneath them, but those `had` holds.
@@ -236,7 +293,10 @@ fn second_of_its_name(entity: PersistentId) -> ReportEntry {
 }
 
 /// Returns the entities of `record` that `is_kept` says, with what they hold.
-fn kept(record: &SceneRecord, is_kept: impl Fn(PersistentId) -> bool) -> SceneRecord {
+pub(in crate::scene) fn kept(
+    record: &SceneRecord,
+    is_kept: impl Fn(PersistentId) -> bool,
+) -> SceneRecord {
     let entities = record.entities.iter().copied().filter(|id| is_kept(*id));
     let entities: Vec<PersistentId> = entities.collect();
     if entities.len() == record.entities.len() {

@@ -14,14 +14,19 @@
 
 //! One sheet of a game as it is written: its file, what it leaves out, whom it names.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use khora_core::asset::AssetUUID;
+use khora_core::ecs::PersistentId;
 use khora_core::scene::SceneFile;
 
 use super::{capture_save_among, write_save_file};
 use crate::ecs::{EntityDirectory, World};
 use crate::scene::elsewhere::{Elsewhere, SheetNames};
 use crate::scene::record::ReportEntry;
-use crate::scene::{SaveError, SceneEncoding, SceneRecord, StampSource};
+use crate::scene::zone::ZoneLevel;
+use crate::scene::{Away, SaveError, SceneEncoding, StampSource};
 
 /// A sheet written: a zone's, or the game's own.
 pub(in crate::scene) struct WrittenSheet {
@@ -30,31 +35,62 @@ pub(in crate::scene) struct WrittenSheet {
     pub(in crate::scene) left_out: Vec<ReportEntry>,
     /// Whom its values name outside it.
     pub(in crate::scene) names: SheetNames,
+    /// The entities it draws, not its level; for one read from a file, those that came from
+    /// another level alone.
+    pub(in crate::scene) drawn: Vec<PersistentId>,
+    /// Those of them it draws whole, not as part of an imprint; none for one read from a file.
+    pub(in crate::scene) whole: Vec<PersistentId>,
+    /// Those that came from its level and are not of it, elsewhere or drawn here, as that
+    /// level had them.
+    pub(in crate::scene) gone: Vec<Arc<Away>>,
 }
 
 impl WrittenSheet {
-    /// Writes how `world` differs from `below`, of the level `level`, with `encoding`.
+    /// Writes how `world` differs from what `level` has of the place, with `encoding`; from
+    /// nothing, for a game without a level of its own.
     ///
-    /// The entities outside `world` are who `directory` says.
+    /// The entities outside `world` are who `directory` says. Of `back`, those that came back
+    /// from elsewhere, the ones `level` lacks are away still.
     ///
     /// # Errors
     ///
     /// As [`capture_save`](super::capture_save), or the encoding cannot write it.
     pub(in crate::scene) fn of(
         world: &World,
-        (level, below): (Option<AssetUUID>, &SceneRecord),
+        level: Option<(AssetUUID, &ZoneLevel)>,
         directory: &EntityDirectory,
+        back: &[Arc<Away>],
         stamps: &dyn StampSource,
         encoding: &dyn SceneEncoding,
     ) -> Result<Self, SaveError> {
         let elsewhere = Elsewhere::of(directory, None, SheetNames::default());
-        let captured = capture_save_among(world, level, below, stamps, Some(&elsewhere));
-        let (save, left_out) = captured?;
-        let file = write_save_file(&save, encoding);
+        let below = level.map(|(_, level)| level.of_the_place());
+        let below = below.unwrap_or_default();
+        let id = level.map(|(id, _)| id);
+        let captured = capture_save_among(world, id, &below, stamps, Some(&elsewhere))?;
+        let erased = captured.save.sheet.erased.iter().copied();
+        let gone: HashSet<_> = erased.collect();
+        // Those that went or died with them: what stayed is none of theirs.
+        let is_noted = |id| gone.contains(&id);
+        let away = gone.iter().copied();
+        let away = away.filter(|id| directory.knows(*id) && !directory.is_waiting(*id));
+        let gone = level.map(|(id, level)| Away::of(level, id, away, is_noted, stamps));
+        let drawn: HashSet<_> = captured.drawn.iter().copied().collect();
+        let back = back.iter();
+        let back = back.filter_map(|away| away.retaining(|id| drawn.contains(&id)));
+        let file = write_save_file(&captured.save, encoding);
         Ok(Self {
             file: file.map_err(|error| SaveError::Encoding(error.0))?,
-            left_out,
+            left_out: captured.report,
             names: elsewhere.into_names(),
+            drawn: captured.drawn,
+            whole: captured.whole,
+            gone: gone
+                .transpose()?
+                .flatten()
+                .into_iter()
+                .chain(back)
+                .collect(),
         })
     }
 }

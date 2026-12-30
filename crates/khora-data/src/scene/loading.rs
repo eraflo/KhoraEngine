@@ -82,8 +82,8 @@ pub enum LoadKind {
         zone: ZoneId,
         /// The level it is opened from.
         level: AssetUUID,
-        /// That level's scene file.
-        source: SceneSource,
+        /// Where that level, and those its guests came from, are read from.
+        levels: Arc<dyn LevelSource>,
     },
 }
 
@@ -96,15 +96,10 @@ impl std::fmt::Debug for LoadKind {
                 .field("save", save)
                 .field("level", level)
                 .finish_non_exhaustive(),
-            Self::Zone {
-                zone,
-                level,
-                source,
-            } => (f.debug_struct("Zone"))
+            Self::Zone { zone, level, .. } => (f.debug_struct("Zone"))
                 .field("zone", zone)
                 .field("level", level)
-                .field("source", source)
-                .finish(),
+                .finish_non_exhaustive(),
         }
     }
 }

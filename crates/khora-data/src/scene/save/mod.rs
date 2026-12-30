@@ -18,6 +18,7 @@
 //! See the book: concepts/saves.md, "Loading a save: a three-way merge".
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
@@ -107,7 +108,18 @@ pub fn capture_save_reporting(
     below: &SceneRecord,
     stamps: &dyn StampSource,
 ) -> Result<(SaveRecord, Vec<ReportEntry>), SaveError> {
-    capture_save_among(world, level.into(), below, stamps, None)
+    let captured = capture_save_among(world, level.into(), below, stamps, None)?;
+    Ok((captured.save, captured.report))
+}
+
+/// A game captured: its save, and what is told beside it.
+pub(super) struct Captured {
+    save: SaveRecord,
+    /// The entities it draws, those of an imprint among them.
+    drawn: Vec<PersistentId>,
+    /// Those of them no link stands for.
+    whole: Vec<PersistentId>,
+    report: Vec<ReportEntry>,
 }
 
 /// Returns a game save as [`capture_save_reporting`] does, the entities outside `world` that its
@@ -118,14 +130,11 @@ pub(super) fn capture_save_among(
     below: &SceneRecord,
     stamps: &dyn StampSource,
     elsewhere: Option<&Elsewhere<'_>>,
-) -> Result<(SaveRecord, Vec<ReportEntry>), SaveError> {
-    // A name of the level no one answers to is nothing on both sides: no change the game made.
-    let mut outside = Vec::new();
+) -> Result<Captured, SaveError> {
+    let outside = elsewhere.map_or_else(Vec::new, |_| named_outside(below));
+    let is_nobody = |id: &PersistentId| elsewhere.is_some_and(|known| !known.knows(*id));
+    let nobody = outside.iter().copied().filter(is_nobody).collect();
     let mut level_read = Cow::Borrowed(below);
-    if let Some(elsewhere) = elsewhere {
-        outside = named_outside(below);
-        outside.retain(|id| elsewhere.knows(*id));
-    }
     if !outside.is_empty() {
         level_read.to_mut().entities.extend(&outside);
     }
@@ -140,11 +149,16 @@ pub(super) fn capture_save_among(
         WorldSide::level(&read, &outside)?,
         WorldSide::playing(world, elsewhere, &mut report)?,
         &declared,
+        &nobody,
     )?;
     sheet.leave_in_place(&report);
-    let (mut drawn, whole) = collapse_reporting(&sheet.drawn, stamps, &report)?;
-    report.extend(whole);
+    let drawn_ids = sheet.drawn.entities.clone();
+    let (mut drawn, unlinked) = collapse_reporting(&sheet.drawn, stamps, &report)?;
+    report.extend(unlinked);
     let imprints = std::mem::take(&mut drawn.imprints);
+    let roots: HashSet<PersistentId> = imprints.iter().map(|imprint| imprint.root).collect();
+    let whole = drawn.entities.iter().filter(|id| !roots.contains(id));
+    let whole = whole.copied().collect();
     sheet.drawn = drawn;
     sheet.note_redeclared(&below.declared);
     let save = SaveRecord {
@@ -152,7 +166,12 @@ pub(super) fn capture_save_among(
         sheet,
         imprints,
     };
-    Ok((save, report))
+    Ok(Captured {
+        save,
+        drawn: drawn_ids,
+        whole,
+        report,
+    })
 }
 
 /// Returns how `now` differs from `below`, two records read among the entities
@@ -164,6 +183,17 @@ pub(super) fn sheet_between(
     now: &SceneRecord,
     left_out: &[ReportEntry],
 ) -> Result<Sheet, SaveError> {
+    let mut sheet = sheet_without(below, now, &HashSet::new())?;
+    sheet.leave_in_place(left_out);
+    Ok(sheet)
+}
+
+/// Does [`sheet_between`], everything captured, no one in `now` answering to those of `nobody`.
+pub(super) fn sheet_without(
+    below: &SceneRecord,
+    now: &SceneRecord,
+    nobody: &HashSet<PersistentId>,
+) -> Result<Sheet, SaveError> {
     let read = |record: &SceneRecord| {
         // Read only to compare: what reading it adapted is not reported.
         as_read(record, with_named(record), Kept::Game, &now.declared)
@@ -173,9 +203,8 @@ pub(super) fn sheet_between(
             })
             .map_err(|failure| SaveError::Base(failure.message))
     };
-    let mut sheet = Sheet::between(&read(below)?, &read(now)?);
+    let mut sheet = Sheet::between_without(&read(below)?, &read(now)?, nobody);
     sheet.note_redeclared(&below.declared);
-    sheet.leave_in_place(left_out);
     Ok(sheet)
 }
 
@@ -202,18 +231,23 @@ pub fn compose_reporting(
     save: &SaveRecord,
     stamps: &dyn StampSource,
 ) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
-    compose_among(below, save, stamps, &[])
+    let (sheet, said) = unfolded(save, stamps)?;
+    let (record, disagreed) = sheet.read_over(below, &[])?;
+    let report = about_what_loads(&record, said.into_iter().chain(disagreed));
+    Ok((record, report))
 }
 
-/// Does [`compose_reporting`], the values of `below` naming the entities of `outside` too.
-pub(super) fn compose_among(
-    below: &SceneRecord,
-    save: &SaveRecord,
+/// Returns the sheet of `save`, the imprints it links to expanded among those it draws, and
+/// what expanding them adapted.
+///
+/// # Errors
+/// A stamp cannot be read.
+pub(super) fn unfolded<'s>(
+    save: &'s SaveRecord,
     stamps: &dyn StampSource,
-    outside: &[PersistentId],
-) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
+) -> Result<(Cow<'s, Sheet>, Vec<ReportEntry>), LoadFailure> {
     if save.imprints.is_empty() {
-        return save.sheet.read_over(below, outside);
+        return Ok((Cow::Borrowed(&save.sheet), Vec::new()));
     }
     let made = SceneRecord {
         imprints: save.imprints.clone(),
@@ -224,9 +258,7 @@ pub(super) fn compose_among(
         drawn,
         ..save.sheet.clone()
     };
-    let (record, disagreed) = sheet.read_over(below, outside)?;
-    let report = about_what_loads(&record, said.into_iter().chain(disagreed));
-    Ok((record, report))
+    Ok((Cow::Owned(sheet), said))
 }
 
 /// Reads and checks a composed game record against `world`, as [`prepare`](super::prepare) does.

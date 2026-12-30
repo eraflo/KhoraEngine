@@ -22,7 +22,7 @@ use khora_core::ecs::ZoneId;
 use khora_core::scene::SceneFile;
 use khora_data::ecs::EntityDirectory;
 use khora_data::scene::loading::LoadTicket;
-use khora_data::scene::{GameZones, ZoneSheet};
+use khora_data::scene::{Away, GameZones, ZoneSheet};
 
 use super::{ZoneRefused, ZoneStage, ZoneState};
 
@@ -96,4 +96,6 @@ pub(super) struct Opening {
     pub(super) file: Option<Arc<SceneFile>>,
     /// The sheet it was then prepared over, if the zone had one.
     pub(super) sheet: Option<Arc<ZoneSheet>>,
+    /// Those it then brings that are away from their level, as that level has them.
+    pub(super) brought: Vec<Arc<Away>>,
 }

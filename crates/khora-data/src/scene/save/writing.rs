@@ -15,6 +15,7 @@
 //! A game written whole: the game itself, and every zone it opened.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ZoneId};
@@ -24,9 +25,10 @@ use super::game_zones::GameZones;
 use super::save_file::{SaveFile, SavedZone, SheetKey};
 use super::written_sheet::WrittenSheet;
 use crate::ecs::World;
+use crate::scene::away::take_in;
 use crate::scene::record::ReportEntry;
-use crate::scene::zone::write_zone;
-use crate::scene::{expand, read_scene_file, SaveError, SceneEncoding, SceneRecord, StampSource};
+use crate::scene::zone::{write_zone, ZoneLevel};
+use crate::scene::{read_scene_file, Away, SaveError, SceneEncoding, StampSource};
 
 /// A game to save, as it was at one moment.
 #[derive(Clone, Copy)]
@@ -54,14 +56,16 @@ pub fn write_game(
     stamps: &dyn StampSource,
 ) -> Result<(SceneFile, Vec<ReportEntry>), SaveError> {
     let GameToSave { world, zones, .. } = game;
-    let below = match game.level {
-        None => SceneRecord::default(),
-        Some((_, file)) => {
-            let level = read_scene_file(file);
-            let level = level.map_err(SaveError::Level)?;
-            expand(&level, stamps).map_err(|failure| SaveError::Base(failure.message))?
+    let own_level = match game.level {
+        None => None,
+        Some((id, file)) => {
+            let level = read_scene_file(file).map_err(SaveError::Level)?;
+            let read = ZoneLevel::read(&level, None, stamps);
+            let (read, _) = read.map_err(|failure| SaveError::Base(failure.message))?;
+            Some((id, read))
         }
     };
+    let own_level = own_level.as_ref().map(|(id, level)| (*id, level));
     let mut parts = Parts::default();
     parts.save.level = game.level.map(|(level, _)| level);
     let is_open = |zone: &ZoneId| zones.open.iter().any(|open| open.zone == *zone);
@@ -70,58 +74,50 @@ pub fn write_game(
         .chain(world.travellers().into_iter().map(|(_, known)| known))
         .collect();
     parts.save.met = met.into_iter().collect();
+    parts.save.waiting = world.waiting();
+    parts.save.waiting.sort_unstable();
 
     // What is of a zone is taken out: what stays is the game's own.
     let mut rest = world.another();
-    let directory = rest.directory();
+    let mut closed = Vec::new();
+    for (zone, sheet) in &zones.closed {
+        let zone = *zone;
+        let written = sheet.written();
+        closed.push((
+            zone,
+            sheet,
+            written.map_err(|why| SaveError::Zone { zone, why })?,
+        ));
+    }
+    let mut away = zones.who_is_away();
+    let directory = rest.directory().also_knowing(zones.drawn());
     for open in &zones.open {
         let zone = open.zone;
         let taken = rest.take_zone_out(zone).to_world();
         let over = (open.level, &*open.file);
-        let written = write_zone(&taken, zone, over, &directory, stamps, encoding);
+        let written = write_zone(&taken, zone, over, &directory, &[], stamps, encoding);
         let written = written.map_err(|why| SaveError::Zone { zone, why })?;
-        let names = parts.add(SheetKey::Zone(zone), &written);
-        parts.save.zones.push(SavedZone {
-            zone,
-            level: open.level,
-            is_open: true,
-            names,
-            asleep: Vec::new(),
-        });
+        parts.add_zone((zone, open.level), &written, None);
+        written
+            .gone
+            .iter()
+            .for_each(|gone| take_in(&mut away, gone));
     }
-    let own = (parts.save.level, &below);
-    let own = WrittenSheet::of(&rest, own, &directory, stamps, encoding)?;
+    let own = WrittenSheet::of(&rest, own_level, &directory, &[], stamps, encoding)?;
     parts.save.names = parts.add(SheetKey::Game, &own);
-    for (zone, sheet) in &zones.closed {
-        let zone = *zone;
-        let written = sheet.written();
-        let written = written.map_err(|why| SaveError::Zone { zone, why })?;
-        let names = parts.add(SheetKey::Zone(zone), &written);
-        parts.save.zones.push(SavedZone {
-            zone,
-            level: sheet.level(),
-            is_open: false,
-            names,
-            asleep: Vec::new(),
-        });
-    }
-
-    let Parts {
-        mut save,
-        left_out,
-        named,
-    } = parts;
-    for (saved, sheet) in save.zones[zones.open.len()..]
-        .iter_mut()
-        .zip(zones.closed.values())
-    {
+    own.gone.iter().for_each(|gone| take_in(&mut away, gone));
+    for (zone, sheet, written) in closed {
         // One no value names again needs no id: the zone brings it back under another.
-        let sleepers = sheet.sleepers().entities.iter();
+        // One that came elsewhere since, or waits to, is asleep there no more.
+        let sleepers = world.sleepers(sheet.sleepers().number);
+        let sleepers = sleepers
+            .iter()
+            .flat_map(|sleepers| sleepers.entities.iter());
         let sleepers = sleepers.filter_map(|entity| directory.identity_of(*entity));
-        saved.asleep = sleepers.filter(|id| named.contains(id)).collect();
-        saved.asleep.sort_unstable();
+        let sleepers = sleepers.collect();
+        parts.add_zone((zone, sheet.level()), &written, Some(sleepers));
     }
-    Ok((save.to_file(), left_out))
+    parts.finished(away, stamps)
 }
 
 /// What is written of a game so far.
@@ -131,6 +127,10 @@ struct Parts {
     left_out: Vec<ReportEntry>,
     /// The identity of every entity a sheet names outside it.
     named: HashSet<PersistentId>,
+    /// Every entity a sheet draws.
+    drawn: HashSet<PersistentId>,
+    /// Those of them drawn whole.
+    whole: HashSet<PersistentId>,
 }
 
 impl Parts {
@@ -139,6 +139,54 @@ impl Parts {
         self.save.set_sheet(key, sheet.file.clone());
         self.left_out.extend(sheet.left_out.iter().cloned());
         self.named.extend(sheet.names.values());
+        self.drawn.extend(&sheet.drawn);
+        self.whole.extend(&sheet.whole);
         sheet.names.iter().map(|(id, own)| (*id, *own)).collect()
+    }
+
+    /// Takes in `sheet`, that of `zone` over `level`, left with `asleep` if it is not open.
+    fn add_zone(
+        &mut self,
+        (zone, level): (ZoneId, AssetUUID),
+        sheet: &WrittenSheet,
+        asleep: Option<Vec<PersistentId>>,
+    ) {
+        let names = self.add(SheetKey::Zone(zone), sheet);
+        self.save.zones.push(SavedZone {
+            zone,
+            level,
+            is_open: asleep.is_none(),
+            names,
+            asleep: asleep.unwrap_or_default(),
+            guests: sheet.drawn.clone(),
+        });
+    }
+
+    /// Returns the file of the game, `away` being those away from their level, and what it
+    /// left out.
+    ///
+    /// # Errors
+    ///
+    /// One of `away` cannot be read, or written.
+    fn finished(
+        self,
+        away: Vec<Arc<Away>>,
+        stamps: &dyn StampSource,
+    ) -> Result<(SceneFile, Vec<ReportEntry>), SaveError> {
+        let mut save = self.save;
+        // One no sheet draws died, or is home again.
+        let away = away.iter();
+        let away = away.filter_map(|away| away.retaining(|id| self.drawn.contains(&id)));
+        for away in away {
+            save.away.extend(away.loosened(&self.whole, stamps)?);
+        }
+        let is_away = |id: &PersistentId| save.away.iter().any(|away| away.ids.contains(id));
+        for saved in &mut save.zones {
+            saved.asleep.retain(|id| self.named.contains(id));
+            saved.asleep.sort_unstable();
+            saved.guests.retain(is_away);
+            saved.guests.sort_unstable();
+        }
+        Ok((save.to_file(), self.left_out))
     }
 }

@@ -33,7 +33,7 @@ use khora_core::sync::LockExt;
 use khora_data::ecs::{DetachedZone, EntityDirectory, World};
 use khora_data::scene::loading::LoadTicket;
 use khora_data::scene::{
-    FrozenStamps, GameZones, OpenZone, Prepared, SleepSweep, StampRevisions, StampSource,
+    Away, FrozenStamps, GameZones, OpenZone, Prepared, SleepSweep, StampRevisions, StampSource,
     ZoneSheet, ZoneSheetRequest,
 };
 
@@ -88,6 +88,7 @@ impl ZoneHub {
             directory: world.directory(),
             file: None,
             sheet: None,
+            brought: Vec::new(),
         };
         let mut state = self.state.lock_recovered();
         state.zones.opening.insert(zone, opening);
@@ -117,24 +118,37 @@ impl ZoneHub {
         self.state.lock_recovered().whole.contains_key(&zone)
     }
 
-    /// Returns what `zone` is to be opened with.
+    /// Returns what `zone` is to be opened with; call it off the frame.
     pub(crate) fn kept(&self, zone: ZoneId) -> Kept {
         let state = self.state.lock_recovered();
         let opening = state.zones.opening.get(&zone);
+        let directory = opening.map_or_else(Default::default, |opening| opening.directory.clone());
+        let game = state.zones.game.clone();
+        drop(state);
+        let sheet = game.closed.get(&zone).cloned();
+        // A zone opened first has no one from elsewhere.
+        let away = sheet.as_ref().map(|_| game.who_is_away());
+        let away = away.unwrap_or_default();
+        let directory = match &sheet {
+            Some(_) => game.tell(directory, &away),
+            None => directory,
+        };
         Kept {
-            sheet: state.zones.game.closed.get(&zone).cloned(),
-            met: state.zones.game.met.clone(),
-            directory: opening.map_or_else(Default::default, |opening| opening.directory.clone()),
+            sheet,
+            directory,
+            met: game.met,
+            away,
         }
     }
 
-    /// Notes the file of the level that the opening of ticket `ticket` read, and the sheet
-    /// it was prepared over.
+    /// Notes the file of the level that the opening of ticket `ticket` read, the sheet it was
+    /// prepared over, and those it brings that are away from their level.
     pub(crate) fn note_read(
         &self,
         ticket: LoadTicket,
         file: Arc<SceneFile>,
         sheet: Option<Arc<ZoneSheet>>,
+        brought: Vec<Arc<Away>>,
     ) {
         let mut state = self.state.lock_recovered();
         let mut openings = state.zones.opening.values_mut();
@@ -142,7 +156,8 @@ impl ZoneHub {
             .find(|opening| opening.ticket == ticket)
             .map(|opening| {
                 let sheet = std::mem::replace(&mut opening.sheet, sheet);
-                (opening.file.replace(file), sheet)
+                let brought = std::mem::replace(&mut opening.brought, brought);
+                (opening.file.replace(file), sheet, brought)
             });
         drop(state);
         drop(former);
@@ -187,8 +202,9 @@ impl ZoneHub {
         let mut state = self.state.lock_recovered();
         let State { zones, tidying, .. } = &mut *state;
         let opened = zones.opening.remove(&zone);
-        let GameZones { open, closed, .. } = &mut zones.game;
-        let sheet = closed.remove(&zone);
+        let brought = opened.as_ref().map_or(&[][..], |opened| &opened.brought);
+        let sheet = zones.game.note_landed(zone, brought);
+        let open = &mut zones.game.open;
         let is_alone = open.is_empty();
         // What it brought may name whom nothing did as the search began.
         let sweep = tidying.sweep.take();
@@ -265,12 +281,15 @@ impl ZoneHub {
         if world.active_zone() == Some(zone) {
             world.set_active_zone(oldest);
         }
+        let game = self.game();
+        let away = Away::but_home(&game.away, world, zone);
+        let back = Away::back_home(&game.away, world, zone);
         let left = world.take_zone_out(zone);
         let entities = left.len();
         let stamps = Arc::new(FrozenStamps::of(revisions, stamps));
-        let directory = world.directory();
+        let directory = world.directory().also_knowing(game.drawn());
         let sheet = ZoneSheet::of(&left, level, Arc::clone(&file), stamps, directory);
-        let sheet = Arc::new(sheet);
+        let sheet = Arc::new(sheet.with_back(back));
         let whole = Whole {
             zone: left,
             sheet: Arc::clone(&sheet),
@@ -278,8 +297,11 @@ impl ZoneHub {
             revision: revisions.generation(),
         };
         let mut state = self.state.lock_recovered();
+        let former = std::mem::replace(&mut state.zones.game.away, away);
         state.zones.game.closed.insert(zone, Arc::clone(&sheet));
         state.whole.insert(zone, whole);
+        drop(state);
+        drop((former, game));
         Some(ZoneSheetRequest {
             zone,
             entities,
@@ -338,15 +360,13 @@ impl ZoneHub {
             opening,
             ..Zones::default()
         };
-        let forgotten = std::mem::replace(&mut state.zones, forgotten);
+        let zones = std::mem::replace(&mut state.zones, forgotten);
         let whole = std::mem::take(&mut state.whole);
         let tidying = std::mem::take(&mut state.tidying);
         drop(state);
-        drop((whole, tidying));
+        drop((zones, whole, tidying));
         world.set_active_zone(None);
-        for sheet in forgotten.game.closed.values() {
-            sheet.forget(world);
-        }
+        world.forget_sleepers();
     }
 
     /// Notes the zones of the game that the load of ticket `ticket` read.
@@ -405,8 +425,10 @@ pub(crate) struct Kept {
     pub(crate) sheet: Option<Arc<ZoneSheet>>,
     /// The travellers met.
     pub(crate) met: BTreeSet<PersistentId>,
-    /// Who the entities of the world are.
+    /// Who the entities of the game are.
     pub(crate) directory: EntityDirectory,
+    /// Those of the game away from their level, if its sheet may draw some.
+    pub(crate) away: Vec<Arc<Away>>,
 }
 
 /// What the lock holds.

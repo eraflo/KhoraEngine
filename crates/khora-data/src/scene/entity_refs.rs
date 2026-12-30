@@ -58,6 +58,13 @@ pub(crate) fn refers(value: &Record) -> bool {
     !found.is_empty()
 }
 
+/// Returns whether `value` refers to an entity not `within`.
+pub(crate) fn refers_outside(value: &Record, within: &HashSet<PersistentId>) -> bool {
+    let mut found = HashSet::new();
+    entities_in(value, &mut found);
+    !found.is_subset(within)
+}
+
 /// Returns every entity `record`'s values refer to.
 pub(crate) fn referenced(record: &SceneRecord) -> Vec<PersistentId> {
     let mut found = HashSet::new();

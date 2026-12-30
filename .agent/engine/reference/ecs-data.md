@@ -276,6 +276,16 @@ fits, else the sheet. An opening is checked as it lands (`ZoneHub::suits`): prep
 now, or for other travellers met, it is prepared again. A checkpoint keeps the hub's `Zones` with it; `Replace` forgets them, a game
 load puts its own in their place (`ZoneHub::go_on_with`). Never despawn a zone by hand, nor take one out around the hub.
 
+**Away** (`scene/away/`). An entity that left the level it came from (a traveller, or one moved between the game and a zone) is drawn whole on the sheet of where it is, so a
+level's later edit would never reach it. The game keeps it as its level had it: `GameZones::away`, each `Away { home, level, ids, record }`. `Place { zone, below, sheet, names }.read(…)`
+(`away/catching_up.rs`) is the **one** way a sheet is laid over a level as it is today, for `prepare_zone_with` and `prepare_save_with` alike: it merges each guest with its own level
+(`LevelsToday` reads each once), and never lets a level bring one that is away. Noted when an opening brings travellers (`Prepared::away`), and when a sheet is written, from
+those it erases that still live elsewhere (`WrittenSheet::gone`; an id given back is known by `EntityDirectory::also_knowing(GameZones::drawn())`). A save keeps those a sheet draws alone. A level's value
+that names one who died is no change (`difference.rs` `is_lost`): the digest is of the level's own value on both ends. **Who goes with whom** is decided by files, never by who opens first: what
+a level hangs today from one away comes with it, unless the sheet of its own place hung or erased it (`Sheet::fates`, told to the `EntityDirectory` by `GameZones::tell`) or it is awake elsewhere. Dropped
+by its own place before the other one opens, it is **waiting**: asleep under a number of its own (`World::have_wait`), kept in `SaveFile::waiting`, so what names it still does, and its own sheet does not count it
+as erased. `Prepared::binds_as_now` checks it all again as it lands. All the `Away` of one level are caught up at once, so a tie among them stays. One back in its zone is of its level again only if that level holds it (`Away::back_home`, `ZoneSheet::with_back`). Merged guests are put back by `away/rejoined.rs` (loops undone, the author's order).
+
 **Asleep** (`ecs/world/{sleepers,directory,persistent_ids}.rs`, `scene/{elsewhere,ties}.rs`). An entity of a zone left keeps its `EntityId` and its identity:
 `World::contains` false, `World::is_asleep` true, given to no one. An opening lands on those ids (`Prepared.given`, `World::wake`), so a value that names one is
 never rewritten. Names outside the zone go through an `EntityDirectory` (`World::directory`, taken on the frame, shared by parts): a sheet writes them by
@@ -318,7 +328,7 @@ stamps)` → `prepare_game`, a **three-way merge** with the scene *as it is now*
 refuses another level's save (`OtherLevel`). A value only the session holds over a level's: no trace in the sheet
 (`Sheet::leave_in_place`), the level's comes back, `NotSaved`.
 
-A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V1`: an index and one sheet per place, each a `SceneFile`
+A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V1`: an index, one sheet per place and one part per `Away`, each a `SceneFile`
 with its digest, and there is no one-sheet form. `write_game(GameToSave { world, level: Option, zones: &GameZones })` takes each open zone out of a copy
 of the photo (`WorldPhoto::to_world`, columns shared) and writes its sheet as a close would (`zone/sheet.rs` `write_zone`), copies the sheets of the zones left, and
 writes what remains as the game's own. `prepare_save_with` joins the parts into **one** load: `Lands::Game` says how many entities each zone has and who

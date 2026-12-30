@@ -61,8 +61,8 @@ use loops::{hung_in, undo_moves};
 pub(super) use membership::laid_in;
 pub use membership::{detach_imprint, imprint_of};
 pub use overrides::{apply_to_stamp, apply_to_stamp_reporting, stamp_world, ImprintOf, StampApply};
-pub(super) use rekey::remap_record;
 use rekey::{members, moved, moved_record, rekeyed};
+pub(super) use rekey::{referring, remap_record};
 pub use revisions::StampRevisions;
 use siblings::{children_of, orders, restore};
 use sources::{AsFiled, ReadOnce};
@@ -77,7 +77,7 @@ pub use subtree::{
 pub(super) const LINK: &str = "Imprint";
 
 /// The registered name of the component tying a member to its imprint.
-const MEMBER: &str = "Member";
+pub(super) const MEMBER: &str = "Member";
 
 /// Where the stamps a record links to are read from.
 pub trait StampSource {

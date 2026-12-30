@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::scene::prepare_zone_with;
+use crate::scene::{prepare_zone_with, NoLevels};
 
 /// **An opening fits while the travellers met are those it was prepared for**: one it brings
 /// met since, or one it left out forgotten since, and it is to be prepared again.
@@ -37,10 +37,13 @@ fn an_opening_fits_the_travellers_it_was_prepared_for() {
     let directory = world.directory();
     let opening = ZoneOpening {
         zone,
+        level: AssetUUID::new_v5(LEVEL),
         file: &file(&level),
         sheet: None,
         had: &had,
         directory: &directory,
+        away: &[],
+        levels: &NoLevels,
     };
     let hold = world.hold_reservations();
     let prepared = prepare_zone_with(&world.load_catalog(), hold, opening, &Files::default());

@@ -15,6 +15,7 @@
 //! The file of a saved game: an index, then a sheet for the game itself and one for each zone.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ZoneId};
@@ -22,7 +23,7 @@ use khora_core::scene::{SceneFile, SAVE_MAGIC_BYTES};
 use serde::{Deserialize, Serialize};
 
 use crate::scene::file::{check_save_format, encoding_of, file_with};
-use crate::scene::SceneFileReadError;
+use crate::scene::{Away, SceneFileReadError};
 
 /// The encoding a saved game's file names in its header.
 pub const SAVE_ENCODING_ID: &str = "KH_SAVE_V1";
@@ -30,13 +31,15 @@ pub const SAVE_ENCODING_ID: &str = "KH_SAVE_V1";
 /// The size of the digest of a part, in bytes.
 const DIGEST: usize = blake3::OUT_LEN;
 
-/// Which sheet of a saved game.
+/// Which part of a saved game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SheetKey {
     /// The game's own: what is of no zone.
     Game,
     /// A zone's, open or left.
     Zone(ZoneId),
+    /// No sheet: what one of [`SaveFile::away`] holds, by its place there.
+    Away(u32),
 }
 
 impl std::fmt::Display for SheetKey {
@@ -44,6 +47,7 @@ impl std::fmt::Display for SheetKey {
         match self {
             Self::Game => f.write_str("the game itself"),
             Self::Zone(zone) => write!(f, "the zone {:#x}", zone.as_id().to_bits()),
+            Self::Away(place) => write!(f, "what left its level, number {place}"),
         }
     }
 }
@@ -62,6 +66,8 @@ pub struct SavedZone {
     pub names: Vec<(PersistentId, PersistentId)>,
     /// Those of it that something elsewhere in the game names, asleep with it.
     pub asleep: Vec<PersistentId>,
+    /// Those its sheet draws that came from elsewhere, kept in [`SaveFile::away`].
+    pub guests: Vec<PersistentId>,
 }
 
 /// A saved game: its zones, and the sheets that say what was done in each.
@@ -77,6 +83,10 @@ pub struct SaveFile {
     pub active: Option<ZoneId>,
     /// Every traveller the game had met, dead or alive.
     pub met: Vec<PersistentId>,
+    /// Those away from the level they came from, as it had them.
+    pub away: Vec<Arc<Away>>,
+    /// Those of its levels that hang from one gone elsewhere, and have not come to it yet.
+    pub waiting: Vec<PersistentId>,
     sheets: BTreeMap<SheetKey, SceneFile>,
 }
 
@@ -103,8 +113,11 @@ impl SaveFile {
             names: index.names,
             active: index.active,
             met: index.met,
+            away: Vec::new(),
+            waiting: index.waiting,
             sheets: BTreeMap::new(),
         };
+        let mut records = BTreeMap::new();
         for SheetPlace { key, len, digest } in index.sheets {
             let len = usize::try_from(len).ok();
             let sheet = len.and_then(|len| rest.split_at_checked(len));
@@ -114,11 +127,24 @@ impl SaveFile {
                 .then(|| SceneFile::from_bytes(sheet).ok())
                 .flatten()
                 .ok_or(SceneFileReadError::Damaged(Some(key)))?;
-            if save.sheets.insert(key, sheet).is_some() {
+            let twice = match key {
+                SheetKey::Away(place) => records.insert(place, sheet),
+                _ => save.sheets.insert(key, sheet),
+            };
+            if twice.is_some() {
                 return Err(damaged);
             }
         }
-        if !rest.is_empty() || !save.agrees() {
+        for (place, away) in (0..).zip(index.away) {
+            let record = records.remove(&place).ok_or(damaged.clone())?;
+            save.away.push(Arc::new(Away {
+                home: away.home,
+                level: away.level,
+                ids: away.ids,
+                record,
+            }));
+        }
+        if !rest.is_empty() || !records.is_empty() || !save.agrees() {
             return Err(damaged);
         }
         Ok(save)
@@ -129,12 +155,15 @@ impl SaveFile {
     /// It holds every sheet as it was given, one no zone lists too: [`read`](Self::read)
     /// refuses what does not agree.
     pub fn to_file(&self) -> SceneFile {
-        let mut sheets = Vec::with_capacity(self.sheets.len());
+        let mut sheets = Vec::with_capacity(self.sheets.len() + self.away.len());
         let mut parts = Vec::new();
-        for (key, sheet) in &self.sheets {
+        let records = (0..).zip(&self.away);
+        let records = records.map(|(place, away)| (SheetKey::Away(place), &away.record));
+        let given = self.sheets.iter().map(|(key, sheet)| (*key, sheet));
+        for (key, sheet) in given.chain(records) {
             let sheet = sheet.to_bytes();
             sheets.push(SheetPlace {
-                key: *key,
+                key,
                 len: sheet.len() as u64,
                 digest: blake3::hash(&sheet).into(),
             });
@@ -146,6 +175,8 @@ impl SaveFile {
             names: self.names.clone(),
             active: self.active,
             met: self.met.clone(),
+            away: self.away.iter().map(|away| AwayPlace::of(away)).collect(),
+            waiting: self.waiting.clone(),
             sheets,
         };
         let mut payload = index.to_bytes();
@@ -189,6 +220,9 @@ struct Index {
     names: Vec<(PersistentId, PersistentId)>,
     active: Option<ZoneId>,
     met: Vec<PersistentId>,
+    /// In the order of their numbers.
+    away: Vec<AwayPlace>,
+    waiting: Vec<PersistentId>,
     /// In the order they follow the index.
     sheets: Vec<SheetPlace>,
 }
@@ -202,6 +236,24 @@ impl Index {
         bytes.extend(blake3::hash(&index).as_bytes());
         bytes.extend(index);
         bytes
+    }
+}
+
+/// Who left a level, but for what it held of them: a part of the file has it.
+#[derive(Serialize, Deserialize)]
+struct AwayPlace {
+    home: Option<ZoneId>,
+    level: AssetUUID,
+    ids: BTreeSet<PersistentId>,
+}
+
+impl AwayPlace {
+    fn of(away: &Away) -> Self {
+        Self {
+            home: away.home,
+            level: away.level,
+            ids: away.ids.clone(),
+        }
     }
 }
 
@@ -246,6 +298,8 @@ mod tests {
             names: Vec::new(),
             active: None,
             met: Vec::new(),
+            away: Vec::new(),
+            waiting: Vec::new(),
             sheets: vec![SheetPlace {
                 key: SheetKey::Game,
                 len,
@@ -274,6 +328,71 @@ mod tests {
             index.splice(at..=at, [0xDD, 0xFF, 0xFF, 0xFF, 0xFF]);
             let forged = sealed(&index, &sheet);
             assert!(SaveFile::read(&forged).is_err(), "byte {at}");
+        }
+    }
+
+    /// Returns a saved game that keeps two of the house away from it.
+    fn keeping_two() -> SaveFile {
+        let record = |byte| file_with(*b"KHORASCN", "KH_COMPACT", vec![byte; 9]);
+        let away = |n: u64| Away {
+            home: None,
+            level: AssetUUID::new_v5("levels/house.kscene"),
+            ids: [PersistentId::authored(n)].into(),
+            record: record(n as u8).expect("it is wrapped"),
+        };
+        let mut save = SaveFile {
+            away: vec![Arc::new(away(1)), Arc::new(away(2))],
+            waiting: vec![PersistentId::authored(3)],
+            ..SaveFile::default()
+        };
+        let game = file_with(SAVE_MAGIC_BYTES, "KH_COMPACT", vec![1; 9]);
+        save.set_sheet(SheetKey::Game, game.expect("it is wrapped"));
+        save
+    }
+
+    /// Returns how an index writes the part `number` of those that left.
+    fn as_listed(number: u32) -> Vec<u8> {
+        rmp_serde::to_vec(&SheetKey::Away(number)).expect("written")
+    }
+
+    /// **The parts of who left are numbered in turn, each once**: an index sealed by whoever
+    /// forged it, that lists one twice, skips one, or names one past the last, is refused.
+    #[test]
+    fn the_parts_of_who_left_are_each_listed_once() {
+        let save = keeping_two();
+        let file = save.to_file();
+        let (_, parts) = index_of(&file.payload).expect("it is sound");
+        let index = file.payload.len() - parts.len();
+        let index = &file.payload[8 + DIGEST..index];
+        let second = as_listed(1);
+        let mut windows = index.windows(second.len());
+        let at = windows.position(|window| window == second);
+        let at = at.expect("the index lists the second");
+        assert!(SaveFile::read(&sealed(index, parts)) == Ok(save));
+
+        for number in [0, 2, 7, u32::MAX] {
+            let mut forged = index.to_vec();
+            forged.splice(at..at + second.len(), as_listed(number));
+            let read = SaveFile::read(&sealed(&forged, parts));
+            assert!(read.is_err(), "the second told as number {number}");
+        }
+    }
+
+    /// **A part of who left that is not there is missed**, the last one or the first.
+    #[test]
+    fn a_part_of_who_left_that_is_missing_is_refused() {
+        let save = keeping_two();
+        let file = save.to_file();
+        assert!(SaveFile::read(&file) == Ok(save.clone()), "it is sound");
+        for away in &save.away {
+            let kept = away.record.to_bytes();
+            let mut windows = file.payload.windows(kept.len());
+            let at = windows.position(|window| window == kept);
+            let at = at.expect("it is in the file");
+            let mut payload = file.payload.clone();
+            payload.drain(at..at + kept.len());
+            let short = file_with(SAVE_MAGIC_BYTES, SAVE_ENCODING_ID, payload);
+            assert!(SaveFile::read(&short.expect("it is wrapped")).is_err());
         }
     }
 }

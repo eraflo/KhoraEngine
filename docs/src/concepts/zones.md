@@ -80,6 +80,9 @@ rules. So the author can edit a level while the player is elsewhere, and both ar
 return: the edit, and what the player did. The same goes for
 [stamps](./stamps.md) and for scripts.
 
+An entity may be carried from its zone to another, or to the game. The author's edits still
+[reach it](./saves.md#what-left-its-level): as the zone it is in opens again, or as the game is loaded.
+
 The sheet is written off the frame. Until it is, the zone is held whole, and opening it at
 that moment puts it back exactly as it was, with nothing read. A value only the session holds,
 such as a mesh made in code, survives that way alone: a sheet cannot hold it, and says so in
@@ -142,6 +145,7 @@ Nothing half-opened is ever in the world.
 | The zone is open, or being opened | `ZoneRefused::AlreadyOpen`, at once |
 | The name is kept for another level | `ZoneRefused::OtherLevel`: what was done there would be lost |
 | `close_zone` on a zone being opened | The opening is withdrawn; a zone left stays as it was left |
+| A zone opens, and the level one of its entities came from cannot be read | It opens; that entity is as it was left, and the report says so |
 | Two travellers of one name in one level | The first is brought, the second reported |
 | A game is saved, and the sheet of a zone cannot be written | The save names the zone, and the former file stands |
 | A game is loaded, and the level of a zone open in it cannot be read | The outcome names the level; the world and its zones are as they were |
@@ -192,6 +196,9 @@ under two names gives two disjoint sets.
 
 where *T*(*L*′) is all that is at or beneath a traveller of *L*′. Then *T* grows by those
 brought, and by every traveller alive.
+
+*S* also draws what came to *z* from another level. Those are first [caught up](./saves.md#the-formal-part) with their own level as it is
+today; and what left *z* for elsewhere is not brought by *L*′, whatever its author did of it since.
 
 **Closing.** The travellers of *z* and all beneath them go to the game first. Then
 *S* = *W*<sub>z</sub> ⊖ *L*∖*T*(*L*), against *L* and not *L*′: read again at the close, a level

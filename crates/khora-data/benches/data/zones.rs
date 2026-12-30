@@ -28,7 +28,7 @@ use khora_data::ecs::{EcsMaintenance, GlobalTransform, Name, RigidBody, Transfor
 use khora_data::scene::{
     capture_world, prepare, prepare_save_with, prepare_with, prepare_zone_with, write_game,
     write_scene_file, CompactEncoding, GameToOpen, GameToSave, GameZones, Identity, LevelSource,
-    NoStamps, OpenZone, SceneRecord, SleepSweep, ZoneOpening, ZoneSheet,
+    NoLevels, NoStamps, OpenZone, SceneRecord, SleepSweep, ZoneOpening, ZoneSheet,
 };
 
 /// How many entities each world here holds.
@@ -176,10 +176,13 @@ impl Trips {
         spent.opened += start.elapsed();
         let opening = ZoneOpening {
             zone: wood,
+            level: AssetUUID::new_v5("levels/wood.kscene"),
             file: &self.file,
             sheet: self.sheet.as_deref(),
             had: &Default::default(),
             directory: &directory,
+            away: &[],
+            levels: &NoLevels,
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let prepared = prepare_zone_with(&catalog, hold, opening, &NoStamps);
@@ -252,10 +255,13 @@ fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
     for number in 0..zones {
         let opening = ZoneOpening {
             zone: zone(number),
+            level: AssetUUID::new_v5("levels/wood.kscene"),
             file: &file,
             sheet: None,
             had: &Default::default(),
             directory: &Default::default(),
+            away: &[],
+            levels: &NoLevels,
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let prepared = prepare_zone_with(&catalog, hold, opening, &NoStamps);

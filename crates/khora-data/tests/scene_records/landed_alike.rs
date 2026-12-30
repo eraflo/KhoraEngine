@@ -26,7 +26,7 @@ use khora_data::ecs::{
 use khora_data::scene::snapshot::{prepare_snapshot, prepare_snapshot_with};
 use khora_data::scene::{
     capture_save, compose, prepare, prepare_game, prepare_game_with, prepare_with,
-    prepare_zone_with, write_scene_file, NoStamps, Prepared, ZoneOpening,
+    prepare_zone_with, write_scene_file, NoLevels, NoStamps, Prepared, ZoneOpening,
 };
 
 use super::declared_components::{assert_same_rows, declare, mood_fields, state_of};
@@ -216,10 +216,13 @@ fn an_opening_prepared_off_the_frame_lands_as_one_prepared_on_it() {
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let opening = ZoneOpening {
             zone,
+            level: AssetUUID::new_v5("levels/dungeon.kscene"),
             file: &file,
             sheet: None,
             had: &BTreeSet::new(),
             directory: &EntityDirectory::default(),
+            away: &[],
+            levels: &NoLevels,
         };
         let (load, _) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
         load

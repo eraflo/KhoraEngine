@@ -14,7 +14,7 @@
 
 //! The entity slots of a world: ids, generations, and each live entity's metadata.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::ecs::bitset::DomainBitset;
@@ -404,6 +404,35 @@ impl EntityStore {
             self.asleep.clear(entity.index);
             self.reserved.set(entity.index);
         }
+    }
+
+    /// Holds back, for a load to bring to life, `entities`, asleep whatever the number.
+    pub(crate) fn rouse(&mut self, entities: &[EntityId]) {
+        self.take_from_sleepers(entities);
+        for entity in entities {
+            self.asleep.clear(entity.index);
+            self.reserved.set(entity.index);
+        }
+    }
+
+    /// Puts `entities`, held back or asleep, to sleep under `number` with those that are.
+    pub(crate) fn sleep_on(&mut self, number: u64, entities: &[EntityId]) {
+        self.take_from_sleepers(entities);
+        let mut all = self.out.remove(&number).unwrap_or_default().to_vec();
+        all.extend(entities);
+        all.sort_unstable_by_key(|entity| entity.index);
+        self.fall_asleep(number, all.into());
+    }
+
+    fn take_from_sleepers(&mut self, entities: &[EntityId]) {
+        let taken: HashSet<&EntityId> = entities.iter().collect();
+        self.out.retain(|_, sleepers| {
+            if sleepers.iter().any(|entity| taken.contains(entity)) {
+                let still = sleepers.iter().filter(|entity| !taken.contains(entity));
+                *sleepers = still.copied().collect();
+            }
+            !sleepers.is_empty()
+        });
     }
 
     /// Returns whether an index is kept for a photo laid on the world.

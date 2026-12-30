@@ -146,10 +146,10 @@ impl Prepared {
         let rows = self.rows.on_pages(&parts, world.components());
         let zones = parts.iter().map(|(zone, _)| *zone);
         let rows = zones.zip(rows).collect();
-        if let Some(number) = self.wakes {
-            world.wake(number, &self.given);
-        }
-        if !world.land_loaded(rows, &self.hold, &self.given) {
+        world.have_wait(&self.waiting, &self.hold);
+        world.wake(self.wakes, &self.woken);
+        let given = [self.given, self.woken].concat();
+        if !world.land_loaded(rows, &self.hold, &given) {
             log::error!("a load's ids are not held back for it; nothing is added");
             return Err(LoadFailure {
                 message: "its ids are not held back for it".to_owned(),

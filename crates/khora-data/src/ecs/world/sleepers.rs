@@ -27,6 +27,9 @@ use crate::ecs::bitset::DomainBitset;
 /// Source of the number of each taking out in this process.
 static NEXT_TAKEN: AtomicU64 = AtomicU64::new(1);
 
+/// The number those that wait sleep under, one no taking out has.
+const WAITING: u64 = 0;
+
 /// The entities that fell asleep with one zone, as it was taken out of its world.
 #[derive(Debug, Clone)]
 pub(crate) struct Sleepers {
@@ -43,6 +46,14 @@ impl Sleepers {
         Self {
             number: NEXT_TAKEN.fetch_add(1, Ordering::Relaxed),
             entities: entities.into(),
+        }
+    }
+
+    /// Creates the sleepers that wait for one gone elsewhere: `entities`, in any order.
+    pub(crate) fn waiting(entities: Vec<EntityId>) -> Self {
+        Self {
+            number: WAITING,
+            ..Self::of(entities)
         }
     }
 
@@ -116,16 +127,55 @@ impl World {
         true
     }
 
-    /// Holds back `woken`, asleep under `number`, for a load to bring to life; the others that
-    /// sleep under it are let go.
-    pub(crate) fn wake(&mut self, number: u64, woken: &[EntityId]) {
-        let mut are_woken = DomainBitset::new();
-        for entity in woken {
-            are_woken.set(entity.index);
+    /// Holds back `woken`, asleep, for a load to bring to life; the others that sleep under
+    /// `number` are let go.
+    pub(crate) fn wake(&mut self, number: Option<u64>, woken: &[EntityId]) {
+        if let Some(number) = number {
+            let mut are_woken = DomainBitset::new();
+            for entity in woken {
+                are_woken.set(entity.index);
+            }
+            self.let_sleepers_go(number, |entity| !are_woken.is_set(entity.index));
+            self.entities.wake(number);
+            self.departures.cancel(number);
         }
-        self.let_sleepers_go(number, |entity| !are_woken.is_set(entity.index));
-        self.entities.wake(number);
-        self.departures.cancel(number);
+        let asleep = woken.iter().copied();
+        let asleep: Vec<_> = asleep.filter(|entity| self.is_asleep(*entity)).collect();
+        if !asleep.is_empty() {
+            self.entities.rouse(&asleep);
+        }
+    }
+
+    /// Returns who waits for one gone elsewhere, which their level hangs them from.
+    pub(crate) fn waiting(&self) -> Vec<PersistentId> {
+        let waiting = self.entities.asleep_under(WAITING);
+        let waiting = waiting.into_iter().flat_map(|waiting| waiting.iter());
+        let known = waiting.filter_map(|entity| self.identity.of(*entity));
+        known.collect()
+    }
+
+    /// Has `people`, asleep or held back by `hold`, sleep until the one they hang from is there.
+    pub(crate) fn have_wait(
+        &mut self,
+        people: &[(EntityId, PersistentId)],
+        hold: &ReservationHold,
+    ) {
+        if people.is_empty() {
+            return;
+        }
+        self.settle_reservations();
+        let held = people.iter().filter(|(one, _)| !self.is_asleep(*one));
+        let held: Vec<_> = held.copied().collect();
+        let entities: Vec<_> = held.iter().map(|(entity, _)| *entity).collect();
+        let are_held = hold.commit(&entities);
+        debug_assert!(are_held, "their ids are the load's");
+        let ids = self.identity.get_mut();
+        for (entity, id) in held {
+            ids.bind(entity, id);
+            ids.put_to_sleep(entity);
+        }
+        let entities: Vec<_> = people.iter().map(|(entity, _)| *entity).collect();
+        self.entities.sleep_on(WAITING, &entities);
     }
 
     /// Gives back the ids asleep under `number` that `is_let_go` says; returns how many.
@@ -145,7 +195,7 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use khora_core::ecs::ZoneId;
+    use khora_core::ecs::{PersistentId, ZoneId};
 
     use crate::ecs::World;
 
@@ -174,5 +224,31 @@ mod tests {
             assert_eq!(world.holder_of(id), None);
         }
         assert_eq!(world.entity_with_id(known), Some(hero));
+    }
+    /// **One waits under the id it slept under**, or a new one, and is asleep under that number
+    /// alone; waking it takes no other with it, and its zone coming back leaves it asleep.
+    #[test]
+    fn one_waits_apart_from_those_of_its_zone() {
+        let mut world = World::new();
+        let zone = ZoneId::named("wood");
+        world.set_active_zone(Some(zone));
+        let [lid, tree] = [(), ()].map(|()| world.spawn(()));
+        let known = world.persistent_id(lid).expect("alive");
+        let number = world.take_zone_out(zone).sleepers().number;
+        let hold = world.hold_reservations();
+        let new = (hold.reserve(), PersistentId::authored(7));
+
+        world.have_wait(&[(lid, known), new], &hold);
+
+        assert_eq!(world.waiting(), [known, new.1]);
+        assert_eq!(world.sleeper_known_as(known), Some(lid));
+        let left = world.sleepers(number).expect("the tree is asleep");
+        assert_eq!(*left.entities, [tree]);
+
+        world.wake(Some(number), &[tree]);
+        assert_eq!(world.waiting(), [known, new.1]);
+        world.wake(None, &[lid]);
+        assert_eq!(world.waiting(), [new.1]);
+        assert!(!world.is_asleep(lid) && world.is_asleep(new.0));
     }
 }

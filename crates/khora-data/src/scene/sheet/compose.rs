@@ -25,7 +25,7 @@ use super::leaves::{leaf_mut, walk};
 use super::merging::Merging;
 use super::tolerance::is_a_nudge;
 use super::{Sheet, TraitColumn};
-use crate::ecs::{Parent, SerializableParent};
+use crate::ecs::{Fates, Parent, SerializableParent};
 use crate::scene::component_registration::{registration_named, ComponentRegistration};
 use crate::scene::declared::described;
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
@@ -46,6 +46,17 @@ impl Sheet {
             .chain(given.flat_map(|page| &page.rows))
             .chain(&self.drawn.entities)
             .copied()
+    }
+
+    /// Returns whom of its level the sheet hangs elsewhere, and whom it erases.
+    pub(in crate::scene) fn fates(&self) -> Fates {
+        let let_go = self.removed.iter();
+        let let_go = let_go.filter(|removed| removed.components.iter().any(|name| name == PARENT));
+        let let_go = let_go.map(|removed| removed.entity);
+        Fates {
+            hung: self.hung().chain(let_go).collect(),
+            erased: self.erased.iter().copied().collect(),
+        }
     }
 
     /// Returns `below` with the sheet laid over it, and what the two disagreed on.
@@ -442,7 +453,7 @@ fn hung_from(parent: &Record) -> Option<Record> {
 }
 
 /// Returns whether two entities hold the same components, whatever their order.
-fn same_components(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
+pub(in crate::scene) fn same_components(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
     a.len() == b.len()
         && a.iter().all(|(name, value)| {
             b.iter()

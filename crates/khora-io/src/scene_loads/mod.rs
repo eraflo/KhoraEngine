@@ -34,7 +34,7 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::loading::{
-    LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
+    LoadKind, LoadTicket, PreparedLoad, SceneLoadRequest, SceneLoading,
 };
 use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::{
@@ -146,11 +146,10 @@ impl SceneLoadHub {
         self.zones.meet(world);
         let ticket = self.new_ticket();
         self.zones.begin(world, zone, level, ticket);
-        let source = SceneSource::Fetch(Arc::new(LevelFetch { levels, level }));
         let kind = LoadKind::Zone {
             zone,
             level,
-            source,
+            levels,
         };
         self.file_as(ticket, world, kind, stamps);
         Ok(ticket)
@@ -498,18 +497,6 @@ impl SceneLoadHub {
 
     fn target(&self) -> Option<Arc<Target>> {
         self.target.lock_recovered().clone()
-    }
-}
-
-/// A level's scene file, read off the frame.
-struct LevelFetch {
-    levels: Arc<dyn LevelSource>,
-    level: AssetUUID,
-}
-
-impl SceneFetch for LevelFetch {
-    fn fetch(&self) -> Result<Vec<u8>, String> {
-        self.levels.level(self.level)
     }
 }
 

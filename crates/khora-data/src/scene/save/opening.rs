@@ -14,7 +14,7 @@
 
 //! A saved game read back: every zone it had open at once, those left asleep.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
@@ -24,8 +24,9 @@ use khora_core::scene::SceneFile;
 
 use super::game_zones::{GameZones, OpenZone};
 use super::save_file::{SaveFile, SavedZone, SheetKey};
-use super::{compose_reporting, read_save_file, SaveRecord};
+use super::{read_save_file, unfolded, SaveRecord};
 use crate::ecs::{EntityDirectory, Sleepers};
+use crate::scene::away::{renew, LevelsToday, Place, PlaceRead};
 use crate::scene::component_registration::Kept;
 use crate::scene::elsewhere::SheetNames;
 use crate::scene::entity_refs::named_outside;
@@ -33,10 +34,10 @@ use crate::scene::lands::{GameParts, Lands};
 use crate::scene::prepared::ZoneRead;
 use crate::scene::record::ReportEntry;
 use crate::scene::stamp::remap_record;
-use crate::scene::zone::{joined, prepare_among, read_zone, travellers_of};
+use crate::scene::zone::{joined, kept, prepare_among, travellers_of};
 use crate::scene::{
-    about_what_loads, expand_reporting, read_scene_file, LevelSource, LoadCatalog, LoadFailure,
-    Prepared, SceneFileReadError, SceneRecord, StampSource, ZoneSheet,
+    about_what_loads, Away, LevelSource, LoadCatalog, LoadFailure, Prepared, SceneFileReadError,
+    SceneRecord, StampSource, ZoneSheet,
 };
 
 /// A saved game to load, over its levels as they are today.
@@ -99,36 +100,49 @@ pub fn prepare_save_with(
         met: save.met.iter().copied().collect(),
         ..GameZones::default()
     };
-    let level = game.level.map(|(_, file)| file);
-    let (own, mut report) = read_own(level, &sheet_of(&save, SheetKey::Game)?, stamps)?;
-    let mut parts = vec![(None, own)];
+    let mut levels = LevelsToday::new(catalog, game.levels, stamps);
+    if let Some((id, file)) = game.level {
+        let given = levels.give(None, id, file);
+        given.map_err(SaveOpenError::Read)?;
+    }
     // The game's own sheet and those of its zones open were written at one moment: a name is
     // the same one's in all.
     let mut names: HashMap<PersistentId, PersistentId> = save.names.iter().copied().collect();
     for saved in save.zones.iter().filter(|saved| saved.is_open) {
-        let named = |error: String| failed(format!("the level {}: {error}", saved.level));
-        let file = game.levels.level(saved.level).map_err(named)?;
+        let SavedZone { zone, level, .. } = *saved;
+        let named = |error: String| failed(format!("the level {level}: {error}"));
+        let file = game.levels.level(level).map_err(named)?;
         let file = SceneFile::from_bytes(&file).map_err(|error| named(error.to_string()))?;
-        let sheet = sheet_of(&save, SheetKey::Zone(saved.zone))?;
-        let read = read_zone(catalog, &file, saved.zone, &sheet, stamps);
-        let (record, adapted) = read.map_err(|failure| LoadFailure {
-            message: format!("the level {}: {}", saved.level, failure.message),
-            ..failure
-        })?;
-        report.extend(adapted);
+        let given = levels.give(Some(zone), level, &file);
+        given.map_err(|error| named(error.to_string()))?;
         names.extend(saved.names.iter().copied());
-        parts.push((Some(saved.zone), record));
         zones.open.push(OpenZone {
-            zone: saved.zone,
-            level: saved.level,
+            zone,
+            level,
             file: Arc::new(file),
         });
     }
 
-    let mut people = Vec::new();
-    let mut asleep = Vec::new();
+    let Places {
+        mut parts,
+        newcomers,
+        waiting,
+        report,
+    } = read_places(&save, &mut levels, &mut zones.away)?;
+
+    let is_there = |id: &PersistentId| {
+        let mut parts = parts.iter();
+        parts.any(|(_, record)| record.entities.contains(id))
+    };
+    let waiting: BTreeSet<_> = waiting.into_iter().filter(|id| !is_there(id)).collect();
+    let mut people: Vec<_> = waiting.iter().map(|id| (hold.reserve(), *id)).collect();
+    let sleepers = Sleepers::waiting(people.iter().map(|(entity, _)| *entity).collect());
+    let mut asleep = vec![(sleepers, people.clone())];
     for saved in save.zones.iter().filter(|saved| !saved.is_open) {
-        let own = saved.asleep.iter().map(|id| (hold.reserve(), *id));
+        // One its level hangs today from one gone elsewhere came with it, or waits to.
+        let own = saved.asleep.iter();
+        let own = own.filter(|id| !newcomers.contains(id) && !waiting.contains(id));
+        let own = own.map(|id| (hold.reserve(), *id));
         let own: Vec<_> = own.collect();
         let sleepers = Sleepers::of(own.iter().map(|(entity, _)| *entity).collect());
         people.extend(own.iter().copied());
@@ -150,6 +164,7 @@ pub fn prepare_save_with(
         record: whole.into(),
         kept: Kept::Game,
         sleepers: None,
+        waiting: Vec::new(),
         names: SheetNames::default(),
     };
     let mut prepared = prepare_among(catalog, hold, read, &EntityDirectory::of(&people))?;
@@ -160,6 +175,111 @@ pub fn prepare_save_with(
     });
     Ok((prepared.built(catalog), report, zones))
 }
+
+/// Reads the game's own part and its zones open, over their levels as they are today.
+///
+/// `away` is filled with those away from their level once it lands.
+fn read_places(
+    save: &SaveFile,
+    levels: &mut LevelsToday<'_>,
+    away: &mut Vec<Arc<Away>>,
+) -> Result<Places, SaveOpenError> {
+    let mut names = HashMap::new();
+    names.insert(None, save.names.iter().copied().collect());
+    let open = save.zones.iter().filter(|saved| saved.is_open);
+    let open = open.map(|saved| {
+        names.insert(Some(saved.zone), saved.names.iter().copied().collect());
+        (Some(saved.zone), Some(saved.level))
+    });
+    let mut sheets = Vec::new();
+    let left = save.zones.iter().filter(|saved| !saved.is_open);
+    let left = left.flat_map(|saved| &saved.guests);
+    let mut elsewhere: HashSet<PersistentId> = left.copied().collect();
+    let mut fates = Vec::new();
+    for (zone, level) in std::iter::once((None, save.level)).chain(open) {
+        let sheet = sheet_of(save, zone.map_or(SheetKey::Game, SheetKey::Zone))?;
+        let unfolded = unfolded(&sheet, levels.stamps);
+        let (sheet, unfolding) = unfolded.map_err(|failure| in_level(zone, level, failure))?;
+        elsewhere.extend(&sheet.drawn.entities);
+        fates.push((zone, sheet.fates()));
+        sheets.push((zone, level, sheet.into_owned(), unfolding));
+    }
+    // Whatever a file says of one no sheet has: it left nowhere.
+    let still = save.away.iter();
+    let still = still.filter_map(|away| away.retaining(|id| elsewhere.contains(&id)));
+    away.extend(still);
+    let homes: HashSet<_> = away.iter().filter_map(|away| away.home).collect();
+    let left = save.zones.iter().filter(|saved| !saved.is_open);
+    for saved in left.filter(|saved| homes.contains(&saved.zone)) {
+        // One that cannot be read is told as its zone opens.
+        if let Ok(sheet) = sheet_of(save, SheetKey::Zone(saved.zone)) {
+            fates.push((Some(saved.zone), sheet.sheet.fates()));
+        }
+    }
+    let directory = EntityDirectory::default();
+    let directory = directory.also_knowing(elsewhere).with_fates(fates);
+    let directory = directory.with_waiting(save.waiting.iter().copied());
+
+    let mut report = Vec::new();
+    let mut read = Vec::new();
+    for (zone, level, sheet, unfolding) in sheets {
+        let today = level.map(|id| levels.of(zone, id)).transpose();
+        let today = today.map_err(|failure| in_level(zone, level, failure))?;
+        let below = today.as_ref().map(|read| read.level.of_the_place());
+        let place = Place {
+            zone,
+            below: &below.unwrap_or_default(),
+            sheet,
+            names: &names[&zone],
+        };
+        let place = place.read(away, levels, &directory);
+        let mut place = place.map_err(|failure| in_level(zone, level, failure))?;
+        // Reading the level and merging the save each report what they read:
+        // one place adapted once, and only what the game loads.
+        let said = today.iter().flat_map(|read| read.report.iter().cloned());
+        let said = said
+            .chain(unfolding)
+            .chain(std::mem::take(&mut place.report));
+        report.extend(about_what_loads(&place.record, said));
+        read.push((zone, place));
+    }
+    let newcomers = read.iter().flat_map(|(_, place)| &place.newcomers);
+    let newcomers = newcomers.copied().collect();
+    let mut waiting = save.waiting.clone();
+    waiting.extend(read.iter().flat_map(|(_, place)| &place.waiting));
+    Ok(Places {
+        parts: held_once(read, away),
+        newcomers,
+        waiting,
+        report,
+    })
+}
+
+/// The places of a game read.
+struct Places {
+    /// What each holds.
+    parts: Vec<Part>,
+    /// Those that came with one gone elsewhere, their level hanging them from it since.
+    newcomers: HashSet<PersistentId>,
+    /// Those that wait for one gone elsewhere, unless one of them holds them.
+    waiting: Vec<PersistentId>,
+    /// What reading them adapted.
+    report: Vec<ReportEntry>,
+}
+
+/// Returns `failure` naming the `level` of `zone`; as it is for the game's own.
+fn in_level(zone: Option<ZoneId>, level: Option<AssetUUID>, failure: LoadFailure) -> LoadFailure {
+    match zone.and(level) {
+        Some(level) => LoadFailure {
+            message: format!("the level {level}: {}", failure.message),
+            ..failure
+        },
+        None => failure,
+    }
+}
+
+/// What a zone holds once read, or the game itself.
+type Part = (Option<ZoneId>, SceneRecord);
 
 /// Returns the sheet of `save` that `key` names, decoded.
 fn sheet_of(save: &SaveFile, key: SheetKey) -> Result<SaveRecord, SaveOpenError> {
@@ -178,33 +298,31 @@ fn sheet_left(
     let damaged = SaveOpenError::Read(SceneFileReadError::Damaged(Some(key)));
     let file = save.sheet(key).cloned().ok_or(damaged)?;
     let names: BTreeMap<_, _> = saved.names.iter().copied().collect();
-    let (zone, level) = (saved.zone, saved.level);
-    Ok(ZoneSheet::of_file(
-        zone,
-        level,
-        file,
-        names.into(),
-        sleepers,
-    ))
+    Ok(ZoneSheet::of_file(saved, file, names.into(), sleepers))
 }
 
-/// Returns the game's own part: `sheet` over the level `file` holds, or over nothing, and what
-/// reading and merging them adapted.
-fn read_own(
-    file: Option<&SceneFile>,
-    sheet: &SaveRecord,
-    stamps: &dyn StampSource,
-) -> Result<(SceneRecord, Vec<ReportEntry>), SaveOpenError> {
-    let level = match file {
-        Some(file) => read_scene_file(file).map_err(SaveOpenError::Read)?,
-        None => SceneRecord::default(),
-    };
-    let (below, expanding) = expand_reporting(&level, stamps)?;
-    let (record, merging) = compose_reporting(&below, sheet, stamps)?;
-    // Expanding the level and merging the save each report what they read:
-    // one place adapted once, and only what the game loads.
-    let report = about_what_loads(&record, expanding.into_iter().chain(merging));
-    Ok((record, report))
+/// Returns what each of `places` holds, those caught up noted in `away`.
+///
+/// One a level hangs from another caught up since the save stays where it is already.
+fn held_once(mut places: Vec<(Option<ZoneId>, PlaceRead)>, away: &mut Vec<Arc<Away>>) -> Vec<Part> {
+    let mut held: HashSet<PersistentId> = HashSet::new();
+    for (_, place) in &places {
+        let own = place.record.entities.iter();
+        held.extend(own.filter(|id| !place.newcomers.contains(id)));
+    }
+    for (_, place) in &mut places {
+        let twice = place.newcomers.iter().copied();
+        let twice: HashSet<_> = twice.filter(|id| !held.insert(*id)).collect();
+        if !twice.is_empty() {
+            place.record = kept(&place.record, |id| !twice.contains(&id));
+        }
+        for caught in &place.caught_up {
+            let caught = caught.retaining(|id| !twice.contains(&id));
+            caught.iter().for_each(|caught| renew(away, caught));
+        }
+    }
+    let places = places.into_iter();
+    places.map(|(zone, place)| (zone, place.record)).collect()
 }
 
 /// Returns everyone of a game: those of its `parts`, and `asleep`.
@@ -213,7 +331,7 @@ fn read_own(
 ///
 /// One is in two places.
 fn known(
-    parts: &[(Option<ZoneId>, SceneRecord)],
+    parts: &[Part],
     asleep: &[(EntityId, PersistentId)],
 ) -> Result<HashSet<PersistentId>, LoadFailure> {
     let living = parts.iter().flat_map(|(_, record)| &record.entities);

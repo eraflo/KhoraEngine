@@ -25,6 +25,7 @@ mod random_loads;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ZoneId};
 use khora_macros::Component;
@@ -37,7 +38,7 @@ use crate::ecs::page_group::PageGroup;
 use crate::ecs::{Children, EntityDirectory, Name, Parent, SemanticDomain, World};
 use crate::scene::{
     capture_world, prepare_with, prepare_zone_with, write_scene_file, CompactEncoding, Identity,
-    NoStamps, Prepared, SceneRecord, ZoneOpening,
+    NoLevels, NoStamps, Prepared, SceneRecord, ZoneOpening,
 };
 use crate::tests::zone::zone;
 
@@ -155,10 +156,13 @@ fn prepared(world: &World, level: &SceneRecord, zone: Option<ZoneId>) -> Prepare
     let file = write_scene_file(level, &CompactEncoding).expect("encodes");
     let opening = ZoneOpening {
         zone,
+        level: AssetUUID::new_v5("levels/wood.kscene"),
         file: &file,
         sheet: None,
         had: &BTreeSet::new(),
         directory: &EntityDirectory::default(),
+        away: &[],
+        levels: &NoLevels,
     };
     let (load, said) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
     assert_eq!(said, [], "nothing is adapted");

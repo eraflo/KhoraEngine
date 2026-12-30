@@ -282,31 +282,36 @@ stamps, but never of itself, at any depth. See [Stamps](../concepts/stamps.md).
 ## Game save
 
 A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V1`
-(`crates/khora-data/src/scene/save/save_file.rs`). It holds one sheet for the game itself and
-one for each [zone](../concepts/zones.md) it opened, behind an index:
+(`crates/khora-data/src/scene/save/save_file.rs`). It holds one sheet for the game itself, one for each [zone](../concepts/zones.md) it opened, and
+what the game keeps of [those that left their level](../concepts/saves.md#what-left-its-level), behind an
+index:
 
 | Offset | Size | Holds |
 |---|---|---|
 | 0 | 8 | the length of the index, little-endian |
 | 8 | 32 | the BLAKE3 digest of the index |
 | 40 | as said | the index, in MessagePack |
-| after it | as the index says | the sheets, one behind the other, each a whole file: header and payload |
+| after it | as the index says | the parts, one behind the other, each a whole file: header and payload |
 
 The index:
 
 | Field | Holds |
 |---|---|
 | `level` | the asset UUID of the scene of the game itself; none when all of it is in zones |
-| `zones` | the zones, those open first, in the order opened: `zone` (its id), `level`, `is_open`, `names`, `asleep` |
+| `zones` | the zones, those open first, in the order opened: `zone` (its id), `level`, `is_open`, `names`, `asleep`, `guests` |
 | `names` | whom the game's own sheet names outside it: what it calls each, and that one's identity |
 | `active` | the zone new entities belonged to |
 | `met` | every traveller the game had, dead or alive |
-| `sheets` | in the order they follow: whose each is (`Game`, or a `Zone`), its length and its BLAKE3 digest |
+| `away` | those that left their level, by the opening they came from: `home` (its zone, none for the game's own level), `level`, `ids` |
+| `waiting` | those a level hangs from one that left it, and that have not come to it yet |
+| `sheets` | in the order they follow: whose each is (`Game`, a `Zone`, or `Away` and a number), its length and its BLAKE3 digest |
 
 A zone's `names` are its sheet's, as the game's are; its `asleep` lists those of its entities that
-something elsewhere names, for a zone left. No offset is written, so no two sheets can
+something elsewhere names, for a zone left, and its `guests` those its sheet draws that another level
+brought. The part `Away` *n* is a [scene file](#kscene--scene-file) that holds what the level of the *n*th entry of `away` had of its
+`ids`, and of what hung from them: an imprint that left whole is a link, the parts taken off one are kept whole. No offset is written, so no two sheets can
 overlap. A file is refused, `Damaged` saying which sheet when it is one, for a digest that
-does not match, a zone listed twice or without its sheet, a sheet of no zone, or bytes left
+does not match, a zone listed twice or without its sheet, a sheet of no zone, a part `Away` missing or in excess, or bytes left
 at the end.
 
 ### A sheet's file

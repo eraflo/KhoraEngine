@@ -15,7 +15,9 @@
 //! Levels opened as zones of a world, left, and opened again over what they kept.
 
 mod asleep;
+mod away;
 mod fits;
+mod gone;
 mod opening;
 mod sheets;
 mod travellers;
@@ -37,8 +39,8 @@ use crate::ecs::{Children, Name, Transform, Traveller, World};
 use crate::scene::record::ReportEntry;
 use crate::scene::sheet::tests::{at, edited, id, level, place};
 use crate::scene::{
-    collapse, write_scene_file, CompactEncoding, Identity, LoadFailure, Prepared, SceneRecord,
-    StampSource,
+    collapse, write_scene_file, CompactEncoding, Identity, LoadFailure, NoLevels, Prepared,
+    SceneRecord, StampSource,
 };
 use crate::tests::zone::zone;
 
@@ -127,10 +129,13 @@ impl Trip {
         let directory = self.world.directory();
         let opening = ZoneOpening {
             zone,
+            level: AssetUUID::new_v5(LEVEL),
             file: &file(record),
             sheet,
             had: &self.had,
             directory: &directory,
+            away: &[],
+            levels: &NoLevels,
         };
         prepare_zone_with(&catalog, hold, opening, &*self.stamps)
     }

@@ -71,23 +71,32 @@ impl SceneLoadHub {
                 let nothing = nothing.map_err(SerializationServiceError::LoadFailed)?;
                 Ok((nothing, Vec::new()))
             }
-            LoadKind::Zone { zone, source, .. } => {
-                let file = Arc::new(read(source)?);
+            LoadKind::Zone {
+                zone,
+                level,
+                levels,
+            } => {
+                let file = Arc::new(scene_file(&levels.level(*level).map_err(unread)?)?);
                 let Kept {
                     sheet,
                     met,
                     directory,
+                    away,
                 } = self.zones.kept(*zone);
                 let opening = ZoneOpening {
                     zone: *zone,
+                    level: *level,
                     file: &file,
                     sheet: sheet.as_deref(),
                     had: &met,
                     directory: &directory,
+                    away: &away,
+                    levels: &**levels,
                 };
                 let prepared = prepare_zone_with(catalog, hold, opening, stamps);
                 let prepared = prepared.map_err(SerializationServiceError::LoadFailed)?;
-                self.zones.note_read(request.ticket, file, sheet);
+                let brought = prepared.0.away().to_vec();
+                self.zones.note_read(request.ticket, file, sheet, brought);
                 Ok(prepared)
             }
         }
@@ -183,18 +192,20 @@ impl SceneLoading for SceneLoadHub {
 
 /// Returns the scene file `source` holds, its bytes fetched when not at hand.
 fn read(source: &SceneSource) -> Result<SceneFile, SerializationServiceError> {
-    let fetched;
-    let bytes: &[u8] = match source {
-        SceneSource::Bytes(bytes) => bytes,
-        SceneSource::Fetch(fetch) => {
-            fetched = fetch.fetch().map_err(|error| {
-                SerializationServiceError::LoadFailed(failed(format!(
-                    "the scene file could not be read: {error}"
-                )))
-            })?;
-            &fetched
-        }
-    };
+    match source {
+        SceneSource::Bytes(bytes) => scene_file(bytes),
+        SceneSource::Fetch(fetch) => scene_file(&fetch.fetch().map_err(unread)?),
+    }
+}
+
+fn unread(error: String) -> SerializationServiceError {
+    SerializationServiceError::LoadFailed(failed(format!(
+        "the scene file could not be read: {error}"
+    )))
+}
+
+/// Returns the scene file `bytes` hold.
+fn scene_file(bytes: &[u8]) -> Result<SceneFile, SerializationServiceError> {
     SceneFile::from_bytes(bytes).map_err(|error| {
         SerializationServiceError::LoadFailed(failed(format!(
             "the bytes hold no scene file: {error:?}"

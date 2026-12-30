@@ -32,16 +32,27 @@ use crate::scene::component_registration::registration_named;
 use crate::scene::declared::{described, DeclaredRecord};
 use crate::scene::entity_refs::refers;
 use crate::scene::pages::Pages;
-use crate::scene::record::{same, Record};
+use crate::scene::record::{same, EntityRef, Record};
 use crate::scene::scene_record::SceneRecord;
+use crate::scene::stamp::referring;
 
 impl Sheet {
     /// Returns how `now` differs from `below`.
     ///
     /// Both are records as this build reads them, entities in capture order.
     pub fn between(below: &SceneRecord, now: &SceneRecord) -> Sheet {
+        Self::between_without(below, now, &HashSet::new())
+    }
+
+    /// Does [`between`](Self::between), no one answering to those of `nobody`: a value naming
+    /// one in `below` names no one in `now`.
+    pub(in crate::scene) fn between_without(
+        below: &SceneRecord,
+        now: &SceneRecord,
+        nobody: &HashSet<PersistentId>,
+    ) -> Sheet {
         let sides = (&mut RecordSide::new(below), &mut RecordSide::new(now));
-        match Self::between_sides(sides.0, sides.1, &now.declared) {
+        match Self::between_sides(sides.0, sides.1, &now.declared, nobody) {
             Ok(sheet) => sheet,
             Err(never) => match never {},
         }
@@ -49,13 +60,15 @@ impl Sheet {
 
     /// Returns how the world `now` differs from `below`, neither ever held whole as a record.
     ///
-    /// `declared` is how the components `now` declares while it runs are declared.
+    /// `declared` is how the components `now` declares while it runs are declared. No one in
+    /// `now` answers to those of `nobody`: a value naming one there names no one here.
     pub(in crate::scene) fn between_worlds(
         mut below: WorldSide<'_>,
         mut now: WorldSide<'_>,
         declared: &[DeclaredRecord],
+        nobody: &HashSet<PersistentId>,
     ) -> Result<Sheet, SaveError> {
-        Self::between_sides(&mut below, &mut now, declared)
+        Self::between_sides(&mut below, &mut now, declared, nobody)
     }
 
     /// Returns how `now` differs from `below`, each entity read, compared and let go.
@@ -63,11 +76,12 @@ impl Sheet {
         below: &mut B,
         now: &mut N,
         declared: &[DeclaredRecord],
+        nobody: &HashSet<PersistentId>,
     ) -> Result<Sheet, B::Error> {
         let in_level: HashSet<PersistentId> = below.entities().iter().copied().collect();
         let entities = now.entities().to_vec();
 
-        let mut traits = Traits::default();
+        let mut traits = Traits::over(nobody);
         let mut drawn = Part::default();
         let mut added = Part::default();
         let mut witnesses = Part::default();
@@ -138,26 +152,37 @@ fn owned((name, value): (&str, Cow<'_, Record>)) -> (String, Record) {
 }
 
 /// The trait columns being filled, and where each is.
-#[derive(Default)]
-struct Traits {
+struct Traits<'n> {
+    /// Those the level names that no one answers to.
+    nobody: &'n HashSet<PersistentId>,
     columns: Vec<TraitColumn>,
     /// The level's values of each column, and whether the column keeps them.
     former: Vec<(Vec<Record>, bool)>,
     by_leaf: HashMap<String, HashMap<LeafPath, usize>>,
 }
 
-impl Traits {
+impl<'n> Traits<'n> {
+    fn over(nobody: &'n HashSet<PersistentId>) -> Self {
+        Self {
+            nobody,
+            columns: Vec::new(),
+            former: Vec::new(),
+            by_leaf: HashMap::new(),
+        }
+    }
+
     /// Adds each leaf where `value` differs from `old`, the component `name` of `entity`.
     ///
     /// Returns whether it added one to a component that declares a check.
     fn compare(&mut self, entity: PersistentId, name: &str, old: &Record, value: &Record) -> bool {
         let registration = registration_named(name);
         let rules = registration.map_or(&[][..], |registration| registration.merge);
+        let nobody = self.nobody;
         let (columns, former) = (&mut self.columns, &mut self.former);
         let by_path = self.by_leaf.entry(name.to_owned()).or_default();
         let mut moved = false;
         walk(rules, old, value, &mut |path, below, now| {
-            if is_a_nudge(rules, path, below, now) {
+            if is_a_nudge(rules, path, below, now) || is_lost(nobody, below, now) {
                 return;
             }
             moved = true;
@@ -212,6 +237,15 @@ impl Traits {
         }
         columns
     }
+}
+
+/// Returns whether `now` is `below` but for those of `nobody` it named, who are no more.
+fn is_lost(nobody: &HashSet<PersistentId>, below: &Record, now: &Record) -> bool {
+    let to = |id| match nobody.contains(&id) {
+        true => EntityRef::Outside,
+        false => EntityRef::Id(id),
+    };
+    !nobody.is_empty() && refers(below) && same(&referring(below, &to), now)
 }
 
 /// A record being filled, entity by entity.

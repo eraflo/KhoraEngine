@@ -25,7 +25,7 @@ use crate::scene::record::{EntityRef, Record};
 pub(in crate::scene) const PARENT: &str = "Parent";
 
 /// The children of each parent, in order; the roots under `None`.
-pub(super) type Children = HashMap<Option<PersistentId>, Vec<PersistentId>>;
+pub(in crate::scene) type Children = HashMap<Option<PersistentId>, Vec<PersistentId>>;
 
 /// Returns the entity a `Parent` component names.
 pub(in crate::scene) fn named_by(parent: &Record) -> Option<PersistentId> {
@@ -36,7 +36,7 @@ pub(in crate::scene) fn named_by(parent: &Record) -> Option<PersistentId> {
 }
 
 /// Returns the children of each parent, siblings in the order of `entities`.
-pub(super) fn children_of(
+pub(in crate::scene) fn children_of(
     entities: &[PersistentId],
     parent: impl Fn(PersistentId) -> Option<PersistentId>,
 ) -> Children {
@@ -105,7 +105,10 @@ pub(in crate::scene) fn undo_loops(
 /// Returns `entities` as a capture lists them: the roots, then breadth first.
 ///
 /// One no root reaches, on a loop a damaged level holds, comes after the trees.
-pub(super) fn listed(entities: &[PersistentId], children: &Children) -> Vec<PersistentId> {
+pub(in crate::scene) fn listed(
+    entities: &[PersistentId],
+    children: &Children,
+) -> Vec<PersistentId> {
     let mut listed = children.get(&None).cloned().unwrap_or_default();
     let mut next = 0;
     while next < listed.len() {

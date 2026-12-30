@@ -23,6 +23,7 @@ pub mod shape;
 
 pub mod apply;
 pub(crate) mod asset_kinds;
+mod away;
 pub mod capture;
 mod commit;
 pub mod declared;
@@ -67,6 +68,7 @@ pub use shape::{ComponentShape, FieldSchema};
 
 pub use apply::{apply, prepare, prepare_with, Applied, Identity, LoadFailure, Prepared};
 pub use asset_kinds::read_into;
+pub use away::Away;
 pub use capture::{
     capture_subtree, capture_subtree_reporting, capture_world, capture_world_reporting, SaveError,
 };

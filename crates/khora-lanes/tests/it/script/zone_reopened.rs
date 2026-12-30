@@ -28,8 +28,8 @@ use khora_core::Runtime;
 use khora_data::ecs::{Name, Transform, World};
 use khora_data::flow::{Flow, FlowContext, ScriptFlow};
 use khora_data::scene::{
-    capture_world, prepare_zone_with, write_scene_file, CompactEncoding, Identity, NoStamps,
-    ZoneOpening, ZoneSheet,
+    capture_world, prepare_zone_with, write_scene_file, CompactEncoding, Identity, NoLevels,
+    NoStamps, ZoneOpening, ZoneSheet,
 };
 use khora_lanes::script::ScriptRuntime;
 
@@ -157,10 +157,13 @@ impl Game {
         let directory = self.world.directory();
         let opening = ZoneOpening {
             zone: Self::wood(),
+            level: AssetUUID::new_v5("levels/wood.kscene"),
             file: &self.level,
             sheet: Some(sheet),
             had: &BTreeSet::new(),
             directory: &directory,
+            away: &[],
+            levels: &NoLevels,
         };
         let read = prepare_zone_with(&catalog, hold, opening, &NoStamps);
         let (prepared, said) = read.unwrap_or_else(|failed| panic!("the wood reads: {failed}"));
