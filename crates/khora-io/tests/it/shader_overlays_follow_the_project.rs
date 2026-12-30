@@ -480,6 +480,58 @@ fn an_overlay_folder_moved_out_of_a_trusted_project_gives_its_modules_back() {
     );
 }
 
+/// Moves a folder holding `std/y.wgsl` into `project`, as its `shaders/lib/`.
+///
+/// The watch hears the folder come, not each file in it.
+fn move_a_shader_folder_into(project: &Project) {
+    let outside = project.dir.path().join("downloaded");
+    std::fs::create_dir_all(outside.join("std")).expect("the folder outside");
+    std::fs::write(outside.join("std").join("y.wgsl"), "// y").expect("its shader");
+    std::fs::rename(outside, project.shader("lib")).expect("the folder is moved in");
+}
+
+/// **A folder of overlays moved into a trusted project is used**, without
+/// saving its files again.
+#[test]
+fn an_overlay_folder_moved_into_a_trusted_project_is_used() {
+    let project = Project::with(&[]);
+    let tool = Tool::opening(&project, ProjectTrust::Trusted);
+    pump(&tool.runtime);
+    let module = module_of("lib/std/y.wgsl");
+
+    move_a_shader_folder_into(&project);
+    pump_until(&tool.runtime, || tool.held().contains_key(&module));
+
+    assert_eq!(
+        tool.held().get(&module).map(String::as_str),
+        Some("// y"),
+        "the overlay that came with its folder replaces its module: {:?}",
+        tool.held()
+    );
+}
+
+/// **A folder of overlays moved into a restricted project is listed, not used.**
+#[test]
+fn an_overlay_folder_moved_into_a_restricted_project_is_listed_not_used() {
+    let project = Project::with(&[]);
+    let tool = Tool::opening(&project, ProjectTrust::Restricted);
+    pump(&tool.runtime);
+
+    move_a_shader_folder_into(&project);
+    pump_until(&tool.runtime, || !tool.listed().is_empty());
+
+    let listed = tool.listed();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let module = listed[0].module.as_deref().unwrap_or_default();
+    assert!(
+        module
+            .replace('\\', "/")
+            .ends_with("shaders/lib/std/y.wgsl"),
+        "{listed:?}"
+    );
+    assert!(tool.held().is_empty(), "{:?}", tool.held());
+}
+
 /// **An overlay whose deletion the watch dropped gives its module back.** A
 /// trusted project's overlay is saved and applied, then deleted. The watch
 /// lets no change through and, once the root is quiet, asks for a rescan of

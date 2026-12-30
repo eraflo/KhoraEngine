@@ -44,8 +44,8 @@ other `.wgsl` is not an overlay and is ignored.
 An overlay is code the graphics card runs, so it follows the project's trust:
 
 - in a trusted project, it is read through the guard and replaces its module;
-  saving it recompiles the pipelines that use it, and deleting it gives the
-  engine's module back;
+  saving it, or moving in the folder that holds it, recompiles the pipelines
+  that use it, and deleting it gives the engine's module back;
 - in a restricted project, it is never used, and each one is listed as a
   *Shader overlay ignored* warning.
 

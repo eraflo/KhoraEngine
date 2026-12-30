@@ -670,6 +670,8 @@ the system loses without reporting it, a folder it refuses to watch, and a watch
 that has ended because its folder was deleted. A deleted folder made again must
 be watched again. On Linux, a file written into a folder just created, before the
 watch reaches it, is such a silent loss: the folder is reported, not the file.
+The readers look inside a folder that arrives, so only a file written after they
+looked and before the watch is missed.
 
 **No change missed.** Write *C* for the change stream (capacity 4 096, oldest
 dropped first) and *L* for its lost flag. Every invalidation sends its uuid on
