@@ -108,6 +108,41 @@ is not looked at: a level missing there says so the day it is opened. An opening
 the game loads is done in the loaded game, unless that game has the zone open already, or
 keeps it for another level.
 
+## What a game keeps outside its world
+
+Not everything a game remembers is somewhere in the level. The quests done, the time played,
+what was unlocked: no entity holds them. They are the game's own **sections**.
+
+Picture the logbook of a ship. It is not a part of the ship, but it is carried aboard, and
+when the voyage goes on after a stop, both are needed.
+
+```rust,ignore
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct QuestLog { done: Vec<String> }
+register_save_section!(QuestLog, "quest_log");
+```
+
+That is all. The runtime then holds the log as `Arc<RwLock<QuestLog>>`, which the game reads
+and writes, and it goes where the world goes:
+
+- **A save holds it** as it was the moment the save was asked for, like the photo.
+- **A load puts it back** as the game lands, together with the world. One that cannot be read
+  refuses the load by name, and nothing has changed.
+- **A checkpoint keeps it**, and going back goes back for it too.
+
+A section is written by the names of its fields: with `#[serde(default)]`, a field added since
+takes its default. A section the save lacks altogether takes its own default. One that no code
+registers today, because a mod was taken off, is not lost: it is kept as it was written, and
+goes into the next saves until the code that reads it is back.
+
+Opening another level leaves the sections alone: they are the game's, not the level's. A new
+game starts them over with `GameWorld::reset_sections`.
+
+**It holds plain values.** The handle of an entity or of an asset means nothing in another
+run, so the engine refuses at boot a section that could hold one, and names it. Name an entity
+by its `PersistentId`, an asset by its uuid. An option inside another is refused too: the file
+writes "nothing" and "something that is nothing" the same way. Use an enum.
+
 ## Saving while the game runs
 
 An autosave that freezes the picture for a tenth of a second is one players notice. So a
@@ -153,9 +188,9 @@ whoever can read a world can read it. Nothing can write to it.
   replace each other.
 - **In order.** Saves are written one at a time, in the order they were filed, so a file
   never goes back in time.
-- **Whole or not at all.** The new file takes the former one's place once it is complete. A
-  full disk, a read-only file or a crash leaves the former save as it was, and the ticket
-  answers why.
+- **Whole or not at all.** The new file takes the former one's place once it is complete, and
+  the former one [is kept](#the-former-save). A full disk, a read-only file or a crash leaves
+  what was there, and the ticket answers why.
 - **The stamps too.** The imprints are written against their stamps as they were at that
   moment, even if a stamp's file changes before the save is made.
 - **Quitting is safe.** A save filed on the last frame, or from the app's `on_shutdown`,
@@ -163,6 +198,37 @@ whoever can read a world can read it. Nothing can write to it.
 - **Eight files at most wait at once**; one more is refused at once, and its ticket says so.
 - **Every place.** The [zones](#a-game-of-several-places) are those of that moment too. If the
   sheet of one cannot be written, the save fails and names it.
+
+## The former save
+
+A disk can spoil a file that was written well. So a save does not erase the one it replaces:
+that one stays beside it, `slot_1.ksave.previous`, until the next.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/former-save.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Two saves stand.</strong> The slot holds the last game, and the one it replaced is beside it.</li>
+<li><strong>A second name.</strong> The file in the slot is given another name. It is one file still: nothing is copied.</li>
+<li><strong>The new one.</strong> Written whole apart, it takes the slot in one move.</li>
+<li><strong>The former one is kept.</strong> The second name becomes that of the former save.</li>
+</ol>
+</figure>
+
+`read_save` reads the file and checks each of its parts against the digest written with it. When
+it does not read, the error says why, and where the former save is **if that one reads**. The
+game then asks the player: go back to the save before, or not. The engine never chooses alone,
+since the former one is an earlier moment.
+
+Where a disk cannot give a file two names, the former one is copied. If it cannot be kept at
+all, the new save is written all the same and the log says so: the player's last hour matters
+more than the one before.
+
+A save too large to be read back, over 256 MiB, is refused as it is written: it would take the
+place of one that reads.
 
 ## Checkpoints
 
@@ -209,6 +275,8 @@ The world is not alone in remembering things. Going back reaches the rest too:
 - **Sounds** go on from where they were.
 - **Assets** the photo names stay in memory, even when the world names them no more.
 - **Zones** are again open or closed, each with what it [had kept](./zones.md).
+- **Sections**, [what the game keeps outside its world](#what-a-game-keeps-outside-its-world),
+  are what they were.
 - **Imprints** are again on the stamp they were laid from, then follow the stamp's file if
   it was edited since.
 
@@ -599,7 +667,7 @@ let save = world.save_game(scene_id, &scene_file, SerializationGoal::SmallestFil
 
 // Or, while frames run: file it, and read how it ended on a later frame.
 let ticket = world.file_save_game(GameSave {
-    path: "saves/slot_1.save".into(),
+    path: "saves/slot_1.ksave".into(),
     // `None` for a game all in zones.
     level: Some(GameLevel { id: scene_id, file: Arc::clone(&scene_file) }),
     goal: SerializationGoal::SmallestFileSize,
@@ -609,7 +677,8 @@ let ticket = world.file_save_game(GameSave {
 world.lay_checkpoint()?;
 world.return_to_checkpoint();
 
-// Later — even after the author patched the scene — load it back.
+// Later — even after the author patched the scene — read it, checked, and load it back.
+let save = read_save("saves/slot_1.ksave".as_ref())?;
 let report = world.load_game(&save, scene_id, &scene_file)?;
 for entry in &report.entries {
     log::info!("{entry}");

@@ -16,6 +16,7 @@
 //!
 //! See the book: reference/formats.md, "Snapshot layout".
 
+mod absence;
 mod access;
 mod adjacent;
 mod asset_path;

@@ -231,10 +231,10 @@ fn the_gizmo_pipeline_follows_the_colour_format_and_the_samples() {
     );
 }
 
-/// **The wireframe pipeline binds the mesh vertex**: one vertex buffer, laid
-/// out exactly as the engine uploads a mesh.
+/// **The wireframe pipeline reads the position alone**: one vertex buffer, the
+/// mesh's, with no attribute its shader leaves unread.
 #[test]
-fn the_wireframe_pipeline_binds_the_mesh_vertex() {
+fn the_wireframe_pipeline_reads_the_mesh_position_alone() {
     let mut wireframe = Wireframe::new();
     wireframe.record(&Scene::new().with_meshes(1)).recorded();
 
@@ -242,7 +242,10 @@ fn the_wireframe_pipeline_binds_the_mesh_vertex() {
     assert_eq!(built.len(), 1, "{built:?}");
     assert_eq!(
         built[0].vertex_buffers,
-        [(Mesh::VERTEX_STRIDE, Mesh::VERTEX_ATTRIBUTES.to_vec())]
+        [(
+            Mesh::VERTEX_STRIDE,
+            Mesh::position_layout().attributes.to_vec()
+        )]
     );
 }
 

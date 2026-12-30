@@ -20,7 +20,7 @@ use super::SecurityRefusal;
 #[derive(Debug)]
 pub enum ReadError {
     /// The guard refused the file.
-    Refused(SecurityRefusal),
+    Refused(Box<SecurityRefusal>),
     /// The file could not be read: missing, or the system refused it.
     Io(std::io::Error),
 }

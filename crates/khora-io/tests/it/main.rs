@@ -67,6 +67,7 @@ mod registration_problems_of_an_inherited_name;
 mod registration_problems_of_every_refused_module;
 mod relayout_problems;
 mod restricted_problems;
+mod saves_on_disk;
 mod scene_files;
 mod scene_loads_off_the_frame;
 mod script_components;

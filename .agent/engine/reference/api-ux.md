@@ -22,7 +22,11 @@ private.
   holds every zone, open or left; a load puts them back.
 - While frames run: `file_save_game(GameSave { path, level: Option<GameLevel { id, file }>, goal }) -> SaveTicket`, `take_save_outcome(ticket)`
   (`SaveEnd::Written(left_out)` | `Replaced`, or `NotWritten`: the former file stands). The hub is
-  `khora-io/src/game_saves.rs`; `EngineCore::shutdown` writes what still waits, after the app's `on_shutdown`.
+  `khora-io/src/game_saves/`; `EngineCore::shutdown` writes what still waits, after the app's `on_shutdown`.
+- A save's file (`khora-io/src/game_saves/on_disk.rs`): `write_save(path, &save)` keeps the one it replaces as `<name>.previous`
+  (`fs::write_keeping_former`; `<name>` is whole at every instant), `read_save(path)` checks every part and on failure
+  (`NotRead { path, why, former }`) names the former save when that one reads. `register_save_section!` and
+  `reset_sections()` for what no entity holds; the app's own, inserted in `provide`, is adopted after it.
 - Checkpoints (`game_world/checkpoints.rs`, hub `khora-io/src/checkpoints/`): `lay_checkpoint`, `return_to_checkpoint`
   (done at the next boundary), `keep_checkpoint`, `first_checkpoint`
   (the world as it was, to read or save), and `forget_checkpoints` when the world becomes another scene. The

@@ -5,7 +5,7 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10708 tests, 12 doc, xtask 332). Treat the live count as truth. The gate skips what
+- **Build**: `cargo gate` green (10768 tests, 12 doc, xtask 373). Treat the live count as truth. The gate skips what
   passed on the same tree and runs its failed tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
@@ -13,7 +13,7 @@ Deep history lives in git and `docs/plans/`.
   row per domain, markers as bits) are done. Now layered saves (a prefab is a **stamp**, its copy an **imprint**;
   game saves, imprints and simulated poses are sheets, `khora-data/src/scene/sheet/`; live imprints follow their
   edited stamp, `scene/reconcile/`; two versions of a scene merge by entity and value, `scene/merge/`, called by Git
-  through `khora-editor merge`; a game saves off the frame from a photo of the world, `ecs/world/photo.rs`, `khora-io/src/game_saves.rs`;
+  through `khora-editor merge`; a game saves off the frame from a photo of the world, `ecs/world/photo.rs`, `khora-io/src/game_saves/`;
   a game goes back to a checkpoint in place, `ecs/world/laid.rs`, `khora-io/src/checkpoints/`; the editor's
   Play lays one and Stop returns to it, `khora-editor/src/commands/mod.rs`; pages and
   entities know their zone, which leaves the world and comes back whole, `ecs/world/{zones,detached_zone}.rs`;
@@ -21,9 +21,11 @@ Deep history lives in git and `docs/plans/`.
   every load lands by whole pages, built off the frame, `ecs/loose/`, `ecs/world/landing.rs`;
   what names an entity of a zone left finds it again, `ecs/world/{sleepers,directory}.rs`, `scene/zone/unnamed.rs`;
   a game of several levels is saved in one file, a sheet per place, `scene/save/{save_file,writing,opening}.rs`;
-  a patch reaches what left its level, `scene/away/`; next, a game's own sections in the save and its file on the disk), then stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
+  a patch reaches what left its level, `scene/away/`; what a game keeps outside its world is saved with it, `scene/save/sections/`, and a save
+  keeps the one it replaces, `khora-io/src/{fs/keeping_former,game_saves/on_disk}.rs`; next, a load whose stamp or level is missing), then stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #330 (changes the OS loses are never
-  rescanned, and two flood tests that depend on the disk's speed), #328 (the IBL bake's
+  rescanned, and two flood tests that depend on the disk's speed), clock tests that fail on a loaded machine
+  (#331, and one of `pace_in_the_loop`), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
 

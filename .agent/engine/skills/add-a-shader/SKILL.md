@@ -32,7 +32,7 @@ All under `crates/khora-infra/src/graphics/shader/shaders/` (xtask `wgsl_only_in
    3 **Lighting** (all lights + shadow). Shadow bindings are fixed at group-3 indices 1/2/3; pack the
    lighting buffers into the other indices (0, 4, 5, …). A new lighting feature adds bindings to
    **group 3**, never a 5th group. Compute pipelines own their layout and are exempt. Mesh pipelines bind
-   `Mesh::vertex_buffer_layout()`.
+   `Mesh::vertex_buffer_layout()`, or `Mesh::position_layout()` when the vertex shader reads the position alone.
 5. Tests: `composes_every_pipeline` and `every_watched_pipeline_file_is_a_registered_pipeline`
    (`pipeline_system/tests.rs`) cover a registered pipeline; add one for any variant (`#ifdef` flags) it
    composes under.

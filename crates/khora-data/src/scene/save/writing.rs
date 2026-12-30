@@ -67,6 +67,7 @@ pub fn write_game(
     };
     let own_level = own_level.as_ref().map(|(id, level)| (*id, level));
     let mut parts = Parts::default();
+    parts.save.sections = zones.sections.to_bytes()?;
     parts.save.level = game.level.map(|(level, _)| level);
     let is_open = |zone: &ZoneId| zones.open.iter().any(|open| open.zone == *zone);
     parts.save.active = world.active_zone().filter(is_open);

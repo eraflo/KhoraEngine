@@ -24,7 +24,7 @@ pub(super) use level::{kept, travellers_of, ZoneLevel};
 pub use level_source::{LevelSource, NoLevels};
 pub(super) use opening::{joined, prepare_among};
 pub use opening::{prepare_zone_with, ZoneOpening};
-pub(super) use sheet::write_zone;
+pub(super) use sheet::{said, write_zone};
 pub use sheet::{ZoneSheet, ZoneSheetRequest};
 pub use unnamed::SleepSweep;
 

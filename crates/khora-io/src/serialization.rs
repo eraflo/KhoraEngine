@@ -33,12 +33,13 @@ use khora_data::scene::{
     prepare_save_with, prepare_with, read_into, read_scene_file, write_game, write_scene_file,
     CompactEncoding, GameToOpen, GameToSave, GameZones, Identity, LoadCatalog, LoadFailure,
     MsgPackEncoding, NoLevels, NoStamps, Prepared, SaveError, SaveFile, SaveOpenError,
-    SceneEncoding, SceneFileReadError, SceneRecord, StampSource, TextEncoding,
+    SceneEncoding, SceneFileReadError, SceneRecord, SectionUnread, StampSource, TextEncoding,
 };
 
 pub use super::asset_stamps::AssetStamps;
 pub use super::reader_stamps::ReaderStamps;
 use crate::asset::AssetService;
+use crate::game_saves::SaveUnreadable;
 
 /// Scene format version produced by today's writers.
 pub const CURRENT_SCENE_VERSION: u32 = SCENE_FORMAT_VERSION as u32;
@@ -67,6 +68,17 @@ pub enum SerializationServiceError {
         /// Why.
         error: std::io::Error,
     },
+    /// The file of a game save could not be read.
+    NotRead {
+        /// The file.
+        path: std::path::PathBuf,
+        /// Why.
+        why: SaveUnreadable,
+        /// Where the save it replaced is, when that one reads.
+        former: Option<std::path::PathBuf>,
+    },
+    /// What the game keeps outside its world was not read; nothing has changed.
+    SectionUnread(SectionUnread),
 }
 
 impl std::fmt::Display for SerializationServiceError {
@@ -88,6 +100,14 @@ impl std::fmt::Display for SerializationServiceError {
             Self::NotWritten { path, error } => {
                 write!(f, "{} could not be written: {error}", path.display())
             }
+            Self::NotRead { path, why, former } => {
+                write!(f, "{} could not be read: {why}", path.display())?;
+                match former {
+                    Some(former) => write!(f, "; the former save, {}, reads", former.display()),
+                    None => Ok(()),
+                }
+            }
+            Self::SectionUnread(unread) => write!(f, "the game was not loaded: {unread}"),
         }
     }
 }

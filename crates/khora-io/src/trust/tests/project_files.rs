@@ -152,10 +152,7 @@ fn a_file_refused_for_its_content_stays_refused_until_it_changes() {
     assert_eq!(refusals.quarantined(), vec![refusal]);
     assert!(matches!(
         guard.read_project_file(ProjectFile::Manifest),
-        Err(ReadError::Refused(SecurityRefusal {
-            reason: SecurityReason::Quarantined,
-            ..
-        }))
+        Err(ReadError::Refused(refusal)) if refusal.reason == SecurityReason::Quarantined
     ));
     fs::write(dir.path().join("project.json"), b"{}").expect("mended");
     assert!(guard.read_project_file(ProjectFile::Manifest).is_ok());

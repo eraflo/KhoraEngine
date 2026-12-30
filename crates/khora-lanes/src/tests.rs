@@ -17,40 +17,22 @@
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::pipeline::PipelineSpec;
 
-/// Asserts that a mesh pipeline binds exactly one vertex buffer, laid out as
-/// [`Mesh::vertex_buffer_layout`] returns.
-pub(crate) fn assert_binds_the_mesh_vertex(spec: &PipelineSpec) {
-    assert_eq!(
-        spec.vertex_buffers.len(),
-        1,
-        "{}: a mesh pipeline binds one vertex buffer",
-        spec.label
-    );
-    let declared = &spec.vertex_buffers[0];
-    assert_eq!(
-        declared.array_stride,
-        Mesh::VERTEX_STRIDE,
-        "{}: vertex stride differs from the mesh vertex",
-        spec.label
-    );
-    assert_eq!(
-        declared.attributes.as_ref(),
-        Mesh::VERTEX_ATTRIBUTES,
-        "{}: vertex attributes differ from the mesh vertex",
-        spec.label
-    );
-
-    let contract = Mesh::vertex_buffer_layout();
+/// Asserts that a pipeline binds the mesh vertex buffer alone, and reads the
+/// position alone out of it, as [`Mesh::position_layout`] returns.
+pub(crate) fn assert_binds_the_mesh_position(spec: &PipelineSpec) {
+    let [declared] = spec.vertex_buffers.as_slice() else {
+        panic!("{}: a mesh pipeline binds one vertex buffer", spec.label);
+    };
+    let contract = Mesh::position_layout();
     assert_eq!(
         declared.array_stride, contract.array_stride,
-        "{}",
+        "{}: vertex stride differs from the mesh vertex",
         spec.label
     );
     assert_eq!(declared.step_mode, contract.step_mode, "{}", spec.label);
     assert_eq!(
-        declared.attributes.as_ref(),
-        contract.attributes.as_ref(),
-        "{}",
+        declared.attributes, contract.attributes,
+        "{}: the position is the one attribute read",
         spec.label
     );
 }

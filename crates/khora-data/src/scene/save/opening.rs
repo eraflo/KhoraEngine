@@ -36,8 +36,8 @@ use crate::scene::record::ReportEntry;
 use crate::scene::stamp::remap_record;
 use crate::scene::zone::{joined, kept, prepare_among, travellers_of};
 use crate::scene::{
-    about_what_loads, Away, LevelSource, LoadCatalog, LoadFailure, Prepared, SceneFileReadError,
-    SceneRecord, StampSource, ZoneSheet,
+    about_what_loads, Away, HeldSections, LevelSource, LoadCatalog, LoadFailure, Prepared,
+    SceneFileReadError, SceneRecord, StampSource, ZoneSheet,
 };
 
 /// A saved game to load, over its levels as they are today.
@@ -98,6 +98,7 @@ pub fn prepare_save_with(
 
     let mut zones = GameZones {
         met: save.met.iter().copied().collect(),
+        sections: HeldSections::of_file(&save),
         ..GameZones::default()
     };
     let mut levels = LevelsToday::new(catalog, game.levels, stamps);

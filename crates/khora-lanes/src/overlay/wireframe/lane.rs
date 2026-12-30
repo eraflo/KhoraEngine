@@ -413,7 +413,7 @@ fn uniform_layout_entries(
 
 /// Returns the wireframe's pipeline for a target of `key`'s formats.
 ///
-/// The mesh vertex layout, alpha-blended, depth-tested (`LessEqual`) against the
+/// The mesh position alone, alpha-blended, depth-tested (`LessEqual`) against the
 /// scene, never writing depth.
 fn wireframe_pipeline_spec(key: TargetKey) -> PipelineSpec {
     use khora_core::renderer::api::gpu_scene::Mesh;
@@ -446,7 +446,7 @@ fn wireframe_pipeline_spec(key: TargetKey) -> PipelineSpec {
                 entries: Cow::Owned(uniform_layout_entries(ShaderStageFlags::FRAGMENT)),
             },
         ],
-        vertex_buffers: vec![Mesh::vertex_buffer_layout()],
+        vertex_buffers: vec![Mesh::position_layout()],
         vs_entry: "vs_main",
         fs_entry: Some("fs_main"),
         primitive: PrimitiveStateDescriptor::default(),

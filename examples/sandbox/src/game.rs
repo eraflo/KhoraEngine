@@ -95,7 +95,6 @@ impl EngineApp for SandboxGame {
         self.player = Some(
             khora_sdk::Vessel::at(world, Vec3::new(0.0, 2.0, 10.0))
                 .with_component(camera)
-                .with_rotation(Quaternion::from_axis_angle(Vec3::Y, std::f32::consts::PI))
                 .build(),
         );
 
