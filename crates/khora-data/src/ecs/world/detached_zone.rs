@@ -25,8 +25,8 @@ use khora_core::sync::LockExt;
 
 use super::clock::WorldClock;
 use super::identity::IdentityCell;
-use super::laid::LaidSheet;
 use super::row_copy::RowWriter;
+use super::sleepers::Sleepers;
 use super::{next_instance_id, World, WorldPhoto};
 use crate::ecs::bitset::DomainBitset;
 use crate::ecs::domain_locations::DomainLocations;
@@ -50,11 +50,12 @@ struct Origin {
 
 /// All a zone held when it was taken out of its world, to be read, put back in, or forgotten.
 ///
-/// Dropped without either, its ids are held back for as long as the world lasts.
+/// Dropped without either, its entities stay asleep: their ids are given to no one, and a load
+/// of the zone brings them back under those.
 #[must_use = "put it back in the world, or have the world forget it"]
 pub struct DetachedZone {
     zone: ZoneId,
-    /// The number its world holds its ids back under, one no other taking out has.
+    /// The number its entities sleep under in its world, one no other taking out has.
     number: u64,
     /// Its entities, each with the identity a save knows it by.
     people: Vec<(EntityId, PersistentId)>,
@@ -82,6 +83,15 @@ impl DetachedZone {
     /// Returns its entities, each with the identity a save knows it by.
     pub fn entities(&self) -> impl Iterator<Item = (EntityId, PersistentId)> + '_ {
         self.people.iter().copied()
+    }
+
+    /// Returns its entities as its world has them asleep.
+    pub(crate) fn sleepers(&self) -> Sleepers {
+        let entities = self.people.iter().map(|(entity, _)| *entity);
+        Sleepers {
+            number: self.number,
+            entities: entities.collect(),
+        }
     }
 
     /// Returns a world of its entities alone, under the ids they had, for any thread to read.
@@ -131,12 +141,12 @@ impl std::fmt::Debug for DetachedZone {
 impl World {
     /// Takes every entity of `zone` out of the world at once; the active zone stays what it is.
     ///
-    /// Their ids are held back until the zone is put back in or forgotten.
+    /// They sleep until the zone is put back in or forgotten: their ids are given to no one.
     ///
     /// # Panics
     ///
     /// With the panic of a component's own code: from its `Clone` nothing has left; from its
-    /// `Drop` the zone is lost, its ids held back for as long as the world lasts.
+    /// `Drop` the zone is lost, its entities asleep for as long as the world lasts.
     pub fn take_zone_out(&mut self, zone: ZoneId) -> DetachedZone {
         let of_zone = self.entities_of_zone(zone);
         // Sorted: in the same order whatever pages hold them.
@@ -148,7 +158,9 @@ impl World {
 
         // Nothing fails from here on but the drop of a value.
         let ids = self.identity.get_mut();
-        let people = leaving.iter().map(|&entity| (entity, ids.take_out(entity)));
+        let people = leaving
+            .iter()
+            .map(|&entity| (entity, ids.put_to_sleep(entity)));
         let people: Vec<_> = people.collect();
         let rows = leaving.iter().copied().zip(rows).collect();
         for holders in &mut self.storage.domain_bitsets {
@@ -186,7 +198,7 @@ impl World {
     ///
     /// # Errors
     ///
-    /// The zone, whole, with nothing changed: its ids are not held back for it, it was taken
+    /// The zone, whole, with nothing changed: one of its entities sleeps no more, it was taken
     /// out of another world, the world's components changed since, or an entity here holds
     /// the identity of one of its own.
     pub fn put_zone_in(&mut self, zone: DetachedZone) -> Result<(), DetachedZone> {
@@ -194,7 +206,8 @@ impl World {
             return Ok(());
         }
         let ids = self.identity.get_mut();
-        let fits = self.entities.is_out(zone.number)
+        let asleep = self.entities.asleep_under(zone.number);
+        let fits = asleep.is_some_and(|asleep| asleep.len() == zone.len())
             && self.storage.registry.generation() == zone.origin.registry.generation()
             && zone.people.iter().all(|(_, id)| ids.entity(*id).is_none());
         if !fits {
@@ -212,14 +225,7 @@ impl World {
 
     /// Drops a zone taken out, and gives its ids back.
     pub fn forget_zone(&mut self, zone: DetachedZone) {
-        if self.entities.is_out(zone.number) {
-            let laid = self.laid.iter().map(LaidSheet::entities);
-            self.entities.forget_out(zone.number, laid);
-            let ids = self.identity.get_mut();
-            for (entity, id) in zone.entities() {
-                ids.free(entity, id);
-            }
-        }
+        self.let_sleepers_go(zone.number, |_| true);
         // Last: a component whose drop panics leaves the world whole.
         drop(zone);
     }

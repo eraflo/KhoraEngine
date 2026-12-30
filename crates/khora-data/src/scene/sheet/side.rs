@@ -15,7 +15,7 @@
 //! One side of a comparison, read an entity at a time: a record, or a world.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
 use khora_core::ecs::entity::EntityId;
@@ -26,6 +26,7 @@ use crate::ecs::{Parent, World};
 use crate::scene::capture::{as_record, scene_entities, world_in_tree_order};
 use crate::scene::capture::{SaveError, SessionValues};
 use crate::scene::component_registration::Kept;
+use crate::scene::elsewhere::Elsewhere;
 use crate::scene::pages::{component, components_of, Components};
 use crate::scene::record::{Record, ReportEntry};
 use crate::scene::saved_rows::SavedRows;
@@ -98,27 +99,48 @@ pub(in crate::scene) struct WorldSide<'w> {
 
 impl<'w> WorldSide<'w> {
     /// Returns a running `world` as a game save keeps it, reporting in `left_out` what it cannot.
+    ///
+    /// An entity not in it is named as `elsewhere` knows it.
     pub(in crate::scene) fn playing(
         world: &'w World,
+        elsewhere: Option<&'w Elsewhere<'w>>,
         left_out: &'w mut Vec<ReportEntry>,
     ) -> Result<Self, SaveError> {
         let entities = world_in_tree_order(world);
-        Self::of(
-            world,
-            &entities,
-            Kept::Game,
-            SessionValues::LeftOut(left_out),
-        )
+        let session = SessionValues::LeftOut(left_out);
+        let mut side = Self::of(world, &entities, Kept::Game, session)?;
+        if let Some(elsewhere) = elsewhere {
+            side.rows = side.rows.naming(|entity| elsewhere.id_of(entity));
+        }
+        Ok(side)
     }
 
     /// Returns a level read into `world`, every value kept.
-    pub(in crate::scene) fn level(world: &'w World) -> Result<Self, SaveError> {
-        Self::of(
-            world,
-            &scene_entities(world),
-            Kept::Scene,
-            SessionValues::Kept,
-        )
+    ///
+    /// The entities of `outside` are in it for its values to name them alone.
+    pub(in crate::scene) fn level(
+        world: &'w World,
+        outside: &[PersistentId],
+    ) -> Result<Self, SaveError> {
+        let mut entities = scene_entities(world);
+        if outside.is_empty() {
+            return Self::of(world, &entities, Kept::Scene, SessionValues::Kept);
+        }
+        let outside: HashSet<PersistentId> = outside.iter().copied().collect();
+        let is_outside = |id: &PersistentId| outside.contains(id);
+        entities.retain(|entity| {
+            !world
+                .persistent_id(*entity)
+                .is_some_and(|id| is_outside(&id))
+        });
+        let mut side = Self::of(world, &entities, Kept::Scene, SessionValues::Kept)?;
+        let named = move |entity| {
+            world
+                .persistent_id(entity)
+                .filter(|id| outside.contains(id))
+        };
+        side.rows = side.rows.naming(named);
+        Ok(side)
     }
 
     fn of(

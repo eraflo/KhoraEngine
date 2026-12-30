@@ -31,7 +31,7 @@ use crate::scene::asset_kinds::read_as;
 use crate::scene::component_registration::{registration_named, Kept};
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared_cells::conform;
-use crate::scene::entity_refs::referenced;
+use crate::scene::entity_refs::with_named;
 use crate::scene::pages::{component, components_of, Components, Pages};
 use crate::scene::record::{LoadReport, Record, ReportEntry, ReportKind};
 use crate::scene::retired::is_retired;
@@ -50,17 +50,24 @@ type Owner = (PersistentId, String);
 impl Sheet {
     /// Returns `below` with the sheet laid over it, both read as this build reads them.
     ///
-    /// The report says what reading them adapted and what the two disagreed on,
-    /// of what the record returned holds.
+    /// The level's values may name the entities of `outside`, which are not in it. The report
+    /// says what reading them adapted and what the two disagreed on, of what the record
+    /// returned holds.
     ///
     /// # Errors
     /// The level or the sheet cannot be read.
     pub(in crate::scene) fn read_over(
         &self,
         below: &SceneRecord,
+        outside: &[PersistentId],
     ) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
         let standing = self.standing_over(&below.declared);
-        let (mut below, of_level) = as_held(below, below.entities.clone(), Kept::Scene, &[])?;
+        let among = [&*below.entities, outside].concat();
+        let (mut below, of_level) = as_held(below, among, Kept::Scene, &[])?;
+        if !outside.is_empty() {
+            let outside: HashSet<&PersistentId> = outside.iter().collect();
+            below.entities.retain(|id| !outside.contains(id));
+        }
         conform(&mut below, &standing);
         let (sheet, of_sheet) = self.as_read(&mut below, &standing)?;
         let (record, disagreed) = sheet.over(&below);
@@ -436,11 +443,7 @@ fn part_as_read(
         return Ok((part.clone(), Vec::new()));
     }
     // Only added to: an entity a damaged file lists twice is still refused.
-    let mut among = part.entities.clone();
-    let listed: HashSet<PersistentId> = among.iter().copied().collect();
-    let named = referenced(part).into_iter();
-    among.extend(named.filter(|id| !listed.contains(id)));
-    let (read, report) = as_held(part, among, Kept::Game, declared)?;
+    let (read, report) = as_held(part, with_named(part), Kept::Game, declared)?;
     let read = SceneRecord {
         entities: part.entities.clone(),
         ..read

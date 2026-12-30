@@ -1,0 +1,75 @@
+<svg id="fig-persistence-sleeping" class="kp-figure" viewBox="0 0 760 370" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-sleeping-title kp-sleeping-desc">
+  <title id="kp-sleeping-title">A key finds its door again once the door’s level is back</title>
+  <desc id="kp-sleeping-desc">The player carries a key that names a door of the cellar by its number, 42. The cellar closes: the door is out of the world, and its number stays reserved. Things made meanwhile take other numbers. The cellar opens again: the door comes back under number 42, and the key opens it.</desc>
+  <style>
+    #fig-persistence-sleeping { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-sleeping .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-sleeping .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-sleeping .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-sleeping .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-sleeping .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-sleeping .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-sleeping .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-sleeping .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-sleeping .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-sleeping .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-sleeping .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-sleeping .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-sleeping .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-sleeping .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-sleeping-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="370" rx="8"/>
+  <!-- the game's key, the cellar's door -->
+  <rect class="kp-panel" x="24" y="24" width="312" height="170" rx="6"/>
+  <text class="kp-station" x="44" y="52">The game</text>
+  <rect class="kp-panel" x="424" y="24" width="312" height="170" rx="6"/>
+  <text class="kp-station" x="444" y="52">The cellar</text>
+  <rect class="kp-col-hot" x="44" y="70" width="272" height="34" rx="4"/>
+  <text class="kp-mono" x="56" y="91">key: opens entity 42</text>
+  <g data-on="1 4">
+    <rect class="kp-col" x="444" y="70" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="91">entity 42: the door</text>
+    <path class="kp-flow" d="M316,87 L441,87" marker-end="url(#kp-sleeping-arrow)"/>
+    <text class="kp-label" x="380" y="76" text-anchor="middle">opens</text>
+  </g>
+  <g data-on="2 3">
+    <rect class="kp-gone" x="444" y="70" width="272" height="34" rx="4"/>
+    <text class="kp-gone-text" x="456" y="91">42, asleep: reserved</text>
+    <path class="kp-gone" d="M316,87 L444,87"/>
+    <text class="kp-label" x="380" y="76" text-anchor="middle">nobody yet</text>
+  </g>
+  <g data-on="3 4">
+    <rect class="kp-col" x="44" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="137">entity 57: an arrow, made since</text>
+  </g>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="210" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="240">The key names the door</text>
+    <text class="kp-label" x="44" y="268">A value names an entity by its number. The key the player carries holds the door’s: 42.</text>
+    <text class="kp-strong" x="44" y="332">The key is the game’s, the door is the cellar’s.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="240">The cellar closes</text>
+    <text class="kp-label" x="44" y="268">The door is out of the world: asked for, it is not alive, and the key opens nothing.</text>
+    <text class="kp-label" x="44" y="288">Its number is kept for it. The door is asleep, not destroyed.</text>
+    <text class="kp-strong" x="44" y="332">The key was not touched.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="240">The game goes on</text>
+    <text class="kp-label" x="44" y="268">Arrows, enemies and other levels come. None is given a number that sleeps, so the key</text>
+    <text class="kp-label" x="44" y="288">can never open an arrow by mistake.</text>
+    <text class="kp-strong" x="44" y="332">A name means one entity, or nobody.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="240">The cellar opens again</text>
+    <text class="kp-label" x="44" y="268">The door is read from its level and its sheet, and comes back under the number it had.</text>
+    <text class="kp-label" x="44" y="288">No one looks for the key: what it holds is right again.</text>
+    <text class="kp-gold" x="44" y="332">Same number, same door.</text>
+  </g>
+</svg>

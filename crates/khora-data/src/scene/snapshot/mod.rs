@@ -38,6 +38,7 @@ use super::record::{LoadReport, RecordError};
 use super::scene_record::SceneRecord;
 use super::session_only_read::SessionOnlyRead;
 use super::stamp;
+use super::ties::Ties;
 use crate::ecs::{ComponentKey, PackedField, SemanticDomain, World};
 
 /// The id a scene header names the snapshot encoding by.
@@ -297,7 +298,7 @@ fn prepare_parsed(
         world,
         hold,
         &snapshot.entities,
-        None,
+        Ties::default(),
         plans,
         LoadReport::default(),
         // The same-build cache: what only the session holds is still there.

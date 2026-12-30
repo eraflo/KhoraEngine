@@ -462,8 +462,8 @@ fn a_request_carries_its_maker() {
     assert!(forged.filed.copies.is_empty(), "the request was taken");
 }
 
-/// **The GPU copies run after the decodes, and paced takes what fits.** They
-/// are the family's last kind of work. Lent 9 ms, with two assets (4 ms
+/// **The GPU copies run after the decodes, and paced takes what fits.** Only the
+/// search for the ids no one names comes after them. Lent 9 ms, with two assets (4 ms
 /// each) and two copies (1 ms each) waiting, paced decodes both assets and
 /// makes the first copy; the second goes back to its channel.
 #[test]
@@ -478,9 +478,10 @@ fn gpu_copies_run_after_the_decodes_and_paced_takes_what_fits() {
             "saves",
             "zone sheets",
             "decodes",
-            GpuCopyWork::NAME
+            GpuCopyWork::NAME,
+            "sleep sweeps",
         ],
-        "the GPU copies last, after the decodes"
+        "the GPU copies after the decodes, and only what no one waits for after them"
     );
 
     let (first, second) = (uuid("embers/first"), uuid("embers/second"));

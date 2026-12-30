@@ -127,7 +127,7 @@ snapshot, atomic loads, game saves and stamp links.
   another page through `world/row_copy.rs::RowWriter` only. Never find a zone's entities by page alone: one with no
   component has no row.
 - **A zone taken out** (`World::take_zone_out` → `DetachedZone`) holds its ids back in `EntityStore.out` under a number no
-  other taking out has: put back in, forgotten, or held for the world's life. It goes back only into the world it left,
+  other taking out has: put back in, woken by an opening, forgotten, or asleep until a search gives them back. It goes back only into the world it left,
   as long as no component was declared since; a sheet wiped below it makes it stale. Read it with `to_world()`.
 - **A marker is a bit, not a column.** A component of size 0 (Rust) or without fields (declared) — `ComponentVTable.marker` —
   is never in a page's `keys`: `ComponentPage.markers` keeps one bit per row (`ecs/marker_column.rs`), its ticks in `ticks`
@@ -275,6 +275,18 @@ first), compared with **the file it was opened from**, never the level read agai
 fits, else the sheet. An opening is checked as it lands (`ZoneHub::suits`): prepared over another sheet than the one kept
 now, or for other travellers met, it is prepared again. A game with a zone is refused a save (`SaveError::Zones`): a save holds one level. A
 checkpoint keeps the hub's `Zones` with it; `Replace` and a game load forget them. Never despawn a zone by hand, nor take one out around the hub.
+
+**Asleep** (`ecs/world/{sleepers,directory,persistent_ids}.rs`, `scene/{elsewhere,ties}.rs`). An entity of a zone left keeps its `EntityId` and its identity:
+`World::contains` false, `World::is_asleep` true, given to no one. An opening lands on those ids (`Prepared.given`, `World::wake`), so a value that names one is
+never rewritten. Names outside the zone go through an `EntityDirectory` (`World::directory`, taken on the frame, shared by parts): a sheet writes them by
+identity, `prepare_zone_with` binds them, and `Prepared::binds_as_now` checks each as it lands; one that differs is prepared again. `Parent` and `Member` are
+ties, never named outside. A load gives no newcomer the identity of a sleeper (`World::holder_of`, not `entity_with_id`), but an opening, whose names are its zone's;
+an imprint that follows its stamp leaves a part asleep, and what would hang from it, as they are, and says so (`NotLoaded`);
+what empties the world lets every sleeper go (`World::forget_sleepers`). Ids are given back by a `SleepSweep` (`scene/zone/unnamed.rs`, filed by `khora-io/src/zones/tidying.rs`, run by the `sleep sweeps`
+work): a component whose type can name an entity is read by it, whatever its provenance; an `EntityId` kept outside the world, in a `#[component(skip)]` field
+or in a `no_serializable` component is not seen, and dies with its zone. `entity_with_id` and `persistent_id` answer for the living alone: code that writes a reference down asks `World::identity_even_asleep`, or drops the name of a sleeper.
+
+A load filed with the hub is let go of its source off the frame (`Prepared::without_source`): refused at the boundary, it is prepared again from its request.
 
 **Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
 traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose

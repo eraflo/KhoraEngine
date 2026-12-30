@@ -26,7 +26,9 @@ use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_core::sync::LockExt;
 use khora_data::ecs::{ComponentBundle, Name, Transform, Traveller, World};
 use khora_data::scene::loading::LoadTicket;
-use khora_data::scene::{lay_stamp, read_scene_file, SceneRecord, StampSource, ZoneSheetRequest};
+use khora_data::scene::{
+    lay_stamp, read_scene_file, SceneRecord, SleepSweep, StampSource, ZoneSheetRequest,
+};
 use khora_io::levels::LevelSource;
 use khora_io::serialization::SerializationService;
 use khora_io::zones::{ZoneRefused, ZoneStage, ZoneState};
@@ -153,6 +155,10 @@ pub(super) struct Journey {
     pub(super) levels: Arc<Files>,
     /// Whether the sheets filed wait: the zones left are held whole meanwhile.
     pub(super) sheets_wait: bool,
+    /// Whether the searches of the ids no one names wait, once filed.
+    pub(super) sweeps_wait: bool,
+    /// How many of those searches were run.
+    pub(super) sweeps_run: usize,
 }
 
 impl Journey {
@@ -168,6 +174,8 @@ impl Journey {
             project,
             levels: Arc::default(),
             sheets_wait: false,
+            sweeps_wait: false,
+            sweeps_run: 0,
         }
     }
 
@@ -248,13 +256,40 @@ impl Journey {
     /// Plays one frame, and the work it filed behind it.
     pub(super) fn frame(&mut self) {
         self.engine.frame();
-        if self.sheets_wait {
-            return;
+        if !self.sheets_wait {
+            for request in self.sheets_filed() {
+                // One that cannot be written says so itself.
+                let _ = request.sheet.write();
+            }
         }
-        for request in self.sheets_filed() {
-            // One that cannot be written says so itself.
-            let _ = request.sheet.write();
+        if !self.sweeps_wait {
+            for sweep in self.sweeps_filed() {
+                sweep.run();
+                self.sweeps_run += 1;
+            }
         }
+    }
+
+    /// Takes the searches filed to be run.
+    pub(super) fn sweeps_filed(&self) -> Vec<SleepSweep> {
+        let filed = self.engine.runtime.resources.get::<Channel<SleepSweep>>();
+        filed.map(Channel::drain).unwrap_or_default()
+    }
+
+    /// Lays a checkpoint of the world as it is.
+    pub(super) fn lay_a_checkpoint(&mut self) {
+        let checkpoints = self.engine.checkpoints();
+        let laid = checkpoints.lay(&mut self.engine.world);
+        laid.expect("few are laid");
+    }
+
+    /// Goes back to the checkpoint laid last, and waits for it.
+    #[track_caller]
+    pub(super) fn go_back(&mut self) {
+        let checkpoints = self.engine.checkpoints();
+        assert!(checkpoints.go_back(&mut self.engine.world));
+        self.settle();
+        assert!(!checkpoints.is_returning());
     }
 
     /// Takes the sheets filed to be written.

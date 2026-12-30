@@ -16,6 +16,7 @@
 //! a level that changed, a checkpoint or another scene does to the zones.
 
 mod active;
+mod asleep_ids;
 mod at_the_call;
 mod checkpoints;
 mod edited_since;
@@ -23,8 +24,11 @@ mod imprints;
 mod levels;
 mod no_engine;
 mod one_frame;
+mod random_references;
+mod references;
 mod refusals;
 mod replaced;
+mod replaced_over_a_checkpoint;
 mod rig;
 mod sheets;
 mod stands;

@@ -246,6 +246,27 @@ fn going_back_at_the_call_reopens_the_zone() {
     assert_eq!(world.active_zone(), Some(zone(WOOD)));
 }
 
+/// **What names an entity of a zone left finds it again**: asleep meanwhile, neither alive nor
+/// dead.
+#[test]
+fn an_entity_of_a_zone_left_is_asleep_until_it_is_opened_again() {
+    let mut world = alone();
+    open(&mut world, WOOD);
+    let [tree, player] = ["Tree", "Player"].map(|name| the(&world, name));
+    let stone = stand(&mut world, "Stone", 3.0);
+    assert!(world.despawn(stone));
+    assert!(!world.is_asleep(tree));
+
+    assert!(world.close_zone(zone(WOOD)));
+
+    let asleep = [tree, player, stone].map(|one| world.is_asleep(one));
+    assert_eq!(asleep, [true, false, false]);
+    assert!(world.get_transform(tree).is_none());
+    open(&mut world, WOOD);
+    assert_eq!(the(&world, "Tree"), tree);
+    assert!(!world.is_asleep(tree));
+}
+
 /// A game that does nothing by itself.
 struct Game;
 
@@ -352,4 +373,29 @@ fn a_game_the_engine_runs_opens_the_levels_of_its_project() {
     let game = world(&mut engine);
     assert_eq!(x(game, the(game, "Tree")), 10.0);
     assert_eq!(the(game, "Player"), player);
+}
+
+/// **The engine gives back the ids no one names, by itself**, once many sleep.
+#[test]
+fn a_game_the_engine_runs_gives_back_the_ids_no_one_names() {
+    let project = Project::new();
+    let mut engine = EngineCore::<Game>::new();
+    engine.bootstrap(Game, project.runtime());
+    let ticket = world(&mut engine).open_zone(level(WOOD));
+    wait_for(&mut engine, ticket.expect("it is not open"));
+    let game = world(&mut engine);
+    assert_eq!(game.active_zone(), Some(zone(WOOD)));
+    let crowd: Vec<EntityId> = (0..4_500).map(|_| game.spawn(())).collect();
+    assert!(game.close_zone(zone(WOOD)));
+    assert!(crowd.iter().all(|one| game.is_asleep(*one)));
+
+    for _ in 0..MAX_FRAMES {
+        engine.tick();
+        let game = world(&mut engine);
+        if crowd.iter().all(|one| !game.is_asleep(*one)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("they sleep still after {MAX_FRAMES} frames");
 }

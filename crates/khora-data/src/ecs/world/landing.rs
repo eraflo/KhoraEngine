@@ -28,8 +28,10 @@ use crate::ecs::{ComponentKey, ComponentPage, LooseRows};
 type CameTo = (u32, u32);
 
 impl World {
-    /// Brings the entities of `loose` to life in the active zone, under the ids `hold` holds, and
-    /// `given`, one held back before the load. Returns `false`, changing nothing, if an id is not.
+    /// Brings the entities of `loose` to life in the active zone, under the ids they have.
+    ///
+    /// Returns `false`, changing nothing, if `hold` holds not one of them back, but those of
+    /// `given`, held back before the load.
     ///
     /// # Panics
     ///
@@ -38,7 +40,7 @@ impl World {
         &mut self,
         mut loose: LooseRows,
         hold: &ReservationHold,
-        given: Option<EntityId>,
+        given: &[EntityId],
     ) -> bool {
         self.settle_reservations();
         let entities = &self.entities;
@@ -49,12 +51,13 @@ impl World {
         let zone = self.active_zone();
         loose.belong_to(zone, self.storage.zone_rows);
         let landed = self.land_rows(loose, zone);
+        // Those left held back are the hold's.
+        let mut are_alive = given
+            .iter()
+            .all(|given| self.entities.commit_reserved(*given));
         let held = landed.iter().map(|(entity, _)| *entity);
-        let held: Vec<EntityId> = held.filter(|entity| Some(*entity) != given).collect();
-        let mut are_alive = self.commit_held(hold, &held);
-        if let Some(given) = given {
-            are_alive &= self.entities.commit_reserved(given);
-        }
+        let held: Vec<EntityId> = held.filter(|id| self.entities.is_reserved(*id)).collect();
+        are_alive &= self.commit_held(hold, &held);
         debug_assert!(are_alive, "every id was held back");
         for (entity, locations) in landed {
             if let Some(metadata) = self.entities.get_metadata_mut(entity) {

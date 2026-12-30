@@ -29,6 +29,7 @@ use super::super::kept::Kept;
 use super::super::record::{LoadReport, ReportEntry};
 use super::super::scene_record::SceneRecord;
 use super::super::session_only_read::SessionOnlyRead;
+use super::super::ties::Ties;
 use super::rekey::moved_record;
 use super::sources::AsLaid;
 use super::sources::Except;
@@ -192,7 +193,7 @@ fn apply_in_session(
         hold,
         record,
         Kept::Scene,
-        None,
+        Ties::default(),
         SessionOnlyRead::Kept,
     )?;
     Ok(prepared.commit(world, identity))

@@ -301,7 +301,7 @@ fn expand_in(
         // Read as the record linking to it declares its components: that
         // record's declarations describe every cell once expanded.
         let (base, rekinded) = super::asset_kinds::read_as(base, &record.declared);
-        let (composed, left_out) = imprint.sheet.read_over(&base)?;
+        let (composed, left_out) = imprint.sheet.read_over(&base, &[])?;
         report.extend(rekinded);
         report.extend(left_out);
         hung.extend(hung_in(&base, &imprint.sheet));

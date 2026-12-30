@@ -2765,6 +2765,7 @@ fn every_zone_path_is_public() {
     };
     let _ = |opening: &khora_data::scene::ZoneOpening<'_>| {
         let _ = (&opening.zone, &opening.file, &opening.sheet, &opening.had);
+        let _: &khora_data::ecs::EntityDirectory = opening.directory;
     };
     let _ = khora_data::scene::prepare_zone_with;
     let _ = |kind: khora_data::scene::loading::LoadKind| match kind {
@@ -2775,6 +2776,40 @@ fn every_zone_path_is_public() {
         } => Some((zone, level, source)),
         _ => None,
     };
+}
+
+#[test]
+fn every_path_to_what_is_asleep_is_public() {
+    use khora_core::ecs::entity::EntityId;
+    type Directory = khora_data::ecs::EntityDirectory;
+    type World = khora_data::ecs::World;
+    type Sheet = khora_data::scene::ZoneSheet;
+    type Sweep = khora_data::scene::SleepSweep;
+    let _: Directory = Directory::default();
+    is_clone::<Directory>();
+    is_send::<Directory>();
+    is_sync::<Directory>();
+    let _: fn(&Directory, khora_core::ecs::PersistentId) -> Option<EntityId> = Directory::entity;
+    let _: fn(&Directory, EntityId) -> Option<khora_core::ecs::PersistentId> = Directory::id_of;
+    let _: fn(&mut World) -> Directory = World::directory;
+    let _: fn(&World, EntityId) -> bool = World::is_asleep;
+    let _: fn(&World, khora_core::ecs::PersistentId) -> Option<EntityId> = World::known_as;
+
+    let _: fn(&Sheet) -> Vec<khora_core::ecs::PersistentId> = Sheet::elsewhere;
+    let _: fn(&Sheet, &mut World) = Sheet::forget;
+    let _: fn(&khora_data::scene::Prepared, &World) -> bool =
+        khora_data::scene::Prepared::binds_as_now;
+
+    same_type(
+        PhantomData::<Sweep>,
+        PhantomData::<khora_data::scene::zone::SleepSweep>,
+    );
+    is_send::<Sweep>();
+    is_sync::<Sweep>();
+    let _: fn(&mut World, Vec<std::sync::Arc<Sheet>>) -> Sweep = Sweep::of;
+    let _: fn(&Sweep) = Sweep::run;
+    let _: fn(&Sweep) -> bool = Sweep::is_done;
+    let _: fn(&Sweep, &mut World) -> usize = Sweep::give_back;
 }
 
 #[test]

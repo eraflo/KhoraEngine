@@ -17,9 +17,11 @@
 mod follow;
 mod followed_as_loaded;
 mod frozen;
+mod naming_sleepers;
 mod refused_follows;
 mod revisions;
 mod revisions_told;
+mod sleeping_parts;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

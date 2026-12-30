@@ -34,11 +34,13 @@ fn an_opening_fits_the_travellers_it_was_prepared_for() {
     let mut world = World::new();
     let had = BTreeSet::from([player]);
     let zone = zone(1);
+    let directory = world.directory();
     let opening = ZoneOpening {
         zone,
         file: &file(&level),
         sheet: None,
         had: &had,
+        directory: &directory,
     };
     let hold = world.hold_reservations();
     let prepared = prepare_zone_with(&world.load_catalog(), hold, opening, &Files::default());

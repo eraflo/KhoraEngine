@@ -28,6 +28,7 @@ mod fingerprint;
 mod incomplete;
 mod inner_types;
 mod naming_assets;
+mod naming_entities;
 mod read_by_shape;
 mod recursion;
 mod registrations;

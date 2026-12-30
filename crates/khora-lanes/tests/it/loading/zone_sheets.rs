@@ -46,7 +46,8 @@ fn left(name: &str, entities: usize) -> ZoneSheetRequest {
     }
     let gone = world.take_zone_out(zone);
     let id = AssetUUID::new_v5("levels/one.kscene");
-    let sheet = ZoneSheet::of(&gone, id, Arc::new(level), Arc::new(NoStamps));
+    let directory = world.directory();
+    let sheet = ZoneSheet::of(&gone, id, Arc::new(level), Arc::new(NoStamps), directory);
     ZoneSheetRequest {
         zone,
         entities,

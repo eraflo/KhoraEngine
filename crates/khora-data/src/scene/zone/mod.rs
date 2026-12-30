@@ -17,9 +17,12 @@
 mod level;
 mod opening;
 mod sheet;
+mod unnamed;
 
+pub(super) use opening::prepare_among;
 pub use opening::{prepare_zone_with, ZoneOpening};
 pub use sheet::{ZoneSheet, ZoneSheetRequest};
+pub use unnamed::SleepSweep;
 
 #[cfg(test)]
 mod tests;

@@ -33,6 +33,15 @@ pub struct Traced {
     pub(crate) typing: Typing,
 }
 
+impl Traced {
+    /// Returns whether a value of the type can name an entity, at any depth.
+    ///
+    /// One not traced in full may.
+    pub fn can_name_an_entity(&self) -> bool {
+        !self.summary.complete || self.typing.schema().names_entities()
+    }
+}
+
 /// Returns what `T`'s trace says, traced once into `cell`.
 ///
 /// `root_fields` names the fields of `T`, when it is a struct, by their current

@@ -23,23 +23,6 @@ const WOOD: &str = "levels/wood.kscene";
 const TOWN: &str = "levels/town.kscene";
 const CAVE: &str = "levels/cave.kscene";
 
-impl Journey {
-    fn lay_a_checkpoint(&mut self) {
-        let checkpoints = self.engine.checkpoints();
-        let laid = checkpoints.lay(&mut self.engine.world);
-        laid.expect("few are laid");
-    }
-
-    /// Goes back to the checkpoint laid last, and waits for it.
-    #[track_caller]
-    fn go_back(&mut self) {
-        let checkpoints = self.engine.checkpoints();
-        assert!(checkpoints.go_back(&mut self.engine.world));
-        self.settle();
-        assert!(!checkpoints.is_returning());
-    }
-}
-
 /// Three levels of trees, each with a player of its own, and a horse in the town.
 fn with_players() -> Journey {
     let journey = Journey::with_woods(&[WOOD, TOWN, CAVE]);

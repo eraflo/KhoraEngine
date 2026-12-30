@@ -34,7 +34,7 @@ use super::photo::panicking_copies::cloned;
 use super::sheets::assert_every_index_serves;
 use super::zones::{assert_pages_keep_their_zones, live_rows, maintain, page_of};
 use crate::ecs::page_group::PageGroup;
-use crate::ecs::{Children, Name, Parent, SemanticDomain, World};
+use crate::ecs::{Children, EntityDirectory, Name, Parent, SemanticDomain, World};
 use crate::scene::{
     capture_world, prepare_with, prepare_zone_with, write_scene_file, CompactEncoding, Identity,
     NoStamps, Prepared, SceneRecord, ZoneOpening,
@@ -158,6 +158,7 @@ fn prepared(world: &World, level: &SceneRecord, zone: Option<ZoneId>) -> Prepare
         file: &file,
         sheet: None,
         had: &BTreeSet::new(),
+        directory: &EntityDirectory::default(),
     };
     let (load, said) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
     assert_eq!(said, [], "nothing is adapted");

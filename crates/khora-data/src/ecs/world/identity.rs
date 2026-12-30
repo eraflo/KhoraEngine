@@ -42,6 +42,16 @@ impl IdentityCell {
         Self(Mutex::new(self.lock().clone()))
     }
 
+    /// Returns the entity that holds `id`, alive or asleep.
+    pub(super) fn holder(&self, id: PersistentId) -> Option<EntityId> {
+        self.lock().holder(id)
+    }
+
+    /// Returns the identity `entity` holds, alive or asleep.
+    pub(super) fn of(&self, entity: EntityId) -> Option<PersistentId> {
+        self.lock().of(entity)
+    }
+
     /// Puts back the identities `photo`, taken of these, holds; no created one is given twice.
     pub(crate) fn put_back(&mut self, photo: &Self) {
         let next = self.get_mut().next_number();
@@ -74,11 +84,12 @@ impl World {
     ///
     /// `None` for an entity that is not alive.
     pub fn persistent_id(&self, entity: EntityId) -> Option<PersistentId> {
-        let mut ids = self.identity.lock();
-        if let Some(id) = ids.of(entity) {
-            return Some(id);
+        if !self.contains(entity) {
+            return None;
         }
-        self.contains(entity).then(|| ids.assign_created(entity))
+        let mut ids = self.identity.lock();
+        let id = ids.of(entity);
+        Some(id.unwrap_or_else(|| ids.assign_created(entity)))
     }
 
     /// Gives a created identity to every live entity that has none.
@@ -194,7 +205,7 @@ impl World {
         }
     }
 
-    /// Forgets the identity of a despawned entity, if it had one.
+    /// Forgets the identity of an entity gone, if it had one.
     pub(crate) fn forget_identity(&mut self, entity: EntityId) {
         let ids = self.identity.get_mut();
         if ids.of(entity).is_some() {

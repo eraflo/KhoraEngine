@@ -15,6 +15,7 @@
 //! The zones of a world: whose each entity is, the pages that keep their rows, and a zone
 //! taken out of the world and put back.
 
+mod asleep;
 mod detached_worlds;
 mod entities_made;
 mod going_back;
@@ -26,6 +27,7 @@ mod leaving;
 mod moves_cut_short;
 mod pages;
 mod panicking_values;
+mod random_directories;
 mod random_play;
 mod regrouping;
 mod shrunk_pages;

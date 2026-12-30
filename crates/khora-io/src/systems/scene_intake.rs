@@ -39,7 +39,7 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
         return;
     };
     hub.publish(world);
-    hub.zones().release_written(world);
+    hub.zones().release_written();
     let checkpoints = runtime.resources.get::<Arc<CheckpointHub>>();
     let reserve = runtime.look_up::<Reserve>();
     let mut prepared = reserve.map_or_else(Vec::new, |reserve| reserve.take::<PreparedLoad>());
@@ -55,14 +55,15 @@ pub(crate) fn take_in_loads(world: &mut World, runtime: &Runtime) {
             hub,
         );
         let (Some(checkpoints), Some(until)) = (checkpoints, until) else {
-            return;
+            break;
         };
         if hub.is_waiting_before(until) {
-            return;
+            break;
         }
         checkpoints.go_back_now(world, Some(runtime));
         hub.publish(world);
     }
+    hub.tidy_zones(world);
 }
 
 /// Commits `prepared` and the loads waiting whose turn came, up to the one of ticket `until`.
@@ -130,8 +131,10 @@ fn land(
         Ok(prepared) => prepared,
         Err(message) => return Some((ticket, Err(load_failed(message)))),
     };
-    let suits = zone.is_none_or(|zone| hub.zones().suits(zone, &prepared));
-    let is_current = suits && prepared.is_current(world) && !hub.is_outdated(ticket);
+    // Last whether it suits its zone: one that does is told no more who is in the world.
+    let is_current = prepared.is_current(world)
+        && !hub.is_outdated(ticket)
+        && zone.is_none_or(|zone| hub.zones().suits(world, zone, &prepared));
     if prepared.is_for(world) && !is_current {
         // Prepared again off the frame rather than on it, and never after a
         // replace emptied the world.

@@ -32,7 +32,7 @@ use khora_core::ecs::{PersistentId, ReservationHold};
 use super::apply::{LoadFailure, StagedRow};
 use super::declared::DeclaredRecord;
 use super::load_catalog::LoadCatalog;
-use super::record::{LoadReport, ReportEntry};
+use super::record::{LoadReport, ReportEntry, ReportKind};
 use super::save::scene_as_read;
 use super::scene_record::SceneRecord;
 use super::sheet::Sheet;
@@ -185,6 +185,24 @@ impl Reconciliation {
         naming: &Naming<'_>,
         mut report: Vec<ReportEntry>,
     ) -> Result<Bringing, LoadFailure> {
+        // One away with its zone comes back as it was left.
+        let but_for_those_asleep = (world.asleep_count() > 0)
+            .then(|| steps.but_for(|id| naming.is_asleep(id, world)))
+            .filter(|(_, left)| !left.is_empty());
+        let steps = match &but_for_those_asleep {
+            Some((steps, left)) => {
+                report.extend(left.iter().map(|id| ReportEntry {
+                    entity: Some(*id),
+                    component: None,
+                    path: String::new(),
+                    kind: ReportKind::NotLoaded {
+                        reason: "it, or what it would hang from, is of a zone left".to_owned(),
+                    },
+                }));
+                steps
+            }
+            None => steps,
+        };
         let made: HashMap<PersistentId, EntityId> = steps
             .gained
             .iter()

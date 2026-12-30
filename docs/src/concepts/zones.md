@@ -85,9 +85,52 @@ that moment puts it back exactly as it was, with nothing read. A value only the 
 such as a mesh made in code, survives that way alone: a sheet cannot hold it, and says so in
 the log.
 
-> [!NOTE]
-> An entity of the zone that names one outside it, such as a guard aiming at the player, names
-> nobody once the zone was left and comes back from its sheet.
+## Who names whom
+
+The player carries a key, and the key names a door of the cellar. What does the key open once
+the cellar is closed? Nothing, for now. Think of a coat check: the coat is out of sight, but
+its ticket is given to no one else, and the coat comes back under that ticket.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/sleeping.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>A name.</strong> The key holds the number of the door.</li>
+<li><strong>Asleep.</strong> The cellar is closed. The door is not in the world, and its number is kept.</li>
+<li><strong>Reserved.</strong> Whatever is made meanwhile takes another number.</li>
+<li><strong>Awake.</strong> The cellar is back, the door has the number it had, the key opens it.</li>
+</ol>
+</figure>
+
+An entity of a zone left is **asleep**: `contains` says it is not in the world, and
+`is_asleep` tells it from one destroyed. As its zone opens again it has the id it had, so every
+value that names it is right without being touched, wherever it is: a component, a script's field,
+a local of a script stopped at an `await`.
+
+It works both ways. The guard of a closed zone that aimed at the player aims at them again. So
+does the lever of one zone that names a gate in another, whichever opens first.
+
+| Whom a value names | What it reads |
+|---|---|
+| An entity asleep | Nobody, until its zone opens |
+| One destroyed, while its zone was open or since | Nobody |
+| One its author took out of the level meanwhile | Nobody |
+| One made in the zone, in play | That one, once the zone opens: it is on the sheet |
+
+Never another entity: an id is not given again while something names it, and a scene added
+twice leaves the sleepers of the first their identities. A companion renamed since, or who
+travels no more, is found all the same.
+
+If a [stamp](./stamps.md) is edited while part of one of its copies is asleep, that part comes back
+as it was left. The report of the edit says so.
+
+> [!WARNING]
+> The engine reads the components to know which ids are named. A list of your own, outside the
+> world, is not seen: an id only it holds may name nobody once its zone is back. Keep such a list
+> in a component.
 
 ## When something goes wrong
 
@@ -111,7 +154,8 @@ Nothing half-opened is ever in the world.
 - **Loads.** An opening is a [scene load](./serialization.md#atomic-loading): read and checked
   off the frame, landed at a frame's boundary, in its turn among the loads filed.
 - **Checkpoints.** Going [back to a checkpoint](./saves.md#checkpoints) puts the zones back
-  too: which were open, which was active, what each closed one had kept, the travellers met.
+  too: which were open, which was active, what each closed one had kept, the travellers met, and
+  who was asleep.
 - **Another scene.** Loading a scene or a saved game in the world's place forgets every zone. An
   opening asked behind it finds its level as the author made it.
 - **Physics, sounds, scripts.** What leaves with a zone is forgotten by each as if destroyed,
@@ -150,6 +194,17 @@ brought, and by every traveller alive.
 *S* = *W*<sub>z</sub> ⊖ *L*∖*T*(*L*), against *L* and not *L*′: read again at the close, a level
 edited meanwhile would make the author's edit look like the player's.
 
+**Names.** A world gives each entity *e* an id ι(*e*), its number and how many times that number
+served. Let *A* be the entities alive and *Z* those asleep. A close moves *W*<sub>z</sub> from *A* to
+*Z*; an opening that brings an entity known as κ, held in *Z* for the zone *z*, brings it under that
+entity's id. On a sheet, a value that names an entity of *z* holds its identity *i*, one that names
+another holds its κ. For a traveller that is its name, which may change; so the sheet notes who
+bore it, and looks for that one first. The **directory** *D* is the map between ids
+and κ over *A* ∪ *Z*, taken on the frame and read off it.
+
+*Invariant:* ι is injective over *A* ∪ *Z*. New ids come from the numbers of neither, so a value
+holding ι(*e*) means *e* or no one.
+
 **Laws.**
 
 1. *One of each.* At any time at most one entity is known by a given name. An opening brings a
@@ -165,9 +220,34 @@ edited meanwhile would make the author's edit look like the player's.
    its own. Taken off, its matrix is *PM*, split into a translation, a rotation and a scale. The split is exact
    when *PM* has no shear, which only a turned child under a parent stretched unevenly can give.
 
+5. *A name survives.* If *v* names *e* when the zone of *v*, of *e*, or both are closed, then
+   once both are open *v* names *e*, or no one if *e* was destroyed or left its level. *Proof.* If
+   only the zone of *e* closed, *v* was not written: it holds ι(*e*), which the invariant keeps for
+   *e*. If that of *v* closed, *v* was written as κ(*e*) and is read through *D*. κ names one entity
+   of *A* ∪ *Z*, and as the opening lands each name read is checked against the world of that frame:
+   a difference has it prepared anew. So *v* is ι(*e*) again, and the first case ends the proof. ∎
+
+**Giving ids back.** A zone visited once would hold its ids for good. When more entities are asleep
+than alive, a search reads a photo of the world and every sheet off the frame, and marks the
+sleepers a value names; the others' ids are free from the next boundary on. It is run once
+|*Z*| > max(4096, |*A*|, 2*r*), *r* being how many the last one left.
+
+*It takes no id in use.* A value gets a name from another value or from an entity alive. An id
+named by none when the photo was taken, its entity asleep, can be named by none later, unless its
+zone opened, or the world went back, and either discards the search. ∎
+
+*Bound.* Let *N* be the sleepers something names. A search leaves *r* ≤ *N*, so between two the
+ids asleep stay under max(4096, |*A*|, 2*N*), but for what is closed while one runs. The work is
+paid for: a search needs at least as many new sleepers as the last one left.
+
+An id named from inside its own zone alone counts as unnamed. The sheet holds the identity there,
+not the id, so the pair comes back under new ids and still agrees.
+
 **Cost.** On the frame, a close costs the pages the zone owns by pointer, and a copy of its rows in
 the pages it shares; writing the sheet is off the frame and linear in the zone. A checkpoint copies
-no sheet: it shares each, written or not.
+no sheet: it shares each, written or not. The directory costs a few pointers: it shares the
+identities by parts, and giving one entity its identity afterwards copies one part of each side,
+not the whole. With 10,000 entities closed and opened among 100,000, that is about 40 µs.
 
 ## Next steps
 

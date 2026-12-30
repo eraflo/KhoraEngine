@@ -19,6 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
+use crate::ecs::World;
+
 /// Where each member of a stamp laid under a root is, whatever the root.
 #[derive(Debug, Clone, Default)]
 pub(in crate::scene) struct Slots {
@@ -93,6 +95,11 @@ impl<'s> Naming<'s> {
             slots.map(|member| (self.there(*member), *member)).collect()
         });
         back.get(&id).copied().unwrap_or(id)
+    }
+
+    /// Returns whether the record's entity `id` is asleep in `world`.
+    pub(super) fn is_asleep(&self, id: PersistentId, world: &World) -> bool {
+        world.sleeper_known_as(self.there(id)).is_some()
     }
 
     /// Returns whether the record's entity `id` is the imprint's, not one the world put among it.

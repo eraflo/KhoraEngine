@@ -154,7 +154,8 @@ fn a_sheet_holds_the_zone_as_it_was_taken() {
         .x = 50.0;
     let gone = trip.world.take_zone_out(zone(1));
     let level = AssetUUID::new_v5(LEVEL);
-    let sheet = ZoneSheet::of(&gone, level, file(&wood()), trip.stamps.clone());
+    let directory = trip.world.directory();
+    let sheet = ZoneSheet::of(&gone, level, file(&wood()), trip.stamps.clone(), directory);
     trip.world.put_zone_in(gone).expect("nothing changed");
     trip.world
         .get_mut::<Transform>(tree)

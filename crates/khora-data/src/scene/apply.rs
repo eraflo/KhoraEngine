@@ -38,6 +38,7 @@ use super::retired::is_retired;
 use super::scene_record::SceneRecord;
 use super::session_only_read::SessionOnlyRead;
 use super::staged_value::StagedValue;
+use super::ties::Ties;
 use crate::ecs::{children_of, Children, ComponentKey, Parent, RuntimeComponentDecl, World};
 
 /// Which identities the entities brought in take.
@@ -166,14 +167,12 @@ pub(crate) fn prepare_at(
     given: (PersistentId, EntityId),
 ) -> Result<Prepared, LoadFailure> {
     let (catalog, hold) = readings(world, record.entities.len());
-    prepare_given(
-        &catalog,
-        hold,
-        record,
-        Kept::Scene,
-        Some(given),
-        SessionOnlyRead::Refused,
-    )
+    let ties = Ties {
+        given: HashMap::from([given]),
+        elsewhere: None,
+    };
+    let refused = SessionOnlyRead::Refused;
+    prepare_given(&catalog, hold, record, Kept::Scene, ties, refused)
 }
 
 /// Prepares a load as [`prepare`] does, keeping only the components `kept` keeps.
@@ -197,7 +196,8 @@ pub(super) fn prepare_kept_with(
     record: Arc<SceneRecord>,
     kept: Kept,
 ) -> Result<Prepared, LoadFailure> {
-    let mut prepared = prepare_given(catalog, hold, &record, kept, None, SessionOnlyRead::Refused)?;
+    let (ties, refused) = (Ties::default(), SessionOnlyRead::Refused);
+    let mut prepared = prepare_given(catalog, hold, &record, kept, ties, refused)?;
     prepared.set_source(Source::Record(record, kept));
     Ok(prepared)
 }
@@ -210,17 +210,18 @@ pub(super) fn prepare_in_place(
     kept: Kept,
 ) -> Result<Prepared, LoadFailure> {
     let (catalog, hold) = readings(world, record.entities.len());
-    prepare_given(&catalog, hold, record, kept, None, SessionOnlyRead::Refused)
+    let (ties, refused) = (Ties::default(), SessionOnlyRead::Refused);
+    prepare_given(&catalog, hold, record, kept, ties, refused)
 }
 
-/// Prepares a load of `record`, the entity known as `given.0` landing at
-/// `given.1` when given, a value only a session holds read as `session_only` says.
+/// Prepares a load of `record`, tied as `ties` says, a value only a session holds read as
+/// `session_only` says.
 pub(super) fn prepare_given(
     world: &LoadCatalog,
     hold: ReservationHold,
     record: &SceneRecord,
     kept: Kept,
-    given: Option<(PersistentId, EntityId)>,
+    ties: Ties<'_>,
     session_only: SessionOnlyRead,
 ) -> Result<Prepared, LoadFailure> {
     let mut report = LoadReport::default();
@@ -341,7 +342,7 @@ pub(super) fn prepare_given(
         world,
         hold,
         &record.entities,
-        given,
+        ties,
         plans,
         report,
         session_only,
@@ -380,7 +381,7 @@ pub(super) fn prepare_pages(
     world: &LoadCatalog,
     hold: ReservationHold,
     entities: &[PersistentId],
-    given: Option<(PersistentId, EntityId)>,
+    ties: Ties<'_>,
     plans: Vec<PagePlan<'_>>,
     mut report: LoadReport,
     session_only: SessionOnlyRead,
@@ -398,16 +399,15 @@ pub(super) fn prepare_pages(
 
     let reserved: HashMap<PersistentId, EntityId> = entities
         .iter()
-        .map(|id| match given {
-            Some((known, entity)) if known == *id => (*id, entity),
-            _ => (*id, hold.reserve()),
+        .map(|id| {
+            let given = ties.given.get(id).copied();
+            (*id, given.unwrap_or_else(|| hold.reserve()))
         })
         .collect();
-    let given = given.map(|(_, entity)| entity);
     let mut references = Resolver {
         nowhere: world.nowhere(),
-        _world: std::marker::PhantomData,
         reserved: &reserved,
+        elsewhere: ties.elsewhere,
         current: None,
         bound: None,
         entries: Vec::new(),
@@ -494,7 +494,9 @@ pub(super) fn prepare_pages(
     }
     Ok(Prepared {
         entities,
-        given,
+        given: ties.given.into_values().collect(),
+        named: Vec::new(),
+        wakes: None,
         rows: Rows::Staged(staged),
         register: Vec::new(),
         report,

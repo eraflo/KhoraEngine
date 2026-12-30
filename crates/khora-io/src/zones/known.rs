@@ -20,6 +20,7 @@ use std::sync::Arc;
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ZoneId};
 use khora_core::scene::SceneFile;
+use khora_data::ecs::EntityDirectory;
 use khora_data::scene::loading::LoadTicket;
 use khora_data::scene::ZoneSheet;
 
@@ -93,6 +94,8 @@ pub(super) struct OpenZone {
 pub(super) struct Opening {
     pub(super) ticket: LoadTicket,
     pub(super) level: AssetUUID,
+    /// Who the entities of the world were as it was filed, or last turned down.
+    pub(super) directory: EntityDirectory,
     /// The level's file, once read.
     pub(super) file: Option<Arc<SceneFile>>,
     /// The sheet it was then prepared over, if the zone had one.

@@ -71,6 +71,21 @@ pub(crate) fn referenced(record: &SceneRecord) -> Vec<PersistentId> {
     found.into_iter().collect()
 }
 
+/// Returns the entities `record`'s values refer to that it does not list.
+pub(crate) fn named_outside(record: &SceneRecord) -> Vec<PersistentId> {
+    let listed: HashSet<PersistentId> = record.entities.iter().copied().collect();
+    let mut named = referenced(record);
+    named.retain(|id| !listed.contains(id));
+    named
+}
+
+/// Returns `record`'s entities, then those its values refer to besides.
+pub(crate) fn with_named(record: &SceneRecord) -> Vec<PersistentId> {
+    let mut entities = record.entities.clone();
+    entities.extend(named_outside(record));
+    entities
+}
+
 /// Returns the entity an entity's `Parent` names, if it has one.
 pub(crate) fn parent_in(components: &[(String, Record)]) -> Option<PersistentId> {
     let (_, parent) = components.iter().find(|(name, _)| name == "Parent")?;

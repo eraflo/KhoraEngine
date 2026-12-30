@@ -14,6 +14,7 @@
 
 //! Levels opened as zones of a world, left, and opened again over what they kept.
 
+mod asleep;
 mod fits;
 mod opening;
 mod sheets;
@@ -36,7 +37,8 @@ use crate::ecs::{Children, Name, Transform, Traveller, World};
 use crate::scene::record::ReportEntry;
 use crate::scene::sheet::tests::{at, edited, id, level, place};
 use crate::scene::{
-    collapse, write_scene_file, CompactEncoding, Identity, LoadFailure, SceneRecord, StampSource,
+    collapse, write_scene_file, CompactEncoding, Identity, LoadFailure, Prepared, SceneRecord,
+    StampSource,
 };
 use crate::tests::zone::zone;
 
@@ -113,6 +115,26 @@ struct Trip {
 }
 
 impl Trip {
+    /// Prepares the opening of `record` as `zone`, over what `sheet` kept, to land later.
+    fn try_prepare(
+        &mut self,
+        zone: ZoneId,
+        record: &SceneRecord,
+        sheet: Option<&ZoneSheet>,
+    ) -> Result<(Prepared, Vec<ReportEntry>), LoadFailure> {
+        let catalog = self.world.load_catalog();
+        let hold = self.world.hold_reservations();
+        let directory = self.world.directory();
+        let opening = ZoneOpening {
+            zone,
+            file: &file(record),
+            sheet,
+            had: &self.had,
+            directory: &directory,
+        };
+        prepare_zone_with(&catalog, hold, opening, &*self.stamps)
+    }
+
     /// Opens `record` as `zone`, over what `sheet` kept; returns what the opening reported.
     fn try_open(
         &mut self,
@@ -120,15 +142,7 @@ impl Trip {
         record: &SceneRecord,
         sheet: Option<&ZoneSheet>,
     ) -> Result<Vec<ReportEntry>, LoadFailure> {
-        let catalog = self.world.load_catalog();
-        let hold = self.world.hold_reservations();
-        let opening = ZoneOpening {
-            zone,
-            file: &file(record),
-            sheet,
-            had: &self.had,
-        };
-        let (prepared, mut said) = prepare_zone_with(&catalog, hold, opening, &*self.stamps)?;
+        let (prepared, mut said) = self.try_prepare(zone, record, sheet)?;
         let applied = prepared.commit(&mut self.world, Identity::Keep);
         said.extend(applied.report.entries);
         Ok(said)
@@ -146,14 +160,16 @@ impl Trip {
             .unwrap_or_else(|failed| panic!("the zone opens: {failed}"))
     }
 
-    /// Leaves `zone`, opened from `record`, and returns what it keeps.
+    /// Leaves `zone`, opened from `record`, and returns what it keeps; its entities sleep.
     fn leave(&mut self, zone: ZoneId, record: &SceneRecord) -> ZoneSheet {
         let gone = self.world.take_zone_out(zone);
+        let directory = self.world.directory();
         ZoneSheet::of(
             &gone,
             AssetUUID::new_v5(LEVEL),
             file(record),
             self.stamps.clone(),
+            directory,
         )
     }
 

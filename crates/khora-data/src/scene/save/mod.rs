@@ -17,7 +17,7 @@
 //!
 //! See the book: concepts/saves.md, "Loading a save: a three-way merge".
 
-use std::collections::HashSet;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
@@ -29,8 +29,9 @@ use super::apply::{prepare_kept_with, prepare_shared, LoadFailure, Prepared};
 use super::capture::SaveError;
 use super::component_registration::Kept;
 use super::declared::declarations_of;
+use super::elsewhere::Elsewhere;
 use super::encoding::{encoding_named, EncodingError, SceneEncoding};
-use super::entity_refs::referenced;
+use super::entity_refs::{named_outside, with_named};
 use super::file::{check_save_format, encoding_of, file_with, SceneFileReadError};
 use super::record::ReportEntry;
 use super::scene_record::{ImprintRecord, SceneRecord};
@@ -95,16 +96,38 @@ pub fn capture_save_reporting(
     below: &SceneRecord,
     stamps: &dyn StampSource,
 ) -> Result<(SaveRecord, Vec<ReportEntry>), SaveError> {
+    capture_save_among(world, level, below, stamps, None)
+}
+
+/// Returns a game save as [`capture_save_reporting`] does, the entities outside `world` that its
+/// values name written as `elsewhere` knows them.
+pub(super) fn capture_save_among(
+    world: &World,
+    level: AssetUUID,
+    below: &SceneRecord,
+    stamps: &dyn StampSource,
+    elsewhere: Option<&Elsewhere<'_>>,
+) -> Result<(SaveRecord, Vec<ReportEntry>), SaveError> {
+    // A name of the level no one answers to is nothing on both sides: no change the game made.
+    let mut outside = Vec::new();
+    let mut level_read = Cow::Borrowed(below);
+    if let Some(elsewhere) = elsewhere {
+        outside = named_outside(below);
+        outside.retain(|id| elsewhere.knows(*id));
+    }
+    if !outside.is_empty() {
+        level_read.to_mut().entities.extend(&outside);
+    }
     // Read as the running world declares its components: a component only
     // redeclared since the level was saved is not a change the game made.
     // Nothing is loaded from it, so the reading's report is not needed.
     let declared = declarations_of(world);
-    let read = scene_as_world(below, &declared).map_err(|failure| SaveError::Base(failure.message));
-    let read = read?;
+    let read = scene_as_world(&level_read, &declared);
+    let read = read.map_err(|failure| SaveError::Base(failure.message))?;
     let mut report = Vec::new();
     let mut sheet = Sheet::between_worlds(
-        WorldSide::level(&read)?,
-        WorldSide::playing(world, &mut report)?,
+        WorldSide::level(&read, &outside)?,
+        WorldSide::playing(world, elsewhere, &mut report)?,
         &declared,
     )?;
     sheet.leave_in_place(&report);
@@ -131,12 +154,8 @@ pub(super) fn sheet_between(
     left_out: &[ReportEntry],
 ) -> Result<Sheet, SaveError> {
     let read = |record: &SceneRecord| {
-        let mut among = record.entities.clone();
-        let listed: HashSet<PersistentId> = among.iter().copied().collect();
-        let named = referenced(record).into_iter();
-        among.extend(named.filter(|id| !listed.contains(id)));
         // Read only to compare: what reading it adapted is not reported.
-        as_read(record, among, Kept::Game, &now.declared)
+        as_read(record, with_named(record), Kept::Game, &now.declared)
             .map(|(read, _)| SceneRecord {
                 entities: record.entities.clone(),
                 ..read
@@ -172,8 +191,18 @@ pub fn compose_reporting(
     save: &SaveRecord,
     stamps: &dyn StampSource,
 ) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
+    compose_among(below, save, stamps, &[])
+}
+
+/// Does [`compose_reporting`], the values of `below` naming the entities of `outside` too.
+pub(super) fn compose_among(
+    below: &SceneRecord,
+    save: &SaveRecord,
+    stamps: &dyn StampSource,
+    outside: &[PersistentId],
+) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
     if save.imprints.is_empty() {
-        return save.sheet.read_over(below);
+        return save.sheet.read_over(below, outside);
     }
     let made = SceneRecord {
         imprints: save.imprints.clone(),
@@ -184,7 +213,7 @@ pub fn compose_reporting(
         drawn,
         ..save.sheet.clone()
     };
-    let (record, disagreed) = sheet.read_over(below)?;
+    let (record, disagreed) = sheet.read_over(below, outside)?;
     let report = about_what_loads(&record, said.into_iter().chain(disagreed));
     Ok((record, report))
 }

@@ -102,6 +102,11 @@ impl GameWorld {
         self.world.zone_of(entity)
     }
 
+    /// Returns whether `entity` is of a zone left: it is back under the same id with its zone.
+    pub fn is_asleep(&self, entity: EntityId) -> bool {
+        self.world.is_asleep(entity)
+    }
+
     /// Moves `entity` and all beneath it to `zone`, to the game itself for `None`.
     ///
     /// Returns `false`, moving nothing, for a dead entity, one under a parent of another

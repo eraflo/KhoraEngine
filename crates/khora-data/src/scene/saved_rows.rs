@@ -24,7 +24,7 @@ use super::capture::{SaveError, Saved, SessionValues};
 use super::component_registration::{ComponentRegistration, Kept};
 use super::declared::is_saved_declared;
 use super::record::{EntityRef, RecordError, ReferenceWriter, ReportEntry, ReportKind};
-use crate::ecs::{AnyVec, ComponentKey, Parent, World};
+use crate::ecs::{AnyVec, ComponentKey, Member, Parent, World};
 
 /// The rows of a world a capture reads, each written alone.
 pub(super) struct SavedRows<'w> {
@@ -33,7 +33,7 @@ pub(super) struct SavedRows<'w> {
     pages: Vec<Vec<Saved<'w>>>,
     /// The entity whose parent is left out: a subtree lands wherever it is made.
     root: Option<EntityId>,
-    inside: InsideOnly,
+    references: References<'w>,
 }
 
 impl<'w> SavedRows<'w> {
@@ -47,25 +47,36 @@ impl<'w> SavedRows<'w> {
         root: Option<EntityId>,
         kept: Kept,
     ) -> Result<(Self, Vec<PersistentId>), SaveError> {
-        let mut inside = InsideOnly {
-            ids: HashMap::with_capacity(entities.len()),
-            session_only: false,
-        };
+        let mut inside = HashMap::with_capacity(entities.len());
         let mut ids = Vec::with_capacity(entities.len());
         for &entity in entities {
             let id = world
                 .persistent_id(entity)
                 .ok_or(SaveError::NoSuchEntity(entity))?;
-            inside.ids.insert(entity, id);
+            inside.insert(entity, id);
             ids.push(id);
         }
         let rows = Self {
             world,
             pages: saved_pages(world, kept),
             root,
-            inside,
+            references: References {
+                inside,
+                outside: None,
+                is_tie: false,
+                session_only: false,
+            },
         };
         Ok((rows, ids))
+    }
+
+    /// Has an entity not captured be written as who `outside` says it is, where a value names it.
+    pub(super) fn naming(
+        mut self,
+        outside: impl Fn(EntityId) -> Option<PersistentId> + 'w,
+    ) -> Self {
+        self.references.outside = Some(Box::new(outside));
+        self
     }
 
     /// Returns what page `page_id` has to save, sorted by name.
@@ -75,7 +86,7 @@ impl<'w> SavedRows<'w> {
 
     /// Returns the identity of `entity`, if it is among those captured.
     pub(super) fn id_of(&self, entity: EntityId) -> Option<PersistentId> {
-        self.inside.ids.get(&entity).copied()
+        self.references.inside.get(&entity).copied()
     }
 
     /// Writes with `write` what `entity`'s row `row` of page `page_id` has to save, into `written`.
@@ -100,10 +111,9 @@ impl<'w> SavedRows<'w> {
         // A save keeps the state play resumes from where there is something to
         // resume; a reading of a save already made keeps all it holds.
         let saving = matches!(session, SessionValues::LeftOut(_));
-        let parent = ComponentKey::Rust(TypeId::of::<Parent>());
         let page = &self.world.storage.pages[page_id];
         for saved in &self.pages[page_id] {
-            if Some(entity) == self.root && saved.key() == parent {
+            if Some(entity) == self.root && saved.key() == ComponentKey::of::<Parent>() {
                 continue;
             }
             if saving && !saved.is_resumed_by(self.world, entity) {
@@ -113,18 +123,20 @@ impl<'w> SavedRows<'w> {
             let Some((column, value_row)) = page.cell(saved.key(), row) else {
                 continue;
             };
-            self.inside.session_only = false;
-            let value = write(*saved, column, value_row, &mut self.inside).map_err(|error| {
+            let references = &mut self.references;
+            references.is_tie = is_tie(saved.key());
+            references.session_only = false;
+            let value = write(*saved, column, value_row, references).map_err(|error| {
                 SaveError::Component {
                     component: saved.name().to_owned(),
                     error,
                 }
             })?;
             if let (true, SessionValues::LeftOut(left_out)) =
-                (self.inside.session_only, &mut *session)
+                (self.references.session_only, &mut *session)
             {
                 left_out.push(ReportEntry {
-                    entity: self.inside.ids.get(&entity).copied(),
+                    entity: self.id_of(entity),
                     component: Some(saved.name().to_owned()),
                     path: String::new(),
                     kind: ReportKind::NotSaved,
@@ -164,18 +176,29 @@ fn saved_pages(world: &World, kept: Kept) -> Vec<Vec<Saved<'_>>> {
     pages.collect()
 }
 
-/// Writes an entity the capture holds by its identity, any other as outside.
-struct InsideOnly {
-    ids: HashMap<EntityId, PersistentId>,
+/// Returns whether component `key` ties an entity to one it is loaded with, its parent or the
+/// root of its imprint: what it names outside a capture is nothing.
+pub(super) fn is_tie(key: ComponentKey) -> bool {
+    key == ComponentKey::of::<Parent>() || key == ComponentKey::of::<Member>()
+}
+
+/// Writes an entity the capture holds by its identity, any other as `outside` says it is.
+struct References<'w> {
+    inside: HashMap<EntityId, PersistentId>,
+    /// Who the others are: no one without it.
+    outside: Option<Box<dyn Fn(EntityId) -> Option<PersistentId> + 'w>>,
+    /// Whether the value being written ties its entity to one it is loaded with.
+    is_tie: bool,
     /// Whether the value last written holds what only this session holds.
     session_only: bool,
 }
 
-impl ReferenceWriter for InsideOnly {
+impl ReferenceWriter for References<'_> {
     fn write_entity(&mut self, entity: EntityId) -> EntityRef {
-        self.ids
-            .get(&entity)
-            .map_or(EntityRef::Outside, |id| EntityRef::Id(*id))
+        let inside = self.inside.get(&entity).copied();
+        let outside = self.outside.as_ref().filter(|_| !self.is_tie);
+        let id = inside.or_else(|| outside?(entity));
+        id.map_or(EntityRef::Outside, EntityRef::Id)
     }
 
     fn write_session_only(&mut self) {

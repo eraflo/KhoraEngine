@@ -63,7 +63,7 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::saving::{GameSaveRequest, GameSaving};
-use khora_data::scene::{FollowRequest, NoStamps, PreparedFollow, ZoneSheetRequest};
+use khora_data::scene::{FollowRequest, NoStamps, PreparedFollow, SleepSweep, ZoneSheetRequest};
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 use khora_lanes::loading::LOADING;
@@ -227,7 +227,7 @@ impl GameSaving for IdleSaving {
     fn save(&self, _request: GameSaveRequest) {}
 }
 
-/// Installs in `runtime` idle channels of GPU copies, follows, zones' sheets and game saves,
+/// Installs in `runtime` idle channels of GPU copies, follows, zones' sheets, searches and game saves,
 /// and who writes the saves: the family's lanes read them whatever kind of load a test files.
 fn install_idle_copies_follows_and_saves(runtime: &mut Runtime) {
     runtime
@@ -239,6 +239,9 @@ fn install_idle_copies_follows_and_saves(runtime: &mut Runtime) {
     runtime
         .resources
         .insert(Channel::<ZoneSheetRequest>::bounded(8, WhenFull::Reject));
+    runtime
+        .resources
+        .insert(Channel::<SleepSweep>::bounded(1, WhenFull::Reject));
     runtime
         .resources
         .insert(Arc::new(IdleSaving) as Arc<dyn GameSaving>);
@@ -586,6 +589,7 @@ fn the_loading_family_reads_the_pipeline_system_through_the_gpu_copies_kind() {
         TypeId::of::<Channel<FollowRequest>>(),
         TypeId::of::<Channel<GameSaveRequest>>(),
         TypeId::of::<Channel<ZoneSheetRequest>>(),
+        TypeId::of::<Channel<SleepSweep>>(),
         TypeId::of::<Channel<CompileRequest>>(),
         TypeId::of::<Channel<DecodeRequest>>(),
         TypeId::of::<Channel<CopyRequest<Gpu>>>(),

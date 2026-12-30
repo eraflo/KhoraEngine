@@ -52,7 +52,7 @@ impl Bringing {
                 log::error!("an entity to make has an id, {entity:?}, that was not held for it");
                 continue;
             }
-            if world.entity_with_id(id).is_none() {
+            if world.holder_of(id).is_none() {
                 world.set_persistent_id(entity, id);
             } else {
                 world.assign_created_id(entity);

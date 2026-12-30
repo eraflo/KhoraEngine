@@ -27,6 +27,7 @@ pub mod capture;
 mod commit;
 pub mod declared;
 mod declared_cells;
+mod elsewhere;
 pub mod encoding;
 mod entity_refs;
 pub mod file;
@@ -56,6 +57,7 @@ pub mod snapshot;
 mod staged_declared;
 mod staged_value;
 pub mod stamp;
+mod ties;
 pub mod zone;
 
 pub use component_registration::*;
@@ -93,4 +95,4 @@ pub use stamp::{
     HeldStamps, ImprintOf, LaidStamps, NoStamps, PreparedFollow, StampApply, StampAsset,
     StampCatalog, StampLibrary, StampRevisions, StampSource,
 };
-pub use zone::{prepare_zone_with, ZoneOpening, ZoneSheet, ZoneSheetRequest};
+pub use zone::{prepare_zone_with, SleepSweep, ZoneOpening, ZoneSheet, ZoneSheetRequest};

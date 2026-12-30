@@ -188,7 +188,7 @@ impl ReferenceWriter for Named<'_, '_> {
             return EntityRef::Outside;
         }
         self.world
-            .persistent_id(entity)
+            .identity_even_asleep(entity)
             .map_or(EntityRef::Outside, |id| EntityRef::Id(self.naming.here(id)))
     }
 }
@@ -227,7 +227,9 @@ impl ReferenceReader for Resolving<'_, '_> {
         let EntityRef::Id(id) = reference else {
             return Ok(self.nowhere);
         };
-        if let Some(entity) = self.entity(id) {
+        // One asleep hangs from nothing and takes no value, but may be named.
+        let asleep = || self.world.sleeper_known_as(self.naming.there(id));
+        if let Some(entity) = self.entity(id).or_else(asleep) {
             return Ok(entity);
         }
         let (entity, component) = self.current.clone().unzip();

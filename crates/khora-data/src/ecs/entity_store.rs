@@ -34,7 +34,7 @@ pub(crate) struct EntityStore {
     /// Indices held back for a load: not alive, not on the free list, so
     /// neither a spawn nor a recycle can hand them out.
     reserved: DomainBitset,
-    /// Indices of entities destroyed that a photo laid on the world holds alive:
+    /// Indices let go of that a photo laid on the world holds, alive or asleep:
     /// given to no one, so going back to it finds their ids free.
     parked: Vec<u32>,
     /// How many slots hold a live entity.
@@ -45,10 +45,13 @@ pub(crate) struct EntityStore {
     active: ZoneNumber,
     /// The zones its entities are of, and how many each holds.
     zones: ZoneTable,
-    /// The entities of each zone taken out and not back, by the number of that taking out.
+    /// The entities asleep, sorted by index: those of each zone taken out and not back, by
+    /// the number of that taking out.
     ///
-    /// Not alive and on no list, so their ids are given to no one.
+    /// Not alive and on no other list, so their ids are given to no one.
     out: BTreeMap<u64, Arc<[EntityId]>>,
+    /// The indices of those entities.
+    asleep: DomainBitset,
 }
 
 impl EntityStore {
@@ -63,6 +66,7 @@ impl EntityStore {
             active: ZoneNumber::default(),
             zones: ZoneTable::default(),
             out: BTreeMap::new(),
+            asleep: DomainBitset::new(),
         }
     }
 
@@ -251,16 +255,39 @@ impl EntityStore {
         self.alive
     }
 
-    /// Returns whether slot `index` holds a live entity.
-    fn lives_at(&self, index: u32) -> bool {
+    /// Returns whether slot `index` holds an entity alive or asleep.
+    fn holds(&self, index: u32) -> bool {
         let slot = self.entities.get(index as usize);
-        slot.is_some_and(|(_, metadata)| metadata.is_some())
+        let is_alive = slot.is_some_and(|(_, metadata)| metadata.is_some());
+        is_alive || self.asleep.is_set(index)
     }
 
-    /// Brings back the entities `photo`, taken of this store, holds, under their ids.
+    /// Returns whether `id` is of a zone taken out, kept for when the zone comes back.
+    pub(crate) fn is_asleep(&self, id: EntityId) -> bool {
+        let slot = self.entities.get(id.index as usize);
+        self.asleep.is_set(id.index) && slot.is_some_and(|(held, _)| *held == id)
+    }
+
+    /// Returns how many entities are asleep.
+    pub(crate) fn asleep(&self) -> usize {
+        self.out.values().map(|entities| entities.len()).sum()
+    }
+
+    /// Returns the entities asleep since the taking out `number`, sorted by index.
+    pub(crate) fn asleep_under(&self, number: u64) -> Option<&Arc<[EntityId]>> {
+        self.out.get(&number)
+    }
+
+    /// Returns the number of each taking out that left some asleep.
+    pub(crate) fn asleep_numbers(&self) -> Vec<u64> {
+        self.out.keys().copied().collect()
+    }
+
+    /// Brings back the entities `photo`, taken of this store, holds, under their ids: alive
+    /// or asleep, as they were.
     ///
-    /// Those made since are gone, their ids never given again. Ids held back stay so, and
-    /// those of a zone out both then and now. `below` are the photos laid before this one.
+    /// Those made since are gone, their ids never given again. Ids held back for a load stay
+    /// so. `below` are the photos laid before this one.
     pub(crate) fn put_back<'p>(
         &mut self,
         photo: &EntityStore,
@@ -273,30 +300,33 @@ impl EntityStore {
                     debug_assert_eq!(slot.0, *id, "a parked index was given away");
                     *slot = (*id, Some(*metadata));
                 }
-                _ if slot.1.take().is_some() => gone.push(index as u32),
-                _ => {}
+                _ => {
+                    let was_alive = slot.1.take().is_some();
+                    if was_alive && !photo.asleep.is_set(index as u32) {
+                        gone.push(index as u32);
+                    }
+                }
             }
         }
-        self.parked.retain(|index| !photo.lives_at(*index));
+        self.parked.retain(|index| !photo.holds(*index));
         self.alive = photo.alive;
         self.active = photo.active;
         self.zones.clone_from(&photo.zones);
-        let taken_since = |number: &u64| !photo.out.contains_key(number);
-        for (_, entities) in self.out.extract_if(.., |number, _| taken_since(number)) {
-            let entities = entities.iter().map(|entity| entity.index);
-            gone.extend(entities.filter(|index| !photo.lives_at(*index)));
-        }
+        let fell_asleep = self.asleep.indices();
+        gone.extend(fell_asleep.filter(|index| !photo.holds(*index)));
+        self.out.clone_from(&photo.out);
+        self.asleep.clone_from(&photo.asleep);
         self.let_go(gone, below);
     }
 
-    /// Frees the indices `gone`, or parks those that a photo of `laid` holds alive.
+    /// Frees the indices `gone`, or parks those that a photo of `laid` holds.
     fn let_go<'p>(
         &mut self,
         gone: impl IntoIterator<Item = u32>,
         laid: impl Iterator<Item = &'p EntityStore> + Clone,
     ) {
         for index in gone {
-            if laid.clone().any(|photo| photo.lives_at(index)) {
+            if laid.clone().any(|photo| photo.holds(index)) {
                 self.parked.push(index);
             } else {
                 self.freed_entities.push(index);
@@ -304,20 +334,16 @@ impl EntityStore {
         }
     }
 
-    /// Takes `entities`, all those of `zone`, out of life, their ids held back under `number`.
+    /// Puts `entities`, all those of `zone`, sorted by index, to sleep under `number`.
     pub(crate) fn take_out(&mut self, number: u64, zone: ZoneId, entities: Arc<[EntityId]>) {
         for entity in &*entities {
             self.entities[entity.index as usize].1 = None;
+            self.asleep.set(entity.index);
         }
         self.alive -= entities.len();
         let zone = self.zones.number(Some(zone));
         self.zones.lose(zone, entities.len());
         self.out.insert(number, entities);
-    }
-
-    /// Returns whether the ids taken out under `number` are held back still.
-    pub(crate) fn is_out(&self, number: u64) -> bool {
-        self.out.contains_key(&number)
     }
 
     /// Brings back to life the entities taken out of `zone` under `number`, at `rows`.
@@ -333,18 +359,38 @@ impl EntityStore {
         self.zones.gain(zone, rows.len());
         for (entity, locations) in rows {
             self.entities[entity.index as usize].1 = Some(EntityMetadata { locations, zone });
+            self.asleep.clear(entity.index);
         }
     }
 
-    /// Gives back the ids held back under `number`; one a photo of `laid` holds alive waits
-    /// for it.
-    pub(crate) fn forget_out<'p>(
+    /// Gives back the ids asleep under `number` that `is_let_go` says, and returns them; one a
+    /// photo of `laid` holds waits for it.
+    pub(crate) fn let_sleepers_go<'p>(
         &mut self,
         number: u64,
+        is_let_go: impl Fn(&EntityId) -> bool,
         laid: impl Iterator<Item = &'p EntityStore> + Clone,
-    ) {
-        if let Some(entities) = self.out.remove(&number) {
-            self.let_go(entities.iter().map(|entity| entity.index), laid);
+    ) -> Vec<EntityId> {
+        let Some(entities) = self.out.remove(&number) else {
+            return Vec::new();
+        };
+        let (gone, kept): (Vec<_>, Vec<_>) = entities.iter().copied().partition(is_let_go);
+        if !kept.is_empty() {
+            self.out.insert(number, kept.into());
+        }
+        for entity in &gone {
+            self.asleep.clear(entity.index);
+        }
+        self.let_go(gone.iter().map(|entity| entity.index), laid);
+        gone
+    }
+
+    /// Holds back, for a load to bring to life, all the entities asleep under `number`.
+    pub(crate) fn wake(&mut self, number: u64) {
+        let entities = self.out.remove(&number);
+        for entity in entities.iter().flat_map(|entities| entities.iter()) {
+            self.asleep.clear(entity.index);
+            self.reserved.set(entity.index);
         }
     }
 
@@ -353,14 +399,14 @@ impl EntityStore {
         !self.parked.is_empty()
     }
 
-    /// Frees the indices parked for a photo forgotten, but those one of `laid` holds alive.
+    /// Frees the indices parked for a photo forgotten, but those one of `laid` holds.
     pub(crate) fn unpark<'p>(&mut self, laid: impl Iterator<Item = &'p EntityStore> + Clone) {
         let parked = std::mem::take(&mut self.parked);
         self.let_go(parked, laid);
     }
 
     /// Kills the live entity `id` and returns its metadata; its index is freed, or parked
-    /// when a photo of `laid`, those laid on the world, holds the entity alive.
+    /// when a photo of `laid`, those laid on the world, holds the entity.
     ///
     /// `None`, changing nothing, when `id` names no live entity.
     pub fn despawn<'p, L>(&mut self, id: EntityId, laid: L) -> Option<EntityMetadata>

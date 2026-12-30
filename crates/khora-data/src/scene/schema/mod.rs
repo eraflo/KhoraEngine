@@ -43,6 +43,8 @@ use std::fmt;
 
 use serde::de::DeserializeOwned;
 
+use super::record::ENTITY_NAME;
+
 pub use asset_path::AssetPath;
 pub use asset_step::AssetStep;
 pub(crate) use container::Container;
@@ -118,6 +120,11 @@ impl Schema {
         self.containers
             .values()
             .any(|container| matches!(container, Container::Own { .. }))
+    }
+
+    /// Returns whether a value of the type can name an entity, at any depth.
+    pub(super) fn names_entities(&self) -> bool {
+        self.containers.keys().any(|key| key.0 == ENTITY_NAME)
     }
 }
 

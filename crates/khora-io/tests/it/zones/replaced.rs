@@ -27,7 +27,7 @@ const WOOD: &str = "levels/wood.kscene";
 const TOWN: &str = "levels/town.kscene";
 
 /// Returns a game saved over a level of its own, in which "Loot" was made.
-fn saved_game() -> LoadKind {
+pub(super) fn saved_game() -> LoadKind {
     let service = SerializationService::new();
     let level = asset("levels/house.kscene");
     let mut world = World::new();

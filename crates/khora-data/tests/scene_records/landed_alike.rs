@@ -20,7 +20,9 @@ use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::ZoneId;
-use khora_data::ecs::{AudioListener, Light, Name, Parent, SemanticDomain, Transform, Traveller};
+use khora_data::ecs::{
+    AudioListener, EntityDirectory, Light, Name, Parent, SemanticDomain, Transform, Traveller,
+};
 use khora_data::scene::snapshot::{prepare_snapshot, prepare_snapshot_with};
 use khora_data::scene::{
     capture_save, compose, prepare, prepare_game, prepare_game_with, prepare_with,
@@ -217,6 +219,7 @@ fn an_opening_prepared_off_the_frame_lands_as_one_prepared_on_it() {
             file: &file,
             sheet: None,
             had: &BTreeSet::new(),
+            directory: &EntityDirectory::default(),
         };
         let (load, _) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
         load

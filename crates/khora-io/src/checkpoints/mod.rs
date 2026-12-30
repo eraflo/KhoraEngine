@@ -281,7 +281,7 @@ impl CheckpointHub {
         }
         let loads = self.loads.as_ref();
         let is_pending = |ticket| loads.is_some_and(|loads| loads.is_pending(ticket));
-        let left_since = self.zones.go_back(zones, is_pending);
+        self.zones.go_back(zones, is_pending);
         // What was sent since belongs to no moment any more.
         if let Some(runtime) = runtime {
             discard_session_mail(runtime);
@@ -297,7 +297,6 @@ impl CheckpointHub {
                 report.lost.len()
             );
         }
-        left_since.forget(world);
     }
 }
 

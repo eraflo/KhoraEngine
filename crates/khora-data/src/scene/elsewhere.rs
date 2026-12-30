@@ -1,0 +1,104 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The entities outside a zone that its values name, by who they are.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use khora_core::ecs::entity::EntityId;
+use khora_core::ecs::PersistentId;
+
+use crate::ecs::{EntityDirectory, Sleepers};
+
+/// A name read or written, and the entity it was then.
+pub(super) type Named = (PersistentId, Option<EntityId>);
+
+/// The travellers a sheet names, by that name, each with its identity as the zone was left.
+///
+/// One called otherwise since is found by it all the same.
+pub(super) type Bearers = Arc<BTreeMap<PersistentId, PersistentId>>;
+
+/// The entities outside a zone, as its values name them, and those they named.
+pub(super) struct Elsewhere<'d> {
+    directory: &'d EntityDirectory,
+    /// The zone's own, asleep.
+    own: Option<&'d Sleepers>,
+    bearers: Bearers,
+    named: RefCell<BTreeMap<PersistentId, Option<EntityId>>>,
+}
+
+impl<'d> Elsewhere<'d> {
+    /// Creates what is outside the zone whose own entities are `own` and whose sheet names
+    /// `bearers`, naming no one yet.
+    pub(super) fn of(
+        directory: &'d EntityDirectory,
+        own: Option<&'d Sleepers>,
+        bearers: Bearers,
+    ) -> Self {
+        Self {
+            directory,
+            own,
+            bearers,
+            named: RefCell::default(),
+        }
+    }
+
+    /// Returns whether an entity answers to `id`.
+    pub(super) fn knows(&self, id: PersistentId) -> bool {
+        self.directory.entity(id).is_some()
+    }
+
+    /// Returns what `entity` is known by, noted as named.
+    pub(super) fn id_of(&self, entity: EntityId) -> Option<PersistentId> {
+        let id = self.directory.id_of(entity)?;
+        self.named.borrow_mut().insert(id, Some(entity));
+        Some(id)
+    }
+
+    /// Returns the entity known by `id`, noted as named; none for one of the zone itself, which
+    /// is gone with it.
+    pub(super) fn entity(&self, id: PersistentId) -> Option<EntityId> {
+        let mut note = |id| {
+            let entity = self.directory.entity(id);
+            self.named.borrow_mut().insert(id, entity);
+            entity
+        };
+        // The very one named first; another of its name when it is gone.
+        let bearer = self.bearers.get(&id).copied().and_then(&mut note);
+        let entity = bearer.or_else(|| note(id));
+        entity.filter(|entity| !self.is_own(*entity))
+    }
+
+    /// Returns those of `ids` that sleep in the zone, each with the id it sleeps under.
+    pub(super) fn asleep_here<'i>(
+        &'i self,
+        ids: &'i [PersistentId],
+    ) -> impl Iterator<Item = (PersistentId, EntityId)> + 'i {
+        let found = ids
+            .iter()
+            .map(|id| Some((*id, self.directory.entity(*id)?)));
+        found.flatten().filter(|(_, entity)| self.is_own(*entity))
+    }
+
+    /// Returns every entity named, by who it is.
+    pub(super) fn into_named(self) -> Vec<Named> {
+        self.named.into_inner().into_iter().collect()
+    }
+
+    fn is_own(&self, entity: EntityId) -> bool {
+        self.own.is_some_and(|own| own.hold(entity))
+    }
+}

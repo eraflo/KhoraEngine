@@ -22,11 +22,13 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
 use super::component_registration::{Kept, PendingComponent};
+use super::elsewhere::{Bearers, Named};
 use super::load_catalog::LoadCatalog;
 use super::record::LoadReport;
 use super::scene_record::SceneRecord;
 use crate::ecs::{
     ComponentKey, ComponentRegistry, LooseRows, RowsBuilder, RuntimeComponentDecl, SemanticDomain,
+    Sleepers, World,
 };
 
 /// A record read and checked, its entities reserved, nothing added yet.
@@ -37,8 +39,12 @@ use crate::ecs::{
 pub struct Prepared {
     /// Every recorded entity and the id reserved for it, in record order.
     pub(super) entities: Vec<(PersistentId, EntityId)>,
-    /// The id reserved before the load, which giving up does not release.
-    pub(super) given: Option<EntityId>,
+    /// The ids held back before the load, which giving up does not release.
+    pub(super) given: Vec<EntityId>,
+    /// Who its values name that it does not bring, as the world had them.
+    pub(super) named: Vec<Named>,
+    /// The number the entities of the zone it opens sleep under, those given among them.
+    pub(super) wakes: Option<u64>,
     pub(super) rows: Rows,
     /// The declarations the file describes and the world does not have yet:
     /// registered when the load commits, never before.
@@ -52,9 +58,9 @@ pub struct Prepared {
     /// What the load was read from, to prepare it again should the world's
     /// components change before it commits.
     ///
-    /// `None` only for a load committed under the same borrow of the world it
-    /// was prepared with ([`apply`](super::apply::apply), an imprint), which nothing can
-    /// change in between.
+    /// `None` for a load committed under the same borrow of the world it was
+    /// prepared with ([`apply`](super::apply::apply), an imprint), which nothing can
+    /// change in between, and for one [`without_source`](Self::without_source).
     pub(super) source: Option<Source>,
     /// The stamps a snapshot's imprints were laid from.
     pub(super) stamps: Vec<(AssetUUID, SceneRecord)>,
@@ -97,6 +103,26 @@ impl Prepared {
         })
     }
 
+    /// Returns whether each name it bound outside itself says the same entity in `world` still,
+    /// and those it wakes are asleep still.
+    ///
+    /// A load that does not is prepared again as it commits.
+    pub fn binds_as_now(&self, world: &World) -> bool {
+        let still = self.wakes.and_then(|number| world.sleepers(number));
+        let is_asleep = |entity: &EntityId| still.as_ref().is_some_and(|still| still.hold(*entity));
+        let are_asleep = self.wakes.is_none() || self.given.iter().all(is_asleep);
+        are_asleep && world.are_known_as(&self.named)
+    }
+
+    /// Returns the load without what it was read from, which is let go of here, not where it lands.
+    ///
+    /// For a load prepared anew off the frame when the world changed: committed into a world
+    /// that did, it adds nothing.
+    pub fn without_source(mut self) -> Self {
+        self.source = None;
+        self
+    }
+
     /// Returns the load with its pages built, for the frame it lands in only to put them in.
     ///
     /// One that registers a declaration is built as it commits: `catalog` lacks the component.
@@ -125,8 +151,21 @@ impl Prepared {
 pub(super) enum Source {
     /// A record, kept as it keeps its components.
     Record(Arc<SceneRecord>, Kept),
+    /// What a zone opens from.
+    Zone(ZoneRead),
     /// A snapshot file.
     Snapshot(Arc<khora_core::scene::SceneFile>),
+}
+
+/// What a zone opens from, once its sheet is laid over its level.
+#[derive(Clone)]
+pub(super) struct ZoneRead {
+    pub(super) record: Arc<SceneRecord>,
+    pub(super) kept: Kept,
+    /// Its entities asleep.
+    pub(super) sleepers: Option<Sleepers>,
+    /// Whom its sheet names by a name of their own.
+    pub(super) bearers: Bearers,
 }
 
 /// The components of a load's entities, their hierarchy included.

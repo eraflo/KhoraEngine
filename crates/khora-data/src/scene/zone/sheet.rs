@@ -19,17 +19,18 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::AssetUUID;
-use khora_core::ecs::ZoneId;
+use khora_core::ecs::{PersistentId, ZoneId};
 use khora_core::event::Supersedes;
 use khora_core::scene::SceneFile;
 use khora_core::sync::LockExt;
 
 use super::level::ZoneLevel;
-use crate::ecs::{DetachedZone, WorldPhoto};
+use crate::ecs::{DetachedZone, EntityDirectory, Sleepers, World, WorldPhoto};
+use crate::scene::elsewhere::{Bearers, Elsewhere};
 use crate::scene::record::ReportEntry;
+use crate::scene::save::capture_save_among;
 use crate::scene::{
-    capture_save_reporting, read_save_file, read_scene_file, write_save_file, CompactEncoding,
-    SaveRecord, StampSource,
+    read_save_file, read_scene_file, write_save_file, CompactEncoding, SaveRecord, StampSource,
 };
 
 /// How a zone left differs from the level it was opened from.
@@ -38,6 +39,8 @@ use crate::scene::{
 pub struct ZoneSheet {
     zone: ZoneId,
     level: AssetUUID,
+    /// The zone's entities, as they fell asleep.
+    sleepers: Sleepers,
     /// Held by whoever writes it: once, whoever asks. Taken before `state`.
     writing: Mutex<()>,
     // Whole after every write: read through the poison. Never held across a call out.
@@ -48,21 +51,24 @@ impl ZoneSheet {
     /// Creates the sheet of `zone` as it is, over the level `file` holds, known as `level`.
     ///
     /// Nothing is written yet, and no value is copied. `stamps` are those its imprints were
-    /// laid from.
+    /// laid from, and `directory` who the entities outside the zone are.
     pub fn of(
         zone: &DetachedZone,
         level: AssetUUID,
         file: Arc<SceneFile>,
         stamps: Arc<dyn StampSource + Send + Sync>,
+        directory: EntityDirectory,
     ) -> Self {
         let left = Left {
             photo: zone.to_world(),
             file,
             stamps,
+            directory,
         };
         Self {
             zone: zone.zone(),
             level,
+            sleepers: zone.sleepers(),
             writing: Mutex::new(()),
             state: Mutex::new(State::Unwritten {
                 left: Arc::new(left),
@@ -137,6 +143,31 @@ impl ZoneSheet {
         }
     }
 
+    /// Returns the identities of the entities outside the zone that its values name, once written.
+    pub fn elsewhere(&self) -> Vec<PersistentId> {
+        match &*self.state.lock_recovered() {
+            State::Unwritten { .. } => Vec::new(),
+            State::Written(written) => written.elsewhere.clone(),
+        }
+    }
+
+    /// Returns the travellers its values name by their name, once written.
+    pub(super) fn bearers(&self) -> Bearers {
+        match &*self.state.lock_recovered() {
+            State::Unwritten { .. } => Bearers::default(),
+            State::Written(written) => Arc::clone(&written.bearers),
+        }
+    }
+
+    /// Gives `world` back the ids of the zone still asleep.
+    pub fn forget(&self, world: &mut World) {
+        world.let_sleepers_go(self.sleepers.number, |_| true);
+    }
+
+    pub(super) fn sleepers(&self) -> &Sleepers {
+        &self.sleepers
+    }
+
     /// Returns what the sheet holds, written first when it was not.
     ///
     /// # Errors
@@ -157,10 +188,23 @@ impl ZoneSheet {
         let level = read_scene_file(&left.file).map_err(|error| error.to_string())?;
         let level = ZoneLevel::read(&level, self.zone, stamps);
         let (level, _) = level.map_err(|failure| failure.message)?;
-        let save = capture_save_reporting(&left.photo, self.level, &level.of_the_zone(), stamps);
+        let elsewhere = Elsewhere::of(&left.directory, None, Bearers::default());
+        let below = level.of_the_zone();
+        let save = capture_save_among(&left.photo, self.level, &below, stamps, Some(&elsewhere));
         let (save, left_out) = save.map_err(|error| error.to_string())?;
         let file = write_save_file(&save, &CompactEncoding).map_err(|error| error.to_string())?;
-        Ok(Written { file, left_out })
+        let named = elsewhere.into_named().into_iter();
+        let identity = |entity| left.directory.identity_of(entity);
+        let named: Vec<_> = named
+            .filter_map(|(id, entity)| Some((id, identity(entity?)?)))
+            .collect();
+        let bearers = named.iter().copied().filter(|(id, own)| id != own);
+        Ok(Written {
+            file,
+            left_out,
+            bearers: Arc::new(bearers.collect()),
+            elsewhere: named.iter().map(|(_, own)| *own).collect(),
+        })
     }
 }
 
@@ -189,11 +233,16 @@ struct Left {
     /// The level's file, as the zone was opened from it.
     file: Arc<SceneFile>,
     stamps: Arc<dyn StampSource + Send + Sync>,
+    /// Who the entities outside it were.
+    directory: EntityDirectory,
 }
 
 struct Written {
     file: SceneFile,
     left_out: Vec<ReportEntry>,
+    /// The identities of the entities outside the zone that its values name.
+    elsewhere: Vec<PersistentId>,
+    bearers: Bearers,
 }
 
 /// A zone's sheet filed to be written off the frame.
@@ -210,9 +259,9 @@ pub struct ZoneSheetRequest {
 impl Supersedes for ZoneSheetRequest {}
 
 /// Returns what a panic said.
-fn said(panic: &(dyn Any + Send)) -> String {
+pub(super) fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<&str>().map(|why| (*why).to_owned());
     let text = text.or_else(|| panic.downcast_ref::<String>().cloned());
     let text = text.unwrap_or_else(|| "no message".to_owned());
-    format!("writing the zone panicked: {text}")
+    format!("reading a value panicked: {text}")
 }

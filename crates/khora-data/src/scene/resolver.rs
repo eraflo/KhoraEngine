@@ -12,23 +12,26 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a load's references read as: the ids reserved for the entities the
-//! record brings, and nowhere — reported — for any other.
+//! What a load's references read as: the ids of the entities the record brings and
+//! of those it is told of elsewhere, and nowhere — reported — for any other.
 
 use std::collections::HashMap;
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
+use super::elsewhere::Elsewhere;
 use super::loaded::Loaded;
 use super::record::{EntityRef, RecordError, ReferenceReader, ReportEntry, ReportKind};
+use super::saved_rows::is_tie;
 
 /// Resolves the references a record holds to the ids reserved for this load.
-pub(super) struct Resolver<'w, 'r> {
+pub(super) struct Resolver<'r> {
     /// The entity a reference to nothing names.
     pub(super) nowhere: EntityId,
-    pub(super) _world: std::marker::PhantomData<&'w ()>,
     pub(super) reserved: &'r HashMap<PersistentId, EntityId>,
+    /// Who the entities the load does not bring are: no one without it.
+    pub(super) elsewhere: Option<&'r Elsewhere<'r>>,
     /// The entity and component being read, for report entries.
     pub(super) current: Option<(PersistentId, Loaded)>,
     /// The entity the last reference read was bound to, if the load brings
@@ -39,12 +42,17 @@ pub(super) struct Resolver<'w, 'r> {
     pub(super) session_only: bool,
 }
 
-impl ReferenceReader for Resolver<'_, '_> {
+impl ReferenceReader for Resolver<'_> {
     fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {
         if let EntityRef::Id(id) = reference {
             if let Some(entity) = self.reserved.get(&id) {
                 self.bound = Some(*entity);
                 return Ok(*entity);
+            }
+            let tie = (self.current.as_ref()).is_some_and(|(_, loaded)| is_tie(loaded.key()));
+            let elsewhere = self.elsewhere.filter(|_| !tie);
+            if let Some(entity) = elsewhere.and_then(|elsewhere| elsewhere.entity(id)) {
+                return Ok(entity);
             }
         }
         let (entity, component) = self

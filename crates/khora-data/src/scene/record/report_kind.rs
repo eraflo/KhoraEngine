@@ -55,8 +55,10 @@ pub enum ReportKind {
         /// What the check says is wrong, naming the value.
         message: String,
     },
-    /// The load added nothing: it was prepared for another world, or failed
-    /// when prepared again after the world's components changed.
+    /// Nothing was added: of the load, or of one entity.
+    ///
+    /// A load was prepared for another world, or failed when prepared again after the world's
+    /// components changed. What a stamp brings an entity was not, it being away with its zone.
     NotLoaded {
         /// Why it could not.
         reason: String,

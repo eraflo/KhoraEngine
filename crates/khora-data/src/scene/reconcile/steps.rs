@@ -14,7 +14,7 @@
 
 //! What separates two states of the same part of a scene.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
@@ -79,6 +79,47 @@ impl Steps {
             && self.taken.is_empty()
             && self.hung.is_empty()
             && self.ordered.is_empty()
+    }
+
+    /// Returns the steps that touch none of the entities `is_away` says, and whom they leave as
+    /// they are for it.
+    ///
+    /// One that would hang from one of those stays where it hangs, or is not made.
+    pub(super) fn but_for(
+        &self,
+        is_away: impl Fn(PersistentId) -> bool,
+    ) -> (Self, BTreeSet<PersistentId>) {
+        let gained: HashSet<PersistentId> = self.gained.iter().copied().collect();
+        let mut unmade = HashSet::new();
+        // Until no more is found: a child may come before its parent.
+        loop {
+            let known = unmade.len();
+            for (id, parent) in &self.hung {
+                let hangs = |parent| is_away(parent) || unmade.contains(&parent);
+                if gained.contains(id) && parent.is_some_and(hangs) {
+                    unmade.insert(*id);
+                }
+            }
+            if unmade.len() == known {
+                break;
+            }
+        }
+        let mut left: BTreeSet<PersistentId> = unmade.iter().copied().collect();
+        let mut is_touched = |id: PersistentId, parent: Option<PersistentId>| {
+            let is_left = |id| is_away(id) || unmade.contains(&id);
+            let is_touched = !is_left(id) && !parent.is_some_and(is_left);
+            if !is_touched {
+                left.insert(id);
+            }
+            is_touched
+        };
+        let mut steps = self.clone();
+        steps.gained.retain(|id| is_touched(*id, None));
+        steps.lost.retain(|id| is_touched(*id, None));
+        steps.given.retain(|(id, ..)| is_touched(*id, None));
+        steps.taken.retain(|(id, _)| is_touched(*id, None));
+        steps.hung.retain(|(id, parent)| is_touched(*id, *parent));
+        (steps, left)
     }
 
     /// Adds what brings the components of `id` from `before` to `after`.

@@ -67,6 +67,7 @@ use khora_script::vm::Program;
 
 mod follows;
 mod saves;
+mod sleep_sweeps;
 mod zone_sheets;
 
 use saves::{install_saves, FakeSaving};

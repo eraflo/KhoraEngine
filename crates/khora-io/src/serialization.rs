@@ -418,6 +418,7 @@ impl SerializationService {
         for entity in old {
             world.despawn(entity);
         }
+        world.forget_sleepers();
         let laid = prepared.take_stamps();
         let report = prepared.commit(world, Identity::Keep).report;
         restore(laid);
@@ -548,6 +549,7 @@ pub fn stamp_catalog(assets: &AssetService) -> std::collections::BTreeSet<AssetU
 
 #[cfg(test)]
 mod tests {
+    use khora_core::ecs::ZoneId;
     use khora_core::renderer::api::gpu_scene::Mesh;
     use khora_data::ecs::{Name, Transform};
     use khora_data::scene::NoStamps;
@@ -737,6 +739,29 @@ mod tests {
             .expect("the scene loads");
 
         assert_eq!(names(&world), ["Hero"]);
+    }
+
+    /// **Replacing a world a zone was left of keeps the scene's identities**: no sleeper of the
+    /// world replaced holds one back.
+    #[test]
+    fn replace_world_with_forgets_who_was_asleep() {
+        let service = SerializationService::new();
+        let mut world = world_of(&["Hero"]);
+        let hero = world.iter_entities().next().expect("alive");
+        let known = world.persistent_id(hero).expect("alive");
+        let file = service
+            .save_world(&world, SerializationGoal::EditorInterchange)
+            .expect("the scene saves");
+        let wood = ZoneId::named("wood");
+        assert!(world.move_to_zone(hero, Some(wood)));
+        drop(world.take_zone_out(wood));
+
+        service
+            .replace_world_with(&file, &mut world, &NoStamps)
+            .expect("the scene loads");
+
+        assert!(world.entity_with_id(known).is_some());
+        assert_eq!(world.asleep_count(), 0);
     }
 
     /// The goal picks the encoding; the format version is the one the

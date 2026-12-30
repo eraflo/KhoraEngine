@@ -39,13 +39,13 @@ use khora_data::scene::loading::{
 use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::{
     prepare_with, prepare_zone_with, FollowRequest, LoadCatalog, LoadFailure, Prepared,
-    SceneRecord, StampRevisions, StampSource, ZoneOpening, ZoneSheetRequest,
+    SceneRecord, SleepSweep, StampRevisions, StampSource, ZoneOpening, ZoneSheetRequest,
 };
 
 use crate::levels::LevelSource;
 use crate::serialization::{SerializationService, SerializationServiceError};
 use crate::systems::scene_intake::land_in_turn;
-use crate::zones::{ZoneHub, ZoneRefused};
+use crate::zones::{Kept, ZoneHub, ZoneRefused};
 
 /// What a scene load filed off the frame came to: what it adapted, or why
 /// it changed nothing.
@@ -96,6 +96,8 @@ pub struct SceneLoadHub {
     zones: Arc<ZoneHub>,
     /// The sheets of the zones left, to be written off the frame.
     sheets: Channel<ZoneSheetRequest>,
+    /// The search for the ids of the zones left that no one names, to be run off the frame.
+    sweeps: Channel<SleepSweep>,
 }
 
 impl SceneLoadHub {
@@ -111,6 +113,8 @@ impl SceneLoadHub {
             revisions,
             zones: Arc::default(),
             sheets: Channel::bounded(LOAD_BACKLOG, WhenFull::Reject),
+            // One is under way at most: another in the channel was given up.
+            sweeps: Channel::bounded(1, WhenFull::DropOldest),
         }
     }
 
@@ -139,7 +143,7 @@ impl SceneLoadHub {
         self.zones.check(zone, level)?;
         self.zones.meet(world);
         let ticket = self.new_ticket();
-        self.zones.begin(zone, level, ticket);
+        self.zones.begin(world, zone, level, ticket);
         let source = SceneSource::Fetch(Arc::new(LevelFetch { levels, level }));
         let kind = LoadKind::Zone {
             zone,
@@ -189,7 +193,18 @@ impl SceneLoadHub {
             // One that cannot be written says so itself.
             let _ = request.sheet.write();
         }
-        self.zones.release_written(world);
+        self.zones.release_written();
+        self.tidy_zones(world);
+        for sweep in self.sweeps.drain() {
+            sweep.run();
+        }
+        self.tidy_zones(world);
+    }
+
+    /// Gives `world` back the ids of the zones left that no one names, once they are many.
+    pub(crate) fn tidy_zones(&self, world: &mut World) {
+        let is_loading = !self.tickets.lock_recovered().pending.is_empty();
+        self.zones.tidy(world, is_loading, &self.sweeps);
     }
 
     /// Files `kind` to be loaded into `world`, and returns the ticket its outcome lands under.
@@ -430,12 +445,17 @@ impl SceneLoadHub {
             }
             LoadKind::Zone { zone, source, .. } => {
                 let file = Arc::new(read(source)?);
-                let (sheet, had) = self.zones.kept(*zone);
+                let Kept {
+                    sheet,
+                    met,
+                    directory,
+                } = self.zones.kept(*zone);
                 let opening = ZoneOpening {
                     zone: *zone,
                     file: &file,
                     sheet: sheet.as_deref(),
-                    had: &had,
+                    had: &met,
+                    directory: &directory,
                 };
                 let prepared = prepare_zone_with(catalog, hold, opening, stamps);
                 let prepared = prepared.map_err(SerializationServiceError::LoadFailed)?;
@@ -482,7 +502,9 @@ impl SceneLoading for SceneLoadHub {
         // A fetch or a decoder that panics fails this load alone: its outcome
         // is filed, so the loads filed after it are not held back for it.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.prepare(&request, &target.catalog, hold)
+            let (load, left_out) = self.prepare(&request, &target.catalog, hold)?;
+            // Turned down at the boundary, it is prepared again from its request.
+            Ok((load.without_source(), left_out))
         }))
         .unwrap_or_else(|panic| {
             let why = panic
@@ -568,8 +590,8 @@ fn failed(message: String) -> LoadFailure {
 ///
 /// The hub is held as `Arc<SceneLoadHub>` for the hosts that file loads. With it come
 /// the [`StampRevisions`] its loads lay imprints from, a host's own when it installed one,
-/// and the channels their follows and the sheets of the zones left are filed on. Replaces
-/// nothing installed.
+/// and the channels their follows, the sheets of the zones left and the searches of their ids
+/// are filed on. Replaces nothing installed.
 pub fn install_scene_loading(runtime: &mut Runtime) {
     if runtime.resources.get::<Arc<SceneLoadHub>>().is_some() {
         return;
@@ -580,6 +602,7 @@ pub fn install_scene_loading(runtime: &mut Runtime) {
     runtime.resources.insert(follows);
     let hub = Arc::new(SceneLoadHub::new(revisions));
     runtime.resources.insert(hub.sheets.clone());
+    runtime.resources.insert(hub.sweeps.clone());
     runtime.resources.insert(hub.requests.clone());
     let loading: Arc<dyn SceneLoading> = Arc::clone(&hub) as Arc<dyn SceneLoading>;
     runtime.resources.insert(loading);

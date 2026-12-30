@@ -126,6 +126,9 @@ impl Differences {
     /// Reads what `world` holds of what the two records differ on, and all the entities
     /// in `whole` hold.
     ///
+    /// One asleep is there as the first record has it, but for where it hangs: a zone never
+    /// leaves with half a branch.
+    ///
     /// # Errors
     /// A value cannot be written down.
     pub(super) fn now(
@@ -134,10 +137,23 @@ impl Differences {
         naming: &Naming<'_>,
         whole: &HashSet<PersistentId>,
     ) -> Result<Rows, LoadFailure> {
-        match self.moves {
-            true => whole_rows(world, naming, &self.touched, whole),
-            false => touched_rows(world, naming, &self.touched),
+        let mut rows = match self.moves {
+            true => whole_rows(world, naming, &self.touched, whole)?,
+            false => touched_rows(world, naming, &self.touched)?,
+        };
+        if world.asleep_count() == 0 {
+            return Ok(rows);
         }
+        let ids = self.touched.iter().map(|(id, _)| *id);
+        let asleep: HashSet<PersistentId> = ids.filter(|id| naming.is_asleep(*id, world)).collect();
+        let from = self.from.with_whole(whole, &self.records.0);
+        let from = from.without_parents(&asleep);
+        let mut held = from.by_entity();
+        for id in asleep {
+            rows.0
+                .push((id, held.remove(&id).unwrap_or_default().to_vec()));
+        }
+        Ok(rows)
     }
 }
 

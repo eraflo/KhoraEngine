@@ -42,6 +42,10 @@ impl Typing {
         }
     }
 
+    pub(super) fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
     /// Returns `value`, held at `path`, as a record writer writes it.
     ///
     /// What the schema does not tell stays as it is: a place it does not have, a

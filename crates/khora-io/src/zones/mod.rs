@@ -20,22 +20,25 @@
 mod known;
 mod refused;
 mod state;
+mod tidying;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ZoneId};
+use khora_core::event::Channel;
 use khora_core::scene::SceneFile;
 use khora_core::sync::LockExt;
-use khora_data::ecs::{DetachedZone, World};
+use khora_data::ecs::{DetachedZone, EntityDirectory, World};
 use khora_data::scene::loading::LoadTicket;
 use khora_data::scene::{
-    FrozenStamps, Prepared, StampRevisions, StampSource, ZoneSheet, ZoneSheetRequest,
+    FrozenStamps, Prepared, SleepSweep, StampRevisions, StampSource, ZoneSheet, ZoneSheetRequest,
 };
 
 pub(crate) use known::Zones;
 use known::{OpenZone, Opening};
+use tidying::Tidying;
 
 pub use refused::ZoneRefused;
 pub use state::{ZoneStage, ZoneState};
@@ -65,11 +68,18 @@ impl ZoneHub {
         self.state.lock_recovered().zones.check(zone, level)
     }
 
-    /// Notes that `zone` is being opened from `level` by the load of ticket `ticket`.
-    pub(crate) fn begin(&self, zone: ZoneId, level: AssetUUID, ticket: LoadTicket) {
+    /// Notes that `zone` of `world` is being opened from `level` by the load of ticket `ticket`.
+    pub(crate) fn begin(
+        &self,
+        world: &mut World,
+        zone: ZoneId,
+        level: AssetUUID,
+        ticket: LoadTicket,
+    ) {
         let opening = Opening {
             ticket,
             level,
+            directory: world.directory(),
             file: None,
             sheet: None,
         };
@@ -100,11 +110,15 @@ impl ZoneHub {
         self.state.lock_recovered().whole.contains_key(&zone)
     }
 
-    /// Returns what `zone` kept when it was left, and the travellers met.
-    pub(crate) fn kept(&self, zone: ZoneId) -> (Option<Arc<ZoneSheet>>, BTreeSet<PersistentId>) {
+    /// Returns what `zone` is to be opened with.
+    pub(crate) fn kept(&self, zone: ZoneId) -> Kept {
         let state = self.state.lock_recovered();
-        let sheet = state.zones.closed.get(&zone).cloned();
-        (sheet, state.zones.met.clone())
+        let opening = state.zones.opening.get(&zone);
+        Kept {
+            sheet: state.zones.closed.get(&zone).cloned(),
+            met: state.zones.met.clone(),
+            directory: opening.map_or_else(Default::default, |opening| opening.directory.clone()),
+        }
     }
 
     /// Notes the file of the level that the opening of ticket `ticket` read, and the sheet
@@ -127,11 +141,28 @@ impl ZoneHub {
         drop(former);
     }
 
-    /// Returns whether `prepared` opens `zone` as it is to open now: over the sheet it has,
-    /// without the travellers met.
-    pub(crate) fn suits(&self, zone: ZoneId, prepared: &Prepared) -> bool {
+    /// Returns whether `prepared` opens `zone` in `world` as it is to open now: over the sheet
+    /// it has, without the travellers met, naming whom it did.
+    ///
+    /// One that does not is to be prepared again: it is told who is in `world` now. One that does
+    /// is about to land, and is told no more.
+    pub(crate) fn suits(&self, world: &mut World, zone: ZoneId, prepared: &Prepared) -> bool {
         let state = self.state.lock_recovered();
-        state.zones.is_over_its_sheet(zone) && prepared.opens(zone, &state.zones.met)
+        let is_over = state.zones.is_over_its_sheet(zone);
+        let suits = is_over && prepared.opens(zone, &state.zones.met);
+        drop(state);
+        let suits = suits && prepared.binds_as_now(world);
+        let directory = if suits {
+            EntityDirectory::default()
+        } else {
+            world.directory()
+        };
+        let mut state = self.state.lock_recovered();
+        let opening = state.zones.opening.get_mut(&zone);
+        let former = opening.map(|opening| std::mem::replace(&mut opening.directory, directory));
+        drop(state);
+        drop(former);
+        suits
     }
 
     /// Notes the travellers of `world`: none of them is brought by a level again.
@@ -147,26 +178,30 @@ impl ZoneHub {
     pub(crate) fn open(&self, world: &mut World, zone: ZoneId) {
         self.meet(world);
         let mut state = self.state.lock_recovered();
+        let State { zones, tidying, .. } = &mut *state;
         let Zones {
             open,
             closed,
             opening,
             ..
-        } = &mut state.zones;
+        } = zones;
         let opened = opening.remove(&zone);
         let sheet = closed.remove(&zone);
         let is_alone = open.is_empty();
+        // What it brought may name whom nothing did as the search began.
+        let sweep = tidying.sweep.take();
         // One a load read nothing for was put back whole: it notes its file itself.
         if let Some(Opening {
             level,
             file: Some(file),
             ..
-        }) = opened
+        }) = &opened
         {
+            let (level, file) = (*level, Arc::clone(file));
             open.push(OpenZone { zone, level, file });
         }
         drop(state);
-        drop(sheet);
+        drop((opened, sheet, sweep));
         if is_alone && world.active_zone().is_none() {
             world.set_active_zone(Some(zone));
         }
@@ -174,7 +209,8 @@ impl ZoneHub {
 
     /// Puts `zone` back in `world` as it was left, when it is held whole and still fits it.
     ///
-    /// One that does not is let go of: its sheet has what was done in it.
+    /// One that does not is let go of: its sheet has what was done in it, and its entities
+    /// sleep on for it.
     pub(crate) fn put_back_whole(
         &self,
         world: &mut World,
@@ -189,13 +225,11 @@ impl ZoneHub {
         };
         let zone_out = whole.zone;
         // Its imprints stand on the revisions of when it was left.
-        let refused = if whole.revision == revisions.generation() {
-            world.put_zone_in(zone_out).err()
-        } else {
-            Some(zone_out)
+        let is_back = whole.revision == revisions.generation() && {
+            let refused = world.put_zone_in(zone_out);
+            refused.is_ok()
         };
-        if let Some(refused) = refused {
-            world.forget_zone(refused);
+        if !is_back {
             return false;
         }
         let mut state = self.state.lock_recovered();
@@ -232,7 +266,9 @@ impl ZoneHub {
         let left = world.take_zone_out(zone);
         let entities = left.len();
         let stamps = Arc::new(FrozenStamps::of(revisions, stamps));
-        let sheet = Arc::new(ZoneSheet::of(&left, level, Arc::clone(&file), stamps));
+        let directory = world.directory();
+        let sheet = ZoneSheet::of(&left, level, Arc::clone(&file), stamps, directory);
+        let sheet = Arc::new(sheet);
         let whole = Whole {
             zone: left,
             sheet: Arc::clone(&sheet),
@@ -250,15 +286,43 @@ impl ZoneHub {
     }
 
     /// Lets go of the zones held whole whose sheet is written, but those being opened again.
-    pub(crate) fn release_written(&self, world: &mut World) {
+    ///
+    /// Their entities sleep on: the sheet brings them back under their ids.
+    pub(crate) fn release_written(&self) {
         let mut state = self.state.lock_recovered();
-        let State { zones, whole } = &mut *state;
+        let State { zones, whole, .. } = &mut *state;
         let is_done = |zone: &ZoneId, whole: &mut Whole| {
             whole.sheet.is_written() && !zones.opening.contains_key(zone)
         };
-        let done: Vec<Whole> = whole.extract_if(is_done).map(|(_, whole)| whole).collect();
+        let done: Vec<_> = whole.extract_if(is_done).collect();
         drop(state);
-        forget(world, done);
+        drop(done);
+    }
+
+    /// Gives `world` back the ids asleep that the search under way found no one names, and files
+    /// another on `sweeps` once many sleep.
+    ///
+    /// None is begun while a load is in flight, as `is_loading` says, nor before every sheet is
+    /// written: what they hold may name someone.
+    pub(crate) fn tidy(&self, world: &mut World, is_loading: bool, sweeps: &Channel<SleepSweep>) {
+        let mut state = self.state.lock_recovered();
+        let done = state.tidying.sweep.take_if(|sweep| sweep.is_done());
+        drop(state);
+        if let Some(sweep) = done {
+            sweep.give_back(world);
+            self.state.lock_recovered().tidying = Tidying::done(world);
+        }
+        let state = self.state.lock_recovered();
+        if is_loading || !state.tidying.is_due(world) {
+            return;
+        }
+        let sheets: Vec<_> = state.zones.closed.values().cloned().collect();
+        drop(state);
+        if sheets.iter().all(|sheet| sheet.is_written()) {
+            let sweep = SleepSweep::of(world, sheets);
+            sweeps.send(sweep.clone());
+            self.state.lock_recovered().tidying.sweep = Some(sweep);
+        }
     }
 
     /// Forgets every zone of `world` and the travellers met; those being opened still open.
@@ -274,25 +338,27 @@ impl ZoneHub {
         };
         let forgotten = std::mem::replace(&mut state.zones, forgotten);
         let whole = std::mem::take(&mut state.whole);
+        let tidying = std::mem::take(&mut state.tidying);
         drop(state);
-        drop(forgotten);
+        drop((whole, tidying));
         world.set_active_zone(None);
-        forget(world, whole.into_values());
+        for sheet in forgotten.closed.values() {
+            sheet.forget(world);
+        }
     }
 
-    /// Puts the zones back as `then` has them, and returns those left since, held whole:
-    /// to forget once the world went back too.
+    /// Puts the zones back as `then` has them; the world goes back too, who sleeps with it.
     ///
     /// `is_pending` says which loads are in flight: an opening filed since, not landed, stays,
     /// but of a zone that is there then, or was kept over another level.
-    pub(crate) fn go_back(
-        &self,
-        mut then: Zones,
-        is_pending: impl Fn(LoadTicket) -> bool,
-    ) -> LeftSince {
+    pub(crate) fn go_back(&self, mut then: Zones, is_pending: impl Fn(LoadTicket) -> bool) {
         then.opening.retain(|_, opening| is_pending(opening.ticket));
         let mut state = self.state.lock_recovered();
-        let State { zones, whole } = &mut *state;
+        let State {
+            zones,
+            whole,
+            tidying,
+        } = &mut *state;
         for (zone, opening) in std::mem::take(&mut zones.opening) {
             if is_pending(opening.ticket) && then.check(zone, opening.level).is_ok() {
                 then.opening.insert(zone, opening);
@@ -303,23 +369,21 @@ impl ZoneHub {
             let kept = zones.closed.get(zone);
             !kept.is_some_and(|kept| Arc::ptr_eq(kept, &whole.sheet))
         };
-        let since = whole.extract_if(is_left_since);
-        let since: Vec<Whole> = since.map(|(_, whole)| whole).collect();
+        let since: Vec<_> = whole.extract_if(is_left_since).collect();
+        let tidying = std::mem::take(tidying);
         drop(state);
-        drop(undone);
-        LeftSince(since)
+        drop((undone, since, tidying));
     }
 }
 
-/// The zones left since a checkpoint gone back to, still held whole.
-#[must_use]
-pub(crate) struct LeftSince(Vec<Whole>);
-
-impl LeftSince {
-    /// Drops them, their ids given back to `world`.
-    pub(crate) fn forget(self, world: &mut World) {
-        forget(world, self.0);
-    }
+/// What a zone is opened with.
+pub(crate) struct Kept {
+    /// What it kept when it was left, if it was.
+    pub(crate) sheet: Option<Arc<ZoneSheet>>,
+    /// The travellers met.
+    pub(crate) met: BTreeSet<PersistentId>,
+    /// Who the entities of the world are.
+    pub(crate) directory: EntityDirectory,
 }
 
 /// What the lock holds.
@@ -328,6 +392,7 @@ struct State {
     zones: Zones,
     /// The zones left whose sheet is not written yet, or that are being opened again.
     whole: HashMap<ZoneId, Whole>,
+    tidying: Tidying,
 }
 
 /// A zone left, held as it was.
@@ -338,11 +403,4 @@ struct Whole {
     file: Arc<SceneFile>,
     /// The generation of the stamps' revisions when it was left.
     revision: u64,
-}
-
-/// Drops `zones`, their ids given back to `world`.
-fn forget(world: &mut World, zones: impl IntoIterator<Item = Whole>) {
-    for whole in zones {
-        world.forget_zone(whole.zone);
-    }
 }

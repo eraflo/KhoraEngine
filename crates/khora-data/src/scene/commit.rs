@@ -18,8 +18,10 @@
 
 use std::sync::Arc;
 
-use super::apply::{prepare_shared, Applied, Identity, LoadFailure, Prepared, Source};
+use super::apply::{prepare_shared, readings, Applied, Identity, LoadFailure, Prepared, Source};
+use super::prepared::ZoneRead;
 use super::record::{LoadReport, ReportEntry, ReportKind};
+use super::zone::prepare_among;
 use crate::ecs::World;
 
 impl Prepared {
@@ -47,9 +49,10 @@ impl Prepared {
 
     /// Adds everything the load read, giving the entities `identity`'s identities.
     ///
-    /// A load whose world's components changed since it was prepared is
-    /// prepared again from what it was read from, as it was first prepared
-    /// (a scene, a game or a snapshot), and lands as a load prepared now would.
+    /// A load whose world's components changed since it was prepared, or whom
+    /// it names or wakes, is prepared again from what it was read from, as it
+    /// was first prepared (a scene, a game, a zone or a snapshot), and lands as
+    /// a load prepared now would.
     ///
     /// Never fails: a load prepared for another world, or one that fails when
     /// prepared again against changed components, adds nothing and reports
@@ -58,16 +61,16 @@ impl Prepared {
     /// An opening lands in its zone, and its level's travellers are let off it.
     pub fn commit(mut self, world: &mut World, identity: Identity) -> Applied {
         let Some(lands) = self.lands.take() else {
-            return self.commit_here(world, identity);
+            return self.commit_here(world, identity, false);
         };
         let zone = lands.zone;
-        let applied = world.made_in(Some(zone), |world| self.commit_here(world, identity));
+        let applied = world.made_in(Some(zone), |world| self.commit_here(world, identity, true));
         world.let_travellers_off(zone);
         applied
     }
 
-    /// Adds everything the load read to the active zone.
-    fn commit_here(self, world: &mut World, identity: Identity) -> Applied {
+    /// Adds everything the load read to the active zone, prepared again first if it must be.
+    fn commit_here(self, world: &mut World, identity: Identity, is_opening: bool) -> Applied {
         // Ids another world's reserver holds name nothing here — maybe this
         // world's own live entities: the load adds nothing.
         if !self.hold.is_over(&world.reserver()) {
@@ -77,10 +80,10 @@ impl Prepared {
             );
             return not_loaded(self.report, reason);
         }
-        // Prepared against components the world has changed since: prepared
-        // again against the world as it is now, so it lands as a load
-        // prepared now would.
-        if self.generation != world.components().generation() {
+        // Prepared against components or entities the world has changed since:
+        // prepared again against the world as it is now, so it lands as a
+        // load prepared now would.
+        if !self.is_current(world) || !self.binds_as_now(world) {
             let Some(source) = self.source.clone() else {
                 log::error!("a load kept no source and its components changed; nothing is added");
                 let reason = "its components changed since it was prepared".to_owned();
@@ -88,7 +91,7 @@ impl Prepared {
             };
             drop(self);
             return match source.prepare_now(world) {
-                Ok(prepared) => prepared.commit(world, identity),
+                Ok(prepared) => prepared.land(world, identity, is_opening),
                 Err(failure) => {
                     log::error!(
                         "a load prepared before its components changed fails now: {failure}"
@@ -97,6 +100,11 @@ impl Prepared {
                 }
             };
         }
+        self.land(world, identity, is_opening)
+    }
+
+    /// Adds everything the load read to the active zone, prepared against `world` as it is.
+    fn land(self, world: &mut World, identity: Identity, is_opening: bool) -> Applied {
         // What the file describes and the world did not have: registered
         // first, so the pages holding it can be built.
         for declaration in self.register {
@@ -105,15 +113,22 @@ impl Prepared {
                 log::error!("the file's `{name}` could not be registered: {error}");
             }
         }
-        // Which saved identities are free is decided against the world as
-        // it was before this load: only an entity the load did not bring can
-        // make a newcomer give its identity up.
-        let is_kept = |id| identity == Identity::Keep && world.entity_with_id(id).is_none();
+        // Decided against the world before this load: only one it did not bring can make a
+        // newcomer give its identity up. One asleep keeps its own too, or what names it would
+        // find the newcomer; but what a zone opened brings is known by names of that zone's.
+        let is_free = |id| match is_opening {
+            true => world.entity_with_id(id).is_none(),
+            false => world.holder_of(id).is_none(),
+        };
+        let is_kept = |id| identity == Identity::Keep && is_free(id);
         let (kept, fresh): (Vec<_>, Vec<_>) = (self.entities.iter())
             .map(|&(id, entity)| (entity, id))
             .partition(|&(_, id)| is_kept(id));
         let rows = self.rows.on_pages(&self.entities, world.components());
-        if !world.land_loaded(rows, &self.hold, self.given) {
+        if let Some(number) = self.wakes {
+            world.wake(number, &self.given);
+        }
+        if !world.land_loaded(rows, &self.hold, &self.given) {
             log::error!("a load's ids are not held back for it; nothing is added");
             return not_loaded(self.report, "its ids are not held back for it".to_owned());
         }
@@ -146,6 +161,17 @@ impl Source {
     fn prepare_now(&self, world: &mut World) -> Result<Prepared, LoadFailure> {
         match self {
             Self::Record(record, kept) => prepare_shared(world, Arc::clone(record), *kept),
+            Self::Zone(read) => {
+                let directory = world.directory();
+                let (catalog, hold) = readings(world, read.record.entities.len());
+                let sleepers = read.sleepers.as_ref();
+                let sleepers = sleepers.and_then(|sleepers| world.sleepers(sleepers.number));
+                let read = ZoneRead {
+                    sleepers,
+                    ..read.clone()
+                };
+                prepare_among(&catalog, hold, read, &directory)
+            }
             Self::Snapshot(file) => super::snapshot::prepare_snapshot(world, Arc::clone(file)),
         }
     }
@@ -204,6 +230,28 @@ mod tests {
                 .expect("a valid layout"),
             })
             .expect("`Charge` registers");
+    }
+
+    /// **A load without its source lands as it would with it**, but in a world whose
+    /// components changed it has nothing to be prepared again from: it adds nothing.
+    #[test]
+    fn a_load_without_its_source_lands_only_in_the_world_it_was_prepared_for() {
+        let mut world = World::new();
+        let prepared = prepare(&mut world, one_entity()).expect("prepares");
+        let applied = prepared.without_source().commit(&mut world, Identity::Keep);
+        assert_eq!((applied.entities.len(), world.entity_count()), (1, 1));
+
+        let prepared = prepare(&mut world, one_entity()).expect("prepares");
+        register_charge(&mut world);
+        let applied = prepared
+            .without_source()
+            .commit(&mut world, Identity::Fresh);
+        assert_eq!(world.entity_count(), 1);
+        let kinds: Vec<_> = applied.report.entries.iter().map(|one| &one.kind).collect();
+        assert!(
+            matches!(kinds[..], [ReportKind::NotLoaded { .. }]),
+            "{kinds:?}"
+        );
     }
 
     #[test]

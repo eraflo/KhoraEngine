@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Which persistent identity each live entity has, both ways.
+//! Which persistent identity each entity has, alive or asleep, both ways.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -20,14 +20,32 @@ use std::hash::{BuildHasher, Hasher};
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
-/// Which identity each live entity has, both ways.
+use crate::ecs::bitset::DomainBitset;
+use crate::ecs::shared::Shared;
+
+/// How many parts the holders are kept in by identity.
+const PARTS: usize = 64;
+
+/// How many indices in a row are kept together.
+const BLOCK: usize = 1024;
+
+/// The entity that holds an identity at an index, and that identity.
+type Held = Option<(EntityId, PersistentId)>;
+
+/// Which identity each entity has, alive or asleep with its zone, both ways.
+///
+/// A copy shares its parts until one of the two writes there: giving one identity copies a
+/// few, however many there are.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PersistentIds {
-    /// The entity last given an identity at each index, and that identity.
-    by_index: Vec<Option<(EntityId, PersistentId)>>,
-    /// The entity each identity was last given to: alive, or out with its zone.
-    by_id: HashMap<PersistentId, EntityId, SeededHash>,
-    /// How many entities hold an identity, those out with their zone left out.
+    /// The entity that holds an identity at each index, and that identity.
+    by_index: Vec<Shared<Vec<Held>>>,
+    /// The entity that holds each identity, by [`Self::part_of`]; no part until one is held.
+    by_id: Vec<Shared<HashMap<PersistentId, EntityId, SeededHash>>>,
+    hash: SeededHash,
+    /// The indices of the holders asleep.
+    asleep: DomainBitset,
+    /// How many live entities hold an identity.
     holders: usize,
     /// What this world's created identities are drawn from.
     seed: u64,
@@ -39,33 +57,39 @@ impl PersistentIds {
     /// Creates no identity yet, the created ones to be drawn from `seed`.
     pub(super) fn seeded(seed: u64) -> Self {
         Self {
-            by_id: HashMap::with_hasher(SeededHash::random()),
+            hash: SeededHash::random(),
             seed,
             ..Self::default()
         }
     }
 
-    /// Returns how many entities hold an identity.
+    /// Returns how many live entities hold an identity.
     pub(super) fn len(&self) -> usize {
         self.holders
     }
 
-    /// Returns the identity `entity` holds.
+    /// Returns the identity `entity` holds, alive or asleep.
     pub(super) fn of(&self, entity: EntityId) -> Option<PersistentId> {
-        let held = self.by_index.get(entity.index as usize)?.as_ref();
+        let block = self.by_index.get(entity.index as usize / BLOCK)?;
+        let held = block[entity.index as usize % BLOCK].as_ref();
         held.filter(|(holder, _)| *holder == entity)
             .map(|(_, id)| *id)
     }
 
-    /// Returns the entity that holds `id`, none while it is out with its zone.
-    pub(super) fn entity(&self, id: PersistentId) -> Option<EntityId> {
-        let entity = self.by_id.get(&id).copied();
-        entity.filter(|entity| self.of(*entity) == Some(id))
+    /// Returns the entity that holds `id`, alive or asleep.
+    pub(super) fn holder(&self, id: PersistentId) -> Option<EntityId> {
+        self.by_id.get(self.part_of(id))?.get(&id).copied()
     }
 
-    /// Returns whether an entity holds `id`, alive or out with its zone.
+    /// Returns the live entity that holds `id`.
+    pub(super) fn entity(&self, id: PersistentId) -> Option<EntityId> {
+        let holder = self.holder(id);
+        holder.filter(|entity| !self.asleep.is_set(entity.index))
+    }
+
+    /// Returns whether an entity holds `id`, alive or asleep.
     pub(super) fn is_taken(&self, id: PersistentId) -> bool {
-        self.by_id.contains_key(&id)
+        self.holder(id).is_some()
     }
 
     /// Gives each entity of `people` the identity beside it.
@@ -78,25 +102,21 @@ impl PersistentIds {
 
     /// Makes room for `more` identities.
     pub(super) fn reserve(&mut self, more: usize) {
-        self.by_id.reserve(more);
+        let more = more / PARTS;
+        if more > 0 {
+            for part in self.parts() {
+                part.reserve(more);
+            }
+        }
     }
 
     /// Gives `entity`, alive, the next created identity no one holds.
     pub(super) fn assign_created(&mut self, entity: EntityId) -> PersistentId {
-        let id = self.draw();
+        self.count_held();
+        let id = PersistentId::seeded(self.seed, self.next);
+        self.next += 1;
         self.bind(entity, id);
         id
-    }
-
-    /// Returns the next created identity no one holds, given to no one yet.
-    fn draw(&mut self) -> PersistentId {
-        loop {
-            let candidate = PersistentId::seeded(self.seed, self.next);
-            self.next += 1;
-            if !self.is_taken(candidate) {
-                return candidate;
-            }
-        }
     }
 
     /// Returns the created identity [`Self::assign_created`] would give next, without giving it.
@@ -124,50 +144,65 @@ impl PersistentIds {
         }
     }
 
-    /// Forgets a despawned entity.
+    /// Forgets an entity that is gone, or whose identity goes to another.
     pub(super) fn forget(&mut self, entity: EntityId) {
-        if let Some(id) = self.of(entity) {
-            self.by_index[entity.index as usize] = None;
+        let Some(id) = self.of(entity) else {
+            return;
+        };
+        *self.at(entity.index) = None;
+        let part = self.part_of(id);
+        self.parts()[part].remove(&id);
+        if self.asleep.is_set(entity.index) {
+            self.asleep.clear(entity.index);
+        } else {
             self.holders -= 1;
-            self.by_id.remove(&id);
         }
     }
 
-    /// Returns the identity `entity` leaves with, a created one if it had none.
+    /// Puts `entity`, alive, to sleep; returns the identity it keeps, a created one if it had none.
     ///
-    /// It is given to no other until [`Self::free`], but by a load.
-    pub(super) fn take_out(&mut self, entity: EntityId) -> PersistentId {
-        let Some(id) = self.of(entity) else {
-            return self.draw();
-        };
-        self.by_index[entity.index as usize] = None;
+    /// It is given to no other while the entity sleeps, but by a load.
+    pub(super) fn put_to_sleep(&mut self, entity: EntityId) -> PersistentId {
+        let id = self.of(entity);
+        let id = id.unwrap_or_else(|| self.assign_created(entity));
+        self.asleep.set(entity.index);
         self.holders -= 1;
         id
-    }
-
-    /// Frees the identity `id` that `entity` left with, unless another has it since.
-    pub(super) fn free(&mut self, entity: EntityId, id: PersistentId) {
-        if self.by_id.get(&id) == Some(&entity) {
-            self.by_id.remove(&id);
-        }
     }
 
     /// Gives `entity`, alive, the identity `id`, taken from whoever held it.
     pub(super) fn bind(&mut self, entity: EntityId, id: PersistentId) {
         self.forget(entity);
-        if let Some(previous) = self.entity(id) {
-            // The identity moves: whoever held it is left without one until
-            // given another.
-            self.by_index[previous.index as usize] = None;
-            self.holders -= 1;
+        // The identity moves: whoever held it is left without one until given another.
+        if let Some(previous) = self.holder(id) {
+            self.forget(previous);
         }
-        self.by_id.insert(id, entity);
+        let part = self.part_of(id);
+        self.parts()[part].insert(id, entity);
+        *self.at(entity.index) = Some((entity, id));
         self.holders += 1;
-        let index = entity.index as usize;
-        if index >= self.by_index.len() {
-            self.by_index.resize(index + 1, None);
+    }
+
+    /// Returns which part of `by_id` holds `id`: of bits its map does not place it by.
+    fn part_of(&self, id: PersistentId) -> usize {
+        (self.hash.hash_one(id) >> 32) as usize % PARTS
+    }
+
+    fn parts(&mut self) -> &mut [Shared<HashMap<PersistentId, EntityId, SeededHash>>] {
+        if self.by_id.is_empty() {
+            let part = || Shared::new(HashMap::with_hasher(self.hash));
+            self.by_id = std::iter::repeat_with(part).take(PARTS).collect();
         }
-        self.by_index[index] = Some((entity, id));
+        &mut self.by_id
+    }
+
+    /// Returns the place of the identity held at `index`.
+    fn at(&mut self, index: u32) -> &mut Held {
+        let (block, at) = (index as usize / BLOCK, index as usize % BLOCK);
+        while self.by_index.len() <= block {
+            self.by_index.push(Shared::new(vec![None; BLOCK]));
+        }
+        &mut self.by_index[block][at]
     }
 }
 
@@ -247,22 +282,37 @@ mod tests {
     }
 
     #[test]
-    fn an_identity_out_is_no_ones_and_given_to_no_other() {
+    fn an_identity_asleep_is_no_live_entitys_and_given_to_no_other() {
         let mut ids = PersistentIds::seeded(7);
         let id = ids.next_created();
         ids.bind(entity(4, 0), id);
-        assert_eq!(ids.take_out(entity(4, 0)), id);
+        assert_eq!(ids.put_to_sleep(entity(4, 0)), id);
+        assert_eq!((ids.entity(id), ids.len()), (None, 0));
         assert_eq!(
-            (ids.entity(id), ids.of(entity(4, 0)), ids.len()),
-            (None, None, 0)
+            (ids.holder(id), ids.of(entity(4, 0))),
+            (Some(entity(4, 0)), Some(id))
         );
         assert!(ids.is_taken(id));
         assert_ne!(ids.next_created(), id);
         assert_ne!(ids.assign_created(entity(5, 0)), id);
-        ids.free(entity(6, 0), id);
+        ids.forget(entity(4, 1));
         assert!(ids.is_taken(id), "freed by its own entity alone");
-        ids.free(entity(4, 0), id);
+        ids.forget(entity(4, 0));
         assert!(!ids.is_taken(id));
+        assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
+    fn an_identity_taken_from_a_sleeper_or_woken_counts_one_holder() {
+        let mut ids = PersistentIds::seeded(7);
+        let id = ids.assign_created(entity(4, 0));
+        ids.put_to_sleep(entity(4, 0));
+        ids.bind(entity(4, 0), id);
+        assert_eq!((ids.entity(id), ids.len()), (Some(entity(4, 0)), 1));
+        ids.put_to_sleep(entity(4, 0));
+        ids.bind(entity(5, 0), id);
+        assert_eq!(ids.of(entity(4, 0)), None);
+        assert_eq!((ids.entity(id), ids.len()), (Some(entity(5, 0)), 1));
     }
 
     #[test]

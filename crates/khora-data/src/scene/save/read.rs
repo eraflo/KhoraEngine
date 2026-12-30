@@ -27,6 +27,7 @@ use crate::scene::declared_cells::{put_back, set_apart};
 use crate::scene::record::LoadReport;
 use crate::scene::scene_record::SceneRecord;
 use crate::scene::session_only_read::SessionOnlyRead;
+use crate::scene::ties::Ties;
 
 /// Returns `record` as this build reads it, and what the reading adapted.
 ///
@@ -84,9 +85,16 @@ fn read_into_a_world(
     // Read to be compared and composed, not loaded: a value only the session
     // holds is kept on both ends, and refused only by the load that lands.
     let (catalog, hold) = readings(&mut world, record.entities.len());
-    let report = prepare_given(&catalog, hold, record, kept, None, SessionOnlyRead::Kept)?
-        .commit(&mut world, Identity::Keep)
-        .report;
+    let report = prepare_given(
+        &catalog,
+        hold,
+        record,
+        kept,
+        Ties::default(),
+        SessionOnlyRead::Kept,
+    )?
+    .commit(&mut world, Identity::Keep)
+    .report;
     Ok((world, report))
 }
 
