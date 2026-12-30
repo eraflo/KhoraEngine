@@ -16,5 +16,7 @@ pub mod ai;
 pub mod assets;
 pub mod assets_config;
 pub mod ci;
+pub mod close_request;
 pub mod dev;
 pub mod lint_file;
+pub mod smoke;

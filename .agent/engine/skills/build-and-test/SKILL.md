@@ -13,6 +13,7 @@ description: Validates an engine change by compiling and running the workspace t
 | **While iterating** — the tests you are working on | `cargo t -p <crate> [filter]` (nextest, `--all-features`) |
 | **When the change is done** — what CI checks, stops at the first failure | `cargo gate` (fmt → feature unification → clippy → docs → nextest → doc tests) |
 | A change to the book (`docs/src`) or the site (`docs/site`) | in `docs/site/`: `npm ci`, then `npm test && npm run build` (links validated) |
+| **Both apps run clean** — sandbox then editor, logs against `xtask/smoke.toml`, over 2 min | `cargo xtask smoke` (`--only sandbox`, `--secs 20`; see `run-the-engine`) |
 | Run an app | `cargo run -p sandbox` / `-p khora-editor` / `-p khora-hub` |
 
 Scope a targeted run to the crate you changed. After a change, a run relinks the test binaries of every
@@ -37,7 +38,7 @@ a workspace-wide run relinks agents, SDK, editor and hub too (about 6 min).
 
 ## Definition of done
 - `cargo gate` green: formatted, zero warnings, every test and doc test passing. Report the live counts.
-- For GPU work, also run `cargo run -p sandbox` once and confirm a clean frame loop (no Vulkan validation errors, scene renders).
+- For GPU work, also run `cargo xtask smoke` once (no unknown log line, clean shutdown), and look at the scene with `cargo run -p sandbox`.
 
 ## When tests fail
 Report the failure honestly with the output. Investigate the root cause before patching; never paper over
