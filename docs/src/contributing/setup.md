@@ -115,14 +115,52 @@ included. The site is published from `main` at
 ## Tooling you'll use
 
 - **`cargo xtask`** — the workspace build-automation entry point. `cargo gate`
-  (`cargo xtask gate`) runs the full local gate (format, clippy, tests, doc
-  tests) — run it before opening a pull request; `cargo t -p <crate> [filter]`
+  (`cargo xtask gate`) runs the full local gate ([The gate](#the-gate)) — run it
+  before opening a pull request; `cargo t -p <crate> [filter]`
   runs a subset of the tests while you iterate. Other subcommands cover assets (`cargo xtask assets pack`)
   and regenerating the AI doc wrappers.
 - **`cargo hub-dev`** — the contributor dev loop described above (build editor +
   runtime, launch the hub).
 - **The hub** — the project manager / engine launcher; `cargo hub-dev` builds and
   runs it for you.
+
+## The gate
+
+`cargo gate` runs nine commands, the fastest failure first, and stops at the
+first that fails: format, the feature unification (two commands), clippy, the
+docs, the tests, the benches as smoke tests, `xtask`'s own tests, the doc tests.
+It ends with the time of each.
+
+**A command that passed is not run again on the same tree.** When a command
+passes, the gate leaves a receipt in `target/gate/`: a digest of everything the
+result depends on. The next gate skips a command whose digest is unchanged, and
+says so. The digest covers:
+
+- every file git tracks, or does not track and does not ignore: its path, its
+  content, and whether it is tracked, as some tests read only what is; and the
+  ignored files among the sources, as cargo would compile a module in a folder
+  named `debug/`, which `.gitignore` leaves out;
+- the cargo and rustfmt configuration in the folders above the repository, and
+  in cargo's home folder;
+- the versions of rustc, cargo, nextest and hakari, and the exact command;
+- the environment variables a build or a test reads (`CARGO*`, `RUST*`,
+  `CLIPPY*`, `NEXTEST*`, `KHORA*`, `WGPU*`, `VK_*`, the C compiler's).
+
+Any edit runs every command again, one in the docs too: some tests read them. So
+does `git add` of a new file: stage it before the gate. Committing what is staged
+changes nothing. A tree that changes while a command runs leaves no receipt for
+it. What the digest cannot see is the rest of the machine: after a graphics driver
+or system update, run `cargo gate --fresh`, which runs everything. So does a gate
+where the `CI` variable is set.
+
+**A test that fails only under load does not fail the gate.** When fewer than 20
+tests fail, the gate runs them again alone, three times each. One failure there,
+and the gate fails. A test that passes all three is *unstable*: the gate passes,
+lists it at the end, and lists it again on each run that skips the command. It is
+still a defect, often a race that only a busy machine shows. The gate drafts an
+issue for each in `target/gate/unstable/`, with the failure's text, and prints the
+commands to look for an open issue, then to publish the draft. It publishes
+nothing itself: read the draft first, the repository is public.
 
 ## Keeping `target/` in check
 

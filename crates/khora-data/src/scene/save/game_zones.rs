@@ -23,7 +23,7 @@ use khora_core::scene::SceneFile;
 
 use crate::ecs::EntityDirectory;
 use crate::scene::away::{renew, take_in};
-use crate::scene::{Away, ZoneSheet};
+use crate::scene::{Away, HeldSections, ZoneSheet};
 
 /// The zones a game opened, and the travellers it met.
 #[derive(Debug, Clone, Default)]
@@ -36,6 +36,8 @@ pub struct GameZones {
     pub met: BTreeSet<PersistentId>,
     /// Those away from the level they came from, as it had them.
     pub away: Vec<Arc<Away>>,
+    /// What the game keeps outside its world.
+    pub sections: HeldSections,
 }
 
 impl GameZones {

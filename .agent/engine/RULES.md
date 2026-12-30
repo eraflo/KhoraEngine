@@ -24,6 +24,8 @@ and [`security-privacy.md`](./security-privacy.md).
 
 - Compile with zero warnings at the configured lint level; clippy clean (part of `cargo gate`).
 - All workspace tests must pass before declaring work complete (~7600 today; treat the live count as truth).
+- A step of `cargo gate` that passed is skipped while nothing it depends on changed: after a failure, run the gate again as it is. `--fresh` runs everything; use it after a driver or system update.
+- A test the gate lists as **unstable** (failed under load, passed 3/3 alone) lets the gate pass, never goes unsaid: name it in the report and follow it up with an issue (`skills/build-and-test`).
 - No Vulkan validation errors when running `cargo run -p sandbox`; confirm the frame loop is clean for GPU work.
 
 ## 2b — Build cost (read before adding a dependency, a feature or a target)
@@ -90,6 +92,7 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
   | defines the outputs its behaviours share | **Family** (`LaneFamily`, `<family>/family.rs`) | one `register_agent!` in `<family>/registration.rs` |
   | orders GPU work | **Pass slot** (`PassSlot`) | `register_pass!` (`khora-data/src/render/frame_graph.rs`) |
   | carries a CPU result to a later phase | **Deck slot** | a `#[deck]` output of a family |
+  | is a value the game keeps outside its world, saved with it | **Save section** (`SaveSection`, `khora-data/src/scene/save/sections/`) | `register_save_section!` |
   | is a new sort of asset, with files and a value of its own | **Asset kind** (`register_asset_kind!`; how-to `docs/src/how-to/add-an-asset-kind.md`) | its registrations alone: `AssetValueRegistration`, `DecoderRegistration`, `register_asset_ref!`, a residency if a device reads it |
   | decodes an asset file | **Decoder** (`AssetDecoder<A>`, `khora-io/src/asset/decoders/`) | `inventory::submit!{ DecoderRegistration { … } }` |
 
@@ -145,7 +148,7 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
     frame from a running tool. The synchronous `load_world`/`replace_world`/`load_game` are for setup, tests and
     scratch worlds.
   - A game **saves while frames run** the same way: `GameWorld::file_save_game` takes a photo of the world (`World::photo`),
-    and the `loading` family's `SaveWork` writes the file from it (`GameSaveHub`, `khora-io/src/game_saves.rs`). A photo shares
+    and the `loading` family's `SaveWork` writes the file from it (`GameSaveHub`, `khora-io/src/game_saves/`). A photo shares
     the world's columns until the world writes one: a column is written only through `PageColumn`'s `DerefMut`, which parts it first,
     and code that moves several columns of a row calls `ComponentPage::make_own` before the first. Never copy a world to read it elsewhere.
   - A world **goes back** to an earlier moment only through a sheet laid on it (`World::lay_sheet`, `wipe_sheet`; a game through

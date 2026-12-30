@@ -25,7 +25,7 @@ Stable facts about the project. Update only when these change.
 crate, not a member.
 
 ## Build commands
-- `cargo gate` — what CI checks (fmt → clippy → nextest → doc tests); run once before a commit
+- `cargo gate` — what CI checks (fmt → feature unification → clippy → docs → nextest → doc tests); run once before a commit; run again on the same tree, it skips what passed (`--fresh` runs everything)
 - `cargo t -p <crate> [filter]` — targeted tests while iterating (nextest, `--all-features`)
 - `cargo xtask lint-file <files…>` — the per-file convention checks of `xtask/tests/layout.rs` (in-file order, sizes, comments, crate boundaries) on given `.rs` files, no compile; prints `path:line: check: message`, honours `xtask/tests/layout_allow.txt`, exits 1 on a finding. Run by the Claude Code `PostToolUse` hook on every Rust file written and by the pre-commit hook on the staged ones (`.agent/engine/hooks/lint-file.md`)
 - `cargo run -p sandbox` / `cargo run -p khora-editor` — run an app

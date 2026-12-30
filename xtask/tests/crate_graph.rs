@@ -775,6 +775,18 @@ strategist!(khora_core::agent::Agent, ByMacro);
     );
 }
 
+/// A trait a macro names from its own crate, `$crate::…`, is known by its name: only `Agent`
+/// counts.
+#[test]
+fn the_agent_impl_reader_reads_the_name_of_a_macros_own_trait() {
+    let source = r###"
+macro_rules! section { ($t:ty) => { impl $crate::scene::SaveSection for $t {} }; }
+macro_rules! strategist { ($t:ident) => { impl $crate::agent::Agent for $t {} }; }
+"###;
+    let found = agent_impls(&non_test_code(&blank_comments_and_literals(source)));
+    assert_eq!(found, ["$t"], "the one of `Agent` alone");
+}
+
 /// Whether `path` holds only test code by its place: a `tests.rs`, or a file
 /// under a `tests/` directory.
 fn is_test_file(path: &Path) -> bool {
@@ -1135,7 +1147,9 @@ fn agent_impl_self_type(header: &[char], names: &[String]) -> Option<String> {
     let trait_path = trait_path.trim().trim_start_matches('!');
     let trait_path = trait_path.split('<').next().unwrap_or("").trim();
     let last = trait_path.rsplit("::").next().unwrap_or("").trim();
-    if !trait_path.starts_with('$') && !names.iter().any(|name| name == last) {
+    // `$crate` starts a path like any other: its last name says which trait.
+    let is_parameter = trait_path.starts_with('$') && !trait_path.starts_with("$crate::");
+    if !is_parameter && !names.iter().any(|name| name == last) {
         return None;
     }
     let self_type: String = header[split + 3..where_at].iter().collect();

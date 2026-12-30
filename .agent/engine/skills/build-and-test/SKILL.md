@@ -12,6 +12,7 @@ description: Validates an engine change by compiling and running the workspace t
 | **After writing a file** — the per-file convention checks, no compile, under a second | `cargo xtask lint-file <files…>` (prints `path:line: check: message`; exit 1 on a finding) |
 | **While iterating** — the tests you are working on | `cargo t -p <crate> [filter]` (nextest, `--all-features`) |
 | **When the change is done** — what CI checks, stops at the first failure | `cargo gate` (fmt → feature unification → clippy → docs → nextest → doc tests) |
+| **After a gate that failed** | `cargo gate` again: it skips each step that passed on the same tree (`--fresh` runs everything) |
 | A change to the book (`docs/src`) or the site (`docs/site`) | in `docs/site/`: `npm ci`, then `npm test && npm run build` (links validated) |
 | **Both apps run clean** — sandbox then editor, logs against `xtask/smoke.toml`, over 2 min | `cargo xtask smoke` (`--only sandbox`, `--secs 20`; see `run-the-engine`) |
 | Run an app | `cargo run -p sandbox` / `-p khora-editor` / `-p khora-hub` |
@@ -32,6 +33,8 @@ a workspace-wide run relinks agents, SDK, editor and hub too (about 6 min).
   change low in the stack (a test build of the whole workspace, plus about 2 min of doc tests that
   rustdoc recompiles on every run). A failing gate means fixing, checking the fix with `cargo t -p …`,
   then one more gate.
+- The gate skips a step that already passed on the same tree, and says so. Any edit, a `.md` included, runs
+  every step again, and so does `git add` of a **new** file: finish the docs before the gate. How it decides: the book, *contributing/setup.md*, "The gate".
 - Never wrap a build in `timeout` or a tool time limit: a killed link throws the whole build away. Run a
   long build in the background instead.
 - Never build while a subagent builds: two cargo processes serialise on the lock.
@@ -39,6 +42,14 @@ a workspace-wide run relinks agents, SDK, editor and hub too (about 6 min).
 ## Definition of done
 - `cargo gate` green: formatted, zero warnings, every test and doc test passing. Report the live counts.
 - For GPU work, also run `cargo xtask smoke` once (no unknown log line, clean shutdown), and look at the scene with `cargo run -p sandbox`.
+
+## Unstable tests
+The gate runs its failed tests again alone, three times each (when fewer than 20 failed). One that passes 3/3 is
+listed as **unstable** and lets the gate pass. For each one listed:
+1. Name it in your report, with its counts. Never call such a gate simply green.
+2. Look for an open issue with the `gh issue list` command the gate prints.
+3. Read the draft in `target/gate/unstable/`, remove anything private left in it (the repository is public), and
+   show it to the owner: a new issue, or a comment on the open one. Publish only on their yes.
 
 ## When tests fail
 Report the failure honestly with the output. Investigate the root cause before patching; never paper over

@@ -257,6 +257,27 @@ fn serialization_service_error_variants(x: &khora_io::serialization::Serializati
         khora_io::serialization::SerializationServiceError::NotWritten { path, error } => {
             let _: (&std::path::PathBuf, &std::io::Error) = (path, error);
         }
+        khora_io::serialization::SerializationServiceError::NotRead { path, why, former } => {
+            let _: (&std::path::PathBuf, &Option<std::path::PathBuf>) = (path, former);
+            let _: &khora_io::game_saves::SaveUnreadable = why;
+        }
+        khora_io::serialization::SerializationServiceError::SectionUnread(unread) => {
+            let _: &khora_data::scene::SectionUnread = unread;
+        }
+    }
+}
+
+fn save_unreadable_variants(x: &khora_io::game_saves::SaveUnreadable) {
+    match x {
+        khora_io::game_saves::SaveUnreadable::File(error) => {
+            let _: &khora_io::trust::ReadError = error;
+        }
+        khora_io::game_saves::SaveUnreadable::Content(error) => {
+            let _: &khora_data::scene::SceneFileReadError = error;
+        }
+        khora_io::game_saves::SaveUnreadable::NoSave(why) => {
+            let _: &String = why;
+        }
     }
 }
 
@@ -961,6 +982,25 @@ fn module_serialization_paths_still_resolve() {
     let _ = khora_io::game_saves::GameSaveHub::is_pending;
     let _ = khora_io::game_saves::GameSaveHub::finish;
     let _: fn(&mut khora_core::Runtime) = khora_io::game_saves::install_game_saving;
+}
+
+#[test]
+fn every_path_to_a_save_on_the_disk_is_public() {
+    use khora_io::serialization::SerializationServiceError;
+    use std::path::{Path, PathBuf};
+    let _: fn(&Path) -> Result<khora_core::scene::SceneFile, SerializationServiceError> =
+        khora_io::game_saves::read_save;
+    let _: fn(&Path, &khora_core::scene::SceneFile) -> Result<(), SerializationServiceError> =
+        khora_io::game_saves::write_save;
+    let _ = save_unreadable_variants as fn(&khora_io::game_saves::SaveUnreadable);
+    is_debug::<khora_io::game_saves::SaveUnreadable>();
+    let _: &dyn std::error::Error = &khora_io::game_saves::SaveUnreadable::NoSave(String::new());
+    let _: fn(&Path, &[u8]) -> std::io::Result<()> = khora_io::fs::write_keeping_former;
+    let _: fn(&Path) -> PathBuf = khora_io::fs::former_of;
+    let _: fn(khora_io::trust::FileKind, khora_io::trust::Trust) -> u64 = khora_io::trust::size_cap;
+    let _ = khora_io::trust::FileKind::Save;
+    let _: fn(&khora_io::zones::ZoneHub) -> &khora_data::scene::SaveSections =
+        khora_io::zones::ZoneHub::sections;
 }
 
 #[test]

@@ -90,7 +90,7 @@ fn security(problems: &Problems) -> Vec<Problem> {
 /// The refusal a read returned; panics on bytes or an IO error.
 fn refused(result: Result<Vec<u8>, ReadError>) -> SecurityRefusal {
     match result {
-        Err(ReadError::Refused(refusal)) => refusal,
+        Err(ReadError::Refused(refusal)) => *refusal,
         Err(ReadError::Io(error)) => panic!("a refusal, not an IO error: {error}"),
         Ok(bytes) => panic!("a refusal, yet {} bytes were read", bytes.len()),
     }

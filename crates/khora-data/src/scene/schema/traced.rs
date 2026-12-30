@@ -40,6 +40,12 @@ impl Traced {
     pub fn can_name_an_entity(&self) -> bool {
         !self.summary.complete || self.typing.schema().names_entities()
     }
+
+    /// Returns whether a value of the type can hold, at any depth, an option whose content is
+    /// written as an absent one is, so that `Some` is read as `None` from MessagePack.
+    pub fn blurs_absence(&self) -> bool {
+        self.typing.schema().blurs_absence()
+    }
 }
 
 /// Returns what `T`'s trace says, traced once into `cell`.

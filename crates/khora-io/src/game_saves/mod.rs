@@ -16,6 +16,8 @@
 //!
 //! See the book: concepts/saves.md, "Saving while the game runs".
 
+mod on_disk;
+
 use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -31,10 +33,11 @@ use khora_data::scene::record::ReportEntry;
 use khora_data::scene::saving::{GameSave, GameSaveRequest, GameSaving, SaveTicket};
 use khora_data::scene::{FrozenStamps, GameToSave, StampRevisions, StampSource};
 
-use crate::fs::write_atomic;
 use crate::scene_loads::{revisions_of, SceneLoadHub};
 use crate::serialization::{SerializationService, SerializationServiceError};
 use crate::zones::ZoneHub;
+
+pub use on_disk::{read_save, write_save, SaveUnreadable};
 
 /// What a game save filed off the frame came to: how it ended, or why the former file stands.
 pub type GameSaveOutcome = Result<SaveEnd, SerializationServiceError>;
@@ -104,6 +107,7 @@ impl GameSaveHub {
         stamps: Arc<dyn StampSource + Send + Sync>,
     ) -> SaveTicket {
         let photo = Arc::new(world.photo());
+        let zones = self.zones.game();
         let stamps = Arc::new(FrozenStamps::of(&self.revisions, stamps));
         let mut replaced_one = None;
         let mut tickets = self.tickets.lock_recovered();
@@ -112,7 +116,7 @@ impl GameSaveHub {
             ticket,
             save,
             photo,
-            zones: self.zones.game(),
+            zones,
             stamps,
         };
         let path = &request.save.path;
@@ -258,12 +262,7 @@ fn write(request: &GameSaveRequest) -> GameSaveOutcome {
         zones: &request.zones,
     };
     let (file, left_out) = SerializationService::write_game(game, *goal, &*request.stamps)?;
-    write_atomic(path, &file.to_bytes()).map_err(|error| {
-        SerializationServiceError::NotWritten {
-            path: path.clone(),
-            error,
-        }
-    })?;
+    write_save(path, &file)?;
     Ok(SaveEnd::Written(left_out))
 }
 

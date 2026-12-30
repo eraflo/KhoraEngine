@@ -1,7 +1,8 @@
 [alias]
 xtask = "run --package xtask --"
-# The gate CI runs (format, clippy, tests, doc tests), stopping at the first
-# failure: `cargo gate`. Run it once, when a change is done.
+# The gate CI runs (format, clippy, docs, tests, doc tests), stopping at the
+# first failure: `cargo gate`. Run it once, when a change is done. Run again, it
+# skips what passed on the same tree; `cargo gate --fresh` runs everything.
 gate = "xtask gate"
 # Targeted tests while iterating: `cargo t -p <crate> [filter]`. Scoped to one
 # crate, a run after a change relinks only that crate's test binaries; a

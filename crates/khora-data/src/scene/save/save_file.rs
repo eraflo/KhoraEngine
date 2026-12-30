@@ -87,6 +87,8 @@ pub struct SaveFile {
     pub away: Vec<Arc<Away>>,
     /// Those of its levels that hang from one gone elsewhere, and have not come to it yet.
     pub waiting: Vec<PersistentId>,
+    /// What the game keeps outside its world, each section by its name, as it was written.
+    pub sections: BTreeMap<String, Vec<u8>>,
     sheets: BTreeMap<SheetKey, SceneFile>,
 }
 
@@ -115,14 +117,18 @@ impl SaveFile {
             met: index.met,
             away: Vec::new(),
             waiting: index.waiting,
+            sections: BTreeMap::new(),
             sheets: BTreeMap::new(),
+        };
+        let mut next = |len| {
+            let len = usize::try_from(len).ok()?;
+            let part;
+            (part, rest) = rest.split_at_checked(len)?;
+            Some(part)
         };
         let mut records = BTreeMap::new();
         for SheetPlace { key, len, digest } in index.sheets {
-            let len = usize::try_from(len).ok();
-            let sheet = len.and_then(|len| rest.split_at_checked(len));
-            let (sheet, after) = sheet.ok_or(damaged.clone())?;
-            rest = after;
+            let sheet = next(len).ok_or(damaged.clone())?;
             let sheet = (blake3::hash(sheet) == digest)
                 .then(|| SceneFile::from_bytes(sheet).ok())
                 .flatten()
@@ -132,6 +138,15 @@ impl SaveFile {
                 _ => save.sheets.insert(key, sheet),
             };
             if twice.is_some() {
+                return Err(damaged);
+            }
+        }
+        for SectionPlace { name, len, digest } in index.sections {
+            let section = next(len).ok_or(damaged.clone())?;
+            if blake3::hash(section) != digest {
+                return Err(SceneFileReadError::DamagedSection(name));
+            }
+            if save.sections.insert(name, section.to_vec()).is_some() {
                 return Err(damaged);
             }
         }
@@ -169,6 +184,15 @@ impl SaveFile {
             });
             parts.extend(sheet);
         }
+        let sections = self.sections.iter().map(|(name, section)| {
+            parts.extend(section);
+            SectionPlace {
+                name: name.clone(),
+                len: section.len() as u64,
+                digest: blake3::hash(section).into(),
+            }
+        });
+        let sections = sections.collect();
         let index = Index {
             level: self.level,
             zones: self.zones.clone(),
@@ -178,6 +202,7 @@ impl SaveFile {
             away: self.away.iter().map(|away| AwayPlace::of(away)).collect(),
             waiting: self.waiting.clone(),
             sheets,
+            sections,
         };
         let mut payload = index.to_bytes();
         payload.extend(parts);
@@ -212,7 +237,7 @@ impl SaveFile {
     }
 }
 
-/// What a saved game holds beside its sheets, and where each of those is.
+/// What a saved game holds beside its sheets and sections, and where each of those is.
 #[derive(Serialize, Deserialize)]
 struct Index {
     level: Option<AssetUUID>,
@@ -225,6 +250,8 @@ struct Index {
     waiting: Vec<PersistentId>,
     /// In the order they follow the index.
     sheets: Vec<SheetPlace>,
+    /// In the order they follow the sheets.
+    sections: Vec<SectionPlace>,
 }
 
 impl Index {
@@ -261,6 +288,14 @@ impl AwayPlace {
 #[derive(Serialize, Deserialize)]
 struct SheetPlace {
     key: SheetKey,
+    len: u64,
+    digest: [u8; DIGEST],
+}
+
+/// Which section comes next in a file, and what tells it is as it was written.
+#[derive(Serialize, Deserialize)]
+struct SectionPlace {
+    name: String,
     len: u64,
     digest: [u8; DIGEST],
 }
@@ -305,6 +340,7 @@ mod tests {
                 len,
                 digest: blake3::hash(sheet).into(),
             }],
+            sections: Vec::new(),
         };
         rmp_serde::to_vec(&index).expect("written")
     }

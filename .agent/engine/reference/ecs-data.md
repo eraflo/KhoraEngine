@@ -336,6 +336,11 @@ sleeps, `Prepared::commit` lands each part in its zone. References across parts 
 `ZoneHub::note_game` holds a read game's zones under its ticket, `SceneLoadHub::replace` lands. `SceneLoadHub::{save_game, load_game}` do both at the call;
 `SerializationService::{save_game, load_game}` are for a game with no zone, and refuse one that has.
 
+What a game keeps outside its world is a **section** (`save/sections/`, `register_save_section!(T, "name")`): the runtime's `Arc<RwLock<T>>`, in
+the save's index after the sheets, msgpack by field name. `SaveSections` (held by `ZoneHub`) takes the values with the zones (`now`), reads a save's
+before anything lands (`read`), puts them as it lands (`put`), and keeps the bytes of those no build registers. Plain values only: `check_save_sections`
+refuses at boot one that can name an `EntityId` or an `AssetRef`. A section's lock is the game's: never taken under a hub's.
+
 **Sheets** (`sheet/`). `Sheet::between(below, now)` / `Sheet::over(below)`: records in, records out, no World; both
 records as this build reads them, entities in capture order. Game saves and imprints are both sheets. A *leaf*
 is compared as one value: anything but a struct or a same-variant enum that holds named values (`leaves.rs`);

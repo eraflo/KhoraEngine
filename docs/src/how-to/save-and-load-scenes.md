@@ -91,12 +91,12 @@ it started from, and names that scene. Keep the scene's asset id and file at
 hand, and save against them:
 
 ```rust,ignore
-use khora_sdk::SerializationGoal;
+use khora_sdk::{write_save, SerializationGoal};
 
 match world.save_game(level_id, &level_file, SerializationGoal::SmallestFileSize) {
     Ok(save) => {
-        if let Err(e) = std::fs::write("saves/slot_1.save", save.to_bytes()) {
-            log::error!("failed to write save: {e}");
+        if let Err(e) = write_save("saves/slot_1.ksave".as_ref(), &save) {
+            log::error!("the game was not saved, the former file stands: {e}");
         }
     }
     Err(e) => log::error!("failed to save the game: {e:?}"),
@@ -111,7 +111,7 @@ use khora_sdk::{GameLevel, GameSave, SaveEnd, SerializationGoal};
 
 // At the checkpoint. `level_file` is an `Arc<SceneFile>`.
 self.saving = Some(world.file_save_game(GameSave {
-    path: "saves/slot_1.save".into(),
+    path: "saves/slot_1.ksave".into(),
     level: Some(GameLevel { id: level_id, file: Arc::clone(&self.level_file) }),
     goal: SerializationGoal::SmallestFileSize,
 }));
@@ -141,10 +141,17 @@ The file holds the world as it was when you filed the save. It is written whole 
 all, and a save filed just before quitting is still written. See
 [Saving while the game runs](../concepts/saves.md#saving-while-the-game-runs).
 
-To restore it, load the scene file the save names, then the save on top:
+To restore it, read the save, load the scene file it names, then the save on top:
 
 ```rust,ignore
-let save = SceneFile::from_bytes(&save_bytes)?;
+let save = match read_save("saves/slot_1.ksave".as_ref()) {
+    Ok(save) => save,
+    // Damaged, and the save before it reads: ask the player whether to go back to that one.
+    Err(SerializationServiceError::NotRead { why, former: Some(former), .. }) => {
+        return self.offer(former, why);
+    }
+    Err(e) => return Err(e),
+};
 let level_id = service.saved_level(&save)?; // which scene to open
 let level_file = /* read the scene with that id */;
 
@@ -161,6 +168,37 @@ taken, every value the player's game did not touch takes your patch. Scripts are
 restored part-way through what they were doing, and run `OnLoad` before anything
 else. Like every load, `load_game` either succeeds or leaves the world exactly as
 it was.
+
+### Save what no entity holds
+
+Quests, a play clock, what the player unlocked: declare the value once, and it is saved,
+loaded and [gone back to](../concepts/saves.md#checkpoints) with the world.
+
+```rust,ignore
+use khora_sdk::register_save_section;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct QuestLog {
+    done: Vec<String>,
+    #[serde(default)] // added after the first saves: older ones still load
+    gold_found: u32,
+}
+register_save_section!(QuestLog, "quest_log");
+
+// Anywhere the runtime is at hand:
+let quests = runtime.resources.get::<Arc<RwLock<QuestLog>>>();
+```
+
+- The name, `"quest_log"`, is what the save holds: rename the type as you like, never the name.
+- It holds plain values. For an entity, keep its `PersistentId`; for an asset, its uuid. The
+  engine refuses to start with a section that could hold an `EntityId` or an `AssetRef`.
+- Let its lock go before you save, load or lay a checkpoint: each of them takes it.
+- For a new game, call `world.reset_sections()`.
+
+To make the value yourself, insert your own `Arc<RwLock<QuestLog>>` in `EngineApp::provide`: that
+one is saved. `provide` runs after `setup`, so what `setup` wrote in the engine's is not in yours.
+
+See [What a game keeps outside its world](../concepts/saves.md#what-a-game-keeps-outside-its-world).
 
 ### While frames run
 
@@ -197,8 +235,9 @@ nothing and has no outcome, so stop asking for it. See
 [Serialization — loading while frames run](../concepts/serialization.md#loading-while-frames-run).
 
 There is no file convention for saves — `save_game` hands you a `SceneFile`
-whose header reads `KHORASAV`, `file_save_game` writes it at the path you give, and
-which folder that is stays the game's decision. A save
+whose header reads `KHORASAV`, `file_save_game` and `write_save` write it at the path you give, and
+which folder that is stays the game's decision. The save replaced is kept beside it, as
+`<name>.previous`: leave it out when you list the slots. A save
 never uses the snapshot encoding: asked for `FastestLoad`, it is written
 compactly.
 

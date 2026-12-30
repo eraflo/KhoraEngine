@@ -29,6 +29,22 @@ fn real_path_resolves_a_path_that_exists_and_keeps_one_that_does_not() {
     assert_eq!(real_path(&gone), gone);
 }
 
+/// **A link to a missing file is resolved to where that file would be**, through other links; a
+/// link to itself is left as given.
+#[cfg(unix)]
+#[test]
+fn real_path_follows_a_link_to_a_missing_file() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let root = dir.path();
+    symlink("gone.txt", root.join("near")).expect("a link");
+    symlink(root.join("near"), root.join("far")).expect("a link");
+    symlink("itself", root.join("itself")).expect("a link");
+
+    assert_eq!(real_path(&root.join("far")), root.join("gone.txt"));
+    assert_eq!(real_path(&root.join("itself")), root.join("itself"));
+}
+
 #[test]
 fn relative_to_strips_the_root_as_given() {
     let root = Path::new("not-on-disk/project");

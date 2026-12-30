@@ -44,6 +44,7 @@ Reading the payload can fail with a `SceneFileReadError`:
 | `NotAScene` | a scene was expected and the file is a game save |
 | `NotASave` | a game save was expected and the file is a scene |
 | `Damaged(sheet)` | a part of a game save is not as it was written: the sheet named, or the index |
+| `DamagedSection(name)` | the same, of a [section](#sections) of a game save |
 
 ### The scene record
 
@@ -283,15 +284,16 @@ stamps, but never of itself, at any depth. See [Stamps](../concepts/stamps.md).
 
 A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V1`
 (`crates/khora-data/src/scene/save/save_file.rs`). It holds one sheet for the game itself, one for each [zone](../concepts/zones.md) it opened, and
-what the game keeps of [those that left their level](../concepts/saves.md#what-left-its-level), behind an
-index:
+what the game keeps of [those that left their level](../concepts/saves.md#what-left-its-level), then its
+[sections](#sections), behind an index:
 
 | Offset | Size | Holds |
 |---|---|---|
 | 0 | 8 | the length of the index, little-endian |
 | 8 | 32 | the BLAKE3 digest of the index |
 | 40 | as said | the index, in MessagePack |
-| after it | as the index says | the parts, one behind the other, each a whole file: header and payload |
+| after it | as the index says | the sheets, one behind the other, each a whole file: header and payload |
+| after them | as the index says | the sections, one behind the other, as bare bytes |
 
 The index:
 
@@ -305,14 +307,28 @@ The index:
 | `away` | those that left their level, by the opening they came from: `home` (its zone, none for the game's own level), `level`, `ids` |
 | `waiting` | those a level hangs from one that left it, and that have not come to it yet |
 | `sheets` | in the order they follow: whose each is (`Game`, a `Zone`, or `Away` and a number), its length and its BLAKE3 digest |
+| `sections` | in the order they follow: the `name` of each, its length and its BLAKE3 digest |
 
 A zone's `names` are its sheet's, as the game's are; its `asleep` lists those of its entities that
 something elsewhere names, for a zone left, and its `guests` those its sheet draws that another level
 brought. The part `Away` *n* is a [scene file](#kscene--scene-file) that holds what the level of the *n*th entry of `away` had of its
 `ids`, and of what hung from them: an imprint that left whole is a link, the parts taken off one are kept whole. No offset is written, so no two sheets can
 overlap. A file is refused, `Damaged` saying which sheet when it is one, for a digest that
-does not match, a zone listed twice or without its sheet, a sheet of no zone, a part `Away` missing or in excess, or bytes left
-at the end.
+does not match, a zone listed twice or without its sheet, a sheet of no zone, a part `Away` missing or in excess, a section
+listed twice, or bytes left at the end.
+
+### Sections
+
+A section is [what a game keeps outside its world](../concepts/saves.md#what-a-game-keeps-outside-its-world):
+one value of the game's own, in MessagePack, a struct written as a map from the names of its fields. Its type
+is the game's (`SaveSection`, `crates/khora-data/src/scene/save/sections/mod.rs`). A reader that knows no
+section of that name keeps its bytes as they are.
+
+### Beside the file
+
+`<name>.previous` is the save the one at `<name>` replaced, in the same format. The engine writes it
+with `write_keeping_former` (`crates/khora-io/src/fs/keeping_former.rs`), and never reads it but to say
+whether it could be offered.
 
 ### A sheet's file
 
