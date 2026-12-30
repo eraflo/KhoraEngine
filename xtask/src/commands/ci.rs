@@ -16,17 +16,12 @@ use crate::exec::*;
 use crate::term::*;
 use anyhow::Result;
 use std::time::Instant;
+use xtask::gate::ci_steps;
 
 // Every command selects the same packages, targets and features: Cargo keeps
 // one build per combination and shares nothing between them, so mixing flag
 // sets recompiles the crates they touch.
 const SCOPE: [&str; 3] = ["--workspace", "--all-targets", "--all-features"];
-
-// The benches run as smoke tests after cargo's default test targets. Named by
-// `--bench *`: `--benches` would take every `bench = true` target, libs and bins
-// included, and run their tests twice. See the book:
-// contributing/setup.md, "Keeping `target/` in check".
-const BENCHES: [&str; 2] = ["--bench", "*"];
 
 /// Builds every workspace crate, all targets and features.
 pub fn build() -> Result<()> {
@@ -46,43 +41,7 @@ pub fn test() -> Result<()> {
         "{}💡 Info:{} Running tests using cargo-nextest with all features, then the benches as smoke tests",
         BOLD, RESET
     );
-    // `xtask` is excluded from the workspace pass and tested on its own: on
-    // Windows a running executable cannot be overwritten, and the workspace
-    // build would relink `target/debug/xtask.exe` while it runs this gate.
-    execute_command(
-        "cargo",
-        &[
-            "nextest",
-            "run",
-            SCOPE[0],
-            "--exclude",
-            "xtask",
-            SCOPE[2],
-            "--locked",
-        ],
-        "Tests",
-    )?;
-    execute_command(
-        "cargo",
-        &[
-            "nextest",
-            "run",
-            SCOPE[0],
-            "--exclude",
-            "xtask",
-            BENCHES[0],
-            BENCHES[1],
-            SCOPE[2],
-            "--locked",
-        ],
-        "Bench smoke tests",
-    )?;
-    execute_command(
-        "cargo",
-        &["nextest", "run", "-p", "xtask", SCOPE[2], "--locked"],
-        "xtask tests",
-    )?;
-    Ok(())
+    run_steps(&["tests", "bench-smoke-tests", "xtask-tests"])
 }
 
 /// Runs `cargo check` on every workspace crate, all targets and features.
@@ -103,32 +62,7 @@ pub fn format() -> Result<()> {
         "{}💡 Info:{} Checking code formatting (use 'cargo fmt --all' to auto-fix)",
         BOLD, RESET
     );
-    // Checks only, as CI does: a gate never rewrites files.
-    execute_command("cargo", &["fmt", "--all", "--", "--check"], "Format")?;
-    Ok(())
-}
-
-/// Checks that the workspace-hack unifies every third-party dependency's features.
-///
-/// See the book: contributing/setup.md, "Keeping `target/` in check".
-///
-/// # Errors
-///
-/// Fails when a dependency changed without `cargo hakari generate` and
-/// `cargo hakari manage-deps`: run them, and commit what they change.
-pub fn hakari() -> Result<()> {
-    print_task_start("Checking the feature unification", MAGNIFIER, CYAN);
-    execute_command(
-        "cargo",
-        &["hakari", "generate", "--diff"],
-        "Hakari (workspace-hack contents)",
-    )?;
-    execute_command(
-        "cargo",
-        &["hakari", "manage-deps", "--dry-run"],
-        "Hakari (workspace-hack dependencies)",
-    )?;
-    Ok(())
+    run_steps(&["format"])
 }
 
 /// Runs clippy on every workspace crate, warnings denied.
@@ -138,81 +72,7 @@ pub fn clippy() -> Result<()> {
         "{}💡 Info:{} Running Clippy linter with all features and warnings as errors",
         BOLD, RESET
     );
-    execute_command(
-        "cargo",
-        &[
-            "clippy", SCOPE[0], SCOPE[1], SCOPE[2], "--", "-D", "warnings",
-        ],
-        "Clippy",
-    )?;
-    Ok(())
-}
-
-/// Builds every workspace crate's docs, private items included, warnings denied.
-///
-/// Checks the rustdoc lints of `[workspace.lints.rustdoc]`, which clippy does not run:
-/// a broken or private intra-doc link, a bare URL, a stray HTML tag.
-///
-/// # Errors
-///
-/// Fails when rustdoc reports any warning, or the command cannot be run.
-pub fn doc() -> Result<()> {
-    print_task_start("Building the Docs", MAGNIFIER, BLUE);
-    println!(
-        "{}💡 Info:{} Building the docs of every crate, private items included, warnings as errors",
-        BOLD, RESET
-    );
-    execute_command_with_env(
-        "cargo",
-        &[
-            "doc",
-            SCOPE[0],
-            "--no-deps",
-            "--document-private-items",
-            SCOPE[2],
-            "--locked",
-        ],
-        &[("RUSTDOCFLAGS", "-D warnings")],
-        "Docs",
-    )?;
-    Ok(())
-}
-
-/// Runs the doc tests, which nextest does not run.
-pub fn doc_test() -> Result<()> {
-    print_task_start("Running Doc Tests", TEST_TUBE, GREEN);
-    execute_command(
-        "cargo",
-        &["test", SCOPE[0], "--doc", SCOPE[2], "--locked"],
-        "Doc tests",
-    )?;
-    Ok(())
-}
-
-/// Runs what CI checks, fastest failure first: format, feature unification, clippy, docs, tests, doc tests.
-///
-/// Run it once a change is done; while iterating, `cargo t -p <crate> [filter]`.
-///
-/// # Errors
-///
-/// Fails at the first check that fails, and runs none after it.
-pub fn gate() -> Result<()> {
-    let start_time = Instant::now();
-    format()?;
-    hakari()?;
-    clippy()?;
-    doc()?;
-    test()?;
-    doc_test()?;
-    println!(
-        "\n{}{}{} Gate passed in {:.0}s{}",
-        BOLD,
-        GREEN,
-        CHECK,
-        start_time.elapsed().as_secs_f64(),
-        RESET
-    );
-    Ok(())
+    run_steps(&["clippy"])
 }
 
 /// Runs build, test, check, format and clippy in turn, each even when one before failed.
@@ -296,5 +156,14 @@ pub fn all() -> Result<()> {
         );
     }
 
+    Ok(())
+}
+
+/// Runs the commands of CI named by `ids`, in CI's order, up to the first that fails.
+fn run_steps(ids: &[&str]) -> Result<()> {
+    for step in ci_steps().iter().filter(|step| ids.contains(&step.id)) {
+        let args: Vec<&str> = step.args.iter().map(String::as_str).collect();
+        execute_command("cargo", &args, step.name)?;
+    }
     Ok(())
 }

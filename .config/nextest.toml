@@ -26,3 +26,12 @@ test-group = 'gpu'
 [[profile.default.overrides]]
 filter = 'package(khora-sdk) & binary(it) & test(/^reference_images::/)'
 test-group = 'gpu'
+
+# `cargo gate` (xtask/src/gate/): stops once too many tests failed for each to
+# be run again alone, and writes the report their names are read from, in
+# target/nextest/gate/. `max-fail` is `MAX_FAILURES` of xtask/src/gate/unstable.rs.
+[profile.gate]
+fail-fast = { max-fail = 20 }
+
+[profile.gate.junit]
+path = "junit.xml"

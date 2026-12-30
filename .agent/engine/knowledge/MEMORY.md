@@ -5,7 +5,8 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10768 tests, 12 doc, xtask 263). Treat the live count as truth.
+- **Build**: `cargo gate` green (10768 tests, 12 doc, xtask 373). Treat the live count as truth. The gate skips what
+  passed on the same tree and runs its failed tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
 - **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): the bug batch and the ECS core (one
@@ -22,8 +23,9 @@ Deep history lives in git and `docs/plans/`.
   a game of several levels is saved in one file, a sheet per place, `scene/save/{save_file,writing,opening}.rs`;
   a patch reaches what left its level, `scene/away/`; what a game keeps outside its world is saved with it, `scene/save/sections/`, and a save
   keeps the one it replaces, `khora-io/src/{fs/keeping_former,game_saves/on_disk}.rs`; next, a load whose stamp or level is missing), then stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
-- **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), two `hot_reload_from_the_shared_watch` flood tests (#330) and
-  a clock test of `pace_in_the_loop` that fail on a loaded machine, #328 (the IBL bake's
+- **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #330 (changes the OS loses are never
+  rescanned, and two flood tests that depend on the disk's speed), clock tests that fail on a loaded machine
+  (#331, and one of `pace_in_the_loop`), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
 

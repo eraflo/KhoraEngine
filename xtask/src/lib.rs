@@ -13,8 +13,10 @@
 // limitations under the License.
 
 //! The workspace's convention checks, shared by `cargo xtask lint-file` and
-//! the layout tests in `xtask/tests/`, and the reading of a smoke run's log.
+//! the layout tests in `xtask/tests/`, the logic of `cargo xtask gate`, the
+//! reading of a smoke run's log, and the acceptance of a reference image.
 
 pub mod accept_render;
+pub mod gate;
 pub mod lint;
 pub mod smoke;

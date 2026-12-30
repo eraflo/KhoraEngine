@@ -57,9 +57,14 @@ enum Commands {
     All,
     /// Run what CI checks and stop at the first failure.
     ///
-    /// Format, feature unification, clippy, tests and doc tests: the check to
-    /// run before a commit.
-    Gate,
+    /// Format, feature unification, clippy, docs, tests and doc tests: the
+    /// check to run before a commit. A step that already passed on this very
+    /// tree is skipped.
+    Gate {
+        /// Run every step, those that already passed on this tree included.
+        #[clap(long)]
+        fresh: bool,
+    },
 
     /// Pre-build editor + runtime in debug, then run the hub in release.
     ///
@@ -145,7 +150,7 @@ fn main() -> Result<()> {
             Commands::Format => commands::ci::format()?,
             Commands::Clippy => commands::ci::clippy()?,
             Commands::All => commands::ci::all()?,
-            Commands::Gate => commands::ci::gate()?,
+            Commands::Gate { fresh } => commands::gate::gate(fresh)?,
 
             Commands::HubDev => commands::dev::hub_dev()?,
             Commands::LintFile { paths } => std::process::exit(commands::lint_file::run(&paths)),
