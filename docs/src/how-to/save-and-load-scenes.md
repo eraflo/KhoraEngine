@@ -107,13 +107,12 @@ match world.save_game(level_id, &level_file, SerializationGoal::SmallestFileSize
 frame. A game that saves while it plays files the save instead, and keeps the ticket:
 
 ```rust,ignore
-use khora_sdk::{GameSave, SaveEnd, SerializationGoal};
+use khora_sdk::{GameLevel, GameSave, SaveEnd, SerializationGoal};
 
 // At the checkpoint. `level_file` is an `Arc<SceneFile>`.
 self.saving = Some(world.file_save_game(GameSave {
     path: "saves/slot_1.save".into(),
-    level: level_id,
-    base: Arc::clone(&self.level_file),
+    level: Some(GameLevel { id: level_id, file: Arc::clone(&self.level_file) }),
     goal: SerializationGoal::SmallestFileSize,
 }));
 
@@ -171,7 +170,8 @@ and keeps playing while it is prepared:
 
 ```rust,ignore
 // When the player picks a slot: file it, and keep the ticket.
-self.restoring = Some(world.file_load_game(&save, level_id, &level_file));
+let level = GameLevel { id: level_id, file: Arc::clone(&self.level_file) };
+self.restoring = Some(world.file_load_game(&save, Some(level)));
 
 // On each later frame:
 if let Some(ticket) = self.restoring {
@@ -201,6 +201,15 @@ whose header reads `KHORASAV`, `file_save_game` writes it at the path you give, 
 which folder that is stays the game's decision. A save
 never uses the snapshot encoding: asked for `FastestLoad`, it is written
 compactly.
+
+### A game that opened zones
+
+Nothing more to do: the [zones](../concepts/zones.md) are saved with the game and come back with it,
+open or left as they were. The engine finds their levels by itself, in the project's assets.
+
+A game whose levels are all zones has no level of its own: pass `level: None` to
+`file_save_game`, and `None` to `file_load_game`. See
+[A game of several places](../concepts/saves.md#a-game-of-several-places).
 
 ## Go from level to level
 

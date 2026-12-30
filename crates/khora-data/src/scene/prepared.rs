@@ -22,7 +22,8 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
 use super::component_registration::{Kept, PendingComponent};
-use super::elsewhere::{Bearers, Named};
+use super::elsewhere::{Named, SheetNames};
+use super::lands::{Lands, Part};
 use super::load_catalog::LoadCatalog;
 use super::record::LoadReport;
 use super::scene_record::SceneRecord;
@@ -64,8 +65,7 @@ pub struct Prepared {
     pub(super) source: Option<Source>,
     /// The stamps a snapshot's imprints were laid from.
     pub(super) stamps: Vec<(AssetUUID, SceneRecord)>,
-    /// The zone it opens, `None` for a load of no zone.
-    pub(super) lands: Option<Lands>,
+    pub(super) lands: Lands,
 }
 
 impl Prepared {
@@ -97,10 +97,11 @@ impl Prepared {
     /// Returns whether it opens `zone`, bringing the travellers of its level that `had` does
     /// not hold, and those alone.
     pub fn opens(&self, zone: ZoneId, had: &BTreeSet<PersistentId>) -> bool {
-        self.lands.as_ref().is_some_and(|lands| {
-            let is_new = lands.brought.iter().all(|one| !had.contains(one));
-            lands.zone == zone && is_new && lands.left.iter().all(|one| had.contains(one))
-        })
+        let Lands::Opening(opening) = &self.lands else {
+            return false;
+        };
+        let is_new = opening.brought.iter().all(|one| !had.contains(one));
+        opening.zone == zone && is_new && opening.left.iter().all(|one| had.contains(one))
     }
 
     /// Returns whether each name it bound outside itself says the same entity in `world` still,
@@ -129,7 +130,9 @@ impl Prepared {
     pub(super) fn built(mut self, catalog: &LoadCatalog) -> Self {
         if self.register.is_empty() {
             let rows = std::mem::replace(&mut self.rows, Rows::Staged(Vec::new()));
-            self.rows = Rows::Built(rows.on_pages(&self.entities, catalog.components()));
+            // Which zone is the active one is known where it lands.
+            let parts = self.lands.parts(&self.entities, None);
+            self.rows = Rows::Built(rows.on_pages(&parts, catalog.components()));
         }
         self
     }
@@ -151,13 +154,13 @@ impl Prepared {
 pub(super) enum Source {
     /// A record, kept as it keeps its components.
     Record(Arc<SceneRecord>, Kept),
-    /// What a zone opens from.
+    /// What a zone, or a whole game, is read from.
     Zone(ZoneRead),
     /// A snapshot file.
     Snapshot(Arc<khora_core::scene::SceneFile>),
 }
 
-/// What a zone opens from, once its sheet is laid over its level.
+/// What a zone opens from, once its sheet is laid over its level; or a game, all its parts.
 #[derive(Clone)]
 pub(super) struct ZoneRead {
     pub(super) record: Arc<SceneRecord>,
@@ -165,69 +168,49 @@ pub(super) struct ZoneRead {
     /// Its entities asleep.
     pub(super) sleepers: Option<Sleepers>,
     /// Whom its sheet names by a name of their own.
-    pub(super) bearers: Bearers,
+    pub(super) names: SheetNames,
 }
 
 /// The components of a load's entities, their hierarchy included.
 pub(super) enum Rows {
     /// Read, in the order the file lists them.
     Staged(Vec<StagedCell>),
-    /// On pages, ready to land.
-    Built(LooseRows),
+    /// On pages, ready to land, those of each part of the load apart.
+    Built(Vec<LooseRows>),
 }
 
 impl Rows {
-    /// Returns the rows of `entities` on pages of `components`, built if they are not yet.
+    /// Returns the rows of each of `parts` on pages of `components`, built if they are not yet.
     ///
     /// A page takes its rows in the order the file has them, so saving the scene again keeps
     /// it.
     pub(super) fn on_pages(
         self,
-        entities: &[(PersistentId, EntityId)],
+        parts: &[Part<'_>],
         components: &ComponentRegistry,
-    ) -> LooseRows {
+    ) -> Vec<LooseRows> {
         let staged = match self {
             Self::Staged(staged) => staged,
             Self::Built(built) => return built,
         };
-        // One row per entity and domain, whichever pages of the file hold its components.
-        let mut row_of: HashMap<(EntityId, SemanticDomain), usize> = HashMap::new();
-        let mut rows: Vec<(EntityId, StagedRow)> = Vec::new();
-        for (entity, key, value) in staged {
-            let Some(domain) = components.domain_of(key) else {
-                log::error!("a loaded {key:?} is not registered: {entity:?} goes without");
-                continue;
+        let mut split = vec![staged];
+        if parts.len() > 1 {
+            let of = |(at, (_, part)): (usize, &Part<'_>)| {
+                let ids: Vec<_> = part.iter().map(|(_, entity)| (*entity, at)).collect();
+                ids
             };
-            let row = *row_of.entry((entity, domain)).or_insert_with(|| {
-                rows.push((entity, Vec::new()));
-                rows.len() - 1
-            });
-            rows[row].1.push((key, value));
+            let part_of: HashMap<EntityId, usize> = parts.iter().enumerate().flat_map(of).collect();
+            let staged = std::mem::take(&mut split[0]);
+            split.resize_with(parts.len(), Vec::new);
+            for cell in staged {
+                split[part_of[&cell.0]].push(cell);
+            }
         }
-        let mut builder = RowsBuilder::new(components, entities.iter().map(|(_, entity)| *entity));
-        for (entity, mut row) in rows {
-            row.sort_unstable_by_key(|(key, _)| *key);
-            let keys: Vec<ComponentKey> = row.iter().map(|(key, _)| *key).collect();
-            builder.add(entity, keys, |columns| {
-                for (key, value) in row {
-                    if let Some(column) = columns.column_mut(key) {
-                        value.push_into(column);
-                    }
-                }
-            });
-        }
-        builder.finish()
+        let parts = parts.iter().zip(split);
+        parts
+            .map(|((_, entities), staged)| on_pages(staged, entities, components))
+            .collect()
     }
-}
-
-/// The zone a load opens, and its level's travellers.
-#[derive(Clone)]
-pub(super) struct Lands {
-    pub(super) zone: ZoneId,
-    /// Those it brings.
-    pub(super) brought: Vec<PersistentId>,
-    /// Those it does not, which the game has had.
-    pub(super) left: Vec<PersistentId>,
 }
 
 /// One component read: whose, which, and its value.
@@ -235,3 +218,38 @@ pub(super) type StagedCell = (EntityId, ComponentKey, Box<dyn PendingComponent>)
 
 /// The components of one row, each with its value.
 pub(super) type StagedRow = Vec<(ComponentKey, Box<dyn PendingComponent>)>;
+
+/// Returns the rows of `entities`, of the components `staged`, on pages of `components`.
+fn on_pages(
+    staged: Vec<StagedCell>,
+    entities: &[(PersistentId, EntityId)],
+    components: &ComponentRegistry,
+) -> LooseRows {
+    // One row per entity and domain, whichever pages of the file hold its components.
+    let mut row_of: HashMap<(EntityId, SemanticDomain), usize> = HashMap::new();
+    let mut rows: Vec<(EntityId, StagedRow)> = Vec::new();
+    for (entity, key, value) in staged {
+        let Some(domain) = components.domain_of(key) else {
+            log::error!("a loaded {key:?} is not registered: {entity:?} goes without");
+            continue;
+        };
+        let row = *row_of.entry((entity, domain)).or_insert_with(|| {
+            rows.push((entity, Vec::new()));
+            rows.len() - 1
+        });
+        rows[row].1.push((key, value));
+    }
+    let mut builder = RowsBuilder::new(components, entities.iter().map(|(_, entity)| *entity));
+    for (entity, mut row) in rows {
+        row.sort_unstable_by_key(|(key, _)| *key);
+        let keys: Vec<ComponentKey> = row.iter().map(|(key, _)| *key).collect();
+        builder.add(entity, keys, |columns| {
+            for (key, value) in row {
+                if let Some(column) = columns.column_mut(key) {
+                    value.push_into(column);
+                }
+            }
+        });
+    }
+    builder.finish()
+}

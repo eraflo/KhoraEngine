@@ -51,12 +51,59 @@ A save, a `SaveRecord`, is that sheet and the name of its drawing:
 | `sheet` | [how the world differs from it](#a-sheet-over-a-level): the values that moved, the entities made and gone, the components put on and taken off, the children that changed places |
 | `imprints` | the [imprints](./stamps.md) the game made, each as a link to its stamp and a sheet of its own |
 
+A game that goes from level to level holds [several places](#a-game-of-several-places): its
+file has one such sheet for each.
+
 Taking a save compares the running world with the level value by value. What is equal is
 not written: that is why it stays small, and why a later edit of the level reaches it.
 
 A value only the session holds, such as a mesh made in code, cannot be written. When it
 stood over one the level has, the level's own comes back at the load; the save says
 `NotSaved` for it.
+
+## A game of several places
+
+A game may have one level open, three it left, and a player who belongs to none. All of it is
+in one file.
+
+Picture a folder with one sheet per place, and a list on its cover: which places are open,
+which were left, and which thing in one is spoken of in another.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/game-file.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Before.</strong> The cave is open, the wood was left. The player's key opens a chest of the wood, which is asleep.</li>
+<li><strong>Save.</strong> The cave's sheet is taken from the photo, as if the cave closed. The wood's sheet is copied as it is.</li>
+<li><strong>Load.</strong> The cave's level is read as it is today, its sheet laid over it. The wood's level is not read.</li>
+<li><strong>After.</strong> The same places open and left, the same one active; the chest is asleep, and the key names it.</li>
+</ol>
+</figure>
+
+What comes back with a game:
+
+- **Each [zone](./zones.md)**, open or left, in the order they were opened, and the active one.
+- **The travellers met**, the dead ones too: no level brings back a player who died.
+- **Who is where.** A player saved at the wheel of a zone's boat is at the wheel.
+- **Every reference**, from any place to any other. What a zone left holds and something
+  names keeps a number, asleep; the rest gets one the day the zone opens.
+
+The game itself may have a level, or none when all of it is in zones.
+
+A zone being opened as the game is saved is not in the file: it was not there yet. If it was
+left before, it is saved as it was left.
+
+A traveller the author adds to a level that is open in the save comes the next time that level
+opens, not with the save.
+
+Loading is one load, and all or nothing. If the level of an open zone cannot be read, the
+outcome names it, and the world, its zones and its checkpoints are as they were. A place left
+is not looked at: a level missing there says so the day it is opened. An opening asked while
+the game loads is done in the loaded game, unless that game has the zone open already, or
+keeps it for another level.
 
 ## Saving while the game runs
 
@@ -111,8 +158,8 @@ whoever can read a world can read it. Nothing can write to it.
 - **Quitting is safe.** A save filed on the last frame, or from the app's `on_shutdown`,
   is written before the engine stops.
 - **Eight files at most wait at once**; one more is refused at once, and its ticket says so.
-- **One level.** A game that opened a [zone](./zones.md) is refused a save: the file would hold
-  neither what is in the zone nor what was left in one closed.
+- **Every place.** The [zones](#a-game-of-several-places) are those of that moment too. If the
+  sheet of one cannot be written, the save fails and names it.
 
 ## Checkpoints
 
@@ -376,6 +423,29 @@ copied. Three things only go forward, so that nobody takes one moment for anothe
 Keeping forgets *P* and frees the parked slots, but those a photo below holds alive. The
 world then holds the values it would hold had no checkpoint been laid.
 
+**A game of several places.** Let *Z*<sub>o</sub> and *Z*<sub>c</sub> be the zones open and left,
+*W*<sub>z</sub> the entities of *z* in the world, *W*<sub>g</sub> those of no zone, and *L*<sub>z</sub>
+the file *z* was opened from. The save is the family of sheets
+
+> *S*<sub>g</sub> = *W*<sub>g</sub> ⊖ *L*<sub>g</sub>, and for *z* in *Z*<sub>o</sub>, *S*<sub>z</sub> = *W*<sub>z</sub> ⊖ *L*<sub>z</sub>,
+
+with, for *z* in *Z*<sub>c</sub>, the very bytes of the sheet it kept. The *W* are disjoint and cover
+the world, since each entity is of one zone or of none, so no entity is in two sheets.
+
+*Names.* A sheet calls *e*, outside its zone, by a name *n*(*e*): what it is called when it is a
+traveller, else its identity *i*(*e*). The index keeps the pairs (*n*(*e*), *i*(*e*)) of each sheet. At the load,
+a name goes to the identity the index gives when someone of the game has it; else, when no one has the
+name as an identity, to the first of the travellers who bears it. As *i* is injective over the
+game, and the save is refused if one identity is in two places, each reference comes back to
+the entity it left, or to no one if that one is gone.
+
+*Asleep.* Let *N* be all the identities the sheets name. The index keeps, for a zone left,
+the entities of *N* ∩ *W*<sub>z</sub> alone. The load reserves |*N* ∩ *W*<sub>z</sub>| ids, not |*W*<sub>z</sub>|: what no one names is
+found by no one, so giving it an id only as its zone opens cannot be seen.
+
+*One place.* Loading *S* over unchanged levels gives a world equal to the one saved on every value,
+zone and reference, by the first law applied to each place.
+
 ## What a save keeps that a scene never does
 
 A component says what it is through its **provenance**. Authored and
@@ -456,8 +526,8 @@ let save = world.save_game(scene_id, &scene_file, SerializationGoal::SmallestFil
 // Or, while frames run: file it, and read how it ended on a later frame.
 let ticket = world.file_save_game(GameSave {
     path: "saves/slot_1.save".into(),
-    level: scene_id,
-    base: Arc::clone(&scene_file),
+    // `None` for a game all in zones.
+    level: Some(GameLevel { id: scene_id, file: Arc::clone(&scene_file) }),
     goal: SerializationGoal::SmallestFileSize,
 });
 
@@ -473,7 +543,8 @@ for entry in &report.entries {
 ```
 
 `SerializationService::saved_level(&save)` reads which scene a save was taken
-against, so a loader can find the right scene file before loading.
+against, so a loader can find the right scene file before loading; it is `None` for a game all in
+zones. The levels of the zones are found by the engine, in the project's assets.
 
 ## Next steps
 

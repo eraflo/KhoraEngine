@@ -133,6 +133,20 @@ impl ZoneLevel {
     }
 }
 
+/// Returns the travellers of `record`: each entity, and what it is called.
+///
+/// See [`Traveller::id`].
+pub(in crate::scene) fn travellers_of(
+    record: &SceneRecord,
+) -> impl Iterator<Item = (PersistentId, PersistentId)> + '_ {
+    record.pages.iter().flat_map(|page| {
+        let at = page.components.iter().position(|name| name == TRAVELLER);
+        let cells = at.and_then(|at| page.columns.get(at)).into_iter().flatten();
+        let named = page.rows.iter().zip(cells);
+        named.filter_map(|(id, value)| Some((*id, traveller_in(value)?.id(*id))))
+    })
+}
+
 /// Who travels in a level, and what each entity travels with.
 struct Family {
     /// What each traveller is known by, by its identity in the level.
@@ -146,14 +160,10 @@ struct Family {
 impl Family {
     fn of(record: &SceneRecord) -> Self {
         let mut parents = HashMap::new();
-        let mut travellers = HashMap::new();
         for (id, components) in components_of(record) {
-            let components = owned(&components);
-            parents.extend(parent_in(&components).map(|parent| (id, parent)));
-            let traveller = components.iter().find(|(name, _)| name == TRAVELLER);
-            let traveller = traveller.and_then(|(_, value)| traveller_in(value));
-            travellers.extend(traveller.map(|traveller| (id, traveller.id(id))));
+            parents.extend(parent_in(&owned(&components)).map(|parent| (id, parent)));
         }
+        let travellers: HashMap<_, _> = travellers_of(record).collect();
 
         // Each entity is walked once: a walk stops at one already placed.
         let mut placed: HashMap<PersistentId, Option<PersistentId>> = HashMap::new();

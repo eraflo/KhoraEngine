@@ -18,8 +18,9 @@ private.
 - `GameWorld` (`game_world/`): `save_game(level, &base, goal) -> SceneFile`,
   `load_game(&save, level, &base) -> LoadReport` (atomic: on error, another level's save included, the world is unchanged), and
   `set_stamps(Arc<dyn StampSource + Send + Sync>)` — the bootstrap already sets `AssetStamps` when an
-  `AssetService` is present (`engine/bootstrap.rs`). A save is always taken against a base scene.
-- While frames run: `file_save_game(GameSave { path, level, base, goal }) -> SaveTicket`, `take_save_outcome(ticket)`
+  `AssetService` is present (`engine/bootstrap.rs`). A save is taken against the game's level (`None` when all of it is in zones), and
+  holds every zone, open or left; a load puts them back.
+- While frames run: `file_save_game(GameSave { path, level: Option<GameLevel { id, file }>, goal }) -> SaveTicket`, `take_save_outcome(ticket)`
   (`SaveEnd::Written(left_out)` | `Replaced`, or `NotWritten`: the former file stands). The hub is
   `khora-io/src/game_saves.rs`; `EngineCore::shutdown` writes what still waits, after the app's `on_shutdown`.
 - Checkpoints (`game_world/checkpoints.rs`, hub `khora-io/src/checkpoints/`): `lay_checkpoint`, `return_to_checkpoint`

@@ -14,38 +14,34 @@
 
 //! What is known of the zones of a game, outside the world.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
-use khora_core::ecs::{PersistentId, ZoneId};
+use khora_core::ecs::ZoneId;
 use khora_core::scene::SceneFile;
 use khora_data::ecs::EntityDirectory;
 use khora_data::scene::loading::LoadTicket;
-use khora_data::scene::ZoneSheet;
+use khora_data::scene::{GameZones, ZoneSheet};
 
 use super::{ZoneRefused, ZoneStage, ZoneState};
 
 /// The zones of a game, and the travellers it met: what a checkpoint keeps.
 #[derive(Clone, Default)]
 pub(crate) struct Zones {
-    /// In the order opened.
-    pub(super) open: Vec<OpenZone>,
-    /// Those left, being opened again or not.
-    pub(super) closed: BTreeMap<ZoneId, Arc<ZoneSheet>>,
+    /// Those open, those left, being opened again or not, and the travellers met.
+    pub(super) game: GameZones,
     pub(super) opening: BTreeMap<ZoneId, Opening>,
-    /// Every traveller the game had, dead or alive.
-    pub(super) met: BTreeSet<PersistentId>,
 }
 
 impl Zones {
     /// Refuses the opening of `level` as `zone` where it is there, or kept over another level.
     pub(super) fn check(&self, zone: ZoneId, level: AssetUUID) -> Result<(), ZoneRefused> {
-        let is_open = self.open.iter().any(|open| open.zone == zone);
+        let is_open = self.game.open.iter().any(|open| open.zone == zone);
         if is_open || self.opening.contains_key(&zone) {
             return Err(ZoneRefused::AlreadyOpen { zone });
         }
-        match self.closed.get(&zone).map(|sheet| sheet.level()) {
+        match self.game.closed.get(&zone).map(|sheet| sheet.level()) {
             Some(kept) if kept != level => Err(ZoneRefused::OtherLevel { zone, kept }),
             _ => Ok(()),
         }
@@ -55,21 +51,30 @@ impl Zones {
     pub(super) fn is_over_its_sheet(&self, zone: ZoneId) -> bool {
         let opening = self.opening.get(&zone);
         let over = opening.and_then(|opening| opening.sheet.as_ref());
-        match (over, self.closed.get(&zone)) {
+        match (over, self.game.closed.get(&zone)) {
             (Some(over), Some(kept)) => Arc::ptr_eq(over, kept),
             (None, None) => true,
             _ => false,
         }
     }
 
+    /// Takes in `openings`, but those of a zone that is there, or kept over another level.
+    pub(super) fn go_on(&mut self, openings: impl IntoIterator<Item = (ZoneId, Opening)>) {
+        for (zone, opening) in openings {
+            if self.check(zone, opening.level).is_ok() {
+                self.opening.insert(zone, opening);
+            }
+        }
+    }
+
     pub(super) fn states(&self) -> Vec<ZoneState> {
-        let closed = self.closed.iter().map(|(zone, sheet)| {
+        let closed = self.game.closed.iter().map(|(zone, sheet)| {
             let problem = sheet.problem();
             (*zone, sheet.level(), ZoneStage::Closed { problem })
         });
         let opening = self.opening.iter();
         let opening = opening.map(|(zone, opening)| (*zone, opening.level, ZoneStage::Opening));
-        let open = self.open.iter();
+        let open = self.game.open.iter();
         let open = open.map(|open| (open.zone, open.level, ZoneStage::Open));
         // The later stage of a zone wins: one left may be opening again.
         let states = closed.chain(opening).chain(open);
@@ -78,15 +83,6 @@ impl Zones {
             .collect();
         states.into_values().collect()
     }
-}
-
-/// A zone in the world.
-#[derive(Clone)]
-pub(super) struct OpenZone {
-    pub(super) zone: ZoneId,
-    pub(super) level: AssetUUID,
-    /// The level's file, as the zone was opened from it: what its sheet is written against.
-    pub(super) file: Arc<SceneFile>,
 }
 
 /// A zone whose level is being read.

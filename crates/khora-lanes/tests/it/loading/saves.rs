@@ -26,7 +26,7 @@ use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
-use khora_data::scene::saving::{GameSave, GameSaveRequest, GameSaving, SaveTicket};
+use khora_data::scene::saving::{GameLevel, GameSave, GameSaveRequest, GameSaving, SaveTicket};
 use khora_data::scene::{NoStamps, SleepSweep, ZoneSheetRequest};
 use khora_lanes::loading::{SaveInputs, SaveOutputs, SaveWork, LOADING};
 
@@ -81,11 +81,14 @@ fn requests(tickets: impl IntoIterator<Item = u64>) -> Vec<GameSaveRequest> {
             ticket: SaveTicket(ticket),
             save: GameSave {
                 path: format!("slot-{ticket}.sav").into(),
-                level: AssetUUID::new_v5("levels/one.kscene"),
-                base: Arc::clone(&base),
+                level: Some(GameLevel {
+                    id: AssetUUID::new_v5("levels/one.kscene"),
+                    file: Arc::clone(&base),
+                }),
                 goal: SerializationGoal::EditorInterchange,
             },
             photo: Arc::clone(&photo),
+            zones: Default::default(),
             stamps: Arc::new(NoStamps),
         })
         .collect()

@@ -474,7 +474,7 @@ fn a_game_save_removing_a_script_and_its_state_loads() {
     let mut removed = vec!["Name".to_owned()];
     removed.extend(LEGACY.iter().map(|name| (*name).to_owned()));
     let save = SaveRecord {
-        level: AssetUUID::new(),
+        level: Some(AssetUUID::new()),
         sheet: Sheet {
             removed: vec![RemovedComponents {
                 entity: guard_id,

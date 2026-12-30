@@ -27,7 +27,7 @@ use khora_data::scene::{Identity, LoadFailure};
 
 use crate::checkpoints::CheckpointHub;
 use crate::scene_loads::{LoadOutcome, SceneLoadHub};
-use crate::serialization::{SerializationService, SerializationServiceError};
+use crate::serialization::SerializationServiceError;
 
 /// Commits into `world` every prepared load the reserve holds, files each outcome, and does
 /// the returns to a checkpoint their turn reached.
@@ -129,7 +129,10 @@ fn land(
     }
     let (prepared, left_out) = match load.outcome {
         Ok(prepared) => prepared,
-        Err(message) => return Some((ticket, Err(load_failed(message)))),
+        Err(message) => {
+            let refusal = hub.take_refusal(ticket);
+            return Some((ticket, Err(refusal.unwrap_or_else(|| load_failed(message)))));
+        }
     };
     // Last whether it suits its zone: one that does is told no more who is in the world.
     let is_current = prepared.is_current(world)
@@ -149,9 +152,7 @@ fn land(
     }
     let is_for_it = prepared.is_for(world);
     let mut report = if load.replaces && is_for_it {
-        hub.zones().forget_all(world);
-        let revisions = hub.revisions();
-        SerializationService::replace_with(prepared, world, |stamps| revisions.restore(stamps))
+        hub.replace(world, prepared, hub.zones().take_game(ticket))
     } else {
         // A load prepared for another world adds nothing and says so.
         prepared.commit(world, Identity::Keep).report

@@ -16,9 +16,12 @@
 
 use std::sync::Arc;
 
+use khora_sdk::khora_data::scene::SaveFile;
 use khora_sdk::prelude::ecs::{EntityId, Name, ZoneId};
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{GameSave, GameWorld, LevelSource, SceneFile, SerializationGoal};
+
+use super::game_saves::game_level;
 
 const HOUSE: &str = "levels/house.kscene";
 
@@ -87,30 +90,49 @@ fn a_game_read_forgets_the_levels_open() {
     assert_eq!(names(&world), there);
 }
 
-/// **A game that opened a zone is not saved as if it held one level**: both ways of saving
-/// say so, and leave the former file alone.
+/// Returns where the zones of the save `file` stand: each, and whether it was open.
+fn zones_in(file: &SceneFile) -> Vec<(ZoneId, bool)> {
+    let save = SaveFile::read(file).expect("the save reads");
+    let zones = save.zones.iter();
+    zones.map(|saved| (saved.zone, saved.is_open)).collect()
+}
+
+/// **A game that opened a zone is saved with it**, open or left, at the call and filed alike:
+/// read again, the chair is of its zone, not of the game.
 #[test]
-fn a_game_that_opened_a_zone_is_refused_a_save() {
+fn a_game_that_opened_a_zone_is_saved_with_it() {
     let (level, _) = saved();
     let house = AssetUUID::new_v5(HOUSE);
+    let zone = ZoneId::of_level(house);
     let goal = SerializationGoal::EditorInterchange;
     let mut world = GameWorld::new();
     world.set_levels(Arc::new(One(level.to_bytes())));
     world.open_zone(house).expect("it opens");
-    for step in ["open", "left"] {
-        let refused = world.save_game(house, &level, goal);
-        let why = refused.expect_err("a save holds one level").to_string();
-        assert!(why.contains("zones"), "{step}: {why}");
+    for is_open in [true, false] {
+        let at_once = world.save_game(house, &level, goal);
+        let at_once = at_once.expect("the game saves");
+        assert_eq!(zones_in(&at_once), [(zone, is_open)]);
         let path = std::env::temp_dir().join(format!("khora-zones-{}.save", std::process::id()));
         let ticket = world.file_save_game(GameSave {
             path: path.clone(),
-            level: house,
-            base: Arc::new(level.clone()),
+            level: game_level(house, &level),
             goal,
         });
         let outcome = world.take_save_outcome(ticket).expect("it ended");
-        assert!(outcome.is_err(), "{step}");
-        assert!(!path.exists(), "{step}");
-        world.close_zone(ZoneId::of_level(house));
+        outcome.expect("the game is written");
+        let bytes = std::fs::read(&path).expect("the file is there");
+        let _ = std::fs::remove_file(&path);
+        assert!(bytes == at_once.to_bytes(), "open: {is_open}, other bytes");
+
+        let mut read = GameWorld::new();
+        read.set_levels(Arc::new(One(level.to_bytes())));
+        let loaded = read.load_game(&at_once, house, &level);
+        loaded.expect("the game reads");
+        // The level of the game itself holds a chair too, which nobody ever opened.
+        let there = names(&read);
+        let of_the_zone = there.iter().filter(|(_, of)| *of == Some(zone));
+        assert_eq!(of_the_zone.count(), usize::from(is_open));
+        assert_eq!(read.zones(), world.zones());
+        world.close_zone(zone);
     }
 }

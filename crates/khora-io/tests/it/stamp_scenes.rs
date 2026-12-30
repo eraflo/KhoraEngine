@@ -26,12 +26,14 @@ use khora_core::math::Vec3;
 use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_data::ecs::{Imprint, Name, Parent, Transform, World};
 use khora_data::scene::{
-    apply, capture_subtree, lay_stamp, read_save_file, read_scene_file, write_scene_file,
-    CompactEncoding, Identity, SceneRecord, StampSource,
+    apply, capture_subtree, lay_stamp, read_scene_file, write_scene_file, CompactEncoding,
+    Identity, SceneRecord, StampSource,
 };
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::serialization::{AssetStamps, SerializationService};
 use khora_telemetry::MetricsRegistry;
+
+use super::game_saves::game_sheet;
 
 /// Stamps held in memory, by asset id.
 #[derive(Debug, Clone, Default)]
@@ -372,7 +374,7 @@ fn a_game_save_over_a_scene_with_imprints_loads() {
             SerializationGoal::EditorInterchange,
         )
         .expect("the game saves");
-    let save = read_save_file(&save_file).expect("the save reads");
+    let save = game_sheet(&save_file);
     assert!(
         save.sheet.drawn.entities.is_empty() && save.imprints.is_empty(),
         "the scene's members are not the game's: {:?}, {:?}",

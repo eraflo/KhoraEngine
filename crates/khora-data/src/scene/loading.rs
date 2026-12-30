@@ -29,6 +29,7 @@ pub use khora_core::scene::LoadTicket;
 use super::apply::Prepared;
 use super::record::ReportEntry;
 use super::stamp::StampSource;
+use super::zone::LevelSource;
 
 /// Where a scene load's bytes come from, fetched off the frame.
 pub trait SceneFetch: Send + Sync {
@@ -59,21 +60,21 @@ impl std::fmt::Debug for SceneSource {
 }
 
 /// What a scene load does to the world.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum LoadKind {
     /// Brings the scene in beside what the world holds.
     Add(SceneSource),
     /// Replaces everything the world holds with the scene.
     Replace(SceneSource),
-    /// Replaces everything the world holds with the game `save` holds,
-    /// taken against the level `base` holds, known as `level`.
+    /// Replaces everything the world holds with the game `save` holds, its zones with it.
     Game {
         /// The game save file.
         save: SceneSource,
-        /// The level the save must have been taken against.
-        level: AssetUUID,
-        /// That level's scene file.
-        base: SceneSource,
+        /// The level the game itself must have been saved over, and its scene file; `None`
+        /// when all of it is in zones.
+        level: Option<(AssetUUID, SceneSource)>,
+        /// Where the levels of the zones it had open are read from.
+        levels: Arc<dyn LevelSource>,
     },
     /// Opens a level as a zone, beside what the world holds.
     Zone {
@@ -84,6 +85,28 @@ pub enum LoadKind {
         /// That level's scene file.
         source: SceneSource,
     },
+}
+
+impl std::fmt::Debug for LoadKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Add(source) => f.debug_tuple("Add").field(source).finish(),
+            Self::Replace(source) => f.debug_tuple("Replace").field(source).finish(),
+            Self::Game { save, level, .. } => (f.debug_struct("Game"))
+                .field("save", save)
+                .field("level", level)
+                .finish_non_exhaustive(),
+            Self::Zone {
+                zone,
+                level,
+                source,
+            } => (f.debug_struct("Zone"))
+                .field("zone", zone)
+                .field("level", level)
+                .field("source", source)
+                .finish(),
+        }
+    }
 }
 
 /// A scene load filed to be prepared off the frame.

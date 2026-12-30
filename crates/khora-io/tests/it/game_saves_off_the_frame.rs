@@ -28,7 +28,7 @@ use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, Name, Transform, World};
 use khora_data::scene::record::ReportEntry;
-use khora_data::scene::saving::{GameSave, GameSaveRequest, GameSaving, SaveTicket};
+use khora_data::scene::saving::{GameLevel, GameSave, GameSaveRequest, GameSaving, SaveTicket};
 use khora_data::scene::{NoStamps, StampRevisions, StampSource};
 use khora_io::game_saves::{install_game_saving, GameSaveHub, GameSaveOutcome, SaveEnd};
 use khora_io::scene_loads::install_scene_loading;
@@ -127,16 +127,22 @@ impl Game {
     pub(super) fn save_to(&self, path: PathBuf) -> GameSave {
         GameSave {
             path,
-            level: self.level,
-            base: Arc::clone(&self.base),
+            level: Some(GameLevel {
+                id: self.level,
+                file: Arc::clone(&self.base),
+            }),
             goal: SerializationGoal::EditorInterchange,
         }
     }
 
     /// Returns the bytes `save` of this game holds, written at once.
     fn saved_at_once(&self, save: &GameSave) -> (Vec<u8>, Vec<ReportEntry>) {
+        let level = save
+            .level
+            .as_ref()
+            .expect("the game has a level of its own");
         let (file, left_out) = SerializationService::new()
-            .save_game_reporting(&self.world, save.level, &save.base, save.goal)
+            .save_game_reporting(&self.world, level.id, &level.file, save.goal)
             .expect("the game saves");
         (file.to_bytes(), left_out)
     }
@@ -230,8 +236,10 @@ fn a_filed_save_equals_a_synchronous_one() {
             let path = host.path("slot.sav");
             let save = GameSave {
                 path: path.clone(),
-                level,
-                base: Arc::clone(&base),
+                level: Some(GameLevel {
+                    id: level,
+                    file: Arc::clone(&base),
+                }),
                 goal,
             };
 
@@ -319,8 +327,10 @@ fn a_stamp_that_moves_on_after_filing_does_not_change_the_save() {
     let path = host.path("slot.sav");
     let save = GameSave {
         path: path.clone(),
-        level: game.level,
-        base,
+        level: Some(GameLevel {
+            id: game.level,
+            file: base,
+        }),
         goal,
     };
 

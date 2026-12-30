@@ -14,15 +14,17 @@
 
 //! A game saved and loaded through the `GameWorld` façade alone.
 
+use std::sync::Arc;
+
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_sdk::khora_data::ecs::AssetRef;
 use khora_sdk::khora_data::scene::record::ReportKind;
-use khora_sdk::khora_data::scene::StampSource;
+use khora_sdk::khora_data::scene::{read_save_file, SaveFile, SaveRecord, SheetKey, StampSource};
 use khora_sdk::prelude::ecs::{Name, Transform};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{
-    GameWorld, LoadOutcome, SceneFile, SerializationGoal, SerializationService,
+    GameLevel, GameWorld, LoadOutcome, SceneFile, SerializationGoal, SerializationService,
     SerializationServiceError,
 };
 
@@ -44,6 +46,19 @@ fn level() -> (GameWorld, SceneFile, AssetUUID) {
         .save_world(world.inner_world(), SerializationGoal::EditorInterchange)
         .expect("the level saves");
     (world, scene, AssetUUID::new_v5("levels/one.kscene"))
+}
+
+/// Returns the level `id` that `file` holds, as the game's own.
+pub(super) fn game_level(id: AssetUUID, file: &SceneFile) -> Option<GameLevel> {
+    let file = Arc::new(file.clone());
+    Some(GameLevel { id, file })
+}
+
+/// Returns what the game itself did in the save `file`, but in its zones.
+pub(super) fn game_sheet(file: &SceneFile) -> SaveRecord {
+    let parts = SaveFile::read(file).unwrap_or_else(|e| panic!("the save reads: {e:?}"));
+    let own = parts.sheet(SheetKey::Game).expect("the game's own sheet");
+    read_save_file(own).unwrap_or_else(|e| panic!("the game's sheet reads: {e:?}"))
 }
 
 fn named(world: &GameWorld, name: &str) -> Option<Transform> {
@@ -105,7 +120,7 @@ fn a_game_world_saves_and_loads_a_game() {
 /// A save that cannot be loaded leaves the `GameWorld` exactly as it was.
 #[test]
 fn a_game_world_refuses_a_damaged_save_whole() {
-    let (world, scene, scene_id) = level();
+    let (mut world, scene, scene_id) = level();
     let mut save = world
         .save_game(scene_id, &scene, SerializationGoal::EditorInterchange)
         .expect("the game saves");
@@ -131,7 +146,7 @@ const LOADS: [(&str, Load); 2] = [
         world.load_game(save, level, scene)
     }),
     ("file_load_game", |world, save, level, scene| {
-        let ticket = world.file_load_game(save, level, scene);
+        let ticket = world.file_load_game(save, game_level(level, scene));
         world
             .take_load_outcome(ticket)
             .expect("a world no engine runs loads at once")
@@ -142,7 +157,7 @@ const LOADS: [(&str, Load); 2] = [
 /// leaves the `GameWorld` as it was, whichever way it is loaded.
 #[test]
 fn a_game_world_refuses_a_save_of_another_level() {
-    let (world, scene, scene_id) = level();
+    let (mut world, scene, scene_id) = level();
     let save = world
         .save_game(scene_id, &scene, SerializationGoal::EditorInterchange)
         .expect("the game saves");
@@ -162,7 +177,7 @@ fn a_game_world_refuses_a_save_of_another_level() {
             matches!(
                 refusal,
                 SerializationServiceError::OtherLevel { saved, loaded }
-                    if (saved, loaded) == (scene_id, other)
+                    if (saved, loaded) == (Some(scene_id), Some(other))
             ),
             "{way}: {refusal:?}"
         );
@@ -261,8 +276,6 @@ fn a_game_keeps_what_play_changed_and_follows_the_level_for_the_rest() {
 /// save, which reports it: loaded, the entity has the level's mesh back.
 #[test]
 fn a_mesh_made_in_code_gives_the_level_its_own_back() {
-    use khora_sdk::khora_data::scene::read_save_file;
-
     let (mut world, _, scene_id) = level();
     let hero = entity_named(&world, "Hero");
     let authored = AssetRef::<Mesh>::Asset(AssetUUID::new_v5("meshes/hero.gltf"));
@@ -284,7 +297,7 @@ fn a_mesh_made_in_code_gives_the_level_its_own_back() {
     assert_eq!(entry.kind, ReportKind::NotSaved);
     assert_eq!(entry.entity, world.inner_world().persistent_id(hero));
     assert_eq!(entry.component.as_deref(), Some("AssetRef<Mesh>"));
-    let sheet = read_save_file(&save).expect("the save reads").sheet;
+    let sheet = game_sheet(&save).sheet;
     assert!(sheet.is_empty(), "the save holds a difference: {sheet:?}");
 
     let mut loaded = GameWorld::new();
@@ -414,7 +427,7 @@ fn save_game_reporting_reports_a_mesh_made_in_code_left_out() {
 #[test]
 fn a_mesh_made_in_code_written_into_a_game_save_is_dropped_and_reported() {
     use khora_sdk::khora_data::scene::record::Record;
-    use khora_sdk::khora_data::scene::{read_save_file, write_save_file, CompactEncoding};
+    use khora_sdk::khora_data::scene::{write_save_file, CompactEncoding};
 
     let (mut world, scene, id) = level();
     let hero = entity_named(&world, "Hero");
@@ -422,7 +435,7 @@ fn a_mesh_made_in_code_written_into_a_game_save_is_dropped_and_reported() {
     let saved = world
         .save_game(id, &scene, SerializationGoal::EditorInterchange)
         .expect("the game saves");
-    let mut save = read_save_file(&saved).expect("the save reads back");
+    let mut save = game_sheet(&saved);
     let mut forged = 0;
     // The level's hero has no mesh: the save adds it, whole.
     for page in &mut save.sheet.added.pages {
@@ -441,7 +454,10 @@ fn a_mesh_made_in_code_written_into_a_game_save_is_dropped_and_reported() {
         }
     }
     assert_eq!(forged, 1, "the save holds the hero's mesh");
-    let forged = write_save_file(&save, &CompactEncoding).expect("the save is written");
+    let sheet = write_save_file(&save, &CompactEncoding).expect("the sheet is written");
+    let mut parts = SaveFile::read(&saved).expect("the save reads back");
+    parts.set_sheet(SheetKey::Game, sheet);
+    let forged = parts.to_file();
 
     let report = world
         .load_game(&forged, id, &scene)

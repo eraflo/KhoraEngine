@@ -20,32 +20,32 @@
 //!
 //! See the book: concepts/serialization.md, "Atomic loading".
 
+mod preparing;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::AssetUUID;
-use khora_core::ecs::{EntityReserver, ReservationHold, ZoneId};
+use khora_core::ecs::{EntityReserver, ZoneId};
 use khora_core::event::{Channel, WhenFull};
-use khora_core::lane::Lease;
-use khora_core::scene::SceneFile;
+use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::loading::{
-    LoadKind, LoadTicket, PreparedLoad, Refile, SceneFetch, SceneLoadRequest, SceneLoading,
-    SceneSource,
+    LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::{
-    prepare_with, prepare_zone_with, FollowRequest, LoadCatalog, LoadFailure, Prepared,
-    SceneRecord, SleepSweep, StampRevisions, StampSource, ZoneOpening, ZoneSheetRequest,
+    FollowRequest, GameToOpen, GameToSave, GameZones, LoadCatalog, LoadFailure, Prepared,
+    SleepSweep, StampRevisions, StampSource, ZoneSheetRequest,
 };
 
 use crate::levels::LevelSource;
 use crate::serialization::{SerializationService, SerializationServiceError};
 use crate::systems::scene_intake::land_in_turn;
-use crate::zones::{Kept, ZoneHub, ZoneRefused};
+use crate::zones::{ZoneHub, ZoneRefused};
 
 /// What a scene load filed off the frame came to: what it adapted, or why
 /// it changed nothing.
@@ -75,6 +75,8 @@ struct Tickets {
     landed: HashMap<LoadTicket, LoadOutcome>,
     /// The revisions' generation each load in flight read its stamps at.
     read_at: HashMap<LoadTicket, u64>,
+    /// Why each load in flight that cannot land could not be prepared.
+    refused: HashMap<LoadTicket, SerializationServiceError>,
     /// Those in flight again whose outcome was taken when they first landed: they give no other.
     taken: HashSet<LoadTicket>,
 }
@@ -180,6 +182,77 @@ impl SceneLoadHub {
         true
     }
 
+    /// Replaces what `world` holds with the game `save` holds and its zones, at the call.
+    ///
+    /// `level` is the level of the game itself and its scene file, `None` for a game all in
+    /// zones; the levels of the zones it had open are read from `levels`. What is filed
+    /// already lands after.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be loaded; the world and the zones known are then as they were.
+    pub fn load_game(
+        &self,
+        world: &mut World,
+        save: &SceneFile,
+        level: Option<(AssetUUID, &SceneFile)>,
+        levels: &dyn LevelSource,
+        stamps: &dyn StampSource,
+    ) -> LoadOutcome {
+        let game = GameToOpen {
+            save,
+            level,
+            levels,
+        };
+        let (catalog, hold) = (world.load_catalog(), world.hold_freed());
+        let prepared = SerializationService::prepare_save(game, &catalog, hold, stamps);
+        let (prepared, left_out, zones) = prepared?;
+        let mut report = self.replace(world, prepared, Some(zones));
+        report.entries.extend(left_out);
+        Ok(report)
+    }
+
+    /// Saves the game `world` runs over `level`, and every zone it opened, at the call.
+    ///
+    /// `level` is the level of the game itself and its scene file, `None` for a game all in
+    /// zones. Returns what the save left out too.
+    ///
+    /// # Errors
+    ///
+    /// When the level cannot be read or expanded, or the game or a zone, which is then named,
+    /// cannot be written.
+    pub fn save_game(
+        &self,
+        world: &mut World,
+        level: Option<(AssetUUID, &SceneFile)>,
+        goal: SerializationGoal,
+        stamps: &dyn StampSource,
+    ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
+        let (photo, zones) = (world.photo(), self.zones.game());
+        let game = GameToSave {
+            world: &photo,
+            level,
+            zones: &zones,
+        };
+        SerializationService::write_game(game, goal, stamps)
+    }
+
+    /// Lands `prepared` in the place of what `world` holds, with `game`, the zones it has.
+    pub(crate) fn replace(
+        &self,
+        world: &mut World,
+        prepared: Prepared,
+        game: Option<GameZones>,
+    ) -> LoadReport {
+        self.zones.forget_all(world);
+        let restore = |stamps| self.revisions.restore(stamps);
+        let report = SerializationService::replace_with(prepared, world, restore);
+        if let Some(game) = game {
+            self.zones.go_on_with(game);
+        }
+        report
+    }
+
     /// Prepares and lands everything filed, at the call, in a world no engine runs.
     pub fn land_here(&self, world: &mut World) {
         self.publish(world);
@@ -281,6 +354,7 @@ impl SceneLoadHub {
                 return;
             }
             tickets.read_at.remove(&ticket);
+            tickets.refused.remove(&ticket);
             tickets.taken.remove(&ticket);
             let waiting = tickets.waiting.remove(&ticket);
             if waiting.is_none() {
@@ -398,9 +472,15 @@ impl SceneLoadHub {
         let mut tickets = self.tickets.lock_recovered();
         tickets.pending.remove(&ticket);
         tickets.read_at.remove(&ticket);
+        tickets.refused.remove(&ticket);
         if !tickets.taken.remove(&ticket) {
             tickets.landed.insert(ticket, outcome);
         }
+    }
+
+    /// Takes why the load `ticket` could not be prepared, when this hub prepared it.
+    pub(crate) fn take_refusal(&self, ticket: LoadTicket) -> Option<SerializationServiceError> {
+        self.tickets.lock_recovered().refused.remove(&ticket)
     }
 
     /// Returns whether the load `ticket` read a stamp's revision that gave way since.
@@ -419,130 +499,6 @@ impl SceneLoadHub {
     fn target(&self) -> Option<Arc<Target>> {
         self.target.lock_recovered().clone()
     }
-
-    /// Reads and prepares what `request` loads against `catalog`, its ids held by `hold`.
-    fn prepare(
-        &self,
-        request: &SceneLoadRequest,
-        catalog: &LoadCatalog,
-        hold: ReservationHold,
-    ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-        let stamps = &*request.stamps;
-        match &request.kind {
-            LoadKind::Add(source) | LoadKind::Replace(source) => {
-                let file = Arc::new(read(source)?);
-                SerializationService::prepare_file_with(file, catalog, hold, stamps)
-            }
-            LoadKind::Game { save, level, base } => {
-                let (save, base) = (read(save)?, read(base)?);
-                SerializationService::prepare_game_with(&save, *level, &base, catalog, hold, stamps)
-            }
-            LoadKind::Zone { zone, .. } if self.zones.is_whole(*zone) => {
-                // Put back as it was left: nothing is read, nothing is brought.
-                let nothing = prepare_with(catalog, hold, SceneRecord::default());
-                let nothing = nothing.map_err(SerializationServiceError::LoadFailed)?;
-                Ok((nothing, Vec::new()))
-            }
-            LoadKind::Zone { zone, source, .. } => {
-                let file = Arc::new(read(source)?);
-                let Kept {
-                    sheet,
-                    met,
-                    directory,
-                } = self.zones.kept(*zone);
-                let opening = ZoneOpening {
-                    zone: *zone,
-                    file: &file,
-                    sheet: sheet.as_deref(),
-                    had: &met,
-                    directory: &directory,
-                };
-                let prepared = prepare_zone_with(catalog, hold, opening, stamps);
-                let prepared = prepared.map_err(SerializationServiceError::LoadFailed)?;
-                self.zones.note_read(request.ticket, file, sheet);
-                Ok(prepared)
-            }
-        }
-    }
-}
-
-impl SceneLoading for SceneLoadHub {
-    fn prepare_leased(&self, mut request: SceneLoadRequest) -> (PreparedLoad, Option<Lease>) {
-        let again = request.clone();
-        let ticket = request.ticket;
-        let replaces = matches!(request.kind, LoadKind::Replace(_) | LoadKind::Game { .. });
-        let refile = Some(Refile {
-            requests: self.requests.clone(),
-            request: again,
-        });
-        // Withdrawn already: nothing is read for it, its stamps are of no use.
-        if self.tickets.lock_recovered().cancelled.contains(&ticket) {
-            let prepared = PreparedLoad {
-                ticket,
-                replaces,
-                outcome: Err("the load was withdrawn".to_owned()),
-                refile: None,
-            };
-            return (prepared, None);
-        }
-        let Some(target) = self.target() else {
-            let prepared = PreparedLoad {
-                ticket,
-                replaces,
-                outcome: Err("no world was published to load into".to_owned()),
-                refile,
-            };
-            return (prepared, None);
-        };
-        let hold = request
-            .hold
-            .take()
-            .unwrap_or_else(|| target.reserver.hold());
-        let read_at = self.revisions.generation();
-        // A fetch or a decoder that panics fails this load alone: its outcome
-        // is filed, so the loads filed after it are not held back for it.
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (load, left_out) = self.prepare(&request, &target.catalog, hold)?;
-            // Turned down at the boundary, it is prepared again from its request.
-            Ok((load.without_source(), left_out))
-        }))
-        .unwrap_or_else(|panic| {
-            let why = panic
-                .downcast_ref::<&str>()
-                .map(|why| (*why).to_owned())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "no message".to_owned());
-            Err(SerializationServiceError::LoadFailed(failed(format!(
-                "preparing the load panicked: {why}"
-            ))))
-        })
-        .map_err(|error| error.to_string());
-        if let Err(message) = &outcome {
-            log::warn!("scene load {}: {message}", ticket.0);
-        }
-        {
-            let mut tickets = self.tickets.lock_recovered();
-            if tickets.pending.contains(&ticket) {
-                tickets.read_at.insert(ticket, read_at);
-            }
-        }
-        // A change of the world's components, or of the stamps its imprints
-        // stand on, before the boundary turns it down: it is prepared again.
-        let prepared_against = target.catalog.generation();
-        let generation = Arc::clone(&target.generation);
-        let revisions = Arc::clone(&self.revisions);
-        let lease = Lease::new(move || {
-            generation.load(Ordering::Acquire) == prepared_against
-                && revisions.generation() == read_at
-        });
-        let prepared = PreparedLoad {
-            ticket,
-            replaces,
-            outcome,
-            refile,
-        };
-        (prepared, Some(lease))
-    }
 }
 
 /// A level's scene file, read off the frame.
@@ -555,27 +511,6 @@ impl SceneFetch for LevelFetch {
     fn fetch(&self) -> Result<Vec<u8>, String> {
         self.levels.level(self.level)
     }
-}
-
-/// Returns the scene file `source` holds, its bytes fetched when not at hand.
-fn read(source: &SceneSource) -> Result<SceneFile, SerializationServiceError> {
-    let fetched;
-    let bytes: &[u8] = match source {
-        SceneSource::Bytes(bytes) => bytes,
-        SceneSource::Fetch(fetch) => {
-            fetched = fetch.fetch().map_err(|error| {
-                SerializationServiceError::LoadFailed(failed(format!(
-                    "the scene file could not be read: {error}"
-                )))
-            })?;
-            &fetched
-        }
-    };
-    SceneFile::from_bytes(bytes).map_err(|error| {
-        SerializationServiceError::LoadFailed(failed(format!(
-            "the bytes hold no scene file: {error:?}"
-        )))
-    })
 }
 
 /// Returns a load that failed before it adapted anything.

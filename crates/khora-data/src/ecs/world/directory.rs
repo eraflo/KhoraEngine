@@ -35,6 +35,16 @@ pub struct EntityDirectory {
 }
 
 impl EntityDirectory {
+    /// Returns a directory that knows `people` alone, each by the identity beside it.
+    pub(crate) fn of(people: &[(EntityId, PersistentId)]) -> Self {
+        let mut ids = PersistentIds::seeded(0);
+        ids.bind_all(people);
+        Self {
+            ids: Shared::new(ids),
+            travellers: Arc::default(),
+        }
+    }
+
     /// Returns the entity known by `id`, alive or asleep; a traveller by its `Traveller::id` too.
     pub fn entity(&self, id: PersistentId) -> Option<EntityId> {
         let holder = self.ids.holder(id);

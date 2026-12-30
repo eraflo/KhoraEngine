@@ -346,6 +346,18 @@ impl EntityStore {
         self.out.insert(number, entities);
     }
 
+    /// Puts `entities`, held back and sorted by index, to sleep under `number`.
+    pub(crate) fn fall_asleep(&mut self, number: u64, entities: Arc<[EntityId]>) {
+        if entities.is_empty() {
+            return;
+        }
+        for entity in &*entities {
+            self.reserved.clear(entity.index);
+            self.asleep.set(entity.index);
+        }
+        self.out.insert(number, entities);
+    }
+
     /// Brings back to life the entities taken out of `zone` under `number`, at `rows`.
     pub(crate) fn put_in(
         &mut self,

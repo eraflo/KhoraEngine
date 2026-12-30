@@ -24,16 +24,15 @@ use khora_core::ecs::ReservationHold;
 use khora_core::scene::{SceneFile, SerializationGoal, SCENE_FORMAT_VERSION};
 use khora_data::ecs::World;
 use khora_data::scene::record::{LoadReport, ReportEntry};
-use khora_data::scene::save::prepare_game_with;
 use khora_data::scene::snapshot::{
     prepare_snapshot, prepare_snapshot_with, write_snapshot, SNAPSHOT_ENCODING_ID,
 };
 use khora_data::scene::StampAsset;
 use khora_data::scene::{
-    about_what_loads, capture_save_reporting, capture_world_reporting, collapse_reporting,
-    compose_reporting, encoding_of, expand_reporting, prepare, prepare_game, prepare_with,
-    read_into, read_save_file, read_scene_file, write_save_file, write_scene_file, CompactEncoding,
-    Identity, LoadCatalog, LoadFailure, MsgPackEncoding, NoStamps, Prepared, SaveError,
+    capture_world_reporting, collapse_reporting, encoding_of, expand_reporting, prepare,
+    prepare_save_with, prepare_with, read_into, read_scene_file, write_game, write_scene_file,
+    CompactEncoding, GameToOpen, GameToSave, GameZones, Identity, LoadCatalog, LoadFailure,
+    MsgPackEncoding, NoLevels, NoStamps, Prepared, SaveError, SaveFile, SaveOpenError,
     SceneEncoding, SceneFileReadError, SceneRecord, StampSource, TextEncoding,
 };
 
@@ -56,10 +55,10 @@ pub enum SerializationServiceError {
     LoadFailed(LoadFailure),
     /// The game save was taken against another level than the one given; the world is unchanged.
     OtherLevel {
-        /// The level the save was taken against.
-        saved: AssetUUID,
+        /// The level the save was taken against; `None` for a game all in zones.
+        saved: Option<AssetUUID>,
         /// The level given to lay it over.
-        loaded: AssetUUID,
+        loaded: Option<AssetUUID>,
     },
     /// The file could not be written; the former one stands.
     NotWritten {
@@ -76,10 +75,16 @@ impl std::fmt::Display for SerializationServiceError {
             Self::SaveFailed(error) => write!(f, "the scene could not be saved: {error}"),
             Self::ReadFailed(error) => write!(f, "the scene file could not be read: {error}"),
             Self::LoadFailed(failure) => write!(f, "the scene was not loaded: {}", failure.message),
-            Self::OtherLevel { saved, loaded } => write!(
-                f,
-                "the game was not loaded: it was saved in the level {saved}, not in {loaded}"
-            ),
+            Self::OtherLevel { saved, loaded } => {
+                let named = |level: &Option<AssetUUID>| {
+                    level.map_or_else(|| "none".to_owned(), |level| format!("the level {level}"))
+                };
+                let (saved, loaded) = (named(saved), named(loaded));
+                write!(
+                    f,
+                    "the game was not loaded: it was saved in {saved}, not in {loaded}"
+                )
+            }
             Self::NotWritten { path, error } => {
                 write!(f, "{} could not be written: {error}", path.display())
             }
@@ -280,55 +285,49 @@ impl SerializationService {
             .map_err(SerializationServiceError::LoadFailed)
     }
 
-    /// Prepares what [`load_game`](Self::load_game) loads without the world, on any thread.
+    /// Prepares the game `game` holds without the world, on any thread, and returns its zones.
     ///
     /// Read against `catalog`, its ids held by `hold`; returns what reading,
     /// expanding and merging adapted too.
     ///
     /// # Errors
     ///
-    /// [`SerializationServiceError::ReadFailed`] when either file cannot be read,
+    /// [`SerializationServiceError::ReadFailed`] when a file cannot be read,
     /// [`SerializationServiceError::OtherLevel`] when the save was not taken against
-    /// `level`, and [`SerializationServiceError::LoadFailed`] when the stamps
-    /// cannot be expanded, the save does not merge, or the result does not fit
+    /// the level given, and [`SerializationServiceError::LoadFailed`] when the stamps or the
+    /// level of a zone cannot be read, the save does not merge, or the result does not fit
     /// `catalog`.
-    pub(crate) fn prepare_game_with(
-        save_file: &SceneFile,
-        level: AssetUUID,
-        base_file: &SceneFile,
+    pub(crate) fn prepare_save(
+        game: GameToOpen<'_>,
         catalog: &LoadCatalog,
         hold: ReservationHold,
         stamps: &dyn StampSource,
-    ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-        let (record, left_out) = Self::merged(save_file, level, base_file, stamps)?;
-        prepare_game_with(catalog, hold, record)
-            .map(|prepared| (prepared, left_out))
-            .map_err(SerializationServiceError::LoadFailed)
+    ) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SerializationServiceError> {
+        prepare_save_with(catalog, hold, game, stamps).map_err(|error| match error {
+            SaveOpenError::Read(error) => SerializationServiceError::ReadFailed(error),
+            SaveOpenError::OtherLevel { saved, loaded } => {
+                SerializationServiceError::OtherLevel { saved, loaded }
+            }
+            SaveOpenError::Load(failure) => SerializationServiceError::LoadFailed(failure),
+        })
     }
 
-    /// Returns the game `save_file` holds laid over the level `base_file` holds, known as
-    /// `level`, and what reading, expanding and merging them adapted.
-    fn merged(
-        save_file: &SceneFile,
-        level: AssetUUID,
-        base_file: &SceneFile,
+    /// Writes `game` for `goal`, and returns what the save left out.
+    ///
+    /// # Errors
+    ///
+    /// [`SerializationServiceError::ReadFailed`] when the file of its level cannot be read, and
+    /// [`SerializationServiceError::SaveFailed`] when it cannot be expanded, captured or encoded.
+    pub(crate) fn write_game(
+        game: GameToSave<'_>,
+        goal: SerializationGoal,
         stamps: &dyn StampSource,
-    ) -> Result<(SceneRecord, Vec<ReportEntry>), SerializationServiceError> {
-        let save = read_save_file(save_file).map_err(SerializationServiceError::ReadFailed)?;
-        if save.level != level {
-            return Err(SerializationServiceError::OtherLevel {
-                saved: save.level,
-                loaded: level,
-            });
-        }
-        let base = read_scene_file(base_file).map_err(SerializationServiceError::ReadFailed)?;
-        let (base, expanding) = Self::expanded(base, stamps)?;
-        let (record, merging) = compose_reporting(&base, &save, stamps)
-            .map_err(SerializationServiceError::LoadFailed)?;
-        // Expanding the level and merging the save each report what they read:
-        // one place adapted once, and only what the game loads.
-        let left_out = about_what_loads(&record, expanding.into_iter().chain(merging));
-        Ok((record, left_out))
+    ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
+        let encoding = Self::encoding_for(goal).unwrap_or(&CompactEncoding);
+        write_game(game, encoding, stamps).map_err(|error| match error {
+            SaveError::Level(error) => SerializationServiceError::ReadFailed(error),
+            error => SerializationServiceError::SaveFailed(error),
+        })
     }
 
     /// Returns `record` with its imprints expanded, and what their merges left out.
@@ -432,9 +431,8 @@ impl SerializationService {
     ///
     /// # Errors
     ///
-    /// [`SerializationServiceError::ReadFailed`] when `base_file` cannot be read,
-    /// [`SerializationServiceError::LoadFailed`] when its stamps cannot be
-    /// expanded, and [`SerializationServiceError::SaveFailed`] when the save
+    /// [`SerializationServiceError::ReadFailed`] when `base_file` cannot be read, and
+    /// [`SerializationServiceError::SaveFailed`] when it cannot be expanded, or the save
     /// cannot be captured or encoded.
     pub fn save_game(
         &self,
@@ -463,15 +461,12 @@ impl SerializationService {
         base_file: &SceneFile,
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
-        let base = read_scene_file(base_file).map_err(SerializationServiceError::ReadFailed)?;
-        // Against the level as a world: its imprints expanded.
-        let (base, _) = Self::expanded(base, self.stamps())?;
-        let (save, left_out) = capture_save_reporting(world, level, &base, self.stamps())
-            .map_err(SerializationServiceError::SaveFailed)?;
-        let encoding = Self::encoding_for(goal).unwrap_or(&CompactEncoding);
-        write_save_file(&save, encoding)
-            .map(|file| (file, left_out))
-            .map_err(|error| SerializationServiceError::SaveFailed(SaveError::Encoding(error.0)))
+        let game = GameToSave {
+            world,
+            level: Some((level, base_file)),
+            zones: &GameZones::default(),
+        };
+        Self::write_game(game, goal, self.stamps())
     }
 
     /// Replaces everything in `world` with the game `save_file` holds, over a level.
@@ -482,7 +477,9 @@ impl SerializationService {
     /// # Errors
     ///
     /// [`SerializationServiceError::OtherLevel`] when the save was taken against another
-    /// level, and as a scene when it cannot be loaded; `world` is then exactly as it was.
+    /// level, and as a scene when it cannot be loaded, or for a game that opened zones, which
+    /// [`SceneLoadHub::load_game`](crate::scene_loads::SceneLoadHub::load_game) loads;
+    /// `world` is then exactly as it was.
     pub fn load_game(
         &self,
         world: &mut World,
@@ -490,16 +487,27 @@ impl SerializationService {
         level: AssetUUID,
         base_file: &SceneFile,
     ) -> Result<LoadReport, SerializationServiceError> {
-        let (record, left_out) = Self::merged(save_file, level, base_file, self.stamps())?;
-        let prepared =
-            prepare_game(world, record).map_err(SerializationServiceError::LoadFailed)?;
+        let game = GameToOpen {
+            save: save_file,
+            level: Some((level, base_file)),
+            levels: &NoLevels,
+        };
+        let (catalog, hold) = (world.load_catalog(), world.hold_freed());
+        let prepared = Self::prepare_save(game, &catalog, hold, self.stamps())?;
+        let (prepared, left_out, zones) = prepared;
+        if !(zones.open.is_empty() && zones.closed.is_empty()) {
+            let message = "the game opened zones: a SceneLoadHub loads it".to_owned();
+            let report = LoadReport::default();
+            let failure = LoadFailure { message, report };
+            return Err(SerializationServiceError::LoadFailed(failure));
+        }
         let restore = |laid| self.stamps().restore(laid);
         let mut report = Self::replace_with(prepared, world, restore);
         report.entries.extend(left_out);
         Ok(report)
     }
 
-    /// Returns the level a game save was taken against.
+    /// Returns the level a game save was taken against; `None` for a game all in zones.
     ///
     /// # Errors
     ///
@@ -507,8 +515,8 @@ impl SerializationService {
     pub fn saved_level(
         &self,
         save_file: &SceneFile,
-    ) -> Result<AssetUUID, SerializationServiceError> {
-        read_save_file(save_file)
+    ) -> Result<Option<AssetUUID>, SerializationServiceError> {
+        SaveFile::read(save_file)
             .map(|save| save.level)
             .map_err(SerializationServiceError::ReadFailed)
     }
@@ -674,12 +682,16 @@ mod tests {
         assert!(world.despawn(gone));
         let catalog = world.load_catalog();
 
+        let over = |level| GameToOpen {
+            save: &save,
+            level: Some((level, &base)),
+            levels: &NoLevels,
+        };
         let hold = world.hold_freed();
-        let refused =
-            SerializationService::prepare_game_with(&save, other, &base, &catalog, hold, &NoStamps);
+        let refused = SerializationService::prepare_save(over(other), &catalog, hold, &NoStamps);
         match refused {
             Err(SerializationServiceError::OtherLevel { saved, loaded }) => {
-                assert_eq!((saved, loaded), (level, other));
+                assert_eq!((saved, loaded), (Some(level), Some(other)));
             }
             Err(refusal) => panic!("refused for another reason: {refusal}"),
             Ok(_) => panic!("a save of another level was prepared"),
@@ -688,8 +700,7 @@ mod tests {
         assert_eq!(world.spawn(Transform::identity()).index, gone.index);
 
         let hold = world.hold_reservations();
-        let prepared =
-            SerializationService::prepare_game_with(&save, level, &base, &catalog, hold, &NoStamps);
+        let prepared = SerializationService::prepare_save(over(level), &catalog, hold, &NoStamps);
         assert!(prepared.is_ok(), "refused over its own level");
     }
 
@@ -705,7 +716,8 @@ mod tests {
             .save_game(&world, level, &base, goal)
             .expect("the game saves");
 
-        assert_eq!(service.saved_level(&save).expect("a game save"), level);
+        let saved = service.saved_level(&save).expect("a game save");
+        assert_eq!(saved, Some(level));
         assert!(service.saved_level(&base).is_err(), "a scene is no save");
     }
 

@@ -43,6 +43,7 @@ Reading the payload can fail with a `SceneFileReadError`:
 | `Encoding(error)` | the payload could not be decoded |
 | `NotAScene` | a scene was expected and the file is a game save |
 | `NotASave` | a game save was expected and the file is a scene |
+| `Damaged(sheet)` | a part of a game save is not as it was written: the sheet named, or the index |
 
 ### The scene record
 
@@ -280,10 +281,39 @@ stamps, but never of itself, at any depth. See [Stamps](../concepts/stamps.md).
 
 ## Game save
 
-A game save is a file with the same header and magic `KHORASAV`. Its payload is a
-`SaveRecord` (`crates/khora-data/src/scene/save/mod.rs`): how the running world
-differs from the scene it was taken against. See
-[Scenes and game saves](../concepts/saves.md).
+A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V1`
+(`crates/khora-data/src/scene/save/save_file.rs`). It holds one sheet for the game itself and
+one for each [zone](../concepts/zones.md) it opened, behind an index:
+
+| Offset | Size | Holds |
+|---|---|---|
+| 0 | 8 | the length of the index, little-endian |
+| 8 | 32 | the BLAKE3 digest of the index |
+| 40 | as said | the index, in MessagePack |
+| after it | as the index says | the sheets, one behind the other, each a whole file: header and payload |
+
+The index:
+
+| Field | Holds |
+|---|---|
+| `level` | the asset UUID of the scene of the game itself; none when all of it is in zones |
+| `zones` | the zones, those open first, in the order opened: `zone` (its id), `level`, `is_open`, `names`, `asleep` |
+| `names` | whom the game's own sheet names outside it: what it calls each, and that one's identity |
+| `active` | the zone new entities belonged to |
+| `met` | every traveller the game had, dead or alive |
+| `sheets` | in the order they follow: whose each is (`Game`, or a `Zone`), its length and its BLAKE3 digest |
+
+A zone's `names` are its sheet's, as the game's are; its `asleep` lists those of its entities that
+something elsewhere names, for a zone left. No offset is written, so no two sheets can
+overlap. A file is refused, `Damaged` saying which sheet when it is one, for a digest that
+does not match, a zone listed twice or without its sheet, a sheet of no zone, or bytes left
+at the end.
+
+### A sheet's file
+
+Each sheet is a file of magic `KHORASAV` in one of the record encodings. Its payload is a
+`SaveRecord` (`crates/khora-data/src/scene/save/mod.rs`): how a place differs from the scene it
+came from. See [Scenes and game saves](../concepts/saves.md).
 
 | Field | Holds |
 |---|---|
@@ -293,7 +323,7 @@ differs from the scene it was taken against. See
 
 In the compact encoding: the layout version and the tables, `level` (16 bytes), the
 sheet, then the imprints. Text and MessagePack write the same fields by name, the empty
-ones left out. A save is never written as a snapshot: asked for `FastestLoad`, it is
+ones left out. A sheet is never written as a snapshot: asked for `FastestLoad`, it is
 written compactly.
 
 ### Sheet

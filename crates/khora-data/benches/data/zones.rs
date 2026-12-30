@@ -26,8 +26,9 @@ use khora_core::math::Vec3;
 use khora_core::scene::SceneFile;
 use khora_data::ecs::{EcsMaintenance, GlobalTransform, Name, RigidBody, Transform, World};
 use khora_data::scene::{
-    capture_world, prepare_with, prepare_zone_with, write_scene_file, CompactEncoding, Identity,
-    NoStamps, SceneRecord, SleepSweep, ZoneOpening, ZoneSheet,
+    capture_world, prepare, prepare_save_with, prepare_with, prepare_zone_with, write_game,
+    write_scene_file, CompactEncoding, GameToOpen, GameToSave, GameZones, Identity, LevelSource,
+    NoStamps, OpenZone, SceneRecord, SleepSweep, ZoneOpening, ZoneSheet,
 };
 
 /// How many entities each world here holds.
@@ -241,6 +242,93 @@ fn sleeping(c: &mut Criterion) {
     group.finish();
 }
 
+/// Returns a game of 10,000 entities as saved, `zones` of them open sharing them out.
+fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
+    let file = write_scene_file(&level_of(10_000 / zones.max(1)), &CompactEncoding);
+    let file = Arc::new(file.expect("writes"));
+    let level = AssetUUID::new_v5("levels/wood.kscene");
+    let mut world = World::new();
+    let mut open = Vec::new();
+    for number in 0..zones {
+        let opening = ZoneOpening {
+            zone: zone(number),
+            file: &file,
+            sheet: None,
+            had: &Default::default(),
+            directory: &Default::default(),
+        };
+        let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
+        let prepared = prepare_zone_with(&catalog, hold, opening, &NoStamps);
+        prepared
+            .expect("prepares")
+            .0
+            .commit(&mut world, Identity::Keep);
+        open.push(OpenZone {
+            zone: zone(number),
+            level,
+            file: Arc::clone(&file),
+        });
+    }
+    let own = (zones == 0).then_some((level, &*file));
+    if own.is_some() {
+        let prepared = prepare(&mut world, level_of(10_000)).expect("prepares");
+        prepared.commit(&mut world, Identity::Keep);
+    }
+    let zones = GameZones {
+        open,
+        ..GameZones::default()
+    };
+    let game = GameToSave {
+        world: &world.photo(),
+        level: own,
+        zones: &zones,
+    };
+    let (save, _) = write_game(game, &CompactEncoding, &NoStamps).expect("saves");
+    (save, OneLevel(level, file))
+}
+
+/// The one level every zone of a game is opened from.
+struct OneLevel(AssetUUID, Arc<SceneFile>);
+
+impl LevelSource for OneLevel {
+    fn level(&self, _: AssetUUID) -> Result<Vec<u8>, String> {
+        Ok(self.1.to_bytes())
+    }
+}
+
+/// Times the commit alone, as [`landing`] does.
+fn games(c: &mut Criterion) {
+    let mut group = c.benchmark_group("A saved game of 10k prepared off the frame");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_millis(200));
+    group.measurement_time(Duration::from_millis(200));
+    for zones in [0, 3] {
+        let (save, levels) = game_saved(zones);
+        group.bench_function(format!("lands with {zones} zones"), |b| {
+            b.iter_custom(|runs| {
+                let mut spent = Duration::ZERO;
+                for _ in 0..runs {
+                    let mut world = World::new();
+                    let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
+                    let game = GameToOpen {
+                        save: &save,
+                        level: (zones == 0).then_some((levels.0, &*levels.1)),
+                        levels: &levels,
+                    };
+                    let prepared = prepare_save_with(&catalog, hold, game, &NoStamps);
+                    let prepared = prepared.expect("prepares").0.without_source();
+                    let start = Instant::now();
+                    let applied = prepared.commit(&mut world, Identity::Keep);
+                    spent += start.elapsed();
+                    assert!(applied.entities.len() > 9_000);
+                }
+                spent
+            })
+        });
+    }
+    group.finish();
+}
+
 fn queries(c: &mut Criterion) {
     let mut group = c.benchmark_group("Queries over 100k entities");
     group.sample_size(20);
@@ -256,4 +344,4 @@ fn queries(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, leaving_and_back, landing, sleeping, queries);
+criterion_group!(benches, leaving_and_back, landing, games, sleeping, queries);

@@ -293,11 +293,11 @@ load's with the world's to know whether to prepare it again, as it does for ever
 load.
 
 A tool or a game that loads a scene while frames run **files** it with the
-**`SceneLoadHub`** (`khora-io/src/scene_loads.rs`):
+**`SceneLoadHub`** (`khora-io/src/scene_loads/mod.rs`):
 
 - `file(world, kind, stamps)` returns a `LoadTicket`. The `kind` is
   `LoadKind::Add` (beside what is there), `LoadKind::Replace` (instead of it) or
-  `LoadKind::Game` (a game save over its scene), each from bytes at hand or
+  `LoadKind::Game` (a game save over its scene, with its zones), each from bytes at hand or
   fetched off the frame;
 - the **`loading` family** prepares it off the frame; the **`scene_intake`**
   DataSystem commits it at a frame boundary;
@@ -399,8 +399,8 @@ between, so it sits on the same side of the line as asset loading.
 | `save_world(world, goal)` | writes the world as a scene file |
 | `load_world(file, world)` | brings a scene in beside what is there |
 | `replace_world(file, world)` | swaps the world's contents for the scene's — atomically |
-| `save_game(world, level, base, goal)` | writes how the running game differs from its scene |
-| `load_game(world, save, level, base)` | the scene as it is now, with the save merged on top; refused when the save is another level's |
+| `save_game(world, level, base, goal)` | writes how a running game that opened no zone differs from its scene |
+| `load_game(world, save, level, base)` | the scene as it is now, with the save merged on top; refused when the save is another level's, or holds zones: the `SceneLoadHub` saves and loads those |
 | `saved_level(save)` | which scene a save was taken against |
 
 A service made with `SerializationService::with_stamps(source)` saves 
@@ -413,7 +413,8 @@ load returns its report.
 
 Every file is a fixed 49-byte header followed by the payload: a magic number
 (`KHORASCN` for a scene, `KHORASAV` for a game save), the format version (one
-byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`), and the
+byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`; `KH_SAVE_V1` for a game
+save, whose [sheets](../reference/formats.md#game-save) each name their own), and the
 payload's length (8 bytes). The header is what makes loading symmetric: the caller
 never says how a file was written, and a save handed to the scene loader is refused
 for what it is (`NotAScene`). An older format is refused (`OldFormat`), as is a

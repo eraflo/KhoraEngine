@@ -17,16 +17,19 @@
 use std::cell::Cell;
 
 use khora_core::asset::{ContentHasher, InlineMaterial, Material, StandardMaterial, Stored};
+use khora_core::scene::SerializationGoal;
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{
     AssetRef, ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl,
     SemanticDomain,
 };
 use khora_data::scene::record::RecordError;
-use khora_data::scene::MaterialRegistration;
+use khora_data::scene::{MaterialRegistration, SaveError};
+use khora_io::serialization::SerializationServiceError;
 use khora_io::zones::ZoneStage;
 
 use super::rig::{zone_of_level, Journey};
+use super::saved::{assert_written, file_save, loaded, on_disk, saves_of};
 
 const WOOD: &str = "levels/wood.kscene";
 
@@ -225,4 +228,37 @@ fn a_zone_that_cannot_come_back_yet_stays_left() {
     drop(rain);
     journey.arrive(WOOD);
     assert_painted(&journey);
+}
+
+/// **A game whose zone left cannot be written is not saved**, the zone named, and the former
+/// file stands; it is saved once the zone can be.
+#[test]
+fn a_sheet_that_cannot_be_written_fails_the_save() {
+    let rain = Rain::new();
+    let mut journey = painted(&rain);
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("slot.ksave");
+    std::fs::write(&path, b"the former file").expect("written");
+    let saves = saves_of(&journey);
+    let goal = SerializationGoal::EditorInterchange;
+
+    let ticket = file_save(&mut journey, &saves, &path, None, goal);
+    saves.finish();
+
+    let outcome = saves.take_outcome(ticket).expect("it ended");
+    let refused = outcome.expect_err("the paint is wet");
+    let SerializationServiceError::SaveFailed(SaveError::Zone { zone, why }) = refused else {
+        panic!("the zone is named: {refused:?}");
+    };
+    assert_eq!(zone, zone_of_level(WOOD));
+    assert!(why.contains("the paint is wet"), "{why}");
+    let former = std::fs::read(&path).expect("it is there");
+    assert_eq!(former, b"the former file");
+    drop(rain);
+    let ticket = file_save(&mut journey, &saves, &path, None, goal);
+    saves.finish();
+    assert_written(saves.take_outcome(ticket));
+    let mut again = loaded(&journey, &on_disk(&path), None);
+    again.arrive(WOOD);
+    assert_painted(&again);
 }

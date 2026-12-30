@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use khora_core::ecs::EntityReserver;
 
 use super::World;
+use crate::ecs::storage::StorageManager;
 
 /// What a [`World`] held at one moment, read as a `&World`, on any thread.
 ///
@@ -34,13 +35,30 @@ impl World {
     /// the photo still holds it then.
     pub fn photo(&mut self) -> WorldPhoto {
         self.identify_all();
-        WorldPhoto(World {
+        let storage = self.storage.photo();
+        WorldPhoto(self.as_now(storage))
+    }
+
+    /// Returns another world holding what this one does, under the same ids.
+    ///
+    /// Each live entity has its persistent identity in both. Columns shared with a photo stay
+    /// shared; those this world alone holds are copied.
+    pub(crate) fn another(&self) -> World {
+        self.identify_all();
+        let mut world = self.as_now(self.storage.another());
+        world.after_allocation();
+        world
+    }
+
+    /// Returns a world as this one is now, its rows those of `storage`; no sheet is laid on it.
+    fn as_now(&self, storage: StorageManager) -> World {
+        World {
             entities: self.entities.clone(),
-            storage: self.storage.photo(),
+            storage,
             domain_epochs: self.domain_epochs,
             identity: self.identity.photo(),
             nowhere: self.nowhere,
-            // Its own: nothing is ever spawned in a photo, nor reserved in the world for it.
+            // Its own: what is reserved in one of the two is not in the other.
             reserver: Arc::new(EntityReserver::new()),
             instance_id: super::next_instance_id(),
             clock: self.clock.clone(),
@@ -48,7 +66,16 @@ impl World {
             laid: Vec::new(),
             returned_at: self.returned_at,
             departures: Default::default(),
-        })
+        }
+    }
+}
+
+impl WorldPhoto {
+    /// Returns a world of its own holding what the photo does, under the same ids.
+    ///
+    /// No value is copied: it shares the photo's columns until it writes one.
+    pub fn to_world(&self) -> World {
+        self.0.another()
     }
 }
 

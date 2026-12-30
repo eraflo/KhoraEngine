@@ -26,32 +26,33 @@ use crate::ecs::{EntityDirectory, Sleepers};
 /// A name read or written, and the entity it was then.
 pub(super) type Named = (PersistentId, Option<EntityId>);
 
-/// The travellers a sheet names, by that name, each with its identity as the zone was left.
+/// Whom a sheet names outside itself: what it calls each, with the identity it had then.
 ///
-/// One called otherwise since is found by it all the same.
-pub(super) type Bearers = Arc<BTreeMap<PersistentId, PersistentId>>;
+/// A traveller is called by its name; one called otherwise since is found all the same.
+pub(super) type SheetNames = Arc<BTreeMap<PersistentId, PersistentId>>;
 
-/// The entities outside a zone, as its values name them, and those they named.
+/// The entities outside a zone, or outside a game's own part, as its values name them, and
+/// those they named.
 pub(super) struct Elsewhere<'d> {
     directory: &'d EntityDirectory,
     /// The zone's own, asleep.
     own: Option<&'d Sleepers>,
-    bearers: Bearers,
+    names: SheetNames,
     named: RefCell<BTreeMap<PersistentId, Option<EntityId>>>,
 }
 
 impl<'d> Elsewhere<'d> {
     /// Creates what is outside the zone whose own entities are `own` and whose sheet names
-    /// `bearers`, naming no one yet.
+    /// `names`, naming no one yet.
     pub(super) fn of(
         directory: &'d EntityDirectory,
         own: Option<&'d Sleepers>,
-        bearers: Bearers,
+        names: SheetNames,
     ) -> Self {
         Self {
             directory,
             own,
-            bearers,
+            names,
             named: RefCell::default(),
         }
     }
@@ -77,8 +78,8 @@ impl<'d> Elsewhere<'d> {
             entity
         };
         // The very one named first; another of its name when it is gone.
-        let bearer = self.bearers.get(&id).copied().and_then(&mut note);
-        let entity = bearer.or_else(|| note(id));
+        let the_one = self.names.get(&id).copied().and_then(&mut note);
+        let entity = the_one.or_else(|| note(id));
         entity.filter(|entity| !self.is_own(*entity))
     }
 
@@ -96,6 +97,14 @@ impl<'d> Elsewhere<'d> {
     /// Returns every entity named, by who it is.
     pub(super) fn into_named(self) -> Vec<Named> {
         self.named.into_inner().into_iter().collect()
+    }
+
+    /// Returns every entity named, by what it is called, with its identity.
+    pub(super) fn into_names(self) -> SheetNames {
+        let directory = self.directory;
+        let named = self.named.into_inner().into_iter();
+        let names = named.filter_map(|(id, entity)| Some((id, directory.identity_of(entity?)?)));
+        Arc::new(names.collect())
     }
 
     fn is_own(&self, entity: EntityId) -> bool {

@@ -240,7 +240,8 @@ let save = SceneFile::from_bytes(&std::fs::read(path)?)?;
 let report: LoadReport = world.load_game(&save, level_id, &level)?;
 ```
 
-While frames run, prefer `file_save_game(GameSave { path, level, base, goal })`: the file
+While frames run, prefer `file_save_game(GameSave { path, level, goal })`, `level` being
+`Some(GameLevel { id, file })`, or `None` for a game all in zones: the file
 is written off the frame, holding the world as it was at the call, and
 `take_save_outcome(ticket)` returns how it ended, `SaveEnd::Written` or `Replaced`, or why
 the former file still stands.
@@ -258,12 +259,12 @@ with `CheckpointRefused::TooMany`.
 left: see [Zones](../concepts/zones.md). `open_zone(level)` returns a `LoadTicket`, whose
 outcome `take_load_outcome` tells once it landed; `close_zone(ZoneId::of_level(level))`
 takes it out at the call, but for the entities holding a `Traveller`. A zone that cannot be
-opened says why with `ZoneRefused`. A game that opened one is refused a save, which holds one
-level.
+opened says why with `ZoneRefused`. A game is saved with its zones, open and left, and a load puts
+them back: see [A game of several places](../concepts/saves.md#a-game-of-several-places).
 
 `load_game` replaces the world's contents atomically: if the save cannot be
 loaded, the world is left exactly as it was. While frames run, prefer
-`file_load_game(&save, level_id, &level)`, which returns a `LoadTicket`: the load is
+`file_load_game(&save, Some(level))`, `level` a `GameLevel`, which returns a `LoadTicket`: the load is
 prepared off the frame, lands at a later frame boundary, and
 `take_load_outcome(ticket)` returns its `LoadReport` or error once it has. Where
 a save file lives is the game's decision — the engine hands back bytes and names

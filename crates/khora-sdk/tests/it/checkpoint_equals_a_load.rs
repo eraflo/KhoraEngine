@@ -25,7 +25,7 @@ use khora_core::physics::PhysicsProvider;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_data::assets::SoundData;
 use khora_data::ecs::{AssetRef, AudioSource, Collider, PlaybackState, RigidBody};
-use khora_data::scene::{read_save_file, SaveRecord};
+use khora_data::scene::SaveRecord;
 use khora_data::AssetStore;
 use khora_sdk::prelude::ecs::{EntityId, GlobalTransform, Name, Transform};
 use khora_sdk::prelude::math::Vec3;
@@ -34,6 +34,8 @@ use khora_sdk::{
     EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, SceneFile,
     SerializationGoal, SerializationService, WindowConfig,
 };
+
+use super::game_saves::game_sheet;
 
 /// The most frames anything here may take: frames are ~10 ms apart, so this is seconds.
 const MAX_FRAMES: usize = 600;
@@ -89,7 +91,7 @@ struct Level {
 }
 
 impl Level {
-    fn save(&self, world: &GameWorld) -> SceneFile {
+    fn save(&self, world: &mut GameWorld) -> SceneFile {
         world
             .save_game(self.id, &self.scene, SerializationGoal::EditorInterchange)
             .expect("the game saves")
@@ -211,7 +213,7 @@ fn saved_in_the_next_update(engine: &mut EngineCore<Game>) -> SaveRecord {
     engine.app_mut().expect("bootstrapped").saves = true;
     engine.tick();
     let saved = engine.app_mut().expect("bootstrapped").saved.take();
-    read_save_file(&saved.expect("the game saved")).expect("the save reads")
+    game_sheet(&saved.expect("the game saved"))
 }
 
 fn named(world: &GameWorld, name: &str) -> EntityId {
@@ -332,7 +334,7 @@ fn dropping_a_sheet_equals_loading_what_is_below() {
     let level = level.expect("setup made the level");
     let save = level.save(world(&mut engine));
     world(&mut engine).lay_checkpoint().expect("room");
-    let below = read_save_file(&save).expect("the save reads");
+    let below = game_sheet(&save);
     assert_eq!(guard(world(&mut engine), "fired"), Some(0), "premise");
 
     play_havoc(&mut engine);

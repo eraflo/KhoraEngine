@@ -17,7 +17,7 @@
 
 use khora_core::agent::gorna::protocol::Epoch;
 use khora_core::scene::SceneFile;
-use khora_data::scene::saving::GameSave;
+use khora_data::scene::saving::{GameLevel, GameSave};
 use khora_io::game_saves::{install_game_saving, GameSaveHub, SaveEnd};
 
 use super::*;
@@ -89,8 +89,10 @@ fn the_saves_a_paced_run_gives_back_are_written_when_the_engine_stops() {
                 .x = x;
             let save = GameSave {
                 path: paths[slot].clone(),
-                level,
-                base: Arc::clone(&base),
+                level: Some(GameLevel {
+                    id: level,
+                    file: Arc::clone(&base),
+                }),
                 goal: SerializationGoal::EditorInterchange,
             };
             hub.file(&mut world, save, Arc::new(NoStamps))

@@ -20,9 +20,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::ZoneId;
 use khora_data::scene::loading::LoadTicket;
-use khora_data::scene::SaveError;
 use khora_io::levels::LevelSource;
-use khora_io::serialization::SerializationServiceError;
 use khora_io::zones::{ZoneRefused, ZoneStage, ZoneState};
 
 use super::GameWorld;
@@ -119,15 +117,5 @@ impl GameWorld {
     fn is_there(&self, zone: Option<ZoneId>) -> bool {
         let mut zones = self.zones().into_iter();
         zone.is_none_or(|zone| zones.any(|at| at.zone == zone && at.stage == ZoneStage::Open))
-    }
-
-    /// Refuses a save of a game that opened a zone: it would hold neither what is in it nor
-    /// what was left in one closed.
-    pub(super) fn check_one_level(&self) -> Result<(), SerializationServiceError> {
-        if self.zones().is_empty() {
-            Ok(())
-        } else {
-            Err(SerializationServiceError::SaveFailed(SaveError::Zones))
-        }
     }
 }

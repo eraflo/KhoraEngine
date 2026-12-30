@@ -19,6 +19,7 @@ use khora_core::scene::{
 };
 
 use super::encoding::{encoding_named, EncodingError, SceneEncoding};
+use super::save::SheetKey;
 use super::scene_record::SceneRecord;
 
 /// Why a scene file could not be read.
@@ -36,6 +37,8 @@ pub enum SceneFileReadError {
     NotAScene,
     /// A game save was expected, and the file is a scene.
     NotASave,
+    /// A part of a game save is not as it was written: this sheet, or `None` for its index.
+    Damaged(Option<SheetKey>),
 }
 
 impl std::fmt::Display for SceneFileReadError {
@@ -53,6 +56,8 @@ impl std::fmt::Display for SceneFileReadError {
             Self::Encoding(error) => write!(f, "{error}"),
             Self::NotAScene => f.write_str("a game save, where a scene was expected"),
             Self::NotASave => f.write_str("a scene, where a game save was expected"),
+            Self::Damaged(Some(sheet)) => write!(f, "the game save is damaged: {sheet}"),
+            Self::Damaged(None) => f.write_str("the game save is damaged: its index"),
         }
     }
 }

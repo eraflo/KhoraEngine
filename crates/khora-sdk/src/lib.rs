@@ -161,7 +161,7 @@ pub use khora_core::scene::{SceneFile, SerializationGoal};
 pub use khora_data::assets::LivenessConfig;
 pub use khora_data::assets::SoundData;
 pub use khora_data::scene::record::LoadReport;
-pub use khora_data::scene::saving::{GameSave, SaveTicket};
+pub use khora_data::scene::saving::{GameLevel, GameSave, SaveTicket};
 pub use khora_io::asset::decoders::audio::SymphoniaDecoder;
 /// The key stamped into a runtime binary, which its packs are verified with.
 pub use khora_io::asset::pack_key::{slot_magic, stamp_pack_key, stamped_pack_key};
@@ -184,7 +184,7 @@ pub use khora_io::checkpoints::{
 /// bounded reads, walking a tree.
 pub use khora_io::fs;
 pub use khora_io::game_saves::{install_game_saving, GameSaveHub, GameSaveOutcome, SaveEnd};
-pub use khora_io::levels::{AssetLevels, LevelSource};
+pub use khora_io::levels::{AssetLevels, LevelSource, NoLevels};
 pub use khora_io::scene_loads::{install_scene_loading, LoadOutcome, SceneLoadHub};
 pub use khora_io::serialization::{
     read_stamp, stamp_catalog, ReaderStamps, SerializationService, SerializationServiceError,

@@ -12,10 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A game that opened zones saves again as soon as it knows none.
+//! What a game that opened zones saves of them, until it knows none.
 
 use std::sync::Arc;
 
+use khora_sdk::khora_data::scene::SaveFile;
 use khora_sdk::prelude::ecs::Name;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{GameWorld, LevelSource, SceneFile, SerializationGoal, SerializationService};
@@ -71,21 +72,30 @@ fn a_game_whose_opening_failed_is_saved() {
     assert!(world.save_game(house(), &level, GOAL).is_ok());
 }
 
-/// **A game gone back to before its first zone is saved**, and one read from a save.
+/// Returns how many zones the save `world` gives holds.
+#[track_caller]
+fn zones_saved(world: &mut GameWorld, level: &SceneFile) -> usize {
+    let save = world.save_game(house(), level, GOAL);
+    let save = SaveFile::read(&save.expect("the game saves"));
+    save.expect("the save reads").zones.len()
+}
+
+/// **A save holds the zones the game knows**: none once it went back to before its first, nor
+/// once it read a save that had none.
 #[test]
-fn a_game_back_to_one_level_is_saved() {
+fn a_game_back_to_one_level_is_saved_without_a_zone() {
     let (level, mut world) = in_the_house();
     let save = world.save_game(house(), &level, GOAL);
     let save = save.expect("no zone is open");
     world.lay_checkpoint().expect("few are laid");
     open_the_house(&mut world);
-    assert!(world.save_game(house(), &level, GOAL).is_err());
+    assert_eq!(zones_saved(&mut world, &level), 1);
 
     assert!(world.return_to_checkpoint());
-    assert!(world.save_game(house(), &level, GOAL).is_ok());
+    assert_eq!(zones_saved(&mut world, &level), 0);
 
     open_the_house(&mut world);
     let read = world.load_game(&save, house(), &level);
     read.expect("the game reads");
-    assert!(world.save_game(house(), &level, GOAL).is_ok());
+    assert_eq!(zones_saved(&mut world, &level), 0);
 }

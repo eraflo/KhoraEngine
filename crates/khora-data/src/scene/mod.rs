@@ -33,6 +33,7 @@ mod entity_refs;
 pub mod file;
 pub mod inspector_json;
 mod kept;
+mod lands;
 pub mod load_catalog;
 mod load_failure;
 mod loaded;
@@ -80,7 +81,9 @@ pub use reconcile::Reconciliation;
 pub use retired::{is_retired, RetiredComponent};
 pub use save::{
     about_what_loads, capture_save, capture_save_reporting, compose, compose_reporting,
-    prepare_game, prepare_game_with, read_save_file, write_save_file, SaveRecord,
+    prepare_game, prepare_game_with, prepare_save_with, read_save_file, write_game,
+    write_save_file, GameToOpen, GameToSave, GameZones, OpenZone, SaveFile, SaveOpenError,
+    SaveRecord, SavedZone, SheetKey, SAVE_ENCODING_ID,
 };
 pub use scene_record::{ImprintRecord, PageRecord, SceneRecord};
 pub use sheet::{
@@ -95,4 +98,6 @@ pub use stamp::{
     HeldStamps, ImprintOf, LaidStamps, NoStamps, PreparedFollow, StampApply, StampAsset,
     StampCatalog, StampLibrary, StampRevisions, StampSource,
 };
-pub use zone::{prepare_zone_with, SleepSweep, ZoneOpening, ZoneSheet, ZoneSheetRequest};
+pub use zone::{
+    prepare_zone_with, LevelSource, NoLevels, SleepSweep, ZoneOpening, ZoneSheet, ZoneSheetRequest,
+};

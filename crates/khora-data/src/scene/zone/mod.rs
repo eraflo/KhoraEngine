@@ -15,12 +15,16 @@
 //! A zone of a running world: opened from its level, and kept as a sheet over it once left.
 
 mod level;
+mod level_source;
 mod opening;
 mod sheet;
 mod unnamed;
 
-pub(super) use opening::prepare_among;
+pub(super) use level::travellers_of;
+pub use level_source::{LevelSource, NoLevels};
+pub(super) use opening::{joined, prepare_among, read_zone};
 pub use opening::{prepare_zone_with, ZoneOpening};
+pub(super) use sheet::write_zone;
 pub use sheet::{ZoneSheet, ZoneSheetRequest};
 pub use unnamed::SleepSweep;
 

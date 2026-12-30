@@ -44,6 +44,7 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::NoStamps;
+use khora_io::levels::NoLevels;
 use khora_io::scene_loads::{install_scene_loading, LoadOutcome, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 
@@ -398,8 +399,8 @@ fn refusal_of_a_filed_game(save: &SceneFile, level: AssetUUID, level_file: &Scen
 
     let ticket = engine.file(LoadKind::Game {
         save: bytes(save),
-        level,
-        base: bytes(level_file),
+        level: Some((level, bytes(level_file))),
+        levels: Arc::new(NoLevels),
     });
     engine.settle();
 
@@ -452,8 +453,8 @@ fn a_filed_save_of_another_level_is_refused() {
     let hub = engine.hub();
     let ticket = engine.file(LoadKind::Game {
         save: bytes(&save),
-        level,
-        base: bytes(&level_file),
+        level: Some((level, bytes(&level_file))),
+        levels: Arc::new(NoLevels),
     });
     engine.settle();
     assert_ok(hub.take_outcome(ticket), "the save over its own level");

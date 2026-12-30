@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What reading a hostile compact payload, and photographing a world, cost in memory.
+//! What reading a hostile file, and photographing a world, cost in memory.
 //!
 //! Its own test binary: it counts every allocation the process makes, and in
 //! a shared binary the other tests' allocations would be counted with it.
@@ -22,7 +22,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use khora_data::ecs::{Name, World};
 use khora_data::scene::record::Record;
-use khora_data::scene::{CompactEncoding, SceneEncoding};
+use khora_data::scene::{
+    capture_save, capture_world, write_save_file, CompactEncoding, NoStamps, SaveFile,
+    SceneEncoding, SheetKey,
+};
 
 /// The system allocator, keeping the most memory ever held at once.
 struct Peak;
@@ -150,4 +153,36 @@ fn a_photo_taken_while_another_is_held_costs_no_more_memory() {
         next.iter().all(|next| *next <= allowed),
         "the first photo costs {first} bytes, those taken while it is held {next:?}"
     );
+}
+
+/// **A saved game that claims billions costs no more than its bytes**: an index of four
+/// gigabytes, a count or a length past the end, wherever it is claimed.
+#[test]
+fn a_saved_game_that_claims_billions_holds_little_memory() {
+    let mut world = World::new();
+    for n in 0..200 {
+        world.spawn(Name::new(format!("rock {n}")));
+    }
+    let empty = capture_world(&World::new()).expect("an empty level");
+    let sheet = capture_save(&world, None, &empty, &NoStamps).expect("it is captured");
+    let sheet = write_save_file(&sheet, &CompactEncoding).expect("it is written");
+    let mut save = SaveFile::default();
+    save.set_sheet(SheetKey::Game, sheet);
+    let good = save.to_file();
+    // The file read whole, its parts, and what is said of them.
+    let allowed = 4 * good.payload.len() + 64 * 1024;
+
+    for at in 0..64 {
+        for claim in [&u32::MAX.to_le_bytes()[..], &u64::MAX.to_le_bytes()] {
+            let mut hostile = good.clone();
+            hostile.payload[at..at + claim.len()].copy_from_slice(claim);
+            let before = LIVE.load(Ordering::Relaxed);
+            PEAK.store(before, Ordering::Relaxed);
+            let read = SaveFile::read(&hostile);
+            let peak = PEAK.load(Ordering::Relaxed) - before;
+
+            assert!(read.is_err(), "{claim:?} at byte {at} is refused");
+            assert!(peak <= allowed, "{claim:?} at byte {at} held {peak} bytes");
+        }
+    }
 }

@@ -33,8 +33,8 @@ use khora_sdk::{
 /// The most frames an opening may take to land, about 10 ms apart: a bound, never reached.
 const MAX_FRAMES: usize = 500;
 
-const WOOD: &str = "levels/wood.kscene";
-const TOWN: &str = "levels/town.kscene";
+pub(super) const WOOD: &str = "levels/wood.kscene";
+pub(super) const TOWN: &str = "levels/town.kscene";
 
 /// Every level is the same: a tree at 1, a player at 5 with a bag.
 struct Levels;
@@ -49,7 +49,7 @@ impl LevelSource for Levels {
 }
 
 /// Returns the file of a level: a tree at 1, a player at 5 with a bag.
-fn level_file() -> Vec<u8> {
+pub(super) fn level_file() -> Vec<u8> {
     let mut world = GameWorld::new();
     let tree = stand(&mut world, "Tree", 1.0);
     let player = stand(&mut world, "Player", 5.0);
@@ -67,22 +67,22 @@ fn level_file() -> Vec<u8> {
         .to_bytes()
 }
 
-fn stand(world: &mut GameWorld, name: &str, x: f32) -> EntityId {
+pub(super) fn stand(world: &mut GameWorld, name: &str, x: f32) -> EntityId {
     let place = Transform::from_translation(Vec3::new(x, 0.0, 0.0));
     world.spawn((place, Name::new(name)))
 }
 
-fn level(path: &str) -> AssetUUID {
+pub(super) fn level(path: &str) -> AssetUUID {
     AssetUUID::new_v5(path)
 }
 
-fn zone(path: &str) -> ZoneId {
+pub(super) fn zone(path: &str) -> ZoneId {
     ZoneId::of_level(level(path))
 }
 
 /// Returns the one entity of `world` called `name`.
 #[track_caller]
-fn the(world: &GameWorld, name: &str) -> EntityId {
+pub(super) fn the(world: &GameWorld, name: &str) -> EntityId {
     let is_named = |entity: &EntityId| {
         let known = world.get_component::<Name>(*entity);
         known.is_some_and(|known| known.as_str() == name)
@@ -94,19 +94,19 @@ fn the(world: &GameWorld, name: &str) -> EntityId {
     one
 }
 
-fn x(world: &GameWorld, entity: EntityId) -> f32 {
+pub(super) fn x(world: &GameWorld, entity: EntityId) -> f32 {
     let place = world.get_transform(entity).expect("placed");
     place.translation.x
 }
 
 /// Returns each zone of `world` that is there, with its stage.
-fn stages(world: &GameWorld) -> Vec<(ZoneId, ZoneStage)> {
+pub(super) fn stages(world: &GameWorld) -> Vec<(ZoneId, ZoneStage)> {
     let states = world.zones().into_iter();
     states.map(|state| (state.zone, state.stage)).collect()
 }
 
 /// A world no engine runs, whose levels are read from memory.
-fn alone() -> GameWorld {
+pub(super) fn alone() -> GameWorld {
     let mut world = GameWorld::new();
     world.set_levels(Arc::new(Levels));
     world
@@ -114,7 +114,7 @@ fn alone() -> GameWorld {
 
 /// Opens the level at `path` in a world no engine runs.
 #[track_caller]
-fn open(world: &mut GameWorld, path: &str) {
+pub(super) fn open(world: &mut GameWorld, path: &str) {
     let ticket = world.open_zone(level(path)).expect("it is not open");
     let outcome = world.take_load_outcome(ticket).expect("done at the call");
     outcome.expect("the level reads");
@@ -268,7 +268,7 @@ fn an_entity_of_a_zone_left_is_asleep_until_it_is_opened_again() {
 }
 
 /// A game that does nothing by itself.
-struct Game;
+pub(super) struct Game;
 
 impl PhaseProvider for Game {}
 impl EngineApp for Game {
@@ -283,10 +283,10 @@ impl EngineApp for Game {
 }
 
 /// A project on disk holding the wood, removed when dropped.
-struct Project(PathBuf);
+pub(super) struct Project(PathBuf);
 
 impl Project {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let name = format!("khora-sdk-zones-{}", std::process::id());
         let root = std::env::temp_dir().join(name);
         let file = root.join("assets").join(WOOD);
@@ -296,7 +296,7 @@ impl Project {
     }
 
     /// Returns a runtime reading this project's assets.
-    fn runtime(&self) -> Runtime {
+    pub(super) fn runtime(&self) -> Runtime {
         let guard = khora_sdk::trust::FileGuard::new(
             &self.0,
             khora_sdk::trust::Trust::Project,
@@ -318,7 +318,7 @@ impl Drop for Project {
     }
 }
 
-fn world(engine: &mut EngineCore<Game>) -> &mut GameWorld {
+pub(super) fn world(engine: &mut EngineCore<Game>) -> &mut GameWorld {
     engine
         .game_world_mut()
         .expect("a booted engine runs a world")
@@ -326,7 +326,7 @@ fn world(engine: &mut EngineCore<Game>) -> &mut GameWorld {
 
 /// Plays frames until `ticket` landed.
 #[track_caller]
-fn wait_for(engine: &mut EngineCore<Game>, ticket: LoadTicket) {
+pub(super) fn wait_for(engine: &mut EngineCore<Game>, ticket: LoadTicket) {
     for _ in 0..MAX_FRAMES {
         engine.tick();
         if let Some(outcome) = world(engine).take_load_outcome(ticket) {

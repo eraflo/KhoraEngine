@@ -55,7 +55,12 @@ const REPLACES: [(&str, Replace); 4] = [
         land(journey, LoadKind::Replace(scene_of("Hero")));
     }),
     ("a game at once", |journey| {
-        let LoadKind::Game { save, level, base } = saved_game() else {
+        let LoadKind::Game {
+            save,
+            level: Some((level, base)),
+            ..
+        } = saved_game()
+        else {
             panic!("a game");
         };
         let (save, base) = (file(save), file(base));

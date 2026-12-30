@@ -17,11 +17,14 @@
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
-use khora_core::ecs::PersistentId;
+use khora_core::ecs::{PersistentId, ZoneId};
 use khora_core::math::Vec3;
 use khora_core::scene::{SceneFile, SerializationGoal, SAVE_MAGIC_BYTES};
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{ComponentKey, Name, Transform, World};
+use khora_data::scene::{
+    encoding_of, read_save_file, SaveFile, SaveRecord, SheetKey, SAVE_ENCODING_ID,
+};
 use khora_io::script::declarations::{apply_declarations, DeclaredComponents, ScriptDeclarations};
 use khora_io::script::mirror::PreludeLoader;
 use khora_io::serialization::{SerializationService, SerializationServiceError};
@@ -38,6 +41,13 @@ pub(super) const GOALS: [SerializationGoal; 6] = [
     SerializationGoal::PortableBinary,
     SerializationGoal::FastestLoad,
 ];
+
+/// Returns what the game itself did in the save `file`, but in its zones.
+pub(super) fn game_sheet(file: &SceneFile) -> SaveRecord {
+    let parts = SaveFile::read(file).unwrap_or_else(|e| panic!("the save reads: {e:?}"));
+    let own = parts.sheet(SheetKey::Game).expect("the game's own sheet");
+    read_save_file(own).unwrap_or_else(|e| panic!("the game's sheet reads: {e:?}"))
+}
 
 /// Registers `Guard` and its state companion `Guard#state` in `world`, as
 /// the engine does once the guard's module compiles.
@@ -205,7 +215,7 @@ fn a_game_round_trips_through_save_game_and_load_game() {
             service
                 .saved_level(&save)
                 .expect("the save names its level"),
-            played.level,
+            Some(played.level),
             "{goal:?}"
         );
 
@@ -255,7 +265,7 @@ fn a_game_round_trips_through_save_game_and_load_game() {
 
 /// **`FastestLoad` has no save form of its own.** A snapshot refuses runtime
 /// components by design, so a save asked for fastest load is written as a
-/// compact record.
+/// compact record: the game's own sheet, in the file every save is.
 #[test]
 fn a_fastest_load_save_falls_back_to_compact() {
     let service = SerializationService::new();
@@ -270,10 +280,10 @@ fn a_fastest_load_save_falls_back_to_compact() {
         )
         .expect("the game saves");
 
-    let id = std::str::from_utf8(&save.header.encoding_id)
-        .expect("UTF-8")
-        .trim_end_matches('\0');
-    assert_eq!(id, "KH_COMPACT_V2");
+    assert_eq!(encoding_of(&save), SAVE_ENCODING_ID);
+    let parts = SaveFile::read(&save).expect("the save reads");
+    let own = parts.sheet(SheetKey::Game).expect("the game's own sheet");
+    assert_eq!(encoding_of(own), "KH_COMPACT_V2");
 }
 
 /// **All of it or none of it.** A damaged save, a scene handed over as a
@@ -364,7 +374,7 @@ fn a_save_names_its_level_in_every_encoding() {
         let named = service
             .saved_level(&save)
             .unwrap_or_else(|e| panic!("{goal:?}: the save names no level: {e}"));
-        assert_eq!(named, level, "{goal:?}");
+        assert_eq!(named, Some(level), "{goal:?}");
     }
 }
 
@@ -397,7 +407,8 @@ fn a_save_of_another_level_is_refused() {
         let SerializationServiceError::OtherLevel { saved, loaded } = &refusal else {
             panic!("{goal:?}: refused for another reason: {refusal:?}");
         };
-        assert_eq!((*saved, *loaded), (played.level, other), "{goal:?}");
+        let expected = (Some(played.level), Some(other));
+        assert_eq!((*saved, *loaded), expected, "{goal:?}");
         let message = refusal.to_string();
         for level in [played.level, other] {
             assert!(
@@ -430,7 +441,7 @@ fn a_save_of_another_level_is_refused() {
 #[test]
 fn load_game_reports_a_value_the_save_could_not_hold() {
     use khora_data::scene::record::{Record, ReportKind, VariantPayload};
-    use khora_data::scene::{read_save_file, write_save_file, CompactEncoding};
+    use khora_data::scene::{write_save_file, CompactEncoding};
 
     let service = SerializationService::new();
     let played = played();
@@ -444,7 +455,7 @@ fn load_game_reports_a_value_the_save_could_not_hold() {
         .expect("the game saves");
 
     // The hand edit: a well-formed value, of another type than the field declares.
-    let mut save = read_save_file(&save_file).expect("the save reads");
+    let mut save = game_sheet(&save_file);
     let health = save
         .sheet
         .traits
@@ -460,7 +471,10 @@ fn load_game_reports_a_value_the_save_could_not_hold() {
     };
     *variant = "Str".to_owned();
     *payload = VariantPayload::Newtype(Box::new(Record::Str("Chase".to_owned())));
-    let save_file = write_save_file(&save, &CompactEncoding).expect("the edited save writes");
+    let sheet = write_save_file(&save, &CompactEncoding).expect("the edited sheet writes");
+    let mut parts = SaveFile::read(&save_file).expect("the save reads");
+    parts.set_sheet(SheetKey::Game, sheet);
+    let save_file = parts.to_file();
 
     let mut loaded = World::new();
     let report = service
@@ -585,4 +599,65 @@ fn load_game_reports_nothing_unusable_of_a_camera_the_game_fixed() {
 
     assert_eq!(loaded.get::<Camera>(twin(&loaded, eye)), Some(&fixed));
     assert!(unusable(&report).is_empty(), "{:#?}", unusable(&report));
+}
+
+/// Returns a world in a level of two entities, that level's file and what it is called.
+fn in_a_level() -> (World, SceneFile, AssetUUID) {
+    let service = SerializationService::new();
+    let mut author = World::new();
+    for name in ["Door", "Lamp"] {
+        author.spawn((Transform::identity(), Name::new(name)));
+    }
+    let goal = SerializationGoal::EditorInterchange;
+    let level = service.save_world(&author, goal).expect("the level saves");
+    let mut world = World::new();
+    let opened = service.load_world(&level, &mut world);
+    opened.expect("the level opens");
+    (world, level, AssetUUID::new_v5("levels/room.kscene"))
+}
+
+/// **A saved entity is known in its world by the identity the save gave it**: whoever asks for
+/// it after the save finds that very entity in the game loaded, not another.
+#[test]
+fn an_entity_saved_is_known_by_the_identity_in_the_save() {
+    let (mut world, base, level) = in_a_level();
+    let names = ["First", "Second", "Third"];
+    let made = names.map(|name| world.spawn((Transform::identity(), Name::new(name))));
+    let service = SerializationService::new();
+    let goal = SerializationGoal::SmallestFileSize;
+    let save = service.save_game(&world, level, &base, goal);
+    let save = save.expect("the game saves");
+    let mut again = World::new();
+    let loaded = service.load_game(&mut again, &save, level, &base);
+    assert!(loaded.expect("the game loads").is_clean());
+
+    // Asked in another order than the save met them in.
+    for (one, name) in made.into_iter().zip(names).rev() {
+        let known = world.persistent_id(one).expect("alive");
+        let found = again.entity_with_id(known);
+        let found = found.and_then(|found| again.get::<Name>(found));
+        assert_eq!(found.map(Name::as_str), Some(name));
+    }
+}
+
+/// **A world saved without its zones is loaded in none**: what is made after the load is of the
+/// game itself, not of a zone nobody opened.
+#[test]
+fn a_game_loaded_without_zones_has_no_active_one() {
+    let (mut world, base, level) = in_a_level();
+    world.set_active_zone(Some(ZoneId::named("cellar")));
+    world.spawn((Transform::identity(), Name::new("Barrel")));
+    let service = SerializationService::new();
+    let goal = SerializationGoal::SmallestFileSize;
+    let save = service.save_game(&world, level, &base, goal);
+    let save = save.expect("the game saves");
+
+    let mut again = World::new();
+    let loaded = service.load_game(&mut again, &save, level, &base);
+
+    assert!(loaded.expect("the game loads").is_clean());
+    assert_eq!(again.entity_count(), 3);
+    assert_eq!(again.active_zone(), None);
+    let made = again.spawn(Transform::identity());
+    assert_eq!(again.zone_of(made), None);
 }

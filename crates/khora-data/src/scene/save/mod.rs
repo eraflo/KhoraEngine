@@ -39,12 +39,22 @@ use super::sheet::{Sheet, WorldSide};
 use super::stamp::{collapse_reporting, expand_reporting, StampSource};
 use crate::ecs::World;
 
+mod game_zones;
+mod opening;
 mod read;
 mod reports;
+mod save_file;
+mod writing;
+mod written_sheet;
+pub use game_zones::{GameZones, OpenZone};
+pub use opening::{prepare_save_with, GameToOpen, SaveOpenError};
 pub(crate) use read::scene_as_read;
 use read::scene_as_world;
 pub(super) use read::{as_held, as_read};
 pub use reports::about_what_loads;
+pub use save_file::{SaveFile, SavedZone, SheetKey, SAVE_ENCODING_ID};
+pub use writing::{write_game, GameToSave};
+pub(super) use written_sheet::WrittenSheet;
 
 /// What a game save holds: a sheet over the level it was taken against.
 ///
@@ -52,8 +62,9 @@ pub use reports::about_what_loads;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SaveRecord {
-    /// The level the save was taken against.
-    pub level: AssetUUID,
+    /// The level the save was taken against; `None` for a game that has no level of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<AssetUUID>,
     /// How the saved world differs from it.
     #[serde(default, skip_serializing_if = "Sheet::is_left_out")]
     pub sheet: Sheet,
@@ -74,7 +85,7 @@ pub struct SaveRecord {
 /// `below` cannot be read, or the world cannot be captured.
 pub fn capture_save(
     world: &World,
-    level: AssetUUID,
+    level: impl Into<Option<AssetUUID>>,
     below: &SceneRecord,
     stamps: &dyn StampSource,
 ) -> Result<SaveRecord, SaveError> {
@@ -92,18 +103,18 @@ pub fn capture_save(
 /// As [`capture_save`].
 pub fn capture_save_reporting(
     world: &World,
-    level: AssetUUID,
+    level: impl Into<Option<AssetUUID>>,
     below: &SceneRecord,
     stamps: &dyn StampSource,
 ) -> Result<(SaveRecord, Vec<ReportEntry>), SaveError> {
-    capture_save_among(world, level, below, stamps, None)
+    capture_save_among(world, level.into(), below, stamps, None)
 }
 
 /// Returns a game save as [`capture_save_reporting`] does, the entities outside `world` that its
 /// values name written as `elsewhere` knows them.
 pub(super) fn capture_save_among(
     world: &World,
-    level: AssetUUID,
+    level: Option<AssetUUID>,
     below: &SceneRecord,
     stamps: &dyn StampSource,
     elsewhere: Option<&Elsewhere<'_>>,
@@ -267,3 +278,6 @@ pub fn read_save_file(file: &SceneFile) -> Result<SaveRecord, SceneFileReadError
         .decode_save(&file.payload)
         .map_err(SceneFileReadError::Encoding)
 }
+
+#[cfg(test)]
+mod tests;

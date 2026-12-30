@@ -370,7 +370,8 @@ fn save_record_fields(x: &khora_data::scene::SaveRecord) {
         sheet,
         imprints,
     } = x;
-    let _: (&khora_core::asset::AssetUUID, &khora_data::scene::Sheet) = (level, sheet);
+    let _: &Option<khora_core::asset::AssetUUID> = level;
+    let _: &khora_data::scene::Sheet = sheet;
     let _: &Vec<khora_data::scene::ImprintRecord> = imprints;
 }
 
@@ -384,6 +385,9 @@ fn scene_file_read_error_save_variants(x: &khora_data::scene::SceneFileReadError
     match x {
         khora_data::scene::SceneFileReadError::NotAScene => {}
         khora_data::scene::SceneFileReadError::NotASave => {}
+        khora_data::scene::SceneFileReadError::Damaged(sheet) => {
+            let _: &Option<khora_data::scene::SheetKey> = sheet;
+        }
         _ => {}
     }
 }
@@ -2602,9 +2606,12 @@ fn save_error_variants(x: &khora_data::scene::SaveError) {
         khora_data::scene::SaveError::Encoding(..) => {}
         khora_data::scene::SaveError::NoSuchEntity(..) => {}
         khora_data::scene::SaveError::Unguarded(..) => {}
+        khora_data::scene::SaveError::Level(..) => {}
         khora_data::scene::SaveError::Base(..) => {}
         khora_data::scene::SaveError::Stamp(..) => {}
-        khora_data::scene::SaveError::Zones => {}
+        khora_data::scene::SaveError::Zone { zone, why } => {
+            let _: (&khora_core::ecs::ZoneId, &String) = (zone, why);
+        }
     }
 }
 
@@ -2696,6 +2703,13 @@ fn module_scene_records_paths_still_resolve() {
 
 #[test]
 fn module_scene_save_paths_still_resolve() {
+    type Of<'a, L, S> = fn(
+        &'a khora_data::ecs::World,
+        L,
+        &'a khora_data::scene::SceneRecord,
+        &'a dyn khora_data::scene::StampSource,
+    ) -> Result<S, khora_data::scene::SaveError>;
+
     let _ = type_name::<khora_data::flow::ScriptArrival>();
     same_type(
         PhantomData::<khora_data::flow::ScriptArrival>,
@@ -2716,8 +2730,9 @@ fn module_scene_save_paths_still_resolve() {
     is_debug::<khora_data::scene::SaveRecord>();
     is_partial_eq::<khora_data::scene::SaveRecord>();
     let _ = imprint_record_fields as fn(&khora_data::scene::ImprintRecord);
-    let _ = khora_data::scene::capture_save;
-    let _ = khora_data::scene::capture_save_reporting;
+    let _: Of<'_, Option<khora_core::asset::AssetUUID>, khora_data::scene::SaveRecord> =
+        khora_data::scene::capture_save;
+    let _: Of<'_, khora_core::asset::AssetUUID, _> = khora_data::scene::capture_save_reporting;
     let _ = khora_data::scene::compose;
     let _ = khora_data::scene::compose_reporting;
     let _ = khora_data::scene::collapse;
@@ -2731,6 +2746,146 @@ fn module_scene_save_paths_still_resolve() {
     let _ = khora_data::scene::read_save_file;
     let _ = scene_file_read_error_save_variants as fn(&khora_data::scene::SceneFileReadError);
     let _ = khora_data::scene::ComponentRegistration::is_resumed;
+}
+
+fn sheet_key_variants(x: khora_data::scene::SheetKey) -> Option<khora_core::ecs::ZoneId> {
+    match x {
+        khora_data::scene::SheetKey::Game => None,
+        khora_data::scene::SheetKey::Zone(zone) => Some(zone),
+    }
+}
+
+fn save_open_error_variants(x: &khora_data::scene::SaveOpenError) {
+    match x {
+        khora_data::scene::SaveOpenError::Read(error) => {
+            let _: &khora_data::scene::SceneFileReadError = error;
+        }
+        khora_data::scene::SaveOpenError::OtherLevel { saved, loaded } => {
+            let _: [&Option<khora_core::asset::AssetUUID>; 2] = [saved, loaded];
+        }
+        khora_data::scene::SaveOpenError::Load(failure) => {
+            let _: &khora_data::scene::LoadFailure = failure;
+        }
+    }
+}
+
+#[test]
+fn every_path_to_a_saved_game_is_public() {
+    use khora_core::scene::SceneFile;
+    use khora_data::scene::{save, saving, SaveFile, SheetKey};
+    same_type(PhantomData::<SaveFile>, PhantomData::<save::SaveFile>);
+    is_clone::<SaveFile>();
+    is_debug::<SaveFile>();
+    is_default::<SaveFile>();
+    is_partial_eq::<SaveFile>();
+    let _ = |x: &SaveFile| {
+        let _ = (&x.level, &x.zones, &x.names, &x.active, &x.met);
+    };
+    let _: fn(&SceneFile) -> Result<SaveFile, khora_data::scene::SceneFileReadError> =
+        SaveFile::read;
+    let _: fn(&SaveFile) -> SceneFile = SaveFile::to_file;
+    let _: fn(&SaveFile, SheetKey) -> Option<&SceneFile> = SaveFile::sheet;
+    let _: fn(&mut SaveFile, SheetKey, SceneFile) = SaveFile::set_sheet;
+    let _: &str = khora_data::scene::SAVE_ENCODING_ID;
+
+    let _ = sheet_key_variants as fn(SheetKey) -> Option<khora_core::ecs::ZoneId>;
+    is_copy::<SheetKey>();
+    is_eq::<SheetKey>();
+    is_debug::<SheetKey>();
+    is_display::<SheetKey>();
+    let _ = |x: &khora_data::scene::SavedZone| {
+        let _ = (&x.zone, &x.level, &x.is_open, &x.names, &x.asleep);
+    };
+    is_clone::<khora_data::scene::SavedZone>();
+    is_eq::<khora_data::scene::SavedZone>();
+    is_debug::<khora_data::scene::SavedZone>();
+
+    let _ = |x: &khora_data::scene::GameZones| {
+        let _ = (&x.open, &x.closed, &x.met);
+    };
+    is_clone::<khora_data::scene::GameZones>();
+    is_default::<khora_data::scene::GameZones>();
+    let _ = |x: &khora_data::scene::OpenZone| {
+        let _ = (&x.zone, &x.level, &x.file);
+    };
+    is_clone::<khora_data::scene::OpenZone>();
+
+    let _ = |x: &khora_data::scene::GameToSave<'_>| {
+        let _ = (x.world, x.level, x.zones);
+    };
+    let _ = khora_data::scene::write_game;
+    let _ = |x: &khora_data::scene::GameToOpen<'_>| {
+        let _ = (x.save, x.level, x.levels);
+    };
+    let _ = khora_data::scene::prepare_save_with;
+    let _ = save_open_error_variants as fn(&khora_data::scene::SaveOpenError);
+    is_clone::<khora_data::scene::SaveOpenError>();
+    is_partial_eq::<khora_data::scene::SaveOpenError>();
+    is_debug::<khora_data::scene::SaveOpenError>();
+
+    let _ = |x: &saving::GameSave| {
+        let _: &Option<saving::GameLevel> = &x.level;
+        let _ = (&x.path, &x.goal);
+    };
+    let _ = |x: &saving::GameLevel| {
+        let _ = (&x.id, &x.file);
+    };
+    let _ = |x: &saving::GameSaveRequest| {
+        let _: &khora_data::scene::GameZones = &x.zones;
+    };
+    let _: fn(&khora_data::ecs::WorldPhoto) -> khora_data::ecs::World =
+        khora_data::ecs::WorldPhoto::to_world;
+}
+
+#[test]
+fn every_path_of_the_save_module_is_public() {
+    use khora_data::scene::{save, saving, zone};
+    same_type(
+        PhantomData::<khora_data::scene::SavedZone>,
+        PhantomData::<save::SavedZone>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::SheetKey>,
+        PhantomData::<save::SheetKey>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::GameZones>,
+        PhantomData::<save::GameZones>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::OpenZone>,
+        PhantomData::<save::OpenZone>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::GameToSave<'static>>,
+        PhantomData::<save::GameToSave<'static>>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::GameToOpen<'static>>,
+        PhantomData::<save::GameToOpen<'static>>,
+    );
+    same_type(
+        PhantomData::<khora_data::scene::SaveOpenError>,
+        PhantomData::<save::SaveOpenError>,
+    );
+    let _ = (save::write_game, save::prepare_save_with);
+    assert_eq!(save::SAVE_ENCODING_ID, khora_data::scene::SAVE_ENCODING_ID);
+    is_copy::<khora_data::scene::GameToSave<'static>>();
+    is_copy::<khora_data::scene::GameToOpen<'static>>();
+
+    is_clone::<saving::GameLevel>();
+    is_clone::<khora_data::ecs::PageColumn>();
+    let _: khora_data::scene::NoLevels = zone::NoLevels;
+}
+
+#[test]
+fn every_level_source_path_is_public() {
+    use khora_data::scene::LevelSource;
+    let _: PhantomData<dyn khora_data::scene::zone::LevelSource> = PhantomData::<dyn LevelSource>;
+    let _: fn(&dyn LevelSource, khora_core::asset::AssetUUID) -> Result<Vec<u8>, String> =
+        |levels, id| levels.level(id);
+    let none = khora_data::scene::NoLevels;
+    assert!(none.level(khora_core::asset::AssetUUID::new()).is_err());
 }
 
 #[test]
@@ -2774,6 +2929,14 @@ fn every_zone_path_is_public() {
             level,
             source,
         } => Some((zone, level, source)),
+        _ => None,
+    };
+    let _ = |kind: khora_data::scene::loading::LoadKind| match kind {
+        khora_data::scene::loading::LoadKind::Game {
+            save,
+            level,
+            levels,
+        } => Some((save, level, levels)),
         _ => None,
     };
 }

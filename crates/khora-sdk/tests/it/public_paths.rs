@@ -673,7 +673,15 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::GameWorld::inner_world_mut;
     let _ = khora_sdk::GameWorld::save_game;
     let _ = khora_sdk::GameWorld::load_game;
-    let _ = khora_sdk::GameWorld::file_load_game;
+    let _: fn(
+        &mut khora_sdk::GameWorld,
+        &khora_sdk::SceneFile,
+        Option<khora_sdk::GameLevel>,
+    ) -> khora_core::scene::LoadTicket = khora_sdk::GameWorld::file_load_game;
+    same_type(
+        PhantomData::<khora_sdk::GameLevel>,
+        PhantomData::<khora_data::scene::saving::GameLevel>,
+    );
     let _ = khora_sdk::GameWorld::take_load_outcome;
     let _: fn(
         &mut khora_sdk::GameWorld,
@@ -750,6 +758,7 @@ fn module_crate_root_paths_still_resolve() {
     );
     let _: PhantomData<dyn khora_sdk::LevelSource> =
         PhantomData::<dyn khora_io::levels::LevelSource>;
+    let _: khora_io::levels::NoLevels = khora_sdk::NoLevels;
     same_type(
         PhantomData::<khora_sdk::prelude::ecs::Traveller>,
         PhantomData::<khora_data::ecs::Traveller>,

@@ -93,13 +93,13 @@ impl World {
     }
 
     /// Gives a created identity to every live entity that has none.
-    pub(super) fn identify_all(&mut self) {
+    pub(super) fn identify_all(&self) {
+        let mut ids = self.identity.lock();
         // Only the living hold one: as many as them, and none lacks it.
-        let missing = self.entities.alive() - self.identity.get_mut().len();
+        let missing = self.entities.alive() - ids.len();
         if missing == 0 {
             return;
         }
-        let ids = self.identity.get_mut();
         ids.reserve(missing);
         for (entity, metadata) in self.entities.iter() {
             if metadata.is_some() && ids.of(*entity).is_none() {

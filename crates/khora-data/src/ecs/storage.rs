@@ -80,8 +80,19 @@ impl StorageManager {
 
     /// Returns the storage as it is now, its columns shared with this one until either writes.
     pub(crate) fn photo(&mut self) -> Self {
+        let pages = self.pages.iter_mut().map(ComponentPage::photo).collect();
+        self.with_pages(pages)
+    }
+
+    /// Returns another storage of the same rows; only the columns this one alone holds are copied.
+    pub(crate) fn another(&self) -> Self {
+        self.with_pages(self.pages.clone())
+    }
+
+    /// Returns a storage as this one, on `pages`.
+    fn with_pages(&self, pages: Vec<ComponentPage>) -> Self {
         Self {
-            pages: self.pages.iter_mut().map(ComponentPage::photo).collect(),
+            pages,
             archetype_map: self.archetype_map.clone(),
             pages_naming: self.pages_naming.clone(),
             registry: self.registry.photo(),

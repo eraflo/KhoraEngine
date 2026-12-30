@@ -252,7 +252,7 @@ fn serialization_service_error_variants(x: &khora_io::serialization::Serializati
         khora_io::serialization::SerializationServiceError::ReadFailed(..) => {}
         khora_io::serialization::SerializationServiceError::LoadFailed(..) => {}
         khora_io::serialization::SerializationServiceError::OtherLevel { saved, loaded } => {
-            let _: (&khora_core::asset::AssetUUID, &khora_core::asset::AssetUUID) = (saved, loaded);
+            let _: [&Option<khora_core::asset::AssetUUID>; 2] = [saved, loaded];
         }
         khora_io::serialization::SerializationServiceError::NotWritten { path, error } => {
             let _: (&std::path::PathBuf, &std::io::Error) = (path, error);
@@ -950,6 +950,10 @@ fn module_serialization_paths_still_resolve() {
     let _ = type_name::<khora_io::game_saves::GameSaveOutcome>();
     is_send_sync_static::<khora_io::game_saves::GameSaveHub>();
     let _ = khora_io::game_saves::GameSaveHub::new;
+    let _: fn(
+        khora_io::game_saves::GameSaveHub,
+        std::sync::Arc<khora_io::zones::ZoneHub>,
+    ) -> khora_io::game_saves::GameSaveHub = khora_io::game_saves::GameSaveHub::with_zones;
     let _ = khora_io::game_saves::GameSaveHub::file;
     let _ = khora_io::game_saves::GameSaveHub::take_outcome;
     let _ = khora_io::game_saves::GameSaveHub::is_pending;
@@ -1014,6 +1018,8 @@ fn every_zone_path_is_public() {
     let _ = khora_io::scene_loads::SceneLoadHub::zones;
     let _ = khora_io::scene_loads::SceneLoadHub::open_zone;
     let _ = khora_io::scene_loads::SceneLoadHub::close_zone;
+    let _ = khora_io::scene_loads::SceneLoadHub::load_game;
+    let _ = khora_io::scene_loads::SceneLoadHub::save_game;
     let _: fn(&khora_io::scene_loads::SceneLoadHub, &mut khora_data::ecs::World) =
         khora_io::scene_loads::SceneLoadHub::land_here;
     let _ = khora_io::checkpoints::CheckpointHub::with_zones;
@@ -1023,6 +1029,9 @@ fn every_zone_path_is_public() {
         khora_core::asset::AssetUUID,
     ) -> Result<Vec<u8>, String> = khora_io::levels::LevelSource::level;
     is_send_sync_static::<std::sync::Arc<dyn khora_io::levels::LevelSource>>();
+    let _: std::marker::PhantomData<dyn khora_data::scene::LevelSource> =
+        std::marker::PhantomData::<dyn khora_io::levels::LevelSource>;
+    let _: khora_data::scene::NoLevels = khora_io::levels::NoLevels;
 }
 
 #[test]

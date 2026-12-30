@@ -26,11 +26,11 @@ use khora_core::sync::LockExt;
 
 use super::level::ZoneLevel;
 use crate::ecs::{DetachedZone, EntityDirectory, Sleepers, World, WorldPhoto};
-use crate::scene::elsewhere::{Bearers, Elsewhere};
+use crate::scene::elsewhere::SheetNames;
 use crate::scene::record::ReportEntry;
-use crate::scene::save::capture_save_among;
+use crate::scene::save::WrittenSheet;
 use crate::scene::{
-    read_save_file, read_scene_file, write_save_file, CompactEncoding, SaveRecord, StampSource,
+    read_save_file, read_scene_file, CompactEncoding, SaveRecord, SceneEncoding, StampSource,
 };
 
 /// How a zone left differs from the level it was opened from.
@@ -77,6 +77,30 @@ impl ZoneSheet {
         }
     }
 
+    /// Creates the sheet of `zone` read back from a saved game: `file`, which names `names`.
+    ///
+    /// `sleepers` are those of its entities something else in the game names.
+    pub(in crate::scene) fn of_file(
+        zone: ZoneId,
+        level: AssetUUID,
+        file: SceneFile,
+        names: SheetNames,
+        sleepers: Sleepers,
+    ) -> Self {
+        let written = WrittenSheet {
+            file,
+            left_out: Vec::new(),
+            names,
+        };
+        Self {
+            zone,
+            level,
+            sleepers,
+            writing: Mutex::new(()),
+            state: Mutex::new(State::Written(Arc::new(written))),
+        }
+    }
+
     /// Returns the level the zone was opened from.
     pub fn level(&self) -> AssetUUID {
         self.level
@@ -94,7 +118,7 @@ impl ZoneSheet {
             State::Written(_) => return Ok(()),
         };
         // A component or a stamp source that panics fails this sheet alone.
-        let written = catch_unwind(AssertUnwindSafe(|| self.written(&left)));
+        let written = catch_unwind(AssertUnwindSafe(|| left.written(self.zone, self.level)));
         let written = written.unwrap_or_else(|panic| Err(said(&*panic)));
         // Not swallowed: nobody takes the outcome of a sheet written off the frame.
         match &written {
@@ -147,15 +171,7 @@ impl ZoneSheet {
     pub fn elsewhere(&self) -> Vec<PersistentId> {
         match &*self.state.lock_recovered() {
             State::Unwritten { .. } => Vec::new(),
-            State::Written(written) => written.elsewhere.clone(),
-        }
-    }
-
-    /// Returns the travellers its values name by their name, once written.
-    pub(super) fn bearers(&self) -> Bearers {
-        match &*self.state.lock_recovered() {
-            State::Unwritten { .. } => Bearers::default(),
-            State::Written(written) => Arc::clone(&written.bearers),
+            State::Written(written) => written.names.values().copied().collect(),
         }
     }
 
@@ -164,47 +180,32 @@ impl ZoneSheet {
         world.let_sleepers_go(self.sleepers.number, |_| true);
     }
 
-    pub(super) fn sleepers(&self) -> &Sleepers {
+    pub(in crate::scene) fn sleepers(&self) -> &Sleepers {
         &self.sleepers
     }
 
-    /// Returns what the sheet holds, written first when it was not.
+    /// Returns the sheet as it is written, written first when it was not.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be written.
+    pub(in crate::scene) fn written(&self) -> Result<Arc<WrittenSheet>, String> {
+        self.write()?;
+        match &*self.state.lock_recovered() {
+            State::Written(written) => Ok(Arc::clone(written)),
+            State::Unwritten { .. } => Err("it is not written".to_owned()),
+        }
+    }
+
+    /// Returns what the sheet holds and whom it names, written first when it was not.
     ///
     /// # Errors
     ///
     /// Why it cannot be written, or read back.
-    pub(super) fn read(&self) -> Result<SaveRecord, String> {
-        self.write()?;
-        let written = match &*self.state.lock_recovered() {
-            State::Written(written) => Arc::clone(written),
-            State::Unwritten { .. } => return Err("it is not written".to_owned()),
-        };
-        read_save_file(&written.file).map_err(|error| error.to_string())
-    }
-
-    /// Returns the sheet of `left` written.
-    fn written(&self, left: &Left) -> Result<Written, String> {
-        let stamps = &*left.stamps;
-        let level = read_scene_file(&left.file).map_err(|error| error.to_string())?;
-        let level = ZoneLevel::read(&level, self.zone, stamps);
-        let (level, _) = level.map_err(|failure| failure.message)?;
-        let elsewhere = Elsewhere::of(&left.directory, None, Bearers::default());
-        let below = level.of_the_zone();
-        let save = capture_save_among(&left.photo, self.level, &below, stamps, Some(&elsewhere));
-        let (save, left_out) = save.map_err(|error| error.to_string())?;
-        let file = write_save_file(&save, &CompactEncoding).map_err(|error| error.to_string())?;
-        let named = elsewhere.into_named().into_iter();
-        let identity = |entity| left.directory.identity_of(entity);
-        let named: Vec<_> = named
-            .filter_map(|(id, entity)| Some((id, identity(entity?)?)))
-            .collect();
-        let bearers = named.iter().copied().filter(|(id, own)| id != own);
-        Ok(Written {
-            file,
-            left_out,
-            bearers: Arc::new(bearers.collect()),
-            elsewhere: named.iter().map(|(_, own)| *own).collect(),
-        })
+    pub(super) fn read(&self) -> Result<(SaveRecord, SheetNames), String> {
+        let written = self.written()?;
+        let save = read_save_file(&written.file).map_err(|error| error.to_string())?;
+        Ok((save, Arc::clone(&written.names)))
     }
 }
 
@@ -224,7 +225,7 @@ enum State {
         /// Why it could not be written, the last time it was tried.
         problem: Option<String>,
     },
-    Written(Arc<Written>),
+    Written(Arc<WrittenSheet>),
 }
 
 /// A zone as it was left, and what its sheet is written against.
@@ -237,12 +238,18 @@ struct Left {
     directory: EntityDirectory,
 }
 
-struct Written {
-    file: SceneFile,
-    left_out: Vec<ReportEntry>,
-    /// The identities of the entities outside the zone that its values name.
-    elsewhere: Vec<PersistentId>,
-    bearers: Bearers,
+impl Left {
+    fn written(&self, zone: ZoneId, level: AssetUUID) -> Result<WrittenSheet, String> {
+        let (stamps, over) = (&*self.stamps, (level, &*self.file));
+        write_zone(
+            &self.photo,
+            zone,
+            over,
+            &self.directory,
+            stamps,
+            &CompactEncoding,
+        )
+    }
 }
 
 /// A zone's sheet filed to be written off the frame.
@@ -257,6 +264,30 @@ pub struct ZoneSheetRequest {
 }
 
 impl Supersedes for ZoneSheetRequest {}
+
+/// Writes what was done in `zone`, whose entities alone `world` holds, with `encoding`.
+///
+/// `over` is the level it was opened from and its file as it was then; the entities outside it
+/// are who `directory` says.
+///
+/// # Errors
+///
+/// Why it cannot be written.
+pub(in crate::scene) fn write_zone(
+    world: &World,
+    zone: ZoneId,
+    over: (AssetUUID, &SceneFile),
+    directory: &EntityDirectory,
+    stamps: &dyn StampSource,
+    encoding: &dyn SceneEncoding,
+) -> Result<WrittenSheet, String> {
+    let (level, file) = over;
+    let read = read_scene_file(file).map_err(|error| error.to_string())?;
+    let read = ZoneLevel::read(&read, zone, stamps);
+    let (read, _) = read.map_err(|failure| failure.message)?;
+    let below = (Some(level), &read.of_the_zone());
+    WrittenSheet::of(world, below, directory, stamps, encoding).map_err(|error| error.to_string())
+}
 
 /// Returns what a panic said.
 pub(super) fn said(panic: &(dyn Any + Send)) -> String {

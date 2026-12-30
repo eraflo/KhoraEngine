@@ -121,7 +121,7 @@ fn full_save() -> SaveRecord {
         sheet,
     };
     SaveRecord {
-        level: AssetUUID::new(),
+        level: Some(AssetUUID::new()),
         sheet: full_sheet(),
         imprints: vec![imprint(8, full_sheet()), imprint(9, Sheet::default())],
     }
@@ -536,7 +536,7 @@ fn one_name_table_per_save() {
         sheet: sheet(),
     };
     let save = SaveRecord {
-        level: AssetUUID::new(),
+        level: Some(AssetUUID::new()),
         sheet: sheet(),
         imprints: vec![imprint(8), imprint(9)],
     };

@@ -19,17 +19,9 @@ use std::sync::{Arc, Mutex};
 use khora_core::asset::AssetUUID;
 use khora_core::sync::LockExt;
 
-use crate::asset::AssetService;
+pub use khora_data::scene::{LevelSource, NoLevels};
 
-/// Reads a level's scene file by its asset, on any thread.
-pub trait LevelSource: Send + Sync {
-    /// Returns the bytes of the scene file of the level `id`.
-    ///
-    /// # Errors
-    ///
-    /// Why it cannot be read.
-    fn level(&self, id: AssetUUID) -> Result<Vec<u8>, String>;
-}
+use crate::asset::AssetService;
 
 /// The levels of a project or a shipped game, read as its assets are.
 pub struct AssetLevels {

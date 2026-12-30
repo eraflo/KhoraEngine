@@ -29,11 +29,12 @@ use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::record::ReportEntry;
 use khora_data::scene::saving::{GameSave, GameSaveRequest, GameSaving, SaveTicket};
-use khora_data::scene::{FrozenStamps, StampRevisions, StampSource};
+use khora_data::scene::{FrozenStamps, GameToSave, StampRevisions, StampSource};
 
 use crate::fs::write_atomic;
-use crate::scene_loads::revisions_of;
+use crate::scene_loads::{revisions_of, SceneLoadHub};
 use crate::serialization::{SerializationService, SerializationServiceError};
+use crate::zones::ZoneHub;
 
 /// What a game save filed off the frame came to: how it ended, or why the former file stands.
 pub type GameSaveOutcome = Result<SaveEnd, SerializationServiceError>;
@@ -67,6 +68,8 @@ pub struct GameSaveHub {
     tickets: Mutex<Tickets>,
     /// The stamps the world's imprints were laid from.
     revisions: Arc<StampRevisions>,
+    /// The zones the game opened, saved with it.
+    zones: Arc<ZoneHub>,
 }
 
 impl GameSaveHub {
@@ -78,7 +81,15 @@ impl GameSaveHub {
             writing: Mutex::new(()),
             tickets: Mutex::new(Tickets::default()),
             revisions,
+            zones: Arc::default(),
         }
+    }
+
+    /// Returns the hub saving with each game the zones `zones` knows.
+    ///
+    /// One of [`install_game_saving`] saves those of the runtime's scene loads.
+    pub fn with_zones(self, zones: Arc<ZoneHub>) -> Self {
+        Self { zones, ..self }
     }
 
     /// Files `save` of `world` as it is now, and returns the ticket its outcome is filed under.
@@ -101,6 +112,7 @@ impl GameSaveHub {
             ticket,
             save,
             photo,
+            zones: self.zones.game(),
             stamps,
         };
         let path = &request.save.path;
@@ -239,14 +251,13 @@ impl Tickets {
 
 /// Writes the file `request` asks for, whole or not at all.
 fn write(request: &GameSaveRequest) -> GameSaveOutcome {
-    let GameSave {
-        path,
-        level,
-        base,
-        goal,
-    } = &request.save;
-    let service = SerializationService::with_stamps(Arc::clone(&request.stamps));
-    let (file, left_out) = service.save_game_reporting(&request.photo, *level, base, *goal)?;
+    let GameSave { path, level, goal } = &request.save;
+    let game = GameToSave {
+        world: &request.photo,
+        level: level.as_ref().map(|level| (level.id, &*level.file)),
+        zones: &request.zones,
+    };
+    let (file, left_out) = SerializationService::write_game(game, *goal, &*request.stamps)?;
     write_atomic(path, &file.to_bytes()).map_err(|error| {
         SerializationServiceError::NotWritten {
             path: path.clone(),
@@ -284,12 +295,17 @@ fn not_written(path: &Path, why: String) -> SerializationServiceError {
 /// Installs in `runtime` a [`GameSaveHub`], its request channel and its [`GameSaving`].
 ///
 /// The hub is held as `Arc<GameSaveHub>` for the hosts that file saves. With it come the
-/// [`StampRevisions`] when none are installed. Replaces nothing installed.
+/// [`StampRevisions`] when none are installed. Each game is saved with the zones of the runtime's
+/// scene loads: call after `install_scene_loading`. Replaces nothing installed.
 pub fn install_game_saving(runtime: &mut Runtime) {
     if runtime.resources.get::<Arc<GameSaveHub>>().is_some() {
         return;
     }
-    let hub = Arc::new(GameSaveHub::new(revisions_of(runtime)));
+    let mut hub = GameSaveHub::new(revisions_of(runtime));
+    if let Some(loads) = runtime.resources.get::<Arc<SceneLoadHub>>() {
+        hub = hub.with_zones(Arc::clone(loads.zones()));
+    }
+    let hub = Arc::new(hub);
     runtime.resources.insert(hub.requests.clone());
     let saving: Arc<dyn GameSaving> = Arc::clone(&hub) as Arc<dyn GameSaving>;
     runtime.resources.insert(saving);

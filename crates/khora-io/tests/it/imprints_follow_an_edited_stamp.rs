@@ -29,6 +29,7 @@ use khora_data::ecs::{Name, Parent, Role, TickPhase, Transform, World};
 use khora_data::scene::loading::LoadKind;
 use khora_data::scene::{FollowRequest, SceneRecord, StampRevisions};
 use khora_io::asset::CHANGE_BACKLOG;
+use khora_io::levels::NoLevels;
 use khora_io::scene_loads::install_scene_loading;
 
 use super::assets_requested_off_the_frame::data_system;
@@ -567,8 +568,8 @@ fn a_game_saved_before_the_follow_loses_nothing() {
             .expect("the game saves");
         LoadKind::Game {
             save: bytes(&save),
-            level: level_id,
-            base: bytes(&level),
+            level: Some((level_id, bytes(&level))),
+            levels: Arc::new(NoLevels),
         }
     });
 }

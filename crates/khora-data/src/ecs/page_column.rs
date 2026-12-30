@@ -34,12 +34,10 @@ impl PageColumn {
 
     /// Returns another column of the same values, shared until one of the two is written.
     pub fn share(&mut self) -> Self {
-        let shared = match &mut self.0 {
-            Values::Own(values) => values.move_into_arc(),
-            Values::Shared(values) => Arc::clone(values),
-        };
-        self.0 = Values::Shared(Arc::clone(&shared));
-        Self(Values::Shared(shared))
+        if let Values::Own(values) = &mut self.0 {
+            self.0 = Values::Shared(values.move_into_arc());
+        }
+        self.clone()
     }
 
     /// Returns whether this column and `other` hold the same values: neither was written since
@@ -71,6 +69,16 @@ impl PageColumn {
         if self.len() > len {
             self.truncate(len);
         }
+    }
+}
+
+impl Clone for PageColumn {
+    /// Returns a column of the same values: shared if this one is, else a copy.
+    fn clone(&self) -> Self {
+        Self(match &self.0 {
+            Values::Own(values) => Values::Own(values.copied()),
+            Values::Shared(values) => Values::Shared(Arc::clone(values)),
+        })
     }
 }
 

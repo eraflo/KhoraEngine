@@ -32,6 +32,7 @@ pub use super::page_index::PageIndex;
 /// A marker, a component with nothing in it, is not in the signature: each row
 /// says for itself which it holds.
 /// See the book: concepts/ecs.md, "Pages".
+#[derive(Clone)]
 pub struct ComponentPage {
     /// The semantic domain of every component of the signature.
     pub(crate) domain: SemanticDomain,
@@ -156,20 +157,11 @@ impl ComponentPage {
 
     /// Returns the page as it is now, sharing its columns with this one until either writes.
     pub(crate) fn photo(&mut self) -> Self {
-        let columns = self.columns.iter_mut();
-        let markers = self.markers.iter_mut();
-        Self {
-            domain: self.domain,
-            group: self.group,
-            zones: self.zones.clone(),
-            columns: columns.map(|(key, c)| (*key, c.share())).collect(),
-            entities: self.entities.clone(),
-            keys: self.keys.clone(),
-            markers: markers.map(|(key, m)| (*key, m.photo())).collect(),
-            ticks: self.ticks.clone(),
-            order: self.order,
-            has_orphans: self.has_orphans,
+        let markers = self.markers.values_mut().map(|marker| &mut marker.values);
+        for column in self.columns.values_mut().chain(markers) {
+            column.share();
         }
+        self.clone()
     }
 
     /// Creates a page of `domain` for `keys`, sorted, with no row yet in `columns`.

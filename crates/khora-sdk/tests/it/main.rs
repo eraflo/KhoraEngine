@@ -80,4 +80,5 @@ mod system_components;
 mod ui_family;
 mod zones;
 mod zones_and_loads;
+mod zones_in_a_save;
 mod zones_of_a_project_opened_later;

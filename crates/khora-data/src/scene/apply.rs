@@ -26,6 +26,7 @@ use khora_core::ecs::ReservationHold;
 
 use super::component_registration::{registration_named, Kept, StagedComponent};
 use super::declared::{plan, DeclaredLoad};
+use super::lands::Lands;
 use super::load_catalog::LoadCatalog;
 pub use super::load_failure::LoadFailure;
 use super::loaded::Loaded;
@@ -504,7 +505,7 @@ pub(super) fn prepare_pages(
         generation: world.generation(),
         source: None,
         stamps: Vec::new(),
-        lands: None,
+        lands: Lands::Whole,
     })
 }
 

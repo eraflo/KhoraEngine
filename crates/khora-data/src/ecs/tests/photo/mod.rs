@@ -15,6 +15,7 @@
 //! A photo of a world: what the world held at one moment, whatever it does since.
 
 mod by_route;
+mod given_back;
 mod identities;
 pub(super) mod panicking_copies;
 pub(super) mod random_play;

@@ -41,7 +41,7 @@ use khora_sdk::khora_data::flow::{Flow, RenderFlow, Selection};
 use khora_sdk::khora_data::gpu::Gpu;
 use khora_sdk::khora_data::residency::CopyRequest;
 use khora_sdk::khora_data::scene::record::ReportKind;
-use khora_sdk::khora_data::scene::{read_save_file, read_scene_file, StampAsset};
+use khora_sdk::khora_data::scene::{read_scene_file, StampAsset};
 use khora_sdk::khora_data::ui::{UiImage, UiText};
 use khora_sdk::khora_data::AssetStore;
 use khora_sdk::prelude::ecs::{AudioSource, GlobalTransform, Transform};
@@ -51,6 +51,7 @@ use khora_sdk::{
     UnregisteredAsset, UnregisteredReason,
 };
 
+use crate::game_saves::game_sheet;
 use crate::render_doubles::{
     insert_frame_context, install_renderer, NoPipelines, QueueLog, RecordingRenderer,
 };
@@ -324,7 +325,7 @@ fn a_mesh_made_in_code_is_left_out_of_a_game_save() {
         )
         .unwrap_or_else(|e| panic!("the game did not save: {e}"));
 
-    let save = read_save_file(&save).expect("the game save reads back");
+    let save = game_sheet(&save);
     let made_id = world
         .inner_world()
         .persistent_id(made)

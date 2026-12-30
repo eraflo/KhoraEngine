@@ -31,7 +31,7 @@ use super::rig::{make_traveller, put, stand, zone_of_level, Journey};
 use crate::checkpoints_over_scene_loads::scene_of;
 use crate::stamped_project::{asset, TURRET};
 
-const PATHS: [&str; 3] = [
+pub(super) const PATHS: [&str; 3] = [
     "levels/wood.kscene",
     "levels/town.kscene",
     "levels/fort.kscene",
@@ -100,16 +100,16 @@ fn author(journey: &Journey) {
 }
 
 /// A game played at random, and what was done in it.
-struct Play {
-    journey: Journey,
+pub(super) struct Play {
+    pub(super) journey: Journey,
     state: u64,
     made: i64,
-    done: Vec<String>,
+    pub(super) done: Vec<String>,
 }
 
 impl Play {
     /// Returns a game of seed `seed`; one in five has a crowd in the first level.
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         let mut journey = Journey::new();
         author(&journey);
         if seed.is_multiple_of(5) {
@@ -130,7 +130,7 @@ impl Play {
     }
 
     /// Returns a number in `0..n`, the same each run.
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         self.state ^= self.state << 13;
         self.state ^= self.state >> 7;
         self.state ^= self.state << 17;
@@ -163,7 +163,7 @@ impl Play {
     }
 
     /// Does one thing to the places, the checkpoints or the loads.
-    fn travel(&mut self) {
+    pub(super) fn travel(&mut self) {
         let path = PATHS[self.below(PATHS.len())];
         let zone = zone_of_level(path);
         let journey = &mut self.journey;
@@ -194,7 +194,7 @@ impl Play {
     }
 
     /// Does one thing to the entities of the world.
-    fn act(&mut self) {
+    pub(super) fn act(&mut self) {
         let Some([one, other]) = self.two() else {
             return;
         };
@@ -261,7 +261,7 @@ impl Play {
 
     /// Fails unless everyone aims at whom it did: there if they are, asleep or dead if not.
     #[track_caller]
-    fn check(&self, seed: u64) {
+    pub(super) fn check(&self, seed: u64) {
         let world = &self.journey.engine.world;
         let context = || format!("seed {seed}\n{}", self.done.join("\n"));
         let mut by_number = HashMap::new();

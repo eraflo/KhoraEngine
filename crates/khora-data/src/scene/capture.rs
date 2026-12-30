@@ -19,10 +19,11 @@
 use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::entity::EntityId;
-use khora_core::ecs::PersistentId;
+use khora_core::ecs::{PersistentId, ZoneId};
 
 use super::component_registration::{ComponentRegistration, Kept};
 use super::declared::{declaration_of, write_value};
+use super::file::SceneFileReadError;
 use super::record::{Record, RecordError, ReferenceWriter, ReportEntry};
 use super::saved_rows::SavedRows;
 use super::scene_record::{PageRecord, SceneRecord};
@@ -45,12 +46,19 @@ pub enum SaveError {
     /// A snapshot was asked of a component whose schema could not be traced
     /// in full: no fingerprint could tell its versions apart.
     Unguarded(String),
-    /// The scene a game save is taken against could not be read.
+    /// The file of the level a game is saved over could not be read.
+    Level(SceneFileReadError),
+    /// The scene a game save is taken against could not be read as a world.
     Base(String),
     /// A stamp an imprint links to could not be read.
     Stamp(String),
-    /// The game opened levels as zones, and a save holds one level.
-    Zones,
+    /// What was done in a zone could not be written.
+    Zone {
+        /// The zone.
+        zone: ZoneId,
+        /// Why.
+        why: String,
+    },
 }
 
 impl std::fmt::Display for SaveError {
@@ -59,12 +67,12 @@ impl std::fmt::Display for SaveError {
             Self::Component { component, error } => write!(f, "`{component}`: {error}"),
             Self::NoSuchEntity(entity) => write!(f, "no entity {entity:?}"),
             Self::Encoding(error) => write!(f, "{error}"),
+            Self::Level(error) => write!(f, "the level could not be read: {error}"),
             Self::Base(error) => write!(f, "the scene the save is taken against: {error}"),
             Self::Stamp(error) => write!(f, "{error}"),
-            Self::Zones => write!(
-                f,
-                "the game opened levels as zones, and a save holds one level"
-            ),
+            Self::Zone { zone, why } => {
+                write!(f, "what was done in {zone:?} cannot be written: {why}")
+            }
             Self::Unguarded(component) => write!(
                 f,
                 "`{component}` has a schema no fingerprint can guard: it cannot be snapshotted"

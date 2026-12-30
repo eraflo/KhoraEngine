@@ -23,6 +23,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::event::Supersedes;
 use khora_core::scene::{SceneFile, SerializationGoal};
 
+use super::save::GameZones;
 use super::stamp::StampSource;
 use crate::ecs::WorldPhoto;
 
@@ -35,12 +36,19 @@ pub struct SaveTicket(pub u64);
 pub struct GameSave {
     /// The file it is written to.
     pub path: PathBuf,
-    /// The level the world was made from.
-    pub level: AssetUUID,
-    /// That level's scene file.
-    pub base: Arc<SceneFile>,
+    /// The level of the game itself; `None` when all of it is in zones.
+    pub level: Option<GameLevel>,
     /// What the file is for, which picks its encoding.
     pub goal: SerializationGoal,
+}
+
+/// The level of a game itself, what is of no zone lies over it.
+#[derive(Debug, Clone)]
+pub struct GameLevel {
+    /// The level.
+    pub id: AssetUUID,
+    /// Its scene file.
+    pub file: Arc<SceneFile>,
 }
 
 /// A game save filed to be written off the frame.
@@ -52,6 +60,8 @@ pub struct GameSaveRequest {
     pub save: GameSave,
     /// The world as it was when the save was filed.
     pub photo: Arc<WorldPhoto>,
+    /// The zones of the game, as they were then.
+    pub zones: GameZones,
     /// Where the stamps its imprints link to are read from, as they were then.
     pub stamps: Arc<dyn StampSource + Send + Sync>,
 }
@@ -94,11 +104,14 @@ mod tests {
             ticket: SaveTicket(n),
             save: GameSave {
                 path: PathBuf::from(path),
-                level: AssetUUID::new_v5(level),
-                base: Arc::new(base.expect("an empty level is written")),
+                level: Some(GameLevel {
+                    id: AssetUUID::new_v5(level),
+                    file: Arc::new(base.expect("an empty level is written")),
+                }),
                 goal,
             },
             photo: Arc::new(World::new().photo()),
+            zones: GameZones::default(),
             stamps: Arc::new(NoStamps),
         }
     }

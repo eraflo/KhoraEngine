@@ -16,7 +16,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use khora_core::ecs::entity::EntityId;
@@ -37,9 +36,6 @@ use crate::ecs::shared::Shared;
 use crate::ecs::storage::StorageManager;
 use crate::ecs::{ComponentPage, ComponentRegistry, LooseRows, SemanticDomain};
 
-/// Source of the number of each taking out in this process.
-static NEXT_TAKEN: AtomicU64 = AtomicU64::new(1);
-
 /// What a zone keeps of the world it left, as it was then.
 struct Origin {
     registry: ComponentRegistry,
@@ -55,8 +51,8 @@ struct Origin {
 #[must_use = "put it back in the world, or have the world forget it"]
 pub struct DetachedZone {
     zone: ZoneId,
-    /// The number its entities sleep under in its world, one no other taking out has.
-    number: u64,
+    /// Its entities as its world has them asleep.
+    sleepers: Sleepers,
     /// Its entities, each with the identity a save knows it by.
     people: Vec<(EntityId, PersistentId)>,
     /// Their rows. Locked to share their columns.
@@ -87,11 +83,7 @@ impl DetachedZone {
 
     /// Returns its entities as its world has them asleep.
     pub(crate) fn sleepers(&self) -> Sleepers {
-        let entities = self.people.iter().map(|(entity, _)| *entity);
-        Sleepers {
-            number: self.number,
-            entities: entities.collect(),
-        }
+        self.sleepers.clone()
     }
 
     /// Returns a world of its entities alone, under the ids they had, for any thread to read.
@@ -166,11 +158,11 @@ impl World {
         for holders in &mut self.storage.domain_bitsets {
             holders.subtract(&of_zone);
         }
-        let number = NEXT_TAKEN.fetch_add(1, Ordering::Relaxed);
+        let sleepers = Sleepers::of(leaving);
         if !people.is_empty() {
-            let leaving: Arc<[EntityId]> = leaving.into();
-            self.departures.note(number, Arc::clone(&leaving));
-            self.entities.take_out(number, zone, leaving);
+            let Sleepers { number, entities } = sleepers.clone();
+            self.departures.note(number, Arc::clone(&entities));
+            self.entities.take_out(number, zone, entities);
         }
         let mut pages = copies;
         for page_id in self.pages_of_zone(zone) {
@@ -181,7 +173,7 @@ impl World {
         }
         let detached = DetachedZone {
             zone,
-            number,
+            sleepers,
             people,
             loose: Mutex::new(LooseRows { pages, rows }),
             origin: Box::new(Origin {
@@ -206,7 +198,7 @@ impl World {
             return Ok(());
         }
         let ids = self.identity.get_mut();
-        let asleep = self.entities.asleep_under(zone.number);
+        let asleep = self.entities.asleep_under(zone.sleepers.number);
         let fits = asleep.is_some_and(|asleep| asleep.len() == zone.len())
             && self.storage.registry.generation() == zone.origin.registry.generation()
             && zone.people.iter().all(|(_, id)| ids.entity(*id).is_none());
@@ -217,15 +209,15 @@ impl World {
         let loose = loose.unwrap_or_else(std::sync::PoisonError::into_inner);
         let rows = self.land_rows(loose, Some(zone.zone));
         self.entities
-            .put_in(zone.number, zone.zone, rows.into_iter());
+            .put_in(zone.sleepers.number, zone.zone, rows.into_iter());
         self.identity.get_mut().bind_all(&zone.people);
-        self.departures.cancel(zone.number);
+        self.departures.cancel(zone.sleepers.number);
         Ok(())
     }
 
     /// Drops a zone taken out, and gives its ids back.
     pub fn forget_zone(&mut self, zone: DetachedZone) {
-        self.let_sleepers_go(zone.number, |_| true);
+        self.let_sleepers_go(zone.sleepers.number, |_| true);
         // Last: a component whose drop panics leaves the world whole.
         drop(zone);
     }

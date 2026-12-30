@@ -14,14 +14,18 @@
 
 //! The entities asleep: those of a zone left, their ids kept for when it comes back.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use khora_core::ecs::entity::EntityId;
-use khora_core::ecs::PersistentId;
+use khora_core::ecs::{PersistentId, ReservationHold};
 
 use super::laid::LaidSheet;
 use super::World;
 use crate::ecs::bitset::DomainBitset;
+
+/// Source of the number of each taking out in this process.
+static NEXT_TAKEN: AtomicU64 = AtomicU64::new(1);
 
 /// The entities that fell asleep with one zone, as it was taken out of its world.
 #[derive(Debug, Clone)]
@@ -33,6 +37,15 @@ pub(crate) struct Sleepers {
 }
 
 impl Sleepers {
+    /// Creates the sleepers of a taking out of its own: `entities`, in any order.
+    pub(crate) fn of(mut entities: Vec<EntityId>) -> Self {
+        entities.sort_unstable_by_key(|entity| entity.index);
+        Self {
+            number: NEXT_TAKEN.fetch_add(1, Ordering::Relaxed),
+            entities: entities.into(),
+        }
+    }
+
     /// Returns whether `entity` is one of them.
     pub(crate) fn hold(&self, entity: EntityId) -> bool {
         let found = (self.entities).binary_search_by_key(&entity.index, |one| one.index);
@@ -74,6 +87,33 @@ impl World {
     pub(crate) fn sleepers(&self, number: u64) -> Option<Sleepers> {
         let entities = Arc::clone(self.entities.asleep_under(number)?);
         Some(Sleepers { number, entities })
+    }
+
+    /// Has `sleepers`, ids `hold` holds back, be asleep, known as `people` says.
+    ///
+    /// Returns `false`, changing nothing, if `hold` does not hold one of them back.
+    pub(crate) fn bring_asleep(
+        &mut self,
+        sleepers: &Sleepers,
+        people: &[(EntityId, PersistentId)],
+        hold: &ReservationHold,
+    ) -> bool {
+        self.settle_reservations();
+        let mut ids = sleepers.entities.iter();
+        if !ids.all(|entity| self.entities.is_reserved(*entity)) || !hold.commit(&sleepers.entities)
+        {
+            return false;
+        }
+        (self.entities).fall_asleep(sleepers.number, Arc::clone(&sleepers.entities));
+        let ids = self.identity.get_mut();
+        for (entity, id) in people {
+            // One the world has already keeps its identity.
+            if ids.holder(*id).is_none() {
+                ids.bind(*entity, *id);
+                ids.put_to_sleep(*entity);
+            }
+        }
+        true
     }
 
     /// Holds back `woken`, asleep under `number`, for a load to bring to life; the others that

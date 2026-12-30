@@ -14,9 +14,12 @@
 
 //! Another scene or a saved game in the zones' place: none of them is left.
 
+use std::sync::Arc;
+
 use khora_core::scene::SerializationGoal;
 use khora_data::ecs::World;
 use khora_data::scene::loading::{LoadKind, SceneSource};
+use khora_io::levels::NoLevels;
 use khora_io::serialization::SerializationService;
 
 use super::rig::{make_traveller, put, stand, zone_of_level, Journey};
@@ -41,8 +44,8 @@ pub(super) fn saved_game() -> LoadKind {
         .expect("the game saves");
     LoadKind::Game {
         save: bytes(&save),
-        level,
-        base: bytes(&base),
+        level: Some((level, bytes(&base))),
+        levels: Arc::new(NoLevels),
     }
 }
 

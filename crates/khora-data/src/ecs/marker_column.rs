@@ -22,6 +22,7 @@ use crate::ecs::{AnyVec, DomainBitset, PageColumn};
 /// which takes no memory: the marker's `Clone` and `Drop` run as any
 /// component's do. All its values are alike, so the first stands for any row's.
 /// See the book: concepts/ecs.md, "Markers".
+#[derive(Clone)]
 pub(crate) struct MarkerColumn {
     /// Bit `i` set when row `i` holds the marker.
     rows: DomainBitset,
@@ -38,15 +39,6 @@ impl MarkerColumn {
             rows: DomainBitset::new(),
             count: 0,
             values: PageColumn::new(values),
-        }
-    }
-
-    /// Returns the marker as it is now, sharing its values with this one until either writes.
-    pub(crate) fn photo(&mut self) -> Self {
-        Self {
-            rows: self.rows.clone(),
-            count: self.count,
-            values: self.values.share(),
         }
     }
 

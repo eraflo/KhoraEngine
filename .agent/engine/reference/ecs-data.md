@@ -273,8 +273,8 @@ it holds within it), lays the `ZoneSheet` kept, leaves out the travellers met; `
 `World::let_travellers_off`. A close lets the travellers off, takes the zone out and files its `ZoneSheet` (a photo until written, by whoever needs it
 first), compared with **the file it was opened from**, never the level read again. A zone is held whole until its sheet is written: `put_zone_in` when it
 fits, else the sheet. An opening is checked as it lands (`ZoneHub::suits`): prepared over another sheet than the one kept
-now, or for other travellers met, it is prepared again. A game with a zone is refused a save (`SaveError::Zones`): a save holds one level. A
-checkpoint keeps the hub's `Zones` with it; `Replace` and a game load forget them. Never despawn a zone by hand, nor take one out around the hub.
+now, or for other travellers met, it is prepared again. A checkpoint keeps the hub's `Zones` with it; `Replace` forgets them, a game
+load puts its own in their place (`ZoneHub::go_on_with`). Never despawn a zone by hand, nor take one out around the hub.
 
 **Asleep** (`ecs/world/{sleepers,directory,persistent_ids}.rs`, `scene/{elsewhere,ties}.rs`). An entity of a zone left keeps its `EntityId` and its identity:
 `World::contains` false, `World::is_asleep` true, given to no one. An opening lands on those ids (`Prepared.given`, `World::wake`), so a value that names one is
@@ -317,6 +317,14 @@ sheet never links). `capture_save_reporting(world, level, below, stamps)`; load 
 stamps)` → `prepare_game`, a **three-way merge** with the scene *as it is now*. `load_game` takes the level's id and
 refuses another level's save (`OtherLevel`). A value only the session holds over a level's: no trace in the sheet
 (`Sheet::leave_in_place`), the level's comes back, `NotSaved`.
+
+A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V1`: an index and one sheet per place, each a `SceneFile`
+with its digest, and there is no one-sheet form. `write_game(GameToSave { world, level: Option, zones: &GameZones })` takes each open zone out of a copy
+of the photo (`WorldPhoto::to_world`, columns shared) and writes its sheet as a close would (`zone/sheet.rs` `write_zone`), copies the sheets of the zones left, and
+writes what remains as the game's own. `prepare_save_with` joins the parts into **one** load: `Lands::Game` says how many entities each zone has and who
+sleeps, `Prepared::commit` lands each part in its zone. References across parts are by identity: a sheet's `names` say who bore each name. Io:
+`ZoneHub::note_game` holds a read game's zones under its ticket, `SceneLoadHub::replace` lands. `SceneLoadHub::{save_game, load_game}` do both at the call;
+`SerializationService::{save_game, load_game}` are for a game with no zone, and refuse one that has.
 
 **Sheets** (`sheet/`). `Sheet::between(below, now)` / `Sheet::over(below)`: records in, records out, no World; both
 records as this build reads them, entities in capture order. Game saves and imprints are both sheets. A *leaf*

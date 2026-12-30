@@ -23,7 +23,7 @@ use std::sync::Arc;
 use khora_core::asset::AssetUUID;
 use khora_core::scene::SerializationGoal;
 use khora_data::ecs::{Component, SemanticDomain};
-use khora_data::scene::saving::{GameSave, SaveTicket};
+use khora_data::scene::saving::{GameLevel, GameSave, SaveTicket};
 use khora_data::scene::{SceneRecord, StampSource};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
 
@@ -58,7 +58,11 @@ fn beside(path: &Path) -> Vec<String> {
 
 /// Returns `save`, its level's file cut in half.
 pub(super) fn with_a_damaged_level(mut save: GameSave) -> GameSave {
-    let base = Arc::make_mut(&mut save.base);
+    let level = save
+        .level
+        .as_mut()
+        .expect("the game has a level of its own");
+    let base = Arc::make_mut(&mut level.file);
     let half = base.payload.len() / 2;
     base.payload.truncate(half);
     base.header.payload_length = half as u64;
@@ -167,8 +171,12 @@ fn a_save_whose_level_cannot_be_read_writes_nothing() {
 
     for path in [&slot, &empty] {
         let save = with_a_damaged_level(game.save_to(path.clone()));
+        let level = save
+            .level
+            .as_ref()
+            .expect("the game has a level of its own");
         let expected = SerializationService::new()
-            .save_game(&game.world, save.level, &save.base, save.goal)
+            .save_game(&game.world, level.id, &level.file, save.goal)
             .expect_err("half a level does not read");
         let ticket = host.file(game.at(2.0), save);
         host.run();
@@ -201,8 +209,10 @@ fn a_save_that_panics_fails_alone() {
 
     let save = GameSave {
         path: slot.clone(),
-        level: laid.level,
-        base: Arc::new(laid.level_file.clone()),
+        level: Some(GameLevel {
+            id: laid.level,
+            file: Arc::new(laid.level_file.clone()),
+        }),
         goal: SerializationGoal::EditorInterchange,
     };
     let panicking = host.hub.file(&mut laid.world, save, Arc::new(Panicking));

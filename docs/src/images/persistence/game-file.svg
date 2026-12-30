@@ -1,0 +1,95 @@
+<svg id="fig-persistence-game-file" class="kp-figure" viewBox="0 0 760 436" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-game-file-title kp-game-file-desc">
+  <title id="kp-game-file-title">A game of several places is saved in one file, and found again</title>
+  <desc id="kp-game-file-desc">The player stands in the cave, holding a key to a chest of the wood, which was left. Saving writes three sheets in one file: the game’s own, the cave’s, taken from a photo, and the wood’s, copied as it is. An index in front says what each is and who is named by whom. Loading reads the cave’s level and lays its sheet over it; the wood stays closed, and the chest the key opens sleeps until the wood opens.</desc>
+  <style>
+    #fig-persistence-game-file { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-game-file .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-game-file .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-game-file .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-game-file .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-game-file .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-game-file .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-game-file .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-game-file .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-game-file .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-game-file .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-game-file .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-game-file .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-game-file .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-game-file .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-game-file-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="436" rx="8"/>
+  <rect class="kp-panel" x="24" y="24" width="312" height="236" rx="6"/>
+  <text class="kp-station" x="44" y="52">The game</text>
+  <rect class="kp-panel" x="424" y="24" width="312" height="236" rx="6"/>
+  <text class="kp-station" x="444" y="52">The save, one file</text>
+    <rect class="kp-col-hot" x="44" y="70" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="91">the player, holding a key</text>
+  <g data-on="1 2 4">
+    <rect class="kp-col" x="44" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="137">cave, open: a pool, drained</text>
+  </g>
+  <g data-on="3">
+    <rect class="kp-col" x="44" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="137">cave: its level, read again</text>
+  </g>
+    <rect class="kp-col" x="44" y="162" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="183">wood, left: its sheet</text>
+  <g data-on="1 2">
+    <rect class="kp-gone" x="44" y="208" width="272" height="34" rx="4"/>
+    <text class="kp-gone-text" x="56" y="229">asleep: the chest the key opens</text>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col-hot" x="44" y="208" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="56" y="229">asleep: the chest the key opens</text>
+  </g>
+  <g data-on="2 3 4">
+    <rect class="kp-col" x="444" y="70" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="91">the index</text>
+    <rect class="kp-col" x="444" y="116" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="137">the game’s sheet: the player</text>
+    <rect class="kp-col" x="444" y="162" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="183">the cave’s sheet: drained</text>
+    <rect class="kp-col" x="444" y="208" width="272" height="34" rx="4"/>
+    <text class="kp-mono" x="456" y="229">the wood’s sheet</text>
+  </g>
+  <g data-on="2">
+    <path class="kp-flow" d="M316,133 L441,177" marker-end="url(#kp-game-file-arrow)"/>
+    <path class="kp-flow" d="M316,179 L441,223" marker-end="url(#kp-game-file-arrow)"/>
+    <text class="kp-label" x="380" y="100" text-anchor="middle">save</text>
+  </g>
+  <g data-on="3">
+    <path class="kp-flow" d="M424,177 L319,137" marker-end="url(#kp-game-file-arrow)"/>
+    <text class="kp-label" x="380" y="100" text-anchor="middle">load</text>
+  </g>
+  <rect class="kp-panel" x="24" y="276" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="306">One place open, one left</text>
+    <text class="kp-label" x="44" y="334">The player drained the pool of the cave. The wood was left before: what was done there is on its sheet.</text>
+    <text class="kp-label" x="44" y="354">In the player’s bag, a key names a chest of the wood. The chest is asleep: it kept its number.</text>
+    <text class="kp-strong" x="44" y="398">A game is more than the place on screen.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="306">The save is made</text>
+    <text class="kp-label" x="44" y="334">From a photo, off the frame: the cave’s sheet is taken as if the cave closed, though it stays open.</text>
+    <text class="kp-label" x="44" y="354">The wood’s sheet is copied, byte for byte. The index says who is in which place, and who names whom.</text>
+    <text class="kp-strong" x="44" y="398">A place left a hundred hours ago costs a copy, no reading.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="306">The game is loaded</text>
+    <text class="kp-label" x="44" y="334">The level of the cave is read as it is today, and its sheet laid over it: the author’s later edits arrive.</text>
+    <text class="kp-label" x="44" y="354">The wood is closed: its level is not even asked for. It is read the day the player goes back.</text>
+    <text class="kp-strong" x="44" y="398">A level that cannot be read changes nothing: the game on screen goes on.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="306">And found as it was</text>
+    <text class="kp-label" x="44" y="334">The player stands where they stood, the pool is drained, the wood closed. The chest is asleep again,</text>
+    <text class="kp-label" x="44" y="354">so the key still names it, and finds it awake once the wood opens.</text>
+    <text class="kp-gold" x="44" y="398">The same places, in the same state, with the same ties between them.</text>
+  </g>
+</svg>

@@ -37,6 +37,8 @@ use khora_sdk::{
     SceneLoadHub, SerializationGoal, SerializationService, WindowConfig,
 };
 
+use super::game_saves::game_level;
+
 /// The most frames a load may take to land: the background run, the frame
 /// start that hands it over, the boundary that commits it. Frames are ~10 ms
 /// apart here, so this is seconds — a bound, not the frame that files.
@@ -286,7 +288,7 @@ fn a_game_load_filed_through_the_sdk_matches_the_synchronous_one() {
     let ticket = engine
         .game_world_mut()
         .expect("bootstrapped")
-        .file_load_game(&save, scene_id, &scene);
+        .file_load_game(&save, game_level(scene_id, &scene));
     let outcome = frames_until_landed(&mut engine, "the filed game", |engine| {
         engine
             .game_world_mut()
@@ -304,7 +306,7 @@ fn a_game_load_filed_through_the_sdk_matches_the_synchronous_one() {
 /// and that world goes on as it was.
 #[test]
 fn a_filed_save_of_another_level_leaves_the_engines_world_as_it_was() {
-    let (played, scene, scene_id) = level();
+    let (mut played, scene, scene_id) = level();
     let save = played
         .save_game(scene_id, &scene, SerializationGoal::EditorInterchange)
         .expect("the game saves");
@@ -318,7 +320,7 @@ fn a_filed_save_of_another_level_leaves_the_engines_world_as_it_was() {
     ));
     let before = observed(world);
 
-    let ticket = world.file_load_game(&save, other, &scene);
+    let ticket = world.file_load_game(&save, game_level(other, &scene));
     let outcome = frames_until_landed(&mut engine, "the refused game", |engine| {
         engine
             .game_world_mut()
@@ -343,19 +345,19 @@ fn a_filed_save_of_another_level_leaves_the_engines_world_as_it_was() {
 /// ticket names two loads, and each outcome is taken once, under its own.
 #[test]
 fn game_loads_filed_on_a_world_no_engine_runs_keep_their_own_tickets() {
-    let (played, scene, scene_id) = level();
+    let (mut played, scene, scene_id) = level();
     let save = played
         .save_game(scene_id, &scene, SerializationGoal::EditorInterchange)
         .expect("the game saves");
     let mut world = GameWorld::new();
 
-    let first = world.file_load_game(&save, scene_id, &scene);
-    let second = world.file_load_game(&save, scene_id, &scene);
+    let first = world.file_load_game(&save, game_level(scene_id, &scene));
+    let second = world.file_load_game(&save, game_level(scene_id, &scene));
     assert!(
         world.take_load_outcome(first).is_some(),
         "the first landed at once"
     );
-    let third = world.file_load_game(&save, scene_id, &scene);
+    let third = world.file_load_game(&save, game_level(scene_id, &scene));
 
     assert_ne!(first, second);
     assert_ne!(second, third, "the third load took the second's ticket");

@@ -35,7 +35,7 @@ use khora_io::checkpoints::{CheckpointConfig, CheckpointHub};
 use khora_io::game_saves::{GameSaveHub, GameSaveOutcome};
 use khora_io::levels::LevelSource;
 use khora_io::scene_loads::SceneLoadHub;
-use khora_io::serialization::{SerializationService, SerializationServiceError};
+use khora_io::serialization::SerializationServiceError;
 
 use crate::{UnregisteredAsset, UnregisteredReason};
 
@@ -122,6 +122,7 @@ impl GameWorld {
     /// Wraps an existing ECS `World`, such as a snapshot restored for play.
     pub fn from_world(world: World) -> Self {
         let loads_here = Arc::new(SceneLoadHub::new(Arc::default()));
+        let saved_here = GameSaveHub::new(Arc::default());
         let laid_here = CheckpointHub::new(CheckpointConfig::default(), None);
         Self {
             world,
@@ -129,7 +130,7 @@ impl GameWorld {
             loads: None,
             levels: None,
             saves: None,
-            saved_here: GameSaveHub::new(Arc::default()),
+            saved_here: saved_here.with_zones(Arc::clone(loads_here.zones())),
             checkpoints: None,
             laid_here: laid_here.with_zones(Arc::clone(loads_here.zones())),
             loads_here,
@@ -180,14 +181,6 @@ impl GameWorld {
     /// The engine sets its hub on the world it runs.
     pub fn set_checkpoints(&mut self, checkpoints: Arc<CheckpointHub>) {
         self.checkpoints = Some(checkpoints);
-    }
-
-    /// Returns the serialization service, reading this world's stamps.
-    fn serialization(&self) -> SerializationService {
-        match &self.stamps {
-            Some(source) => SerializationService::with_stamps(source.clone()),
-            None => SerializationService::new(),
-        }
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -546,7 +539,8 @@ impl GameWorld {
     // Game saves
     // ─────────────────────────────────────────────────────────────────────
 
-    /// Saves how this world differs from the level `base` holds, known as `level`.
+    /// Saves how this world differs from the level `base` holds, known as `level`, and every
+    /// zone it opened.
     ///
     /// `goal` picks the encoding; a `FastestLoad` save is written compactly.
     /// What the save left out (a mesh made in code) is logged as a warning;
@@ -555,10 +549,10 @@ impl GameWorld {
     ///
     /// # Errors
     ///
-    /// When `base` cannot be read or expanded, the world cannot be written, or the game
-    /// opened a level as a zone: a save holds one level.
+    /// When `base` cannot be read or expanded, or the world or a zone, which is then named,
+    /// cannot be written.
     pub fn save_game(
-        &self,
+        &mut self,
         level: AssetUUID,
         base: &SceneFile,
         goal: SerializationGoal,
@@ -582,27 +576,22 @@ impl GameWorld {
     ///
     /// As [`save_game`](Self::save_game).
     pub fn save_game_reporting(
-        &self,
+        &mut self,
         level: AssetUUID,
         base: &SceneFile,
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
-        self.check_one_level()?;
-        self.serialization()
-            .save_game_reporting(&self.world, level, base, goal)
+        let (loads, stamps) = (Arc::clone(self.loads()), self.stamps());
+        loads.save_game(&mut self.world, Some((level, base)), goal, &*stamps)
     }
 
     /// Files `save` of this world as it is now, to be written off the frame.
     ///
-    /// The world goes on changing: the file holds this moment. Read how it ended
+    /// The world goes on changing: the file holds this moment, its zones with it. Read how it ended
     /// with [`take_save_outcome`](Self::take_save_outcome). A save of the same file
     /// filed before it is written replaces it. A world no engine runs writes it at once.
     /// See the book: concepts/saves.md, "Saving while the game runs".
     pub fn file_save_game(&mut self, save: GameSave) -> SaveTicket {
-        if let Err(error) = self.check_one_level() {
-            let engine = self.saves.as_deref();
-            return engine.unwrap_or(&self.saved_here).refuse(error);
-        }
         let stamps = self.stamps();
         if let Some(saves) = &self.saves {
             return saves.file(&mut self.world, save, stamps);

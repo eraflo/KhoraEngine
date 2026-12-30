@@ -140,7 +140,7 @@ fn a_save_of_an_unchanged_world_is_empty() {
 
     let save = capture_save(&scene.world, level, &base, &NoStamps).expect("saves");
 
-    assert_eq!(save.level, level);
+    assert_eq!(save.level, Some(level));
     assert!(save.sheet.is_empty(), "{:?}", save.sheet);
     assert_eq!(save.sheet, Sheet::default(), "nor anything beside it");
     assert!(save.imprints.is_empty(), "{:?}", save.imprints);

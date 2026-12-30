@@ -14,7 +14,7 @@
 
 //! Rows of no world coming into one, by whole pages.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{ReservationHold, ZoneId};
@@ -28,35 +28,45 @@ use crate::ecs::{ComponentKey, ComponentPage, LooseRows};
 type CameTo = (u32, u32);
 
 impl World {
-    /// Brings the entities of `loose` to life in the active zone, under the ids they have.
+    /// Brings the entities of each of `parts` to life in the zone beside it, under the ids they
+    /// have.
     ///
     /// Returns `false`, changing nothing, if `hold` holds not one of them back, but those of
     /// `given`, held back before the load.
     ///
     /// # Panics
     ///
-    /// As [`land_rows`](Self::land_rows).
+    /// As [`land_rows`](Self::land_rows), the parts before landed.
     pub(crate) fn land_loaded(
         &mut self,
-        mut loose: LooseRows,
+        parts: Vec<(Option<ZoneId>, LooseRows)>,
         hold: &ReservationHold,
         given: &[EntityId],
     ) -> bool {
         self.settle_reservations();
-        let entities = &self.entities;
-        let mut ids = loose.rows.iter();
-        if !ids.all(|(entity, _)| entities.is_reserved(*entity)) {
+        let mut ids = parts.iter().flat_map(|(_, loose)| &loose.rows);
+        if !ids.all(|(entity, _)| self.entities.is_reserved(*entity)) {
             return false;
         }
-        let zone = self.active_zone();
-        loose.belong_to(zone, self.storage.zone_rows);
-        let landed = self.land_rows(loose, zone);
-        // Those left held back are the hold's.
-        let mut are_alive = given
-            .iter()
-            .all(|given| self.entities.commit_reserved(*given));
-        let held = landed.iter().map(|(entity, _)| *entity);
-        let held: Vec<EntityId> = held.filter(|id| self.entities.is_reserved(*id)).collect();
+        let given: HashSet<EntityId> = given.iter().copied().collect();
+        for (zone, mut loose) in parts {
+            loose.belong_to(zone, self.storage.zone_rows);
+            let landed = self.land_rows(loose, zone);
+            self.made_in(zone, |world| world.come_to_life(landed, hold, &given));
+        }
+        true
+    }
+
+    /// Brings to life in the active zone the entities `landed`, each with its rows.
+    fn come_to_life(
+        &mut self,
+        landed: Vec<(EntityId, DomainLocations)>,
+        hold: &ReservationHold,
+        given: &HashSet<EntityId>,
+    ) {
+        let ids = landed.iter().map(|(entity, _)| *entity);
+        let (given, held): (Vec<_>, Vec<_>) = ids.partition(|entity| given.contains(entity));
+        let mut are_alive = (given.iter()).all(|given| self.entities.commit_reserved(*given));
         are_alive &= self.commit_held(hold, &held);
         debug_assert!(are_alive, "every id was held back");
         for (entity, locations) in landed {
@@ -64,7 +74,6 @@ impl World {
                 metadata.locations = locations;
             }
         }
-        true
     }
 
     /// Takes `loose` in, rows of entities all of `zone`, as written now.

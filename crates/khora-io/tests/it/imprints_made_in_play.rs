@@ -21,9 +21,10 @@ use khora_core::math::Vec3;
 use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::record::{ReportEntry, ReportKind};
-use khora_data::scene::{lay_stamp, lay_stamp_at, read_save_file, read_scene_file};
+use khora_data::scene::{lay_stamp, lay_stamp_at, read_scene_file};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
 
+use super::game_saves::game_sheet;
 use super::stamp_scenes::{bystander_world, entity, id, observed, renamed_sight, turret};
 use super::stamp_scenes::{Library, Turret};
 
@@ -236,7 +237,7 @@ fn a_game_save_says_which_imprint_it_wrote_whole() {
         let (file, left_out) = game.saved_reading(&Library::default(), goal);
 
         assert_written_whole(&left_out, game.imprint, game.stamp);
-        let save = read_save_file(&file).expect("the save reads");
+        let save = game_sheet(&file);
         assert!(save.imprints.is_empty(), "{goal:?}: {:?}", save.imprints);
 
         let mut loaded = World::new();

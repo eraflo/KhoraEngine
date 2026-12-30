@@ -143,7 +143,8 @@ Nothing half-opened is ever in the world.
 | The name is kept for another level | `ZoneRefused::OtherLevel`: what was done there would be lost |
 | `close_zone` on a zone being opened | The opening is withdrawn; a zone left stays as it was left |
 | Two travellers of one name in one level | The first is brought, the second reported |
-| The game is saved while it has a zone, open or left | Refused, and the former file stands: a save holds one level |
+| A game is saved, and the sheet of a zone cannot be written | The save names the zone, and the former file stands |
+| A game is loaded, and the level of a zone open in it cannot be read | The outcome names the level; the world and its zones are as they were |
 | A sheet cannot be written | The zone stays held in memory, whole; `ZoneStage::Closed { problem }` says why |
 
 `zones()` lists each zone the game opened: its level, and whether it is `Opening`, `Open` or
@@ -156,7 +157,9 @@ Nothing half-opened is ever in the world.
 - **Checkpoints.** Going [back to a checkpoint](./saves.md#checkpoints) puts the zones back
   too: which were open, which was active, what each closed one had kept, the travellers met, and
   who was asleep.
-- **Another scene.** Loading a scene or a saved game in the world's place forgets every zone. An
+- **Saves.** A [game save](./saves.md#a-game-of-several-places) holds every zone, open or left,
+  and loading it puts them back in the place of those there.
+- **Another scene.** Loading a scene in the world's place forgets every zone. An
   opening asked behind it finds its level as the author made it.
 - **Physics, sounds, scripts.** What leaves with a zone is forgotten by each as if destroyed,
   and met again as it opens. A script goes on from where it stood. Its `OnDespawn` does not run:

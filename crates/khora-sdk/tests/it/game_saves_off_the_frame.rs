@@ -24,9 +24,9 @@ use khora_sdk::prelude::ecs::{EntityId, Name, Transform};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{
-    Activation, AgentId, EngineApp, EngineCore, GameSave, GameSaveHub, GameSaveOutcome, GameWorld,
-    InputEvent, PhaseProvider, Runtime, SaveEnd, SaveTicket, SceneFile, SerializationGoal,
-    SerializationService, SerializationServiceError, WindowConfig,
+    Activation, AgentId, EngineApp, EngineCore, GameLevel, GameSave, GameSaveHub, GameSaveOutcome,
+    GameWorld, InputEvent, PhaseProvider, Runtime, SaveEnd, SaveTicket, SceneFile,
+    SerializationGoal, SerializationService, SerializationServiceError, WindowConfig,
 };
 
 /// The most frames a save may take to be written: seconds, since frames are ~10 ms apart.
@@ -84,6 +84,14 @@ impl Level {
         }
     }
 
+    /// Returns this level as a game's own.
+    fn as_the_games(&self) -> GameLevel {
+        GameLevel {
+            id: self.id,
+            file: Arc::clone(&self.scene),
+        }
+    }
+
     /// Lays this level in `world`.
     fn open_in(&self, world: &mut GameWorld) {
         SerializationService::new()
@@ -95,14 +103,13 @@ impl Level {
     fn save_to(&self, path: PathBuf) -> GameSave {
         GameSave {
             path,
-            level: self.id,
-            base: Arc::clone(&self.scene),
+            level: Some(self.as_the_games()),
             goal: SerializationGoal::EditorInterchange,
         }
     }
 
     /// Returns the bytes `save_game` gives of `world`.
-    fn saved_at_once(&self, world: &GameWorld) -> Vec<u8> {
+    fn saved_at_once(&self, world: &mut GameWorld) -> Vec<u8> {
         world
             .save_game(self.id, &self.scene, SerializationGoal::EditorInterchange)
             .expect("the game saves")
@@ -338,7 +345,7 @@ fn a_save_filed_between_frames_is_the_file_save_game_gives() {
     assert!(bytes == expected, "another file than `save_game` gives");
     assert_eq!(walked(&level.loaded(&path)), (3.0, 3));
     let mut filed = GameWorld::new();
-    let load = filed.file_load_game(&on_disk(&path), level.id, &level.scene);
+    let load = filed.file_load_game(&on_disk(&path), Some(level.as_the_games()));
     let report = filed.take_load_outcome(load).expect("loaded at once");
     assert!(report.expect("the save loads").is_clean());
     assert_eq!(walked(&filed), (3.0, 3));
@@ -432,7 +439,7 @@ fn a_world_no_engine_runs_saves_at_once() {
     let mut tickets = Vec::new();
     for step in 1..=2 {
         walk(&mut world, step);
-        let expected = level.saved_at_once(&world);
+        let expected = level.saved_at_once(&mut world);
 
         tickets.push(world.file_save_game(level.save_to(path.clone())));
 

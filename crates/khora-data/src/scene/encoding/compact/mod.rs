@@ -104,7 +104,10 @@ pub(super) fn encode_save(save: &SaveRecord) -> Result<Vec<u8>, EncodingError> {
     save.sheet.check_links().map_err(error)?;
     save.imprints.iter().try_for_each(links_to_nothing)?;
     let mut tables = Tables::default();
-    let mut body = save.level.as_bytes().to_vec();
+    let mut body = vec![u8::from(save.level.is_some())];
+    if let Some(level) = save.level {
+        body.extend_from_slice(level.as_bytes());
+    }
     write_sheet(&mut tables, &mut body, &save.sheet);
     write_imprints(&mut tables, &mut body, &save.imprints);
     Ok(tables.finish(&body))
@@ -406,11 +409,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<SceneRecord, EncodingError> {
 pub(super) fn decode_save(bytes: &[u8]) -> Result<SaveRecord, EncodingError> {
     read_file(bytes, |reader, input| {
         Ok(SaveRecord {
-            level: AssetUUID::from_bytes(input.array()?),
+            level: read_level(input)?,
             sheet: read_sheet(reader, input)?,
             imprints: read_imprints(reader, input)?,
         })
     })
+}
+
+/// Reads whether a save has a level, then which.
+fn read_level(input: &mut Input<'_>) -> Result<Option<AssetUUID>, EncodingError> {
+    match input.byte()? {
+        0 => Ok(None),
+        1 => Ok(Some(AssetUUID::from_bytes(input.array()?))),
+        other => Err(error(format!(
+            "{other} where a save says if it has a level"
+        ))),
+    }
 }
 
 /// Reads a file's version and tables, then its body with `read`, which must end it.
