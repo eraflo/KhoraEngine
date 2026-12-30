@@ -251,8 +251,12 @@ by a test, the crate graph, orphan files) stays in `cargo t -p xtask`.
 ## Before you push
 
 - **`cargo gate` must be green.** It runs what CI checks, with CI's flags, and
-  stops at the first failure: `cargo fmt` reporting no changes, clippy with
-  `-D warnings`, the whole test suite (nextest), then the doc tests.
+  stops at the first failure: `cargo fmt` reporting no changes, the feature
+  unification, clippy with `-D warnings`, the docs, the whole test suite
+  (nextest), then the doc tests. Run again on the same tree, it skips what
+  passed ([The gate](./setup.md#the-gate)).
+- **An unstable test gets an issue.** A test the gate lists as unstable failed
+  under load and passed alone: the gate passes, the defect stays.
 - While iterating, run the tests you are working on with
   `cargo t -p <crate> [filter]`: scoped to one crate, a run after a change
   relinks only that crate's tests.
