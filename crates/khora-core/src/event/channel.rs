@@ -181,13 +181,15 @@ impl<T: Supersedes> Channel<T> {
             }
         }
 
-        let mut _oldest = None;
-        if ring.items.len() == ring.capacity {
+        let mut _oldest = Vec::new();
+        if ring.items.len() >= ring.capacity {
             match ring.when_full {
                 WhenFull::DropOldest => {
-                    _oldest = ring.items.pop_front();
-                    ring.base += 1;
-                    ring.dropped += 1;
+                    // One, or more when a `restore` put it over its capacity.
+                    let leaving = ring.items.len() + 1 - ring.capacity;
+                    _oldest = ring.items.drain(..leaving).collect();
+                    ring.base += leaving as u64;
+                    ring.dropped += leaving as u64;
                 }
                 WhenFull::Reject => {
                     ring.dropped += 1;
@@ -286,8 +288,10 @@ impl<T: Supersedes> Channel<T> {
 
     /// Puts `items`, taken by a drain, back at the front of the channel, in order.
     ///
-    /// They are held whatever the capacity. An item superseded by one sent
-    /// since is dropped, as it would have been in [`send`](Self::send).
+    /// They are held whatever the capacity, until the next [`send`](Self::send):
+    /// it finds the channel full, and drops down to the capacity or is refused.
+    /// An item superseded by one sent since is dropped, as it would have been
+    /// in `send`.
     pub fn restore(&self, items: Vec<T>) {
         let Ok(mut ring) = self.ring.write() else {
             log::error!(
@@ -367,7 +371,8 @@ impl<T: Supersedes> Channel<T> {
         let end = ring.base + ring.items.len() as u64;
         let cursor = named.entry(reader).or_default();
         let from = cursor.0.max(ring.base);
-        ring.discarded += end - from;
+        // A withdrawal may leave a reader past the end: it skips nothing.
+        ring.discarded += end.saturating_sub(from);
         cursor.0 = end;
     }
 

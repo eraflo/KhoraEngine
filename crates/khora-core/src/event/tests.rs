@@ -143,6 +143,21 @@ fn a_cursor_left_behind_by_drops_resumes_at_the_oldest_held() {
     assert!(events.read(&mut cursor).is_empty());
 }
 
+/// Items withdrawn leave the reader that had read them past the end: it has nothing to skip.
+#[test]
+fn skipping_to_the_end_after_a_withdrawal_skips_nothing() {
+    let events = channel(4);
+    send_all(&events, 1..=3);
+    events.read_for("reader");
+    events.retain(|happening| *happening == Happening(1));
+
+    events.skip_to_end("reader");
+
+    assert_eq!(events.discarded(), 0);
+    send_all(&events, 4..=4);
+    assert_eq!(events.read_for("reader"), happenings(4..=4));
+}
+
 // ─── Catching up ────────────────────────────────────────────────────────────
 
 /// Returns the happenings numbered `numbers`, in order.
@@ -390,6 +405,41 @@ fn a_request_given_back_yields_to_a_queued_one_that_supersedes_it() {
         ],
         "the older guard reload yields to the newer; the others keep their order, in front"
     );
+}
+
+/// Returns a channel of two holding four: 1 and 2 were taken, then given back in front of 3 and 4.
+fn holding_twice_its_capacity(when_full: WhenFull) -> Channel<Happening> {
+    let events = Channel::bounded(2, when_full);
+    send_all(&events, 1..=2);
+    let taken = events.drain();
+    send_all(&events, 3..=4);
+    events.restore(taken);
+    assert_eq!(events.len(), 4, "the premise: all is held");
+    events
+}
+
+#[test]
+fn a_channel_given_back_too_much_returns_to_its_capacity_at_the_next_send() {
+    let events = holding_twice_its_capacity(WhenFull::DropOldest);
+
+    send_all(&events, 5..=5);
+
+    assert_eq!(events.dropped(), 3, "1, 2 and 3 made room");
+    let caught_up = events.catch_up("reader");
+    assert_eq!(caught_up.missed, 3);
+    assert_eq!(caught_up.unread, happenings(4..=5));
+}
+
+#[test]
+fn a_channel_given_back_too_much_refuses_until_it_has_room() {
+    let events = holding_twice_its_capacity(WhenFull::Reject);
+
+    send_all(&events, 5..=5);
+
+    assert_eq!(events.dropped(), 1);
+    assert_eq!(events.drain(), happenings(1..=4));
+    send_all(&events, 6..=6);
+    assert_eq!(events.drain(), happenings(6..=6));
 }
 
 // ─── Letting go ─────────────────────────────────────────────────────────────
