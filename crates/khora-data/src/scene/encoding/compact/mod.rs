@@ -527,7 +527,8 @@ fn read_record(reader: &Reader<'_>, input: &mut Input<'_>) -> Result<SceneRecord
         }
         let mut columns = Vec::with_capacity(component_count);
         for _ in 0..component_count {
-            columns.push(reader.values(input, rows.len())?);
+            let values = reader.values(input, rows.len())?;
+            columns.push(values.into_iter().map(Into::into).collect());
         }
         pages.push(PageRecord {
             components,

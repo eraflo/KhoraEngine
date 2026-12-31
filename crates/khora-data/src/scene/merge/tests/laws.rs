@@ -357,7 +357,7 @@ fn holdings(record: &SceneRecord) -> BTreeMap<PersistentId, BTreeMap<&str, &Reco
             for (entity, value) in page.rows.iter().zip(column) {
                 held.entry(*entity)
                     .or_default()
-                    .insert(name.as_str(), value);
+                    .insert(name.as_str(), &**value);
             }
         }
     }

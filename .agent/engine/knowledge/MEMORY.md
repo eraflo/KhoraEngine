@@ -5,7 +5,7 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10916 tests, 12 doc, xtask 380). Treat the live count as truth. The gate skips what
+- **Build**: `cargo gate` green (10929 tests, 12 doc, xtask 380). Treat the live count as truth. The gate skips what
   passed on the same tree and runs its failed tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
@@ -22,7 +22,8 @@ Deep history lives in git and `docs/plans/`.
   what names an entity of a zone left finds it again, `ecs/world/{sleepers,directory}.rs`, `scene/zone/unnamed.rs`;
   a game of several levels is saved in one file, a sheet per place, `scene/save/{save_file,writing,opening}.rs`;
   a patch reaches what left its level, `scene/away/`; a game loads without a mod that is gone, what depended on it asleep, `scene/dormant/`; what a game keeps outside its world is saved with it, `scene/save/sections/`, and a save
-  keeps the one it replaces, `khora-io/src/{fs/keeping_former,game_saves/on_disk}.rs`; next, baked levels), then a cleanup pass, stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
+  keeps the one it replaces, `khora-io/src/{fs/keeping_former,game_saves/on_disk}.rs`;
+  a stamp is laid and read once for all its imprints, `scene/stamp/expanding.rs`; next, what a save was written over, directives, old saves tried), then a cleanup pass, stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #330 (changes the OS loses are never
   rescanned, and two flood tests that depend on the disk's speed), clock tests that fail on a loaded machine
   (#331, and one of `pace_in_the_loop`), #328 (the IBL bake's

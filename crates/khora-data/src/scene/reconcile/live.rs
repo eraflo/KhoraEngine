@@ -26,12 +26,14 @@ use super::super::component_registration::{
 };
 use super::super::declared::{is_saved_declared, write_value};
 use super::super::record::{
-    EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ReportKind,
+    EntityRef, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ReportKind,
 };
 use super::super::sheet::PARENT;
 use super::naming::Naming;
 use super::rows::Rows;
 use crate::ecs::{Parent, World};
+use crate::scene::pages::OwnedComponents;
+use crate::scene::record::SharedRecord;
 
 /// Returns the components `touched` names of the entities of `world` it names, dead ones left out.
 ///
@@ -136,7 +138,7 @@ fn components(
     naming: &Naming<'_>,
     entity: EntityId,
     names: &[String],
-) -> Result<Vec<(String, Record)>, LoadFailure> {
+) -> Result<OwnedComponents, LoadFailure> {
     let mut held = Vec::with_capacity(names.len());
     for name in names.iter().filter(|name| *name != PARENT) {
         held.extend(component(world, naming, entity, name)?);
@@ -150,7 +152,7 @@ fn component(
     naming: &Naming<'_>,
     entity: EntityId,
     name: &str,
-) -> Result<Option<(String, Record)>, LoadFailure> {
+) -> Result<Option<(String, SharedRecord)>, LoadFailure> {
     let mut references = Named { world, naming };
     let written = match registration_of(name) {
         Some(registration) => component_to_record(registration, world, entity, &mut references),
@@ -164,7 +166,7 @@ fn component(
     };
     written
         .transpose()
-        .map(|value| value.map(|value| (name.to_owned(), value)))
+        .map(|value| value.map(|value| (name.to_owned(), value.into())))
         .map_err(|error| unwritten(name, &error))
 }
 

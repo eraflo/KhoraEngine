@@ -35,12 +35,13 @@ use super::record::{
 use super::retired::is_retired;
 use super::scene_record::{PageRecord, SceneRecord};
 use crate::ecs::{ComponentProvenance, PackedField, PackedLayout};
+use crate::scene::pages::OwnedComponents;
 
 /// The bits of the entity a reference to nothing is read as.
 const NOTHING: u64 = u64::MAX;
 
 /// The script components of a record, by entity.
-pub(super) type DeclaredCells = HashMap<PersistentId, Vec<(String, Record)>>;
+pub(super) type DeclaredCells = HashMap<PersistentId, OwnedComponents>;
 
 /// A record, its script components set apart.
 pub(super) struct SetApart {
@@ -105,7 +106,7 @@ pub(super) fn set_apart(
                 }
                 // Runtime state a game save resumes from is no part of a scene.
                 if kept == Kept::Game || !declared.resumable {
-                    held.push((name.clone(), reading.cell(*id, cell, &mut report)));
+                    held.push((name.clone(), reading.cell(*id, cell, &mut report).into()));
                 }
             }
         }
@@ -186,7 +187,7 @@ pub(super) fn conform(record: &mut SceneRecord, to: &[DeclaredRecord]) {
             at.map(|at| &mut page.columns[at]).into_iter().flatten()
         });
         for cell in cells {
-            let Record::Struct { fields, .. } = cell else {
+            let Record::Struct { fields, .. } = &mut **cell else {
                 continue;
             };
             if is_same && fields.len() == target.fields.len() {

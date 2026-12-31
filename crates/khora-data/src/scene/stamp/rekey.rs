@@ -26,6 +26,7 @@ use super::super::record::{EntityRef, Record, VariantPayload};
 use super::super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::super::sheet::{ChildOrder, Digest, Placed, RemovedComponents, Sheet, TraitColumn};
 use super::{read_stamp, Stack, StampSource};
+use crate::scene::record::SharedRecord;
 
 /// Returns the id a stamp entity takes in an imprint rooted at `root`.
 ///
@@ -136,6 +137,30 @@ pub(super) fn remap_value(value: &Record, map: &HashMap<PersistentId, Persistent
     })
 }
 
+fn refers(value: &Record) -> bool {
+    match value {
+        Record::Entity(_) => true,
+        Record::Some(v) | Record::Newtype { value: v, .. } => refers(v),
+        Record::Seq(v) | Record::TupleStruct { fields: v, .. } => v.iter().any(refers),
+        Record::Map(v) => v.iter().any(|(k, v)| refers(k) || refers(v)),
+        Record::Struct { fields, .. } => fields.iter().any(|(_, v)| refers(v)),
+        Record::Variant { payload, .. } => match payload {
+            VariantPayload::Unit => false,
+            VariantPayload::Newtype(v) => refers(v),
+            VariantPayload::Tuple(v) => v.iter().any(refers),
+            VariantPayload::Struct(v) => v.iter().any(|(_, v)| refers(v)),
+        },
+        _ => false,
+    }
+}
+fn remap_cell(value: &SharedRecord, map: &HashMap<PersistentId, PersistentId>) -> SharedRecord {
+    if refers(value) {
+        remap_value(value, map).into()
+    } else {
+        value.clone()
+    }
+}
+
 /// Returns `value` with every entity it refers to written as `to` says.
 pub(in crate::scene) fn referring(
     value: &Record,
@@ -218,7 +243,7 @@ pub(in crate::scene) fn remap_record(
                 columns: page
                     .columns
                     .iter()
-                    .map(|column| column.iter().map(|value| remap_value(value, map)).collect())
+                    .map(|column| column.iter().map(|value| remap_cell(value, map)).collect())
                     .collect(),
             })
             .collect(),

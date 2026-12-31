@@ -17,6 +17,8 @@
 //!
 //! See the book: concepts/serialization.md, "Why records".
 
+mod shared_record;
+pub use shared_record::SharedRecord;
 mod access;
 mod blind;
 mod de;
@@ -30,6 +32,7 @@ mod recall;
 mod reference_form;
 mod report;
 mod report_kind;
+mod report_path;
 mod same;
 mod self_describing;
 mod ser;

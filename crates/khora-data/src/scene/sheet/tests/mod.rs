@@ -110,7 +110,7 @@ fn components(record: &SceneRecord, entity: PersistentId) -> BTreeMap<&str, &Rec
     for page in &record.pages {
         for row in (0..page.rows.len()).filter(|row| page.rows[*row] == entity) {
             for (name, column) in page.components.iter().zip(&page.columns) {
-                let twice = found.insert(name.as_str(), &column[row]);
+                let twice = found.insert(name.as_str(), &*column[row]);
                 assert!(twice.is_none(), "{entity:?} holds two `{name}`");
             }
         }
@@ -121,7 +121,8 @@ fn components(record: &SceneRecord, entity: PersistentId) -> BTreeMap<&str, &Rec
 /// The parent of `entity` in `record`; `None` for a root and one whose parent it does not hold.
 fn parent(record: &SceneRecord, entity: PersistentId) -> Option<PersistentId> {
     let held = components(record, entity).remove("Parent")?.clone();
-    parent_in(&[("Parent".to_owned(), held)]).filter(|parent| record.entities.contains(parent))
+    parent_in(&[("Parent".to_owned(), held.into())])
+        .filter(|parent| record.entities.contains(parent))
 }
 
 /// The children of each parent of `record` in its order, the roots under `None`.

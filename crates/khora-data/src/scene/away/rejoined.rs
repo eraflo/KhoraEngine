@@ -20,8 +20,8 @@ use khora_core::ecs::PersistentId;
 
 use crate::scene::declared::described;
 use crate::scene::entity_refs::parent_in;
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{components_of, owned, Pages};
-use crate::scene::record::Record;
 use crate::scene::sheet::{children_of, listed, undo_loops, PARENT};
 use crate::scene::SceneRecord;
 
@@ -42,9 +42,9 @@ pub(super) fn rejoined(
     let held_in = |record: &SceneRecord| {
         let held = components_of(record).into_iter();
         let held = held.map(|(id, components)| (id, owned(&components)));
-        held.collect::<HashMap<PersistentId, Vec<(String, Record)>>>()
+        held.collect::<HashMap<PersistentId, OwnedComponents>>()
     };
-    let parents_in = |held: &HashMap<PersistentId, Vec<(String, Record)>>| {
+    let parents_in = |held: &HashMap<PersistentId, OwnedComponents>| {
         let parents = held.iter();
         let parents = parents.filter_map(|(id, held)| Some((*id, parent_in(held)?)));
         parents

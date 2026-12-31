@@ -322,7 +322,7 @@ fn made_by_hand<T: crate::ecs::Component>(component: T, name: &str) -> (SceneRec
         let Some(column) = page.components.iter().position(|held| held == name) else {
             return false;
         };
-        page.columns[column].iter_mut().any(made_in)
+        page.columns[column].iter_mut().any(|value| made_in(value))
     });
     assert!(
         turned,

@@ -24,6 +24,7 @@ use super::value::{merge_held, moved_onto, overlap, settle};
 use super::MergeConflictKind;
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared::{described, DeclaredRecord};
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::Pages;
 use crate::scene::record::{same, Digest, Record};
 use crate::scene::scene_record::SceneRecord;
@@ -84,9 +85,9 @@ pub(super) fn merge_sheets(
 struct Merged {
     /// By component, place, and whether the former value is known.
     traits: BTreeMap<(String, String, bool), TraitColumn>,
-    drawn: HashMap<PersistentId, Vec<(String, Record)>>,
-    added: BTreeMap<PersistentId, Vec<(String, Record)>>,
-    witnesses: BTreeMap<PersistentId, Vec<(String, Record)>>,
+    drawn: HashMap<PersistentId, OwnedComponents>,
+    added: BTreeMap<PersistentId, OwnedComponents>,
+    witnesses: BTreeMap<PersistentId, OwnedComponents>,
     removed: BTreeMap<PersistentId, Vec<String>>,
     erased: Vec<PersistentId>,
     said: SheetSaid,
@@ -114,7 +115,7 @@ impl Merged {
             Does::Nothing => {}
             Does::TakesOff => self.removed.entry(id).or_default().push(name.to_owned()),
             Does::Gives(value) => {
-                let given = (name.to_owned(), (*value).clone());
+                let given = (name.to_owned(), (*value).clone().into());
                 match self.drawn.get_mut(&id) {
                     Some(drawn) => drawn.push(given),
                     None => self.added.entry(id).or_default().push(given),
@@ -126,7 +127,7 @@ impl Merged {
                 }
                 if let Some(witness) = witness {
                     let witnesses = self.witnesses.entry(id).or_default();
-                    witnesses.push((name.to_owned(), witness.clone()));
+                    witnesses.push((name.to_owned(), witness.clone().into()));
                 }
             }
         }
@@ -354,7 +355,7 @@ impl Merged {
         theirs: &Parts<'_>,
         declared: &[DeclaredRecord],
     ) -> (Sheet, SheetSaid) {
-        let part = |held: Vec<(PersistentId, Vec<(String, Record)>)>| {
+        let part = |held: Vec<(PersistentId, OwnedComponents)>| {
             let mut pages = Pages::default();
             let mut entities = Vec::with_capacity(held.len());
             for (id, components) in held {

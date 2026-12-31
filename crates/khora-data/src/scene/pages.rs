@@ -18,12 +18,15 @@ use std::collections::HashMap;
 
 use khora_core::ecs::PersistentId;
 
-use super::record::Record;
+use super::record::SharedRecord;
 use super::scene_record::PageRecord;
 use super::scene_record::SceneRecord;
 
 /// An entity's components in a record, by name, in its page's order.
-pub(super) type Components<'r> = Vec<(&'r str, &'r Record)>;
+pub(super) type Components<'r> = Vec<(&'r str, &'r SharedRecord)>;
+
+/// The components of an entity, each by its name.
+pub(super) type OwnedComponents = Vec<(String, SharedRecord)>;
 
 /// Returns every entity of `record` that has components, with its components.
 pub(super) fn components_of(record: &SceneRecord) -> HashMap<PersistentId, Components<'_>> {
@@ -42,14 +45,14 @@ pub(super) fn components_of(record: &SceneRecord) -> HashMap<PersistentId, Compo
 }
 
 /// Returns the component named `name` among `components`.
-pub(super) fn component<'r>(components: &Components<'r>, name: &str) -> Option<&'r Record> {
+pub(super) fn component<'r>(components: &Components<'r>, name: &str) -> Option<&'r SharedRecord> {
     components
         .iter()
         .find(|(known, _)| *known == name)
         .map(|(_, value)| *value)
 }
 
-pub(super) fn owned(components: &Components<'_>) -> Vec<(String, Record)> {
+pub(super) fn owned(components: &Components<'_>) -> OwnedComponents {
     components
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).clone()))
@@ -64,7 +67,7 @@ pub(super) struct Pages {
 }
 
 impl Pages {
-    pub(super) fn push(&mut self, id: PersistentId, mut components: Vec<(String, Record)>) {
+    pub(super) fn push(&mut self, id: PersistentId, mut components: OwnedComponents) {
         if components.is_empty() {
             return;
         }

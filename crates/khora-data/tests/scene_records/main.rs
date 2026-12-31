@@ -319,7 +319,7 @@ fn isolate(record: &mut SceneRecord, entity: PersistentId, component: &str) -> u
 fn add_column(record: &mut SceneRecord, page: usize, name: &str, value: Record) {
     let page = &mut record.pages[page];
     page.components.push(name.to_owned());
-    page.columns.push(vec![value; page.rows.len()]);
+    page.columns.push(vec![value.into(); page.rows.len()]);
 }
 
 /// Renames every `from` column of `record` to `to`, returning how many.

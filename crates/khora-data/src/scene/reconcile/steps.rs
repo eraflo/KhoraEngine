@@ -21,6 +21,7 @@ use khora_core::ecs::PersistentId;
 use super::super::record::{same, Record};
 use super::super::sheet::PARENT;
 use super::rows::{find, parent_of, Rows};
+use crate::scene::record::SharedRecord;
 
 /// What brings a part of a scene from one state to another, by the record's ids.
 #[derive(Debug, Clone, Default)]
@@ -123,10 +124,15 @@ impl Steps {
     }
 
     /// Adds what brings the components of `id` from `before` to `after`.
-    fn step(&mut self, id: PersistentId, before: &[(String, Record)], after: &[(String, Record)]) {
+    fn step(
+        &mut self,
+        id: PersistentId,
+        before: &[(String, SharedRecord)],
+        after: &[(String, SharedRecord)],
+    ) {
         for (name, value) in after {
             if name != PARENT && !find(before, name).is_some_and(|known| same(known, value)) {
-                self.given.push((id, name.clone(), value.clone()));
+                self.given.push((id, name.clone(), (**value).clone()));
             }
         }
         for (name, _) in before {

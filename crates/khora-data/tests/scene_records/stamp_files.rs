@@ -35,7 +35,7 @@ fn named(rows: &[(PersistentId, &str)]) -> SceneRecord {
             rows: rows.iter().map(|(id, _)| *id).collect(),
             columns: vec![rows
                 .iter()
-                .map(|(_, name)| Record::Str((*name).into()))
+                .map(|(_, name)| Record::Str((*name).into()).into())
                 .collect()],
         }],
         imprints: Vec::new(),

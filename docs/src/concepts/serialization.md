@@ -242,6 +242,11 @@ reserved ids back. A commit can still add nothing, for one of two reasons, each 
 from another world's reserver), or the world's components changed since it was
 prepared and preparing it again against them fails.
 
+**A record's values are shared.** A record is copied several times on its way: read,
+its imprints expanded, a save laid over it. Each cell of a page is a `SharedRecord`,
+one value every copy points to until one writes in it, so a copy costs no more than a
+count and a level goes through the steps without its values being rebuilt.
+
 **A load keeps what it was read from.** Every prepared load shares its source —
 the record, or the snapshot file — behind an `Arc`, never a copy: `prepare`,
 `prepare_game` and `prepare_snapshot` take it by value or already shared, as

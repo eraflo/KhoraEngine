@@ -28,8 +28,10 @@ use super::unfit::Unfit;
 use super::value::{merge_held, same_held};
 use super::{MergeConflict, MergeConflictKind, SceneMerge};
 use crate::scene::declared::{described, DeclaredRecord};
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::Record;
+use crate::scene::record::SharedRecord;
 use crate::scene::scene_record::{ImprintRecord, SceneRecord};
 use crate::scene::sheet::{bare, named_by, undo_loops, LeafPath, Sheet, PARENT};
 use crate::scene::stamp::LINK;
@@ -85,7 +87,7 @@ type Said = (PersistentId, MergeConflict);
 /// The merged scene being made.
 struct Merging<'d> {
     declared: &'d [DeclaredRecord],
-    plain: HashMap<PersistentId, Vec<(String, Record)>>,
+    plain: HashMap<PersistentId, OwnedComponents>,
     imprints: HashMap<PersistentId, ImprintRecord>,
     said: Vec<Said>,
 }
@@ -231,13 +233,14 @@ impl Merging<'_> {
             let (former, our, their) = (was.and_then(held), held(our), held(their));
             // Both placed an entity the base does not list: a root is a place as well.
             let is_placed_apart = name == PARENT && was.is_none();
-            let (merged, said) = if is_placed_apart && !same_held(our.as_ref(), their.as_ref()) {
+            let (merged, said) = if is_placed_apart && !same_held(our.as_deref(), their.as_deref())
+            {
                 let apart = (LeafPath::default(), MergeConflictKind::BothChanged);
-                (our, vec![apart])
+                (our.map(SharedRecord::into_record), vec![apart])
             } else {
-                merge_held(name, former.as_ref(), our.as_ref(), their.as_ref())
+                merge_held(name, former.as_deref(), our.as_deref(), their.as_deref())
             };
-            components.extend(merged.map(|merged| (name.to_owned(), merged)));
+            components.extend(merged.map(|merged| (name.to_owned(), merged.into())));
             for (path, kind) in said {
                 self.say(id, id, Some(name.to_owned()), path.to_string(), kind);
             }
@@ -299,7 +302,7 @@ impl Merging<'_> {
         let Some(imprint) = self.imprints.get_mut(&id) else {
             let held = self.plain.entry(id).or_default();
             held.retain(|(name, _)| name != PARENT);
-            held.extend(given);
+            held.extend(given.map(|(n, v)| (n, v.into())));
             return;
         };
         let added = &imprint.sheet.added;
@@ -308,7 +311,7 @@ impl Merging<'_> {
         let mut held = components_of(added);
         let mut own = owned(&held.remove(&id).unwrap_or_default());
         own.retain(|(name, _)| name != PARENT);
-        own.extend(given);
+        own.extend(given.map(|(n, v)| (n, v.into())));
         if !entities.contains(&id) {
             entities.push(id);
         }
@@ -384,10 +387,10 @@ impl Merging<'_> {
 /// Returns the `Parent` component of `body`, an imprint's as its sheet gives it.
 fn parent_record(body: Body<'_>) -> Option<Record> {
     match body {
-        Body::Plain(components) => component(components, PARENT).cloned(),
+        Body::Plain(components) => component(components, PARENT).map(|it| (**it).clone()),
         Body::Imprint(imprint) => {
             let added = components_of(&imprint.sheet.added);
-            component(added.get(&imprint.root)?, PARENT).cloned()
+            component(added.get(&imprint.root)?, PARENT).map(|it| (**it).clone())
         }
     }
 }
@@ -412,7 +415,7 @@ mod tests {
         let page = PageRecord {
             components: vec![PARENT.to_owned()],
             rows: vec![below],
-            columns: vec![vec![Record::Entity(EntityRef::Id(above))]],
+            columns: vec![vec![Record::Entity(EntityRef::Id(above)).into()]],
         };
         SceneRecord {
             entities: vec![above, below],

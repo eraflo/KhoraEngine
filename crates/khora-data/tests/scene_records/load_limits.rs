@@ -361,7 +361,7 @@ fn depth_128_is_accepted_and_129_refused_in_binary_encodings() {
             pages: vec![PageRecord {
                 components: vec!["Transform".into()],
                 rows: vec![PersistentId::authored(7)],
-                columns: vec![vec![nested(depth)]],
+                columns: vec![vec![nested(depth).into()]],
             }],
             declared: Vec::new(),
         };

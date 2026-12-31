@@ -20,8 +20,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use khora_core::ecs::PersistentId;
 
 use super::super::entity_refs::parent_in;
-use super::super::record::Record;
 use super::super::sheet::{place, placed_among, places, ChildOrder, Placed};
+use crate::scene::pages::OwnedComponents;
 
 /// The children of each parent, in order; under `None`, the entities that have none.
 pub(super) type Children = HashMap<Option<PersistentId>, Vec<PersistentId>>;
@@ -31,7 +31,7 @@ pub(super) type Children = HashMap<Option<PersistentId>, Vec<PersistentId>>;
 /// An entity whose parent is not among `entities` is with those that have none.
 pub(super) fn children_of(
     entities: &[PersistentId],
-    rows: &HashMap<PersistentId, Vec<(String, Record)>>,
+    rows: &HashMap<PersistentId, OwnedComponents>,
 ) -> Children {
     let held: HashSet<PersistentId> = entities.iter().copied().collect();
     let mut children = Children::new();
@@ -87,7 +87,7 @@ pub(super) fn orders(
 /// the order its record lists them.
 pub(super) fn restore<'r>(
     entities: &mut [PersistentId],
-    rows: &HashMap<PersistentId, Vec<(String, Record)>>,
+    rows: &HashMap<PersistentId, OwnedComponents>,
     orders: impl IntoIterator<Item = &'r ChildOrder>,
 ) {
     let mut placed: HashMap<Option<PersistentId>, Vec<Placed>> = HashMap::new();

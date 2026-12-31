@@ -132,7 +132,7 @@ pub(crate) fn read_as(
                     }
                     dropped
                 };
-                match cell {
+                match &mut **cell {
                     Record::Struct { fields: cells, .. } => {
                         cells.retain(|(field, value)| !dropped(field, value));
                     }

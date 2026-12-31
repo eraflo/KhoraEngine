@@ -40,6 +40,8 @@ use super::{
     MEMBER,
 };
 use crate::ecs::World;
+use crate::scene::pages::OwnedComponents;
+use crate::scene::record::SharedRecord;
 
 /// The fields of a root's `Transform` that place the imprint in its scene
 /// rather than describe the stamp: never applied with the whole imprint.
@@ -205,7 +207,8 @@ pub fn apply_to_stamp_reporting(
                 *value = within_stamp(
                     &remap_value(&within_stamp(value, &members_live), &to_local),
                     &in_stamp,
-                );
+                )
+                .into();
             }
         }
         rows
@@ -269,7 +272,7 @@ pub fn apply_to_stamp_reporting(
             if session_held && holds_session_value(component, &written)? {
                 return Err(only_in_session(component));
             }
-            set_component(target, component, written);
+            set_component(target, component, written.into());
         }
         StampApply::Component { entity, component } => {
             let (live, local_id) = member_of(*entity)?;
@@ -278,7 +281,7 @@ pub fn apply_to_stamp_reporting(
             }
             let value = live_component(&live_rows, live, component)?;
             hangs_inside(component, &value)?;
-            set_component(rows.entry(local_id).or_default(), component, value);
+            set_component(rows.entry(local_id).or_default(), component, value.into());
         }
         StampApply::Imprint => {
             for (live, local_id) in &to_local {
@@ -291,7 +294,7 @@ pub fn apply_to_stamp_reporting(
                 let target = rows.entry(*local_id).or_default();
                 // Where a member hangs is the imprint's structure, not a
                 // value: its `Parent` is never written.
-                let applied: Vec<(String, Record)> = components
+                let applied: OwnedComponents = components
                     .into_iter()
                     .filter(|(name, _)| name != LINK || !is_root)
                     .filter(|(name, _)| name != "Parent" && name != MEMBER)
@@ -315,13 +318,13 @@ pub fn apply_to_stamp_reporting(
                     if is_root && name == "Transform" {
                         if let Some(stamp_value) = &keep_placement {
                             for field in PLACEMENT {
-                                value = with_field(
+                                value = SharedRecord::from(with_field(
                                     &value,
                                     &field_of(stamp_value, field)
                                         .cloned()
                                         .unwrap_or(Record::Unit),
                                     &[field.to_owned()],
-                                );
+                                ));
                             }
                         }
                     }
@@ -411,17 +414,17 @@ fn holds_session_value(component: &str, value: &Record) -> Result<bool, SaveErro
 
 /// Returns the live value of `component` on the member known as `live`.
 fn live_component(
-    rows: &HashMap<PersistentId, Vec<(String, Record)>>,
+    rows: &HashMap<PersistentId, OwnedComponents>,
     live: PersistentId,
     component: &str,
 ) -> Result<Record, SaveError> {
     rows.get(&live)
         .and_then(|components| components.iter().find(|(name, _)| name == component))
-        .map(|(_, value)| value.clone())
+        .map(|(_, value)| (**value).clone())
         .ok_or_else(|| SaveError::Stamp(format!("the member has no `{component}` to apply")))
 }
 
-fn set_component(components: &mut Vec<(String, Record)>, name: &str, value: Record) {
+fn set_component(components: &mut OwnedComponents, name: &str, value: SharedRecord) {
     match components.iter_mut().find(|(known, _)| known == name) {
         Some((_, slot)) => *slot = value,
         None => components.push((name.to_owned(), value)),

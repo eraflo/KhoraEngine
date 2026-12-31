@@ -28,7 +28,9 @@ use super::{Sheet, TraitColumn};
 use crate::ecs::{Fates, Parent, SerializableParent};
 use crate::scene::component_registration::{registration_named, ComponentRegistration};
 use crate::scene::declared::described;
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
+use crate::scene::record::SharedRecord;
 use crate::scene::record::{
     same, to_record, Digest, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
     ReportEntry, ReportKind,
@@ -141,7 +143,7 @@ struct Laying<'r> {
     /// The entities left, the level's in its order, then those the sheet makes.
     entities: Vec<PersistentId>,
     /// What each entity holds so far.
-    held: HashMap<PersistentId, Vec<(String, Record)>>,
+    held: HashMap<PersistentId, OwnedComponents>,
     erased: HashSet<PersistentId>,
     /// The checked components a trait and the level both moved, in the order met.
     both_moved: Vec<(PersistentId, &'r str)>,
@@ -447,7 +449,7 @@ pub(in crate::scene) fn refuse(report: &mut Vec<ReportEntry>, refused: &[(Persis
 /// Returns a `Parent` component written as a save writes it, naming what `parent` refers to.
 ///
 /// `None` when it names no entity the sheet knew: the entity is a root.
-fn hung_from(parent: &Record) -> Option<Record> {
+fn hung_from(parent: &Record) -> Option<SharedRecord> {
     match parent {
         Record::Entity(EntityRef::Id(id)) => parent_to(*id),
         _ => None,
@@ -455,7 +457,7 @@ fn hung_from(parent: &Record) -> Option<Record> {
 }
 
 /// Returns the `Parent` component that names `id`, written as a save writes it.
-pub(in crate::scene) fn parent_to(id: PersistentId) -> Option<Record> {
+pub(in crate::scene) fn parent_to(id: PersistentId) -> Option<SharedRecord> {
     /// Writes every entity as the one reference it holds.
     struct Only(EntityRef);
     impl ReferenceWriter for Only {
@@ -468,10 +470,14 @@ pub(in crate::scene) fn parent_to(id: PersistentId) -> Option<Record> {
         &mut Only(EntityRef::Id(id)),
     )
     .ok()
+    .map(Into::into)
 }
 
 /// Returns whether two entities hold the same components, whatever their order.
-pub(in crate::scene) fn same_components(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
+pub(in crate::scene) fn same_components(
+    a: &[(String, SharedRecord)],
+    b: &[(String, SharedRecord)],
+) -> bool {
     a.len() == b.len()
         && a.iter().all(|(name, value)| {
             b.iter()

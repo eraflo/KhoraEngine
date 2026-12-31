@@ -136,7 +136,7 @@ impl<'r> Parts<'r> {
 
     /// Returns the checked component `name` of `id` as the sheet leaves it, when it moves it.
     pub(super) fn witness(&self, id: PersistentId, name: &str) -> Option<&'r Record> {
-        component(self.witnesses.get(&id)?, name)
+        component(self.witnesses.get(&id)?, name).map(|it| &**it)
     }
 
     /// Returns the first member the sheet gives the component `name` to, or moves it in.

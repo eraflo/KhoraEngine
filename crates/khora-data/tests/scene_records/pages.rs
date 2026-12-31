@@ -64,7 +64,7 @@ fn assert_row_aligned(world: &World, record: &SceneRecord) {
                     .unwrap_or_else(|| panic!("{id:?} has no `{name}`, yet holds a row with one"))
                     .unwrap_or_else(|e| panic!("`{name}` of {id:?} does not write: {e}"));
                 assert_eq!(
-                    value, &expected,
+                    **value, expected,
                     "`{name}` of {id:?} is not its row's value"
                 );
             }
@@ -518,7 +518,8 @@ fn an_entity_whose_only_component_is_retired_still_loads() {
         columns: vec![vec![Record::Struct {
             name: "SerializableCompass".into(),
             fields: vec![("heading".into(), Record::F32(90.0))],
-        }]],
+        }
+        .into()]],
     });
 
     let mut dst = World::new();
@@ -579,13 +580,15 @@ fn a_malformed_page_record_is_refused_without_touching_the_world() {
 
     let mut record = base.clone();
     let rows = record.pages[plain].rows.len();
-    record.pages[plain].columns[0].push(Record::Unit);
+    record.pages[plain].columns[0].push(Record::Unit.into());
     assert_eq!(record.pages[plain].columns[0].len(), rows + 1);
     cases.push(("a column longer than its rows", record));
 
     let mut record = base.clone();
     let rows = record.pages[plain].rows.len();
-    record.pages[plain].columns.push(vec![Record::Unit; rows]);
+    record.pages[plain]
+        .columns
+        .push(vec![Record::Unit.into(); rows]);
     cases.push(("more columns than components", record));
 
     let mut record = base.clone();

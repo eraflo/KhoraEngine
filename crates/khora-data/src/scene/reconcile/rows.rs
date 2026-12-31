@@ -23,10 +23,12 @@ use super::super::pages::{components_of, owned, Pages};
 use super::super::record::{same, Record};
 use super::super::scene_record::SceneRecord;
 use super::super::sheet::{named_by, PARENT};
+use crate::scene::pages::OwnedComponents;
+use crate::scene::record::SharedRecord;
 
 /// Entities in a scene's order, each with components by name.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Rows(pub(super) Vec<(PersistentId, Vec<(String, Record)>)>);
+pub(super) struct Rows(pub(super) Vec<(PersistentId, OwnedComponents)>);
 
 impl Rows {
     /// Returns every entity of `record` with its components.
@@ -107,7 +109,7 @@ impl Rows {
     }
 
     /// Returns the components of each entity.
-    pub(super) fn by_entity(&self) -> HashMap<PersistentId, &[(String, Record)]> {
+    pub(super) fn by_entity(&self) -> HashMap<PersistentId, &[(String, SharedRecord)]> {
         self.0
             .iter()
             .map(|(id, components)| (*id, components.as_slice()))
@@ -116,14 +118,14 @@ impl Rows {
 }
 
 /// Returns the component `name` among `components`.
-pub(super) fn find<'r>(components: &'r [(String, Record)], name: &str) -> Option<&'r Record> {
+pub(super) fn find<'r>(components: &'r [(String, SharedRecord)], name: &str) -> Option<&'r Record> {
     components
         .iter()
         .find(|(known, _)| known == name)
-        .map(|(_, value)| value)
+        .map(|(_, value)| &**value)
 }
 
 /// Returns the entity the `Parent` among `components` names.
-pub(super) fn parent_of(components: &[(String, Record)]) -> Option<PersistentId> {
+pub(super) fn parent_of(components: &[(String, SharedRecord)]) -> Option<PersistentId> {
     named_by(find(components, PARENT)?)
 }

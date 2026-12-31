@@ -16,6 +16,8 @@
 //!
 //! See the book: concepts/serialization.md, "Why records".
 
+use std::collections::HashMap;
+
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -27,8 +29,9 @@ use crate::ecs::FieldProblem;
 use super::de::read_watched;
 use super::recall::Recall;
 use super::report_kind::ReportKind;
-use super::watch::{Event, Node, Step, Tree};
-use super::{to_record, EntityRef, Record, RecordError, ReferenceReader, VariantPayload};
+use super::report_path::{join, re_keyed, Path};
+use super::watch::{Event, Step, Tree};
+use super::{to_record, Record, RecordError, ReferenceReader, VariantPayload};
 
 /// Everything a load adapted.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -55,6 +58,17 @@ pub struct ReportEntry {
     pub path: String,
     /// What happened there.
     pub kind: ReportKind,
+}
+
+impl ReportEntry {
+    /// Returns the entry with every entity it names, in its path too, re-keyed through `map`.
+    pub(in crate::scene) fn re_keyed(&self, map: &HashMap<PersistentId, PersistentId>) -> Self {
+        Self {
+            entity: self.entity.map(|id| map.get(&id).copied().unwrap_or(id)),
+            path: re_keyed(&self.path, map),
+            ..self.clone()
+        }
+    }
 }
 
 impl std::fmt::Display for ReportEntry {
@@ -159,17 +173,8 @@ pub fn resolve<T: Serialize + DeserializeOwned>(
     // save used for them, so an entity keying a map still finds its entry.
     let canonical = to_record(&value, &mut recalled)?;
     let mut entries = Vec::new();
-    walk(&tree, 0, record, &canonical, "", &mut entries);
+    walk(&tree, 0, record, &canonical, &Path::Root, &mut entries);
     Ok((value, entries))
-}
-
-/// Returns `path` extended by a field or variant name.
-fn join(path: &str, name: &str) -> String {
-    if path.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{path}.{name}")
-    }
 }
 
 fn entry(path: &str, kind: ReportKind) -> ReportEntry {
@@ -212,6 +217,25 @@ fn named(record: &Record) -> Vec<(&str, &Record)> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// Returns the field `index` of a value [`named`] tells the fields of, `None` past the last
+/// or for an entry of a map keyed by something else.
+fn field_at(record: &Record, index: usize) -> Option<(&str, &Record)> {
+    match record {
+        Record::Struct { fields, .. }
+        | Record::Variant {
+            payload: VariantPayload::Struct(fields),
+            ..
+        } => fields
+            .get(index)
+            .map(|(name, value)| (name.as_str(), value)),
+        Record::Map(entries) => match entries.get(index)? {
+            (Record::Str(name), value) => Some((name, value)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -279,20 +303,6 @@ fn same_key(a: &Record, b: &Record) -> bool {
     }
 }
 
-/// Returns a map key as a path step.
-fn key_label(key: &Record) -> String {
-    match key {
-        Record::I64(v) => format!("[{v}]"),
-        Record::U64(v) => format!("[{v}]"),
-        Record::Str(v) => format!("[{v:?}]"),
-        Record::Char(v) => format!("[{v:?}]"),
-        Record::Bool(v) => format!("[{v}]"),
-        Record::Variant { variant, .. } => format!("[{variant}]"),
-        Record::Entity(EntityRef::Id(id)) => format!("[#{:x}]", id.to_bits()),
-        _ => "[?]".to_owned(),
-    }
-}
-
 /// Reports what the read noted at `node`, naming places by `read`, the value
 /// it produced written again.
 ///
@@ -302,7 +312,7 @@ fn walk(
     node: usize,
     written: &Record,
     read: &Record,
-    path: &str,
+    path: &Path<'_>,
     entries: &mut Vec<ReportEntry>,
 ) {
     let Some(here) = tree.nodes.get(node) else {
@@ -315,14 +325,14 @@ fn walk(
     let mut positional = false;
     for event in &here.events {
         match event {
-            Event::Widened => entries.push(entry(path, ReportKind::Widened)),
-            Event::Ignored => entries.push(entry(path, ReportKind::Dropped)),
+            Event::Widened => entries.push(entry(&path.text(), ReportKind::Widened)),
+            Event::Ignored => entries.push(entry(&path.text(), ReportKind::Dropped)),
             Event::Fields(fields) => declared = Some(fields),
             Event::Positional => positional = true,
             Event::Reported(reported) => entries.push(ReportEntry {
                 path: match reported.path.as_str() {
-                    "" => path.to_owned(),
-                    inside => join(path, inside),
+                    "" => path.text(),
+                    inside => join(&path.text(), inside),
                 },
                 ..reported.clone()
             }),
@@ -330,53 +340,48 @@ fn walk(
     }
 
     if positional {
-        walk_positional(tree, here, written, read, path, entries);
+        walk_positional(tree, node, written, read, path, entries);
         return;
     }
 
-    let fields: Vec<(&str, usize)> = here
-        .children
-        .iter()
+    let fields: Vec<(&str, &Record, usize)> = tree
+        .children(node)
         .filter_map(|(step, child)| match step {
-            Step::Field(name) => Some((name.as_str(), *child)),
+            Step::Field(index) => {
+                let (name, value) = field_at(written, index)?;
+                Some((name, value, child))
+            }
             _ => None,
         })
         .collect();
     if !fields.is_empty() || declared.is_some() {
-        walk_fields(tree, &fields, declared, written, read, path, entries);
+        walk_fields(tree, &fields, declared, read, path, entries);
     }
 
-    let keyed: Vec<(&Record, usize)> = here
-        .children
-        .iter()
-        .filter_map(|(step, child)| match step {
-            Step::Entry(key) => Some((key, *child)),
+    let keyed: Vec<(&Record, &Record, usize)> = tree
+        .children(node)
+        .filter_map(|(step, child)| match (step, written) {
+            (Step::Entry(index), Record::Map(pairs)) => {
+                let (key, value) = pairs.get(index)?;
+                Some((key, value, child))
+            }
             _ => None,
         })
         .collect();
     if !keyed.is_empty() {
-        walk_entries(tree, &keyed, written, read, path, entries);
+        walk_entries(tree, &keyed, read, path, entries);
     }
 
-    for (step, child) in &here.children {
+    for (step, child) in tree.children(node) {
         match step {
             Step::Index(index) => {
                 if let (Some(was), Some(item)) =
-                    (elements(written).get(*index), elements(read).get(*index))
+                    (elements(written).get(index), elements(read).get(index))
                 {
-                    walk(
-                        tree,
-                        *child,
-                        was,
-                        item,
-                        &format!("{path}[{index}]"),
-                        entries,
-                    );
+                    walk(tree, child, was, item, &Path::Index(path, index), entries);
                 }
             }
-            Step::Variant(name) => {
-                walk_variant(tree, *child, name, written, read, path, entries);
-            }
+            Step::Variant => walk_variant(tree, child, written, read, path, entries),
             Step::Field(_) | Step::Entry(_) | Step::KeyOf => {}
         }
     }
@@ -386,25 +391,28 @@ fn walk(
 /// declaration order, and the fields past the last element took defaults.
 fn walk_positional(
     tree: &Tree,
-    here: &Node,
+    node: usize,
     written: &Record,
     read: &Record,
-    path: &str,
+    path: &Path<'_>,
     entries: &mut Vec<ReportEntry>,
 ) {
     let fields = named(read);
     let items = elements(written);
     let mut count = 0;
-    for (step, child) in &here.children {
+    for (step, child) in tree.children(node) {
         if let Step::Index(index) = step {
             count = count.max(index + 1);
-            if let (Some(was), Some((name, value))) = (items.get(*index), fields.get(*index)) {
-                walk(tree, *child, was, value, &join(path, name), entries);
+            if let (Some(was), Some((name, value))) = (items.get(index), fields.get(index)) {
+                walk(tree, child, was, value, &Path::Field(path, name), entries);
             }
         }
     }
     for (name, _) in fields.iter().skip(count) {
-        entries.push(entry(&join(path, name), ReportKind::Defaulted));
+        entries.push(entry(
+            &Path::Field(path, name).text(),
+            ReportKind::Defaulted,
+        ));
     }
 }
 
@@ -417,24 +425,19 @@ fn walk_positional(
 /// that adaptation, its value lost.
 fn walk_entries(
     tree: &Tree,
-    keyed: &[(&Record, usize)],
-    written: &Record,
+    keyed: &[(&Record, &Record, usize)],
     read: &Record,
-    path: &str,
+    path: &Path<'_>,
     entries: &mut Vec<ReportEntry>,
 ) {
-    let written_value = |key: &Record| match written {
-        Record::Map(pairs) => pairs.iter().find(|(known, _)| known == key).map(|(_, v)| v),
-        _ => None,
-    };
     let read_entries: &[(Record, Record)] = match read {
         Record::Map(read_entries) => read_entries,
         _ => &[],
     };
     let mut used = vec![false; read_entries.len()];
     let mut unmatched = Vec::new();
-    for &(key, child) in keyed {
-        let here = format!("{path}{}", key_label(key));
+    for &(key, was, child) in keyed {
+        let here = Path::Entry(path, key);
         let found = read_entries
             .iter()
             .enumerate()
@@ -442,21 +445,16 @@ fn walk_entries(
         match found {
             Some(index) => {
                 used[index] = true;
-                if let Some(was) = written_value(key) {
-                    walk(tree, child, was, &read_entries[index].1, &here, entries);
-                }
+                walk(tree, child, was, &read_entries[index].1, &here, entries);
             }
-            None => unmatched.push((key, here, child)),
+            None => unmatched.push((was, here, child)),
         }
     }
     let mut free = (0..read_entries.len()).filter(|index| !used[*index]);
-    for (key, here, child) in unmatched {
-        match (free.next(), written_value(key)) {
-            (Some(index), Some(was)) => {
-                walk(tree, child, was, &read_entries[index].1, &here, entries);
-            }
-            (Some(_), None) => {}
-            (None, _) => entries.push(entry(&here, ReportKind::Dropped)),
+    for (was, here, child) in unmatched {
+        match free.next() {
+            Some(index) => walk(tree, child, was, &read_entries[index].1, &here, entries),
+            None => entries.push(entry(&here.text(), ReportKind::Dropped)),
         }
     }
 }
@@ -465,25 +463,29 @@ fn walk_entries(
 fn walk_variant(
     tree: &Tree,
     child: usize,
-    written_name: &str,
     written: &Record,
     read: &Record,
-    path: &str,
+    path: &Path<'_>,
     entries: &mut Vec<ReportEntry>,
 ) {
     // What the variant carried in the save, in whichever form it was written.
-    let carried: Record = match written {
-        Record::Variant { payload, .. } => match payload {
-            VariantPayload::Unit => Record::Unit,
-            VariantPayload::Newtype(inner) => (**inner).clone(),
-            VariantPayload::Tuple(items) => Record::Seq(items.clone()),
-            VariantPayload::Struct(fields) => Record::Struct {
-                name: String::new(),
-                fields: fields.clone(),
-            },
+    let (written_name, carried) = match written {
+        Record::Variant {
+            variant, payload, ..
+        } => {
+            let carried = match payload {
+                VariantPayload::Unit => &Record::Unit,
+                VariantPayload::Newtype(inner) => inner,
+                VariantPayload::Tuple(_) | VariantPayload::Struct(_) => written,
+            };
+            (variant.as_str(), carried)
+        }
+        Record::Map(pairs) => match pairs.as_slice() {
+            [(Record::Str(name), value)] => (name.as_str(), value),
+            _ => return,
         },
-        Record::Map(pairs) if pairs.len() == 1 => pairs[0].1.clone(),
-        _ => Record::Unit,
+        Record::Str(name) => (name.as_str(), &Record::Unit),
+        _ => return,
     };
     let (name, payload) = match read {
         Record::Variant {
@@ -493,10 +495,10 @@ fn walk_variant(
         Record::Str(name) => (name.as_str(), None),
         _ => return,
     };
-    let here = join(path, name);
+    let here = Path::Field(path, name);
     if written_name != name {
         entries.push(entry(
-            &here,
+            &here.text(),
             ReportKind::Renamed {
                 from: written_name.to_owned(),
             },
@@ -504,12 +506,12 @@ fn walk_variant(
     }
     match payload {
         Some(VariantPayload::Newtype(inner)) => {
-            walk(tree, child, &carried, inner, &here, entries);
+            walk(tree, child, carried, inner, &here, entries);
         }
         Some(VariantPayload::Unit) | None => {
-            walk(tree, child, &carried, &Record::Unit, &here, entries);
+            walk(tree, child, carried, &Record::Unit, &here, entries);
         }
-        Some(_) => walk(tree, child, &carried, read, &here, entries),
+        Some(_) => walk(tree, child, carried, read, &here, entries),
     }
 }
 
@@ -522,22 +524,14 @@ fn walk_variant(
 /// read a struct, since a map has no fields to miss.
 fn walk_fields(
     tree: &Tree,
-    written: &[(&str, usize)],
+    written: &[(&str, &Record, usize)],
     declared: Option<&'static [&'static str]>,
-    saved: &Record,
     read: &Record,
-    path: &str,
+    path: &Path<'_>,
     entries: &mut Vec<ReportEntry>,
 ) {
-    let saved_fields = named(saved);
-    let saved_value = |name: &str| {
-        saved_fields
-            .iter()
-            .find(|(known, _)| *known == name)
-            .map(|(_, value)| *value)
-    };
     let read_fields = named(read);
-    let current: Vec<&str> = read_fields.iter().map(|(name, _)| *name).collect();
+    let has = |name: &str| read_fields.iter().any(|(known, _)| *known == name);
     let ignored = |node: usize| {
         tree.nodes
             .get(node)
@@ -545,49 +539,43 @@ fn walk_fields(
     };
 
     let mut filled: Vec<&str> = Vec::new();
-    let mut through_alias: Vec<(&str, usize)> = Vec::new();
-    for &(name, node) in written {
+    let mut through_alias = Vec::new();
+    for &(name, was, node) in written {
         if ignored(node) {
-            entries.push(entry(&join(path, name), ReportKind::Dropped));
-        } else if current.contains(&name) {
+            entries.push(entry(&Path::Field(path, name).text(), ReportKind::Dropped));
+        } else if has(name) {
             filled.push(name);
         } else {
-            through_alias.push((name, node));
+            through_alias.push((name, was, node));
         }
     }
 
     // A name read that pairs with no field the value still names has nothing
     // to be reported against, and lost nothing the reader did not note.
-    let mut renamed: Vec<(&str, &str, usize)> = Vec::new();
+    let mut renamed = Vec::new();
     if let Some(declared) = declared {
-        for (alias, node) in through_alias {
-            if let Some(field) =
-                owner_of(alias, saved_value(alias), declared, &read_fields, &filled)
-            {
+        for (alias, was, node) in through_alias {
+            if let Some(field) = owner_of(alias, was, declared, &read_fields, &filled) {
                 filled.push(field);
-                renamed.push((field, alias, node));
+                renamed.push((field, alias, was, node));
             }
         }
     }
 
     for (name, value) in &read_fields {
-        let here = join(path, name);
-        if let Some((_, alias, node)) = renamed.iter().find(|(field, _, _)| field == name) {
+        let here = Path::Field(path, name);
+        if let Some((_, alias, was, node)) = renamed.iter().find(|(field, ..)| field == name) {
             entries.push(entry(
-                &here,
+                &here.text(),
                 ReportKind::Renamed {
                     from: (*alias).to_owned(),
                 },
             ));
-            if let Some(was) = saved_value(alias) {
-                walk(tree, *node, was, value, &here, entries);
-            }
-        } else if let Some((_, node)) = written.iter().find(|(written, _)| written == name) {
-            if let Some(was) = saved_value(name) {
-                walk(tree, *node, was, value, &here, entries);
-            }
-        } else if declared.is_some() && !filled.contains(name) {
-            entries.push(entry(&here, ReportKind::Defaulted));
+            walk(tree, *node, was, value, &here, entries);
+        } else if let Some((_, was, node)) = written.iter().find(|(known, ..)| known == name) {
+            walk(tree, *node, was, value, &here, entries);
+        } else if declared.is_some() {
+            entries.push(entry(&here.text(), ReportKind::Defaulted));
         }
     }
 }
@@ -603,7 +591,7 @@ fn walk_fields(
 /// resembles is the owner.
 fn owner_of<'a>(
     alias: &str,
-    written: Option<&Record>,
+    written: &Record,
     declared: &[&str],
     fields: &[(&'a str, &Record)],
     filled: &[&str],
@@ -632,8 +620,7 @@ fn owner_of<'a>(
         [] => None,
         [only] => Some(only.0),
         several => {
-            let resembling = written
-                .and_then(|written| several.iter().find(|(_, value)| resembles(written, value)));
+            let resembling = several.iter().find(|(_, value)| resembles(written, value));
             Some(resembling.unwrap_or(&several[0]).0)
         }
     }

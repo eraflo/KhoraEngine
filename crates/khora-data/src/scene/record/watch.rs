@@ -17,25 +17,24 @@
 //! Guessed afterwards from the values, it would go wrong where it matters: a
 //! dropped `false` looks like a defaulted `false`.
 
-use super::{Record, ReportEntry};
+use super::ReportEntry;
 
 pub(super) use super::blind::Blind;
-pub(super) use super::tree::{Node, Tree};
+pub(super) use super::tree::Tree;
 
 /// How the reader got from a value to one inside it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(super) enum Step {
-    /// A struct field, by the name the save used.
-    Field(String),
+    /// A struct field, or a map entry's value under a string key, by its place there.
+    Field(usize),
     /// An element of a sequence.
     Index(usize),
-    /// A map entry's value, under a key that is not a string (a string key
-    /// steps as a `Field`).
-    Entry(Record),
+    /// A map entry's value, under a key that is not a string, by its place there.
+    Entry(usize),
     /// A map entry's key.
     KeyOf,
-    /// An enum variant, by the name the save used.
-    Variant(String),
+    /// What an enum variant carries.
+    Variant,
 }
 
 /// Something the reader did at one value.

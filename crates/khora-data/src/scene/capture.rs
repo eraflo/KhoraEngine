@@ -300,7 +300,11 @@ fn capture(
                     .map(|saved| saved.name().to_owned())
                     .collect(),
                 rows: page.rows,
-                columns: page.columns,
+                columns: page
+                    .columns
+                    .into_iter()
+                    .map(|c| c.into_iter().map(Into::into).collect())
+                    .collect(),
             })
             .collect(),
     })

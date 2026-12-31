@@ -168,7 +168,8 @@ fn replace_world_is_atomic() {
         .find(|page| page.rows.contains(&child))
         .expect("the child's components are recorded");
     page.components.push("NoSuchComponent".into());
-    page.columns.push(vec![Record::Unit; page.rows.len()]);
+    page.columns
+        .push(vec![Record::Unit.into(); page.rows.len()]);
     let unknown = scene_file(
         SCENE_FORMAT_VERSION,
         "KH_TEXT_V2",

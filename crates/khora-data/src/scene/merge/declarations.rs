@@ -48,7 +48,7 @@ impl ApartField {
             let columns = page.components.iter().zip(&mut page.columns);
             let columns = columns.filter(|(name, _)| **name == self.component);
             for cell in columns.flat_map(|(_, column)| column) {
-                match cell {
+                match &mut **cell {
                     Record::Struct { fields, .. } => {
                         fields.retain(|(name, _)| *name != self.name);
                     }

@@ -27,7 +27,8 @@ use crate::ecs::{EntityDirectory, Fates};
 use crate::scene::dormant::dormant_in;
 use crate::scene::entity_refs::{named_outside, refers_outside};
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
-use crate::scene::record::{Record, ReportEntry, ReportKind};
+use crate::scene::record::SharedRecord;
+use crate::scene::record::{ReportEntry, ReportKind};
 use crate::scene::save::sheet_without;
 use crate::scene::sheet::{about, named_by, refuse, same_components, Sheet, PARENT};
 use crate::scene::stamp::{remap_record, MEMBER};
@@ -289,7 +290,7 @@ fn waiting(
         let mut met = HashSet::new();
         while is_dropped(at) && met.insert(at) {
             let parent = held.get(&at).and_then(|held| component(held, PARENT));
-            let Some(parent) = parent.and_then(named_by) else {
+            let Some(parent) = parent.and_then(|it| named_by(it)) else {
                 return false;
             };
             at = parent;
@@ -314,7 +315,7 @@ fn tied_within(record: &SceneRecord, former: Option<&SceneRecord>) -> SceneRecor
     let mut pages = Pages::default();
     for id in &record.entities {
         let held = components.get(id).map(owned).unwrap_or_default();
-        let is_strange = |(name, value): &(String, Record)| {
+        let is_strange = |(name, value): &(String, SharedRecord)| {
             (name == PARENT || name == MEMBER) && refers_outside(value, &within)
         };
         let (strange, mut held): (Vec<_>, Vec<_>) = held.into_iter().partition(is_strange);

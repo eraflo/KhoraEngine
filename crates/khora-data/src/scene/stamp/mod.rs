@@ -21,7 +21,6 @@
 use std::collections::{HashMap, HashSet};
 
 use khora_core::asset::AssetUUID;
-use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
 use super::apply::LoadFailure;
@@ -30,14 +29,16 @@ use super::declared::described;
 use super::dormant::without_gaps;
 use super::entity_refs::parent_in;
 use super::pages::{components_of, owned, Pages};
-use super::record::{to_record, EntityRef, Record, ReferenceWriter, ReportEntry, ReportKind};
+use super::record::{Record, ReportEntry, ReportKind};
 use super::save::{about_what_loads, sheet_between};
 use super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::sheet::{about, named_by};
-use crate::ecs::{Imprint, Member, SerializableImprint, SerializableMember};
+use crate::scene::pages::OwnedComponents;
+use crate::scene::record::SharedRecord;
 
 mod catalog;
 mod claimed;
+mod expanding;
 mod follow;
 mod held_stamps;
 mod lacking;
@@ -53,19 +54,18 @@ mod stamp_asset;
 mod subtree;
 
 pub use catalog::StampCatalog;
-use claimed::Claimed;
+use expanding::{expand_in, stamp_under};
 pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
 pub use held_stamps::HeldStamps;
 pub(super) use lacking::{is_there, lacking, members_of, missing_among};
 pub use laying::{lay_stamp, lay_stamp_at};
-use loops::{hung_in, undo_moves};
 pub(super) use membership::laid_in;
 pub use membership::{detach_imprint, imprint_of};
 pub use overrides::{apply_to_stamp, apply_to_stamp_reporting, stamp_world, ImprintOf, StampApply};
-use rekey::{members, moved, moved_record, rekeyed};
+use rekey::{members, moved};
 pub(super) use rekey::{referring, remap_record};
 pub use revisions::StampRevisions;
-use siblings::{children_of, orders, restore};
+use siblings::{children_of, orders};
 pub(super) use sources::Without;
 use sources::{AsFiled, ReadOnce};
 pub use sources::{FrozenStamps, LaidStamps, StampLibrary};
@@ -151,33 +151,6 @@ fn read_stamp(
     Ok(record)
 }
 
-/// Writes every entity as the one it holds.
-struct Only(EntityRef);
-
-impl ReferenceWriter for Only {
-    fn write_entity(&mut self, _entity: EntityId) -> EntityRef {
-        self.0
-    }
-}
-
-fn link_to(stamp: AssetUUID) -> Record {
-    let link = SerializableImprint::from(Imprint { stamp });
-    to_record(&link, &mut Only(EntityRef::Outside)).unwrap_or(Record::Asset(stamp))
-}
-
-/// Returns the `Member` tying the stamp's own entity `slot` to the imprint rooted at `root`.
-fn tie_to(root: PersistentId, slot: PersistentId) -> Option<Record> {
-    let member = Member {
-        slot,
-        ..Member::default()
-    };
-    to_record(
-        &SerializableMember::from(member),
-        &mut Only(EntityRef::Id(root)),
-    )
-    .ok()
-}
-
 /// Returns the root a `Member` ties its entity to.
 pub(super) fn tied_to(member: &Record) -> Option<PersistentId> {
     let Record::Struct { fields, .. } = member else {
@@ -203,48 +176,7 @@ fn linked(value: &Record) -> Option<AssetUUID> {
     }
 }
 
-/// Returns `stamp` expanded as an unchanged imprint rooted at `root`.
-///
-/// The link is left off the root: it is the imprint's to carry.
-fn stamp_under(
-    stamp: AssetUUID,
-    root: PersistentId,
-    stamps: &dyn StampSource,
-    stack: &mut Stack,
-) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
-    let record = read_stamp(stamp, stamps, stack)?;
-    let stamp_root = record.entities[0];
-    let mut map: HashMap<PersistentId, PersistentId> = record
-        .entities
-        .iter()
-        .chain(record.pages.iter().flat_map(|page| page.rows.iter()))
-        .map(|id| (*id, rekeyed(*id, stamp_root, root)))
-        .collect();
-    stack.push(stamp);
-    let keyed = moved_record(&record, &mut map, stamps, stack)?;
-    let (expanded, report) = expand_in(&keyed, stamps, stack)?;
-    stack.pop();
-    let mut rows = rows_of(&expanded);
-    if let Some(components) = rows.get_mut(&root) {
-        components.retain(|(name, _)| name != LINK);
-    }
-    // Over whatever the file says: only where an entity is laid tells what
-    // imprint it is part of. A nested imprint wrote its own members' already.
-    for slot in &record.entities {
-        let components = rows.entry(map[slot]).or_default();
-        components.retain(|(name, _)| name != MEMBER);
-        if *slot != stamp_root {
-            let tie = tie_to(root, *slot);
-            components.extend(tie.map(|tie| (MEMBER.to_owned(), tie)));
-        }
-    }
-    Ok((
-        record_from(expanded.entities.clone(), rows, &[&expanded]),
-        report,
-    ))
-}
-
-fn rows_of(record: &SceneRecord) -> HashMap<PersistentId, Vec<(String, Record)>> {
+fn rows_of(record: &SceneRecord) -> HashMap<PersistentId, OwnedComponents> {
     components_of(record)
         .into_iter()
         .map(|(id, components)| (id, owned(&components)))
@@ -256,7 +188,7 @@ fn rows_of(record: &SceneRecord) -> HashMap<PersistentId, Vec<(String, Record)>>
 /// Script-declared components are described as the records in `from` describe them.
 fn record_from(
     entities: Vec<PersistentId>,
-    mut rows: HashMap<PersistentId, Vec<(String, Record)>>,
+    mut rows: HashMap<PersistentId, OwnedComponents>,
     from: &[&SceneRecord],
 ) -> SceneRecord {
     let mut pages = Pages::default();
@@ -273,113 +205,6 @@ fn record_from(
         entities,
         pages: pages.pages,
         imprints: Vec::new(),
-    }
-}
-
-/// Returns `record` with its imprints expanded, and what the merges left out.
-fn expand_in(
-    record: &SceneRecord,
-    stamps: &dyn StampSource,
-    stack: &mut Stack,
-) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
-    if record.imprints.is_empty() {
-        return Ok((record.clone(), Vec::new()));
-    }
-    let mut rows = rows_of(record);
-    let mut laid_out: HashMap<PersistentId, Vec<PersistentId>> = HashMap::new();
-    let mut report = Vec::new();
-    let mut sources = Vec::new();
-    let mut newer = Vec::new();
-    // What each member an imprint moved hangs from in its stamp.
-    let mut hung = HashMap::new();
-    let mut stamped = Vec::with_capacity(record.imprints.len());
-    for imprint in &record.imprints {
-        let (base, inside) = stamp_under(imprint.stamp, imprint.root, stamps, stack)?;
-        report.extend(inside);
-        stamped.push((imprint, base));
-    }
-    let mut claimed = Claimed::of(record, &stamped);
-    for (imprint, base) in stamped {
-        if claimed.takes(imprint, &mut report) {
-            continue;
-        }
-        // Read as the record linking to it declares its components: that
-        // record's declarations describe every cell once expanded.
-        let (base, rekinded) = super::asset_kinds::read_as(base, &record.declared);
-        let (composed, left_out) = imprint.sheet.read_over(&base, &[])?;
-        report.extend(rekinded);
-        report.extend(left_out);
-        hung.extend(hung_in(&base, &imprint.sheet));
-        let mut members = rows_of(&composed);
-        if !claimed.is_empty() {
-            let before = rows_of(&base);
-            claimed.give_way(imprint.root, &mut rows, [&before, &members], &mut report);
-        }
-        sources.push(base);
-        // One whose sheet is newer than its stamp describes the others' cells too.
-        let from = if imprint.sheet.redeclared.is_empty() {
-            &mut sources
-        } else {
-            &mut newer
-        };
-        from.push(composed.clone());
-        let root = members.entry(imprint.root).or_default();
-        root.retain(|(name, _)| name != LINK);
-        root.push((LINK.to_owned(), link_to(imprint.stamp)));
-        rows.extend(members);
-        laid_out.insert(imprint.root, composed.entities);
-    }
-
-    let mut entities = Vec::new();
-    let mut seen = HashSet::new();
-    for id in claimed.left_of(record) {
-        lay(id, &mut laid_out, &mut seen, &mut entities);
-    }
-    for imprint in &record.imprints {
-        if claimed.has(imprint.root) {
-            continue;
-        }
-        lay(imprint.root, &mut laid_out, &mut seen, &mut entities);
-    }
-    undo_moves(&entities, &mut rows, &hung, &mut report);
-    // Where an imprint's entities sit among others' children: the author's
-    // own children of a member, a member moved under an entity of the scene.
-    let placed = record.imprints.iter().map(|imprint| &imprint.sheet.orders);
-    restore(&mut entities, &rows, placed.flatten());
-    // The record being opened last: its declarations win, every cell saying
-    // what it holds whichever its stamp was saved under.
-    sources.append(&mut newer);
-    sources.push(record.clone());
-    let sources: Vec<&SceneRecord> = sources.iter().collect();
-    Ok((record_from(entities, rows, &sources), report))
-}
-
-/// Lays `id`'s imprint out where its root stands, into `entities`.
-///
-/// An imprint whose layout names another's root lays that one out there too.
-fn lay(
-    id: PersistentId,
-    laid_out: &mut HashMap<PersistentId, Vec<PersistentId>>,
-    seen: &mut HashSet<PersistentId>,
-    entities: &mut Vec<PersistentId>,
-) {
-    match laid_out.remove(&id) {
-        Some(layout) => {
-            for each in layout {
-                if each == id {
-                    if seen.insert(id) {
-                        entities.push(id);
-                    }
-                } else {
-                    lay(each, laid_out, seen, entities);
-                }
-            }
-        }
-        None => {
-            if seen.insert(id) {
-                entities.push(id);
-            }
-        }
     }
 }
 
@@ -537,7 +362,7 @@ pub fn collapse_reporting(
                 continue;
             }
         };
-        let mut now: HashMap<PersistentId, Vec<(String, Record)>> = copy
+        let mut now: HashMap<PersistentId, OwnedComponents> = copy
             .members
             .iter()
             .filter_map(|id| rows.get(id).map(|components| (*id, components.clone())))
@@ -584,7 +409,7 @@ pub fn collapse_reporting(
         .filter(|id| roots.contains(id) || !taken.contains(id))
         .copied()
         .collect();
-    let plain: HashMap<PersistentId, Vec<(String, Record)>> = rows
+    let plain: HashMap<PersistentId, OwnedComponents> = rows
         .into_iter()
         .filter(|(id, _)| !taken.contains(id))
         .collect();
@@ -594,7 +419,7 @@ pub fn collapse_reporting(
 }
 
 /// Takes off the `Member` of each entity tied to a root `rows` holds no imprint at.
-fn untie_strangers(rows: &mut HashMap<PersistentId, Vec<(String, Record)>>) {
+fn untie_strangers(rows: &mut HashMap<PersistentId, OwnedComponents>) {
     let roots: HashSet<PersistentId> = rows
         .iter()
         .filter(|(_, held)| link_of(held).is_some())
@@ -624,7 +449,7 @@ struct Copy {
 }
 
 /// Returns the stamp an entity holding `components` links to, if it is an imprint's root.
-fn link_of(components: &[(String, Record)]) -> Option<AssetUUID> {
+fn link_of(components: &[(String, SharedRecord)]) -> Option<AssetUUID> {
     let (_, link) = components.iter().find(|(name, _)| name == LINK)?;
     linked(link)
 }

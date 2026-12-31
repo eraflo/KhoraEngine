@@ -48,7 +48,7 @@ fn the_deepest_value_decodes_on_a_one_mib_stack() {
         pages: vec![PageRecord {
             components: vec!["Transform".into()],
             rows: vec![PersistentId::authored(7)],
-            columns: vec![vec![nested(128)]],
+            columns: vec![vec![nested(128).into()]],
         }],
         declared: Vec::new(),
     };
@@ -77,7 +77,7 @@ fn one_level_past_the_bound_is_refused_in_text_too() {
         pages: vec![PageRecord {
             components: vec!["Transform".into()],
             rows: vec![PersistentId::authored(7)],
-            columns: vec![vec![nested(129)]],
+            columns: vec![vec![nested(129).into()]],
         }],
         declared: Vec::new(),
     };

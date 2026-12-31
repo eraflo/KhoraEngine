@@ -155,7 +155,7 @@ impl ZoneLevel {
     ) -> SceneRecord {
         let mut children: HashMap<PersistentId, Vec<PersistentId>> = HashMap::new();
         for (id, components) in components_of(&self.record) {
-            let parent = component(&components, PARENT).and_then(named_by);
+            let parent = component(&components, PARENT).and_then(|it| named_by(it));
             // A traveller goes its own way, whatever it hangs from.
             if let Some(parent) = parent.filter(|_| self.travelling.get(&id) != Some(&id)) {
                 children.entry(parent).or_default().push(id);

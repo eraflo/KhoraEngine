@@ -25,8 +25,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use khora_core::asset::AssetUUID;
 
 use super::declared::DeclaredRecord;
-use super::record::Record;
 use super::sheet::Sheet;
+use crate::scene::record::SharedRecord;
 
 /// Everything a scene, a stamp or a save holds.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -109,7 +109,7 @@ pub struct PageRecord {
     pub rows: Vec<PersistentId>,
     /// One column per component, in the order of `components`; each holds
     /// one value per row.
-    pub columns: Vec<Vec<Record>>,
+    pub columns: Vec<Vec<SharedRecord>>,
 }
 
 impl Serialize for PageRecord {
@@ -196,7 +196,7 @@ pub(super) fn plain_record<'de, D: Deserializer<'de>>(
 }
 
 /// A page's columns read back in the order the file lists them.
-struct RawColumns(Vec<(String, Vec<Record>)>);
+struct RawColumns(Vec<(String, Vec<SharedRecord>)>);
 
 impl<'de> Deserialize<'de> for RawColumns {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -210,9 +210,9 @@ impl<'de> Deserialize<'de> for RawColumns {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<RawColumns, A::Error> {
-                let mut columns: Vec<(String, Vec<Record>)> =
+                let mut columns: Vec<(String, Vec<SharedRecord>)> =
                     Vec::with_capacity(map.size_hint().unwrap_or(0).min(256));
-                while let Some((name, column)) = map.next_entry::<String, Vec<Record>>()? {
+                while let Some((name, column)) = map.next_entry::<String, Vec<SharedRecord>>()? {
                     if columns.iter().any(|(known, _)| *known == name) {
                         return Err(de::Error::custom(format!(
                             "component `{name}` appears twice in one page"

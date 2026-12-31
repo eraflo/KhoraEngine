@@ -77,7 +77,7 @@ fn holding(entity: PersistentId, component: &str, cell: Record) -> SceneRecord {
         pages: vec![PageRecord {
             components: vec![component.to_owned()],
             rows: vec![entity],
-            columns: vec![vec![cell]],
+            columns: vec![vec![cell.into()]],
         }],
         ..SceneRecord::default()
     }

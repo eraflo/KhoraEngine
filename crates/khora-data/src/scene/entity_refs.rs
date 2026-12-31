@@ -21,6 +21,7 @@ use khora_core::ecs::PersistentId;
 use super::record::Record;
 use super::scene_record::SceneRecord;
 use super::sheet::Sheet;
+use crate::scene::record::SharedRecord;
 
 /// Adds to `found` every entity `value` refers to.
 fn entities_in(value: &Record, found: &mut HashSet<PersistentId>) {
@@ -106,7 +107,7 @@ pub(crate) fn with_named(record: &SceneRecord) -> Vec<PersistentId> {
 }
 
 /// Returns the entity an entity's `Parent` names, if it has one.
-pub(crate) fn parent_in(components: &[(String, Record)]) -> Option<PersistentId> {
+pub(crate) fn parent_in(components: &[(String, SharedRecord)]) -> Option<PersistentId> {
     let (_, parent) = components.iter().find(|(name, _)| name == "Parent")?;
     let mut found = HashSet::new();
     entities_in(parent, &mut found);

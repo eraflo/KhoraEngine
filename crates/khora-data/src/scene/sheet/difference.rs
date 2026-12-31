@@ -31,6 +31,7 @@ use crate::scene::capture::SaveError;
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared::{described, DeclaredRecord};
 use crate::scene::entity_refs::refers;
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::Pages;
 use crate::scene::record::{same, EntityRef, Record};
 use crate::scene::scene_record::SceneRecord;
@@ -89,7 +90,13 @@ impl Sheet {
         for id in &entities {
             let held = now.components(*id)?;
             if !in_level.contains(id) {
-                drawn.push(*id, held.into_iter().map(owned).collect());
+                drawn.push(
+                    *id,
+                    held.into_iter()
+                        .map(owned)
+                        .map(|(n, v)| (n, v.into()))
+                        .collect(),
+                );
                 continue;
             }
             let was = below.components(*id)?;
@@ -118,10 +125,22 @@ impl Sheet {
                 }
             }
             if !given.is_empty() {
-                added.push(*id, given);
+                added.push(
+                    *id,
+                    given
+                        .into_iter()
+                        .map(|(n, v): (String, Record)| (n, v.into()))
+                        .collect(),
+                );
             }
             if !checked.is_empty() {
-                witnesses.push(*id, checked);
+                witnesses.push(
+                    *id,
+                    checked
+                        .into_iter()
+                        .map(|(n, v): (String, Record)| (n, v.into()))
+                        .collect(),
+                );
             }
         }
 
@@ -256,7 +275,7 @@ struct Part {
 }
 
 impl Part {
-    fn push(&mut self, id: PersistentId, components: Vec<(String, Record)>) {
+    fn push(&mut self, id: PersistentId, components: OwnedComponents) {
         self.entities.push(id);
         self.pages.push(id, components);
     }

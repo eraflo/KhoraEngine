@@ -120,10 +120,7 @@ impl<'a, 'c, 'r> Reader<'a, 'c, 'r> {
         payload: Payload<'a>,
         visitor: V,
     ) -> Result<V::Value, RecordError> {
-        let node = self
-            .cx
-            .watch
-            .child(self.node, Step::Variant(name.to_owned()));
+        let node = self.cx.watch.child(self.node, Step::Variant);
         visitor.visit_enum(Variant {
             name,
             payload,

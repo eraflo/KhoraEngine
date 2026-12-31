@@ -402,7 +402,7 @@ fn horned(record: &SceneRecord) -> SceneRecord {
     });
     let mut found = 0;
     for cell in cells {
-        let Record::Struct { fields, .. } = cell else {
+        let Record::Struct { fields, .. } = &mut **cell else {
             panic!("a struct, not {cell:?}");
         };
         let form = fields.iter_mut().find(|(name, _)| name == "form");
@@ -461,7 +461,7 @@ fn herd(horns: i64) -> SceneRecord {
             .position(|name| name == "MergeHerd")?;
         page.columns[at].first_mut()
     });
-    let Some(Record::Struct { fields, .. }) = cell else {
+    let Some(Record::Struct { fields, .. }) = cell.map(|cell| &mut **cell) else {
         panic!("no herd");
     };
     let Record::Seq(beasts) = &mut fields[0].1 else {

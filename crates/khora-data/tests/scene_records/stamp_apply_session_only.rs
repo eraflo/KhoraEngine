@@ -168,7 +168,7 @@ fn applying_an_authored_field_beside_a_made_one_writes_it() {
     .unwrap_or_else(|e| panic!("applying the authored `mesh` alone was refused: {e}"));
 
     let (page, column, row) = slot_of(&applied, lid_id, "Rigging").expect("the lid is rigged");
-    let mesh = match &applied.pages[page].columns[column][row] {
+    let mesh = match &*applied.pages[page].columns[column][row] {
         Record::Struct { fields, .. } => fields
             .iter()
             .find_map(|(name, value)| (name == "mesh").then_some(value))

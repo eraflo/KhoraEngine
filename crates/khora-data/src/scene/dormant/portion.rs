@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, HashSet};
 use khora_core::ecs::PersistentId;
 
 use crate::scene::declared::{described, DeclaredRecord};
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, owned, Pages};
-use crate::scene::record::Record;
 use crate::scene::sheet::{named_by, Redeclared, RemovedComponents, Sheet, TraitColumn, PARENT};
 use crate::scene::zone::joined;
 use crate::scene::{SaveRecord, SceneRecord};
@@ -218,7 +218,7 @@ pub(super) fn forget_the_parent(sheet: &mut Sheet, id: PersistentId) {
 }
 
 /// Has `record` hold `components` for `id`, listed last when it was not.
-pub(super) fn give(record: &mut SceneRecord, id: PersistentId, components: Vec<(String, Record)>) {
+pub(super) fn give(record: &mut SceneRecord, id: PersistentId, components: OwnedComponents) {
     let mut held = components_of(record);
     let mut given = held
         .remove(&id)

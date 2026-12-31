@@ -32,7 +32,9 @@ use crate::scene::component_registration::{registration_named, Kept};
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared_cells::conform;
 use crate::scene::entity_refs::with_named;
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, Components, Pages};
+use crate::scene::record::SharedRecord;
 use crate::scene::record::{Record, ReportEntry, ReportKind};
 use crate::scene::retired::is_retired;
 use crate::scene::save::{about_what_loads, as_held};
@@ -61,19 +63,32 @@ impl Sheet {
         below: &SceneRecord,
         outside: &[PersistentId],
     ) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
-        let standing = self.standing_over(&below.declared);
         let among = [&*below.entities, outside].concat();
-        let (mut below, of_level) = as_held(below, among, Kept::Scene, &[])?;
+        let (mut held, said) = as_held(below, among, Kept::Scene, &[])?;
         if !outside.is_empty() {
             let outside: HashSet<&PersistentId> = outside.iter().collect();
-            below.entities.retain(|id| !outside.contains(id));
+            held.entities.retain(|id| !outside.contains(id));
         }
+        self.over_held(held, said.entries)
+    }
+
+    /// Does [`read_over`](Self::read_over) for a level already read, `of_level` being what
+    /// that adapted.
+    ///
+    /// # Errors
+    /// The sheet cannot be read.
+    pub(in crate::scene) fn over_held(
+        &self,
+        mut below: SceneRecord,
+        of_level: Vec<ReportEntry>,
+    ) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
+        let standing = self.standing_over(&below.declared);
         conform(&mut below, &standing);
         let (sheet, of_sheet) = self.as_read(&mut below, &standing)?;
         let (record, disagreed) = sheet.over(&below);
         // The load of the record says these, where they land: a value one of
         // the two holds broken may be mended by the other.
-        let said = of_level.entries.into_iter().chain(of_sheet);
+        let said = of_level.into_iter().chain(of_sheet);
         let said = said.filter(|entry| {
             entry.kind != ReportKind::DeadReference
                 && !matches!(entry.kind, ReportKind::Unusable { .. })
@@ -269,7 +284,7 @@ fn read_values(
         for page in pages {
             for (name, column) in page.components.iter().zip(page.columns) {
                 let owners = page.rows.iter().map(|id| (*id, name.clone()));
-                values.extend(owners.zip(column));
+                values.extend(owners.zip(column.into_iter().map(SharedRecord::into_record)));
             }
         }
         Ok::<_, LoadFailure>((values, said, gone))
@@ -395,7 +410,7 @@ fn mended(
     is_kept: impl Fn(&Row) -> bool,
 ) -> SceneRecord {
     let mut entities: Vec<PersistentId> = Vec::new();
-    let mut components: HashMap<PersistentId, Vec<(String, Record)>> = HashMap::new();
+    let mut components: HashMap<PersistentId, OwnedComponents> = HashMap::new();
     for (at, column) in columns.iter().enumerate() {
         for (id, value) in column.rows.iter().zip(held(column)) {
             if !is_kept(&(at, *id)) {

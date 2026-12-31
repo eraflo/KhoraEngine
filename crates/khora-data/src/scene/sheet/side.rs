@@ -79,7 +79,7 @@ impl Side for RecordSide<'_> {
     fn components(&mut self, id: PersistentId) -> Result<Held<'_>, Infallible> {
         let held = self.components.get(&id).into_iter().flatten();
         Ok(held
-            .map(|(name, value)| (*name, Cow::Borrowed(*value)))
+            .map(|(name, value)| (*name, Cow::Borrowed(&***value)))
             .collect())
     }
 

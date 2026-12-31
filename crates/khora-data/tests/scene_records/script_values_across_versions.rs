@@ -185,7 +185,7 @@ fn written(value: ScriptValue) -> Record {
         let at = page.components.iter().position(|name| name == GUARD)?;
         page.columns[at].first()
     });
-    match page {
+    match page.map(|cell| &**cell) {
         Some(Record::Struct { fields, .. }) => fields[0].1.clone(),
         other => panic!("a guard is a struct, not {other:?}"),
     }
@@ -201,7 +201,7 @@ fn damage(record: &mut SceneRecord, of: PersistentId, name: &str, value: ScriptV
         let Some(row) = page.rows.iter().position(|id| *id == of) else {
             continue;
         };
-        let Record::Struct { fields, .. } = &mut page.columns[at][row] else {
+        let Record::Struct { fields, .. } = &mut *page.columns[at][row] else {
             panic!("a guard is a struct");
         };
         let field = fields.iter_mut().find(|(known, _)| known == name);
@@ -218,7 +218,7 @@ fn names_of(record: &SceneRecord, of: PersistentId) -> HashSet<&str> {
         let row = page.rows.iter().position(|id| *id == of)?;
         Some(&page.columns[at][row])
     });
-    match cell {
+    match cell.map(|cell| &**cell) {
         Some(Record::Struct { fields, .. }) => fields.iter().map(|(name, _)| &**name).collect(),
         other => panic!("a guard is a struct, not {other:?}"),
     }

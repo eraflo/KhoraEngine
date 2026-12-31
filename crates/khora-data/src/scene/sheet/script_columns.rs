@@ -211,7 +211,7 @@ fn fields_mut<'l>(
             .position(|name| *name == column.component)?;
         Some((*page, *row, at))
     })?;
-    match level.pages[page].columns[at].get_mut(row)? {
+    match &mut **level.pages[page].columns[at].get_mut(row)? {
         Record::Struct { fields, .. } => Some(fields),
         _ => None,
     }

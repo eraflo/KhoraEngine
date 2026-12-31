@@ -51,11 +51,8 @@ impl<'de> MapAccess<'de> for OneVariant<'_, '_, '_> {
         &mut self,
         seed: V,
     ) -> Result<V::Value, RecordError> {
-        let name = self.name.take().unwrap_or_default();
-        let node = self
-            .cx
-            .watch
-            .child(self.node, Step::Variant(name.to_owned()));
+        self.name = None;
+        let node = self.cx.watch.child(self.node, Step::Variant);
         seed.deserialize(PayloadReader {
             payload: self.payload,
             cx: &mut *self.cx,

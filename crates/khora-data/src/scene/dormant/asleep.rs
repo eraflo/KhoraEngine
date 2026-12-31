@@ -26,10 +26,10 @@ use super::{keeper_of, Needs, DORMANT};
 use crate::ecs::{Dormant, SerializableDormant, SerializableTraveller, Traveller};
 use crate::scene::declared::described;
 use crate::scene::entity_refs::named_in;
+use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
-use crate::scene::record::{
-    to_record, EntityRef, Record, ReferenceWriter, ReportEntry, ReportKind,
-};
+use crate::scene::record::SharedRecord;
+use crate::scene::record::{to_record, EntityRef, ReferenceWriter, ReportEntry, ReportKind};
 use crate::scene::sheet::{about, parent_to, ChildOrder, RemovedComponents, Sheet, PARENT};
 use crate::scene::zone::TRAVELLER;
 use crate::scene::{
@@ -95,7 +95,7 @@ pub(in crate::scene) fn lull(
 
     let held = components_of(below);
     let mut report = Vec::new();
-    let mut bare: HashMap<PersistentId, Vec<(String, Record)>> = HashMap::new();
+    let mut bare: HashMap<PersistentId, OwnedComponents> = HashMap::new();
     for id in entities.iter().filter(|id| asleep.contains_key(id)) {
         let needs = &asleep[id];
         let mut portion = portions.remove(id).unwrap_or_default();
@@ -156,12 +156,14 @@ fn traveller_of(
     id: PersistentId,
     portion: &SaveRecord,
     held: &HashMap<PersistentId, Components<'_>>,
-) -> Option<(String, Record)> {
+) -> Option<(String, SharedRecord)> {
     let mut outlines = portion.outlines.iter();
     let named = outlines.find_map(|outline| outline.traveller.clone());
     let value = named.and_then(|name| {
         let traveller = SerializableTraveller::from(Traveller { name });
-        to_record(&traveller, &mut Listed(&[])).ok()
+        to_record(&traveller, &mut Listed(&[]))
+            .ok()
+            .map(SharedRecord::from)
     });
     let given = [&portion.sheet.drawn, &portion.sheet.added].map(components_of);
     let given = given.iter().chain([held]);
@@ -207,7 +209,7 @@ fn dormant(
     place: Option<ZoneId>,
     needs: &Needs,
     portion: &SaveRecord,
-) -> Result<(String, Record), LoadFailure> {
+) -> Result<(String, SharedRecord), LoadFailure> {
     let sheets = portion.imprints.iter().map(|imprint| &imprint.sheet);
     let sheets = sheets.chain([&portion.sheet]);
     let named: HashSet<PersistentId> = sheets.flat_map(named_in).collect();
@@ -227,14 +229,14 @@ fn dormant(
     };
     let written = to_record(&SerializableDormant::from(dormant), &mut Listed(&named));
     let written = written.map_err(|error| LoadFailure::new(error.to_string()))?;
-    Ok((DORMANT.to_owned(), written))
+    Ok((DORMANT.to_owned(), written.into()))
 }
 
 /// Returns `entities`, each holding what `bare` has for it, else what `record` does.
 fn holding(
     record: &SceneRecord,
     entities: Vec<PersistentId>,
-    bare: &mut HashMap<PersistentId, Vec<(String, Record)>>,
+    bare: &mut HashMap<PersistentId, OwnedComponents>,
 ) -> SceneRecord {
     let held = components_of(record);
     let mut pages = Pages::default();

@@ -510,7 +510,7 @@ fn written_before_the_field(
         let Some(row) = page.rows.iter().position(|id| *id == entity) else {
             continue;
         };
-        if let Record::Struct { fields, .. } = &mut page.columns[column][row] {
+        if let Record::Struct { fields, .. } = &mut *page.columns[column][row] {
             let before = fields.len();
             fields.retain(|(name, _)| name != field);
             taken |= fields.len() != before;

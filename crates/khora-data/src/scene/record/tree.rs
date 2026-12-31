@@ -20,7 +20,11 @@ use super::watch::{Event, Step, Watcher};
 #[derive(Debug, Default)]
 pub(super) struct Node {
     pub events: Vec<Event>,
-    pub children: Vec<(Step, usize)>,
+    /// How it was reached from the value around it.
+    step: Option<Step>,
+    first_child: Option<usize>,
+    last_child: Option<usize>,
+    next: Option<usize>,
 }
 
 /// The whole read, as a tree rooted at node 0.
@@ -35,14 +39,29 @@ impl Tree {
             nodes: vec![Node::default()],
         }
     }
+
+    /// Returns the values the reader went to from `node`, in order, each with its step.
+    pub fn children(&self, node: usize) -> impl Iterator<Item = (Step, usize)> + '_ {
+        let at = |index: usize| self.nodes.get(index);
+        let first = at(node).and_then(|node| node.first_child);
+        let all = std::iter::successors(first, move |index| at(*index)?.next);
+        all.filter_map(move |index| Some((at(index)?.step?, index)))
+    }
 }
 
 impl Watcher for Tree {
     fn child(&mut self, parent: usize, step: Step) -> usize {
         let id = self.nodes.len();
-        self.nodes.push(Node::default());
-        if let Some(node) = self.nodes.get_mut(parent) {
-            node.children.push((step, id));
+        self.nodes.push(Node {
+            step: Some(step),
+            ..Node::default()
+        });
+        let Some(node) = self.nodes.get_mut(parent) else {
+            return id;
+        };
+        node.first_child.get_or_insert(id);
+        if let Some(before) = node.last_child.replace(id) {
+            self.nodes[before].next = Some(id);
         }
         id
     }

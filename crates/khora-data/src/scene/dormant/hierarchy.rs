@@ -80,7 +80,7 @@ impl Hierarchy {
     /// Notes whom each entity of `record` hangs from.
     pub(super) fn note_parents(&mut self, record: &SceneRecord) {
         for (id, components) in components_of(record) {
-            let parent = component(&components, PARENT).and_then(named_by);
+            let parent = component(&components, PARENT).and_then(|it| named_by(it));
             self.parents.extend(parent.map(|parent| (id, parent)));
         }
     }

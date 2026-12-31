@@ -180,7 +180,7 @@ fn hanging(hung: &[(u64, u64)]) -> SceneRecord {
     SceneRecord {
         pages: vec![PageRecord {
             components: vec!["Parent".to_owned()],
-            columns: vec![hung.iter().map(parent).collect()],
+            columns: vec![hung.iter().map(|it| parent(it).into()).collect()],
             rows: entities.clone(),
         }],
         entities,

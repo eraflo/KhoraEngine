@@ -318,7 +318,8 @@ only copy; the editor's Play and Stop lay a checkpoint instead.
 only then does `Prepared::commit(world, Identity::Keep | Fresh)` add. One path: values staged in file order → pages built from
 the components alone (`scene/prepared.rs` `Rows::on_pages`, `ecs/loose/`), where the load is prepared when it is prepared without the world → landed whole
 (`ecs/world/landing.rs`, which `put_zone_in` shares): a page goes in as it is, or its columns move to the end of the one already there. No value is cloned, no
-migration, no orphan rows; 10,000 entities take about 1.5 ms of the frame. `Prepared::abandon` returns the reserved ids. Unknown name → whole load fails, unless the
+migration, no orphan rows; 10,000 entities take about 1.5 ms of the frame. A record's cells are `SharedRecord` (one value its copies share until one writes it): clone a record freely, never rebuild its values
+to pass them on. `expand` lays and reads each stamp once (`stamp/expanding.rs` `Laid`), then re-keys it per imprint. `Prepared::abandon` returns the reserved ids. Unknown name → whole load fails, unless the
 name is `formerly` of a type (reported `Renamed`), declared retired (reported `Retired`), or described by the
 record's own `declared` table — then read onto the world's declaration by name (`Defaulted`/`Dropped`/`Widened`),
 or registered from the file at `commit`. A file declaration named like a Rust component fails the load. The

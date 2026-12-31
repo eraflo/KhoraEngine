@@ -61,6 +61,28 @@ the link already says it.
 no edit of the stamp reaches them. Only a whole imprint is detached, not one that is
 part of another; an imprint inside the one detached goes on alone.
 
+### A stamp is read once
+
+A level may hold a thousand imprints of one stamp. The stamp is laid out and its values
+read a single time, under its own root; each imprint then takes that same result with other
+ids, and its differences go over it. What changes from one imprint to the next is only who
+is who.
+
+Written down: let *L(S, r)* be the stamp *S* laid under the root *r*, *s* the stamp's own
+root, and *φ* the renaming that sends *s* to *r*, each other entity from `within(s, i)` to
+`within(r, i)`, and the members of a nested imprint along with its root. Then
+
+> *L(S, r)* = *φ*( *L(S, s)* )
+
+*Why.* Laying and reading use an id only to tell whether two are the same, and *φ* never
+sends two ids to one. Renaming before or after therefore gives the same entities, the same
+values and the same report, each under its new name.
+
+*It costs what differs.* Reading a value costs far more than renaming it, and most values
+name no entity: every imprint shares those, uncopied. For *n* imprints of a stamp of *m*
+values, *m* values are read instead of *n* × *m*. What an imprint changed is still read for
+each.
+
 ## An edited stamp reaches its imprints
 
 Save a stamp while a scene that uses it is open, or running, and its imprints follow.

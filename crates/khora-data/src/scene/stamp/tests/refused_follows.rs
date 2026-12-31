@@ -245,7 +245,7 @@ fn with_a_damaged_value(record: &SceneRecord) -> SceneRecord {
         let named = page.components.iter().position(|name| name == "Name");
         let row = page.rows.iter().position(|part| *part == id(2));
         if let (Some(column), Some(row)) = (named, row) {
-            page.columns[column][row] = crate::scene::record::Record::Bool(true);
+            page.columns[column][row] = crate::scene::record::Record::Bool(true).into();
         }
     }
     record

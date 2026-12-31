@@ -66,7 +66,7 @@ fn cell(record: &SceneRecord, n: u64, component: &str) -> (usize, usize, usize) 
 /// `record` with a pose of entity `n` that does not read.
 fn damaged(mut record: SceneRecord, n: u64) -> SceneRecord {
     let (page, column, row) = cell(&record, n, "Transform");
-    record.pages[page].columns[column][row] = Record::Str("no pose".to_owned());
+    record.pages[page].columns[column][row] = Record::Str("no pose".to_owned()).into();
     record
 }
 

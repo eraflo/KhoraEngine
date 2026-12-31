@@ -38,6 +38,7 @@ mod report_display;
 mod resolution;
 mod round_trip;
 mod self_describing;
+mod shared;
 mod widening;
 
 /// An entity at `index`, `generation`.

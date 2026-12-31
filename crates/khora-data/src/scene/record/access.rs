@@ -29,8 +29,8 @@ pub(super) use super::one_variant::OneVariant;
 
 /// The named fields of a struct, presented as a map keyed by name.
 pub(super) struct Fields<'a, 'c, 'r> {
-    fields: std::slice::Iter<'a, (String, Record)>,
-    value: Option<(&'a str, &'a Record)>,
+    fields: std::iter::Enumerate<std::slice::Iter<'a, (String, Record)>>,
+    value: Option<(usize, &'a Record)>,
     cx: &'c mut Cx<'r>,
     node: usize,
 }
@@ -38,7 +38,7 @@ pub(super) struct Fields<'a, 'c, 'r> {
 impl<'a, 'c, 'r> Fields<'a, 'c, 'r> {
     pub(super) fn new(fields: &'a [(String, Record)], cx: &'c mut Cx<'r>, node: usize) -> Self {
         Self {
-            fields: fields.iter(),
+            fields: fields.iter().enumerate(),
             value: None,
             cx,
             node,
@@ -54,8 +54,8 @@ impl<'de> MapAccess<'de> for Fields<'_, '_, '_> {
         seed: K,
     ) -> Result<Option<K::Value>, RecordError> {
         match self.fields.next() {
-            Some((name, value)) => {
-                self.value = Some((name, value));
+            Some((index, (name, value))) => {
+                self.value = Some((index, value));
                 let key: StrDeserializer<'_, RecordError> = name.as_str().into_deserializer();
                 seed.deserialize(key).map(Some)
             }
@@ -67,11 +67,11 @@ impl<'de> MapAccess<'de> for Fields<'_, '_, '_> {
         &mut self,
         seed: V,
     ) -> Result<V::Value, RecordError> {
-        let (name, record) = self
+        let (index, record) = self
             .value
             .take()
             .ok_or_else(|| RecordError("a field value was read before its name".to_owned()))?;
-        let node = self.cx.watch.child(self.node, Step::Field(name.to_owned()));
+        let node = self.cx.watch.child(self.node, Step::Field(index));
         seed.deserialize(Reader {
             record,
             cx: &mut *self.cx,
@@ -86,8 +86,8 @@ impl<'de> MapAccess<'de> for Fields<'_, '_, '_> {
 
 /// The entries of a map, keys and values both records.
 pub(super) struct Entries<'a, 'c, 'r> {
-    entries: std::slice::Iter<'a, (Record, Record)>,
-    value: Option<(&'a Record, &'a Record)>,
+    entries: std::iter::Enumerate<std::slice::Iter<'a, (Record, Record)>>,
+    value: Option<(usize, &'a (Record, Record))>,
     cx: &'c mut Cx<'r>,
     node: usize,
 }
@@ -95,7 +95,7 @@ pub(super) struct Entries<'a, 'c, 'r> {
 impl<'a, 'c, 'r> Entries<'a, 'c, 'r> {
     pub(super) fn new(entries: &'a [(Record, Record)], cx: &'c mut Cx<'r>, node: usize) -> Self {
         Self {
-            entries: entries.iter(),
+            entries: entries.iter().enumerate(),
             value: None,
             cx,
             node,
@@ -110,10 +110,11 @@ impl<'de> MapAccess<'de> for Entries<'_, '_, '_> {
         &mut self,
         seed: K,
     ) -> Result<Option<K::Value>, RecordError> {
-        let Some((key, value)) = self.entries.next() else {
+        let Some((index, entry)) = self.entries.next() else {
             return Ok(None);
         };
-        self.value = Some((key, value));
+        self.value = Some((index, entry));
+        let (key, _) = entry;
         // A key is a value in its own right — an entity keying a map is
         // remapped like any other.
         let node = self.cx.watch.child(self.node, Step::KeyOf);
@@ -129,13 +130,13 @@ impl<'de> MapAccess<'de> for Entries<'_, '_, '_> {
         &mut self,
         seed: V,
     ) -> Result<V::Value, RecordError> {
-        let (key, record) = self
+        let (index, (key, record)) = self
             .value
             .take()
             .ok_or_else(|| RecordError("a map value was read before its key".to_owned()))?;
         let step = match key {
-            Record::Str(name) => Step::Field(name.clone()),
-            other => Step::Entry(other.clone()),
+            Record::Str(_) => Step::Field(index),
+            _ => Step::Entry(index),
         };
         let node = self.cx.watch.child(self.node, step);
         seed.deserialize(Reader {

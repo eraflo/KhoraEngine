@@ -106,7 +106,7 @@ fn transforms_scene(count: u64) -> SceneRecord {
         pages: vec![PageRecord {
             components: vec!["Transform".into()],
             rows,
-            columns: vec![(0..count).map(|n| transform(n as f32)).collect()],
+            columns: vec![(0..count).map(|n| transform(n as f32).into()).collect()],
         }],
         declared: Vec::new(),
     }
@@ -229,17 +229,17 @@ fn every_kind_scene() -> SceneRecord {
             PageRecord {
                 components: vec!["Everything".into(), "Transform".into()],
                 rows: vec![first],
-                columns: vec![vec![every_kind()], vec![transform(2.0)]],
+                columns: vec![vec![every_kind().into()], vec![transform(2.0).into()]],
             },
             PageRecord {
                 components: vec!["Transform".into()],
                 rows: vec![last, other],
-                columns: vec![vec![transform(-1.0), transform(0.5)]],
+                columns: vec![vec![transform(-1.0).into(), transform(0.5).into()]],
             },
             PageRecord {
                 components: vec!["Marker".into()],
                 rows: vec![other, first],
-                columns: vec![vec![marker(), marker()]],
+                columns: vec![vec![marker().into(), marker().into()]],
             },
         ],
         declared: Vec::new(),
@@ -366,7 +366,8 @@ fn the_text_encoding_is_readable_json() {
                 vec![structure(
                     "SerializableTransform",
                     vec![("translation", vec3(0.1, 2.0, -3.5))],
-                )],
+                )
+                .into()],
                 vec![structure(
                     "SerializableHolder",
                     vec![
@@ -388,7 +389,8 @@ fn the_text_encoding_is_readable_json() {
                         ("label", Record::None),
                         ("nick", Record::Some(Box::new(Record::Str("x".into())))),
                     ],
-                )],
+                )
+                .into()],
             ],
         }],
         declared: Vec::new(),
@@ -531,9 +533,9 @@ fn every_encoding_reads_a_value_back_by_name() {
         pages: vec![PageRecord {
             components: vec!["Probe".into()],
             rows: vec![PersistentId::authored(1)],
-            columns: vec![vec![
-                to_record(&value, &mut ByIndex).expect("the probe writes")
-            ]],
+            columns: vec![vec![to_record(&value, &mut ByIndex)
+                .expect("the probe writes")
+                .into()]],
         }],
         declared: Vec::new(),
     };

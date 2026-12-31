@@ -123,7 +123,7 @@ fn cells_of(record: &SceneRecord, entity: PersistentId) -> Vec<(String, Record)>
     for page in &record.pages {
         if let Some(row) = page.rows.iter().position(|known| *known == entity) {
             for (name, column) in page.components.iter().zip(&page.columns) {
-                cells.push((name.clone(), column[row].clone()));
+                cells.push((name.clone(), (*column[row]).clone()));
             }
         }
     }

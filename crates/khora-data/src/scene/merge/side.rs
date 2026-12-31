@@ -21,7 +21,7 @@ use khora_core::ecs::PersistentId;
 use super::sheet_parts::Parts;
 use super::value::same_held;
 use crate::scene::pages::{component, components_of, Components};
-use crate::scene::record::Record;
+use crate::scene::record::SharedRecord;
 use crate::scene::scene_record::{ImprintRecord, SceneRecord};
 use crate::scene::sheet::{named_by, PARENT};
 
@@ -39,8 +39,9 @@ impl Body<'_> {
     pub(super) fn is(self, other: Body<'_>) -> bool {
         match (self, other) {
             (Body::Plain(a), Body::Plain(b)) => {
-                let is_there =
-                    |(name, value): &(&str, &Record)| same_held(Some(value), component(b, name));
+                let is_there = |(name, value): &(&str, &SharedRecord)| {
+                    same_held(Some(value), component(b, name).map(|it| &**it))
+                };
                 a.len() == b.len() && a.iter().all(is_there)
             }
             (Body::Imprint(a), Body::Imprint(b)) => {

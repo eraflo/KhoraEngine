@@ -233,7 +233,7 @@ fn a_compact_name_reference_cannot_amplify_into_a_huge_allocation() {
         .pages
         .iter()
         .flat_map(|page| page.columns.iter().flatten())
-        .map(heap_bytes)
+        .map(|value| heap_bytes(value))
         .sum();
     assert!(
         decoded <= bytes.len() * 64,
@@ -308,7 +308,7 @@ fn a_deeply_nested_msgpack_value_is_an_error_not_a_crash() {
         pages: vec![PageRecord {
             components: vec!["Transform".into()],
             rows: vec![PersistentId::authored(7)],
-            columns: vec![vec![Record::Str("PLACEHOLDER".into())]],
+            columns: vec![vec![Record::Str("PLACEHOLDER".into()).into()]],
         }],
         declared: Vec::new(),
     };

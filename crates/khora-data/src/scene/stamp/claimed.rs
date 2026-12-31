@@ -26,9 +26,11 @@ use super::super::declared_cells::value_written;
 use super::super::record::{same, Record, ReportEntry, ReportKind};
 use super::super::scene_record::{ImprintRecord, SceneRecord};
 use super::super::sheet::{about, bare, LeafPath};
+use super::expanding::Placed;
 use super::{LINK, MEMBER};
+use crate::scene::pages::OwnedComponents;
 
-type Row = Vec<(String, Record)>;
+type Row = OwnedComponents;
 
 /// The entities a record lists that the stamp of one of its imprints has.
 pub(super) struct Claimed(HashSet<PersistentId>);
@@ -37,10 +39,10 @@ impl Claimed {
     /// Returns those of `record`, `laid` being each of its imprints with its stamp laid out.
     ///
     /// An imprint the sheet of another erases stands when it holds changes of its own.
-    pub(super) fn of(record: &SceneRecord, laid: &[(&ImprintRecord, SceneRecord)]) -> Self {
+    pub(super) fn of(record: &SceneRecord, laid: &[(&ImprintRecord, Placed)]) -> Self {
         let listed: HashSet<PersistentId> = record.entities.iter().copied().collect();
         let members = laid.iter().flat_map(|(imprint, stamp)| {
-            let members = stamp.entities.iter().copied();
+            let members = stamp.base.entities.iter().copied();
             members.filter(|id| *id != imprint.root)
         });
         let mut claimed: HashSet<PersistentId> = members.filter(|id| listed.contains(id)).collect();

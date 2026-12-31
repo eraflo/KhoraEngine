@@ -69,7 +69,7 @@ pub(super) fn outlines(sheet: &Sheet, imprints: &[ImprintRecord]) -> Vec<Outline
     let outlines = imprints.iter().map(|imprint| {
         let root = imprint.root;
         let traveller = held.get(&root).and_then(|held| component(held, TRAVELLER));
-        let traveller = traveller.and_then(traveller_in);
+        let traveller = traveller.and_then(|it| traveller_in(it));
         let bearers = bearers.remove(&root).unwrap_or_default();
         Outline {
             root,
