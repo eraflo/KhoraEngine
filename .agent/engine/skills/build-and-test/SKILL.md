@@ -14,6 +14,7 @@ description: Validates an engine change by compiling and running the workspace t
 | **When the change is done** — what CI checks, stops at the first failure | `cargo gate` (fmt → feature unification → clippy → docs → nextest → doc tests) |
 | **After a gate that failed** | `cargo gate` again: it skips each step that passed on the same tree (`--fresh` runs everything) |
 | **After a change to a lane, a shader or the GPU backend** — small scenes against their reference images, under a minute (Windows) | `cargo t -p khora-sdk reference_images` |
+| **After a change in `khora-infra`'s graphics, or before a release** — the same scenes on this machine's card, a few seconds | `KHORA_RENDER_ADAPTER=native cargo t -p khora-sdk reference_images` |
 | A change to the book (`docs/src`) or the site (`docs/site`) | in `docs/site/`: `npm ci`, then `npm test && npm run build` (links validated) |
 | **Both apps run clean** — sandbox then editor, logs against `xtask/smoke.toml`, over 2 min | `cargo xtask smoke` (`--only sandbox`, `--secs 20`; see `run-the-engine`) |
 | Run an app | `cargo run -p sandbox` / `-p khora-editor` / `-p khora-hub` |

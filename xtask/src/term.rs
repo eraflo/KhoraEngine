@@ -83,7 +83,7 @@ pub fn print_custom_help() {
         MAGNIFIER, CYAN, BOLD, RESET
     );
     println!(
-        "  {} {} {}accept-render{} - Make the last image drawn of a scene its reference image.",
+        "  {} {} {}accept-render{} - Make the last image WARP drew of a scene its reference.",
         BRUSH, MAGENTA, BOLD, RESET
     );
     println!(

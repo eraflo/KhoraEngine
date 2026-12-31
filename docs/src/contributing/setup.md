@@ -200,6 +200,21 @@ scene without a reference fails too, and is accepted the same way.
 When every scene fails at once and by little, suspect the machine before the change: a
 Windows update can bring another WARP. Run the tests on the commit before to know.
 
+**On your own graphics card**, on request: WARP goes through DX12, while a player's window
+takes Vulkan first, so a fault of one driver or of the Vulkan path shows only there. Run
+it before a release, and after a change in `khora-infra`:
+
+```bash
+KHORA_RENDER_ADAPTER=native cargo t -p khora-sdk reference_images
+```
+
+In PowerShell, set `$env:KHORA_RENDER_ADAPTER = 'native'` first, and remove it after. The
+scenes are held to the same references, less tightly: a mean of at most 0.2, and at most
+57 pixels more than 16 away. Two cards may round the edge of a hole or pick a mip level
+differently, and be right both. A run that gets no Vulkan, or no card, fails and says so.
+The images go to `target/render/card/<scene>/`: the one of
+a card is never accepted as a reference. `cargo gate` judges on WARP whatever the variable says.
+
 **Forward+ has no picture of its own.** It must draw what the lit forward lane draws, so
 the lit scenes are drawn by both and held to the same reference. A shading change goes
 into both shaders, or the second one fails.

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Making the last image drawn of a scene its reference.
+//! Making the last image WARP drew of a scene its reference.
 
 use anyhow::{ensure, Context, Result};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// The bytes every PNG file starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// Makes the last image drawn of `scene` its reference, in the repository at `root`, and returns the reference's path.
+/// Makes the last image WARP drew of `scene` its reference, in the repository at `root`, and returns the reference's path.
 ///
 /// Nothing is drawn: what is accepted is the file a person looked at.
 ///

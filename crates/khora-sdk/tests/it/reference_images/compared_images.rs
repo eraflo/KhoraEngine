@@ -14,7 +14,7 @@
 
 //! What the comparison of an image with its reference finds, says and writes.
 
-use super::comparison::{compare, Difference};
+use super::comparison::{compare, Bars, Difference};
 use super::drawn_image::{Image, SIZE};
 use image::RgbaImage;
 use khora_sdk::prelude::AssetUUID;
@@ -173,7 +173,7 @@ fn assert_mean(difference: Difference, total: usize) {
 
 #[test]
 fn an_image_does_not_differ_from_itself() {
-    let difference = Difference::between(&all_different(), &all_different());
+    let difference = Bars::ON_WARP.measure(&all_different(), &all_different());
     assert_eq!(
         difference,
         Difference {
@@ -186,14 +186,14 @@ fn an_image_does_not_differ_from_itself() {
 #[test]
 fn the_mean_is_over_the_colour_values_of_the_whole_image() {
     let got = with_pixel(&filled(GREY), (5, 7), [103, 106, 109, 255]);
-    assert_mean(Difference::between(&filled(GREY), &got), 3 + 6 + 9);
+    assert_mean(Bars::ON_WARP.measure(&filled(GREY), &got), 3 + 6 + 9);
 }
 
 #[test]
 fn a_brighter_and_a_darker_pixel_do_not_make_up_for_each_other() {
     let brighter = with_pixel(&filled(GREY), (0, 0), [110, 100, 100, 255]);
     let got = with_pixel(&brighter, (1, 0), [90, 100, 100, 255]);
-    let difference = Difference::between(&filled(GREY), &got);
+    let difference = Bars::ON_WARP.measure(&filled(GREY), &got);
     assert_mean(difference, 20);
     assert_eq!(difference.pixels, 2);
 }
@@ -205,8 +205,8 @@ fn black_and_white_are_as_far_as_two_images_can_be_either_way() {
         pixels: PIXELS,
     };
     let white = filled([255; 4]);
-    assert_eq!(Difference::between(&filled(BLACK), &white), farthest);
-    assert_eq!(Difference::between(&white, &filled(BLACK)), farthest);
+    assert_eq!(Bars::ON_WARP.measure(&filled(BLACK), &white), farthest);
+    assert_eq!(Bars::ON_WARP.measure(&white, &filled(BLACK)), farthest);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn a_pixel_counts_when_any_channel_is_more_than_one_away() {
             colour[channel] = value;
             let got = with_pixel(&grey, (319, 179), colour);
             assert_eq!(
-                Difference::between(&grey, &got).pixels,
+                Bars::ON_WARP.measure(&grey, &got).pixels,
                 counted,
                 "channel {channel} at {value}"
             );
@@ -228,7 +228,7 @@ fn a_pixel_counts_when_any_channel_is_more_than_one_away() {
 
 #[test]
 fn a_pixel_one_away_on_every_channel_is_not_counted() {
-    let difference = Difference::between(&filled([100; 4]), &filled([101; 4]));
+    let difference = Bars::ON_WARP.measure(&filled([100; 4]), &filled([101; 4]));
     assert_eq!(difference.pixels, 0);
     assert_mean(difference, COLOUR_VALUES);
 }
@@ -236,14 +236,14 @@ fn a_pixel_one_away_on_every_channel_is_not_counted() {
 #[test]
 fn a_pixel_far_on_every_channel_is_counted_once() {
     let got = with_pixel(&filled([100; 4]), (160, 90), [0, 255, 0, 255]);
-    assert_eq!(Difference::between(&filled([100; 4]), &got).pixels, 1);
+    assert_eq!(Bars::ON_WARP.measure(&filled([100; 4]), &got).pixels, 1);
 }
 
 #[test]
 fn alpha_counts_in_the_pixels_and_not_in_the_mean() {
     let got = with_pixel(&filled(GREY), (3, 3), [100, 100, 100, 0]);
     assert_eq!(
-        Difference::between(&filled(GREY), &got),
+        Bars::ON_WARP.measure(&filled(GREY), &got),
         Difference {
             mean: 0.0,
             pixels: 1
@@ -265,7 +265,7 @@ fn the_same_picture_is_within_each_bar_up_to_the_bar_itself() {
         (255.0, PIXELS, false),
     ] {
         let difference = Difference { mean, pixels };
-        assert_eq!(difference.is_within_bars(), within, "{difference:?}");
+        assert_eq!(Bars::ON_WARP.allow(difference), within, "{difference:?}");
     }
 }
 

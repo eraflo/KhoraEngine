@@ -18,6 +18,9 @@ use super::drawn_image::{Image, SIZE};
 use super::scene::{Scene, SceneApp};
 use khora_sdk::khora_core::agent::gorna::AdaptationMode;
 use khora_sdk::khora_core::asset::Material;
+use khora_sdk::khora_core::renderer::api::device::{
+    GraphicsAdapterInfo, GraphicsBackendType, RendererDeviceType,
+};
 use khora_sdk::khora_core::renderer::api::frame::FrameContext;
 use khora_sdk::khora_core::renderer::api::gpu_scene::GpuMesh;
 use khora_sdk::khora_core::renderer::api::material::GpuMaterial;
@@ -66,10 +69,31 @@ pub fn draw(scene: &Scene, adapter: OffscreenAdapter) -> Image {
     );
 }
 
+/// Returns why `got` is not the adapter `asked` for, or `None` when it is.
+pub fn wrong_adapter(asked: OffscreenAdapter, got: &GraphicsAdapterInfo) -> Option<String> {
+    let is_software = got.device_type == RendererDeviceType::Cpu;
+    let on_vulkan = got.backend_type == GraphicsBackendType::Vulkan;
+    let (is_right, wanted) = match asked {
+        OffscreenAdapter::Software => (is_software, "WARP was asked for"),
+        _ => (
+            on_vulkan && !is_software,
+            "KHORA_RENDER_ADAPTER asks for this machine's card, on Vulkan as a player's window",
+        ),
+    };
+    let GraphicsAdapterInfo {
+        name, backend_type, ..
+    } = got;
+    (!is_right).then(|| format!("{wanted}; the engine got `{name}` on {backend_type:?}"))
+}
+
 /// Boots the engine as a windowed game does, on an offscreen renderer, its families held at `scene`'s levels.
 fn boot(scene: &Scene, adapter: OffscreenAdapter) -> (EngineCore<SceneApp>, SharedRenderer) {
     let offscreen = OffscreenRenderSystem::new(SIZE, adapter)
         .unwrap_or_else(|error| panic!("no {adapter:?} renderer: {error}"));
+    let got = (offscreen.get_adapter_info()).expect("the renderer says what draws");
+    if let Some(why) = wrong_adapter(adapter, &got) {
+        panic!("{why}");
+    }
     let mut runtime = Runtime::new();
     runtime.resources.insert(PRIMARY_VIEWPORT);
     runtime.resources.insert(Arc::new(FrameContext::new()));

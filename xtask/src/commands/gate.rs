@@ -133,6 +133,8 @@ impl Host for Machine {
         let status = Command::new("cargo")
             .args(args)
             .envs(step.envs.iter().map(|(name, value)| (name, value)))
+            // The gate judges the reference images on WARP, whatever the shell asks.
+            .env_remove("KHORA_RENDER_ADAPTER")
             .current_dir(&self.root)
             .status()?;
         // A command killed by a signal has no code.

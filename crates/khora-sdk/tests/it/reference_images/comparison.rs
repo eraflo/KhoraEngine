@@ -17,53 +17,73 @@
 use super::drawn_image::{Image, SIZE};
 use std::path::Path;
 
-/// The mean difference up to which two images are the same picture, out of 255.
-const MEAN_BAR: f64 = 0.1;
-
-/// How many pixels may be more than 1 away in the same picture: 0.1 % of them.
-const PIXELS_BAR: usize = 57;
-
 /// How many times the difference shown to a person is the real one.
 const SHOWN_TIMES: u8 = 16;
 
-/// How far an image is from its reference.
+/// How far an image may be from its reference and still be the same picture.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Difference {
-    /// The mean difference of the red, green and blue values, out of 255.
+pub struct Bars {
+    /// The mean difference allowed, out of 255.
     pub mean: f64,
-    /// How many pixels have a channel, alpha included, more than 1 away.
+    /// How far a channel of a pixel may be before the pixel counts.
+    pub away: u8,
+    /// How many pixels may be farther than that.
     pub pixels: usize,
 }
 
-impl Difference {
-    /// Measures how far `got` is from `expected`.
-    pub fn between(expected: &Image, got: &Image) -> Self {
+impl Bars {
+    /// What an image drawn on WARP is held to, as its reference was.
+    pub const ON_WARP: Self = Self {
+        mean: 0.1,
+        away: 1,
+        pixels: 57,
+    };
+
+    /// What an image drawn on the machine's own card is held to.
+    pub const ON_A_CARD: Self = Self {
+        mean: 0.2,
+        away: 16,
+        pixels: 57,
+    };
+
+    /// Measures how far `got` is from `expected`, counting the pixels farther than these bars let one be.
+    pub fn measure(&self, expected: &Image, got: &Image) -> Difference {
         let mut total = 0_u32;
         let mut pixels = 0;
         for [red, green, blue, alpha] in differences(expected, got) {
             total += u32::from(red) + u32::from(green) + u32::from(blue);
-            pixels += usize::from([red, green, blue, alpha].into_iter().any(|far| far > 1));
+            let is_too_far = |far| far > self.away;
+            pixels += usize::from([red, green, blue, alpha].into_iter().any(is_too_far));
         }
         let values = SIZE.width * SIZE.height * 3;
-        Self {
+        Difference {
             mean: f64::from(total) / f64::from(values),
             pixels,
         }
     }
 
-    /// Returns whether it is small enough for the two images to be the same picture.
-    pub fn is_within_bars(&self) -> bool {
-        self.mean <= MEAN_BAR && self.pixels <= PIXELS_BAR
+    /// Returns whether `difference` is within both bars, each included.
+    pub fn allow(&self, difference: Difference) -> bool {
+        difference.mean <= self.mean && difference.pixels <= self.pixels
     }
 }
 
-/// Compares `got` with its own reference image, as [`compare_with`] does.
+/// How far an image is from its reference, as [`Bars::measure`] finds it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Difference {
+    /// The mean difference of the red, green and blue values, out of 255.
+    pub mean: f64,
+    /// How many pixels have a channel, alpha included, farther away than the bars let one be.
+    pub pixels: usize,
+}
+
+/// Compares `got`, drawn on WARP, with its own reference image, as [`compare_with`] does.
 ///
 /// # Errors
 ///
 /// What [`compare_with`] says, and the command that accepts the image.
 pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> {
-    compare_with(reference, got, out).map_err(|why| {
+    compare_with(reference, got, out, Bars::ON_WARP).map_err(|why| {
         let scene = reference.file_stem().unwrap_or_default().display();
         format!(
             "{why}\nIf this is the picture wanted, once a person has looked at it: \
@@ -72,7 +92,7 @@ pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> 
     })
 }
 
-/// Compares `got` with the image kept at `reference`, and writes into `out` what a person needs to judge.
+/// Holds `got` to the image kept at `reference` by `bars`, and writes into `out` what a person needs to judge.
 ///
 /// `out/got.png` is always written; `out/compare.png` (expected, got,
 /// difference) only when they differ. The reference is never written.
@@ -80,7 +100,7 @@ pub fn compare(reference: &Path, got: &Image, out: &Path) -> Result<(), String> 
 /// # Errors
 ///
 /// Says what differs, or why there is nothing to compare with.
-pub fn compare_with(reference: &Path, got: &Image, out: &Path) -> Result<(), String> {
+pub fn compare_with(reference: &Path, got: &Image, out: &Path, bars: Bars) -> Result<(), String> {
     std::fs::create_dir_all(out).expect("the folder of the images is made");
     let got_path = out.join("got.png");
     got.save(&got_path);
@@ -102,17 +122,20 @@ pub fn compare_with(reference: &Path, got: &Image, out: &Path) -> Result<(), Str
             got_path.display()
         )
     })?;
-    let difference = Difference::between(&expected, got);
-    if difference.is_within_bars() {
+    let difference = bars.measure(&expected, got);
+    if bars.allow(difference) {
         return Ok(());
     }
     save_sheet(&expected, got, &sheet_path);
     Err(format!(
-        "`{scene}` is not drawn as in its reference image: mean difference {:.4} (at most {MEAN_BAR}), \
-         {} pixels more than 1 away (at most {PIXELS_BAR})\n\
+        "`{scene}` is not drawn as in its reference image: mean difference {:.4} (at most {}), \
+         {} pixels more than {} away (at most {})\n\
          Expected, drawn, difference x{SHOWN_TIMES}: {}",
         difference.mean,
+        bars.mean,
         difference.pixels,
+        bars.away,
+        bars.pixels,
         sheet_path.display()
     ))
 }
