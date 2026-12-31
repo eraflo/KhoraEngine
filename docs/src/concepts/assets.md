@@ -441,12 +441,25 @@ events in a row; they collapse into one. A modified file is invalidated; a file
 created or removed — a rename is both — makes the project indexed again, and so
 does a change to a file that holds parts (a glTF may have gained or lost some).
 
-A folder lets through at most **512 change events a second**. A flood past that
-— a branch switch, a project-wide reformat — drops the events it cannot carry,
-and once it has been quiet for a second, one **rescan** stands for all of them:
-every indexed file is invalidated and the folder is indexed again. The engine's
-script and shader pumps read the same watch, and recompile or reapply
-everything of a rescanned folder (below).
+A change can be lost on its way. Whatever the cause, a **rescan** stands for what
+was lost: every indexed file is invalidated and the folder is indexed again. The
+engine's script and shader pumps read the same watch, and recompile or reapply
+everything of a rescanned folder (below). A change is lost in one of three ways:
+
+- **The system loses it.** Windows, Linux and macOS each keep a bounded number
+  of changes for a listener that is busy, and say so when they lost some.
+- **The folder's budget drops it.** A folder lets through at most **512 change
+  events a second**; a branch switch or a project-wide reformat can send more. A
+  tool that expects more, or fewer, builds its watch with
+  `AssetWatch::with_events_per_second`.
+- **A reader comes too late.** The watch keeps the last 4 096 changes. A reader
+  that polls after some it had not read have left gets a rescan of its own; the
+  readers that kept up do not.
+
+In the first two cases the rescan comes once a second has passed without a loss,
+so one flood is one rescan. The folder is watched again just before it: Linux
+watches folder by folder, and one whose creation was lost has no watch yet. In
+the third case the rescan comes with the late reader's next poll.
 
 **Invalidating.** `AssetService::invalidate` stops serving the stored copy as
 ready, leaves it in the store as the last good copy, and **announces** the
@@ -622,10 +635,43 @@ and so does a replaced index.
 **The watcher's budget.** Each watched folder holds a token bucket of capacity
 *b* = 512, refilled at *b* tokens a second; an event passes when it takes a
 token. Over any window of *s* seconds, at most *b* (1 + *s*) events pass. A
-dropped event sets a mark; the first poll at least one second after the last
-drop sends one `Rescan` and clears the mark. So a flood of any size costs at
-most *b* (1 + *s*) events and one rescan, and no change is lost: a dropped event
-is always followed by a rescan, which invalidates every indexed file.
+dropped event sets a mark, and so does a loss the system reports or an error of
+the watch; the first poll at least one second after the last of them sends one
+`Rescan` and clears the mark. So a flood of any size whose losses are never a
+second apart costs at most *b* (1 + *s*) events and one rescan.
+
+**No loss without a rescan.** The events let through and the rescans form one
+stream, numbered from 0, of which the watch keeps the last 4 096: those from the
+base *B* on. A reader holds the position *k* it has read up to. Its poll returns
+the events from max(*k*, *B*) on, and, when
+
+> *missed* = max(0, *B* − *k*) > 0,
+
+one `Rescan` ahead of them; *k* then moves to the end. Both are computed under
+one lock, so no event leaves between the count and the read.
+
+*Proposition.* For each change the system reports, or reports as lost, a reader
+that keeps polling gets the change itself, or a `Rescan` returned after it
+happened.
+
+*Proof.* A change reported either passes the budget and enters the stream, or
+sets the mark. A change reported as lost sets the mark too. Once no loss has come
+for a second, a poll watches the folder again, then turns the mark into a
+`Rescan`, which enters the stream: a change in a subfolder nobody watched is
+either before that rescan or heard. So
+it is enough that nothing which entered the stream is missed in silence. An entry
+at position *p* that the reader has not read has *p* ≥ *k*. At its next poll,
+either *p* ≥ *B* and it is returned, or *p* < *B*, hence *B* > *k*, *missed* > 0,
+and a `Rescan` is returned instead, later than the entry. ∎
+
+Every reader handles a `Rescan` by reading the disk as it then is, so it sees the
+state the lost change left. Three things fall outside the proposition: a change
+the system loses without reporting it, a folder it refuses to watch, and a watch
+that has ended because its folder was deleted. A deleted folder made again must
+be watched again. On Linux, a file written into a folder just created, before the
+watch reaches it, is such a silent loss: the folder is reported, not the file.
+The readers look inside a folder that arrives, so only a file written after they
+looked and before the watch is missed.
 
 **No change missed.** Write *C* for the change stream (capacity 4 096, oldest
 dropped first) and *L* for its lost flag. Every invalidation sends its uuid on

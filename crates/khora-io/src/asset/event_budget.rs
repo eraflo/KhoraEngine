@@ -30,19 +30,19 @@ pub struct EventBudget {
     tokens: f64,
     /// When the tokens were last counted.
     counted: Option<Instant>,
-    /// When an event was last dropped, until the rescan it calls for is taken.
-    dropped: Option<Instant>,
+    /// When a change was last lost, until the rescan it calls for is taken.
+    lost: Option<Instant>,
 }
 
 impl EventBudget {
-    /// Returns a budget of `per_second` events a second, full at first.
+    /// Returns a budget of `per_second` events a second, full at first; at 0, nothing passes.
     pub fn new(per_second: u32) -> Self {
-        let per_second = f64::from(per_second.max(1));
+        let per_second = f64::from(per_second);
         Self {
             per_second,
             tokens: per_second,
             counted: None,
-            dropped: None,
+            lost: None,
         }
     }
 
@@ -57,17 +57,24 @@ impl EventBudget {
             self.tokens -= 1.0;
             true
         } else {
-            self.dropped = Some(now);
+            self.lose(now);
             false
         }
     }
 
-    /// Returns whether a rescan is due at `now`: true once, after a burst that
-    /// dropped events has been quiet a second.
+    /// Notes that a change was lost at `now`, as a drop by [`admit`](Self::admit) does.
+    ///
+    /// It takes nothing from the budget.
+    pub fn lose(&mut self, now: Instant) {
+        self.lost = Some(now);
+    }
+
+    /// Returns whether a rescan is due at `now`: true once, when nothing
+    /// was lost for a second after a loss.
     pub fn take_rescan(&mut self, now: Instant) -> bool {
-        match self.dropped {
-            Some(dropped) if now.saturating_duration_since(dropped) >= QUIET => {
-                self.dropped = None;
+        match self.lost {
+            Some(lost) if now.saturating_duration_since(lost) >= QUIET => {
+                self.lost = None;
                 true
             }
             _ => false,
@@ -151,5 +158,67 @@ mod tests {
             "a drop half a second in"
         );
         assert!(budget.take_rescan(later + Duration::from_millis(1001)));
+    }
+
+    #[test]
+    fn a_lost_change_calls_for_one_rescan_once_quiet() {
+        let start = Instant::now();
+        let mut budget = EventBudget::new(512);
+
+        budget.lose(start);
+
+        assert!(!budget.take_rescan(start), "none at the loss");
+        assert!(
+            !budget.take_rescan(start + Duration::from_millis(999)),
+            "none before a quiet second"
+        );
+        assert!(budget.take_rescan(start + Duration::from_secs(1)));
+        assert!(
+            !budget.take_rescan(start + Duration::from_secs(5)),
+            "and only one"
+        );
+    }
+
+    #[test]
+    fn a_loss_during_the_quiet_second_delays_the_rescan() {
+        let start = Instant::now();
+        let mut budget = EventBudget::new(512);
+        let later = start + Duration::from_millis(500);
+        budget.lose(start);
+        budget.lose(later);
+
+        assert!(!budget.take_rescan(start + Duration::from_millis(1001)));
+        assert!(budget.take_rescan(later + Duration::from_secs(1)));
+        assert!(
+            !budget.take_rescan(later + Duration::from_secs(5)),
+            "two losses of one burst are one rescan"
+        );
+    }
+
+    #[test]
+    fn a_loss_takes_nothing_from_the_budget() {
+        let start = Instant::now();
+        let mut budget = EventBudget::new(2);
+        for _ in 0..5 {
+            budget.lose(start);
+        }
+
+        assert_eq!(exhaust(&mut budget, start), 2);
+    }
+
+    #[test]
+    fn a_budget_of_zero_lets_nothing_through_and_each_refusal_calls_for_a_rescan() {
+        let start = Instant::now();
+        let mut budget = EventBudget::new(0);
+
+        for seconds in [0, 2, 60, 3600] {
+            let now = start + Duration::from_secs(seconds);
+            assert!(!budget.admit(now), "an event {seconds} s in");
+            assert!(
+                budget.take_rescan(now + Duration::from_secs(1)),
+                "the refusal {seconds} s in calls for a rescan"
+            );
+            assert!(!budget.take_rescan(now + Duration::from_secs(1)));
+        }
     }
 }

@@ -163,11 +163,11 @@ fn script_hot_reload_system(
     let mut by_root: BTreeMap<std::path::PathBuf, BTreeSet<String>> = BTreeMap::new();
     let mut rescan: BTreeSet<std::path::PathBuf> = BTreeSet::new();
     for event in &events {
-        // Too many changes came at once and some were dropped: every script
-        // of the root compiles again, and its list of them is read again.
+        // Changes were lost: every script of the root compiles again, and its
+        // list of them is read again.
         if event.kind == AssetChangeKind::Rescan {
             // What is on disk compiles again; what was mounted and is gone —
-            // its removal maybe among the changes dropped — is withdrawn.
+            // its removal maybe among the changes lost — is withdrawn.
             let gone: Vec<String> = mounted
                 .map(|mounted| mounted.modules_of(&event.root))
                 .unwrap_or_default()

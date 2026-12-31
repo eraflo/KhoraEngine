@@ -124,15 +124,32 @@ pub fn overlay_source(
     }
 }
 
-/// Returns the files `event` says changed, as root and path: a rescan names every file.
+/// Returns the files `event` says changed, as root and path.
+///
+/// A folder that arrives is reported alone, and stands for every file it
+/// holds; a rescan is the whole root arriving. A link is no folder: it could
+/// lead out of the root.
 fn changed_files(event: &AssetChangeEvent) -> Vec<(std::path::PathBuf, String)> {
     let root = event.root().to_path_buf();
-    if event.kind != AssetChangeKind::Rescan {
+    let arrived = root.join(&event.rel_path);
+    let is_folder = match event.kind {
+        AssetChangeKind::Rescan => true,
+        AssetChangeKind::Created => {
+            std::fs::symlink_metadata(&arrived).is_ok_and(|entry| entry.is_dir())
+        }
+        AssetChangeKind::Modified | AssetChangeKind::Removed => false,
+    };
+    if !is_folder {
         return vec![(root, event.rel_path.clone())];
     }
-    crate::fs::files_under(&root)
-        .iter()
-        .map(|rel| (root.clone(), khora_core::asset::asset_key(rel)))
+    let folder = std::path::Path::new(&event.rel_path);
+    (crate::fs::files_under(&arrived).iter())
+        .map(|file| {
+            (
+                root.clone(),
+                khora_core::asset::asset_key(&folder.join(file)),
+            )
+        })
         .collect()
 }
 

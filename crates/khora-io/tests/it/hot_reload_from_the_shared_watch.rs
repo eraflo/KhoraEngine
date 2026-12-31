@@ -87,7 +87,17 @@ fn run_until(name: &str, runtime: &Runtime, mut done: impl FnMut() -> bool) {
 /// channel the script pump files into and the reserve the compile stages
 /// into.
 fn watching(roots: &[&Path]) -> (Runtime, Arc<AssetWatch>) {
-    let watch = Arc::new(AssetWatch::default());
+    watching_through(AssetWatch::default(), roots)
+}
+
+/// Returns what [`watching`] does, over a watch that drops every change: its readers hear only rescans.
+fn watching_dropping_every_change(roots: &[&Path]) -> (Runtime, Arc<AssetWatch>) {
+    watching_through(AssetWatch::with_events_per_second(0), roots)
+}
+
+/// Returns what [`watching`] does, over `watch`.
+fn watching_through(watch: AssetWatch, roots: &[&Path]) -> (Runtime, Arc<AssetWatch>) {
+    let watch = Arc::new(watch);
     for root in roots {
         watch.watch(root).expect("watches the root");
     }
@@ -162,18 +172,17 @@ fn the_script_pump_compiles_against_the_root_the_change_came_from() {
     );
 }
 
-/// **A script deleted during a flood is withdrawn by the rescan that
-/// follows.** Thousands of files land under the watched root at once, so the
-/// root's budget drops events, and a script is deleted while it does: its
-/// `Removed` is among those dropped. The rescan that comes once the flood is
-/// quiet re-reads every script — the one on disk is compiled again, and the
-/// one gone is withdrawn, rather than left running code whose file is gone.
+/// **A script whose deletion the watch dropped is withdrawn by the rescan
+/// that follows.** The watch lets no change through, so the script's
+/// `Removed` is dropped. The rescan that comes once the root is quiet
+/// re-reads every script — the one on disk is compiled again, and the one
+/// gone is withdrawn, rather than left running code whose file is gone.
 ///
 /// The root is mounted first, as `scripts::mount` mounts it: its modules
 /// recorded in the runtime's `MountedScripts` under the name the watch knows
 /// the root by, so the runtime knows `game/gone.erg` is running.
 #[test]
-fn a_script_deleted_during_a_flood_is_withdrawn_by_the_rescan() {
+fn a_script_whose_deletion_was_dropped_is_withdrawn_by_the_rescan() {
     use khora_io::script::hot_reload::module_names;
     use khora_io::script::mounted::MountedScripts;
 
@@ -181,9 +190,7 @@ fn a_script_deleted_during_a_flood_is_withdrawn_by_the_rescan() {
     assets_with_guard(assets.path());
     let gone = assets.path().join("scripts/game/gone.erg");
     std::fs::write(&gone, "behavior Gone { int ticks = 0; }").expect("writes");
-    let flood = assets.path().join("flood");
-    std::fs::create_dir_all(&flood).expect("makes the flood folder");
-    let (mut runtime, watch) = watching(&[assets.path()]);
+    let (mut runtime, watch) = watching_dropping_every_change(&[assets.path()]);
 
     let named = watch
         .named(assets.path())
@@ -197,9 +204,6 @@ fn a_script_deleted_during_a_flood_is_withdrawn_by_the_rescan() {
     mounted.record(&named, modules);
     runtime.resources.insert(mounted);
 
-    for file in 0..3000 {
-        std::fs::write(flood.join(format!("f{file}.txt")), b"x").expect("writes");
-    }
     std::fs::remove_file(&gone).expect("deletes the script");
 
     let mut seen: Vec<String> = Vec::new();
@@ -215,7 +219,7 @@ fn a_script_deleted_during_a_flood_is_withdrawn_by_the_rescan() {
     );
     assert!(
         seen.iter().any(|module| module == "game/gone.erg"),
-        "the script deleted during the flood is withdrawn: {seen:?}"
+        "the script whose deletion was dropped is withdrawn: {seen:?}"
     );
 }
 
@@ -456,22 +460,19 @@ fn the_shader_pump_overlays_a_shader_saved_under_a_watched_root() {
     );
 }
 
-/// **A shader saved during a flood is overlaid by the rescan that follows.**
-/// Thousands of files land under the shader tree at once, so its budget drops
-/// events, and a shader is saved while it does: its change is among those
-/// dropped. The rescan that comes once the flood is quiet reads every shader
-/// under the root again: the saved one is overlaid with its new source, and
-/// one untouched is overlaid too — which only a rescan does.
+/// **A shader whose save the watch dropped is overlaid by the rescan that
+/// follows.** The watch lets no change through, so the save is dropped. The
+/// rescan that comes once the root is quiet reads every shader under it
+/// again: the saved one is overlaid with its new source, and one untouched
+/// is overlaid too — which only a rescan does.
 #[test]
-fn a_shader_saved_during_a_flood_is_overlaid_by_the_rescan() {
+fn a_shader_whose_save_was_dropped_is_overlaid_by_the_rescan() {
     let shaders = tempfile::TempDir::new().expect("a temp dir");
     let camera = shaders.path().join("lib/std/camera.wgsl");
     std::fs::create_dir_all(camera.parent().expect("a parent")).expect("makes the shader tree");
     std::fs::write(&camera, "// before").expect("writes");
     std::fs::write(shaders.path().join("lib/std/light.wgsl"), "// light").expect("writes");
-    let flood = shaders.path().join("flood");
-    std::fs::create_dir_all(&flood).expect("makes the flood folder");
-    let (mut runtime, _watch) = watching(&[shaders.path()]);
+    let (mut runtime, _watch) = watching_dropping_every_change(&[shaders.path()]);
 
     let pipelines = Arc::new(RecordingPipelines::default());
     let as_system: Arc<dyn PipelineSystem> = pipelines.clone();
@@ -479,9 +480,6 @@ fn a_shader_saved_during_a_flood_is_overlaid_by_the_rescan() {
     let device: Arc<dyn GraphicsDevice> = Arc::new(UnusedDevice);
     runtime.backends.insert(device);
 
-    for file in 0..3000 {
-        std::fs::write(flood.join(format!("f{file}.txt")), b"x").expect("writes");
-    }
     std::fs::write(&camera, "// after").expect("edits");
     let untouched = ("khora::std::light".to_owned(), "// light".to_owned());
     run_until("shader_hot_reload", &runtime, || {
@@ -500,7 +498,7 @@ fn a_shader_saved_during_a_flood_is_overlaid_by_the_rescan() {
         pipelines
             .overlays()
             .contains(&("khora::std::camera".to_owned(), "// after".to_owned())),
-        "the shader saved during the flood is overlaid: {:?}",
+        "the shader whose save was dropped is overlaid: {:?}",
         pipelines.overlays()
     );
 }

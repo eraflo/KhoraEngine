@@ -464,6 +464,8 @@ fn module_asset_paths_still_resolve() {
     let _ = type_name::<khora_io::asset::AssetWatcher>();
     let _: fn(std::path::PathBuf) -> anyhow::Result<khora_io::asset::AssetWatcher> =
         khora_io::asset::AssetWatcher::new;
+    let _: fn(std::path::PathBuf, u32) -> anyhow::Result<khora_io::asset::AssetWatcher> =
+        khora_io::asset::AssetWatcher::with_events_per_second;
     let _ = khora_io::asset::AssetWatcher::assets_root;
     let _ = khora_io::asset::AssetWatcher::poll_for;
     let _ = khora_io::asset::AssetWatcher::dropped;

@@ -21,6 +21,7 @@ use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
 
+use super::watcher::EVENTS_PER_SECOND;
 use super::{AssetChangeEvent, AssetWatcher};
 use crate::fs::RootName;
 
@@ -39,18 +40,29 @@ pub struct AssetWatch {
     roots: Mutex<Vec<Watched>>,
     /// Moves each time a root is added or removed.
     generation: AtomicU64,
+    /// How many changes each root lets through a second.
+    events_per_second: u32,
 }
 
 impl Default for AssetWatch {
     fn default() -> Self {
-        Self {
-            roots: Mutex::new(Vec::new()),
-            generation: AtomicU64::new(GENERATIONS.fetch_add(1, Ordering::Relaxed)),
-        }
+        Self::with_events_per_second(EVENTS_PER_SECOND)
     }
 }
 
 impl AssetWatch {
+    /// Returns a watch whose every root lets `events_per_second` changes through a second.
+    ///
+    /// Past it a root's changes are dropped, and a rescan of it follows; at 0,
+    /// a rescan is all its readers ever hear.
+    pub fn with_events_per_second(events_per_second: u32) -> Self {
+        Self {
+            roots: Mutex::new(Vec::new()),
+            generation: AtomicU64::new(GENERATIONS.fetch_add(1, Ordering::Relaxed)),
+            events_per_second,
+        }
+    }
+
     /// Watches `root`, recursively; a root already watched is left as it is.
     ///
     /// # Errors
@@ -76,7 +88,7 @@ impl AssetWatch {
         // Absolute, as the OS reports the paths it saw: a relative name would
         // match none of them, and every change under it would be dropped.
         let absolute = crate::asset::root_path::absolute(root);
-        let watcher = AssetWatcher::new(absolute)?;
+        let watcher = AssetWatcher::with_events_per_second(absolute, self.events_per_second)?;
         roots.push(Watched {
             root: name,
             watcher,
@@ -153,6 +165,43 @@ struct Watched {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asset::AssetChangeKind;
+    use std::time::{Duration, Instant};
+
+    /// How long a rescan may take to come.
+    const MAX_WAIT: Duration = Duration::from_secs(30);
+
+    #[test]
+    fn a_watch_letting_no_event_through_rescans_every_root_that_changed() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let watch = AssetWatch::with_events_per_second(0);
+        for dir in [&first, &second] {
+            watch.watch(dir.path()).unwrap();
+            std::fs::write(dir.path().join("guard.erg"), b"behavior Guard {}").unwrap();
+        }
+
+        let mut heard = Vec::new();
+        let rescanned = |heard: &[AssetChangeEvent], dir: &tempfile::TempDir| {
+            (heard.iter()).any(|event| {
+                event.kind == AssetChangeKind::Rescan
+                    && RootName::resolve(event.root()).unwrap().names(dir.path())
+            })
+        };
+        let deadline = Instant::now() + MAX_WAIT;
+        while !(rescanned(&heard, &first) && rescanned(&heard, &second))
+            && Instant::now() < deadline
+        {
+            heard.extend(watch.poll_for("test"));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        assert!(rescanned(&heard, &first), "the first root: {heard:?}");
+        assert!(rescanned(&heard, &second), "the second root: {heard:?}");
+        assert!(
+            (heard.iter()).all(|event| event.kind == AssetChangeKind::Rescan),
+            "no change passes: {heard:?}"
+        );
+    }
 
     /// **A watch's generation moves each time a root is watched or unwatched**,
     /// and is never another watch's.
