@@ -15,12 +15,20 @@
 //! Shadows of a sun and a spot light, on a chequered ground that goes far
 //! enough for its texture to be read at every mip level.
 
-use super::assert_looks_as_its_reference;
-use super::scene::{add_texture, spawn_camera, Scene, LIT};
+use super::scene::{add_texture, spawn_camera, spawn_lamps_out_of_reach, Scene, LIT};
+use super::{assert_is_drawn_the_same_on_forward_plus, assert_looks_as_its_reference};
 use khora_sdk::prelude::ecs::{DirectionalLight, Light, LightType, SpotLight};
 use khora_sdk::prelude::materials::StandardMaterial;
 use khora_sdk::prelude::math::{LinearRgba, Quaternion, Vec3};
 use khora_sdk::{spawn_cube_at, spawn_plane, spawn_sphere, GameWorld, Vessel};
+
+/// The scene, on the lane most games are drawn by.
+const SHADOWS: Scene = Scene {
+    name: "shadows",
+    build,
+    provide: |_| {},
+    levels: LIT,
+};
 
 fn build(world: &mut GameWorld) {
     spawn_camera(world, Vec3::new(0.0, 1.8, 6.0), 0.2);
@@ -67,7 +75,9 @@ fn spawn_lights(world: &mut GameWorld) {
         direction: Vec3::new(0.5, -1.0, -0.4).normalize(),
         intensity: 2.5,
         shadow_enabled: true,
-        shadow_bias: 0.0004,
+        // Large enough to move the shadow: a smaller one could be lost unseen,
+        // the shadow pass has a bias of its own.
+        shadow_bias: 0.0025,
         shadow_normal_bias: 0.03,
         ..Default::default()
     };
@@ -92,10 +102,17 @@ fn spawn_lights(world: &mut GameWorld) {
 /// **The sun and a spot light cast their shadows as in the reference image.**
 #[test]
 fn the_shadows_look_as_in_their_reference_image() {
-    assert_looks_as_its_reference(&Scene {
-        name: "shadows",
-        build,
-        provide: |_| {},
-        levels: LIT,
+    assert_looks_as_its_reference(&SHADOWS);
+}
+
+/// **Forward+ draws them the same**, held to the same reference image.
+#[test]
+fn forward_plus_draws_the_same_shadows() {
+    assert_is_drawn_the_same_on_forward_plus(&Scene {
+        build: |world| {
+            spawn_lamps_out_of_reach(world);
+            build(world);
+        },
+        ..SHADOWS
     });
 }

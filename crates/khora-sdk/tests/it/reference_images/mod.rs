@@ -29,6 +29,7 @@ mod lit_shapes;
 mod rendering;
 mod scene;
 mod shadows;
+mod surfaces;
 
 use khora_sdk::OffscreenAdapter;
 use std::path::Path;
@@ -41,6 +42,25 @@ use std::path::Path;
 fn assert_looks_as_its_reference(scene: &scene::Scene) {
     assert_is_drawn_as_its_reference(scene.name, || {
         rendering::draw(scene, OffscreenAdapter::Software)
+    });
+}
+
+/// Draws `scene` on WARP by the Forward+ lane and compares it with the reference image that has its name.
+///
+/// The scene holds more lamps than the lit forward lane shades
+/// ([`scene::spawn_lamps_out_of_reach`]): with fewer, that lane is taken instead.
+///
+/// # Panics
+///
+/// Panics when they differ, saying by how much and where to look.
+fn assert_is_drawn_the_same_on_forward_plus(scene: &scene::Scene) {
+    let on_forward_plus = scene::Scene {
+        levels: scene::FORWARD_PLUS,
+        ..*scene
+    };
+    let name = format!("{}_on_forward_plus", scene.name);
+    assert_is_drawn_as(scene.name, &name, || {
+        rendering::draw(&on_forward_plus, OffscreenAdapter::Software)
     });
 }
 

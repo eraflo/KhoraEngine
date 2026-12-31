@@ -18,7 +18,8 @@ use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::renderer::api::resource::{
     CpuTexture, SampleCount, TextureDimension, TextureFormat, TextureUsage,
 };
-use khora_sdk::prelude::ecs::Camera;
+use khora_sdk::khora_core::renderer::light::MAX_POINT_LIGHTS;
+use khora_sdk::prelude::ecs::{Camera, Light, LightType};
 use khora_sdk::prelude::math::{Extent3D, Quaternion, Vec3};
 use khora_sdk::{
     AgentId, EngineApp, FrameTarget, GameWorld, InputEvent, PhaseProvider, Runtime, StrategyId,
@@ -112,6 +113,22 @@ pub fn spawn_camera(world: &mut GameWorld, position: Vec3, down: f32) {
         ))
         .with_rotation(Quaternion::from_axis_angle(Vec3::X, -down))
         .build();
+}
+
+/// Spawns one lamp more than the lit forward lane shades, all out of reach.
+///
+/// They light nothing, so the picture is the same; but that lane would leave
+/// one out, and the lane that sorts them by tile is the better one.
+pub fn spawn_lamps_out_of_reach(world: &mut GameWorld) {
+    for lamp in 0..=MAX_POINT_LIGHTS {
+        let mut light = Light::point();
+        if let LightType::Point(point) = &mut light.light_type {
+            point.range = 1.0;
+        }
+        Vessel::at(world, Vec3::new(lamp as f32, -100.0, 0.0))
+            .with_component(light)
+            .build();
+    }
 }
 
 /// Adds to `world` a texture of `side` × `side` texels, each given by `texel(x, y)`.
