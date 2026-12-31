@@ -73,6 +73,10 @@ pub fn ci_steps() -> Vec<Step> {
                 "warnings",
             ],
         ),
+        // After each crate rustdoc rewrites the files all crates share (the search
+        // index, the implementors), and they grow at every run: left to pile up,
+        // they made the docs twelve times slower.
+        plain("docs-clean", "Docs (clean)", &["clean", "--doc"]),
         Step {
             envs: vec![("RUSTDOCFLAGS".to_owned(), "-D warnings".to_owned())],
             ..plain(
@@ -169,6 +173,7 @@ mod tests {
                 "hakari-contents",
                 "hakari-dependencies",
                 "clippy",
+                "docs-clean",
                 "docs",
                 "tests",
                 "bench-smoke-tests",
@@ -202,7 +207,7 @@ mod tests {
 
     #[test]
     fn each_step_runs_the_command_ci_checks() {
-        let expected: [(&str, &str); 9] = [
+        let expected: [(&str, &str); 10] = [
             ("format", "fmt --all -- --check"),
             ("hakari-contents", "hakari generate --diff"),
             ("hakari-dependencies", "hakari manage-deps --dry-run"),
@@ -210,6 +215,7 @@ mod tests {
                 "clippy",
                 "clippy --workspace --all-targets --all-features -- -D warnings",
             ),
+            ("docs-clean", "clean --doc"),
             (
                 "docs",
                 "doc --workspace --no-deps --document-private-items --all-features --locked",

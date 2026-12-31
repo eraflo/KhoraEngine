@@ -126,10 +126,16 @@ included. The site is published from `main` at
 
 ## The gate
 
-`cargo gate` runs nine commands, the fastest failure first, and stops at the
+`cargo gate` runs ten commands, the fastest failure first, and stops at the
 first that fails: format, the feature unification (two commands), clippy, the
-docs, the tests, the benches as smoke tests, `xtask`'s own tests, the doc tests.
-It ends with the time of each.
+docs (two commands), the tests, the benches as smoke tests, `xtask`'s own tests,
+the doc tests. It ends with the time of each.
+
+The docs are built from an empty `target/doc`, which `cargo clean --doc` clears
+first. The files all crates share there, such as the search index, grow each time
+a crate is documented again, and rustdoc rewrites them after every crate: in a
+folder left to grow the docs took 648 s, from an empty one 52 s. If your own
+`cargo doc` becomes slow, run `cargo clean --doc`.
 
 **A command that passed is not run again on the same tree.** When a command
 passes, the gate leaves a receipt in `target/gate/`: a digest of everything the
