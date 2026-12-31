@@ -13,6 +13,7 @@ description: Validates an engine change by compiling and running the workspace t
 | **While iterating** — the tests you are working on | `cargo t -p <crate> [filter]` (nextest, `--all-features`) |
 | **When the change is done** — what CI checks, stops at the first failure | `cargo gate` (fmt → feature unification → clippy → docs → nextest → doc tests) |
 | **After a gate that failed** | `cargo gate` again: it skips each step that passed on the same tree (`--fresh` runs everything) |
+| **After a change to a lane, a shader or the GPU backend** — small scenes against their reference images, under a minute (Windows) | `cargo t -p khora-sdk reference_images` |
 | A change to the book (`docs/src`) or the site (`docs/site`) | in `docs/site/`: `npm ci`, then `npm test && npm run build` (links validated) |
 | **Both apps run clean** — sandbox then editor, logs against `xtask/smoke.toml`, over 2 min | `cargo xtask smoke` (`--only sandbox`, `--secs 20`; see `run-the-engine`) |
 | Run an app | `cargo run -p sandbox` / `-p khora-editor` / `-p khora-hub` |
@@ -50,6 +51,16 @@ listed as **unstable** and lets the gate pass. For each one listed:
 2. Look for an open issue with the `gh issue list` command the gate prints.
 3. Read the draft in `target/gate/unstable/`, remove anything private left in it (the repository is public), and
    show it to the owner: a new issue, or a comment on the open one. Publish only on their yes.
+
+## Reference images
+A test of `khora-sdk`'s `reference_images` that fails says the picture changed. **Never accept a picture
+yourself:** the reference is the only witness of what the engine should draw.
+1. Look at `target/render/<scene>/compare.png` (expected, drawn, difference x16) and find what in your change
+   explains it. A refactor changes no picture: a difference there is a bug, however small.
+2. When the change was meant to alter the picture, show `compare.png` to the owner and say why it changed. Run
+   `cargo xtask accept-render <scene>` only on their yes, for the scenes they saw.
+3. Never widen the bars, nor change a scene, to make it pass.
+How it works: the book, *contributing/setup.md*, "The reference images".
 
 ## When tests fail
 Report the failure honestly with the output. Investigate the root cause before patching; never paper over

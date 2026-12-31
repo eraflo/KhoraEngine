@@ -39,5 +39,5 @@ All under `crates/khora-infra/src/graphics/shader/shaders/` (xtask `wgsl_only_in
 
 ## Verify
 `cargo t -p khora-infra pipeline_system`; `cargo t -p xtask`; `cargo gate`; then `cargo run -p sandbox`
-(the scene renders, no Vulkan validation error). For visual style choices, use `/impeccable`. Technique
+(the scene renders, no Vulkan validation error). Give the new pipeline a place in a scene of `crates/khora-sdk/tests/it/reference_images/`; its image is accepted by the owner (`build-and-test`, "Reference images"). For visual style choices, use `/impeccable`. Technique
 detail: [`../../reference/graphics-rendering.md`](../../reference/graphics-rendering.md).

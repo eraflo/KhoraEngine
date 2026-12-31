@@ -162,6 +162,54 @@ issue for each in `target/gate/unstable/`, with the failure's text, and prints t
 commands to look for an open issue, then to publish the draft. It publishes
 nothing itself: read the draft first, the repository is public.
 
+## The reference images
+
+A change can break what the engine draws and still pass every other test. So the
+tests also draw a few small still scenes, with the whole engine and without a
+window, and compare each with a picture kept beside its code:
+`crates/khora-sdk/tests/it/reference_images/`, one module and one PNG a scene.
+Together they run the shaders of `shaders/pipelines/`, all but the wireframe's.
+
+- **Drawn on WARP**, the software graphics adapter that ships with Windows, so that
+  the pictures are the same on every Windows machine. Elsewhere the scenes are not
+  compiled.
+- **Compared almost to the pixel.** An image passes when the mean difference is at
+  most 0.1 out of 255, and at most 57 pixels, one in a thousand, are more than 1
+  away. The first sees a whole image a little dimmer, the second a small thing that
+  moved.
+- **Drawn at a fixed level.** The DCC would choose the lanes by the time they take, and
+  a software adapter is slow: each scene holds its families at a level, and an image
+  counts only once each lane ran at its own, to its end.
+
+`cargo t -p khora-sdk reference_images` runs them alone. When one fails, look at
+`target/render/<scene>/compare.png`: the picture expected, the one drawn, and their
+difference made 16 times stronger. On a pull request, CI keeps that folder as the
+artifact `render-differences`.
+
+**A change of the picture that is wanted is accepted by a person**, who looks at
+`compare.png` first:
+
+```bash
+cargo xtask accept-render shadows
+```
+
+It draws nothing: it copies the image the failed test left over the reference, so what
+is accepted is what was looked at. Commit the PNG with the change that explains it. A
+scene without a reference fails too, and is accepted the same way.
+
+When every scene fails at once and by little, suspect the machine before the change: a
+Windows update can bring another WARP. Run the tests on the commit before to know.
+
+**Forward+ has no picture of its own.** It must draw what the lit forward lane draws, so
+the lit scenes are drawn by both and held to the same reference. A shading change goes
+into both shaders, or the second one fails.
+
+**A new scene** is a module there with a `Scene`: a function that fills the world,
+and the levels it is drawn at. Break what it is about, by hand, and see it fail: a
+setting too weak to change the picture is not tested. Keep it still, small, and
+about one thing, so that its failure names what broke. Do not accept a picture the
+engine draws wrong: leave that part out, and file an issue.
+
 ## Keeping `target/` in check
 
 What makes `target/` large is not the number of lines but the number of times the

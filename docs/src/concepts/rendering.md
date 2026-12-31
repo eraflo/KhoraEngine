@@ -304,7 +304,8 @@ The engine's per-frame choices are visible live in the editor's GORNA panel.
 the same frame, but it draws into a colour and a depth texture of its own, and there is
 nothing to present. `read_pixels` gives the last frame back as RGBA8 bytes; it fails once
 the device has refused a command, because the image may then miss a part. It is what
-draws a picture where nobody looks at a screen: a test, a thumbnail.
+draws a picture where nobody looks at a screen: a test, a thumbnail. The engine's own
+[reference images](../contributing/setup.md#the-reference-images) are drawn with it.
 
 It is made from a size and an `OffscreenAdapter`. `Software` is the adapter that
 computes on the processor (WARP, which ships with Windows; Vulkan's elsewhere, when one

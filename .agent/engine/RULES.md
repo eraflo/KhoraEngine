@@ -26,6 +26,7 @@ and [`security-privacy.md`](./security-privacy.md).
 - All workspace tests must pass before declaring work complete (~7600 today; treat the live count as truth).
 - A step of `cargo gate` that passed is skipped while nothing it depends on changed: after a failure, run the gate again as it is. `--fresh` runs everything; use it after a driver or system update.
 - A test the gate lists as **unstable** (failed under load, passed 3/3 alone) lets the gate pass, never goes unsaid: name it in the report and follow it up with an issue (`skills/build-and-test`).
+- **Never accept a reference image on your own.** `cargo xtask accept-render` runs only on the owner's yes, after they saw `target/render/<scene>/compare.png`; a refactor changes no picture (`skills/build-and-test`, "Reference images").
 - No Vulkan validation errors when running `cargo run -p sandbox`; confirm the frame loop is clean for GPU work.
 
 ## 2b — Build cost (read before adding a dependency, a feature or a target)

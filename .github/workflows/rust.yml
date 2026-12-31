@@ -156,6 +156,17 @@ jobs:
         # The same split as `cargo gate` (xtask/src/commands/ci.rs).
         run: cargo nextest run --verbose --workspace --all-features --locked
 
+      - name: Upload the images that differ from their reference
+        # Only this job draws the reference images (WARP). The folder is absent
+        # when the tests that failed drew nothing.
+        if: failure()
+        # Pinned to the v4.6.2 commit SHA.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: render-differences
+          path: target/render
+          if-no-files-found: ignore
+
       - name: Run the benches as smoke tests
         run: cargo nextest run --verbose --workspace --bench '*' --all-features --locked
 
