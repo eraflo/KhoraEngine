@@ -239,6 +239,7 @@ fn differences_that_link_to_stamps_are_refused_by_every_encoding() {
             for (sheet, imprints) in saves {
                 let save = SaveRecord {
                     level: Some(AssetUUID::new()),
+                    over: None,
                     sheet,
                     imprints,
                     outlines: Vec::new(),

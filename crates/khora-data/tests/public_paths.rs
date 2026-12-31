@@ -367,11 +367,13 @@ fn script_arrival_fields(x: &khora_data::flow::ScriptArrival) {
 fn save_record_fields(x: &khora_data::scene::SaveRecord) {
     let khora_data::scene::SaveRecord {
         level,
+        over,
         sheet,
         imprints,
         outlines,
     } = x;
     let _: &Option<khora_core::asset::AssetUUID> = level;
+    let _: &Option<khora_data::scene::Digest> = over;
     let _: &khora_data::scene::Sheet = sheet;
     let _: &Vec<khora_data::scene::ImprintRecord> = imprints;
     let _: &Vec<khora_data::scene::Outline> = outlines;

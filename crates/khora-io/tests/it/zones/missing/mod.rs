@@ -20,6 +20,7 @@ mod comes_back_as_it_was;
 mod dormant;
 mod hangings;
 mod let_off;
+mod loops;
 mod meanwhile;
 mod names;
 mod random_games;

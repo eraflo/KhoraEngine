@@ -43,6 +43,7 @@ ECS↔physics synchronization.
   (`Authored`), which is applied once at creation. Only a loaded body resumes: one put in another's place has the `Simulated`
   marker (`Derived`, put by the sync, removed by `physics_release`) or `RigidBody::origin == Made` (skipped field), and starts
   from `initial_velocity`; `is_resumed` refuses its old motion by the same rule.
+  A save loaded over another level or stamps than it was written over has every `asleep` false (`khora-data/src/scene/save/ground.rs`).
 
 A collider attached to a body is described **in its body's frame**: `ColliderDesc.position/rotation`
 is the offset from `parent_body` (zero for a collider on the body's own entity), the world pose only

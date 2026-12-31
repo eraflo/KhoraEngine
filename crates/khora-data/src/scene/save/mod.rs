@@ -37,11 +37,12 @@ use super::entity_refs::{named_outside, with_named};
 use super::file::{check_save_format, encoding_of, file_with, SceneFileReadError};
 use super::record::ReportEntry;
 use super::scene_record::{ImprintRecord, SceneRecord};
-use super::sheet::{Sheet, WorldSide};
+use super::sheet::{Digest, Sheet, WorldSide};
 use super::stamp::{collapse_reporting, expand_reporting, StampSource};
 use crate::ecs::World;
 
 mod game_zones;
+mod ground;
 mod opening;
 mod outline;
 mod read;
@@ -51,6 +52,7 @@ mod sections;
 mod writing;
 mod written_sheet;
 pub use game_zones::{GameZones, OpenZone};
+pub(super) use ground::{digest_under, wake_bodies, Ground};
 pub use opening::{prepare_save_with, GameToOpen, SaveOpenError};
 use outline::outlines;
 pub use outline::Outline;
@@ -75,6 +77,12 @@ pub struct SaveRecord {
     /// The level the save was taken against; `None` for a game that has no level of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<AssetUUID>,
+    /// The digest of what stood under the sheet as it was written, its stamps included.
+    ///
+    /// `None` when it is not known: for one captured apart from a file, or that lost some of
+    /// its own as its level was missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<Digest>,
     /// How the saved world differs from it.
     #[serde(default, skip_serializing_if = "Sheet::is_left_out")]
     pub sheet: Sheet,
@@ -173,6 +181,7 @@ pub(super) fn capture_save_among(
     sheet.note_redeclared(&below.declared);
     let mut save = SaveRecord {
         level,
+        over: None,
         sheet,
         imprints,
         outlines,

@@ -25,11 +25,11 @@ use super::game_zones::GameZones;
 use super::save_file::{SaveFile, SavedZone, SheetKey};
 use super::written_sheet::WrittenSheet;
 use crate::ecs::World;
-use crate::scene::away::take_in;
+use crate::scene::away::{take_in, LevelRead};
 use crate::scene::dormant::gaps_in;
 use crate::scene::record::ReportEntry;
 use crate::scene::stamp::Without;
-use crate::scene::zone::{write_zone, ZoneLevel};
+use crate::scene::zone::write_zone;
 use crate::scene::{read_scene_file, Away, SaveError, SceneEncoding, StampSource};
 
 /// A game to save, as it was at one moment.
@@ -63,12 +63,10 @@ pub fn write_game(
         Some((id, file)) => {
             let level = read_scene_file(file).map_err(SaveError::Level)?;
             let without = Without::new(stamps, gaps_in(world, None));
-            let read = ZoneLevel::read(&level, None, &without);
-            let (read, _) = read.map_err(|failure| SaveError::Base(failure.message))?;
-            Some((id, read))
+            let read = LevelRead::of((id, file), &level, None, &without);
+            Some(read.map_err(|failure| SaveError::Base(failure.message))?)
         }
     };
-    let own_level = own_level.as_ref().map(|(id, level)| (*id, level));
     let mut parts = Parts::default();
     parts.save.sections = zones.sections.to_bytes()?;
     parts.save.level = game.level.map(|(level, _)| level);
@@ -107,7 +105,7 @@ pub fn write_game(
             .iter()
             .for_each(|gone| take_in(&mut away, gone));
     }
-    let own = WrittenSheet::of(&rest, own_level, &directory, &[], stamps, encoding)?;
+    let own = WrittenSheet::of(&rest, own_level.as_ref(), &directory, &[], stamps, encoding)?;
     parts.save.names = parts.add(SheetKey::Game, &own);
     own.gone.iter().for_each(|gone| take_in(&mut away, gone));
     for (zone, sheet, written) in closed {

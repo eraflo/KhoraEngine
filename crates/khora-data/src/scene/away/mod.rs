@@ -36,7 +36,7 @@ use super::{
 use crate::ecs::World;
 
 pub(super) use catching_up::{Place, PlaceRead};
-pub(super) use levels_today::LevelsToday;
+pub(super) use levels_today::{LevelRead, LevelsToday};
 
 /// Entities away from where their level brought them, as that level had them.
 #[derive(Debug, Clone, PartialEq)]

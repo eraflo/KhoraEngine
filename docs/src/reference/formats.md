@@ -282,7 +282,7 @@ stamps, but never of itself, at any depth. See [Stamps](../concepts/stamps.md).
 
 ## Game save
 
-A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V1`
+A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V2`
 (`crates/khora-data/src/scene/save/save_file.rs`). It holds one sheet for the game itself, one for each [zone](../concepts/zones.md) it opened, and
 what the game keeps of [those that left their level](../concepts/saves.md#what-left-its-level), then its
 [sections](#sections), behind an index:
@@ -339,13 +339,14 @@ came from. See [Scenes and game saves](../concepts/saves.md).
 | Field | Holds |
 |---|---|
 | `level` | the scene's asset UUID |
+| `over` | a digest of what the sheet was written over: the payload of the level's file, and each stamp the level or `imprints` links to, nested ones too, by its id and its record. A load that finds another has its [bodies awake](../concepts/physics.md#what-a-game-save-keeps-of-a-body) |
 | `sheet` | how the world differs from it (below) |
 | `imprints` | the imprints the game made, as in a scene record; `sheet` lists their roots among the entities it draws, without their components |
 | `outlines` | for some of them: `root`, `bearers` (its parts that something not of it hangs from) and `traveller` (the name it travels under, empty for one without); read when the stamp is missing |
 
-In the compact encoding: the layout version and the tables, `level` (16 bytes), the
-sheet, the imprints, then the outlines: a count, and for each its root, its bearers, a byte
-for whether it travels, then its name if it does. Text and MessagePack write the same fields by name, the empty
+In the compact encoding: the layout version and the tables, `level` (a byte for
+whether there is one, then its 16 bytes), `over` (the same), the sheet, the imprints, then
+the outlines: a count, and for each its root, its bearers, a byte for whether it travels, then its name if it does. Text and MessagePack write the same fields by name, the empty
 ones left out. A sheet is never written as a snapshot: asked for `FastestLoad`, it is
 written compactly.
 

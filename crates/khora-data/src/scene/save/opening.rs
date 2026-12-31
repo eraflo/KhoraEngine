@@ -24,7 +24,7 @@ use khora_core::scene::SceneFile;
 
 use super::game_zones::{GameZones, OpenZone};
 use super::save_file::{SaveFile, SavedZone, SheetKey};
-use super::unfolded;
+use super::{digest_under, unfolded, wake_bodies};
 use crate::ecs::{EntityDirectory, Sleepers};
 use crate::scene::away::{renew, LevelsToday, Place, PlaceRead};
 use crate::scene::component_registration::Kept;
@@ -137,7 +137,7 @@ fn open(
     let mut levels = LevelsToday::new(catalog, game.levels, stamps);
     if let Some((id, file)) = game.level {
         let record = read_scene_file(file).map_err(SaveOpenError::Read)?;
-        levels.give(None, id, record);
+        levels.give(None, id, (file, record));
     }
     // The game's own sheet and those of its zones open were written at one moment: a name is
     // the same one's in all.
@@ -147,7 +147,7 @@ fn open(
         let read = read_level(game.levels, level);
         let read = read.map_err(|failure| in_level(Some(zone), Some(level), failure));
         let (file, record) = read?;
-        levels.give(Some(zone), level, record);
+        levels.give(Some(zone), level, (&file, record));
         names.extend(saved.names.iter().copied());
         zones.open.push(OpenZone {
             zone,
@@ -162,11 +162,16 @@ fn open(
         mut waiting,
         mut report,
         is_lacking,
+        is_moved,
         dead,
     } = read_places(&save, &mut levels, &mut zones.away)?;
     if is_lacking || !left.is_empty() {
         let orphans = orphans(&parts, &save, &names);
         waiting.extend(orphans.into_iter().filter(|id| !dead.contains(id)));
+    }
+    // One may lie on what another place holds, or held before it was left.
+    if is_moved || !left.is_empty() {
+        parts.iter_mut().for_each(|(_, record)| wake_bodies(record));
     }
     report.extend(left);
 
@@ -237,12 +242,14 @@ fn read_places(
     let left = left.flat_map(|saved| &saved.guests);
     let mut elsewhere: HashSet<PersistentId> = left.copied().collect();
     let mut fates = Vec::new();
-    let (mut is_lacking, mut dead) = (false, HashSet::new());
+    let (mut is_lacking, mut is_moved, mut dead) = (false, false, HashSet::new());
     for (zone, level) in std::iter::once((None, save.level)).chain(open) {
         let sheet = sheet_of(save, zone.map_or(SheetKey::Game, SheetKey::Zone))?;
         dead.extend(&sheet.sheet.erased);
         let today = level.map(|id| levels.of(zone, id)).transpose();
         let today = today.map_err(|failure| in_level(zone, level, failure))?;
+        let ground = today.as_ref().map(|read| &read.ground);
+        is_moved |= sheet.over != Some(digest_under(&sheet, ground, levels.stamps));
         let below = today.as_ref().map(|read| read.level.of_the_place());
         let gaps = today.as_ref().map_or(&[][..], |read| read.level.gaps());
         let lulled = lull(
@@ -315,6 +322,7 @@ fn read_places(
         report.extend(about_what_loads(&place.record, said));
         read.push((zone, place));
     }
+    is_moved |= read.iter().any(|(_, place)| !place.caught_up.is_empty());
     let newcomers = read.iter().flat_map(|(_, place)| &place.newcomers);
     let newcomers = newcomers.copied().collect();
     waiting.extend(read.iter().flat_map(|(_, place)| &place.waiting));
@@ -324,6 +332,7 @@ fn read_places(
         waiting,
         report,
         is_lacking,
+        is_moved,
         dead,
     })
 }
@@ -366,6 +375,8 @@ struct Places {
     report: Vec<ReportEntry>,
     /// Whether something of them is not there for lack of its stamp.
     is_lacking: bool,
+    /// Whether a sheet lies over something else than what it was written over.
+    is_moved: bool,
     /// Those their sheets say are gone.
     dead: HashSet<PersistentId>,
 }

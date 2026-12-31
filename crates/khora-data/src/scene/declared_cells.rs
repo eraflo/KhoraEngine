@@ -334,7 +334,7 @@ impl<'d> Reading<'d> {
 }
 
 /// Reads and writes an entity as the reference it is, no world holding it.
-struct AsTheyAre;
+pub(super) struct AsTheyAre;
 
 impl ReferenceReader for AsTheyAre {
     fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {

@@ -33,7 +33,7 @@ use crate::scene::entity_refs::named_outside;
 use crate::scene::lands::{Lands, Opening};
 use crate::scene::prepared::ZoneRead;
 use crate::scene::record::ReportEntry;
-use crate::scene::save::unfolded;
+use crate::scene::save::{digest_under, unfolded, wake_bodies};
 use crate::scene::session_only_read::SessionOnlyRead;
 use crate::scene::stamp::{is_there, missing_among, Without};
 use crate::scene::ties::Ties;
@@ -126,7 +126,7 @@ fn open(
     let ZoneOpening {
         zone,
         level: id,
-        file: _,
+        file,
         sheet: left,
         had,
         directory,
@@ -135,7 +135,7 @@ fn open(
         without: _,
     } = opening;
     let mut levels = LevelsToday::new(catalog, levels, stamps);
-    levels.give(Some(zone), id, record);
+    levels.give(Some(zone), id, (file, record));
     let read = levels.of(Some(zone), id)?;
     let level = &read.level;
     let mut report = read.report.clone();
@@ -159,6 +159,8 @@ fn open(
         None => (level.without(had), Kept::Scene, SheetNames::default()),
         Some((sheet, names)) => {
             let mut dead: HashSet<PersistentId> = sheet.sheet.erased.iter().copied().collect();
+            let under = digest_under(&sheet, Some(&read.ground), stamps);
+            let is_moved = sheet.over != Some(under);
             let below = level.of_the_place();
             let (sheet, asleep) = lull(sheet, Some(zone), (&below, level.gaps()), stamps)?;
             let (sheet, unfolding) = unfolded(&sheet, stamps)?;
@@ -169,10 +171,14 @@ fn open(
                 names: &names,
             };
             let place = place.read(away, &mut levels, directory)?;
+            let is_moved = is_moved || !place.caught_up.is_empty();
             caught_up = place.caught_up;
             newcomers.extend(place.newcomers);
             waiting = place.waiting;
-            let record = joined(vec![place.record, travelling]);
+            let mut record = joined(vec![place.record, travelling]);
+            if is_moved {
+                wake_bodies(&mut record);
+            }
             if !asleep.is_empty() {
                 // Whoever is not there may be a part of what is missing.
                 dead.extend(record.entities.iter().chain(&waiting));

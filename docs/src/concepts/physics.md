@@ -166,8 +166,15 @@ A body saved **asleep** is given back asleep: a pile at rest does not
 stir until something touches it. The contacts of bodies in motion are not saved; the
 solver finds them again in its first steps.
 
-A body saved asleep stays so even if the level has since lost what held it up: it hangs
-where it was until something touches it.
+That holds while what the pile lies on is what it was. When the level was edited since the
+save, or a [stamp](./stamps.md) it uses, the floor may be gone: every body then loads awake,
+where it was and as fast, and settles or falls. Each sheet of a save notes a digest of the
+level and the stamps it was written over, and the load compares it with those of today. In a
+save, one level edited wakes the bodies of every open [zone](./zones.md), for a crate may lie
+on the floor of the next one; a zone left compares its own as it opens again.
+
+A crate left asleep in a zone, on something that has walked off since, stays asleep when the
+zone opens: its level did not change.
 
 ## Moving something is declared, not inferred
 

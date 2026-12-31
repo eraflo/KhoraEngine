@@ -18,12 +18,14 @@
 //! See the book: reference/formats.md, "Compact layout".
 
 mod reader;
+mod save;
 mod sheet;
 
 use std::cell::Cell;
 use std::collections::HashMap;
 
 use reader::{Reader, NAME_BYTES_PER_FILE_BYTE};
+pub(super) use save::{decode_save, encode_save};
 use sheet::{read_sheet, write_sheet};
 
 use khora_core::asset::AssetUUID;
@@ -33,8 +35,6 @@ use super::EncodingError;
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared::{declaration_from_record, declaration_to_record};
 use crate::scene::record::{EntityRef, Record, VariantPayload};
-use crate::scene::save::Outline;
-use crate::scene::save::SaveRecord;
 use crate::scene::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 
 /// The layout version this module writes, and the only one it reads.
@@ -95,26 +95,6 @@ pub(super) fn encode(record: &SceneRecord) -> Result<Vec<u8>, EncodingError> {
     Ok(tables.finish(&body))
 }
 
-/// Writes a game save compactly: one table of names for all its parts.
-///
-/// See the book: reference/formats.md, "Game save".
-///
-/// # Errors
-/// The save's sheet, or one of an imprint's, links to a stamp.
-pub(super) fn encode_save(save: &SaveRecord) -> Result<Vec<u8>, EncodingError> {
-    save.sheet.check_links().map_err(error)?;
-    save.imprints.iter().try_for_each(links_to_nothing)?;
-    let mut tables = Tables::default();
-    let mut body = vec![u8::from(save.level.is_some())];
-    if let Some(level) = save.level {
-        body.extend_from_slice(level.as_bytes());
-    }
-    write_sheet(&mut tables, &mut body, &save.sheet);
-    write_imprints(&mut tables, &mut body, &save.imprints);
-    write_outlines(&mut tables, &mut body, &save.outlines);
-    Ok(tables.finish(&body))
-}
-
 /// Checks that the sheet of `imprint` links to no stamp.
 fn links_to_nothing(imprint: &ImprintRecord) -> Result<(), EncodingError> {
     imprint.sheet.check_links().map_err(error)
@@ -145,19 +125,6 @@ fn write_imprints(tables: &mut Tables, out: &mut Vec<u8>, imprints: &[ImprintRec
         write_id(out, imprint.root);
         out.extend_from_slice(imprint.stamp.as_bytes());
         write_sheet(tables, out, &imprint.sheet);
-    }
-}
-
-/// Writes each outline: its root, its bearers, then the name it travels under if it does.
-fn write_outlines(tables: &mut Tables, out: &mut Vec<u8>, outlines: &[Outline]) {
-    write_varint(out, outlines.len() as u64);
-    for outline in outlines {
-        write_id(out, outline.root);
-        write_ids(out, &outline.bearers);
-        out.push(u8::from(outline.traveller.is_some()));
-        if let Some(name) = &outline.traveller {
-            tables.write_name(out, name);
-        }
     }
 }
 
@@ -420,29 +387,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<SceneRecord, EncodingError> {
     })
 }
 
-/// Reads a compactly written game save, checked as strictly as a record.
-pub(super) fn decode_save(bytes: &[u8]) -> Result<SaveRecord, EncodingError> {
-    read_file(bytes, |reader, input| {
-        Ok(SaveRecord {
-            level: read_level(input)?,
-            sheet: read_sheet(reader, input)?,
-            imprints: read_imprints(reader, input)?,
-            outlines: read_outlines(reader, input)?,
-        })
-    })
-}
-
-/// Reads whether a save has a level, then which.
-fn read_level(input: &mut Input<'_>) -> Result<Option<AssetUUID>, EncodingError> {
-    match input.byte()? {
-        0 => Ok(None),
-        1 => Ok(Some(AssetUUID::from_bytes(input.array()?))),
-        other => Err(error(format!(
-            "{other} where a save says if it has a level"
-        ))),
-    }
-}
-
 /// Reads a file's version and tables, then its body with `read`, which must end it.
 fn read_file<T>(
     bytes: &[u8],
@@ -559,30 +503,6 @@ fn read_imprints(
         });
     }
     Ok(imprints)
-}
-
-fn read_outlines(
-    reader: &Reader<'_>,
-    input: &mut Input<'_>,
-) -> Result<Vec<Outline>, EncodingError> {
-    // An outline is a root, a count and a byte for whether it travels at least.
-    let count = input.count(8 + 1 + 1)?;
-    let mut outlines = Vec::with_capacity(count);
-    for _ in 0..count {
-        outlines.push(Outline {
-            root: input.id()?,
-            bearers: input.ids()?,
-            traveller: match input.byte()? {
-                0 => None,
-                1 => Some(reader.name(input.symbol(reader.symbols)?)?),
-                other => {
-                    let message = format!("{other} where a save says if an imprint travels");
-                    return Err(error(message));
-                }
-            },
-        });
-    }
-    Ok(outlines)
 }
 
 fn read_declared(

@@ -475,6 +475,7 @@ fn a_game_save_removing_a_script_and_its_state_loads() {
     removed.extend(LEGACY.iter().map(|name| (*name).to_owned()));
     let save = SaveRecord {
         level: Some(AssetUUID::new()),
+        over: None,
         sheet: Sheet {
             removed: vec![RemovedComponents {
                 entity: guard_id,

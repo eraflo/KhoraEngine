@@ -5,7 +5,7 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10929 tests, 12 doc, xtask 411). Treat the live count as truth. The gate skips what
+- **Build**: `cargo gate` green (10972 tests, 12 doc, xtask 411). Treat the live count as truth. The gate skips what
   passed on the same tree and runs its failed tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate").
 - **Benches**: `cargo xtask bench` runs each on the last commit and on the working tree, seconds apart, and says what
   moved; `--record <step>` keeps both in `benchmarks/measures.jsonl` (`xtask/src/bench/`; skill *build-and-test*, "Benches").
@@ -25,7 +25,7 @@ Deep history lives in git and `docs/plans/`.
   a game of several levels is saved in one file, a sheet per place, `scene/save/{save_file,writing,opening}.rs`;
   a patch reaches what left its level, `scene/away/`; a game loads without a mod that is gone, what depended on it asleep, `scene/dormant/`; what a game keeps outside its world is saved with it, `scene/save/sections/`, and a save
   keeps the one it replaces, `khora-io/src/{fs/keeping_former,game_saves/on_disk}.rs`;
-  a stamp is laid and read once for all its imprints, `scene/stamp/expanding.rs`; next, what a save was written over, directives, old saves tried), then a cleanup pass, stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
+  a stamp is laid and read once for all its imprints, `scene/stamp/expanding.rs`; a sheet knows what it was written over, and its bodies load awake over something else, `scene/save/ground.rs`; next, directives, old saves tried), then a cleanup pass, stamps with knobs; Ergon; a trial game; the SDK, a UI system, a new editor.
 - **Open**: #318 (the background pool lent by GORNA), #327 (a flaky SDK scripts test), #330 (changes the OS loses are never
   rescanned, and two flood tests that depend on the disk's speed), clock tests that fail on a loaded machine
   (#331, and one of `pace_in_the_loop`), #328 (the IBL bake's

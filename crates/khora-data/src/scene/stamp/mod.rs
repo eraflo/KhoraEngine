@@ -57,7 +57,7 @@ pub use catalog::StampCatalog;
 use expanding::{expand_in, stamp_under};
 pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
 pub use held_stamps::HeldStamps;
-pub(super) use lacking::{is_there, lacking, members_of, missing_among};
+pub(super) use lacking::{is_there, lacking, members_of, missing_among, with_nested};
 pub use laying::{lay_stamp, lay_stamp_at};
 pub(super) use membership::laid_in;
 pub use membership::{detach_imprint, imprint_of};

@@ -335,10 +335,12 @@ stamps)` → `prepare_game`, a **three-way merge** with the scene *as it is now*
 refuses another level's save (`OtherLevel`). A value only the session holds over a level's: no trace in the sheet
 (`Sheet::leave_in_place`), the level's comes back, `NotSaved`.
 
-A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V1`: an index, one sheet per place and one part per `Away`, each a `SceneFile`
+A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V2`: an index, one sheet per place and one part per `Away`, each a `SceneFile`
 with its digest, and there is no one-sheet form. `write_game(GameToSave { world, level: Option, zones: &GameZones })` takes each open zone out of a copy
 of the photo (`WorldPhoto::to_world`, columns shared) and writes its sheet as a close would (`zone/sheet.rs` `write_zone`), copies the sheets of the zones left, and
-writes what remains as the game's own. `prepare_save_with` joins the parts into **one** load: `Lands::Game` says how many entities each zone has and who
+writes what remains as the game's own. Each sheet notes what it was written over (`SaveRecord::over`, `save/ground.rs`: a digest of the level's file and of every
+stamp it or its imprints link to); a load that finds another, or catches up one that left its level, or goes without a level, has its bodies awake
+(`wake_bodies`): all of a save, or those of the zone opened. `prepare_save_with` joins the parts into **one** load: `Lands::Game` says how many entities each zone has and who
 sleeps, `Prepared::commit` lands each part in its zone. References across parts are by identity: a sheet's `names` say who bore each name. Io:
 `ZoneHub::note_game` holds a read game's zones under its ticket, `SceneLoadHub::replace` lands. `SceneLoadHub::{save_game, load_game}` do both at the call;
 `SerializationService::{save_game, load_game}` are for a game with no zone, and refuse one that has.

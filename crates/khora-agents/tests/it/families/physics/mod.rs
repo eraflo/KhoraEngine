@@ -23,6 +23,7 @@ mod authored_physics;
 mod authored_physics_edges;
 mod bodies_after_a_return;
 mod bodies_of_a_zone_put_back;
+mod bodies_over_a_patched_level;
 mod bodies_replaced_between_frames;
 pub mod fixtures;
 mod physics_agent_tests;

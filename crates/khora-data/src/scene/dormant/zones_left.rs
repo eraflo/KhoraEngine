@@ -61,6 +61,8 @@ pub(in crate::scene) fn without_levels<'s>(
         if let Some(party) = party {
             let mut own = sheet_of(left, SheetKey::Game)?;
             put_back(&mut own, party);
+            // A body may lie on one of those let off.
+            sheet.over = None;
             rewrite(left, SheetKey::Game, &own)?;
             rewrite(left, key, &sheet)?;
             left.names.extend(&saved.names);

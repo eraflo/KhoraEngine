@@ -14,7 +14,7 @@
 
 //! The stamps that cannot be had, and those that hold one.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
@@ -22,7 +22,7 @@ use khora_core::ecs::PersistentId;
 use super::rekey::members;
 use super::sources::ReadOnce;
 use super::{Stack, StampSource};
-use crate::scene::LoadFailure;
+use crate::scene::{LoadFailure, SceneRecord};
 
 /// Returns whether `stamps` has the stamp `id`: one that reads, holds something, and not itself.
 pub(in crate::scene) fn is_there(id: AssetUUID, stamps: &dyn StampSource) -> bool {
@@ -40,6 +40,28 @@ pub(in crate::scene) fn missing_among(
     all.filter(|id| !is_there(*id, &stamps)).collect()
 }
 
+/// Returns `linked` and every stamp they hold, at any depth, each with its record.
+///
+/// `None` for one that cannot be read, or that the game goes without: what it holds is not listed for it.
+pub(in crate::scene) fn with_nested(
+    linked: impl IntoIterator<Item = AssetUUID>,
+    stamps: &dyn StampSource,
+) -> BTreeMap<AssetUUID, Option<SceneRecord>> {
+    let mut next: Vec<AssetUUID> = linked.into_iter().collect();
+    let mut read = BTreeMap::new();
+    while let Some(id) = next.pop() {
+        if read.contains_key(&id) {
+            continue;
+        }
+        let is_read = !stamps.is_left_out(id);
+        let stamp = is_read.then(|| stamps.stamp(id).ok()).flatten();
+        let nested = stamp.iter().flat_map(|stamp| &stamp.imprints);
+        next.extend(nested.map(|imprint| imprint.stamp));
+        read.insert(id, stamp);
+    }
+    read
+}
+
 /// Returns the stamps the game goes without for lack of which `stamp`, left out, is.
 pub(in crate::scene) fn lacking(stamp: AssetUUID, stamps: &dyn StampSource) -> BTreeSet<AssetUUID> {
     let mut lacking = BTreeSet::new();
@@ -48,8 +70,10 @@ pub(in crate::scene) fn lacking(stamp: AssetUUID, stamps: &dyn StampSource) -> B
     while let Some(one) = next.pop() {
         let nested = nested(one, stamps).into_iter();
         let nested: Vec<_> = nested.filter(|id| stamps.is_left_out(*id)).collect();
-        if nested.is_empty() {
+        // One that holds itself is at fault, whatever else it lacks.
+        if nested.is_empty() || held_by(nested.iter().copied(), stamps).contains(&one) {
             lacking.insert(one);
+            continue;
         }
         next.extend(nested.into_iter().filter(|id| met.insert(*id)));
     }

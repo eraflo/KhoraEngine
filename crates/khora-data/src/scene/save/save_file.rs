@@ -26,7 +26,7 @@ use crate::scene::file::{check_save_format, encoding_of, file_with};
 use crate::scene::{Away, SceneFileReadError};
 
 /// The encoding a saved game's file names in its header.
-pub const SAVE_ENCODING_ID: &str = "KH_SAVE_V1";
+pub const SAVE_ENCODING_ID: &str = "KH_SAVE_V2";
 
 /// The size of the digest of a part, in bytes.
 const DIGEST: usize = blake3::OUT_LEN;

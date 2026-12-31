@@ -17,15 +17,15 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 use khora_core::scene::SceneFile;
 
-use super::{capture_save_among, write_save_file};
-use crate::ecs::{EntityDirectory, World};
+use super::{capture_save_among, digest_under, write_save_file};
+use crate::ecs::{Dormant, EntityDirectory, World};
+use crate::scene::away::LevelRead;
 use crate::scene::elsewhere::{Elsewhere, SheetNames};
 use crate::scene::record::ReportEntry;
-use crate::scene::zone::ZoneLevel;
+use crate::scene::stamp::Without;
 use crate::scene::{Away, SaveError, SceneEncoding, StampSource};
 
 /// A sheet written: a zone's, or the game's own.
@@ -57,24 +57,30 @@ impl WrittenSheet {
     /// As [`capture_save`](super::capture_save), or the encoding cannot write it.
     pub(in crate::scene) fn of(
         world: &World,
-        level: Option<(AssetUUID, &ZoneLevel)>,
+        level: Option<&LevelRead>,
         directory: &EntityDirectory,
         back: &[Arc<Away>],
         stamps: &dyn StampSource,
         encoding: &dyn SceneEncoding,
     ) -> Result<Self, SaveError> {
         let elsewhere = Elsewhere::of(directory, None, SheetNames::default());
-        let below = level.map(|(_, level)| level.of_the_place());
+        let below = level.map(|read| read.level.of_the_place());
         let below = below.unwrap_or_default();
-        let id = level.map(|(id, _)| id);
-        let captured = capture_save_among(world, id, &below, stamps, Some(&elsewhere))?;
+        let id = level.map(|read| read.id);
+        let mut captured = capture_save_among(world, id, &below, stamps, Some(&elsewhere))?;
+        // One the place goes without is not under it, though it can be read again since.
+        let gaps = world.query::<&Dormant>();
+        let gaps = gaps.flat_map(|dormant| dormant.needs.iter().copied());
+        let there = Without::new(stamps, gaps);
+        let ground = level.map(|read| &read.ground);
+        captured.save.over = Some(digest_under(&captured.save, ground, &there));
         let erased = captured.save.sheet.erased.iter().copied();
         let gone: HashSet<_> = erased.collect();
         // Those that went or died with them: what stayed is none of theirs.
         let is_noted = |id| gone.contains(&id);
         let away = gone.iter().copied();
         let away = away.filter(|id| directory.knows(*id) && !directory.is_waiting(*id));
-        let gone = level.map(|(id, level)| Away::of(level, id, away, is_noted, stamps));
+        let gone = level.map(|read| Away::of(&read.level, read.id, away, is_noted, stamps));
         let drawn: HashSet<_> = captured.drawn.iter().copied().collect();
         let back = back.iter();
         let back = back.filter_map(|away| away.retaining(|id| drawn.contains(&id)));

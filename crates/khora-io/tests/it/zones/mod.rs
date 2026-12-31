@@ -57,6 +57,7 @@ mod rig;
 mod saved;
 mod saved_at_the_call;
 mod saving_the_zones;
+mod settled_at_random;
 mod sheets;
 mod stands;
 mod travellers;

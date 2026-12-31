@@ -418,7 +418,7 @@ load returns its report.
 
 Every file is a fixed 49-byte header followed by the payload: a magic number
 (`KHORASCN` for a scene, `KHORASAV` for a game save), the format version (one
-byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`; `KH_SAVE_V1` for a game
+byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`; `KH_SAVE_V2` for a game
 save, whose [sheets](../reference/formats.md#game-save) each name their own), and the
 payload's length (8 bytes). The header is what makes loading symmetric: the caller
 never says how a file was written, and a save handed to the scene loader is refused

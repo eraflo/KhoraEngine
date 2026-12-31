@@ -122,6 +122,7 @@ fn full_save() -> SaveRecord {
     };
     SaveRecord {
         level: Some(AssetUUID::new()),
+        over: Some(Digest::of(&text("the level"))),
         sheet: full_sheet(),
         imprints: vec![imprint(8, full_sheet()), imprint(9, Sheet::default())],
         outlines: vec![
@@ -481,6 +482,95 @@ fn a_malformed_path_or_digest_is_refused() {
     }
 }
 
+/// **What a save was written over is written as text by its digest**, and has no key when the
+/// save does not say it.
+#[test]
+fn what_a_save_was_written_over_is_written_as_its_digest() {
+    let mut save = full_save();
+    let json = as_json(&save);
+    assert_eq!(json["over"], json!(hex("the level")));
+    for spelled in [json!(hex("the level")[1..]), json!(7), json!([1, 2])] {
+        let mut json = json.clone();
+        json["over"] = spelled.clone();
+        assert!(from_json(&json).is_err(), "{spelled} is read");
+    }
+
+    save.over = None;
+
+    let json = as_json(&save);
+    assert_eq!(json.get("over"), None);
+    let back = from_json(&json).unwrap_or_else(|e| panic!("it does not read: {e}"));
+    assert_eq!(back.over, None);
+}
+
+/// Where the compact `bytes` say if the save has a digest of what it was written over: right
+/// after its `level`.
+fn place_of_over(bytes: &[u8], level: AssetUUID) -> usize {
+    let mut windows = bytes.windows(level.as_bytes().len());
+    let level_at = windows.position(|window| window == level.as_bytes());
+    level_at.expect("the level is written") + level.as_bytes().len()
+}
+
+/// **A compact save keeps what it was written over**, with a level and without: a byte that
+/// says if it is there, then the digest.
+#[test]
+fn a_compact_save_keeps_what_it_was_written_over() {
+    let full = full_save();
+    let level = full.level.expect("it has one");
+    for (known, over) in [
+        (Some(level), full.over),
+        (Some(level), None),
+        (None, full.over),
+        (None, None),
+    ] {
+        let save = SaveRecord {
+            level: known,
+            over,
+            ..full.clone()
+        };
+
+        let bytes = CompactEncoding.encode_save(&save).expect("encodes");
+
+        let context = format!("level {known:?}, over {over:?}");
+        if known.is_some() {
+            let written = &bytes[place_of_over(&bytes, level)..];
+            let said = over.map_or(vec![0], |Digest(digest)| [&[1], &digest[..]].concat());
+            assert!(
+                written.starts_with(&said),
+                "{context}: {:?}",
+                &written[..17]
+            );
+        }
+        assert_eq!(CompactEncoding.decode_save(&bytes), Ok(save), "{context}");
+    }
+}
+
+/// **A damaged digest of what a compact save was written over is refused**: a byte that says
+/// neither that it is there nor that it is not, and a digest cut short.
+#[test]
+fn a_damaged_digest_of_what_a_save_was_written_over_is_refused() {
+    let save = full_save();
+    let bytes = CompactEncoding.encode_save(&save).expect("encodes");
+    let at = place_of_over(&bytes, save.level.expect("it has one"));
+    let Digest(digest) = save.over.expect("it has one");
+    let written = [&[1], &digest[..]].concat();
+    assert_eq!(bytes[at..at + 17], written, "a byte, then the digest");
+
+    for byte in [2, 3, 0x7f, 0x80, 0xff] {
+        let mut damaged = bytes.clone();
+        damaged[at] = byte;
+        let read = CompactEncoding.decode_save(&damaged);
+        assert!(read.is_err(), "{byte} where it says if there is a digest");
+    }
+    for kept in 0..=digest.len() {
+        let read = CompactEncoding.decode_save(&bytes[..at + 1 + kept]);
+        assert!(
+            read.is_err(),
+            "a file that ends {kept} bytes into the digest"
+        );
+    }
+}
+
 /// Whatever a byte of a compact save becomes, reading it is an error or a
 /// save, never a panic nor an allocation the file does not back.
 #[test]
@@ -549,6 +639,7 @@ fn one_name_table_per_save() {
     };
     let save = SaveRecord {
         level: Some(AssetUUID::new()),
+        over: None,
         sheet: sheet(),
         imprints: vec![imprint(8), imprint(9)],
         outlines: Vec::new(),
