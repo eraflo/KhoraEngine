@@ -72,6 +72,11 @@ impl<'d> Elsewhere<'d> {
         self.directory.entity(id).is_some()
     }
 
+    /// Returns whether an entity that is not asleep answers to `id`.
+    pub(super) fn has_awake(&self, id: PersistentId) -> bool {
+        self.directory.has_awake(id)
+    }
+
     /// Returns what `entity` is known by, noted as named.
     pub(super) fn id_of(&self, entity: EntityId) -> Option<PersistentId> {
         let id = self.directory.id_of(entity)?;
@@ -82,8 +87,10 @@ impl<'d> Elsewhere<'d> {
     /// Returns the entity known by `id`, noted as named; none for one of the zone itself, which
     /// is gone with it.
     pub(super) fn entity(&self, id: PersistentId) -> Option<EntityId> {
+        let the_one = self.names.get(&id).copied();
         // Not noted: the world may not know it yet, and the load alone says it.
-        if let Some(waiting) = self.waiting.get(&id) {
+        let waiting = the_one.and_then(|one| self.waiting.get(&one));
+        if let Some(waiting) = waiting.or_else(|| self.waiting.get(&id)) {
             return Some(*waiting);
         }
         let mut note = |id| {
@@ -92,7 +99,7 @@ impl<'d> Elsewhere<'d> {
             entity
         };
         // The very one named first; another of its name when it is gone.
-        let the_one = self.names.get(&id).copied().and_then(&mut note);
+        let the_one = the_one.and_then(&mut note);
         let entity = the_one.or_else(|| note(id));
         entity.filter(|entity| !self.is_own(*entity))
     }

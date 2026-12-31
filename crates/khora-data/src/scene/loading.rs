@@ -75,6 +75,8 @@ pub enum LoadKind {
         level: Option<(AssetUUID, SceneSource)>,
         /// Where the levels of the zones it had open are read from.
         levels: Arc<dyn LevelSource>,
+        /// The stamps and levels to load it without.
+        without: Vec<AssetUUID>,
     },
     /// Opens a level as a zone, beside what the world holds.
     Zone {

@@ -25,7 +25,7 @@ use super::super::super::capture::capture_world;
 use super::super::super::reconcile::{Bringing, Naming, Reconciliation};
 use super::super::super::record::ReportEntry;
 use super::super::super::scene_record::SceneRecord;
-use super::super::{collapse, expand_reporting, failed, SaveError, StampRevisions, StampSource};
+use super::super::{collapse, expand_reporting, SaveError, StampRevisions, StampSource};
 use crate::ecs::World;
 
 /// The stamps `read`, the others as the world's imprints stand on them.
@@ -61,7 +61,7 @@ pub(super) fn followed_whole(
         read: HashMap::new(),
         revisions,
     };
-    let unwritten = |error: SaveError| failed(error.to_string());
+    let unwritten = |error: SaveError| LoadFailure::new(error.to_string());
     let from = capture_world(world).map_err(unwritten)?;
     let scene = collapse(&from, &as_laid).map_err(unwritten)?;
     let (_, known) = expand_reporting(&scene, &as_laid)?;

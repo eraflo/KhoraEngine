@@ -514,5 +514,8 @@ pub(super) fn prepare_pages(
 }
 
 pub(super) fn failure(message: String, report: LoadReport) -> LoadFailure {
-    LoadFailure { message, report }
+    LoadFailure {
+        report,
+        ..LoadFailure::new(message)
+    }
 }

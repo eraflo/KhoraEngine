@@ -161,6 +161,7 @@ pub(super) fn file_load_reading(
         save: bytes(save),
         level,
         levels,
+        without: Vec::new(),
     })
 }
 

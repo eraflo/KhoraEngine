@@ -24,20 +24,21 @@ use khora_core::scene::SceneFile;
 
 use super::game_zones::{GameZones, OpenZone};
 use super::save_file::{SaveFile, SavedZone, SheetKey};
-use super::{read_save_file, unfolded, SaveRecord};
+use super::unfolded;
 use crate::ecs::{EntityDirectory, Sleepers};
 use crate::scene::away::{renew, LevelsToday, Place, PlaceRead};
 use crate::scene::component_registration::Kept;
+use crate::scene::dormant::{lull, missing_of_a_game, sheet_of, without_levels, Needs};
 use crate::scene::elsewhere::SheetNames;
 use crate::scene::entity_refs::named_outside;
 use crate::scene::lands::{GameParts, Lands};
 use crate::scene::prepared::ZoneRead;
 use crate::scene::record::ReportEntry;
-use crate::scene::stamp::remap_record;
-use crate::scene::zone::{joined, kept, prepare_among, travellers_of};
+use crate::scene::stamp::{is_there, remap_record, Without};
+use crate::scene::zone::{joined, kept, prepare_among, read_level, travellers_of, unanswered};
 use crate::scene::{
-    about_what_loads, Away, HeldSections, LevelSource, LoadCatalog, LoadFailure, Prepared,
-    SceneFileReadError, SceneRecord, StampSource, ZoneSheet,
+    about_what_loads, read_scene_file, Away, HeldSections, LevelSource, LoadCatalog, LoadFailure,
+    Prepared, SceneFileReadError, SceneRecord, StampSource, ZoneSheet,
 };
 
 /// A saved game to load, over its levels as they are today.
@@ -49,6 +50,8 @@ pub struct GameToOpen<'g> {
     pub level: Option<(AssetUUID, &'g SceneFile)>,
     /// Where the levels of the zones it had open are read from.
     pub levels: &'g dyn LevelSource,
+    /// The stamps and levels to load it without: what depends on one is kept, dormant.
+    pub without: &'g [AssetUUID],
 }
 
 /// Why a saved game cannot be loaded.
@@ -95,27 +98,56 @@ pub fn prepare_save_with(
             loaded,
         });
     }
+    // One given back since it was missing is not gone without.
+    let is_read = |id| {
+        let mut levels = save.zones.iter();
+        levels.any(|saved| saved.level == id) && read_level(game.levels, id).is_ok()
+    };
+    let without = game.without.iter().copied();
+    let without = without.filter(|id| !is_there(*id, stamps) && !is_read(*id));
+    let without: Needs = without.collect();
+    let opened = open(catalog, hold, &save, game, &without, stamps);
+    opened.map_err(|error| match error {
+        SaveOpenError::Load(failure) if !failure.missing.is_empty() => {
+            let missing = missing_of_a_game(&save, &game, &without, stamps);
+            SaveOpenError::Load(failure.lacking(missing))
+        }
+        error => error,
+    })
+}
 
+/// Does [`prepare_save_with`] for `save`, that of `game`, without the stamps and levels `without`.
+fn open(
+    catalog: &LoadCatalog,
+    hold: ReservationHold,
+    save: &SaveFile,
+    game: GameToOpen<'_>,
+    without: &Needs,
+    stamps: &dyn StampSource,
+) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SaveOpenError> {
+    let stamps = &Without::new(stamps, without.iter().copied());
+    let is_missing = |level| without.contains(&level) && read_level(game.levels, level).is_err();
+    let (save, left) = without_levels(save, is_missing, stamps)?;
     let mut zones = GameZones {
         met: save.met.iter().copied().collect(),
         sections: HeldSections::of_file(&save),
+        without: without.iter().copied().collect(),
         ..GameZones::default()
     };
     let mut levels = LevelsToday::new(catalog, game.levels, stamps);
     if let Some((id, file)) = game.level {
-        let given = levels.give(None, id, file);
-        given.map_err(SaveOpenError::Read)?;
+        let record = read_scene_file(file).map_err(SaveOpenError::Read)?;
+        levels.give(None, id, record);
     }
     // The game's own sheet and those of its zones open were written at one moment: a name is
     // the same one's in all.
     let mut names: HashMap<PersistentId, PersistentId> = save.names.iter().copied().collect();
     for saved in save.zones.iter().filter(|saved| saved.is_open) {
         let SavedZone { zone, level, .. } = *saved;
-        let named = |error: String| failed(format!("the level {level}: {error}"));
-        let file = game.levels.level(level).map_err(named)?;
-        let file = SceneFile::from_bytes(&file).map_err(|error| named(error.to_string()))?;
-        let given = levels.give(Some(zone), level, &file);
-        given.map_err(|error| named(error.to_string()))?;
+        let read = read_level(game.levels, level);
+        let read = read.map_err(|failure| in_level(Some(zone), Some(level), failure));
+        let (file, record) = read?;
+        levels.give(Some(zone), level, record);
         names.extend(saved.names.iter().copied());
         zones.open.push(OpenZone {
             zone,
@@ -127,15 +159,23 @@ pub fn prepare_save_with(
     let Places {
         mut parts,
         newcomers,
-        waiting,
-        report,
+        mut waiting,
+        mut report,
+        is_lacking,
+        dead,
     } = read_places(&save, &mut levels, &mut zones.away)?;
+    if is_lacking || !left.is_empty() {
+        let orphans = orphans(&parts, &save, &names);
+        waiting.extend(orphans.into_iter().filter(|id| !dead.contains(id)));
+    }
+    report.extend(left);
 
-    let is_there = |id: &PersistentId| {
-        let mut parts = parts.iter();
-        parts.any(|(_, record)| record.entities.contains(id))
-    };
-    let waiting: BTreeSet<_> = waiting.into_iter().filter(|id| !is_there(id)).collect();
+    let there = parts.iter().flat_map(|(_, record)| &record.entities);
+    let there: HashSet<PersistentId> = there.copied().collect();
+    let waiting: BTreeSet<_> = waiting
+        .into_iter()
+        .filter(|id| !there.contains(id))
+        .collect();
     let mut people: Vec<_> = waiting.iter().map(|id| (hold.reserve(), *id)).collect();
     let sleepers = Sleepers::waiting(people.iter().map(|(entity, _)| *entity).collect());
     let mut asleep = vec![(sleepers, people.clone())];
@@ -197,17 +237,36 @@ fn read_places(
     let left = left.flat_map(|saved| &saved.guests);
     let mut elsewhere: HashSet<PersistentId> = left.copied().collect();
     let mut fates = Vec::new();
+    let (mut is_lacking, mut dead) = (false, HashSet::new());
     for (zone, level) in std::iter::once((None, save.level)).chain(open) {
         let sheet = sheet_of(save, zone.map_or(SheetKey::Game, SheetKey::Zone))?;
+        dead.extend(&sheet.sheet.erased);
+        let today = level.map(|id| levels.of(zone, id)).transpose();
+        let today = today.map_err(|failure| in_level(zone, level, failure))?;
+        let below = today.as_ref().map(|read| read.level.of_the_place());
+        let gaps = today.as_ref().map_or(&[][..], |read| read.level.gaps());
+        let lulled = lull(
+            sheet,
+            zone,
+            (&below.unwrap_or_default(), gaps),
+            levels.stamps,
+        );
+        let (sheet, asleep) = lulled.map_err(|failure| in_level(zone, level, failure))?;
+        is_lacking |= !asleep.is_empty();
         let unfolded = unfolded(&sheet, levels.stamps);
         let (sheet, unfolding) = unfolded.map_err(|failure| in_level(zone, level, failure))?;
         elsewhere.extend(&sheet.drawn.entities);
         fates.push((zone, sheet.fates()));
-        sheets.push((zone, level, sheet.into_owned(), unfolding));
+        let said: Vec<_> = unfolding.into_iter().chain(asleep).collect();
+        sheets.push((zone, today, sheet.into_owned(), said));
     }
-    // Whatever a file says of one no sheet has: it left nowhere.
+    // Whatever a file says of one no sheet has: it left nowhere. But a part of what is missing
+    // is on none, and waits for it; what a zone left lacks is told as it opens.
+    let has_left = save.zones.iter().any(|saved| !saved.is_open);
+    let asleep: HashSet<PersistentId> = save.waiting.iter().copied().collect();
+    let is_away = |id| elsewhere.contains(&id) || is_lacking || (has_left && asleep.contains(&id));
     let still = save.away.iter();
-    let still = still.filter_map(|away| away.retaining(|id| elsewhere.contains(&id)));
+    let still = still.filter_map(|away| away.retaining(is_away));
     away.extend(still);
     let homes: HashSet<_> = away.iter().filter_map(|away| away.home).collect();
     let left = save.zones.iter().filter(|saved| !saved.is_open);
@@ -217,15 +276,27 @@ fn read_places(
             fates.push((Some(saved.zone), sheet.sheet.fates()));
         }
     }
+    let everyone = save.away.iter().flat_map(|away| &away.ids).copied();
+    let everyone: HashSet<PersistentId> = everyone.collect();
+    // Gone elsewhere is not gone.
+    dead.retain(|id| !everyone.contains(id));
+    // One neither away nor in a sheet left to read, everything there, is no more.
+    let can_come = |id| match everyone.contains(&id) {
+        true => is_away(id),
+        false => is_lacking || has_left,
+    };
+    let mut waiting = save.waiting.clone();
+    waiting.retain(|id| can_come(*id));
+    let hidden = everyone.iter().copied();
+    waiting.extend(hidden.filter(|id| is_away(*id) && !elsewhere.contains(id)));
     let directory = EntityDirectory::default();
     let directory = directory.also_knowing(elsewhere).with_fates(fates);
-    let directory = directory.with_waiting(save.waiting.iter().copied());
+    let directory = directory.with_waiting(waiting.iter().copied());
 
     let mut report = Vec::new();
     let mut read = Vec::new();
-    for (zone, level, sheet, unfolding) in sheets {
-        let today = level.map(|id| levels.of(zone, id)).transpose();
-        let today = today.map_err(|failure| in_level(zone, level, failure))?;
+    for (zone, today, sheet, unfolding) in sheets {
+        let level = today.as_ref().map(|read| read.id);
         let below = today.as_ref().map(|read| read.level.of_the_place());
         let place = Place {
             zone,
@@ -246,14 +317,41 @@ fn read_places(
     }
     let newcomers = read.iter().flat_map(|(_, place)| &place.newcomers);
     let newcomers = newcomers.copied().collect();
-    let mut waiting = save.waiting.clone();
     waiting.extend(read.iter().flat_map(|(_, place)| &place.waiting));
     Ok(Places {
         parts: held_once(read, away),
         newcomers,
         waiting,
         report,
+        is_lacking,
+        dead,
     })
+}
+
+/// Returns those the values of `parts` and the sheets of the zones left name whom no one of the
+/// game is, `names` saying who each was as `save` was written.
+fn orphans(
+    parts: &[Part],
+    save: &SaveFile,
+    names: &HashMap<PersistentId, PersistentId>,
+) -> Vec<PersistentId> {
+    let left = || save.zones.iter().filter(|saved| !saved.is_open);
+    let there = parts.iter().flat_map(|(_, record)| &record.entities);
+    let there = there.chain(left().flat_map(|saved| &saved.asleep));
+    let mut there: HashSet<PersistentId> = there.copied().collect();
+    let travellers = parts.iter().flat_map(|(_, record)| travellers_of(record));
+    there.extend(travellers.map(|(_, name)| name));
+    let mut found = Vec::new();
+    for (_, record) in parts {
+        found.extend(unanswered(
+            record,
+            |name| names.get(&name).copied(),
+            |id| there.contains(&id),
+        ));
+    }
+    let named = left().flat_map(|saved| &saved.names).map(|(_, id)| *id);
+    found.extend(named.filter(|id| !there.contains(id)));
+    found
 }
 
 /// The places of a game read.
@@ -266,6 +364,10 @@ struct Places {
     waiting: Vec<PersistentId>,
     /// What reading them adapted.
     report: Vec<ReportEntry>,
+    /// Whether something of them is not there for lack of its stamp.
+    is_lacking: bool,
+    /// Those their sheets say are gone.
+    dead: HashSet<PersistentId>,
 }
 
 /// Returns `failure` naming the `level` of `zone`; as it is for the game's own.
@@ -281,13 +383,6 @@ fn in_level(zone: Option<ZoneId>, level: Option<AssetUUID>, failure: LoadFailure
 
 /// What a zone holds once read, or the game itself.
 type Part = (Option<ZoneId>, SceneRecord);
-
-/// Returns the sheet of `save` that `key` names, decoded.
-fn sheet_of(save: &SaveFile, key: SheetKey) -> Result<SaveRecord, SaveOpenError> {
-    let damaged = SaveOpenError::Read(SceneFileReadError::Damaged(Some(key)));
-    let sheet = save.sheet(key).ok_or(damaged)?;
-    read_save_file(sheet).map_err(SaveOpenError::Read)
-}
 
 /// Returns what the zone `saved` keeps, its entities something names being `sleepers`.
 fn sheet_left(
@@ -341,7 +436,9 @@ fn known(
     for id in everyone {
         if !known.insert(*id) {
             let id = id.to_bits();
-            return Err(failed(format!("the entity {id:#x} is in two places")));
+            return Err(LoadFailure::new(format!(
+                "the entity {id:#x} is in two places"
+            )));
         }
     }
     Ok(known)
@@ -372,12 +469,5 @@ fn name_by_identity<'p>(
         if !named.is_empty() {
             **part = remap_record(part, &named);
         }
-    }
-}
-
-fn failed(message: String) -> LoadFailure {
-    LoadFailure {
-        message,
-        report: Default::default(),
     }
 }

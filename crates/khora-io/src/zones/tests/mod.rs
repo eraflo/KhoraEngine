@@ -37,7 +37,7 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::saving::{GameLevel, GameSave, SaveTicket};
-use khora_data::scene::{NoStamps, SaveFile, SaveSection};
+use khora_data::scene::{GameToOpen, NoStamps, SaveFile, SaveSection};
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::ZoneState;
@@ -257,6 +257,7 @@ impl Play {
             save: SceneSource::Bytes(save.to_bytes().into()),
             level: Some((level_id(), self.level.source())),
             levels: Arc::new(self.level.clone()),
+            without: Vec::new(),
         }
     }
 
@@ -269,7 +270,16 @@ impl Play {
         let level = self.level.clone();
         let own = Some((level_id(), &*level.0));
         let loads = self.loads();
-        loads.load_game(&mut self.world, save, own, &level, &NoStamps)
+        loads.load_game(
+            &mut self.world,
+            GameToOpen {
+                save,
+                level: own,
+                levels: &level,
+                without: &[],
+            },
+            &NoStamps,
+        )
     }
 
     /// Loads `save`, which adapts nothing.

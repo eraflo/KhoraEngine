@@ -15,6 +15,9 @@
 //! Where the levels a game opens as zones are read from.
 
 use khora_core::asset::AssetUUID;
+use khora_core::scene::SceneFile;
+
+use crate::scene::{read_scene_file, LoadFailure, SceneRecord};
 
 /// Reads a level's scene file by its asset, on any thread.
 pub trait LevelSource: Send + Sync {
@@ -33,4 +36,20 @@ impl LevelSource for NoLevels {
     fn level(&self, id: AssetUUID) -> Result<Vec<u8>, String> {
         Err(format!("no levels to read {id} from"))
     }
+}
+
+/// Returns the file of the level `id` and what it holds, read from `levels`.
+///
+/// # Errors
+///
+/// The level is missing: it cannot be read. The message does not name it.
+pub(in crate::scene) fn read_level(
+    levels: &dyn LevelSource,
+    id: AssetUUID,
+) -> Result<(SceneFile, SceneRecord), LoadFailure> {
+    let missing = |error: String| LoadFailure::of_missing(id, error);
+    let file = levels.level(id).map_err(missing)?;
+    let file = SceneFile::from_bytes(&file).map_err(|error| missing(error.to_string()))?;
+    let record = read_scene_file(&file).map_err(|error| missing(error.to_string()))?;
+    Ok((file, record))
 }

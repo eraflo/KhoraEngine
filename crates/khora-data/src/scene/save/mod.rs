@@ -30,6 +30,7 @@ use super::apply::{prepare_kept_with, prepare_shared, LoadFailure, Prepared};
 use super::capture::SaveError;
 use super::component_registration::Kept;
 use super::declared::declarations_of;
+use super::dormant::woken;
 use super::elsewhere::Elsewhere;
 use super::encoding::{encoding_named, EncodingError, SceneEncoding};
 use super::entity_refs::{named_outside, with_named};
@@ -42,6 +43,7 @@ use crate::ecs::World;
 
 mod game_zones;
 mod opening;
+mod outline;
 mod read;
 mod reports;
 mod save_file;
@@ -50,6 +52,8 @@ mod writing;
 mod written_sheet;
 pub use game_zones::{GameZones, OpenZone};
 pub use opening::{prepare_save_with, GameToOpen, SaveOpenError};
+use outline::outlines;
+pub use outline::Outline;
 pub(crate) use read::scene_as_read;
 use read::scene_as_world;
 pub(super) use read::{as_held, as_read};
@@ -65,7 +69,7 @@ pub(super) use written_sheet::WrittenSheet;
 /// What a game save holds: a sheet over the level it was taken against.
 ///
 /// See the book: concepts/saves.md, "What a save holds".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SaveRecord {
     /// The level the save was taken against; `None` for a game that has no level of its own.
@@ -80,6 +84,9 @@ pub struct SaveRecord {
     /// components. Beside the sheet, not inside: a sheet links to nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imprints: Vec<ImprintRecord>,
+    /// What a game that lacks the stamp of one of them must know of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outlines: Vec<Outline>,
 }
 
 /// Returns how `world` differs from `below`, the level known as `level` it started from.
@@ -157,20 +164,26 @@ pub(super) fn capture_save_among(
         &nobody,
     )?;
     sheet.leave_in_place(&report);
-    let drawn_ids = sheet.drawn.entities.clone();
+    let mut drawn_ids = sheet.drawn.entities.clone();
     let (mut drawn, unlinked) = collapse_reporting(&sheet.drawn, stamps, &report)?;
     report.extend(unlinked);
     let imprints = std::mem::take(&mut drawn.imprints);
-    let roots: HashSet<PersistentId> = imprints.iter().map(|imprint| imprint.root).collect();
-    let whole = drawn.entities.iter().filter(|id| !roots.contains(id));
-    let whole = whole.copied().collect();
+    let outlines = outlines(&sheet, &imprints);
     sheet.drawn = drawn;
     sheet.note_redeclared(&below.declared);
-    let save = SaveRecord {
+    let mut save = SaveRecord {
         level,
         sheet,
         imprints,
+        outlines,
     };
+    let keepers = woken(&mut save, world, below, |id| {
+        elsewhere.is_some_and(|known| known.has_awake(id))
+    })?;
+    drawn_ids.retain(|id| !keepers.contains(id));
+    let roots: HashSet<PersistentId> = save.imprints.iter().map(|imprint| imprint.root).collect();
+    let whole = save.sheet.drawn.entities.iter();
+    let whole = whole.filter(|id| !roots.contains(id)).copied().collect();
     Ok(Captured {
         save,
         drawn: drawn_ids,

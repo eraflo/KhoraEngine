@@ -24,6 +24,7 @@ use khora_core::ecs::{PersistentId, ZoneId};
 use super::rejoined::rejoined;
 use super::{renew, Away, LevelsToday};
 use crate::ecs::{EntityDirectory, Fates};
+use crate::scene::dormant::dormant_in;
 use crate::scene::entity_refs::{named_outside, refers_outside};
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::{Record, ReportEntry, ReportKind};
@@ -68,6 +69,7 @@ impl Place<'_> {
             directory,
             called: names.map(|(name, one)| (*one, *name)).collect(),
             own: self.below.entities.iter().copied().collect(),
+            dormant: dormant_in(&sheet.drawn),
             drawn: std::mem::take(&mut sheet.drawn),
             report: Vec::new(),
             caught_up: Vec::new(),
@@ -135,6 +137,8 @@ struct Guests<'g> {
     /// Those the level of the place holds.
     own: HashSet<PersistentId>,
     drawn: SceneRecord,
+    /// Those drawn that sleep for lack of a stamp.
+    dormant: HashSet<PersistentId>,
     report: Vec<ReportEntry>,
     caught_up: Vec<Arc<Away>>,
     newcomers: HashSet<PersistentId>,
@@ -146,7 +150,9 @@ impl Guests<'_> {
     fn catch_up(&mut self, away: &[&Away], levels: &mut LevelsToday<'_>) {
         let is_away = |id: &&PersistentId| away.iter().any(|away| away.ids.contains(id));
         let here = self.drawn.entities.iter().filter(is_away);
-        let here: Vec<PersistentId> = here.copied().collect();
+        let mut here: Vec<PersistentId> = here.copied().collect();
+        // One dormant catches up once it is whole again.
+        here.retain(|id| !self.dormant.contains(id));
         if here.is_empty() {
             return;
         }
@@ -243,12 +249,12 @@ impl Guests<'_> {
         if self.own.contains(&id) || self.drawn.entities.contains(&id) {
             return false;
         }
+        let has_left = before.contains(&id) || self.away.iter().any(|away| away.ids.contains(&id));
         if self.directory.is_waiting(id) {
-            return true;
+            // One that left waits for its own stamp, that was missing.
+            return !has_left;
         }
-        let is_known = before.contains(&id)
-            || self.away.iter().any(|away| away.ids.contains(&id))
-            || self.directory.has_awake(id);
+        let is_known = has_left || self.directory.has_awake(id);
         // What its place holds is told by its sheet: with none, it is open, and has it or had.
         let fates = self.directory.fates(home);
         let is_free = |fates: &Fates| !fates.settle(id);

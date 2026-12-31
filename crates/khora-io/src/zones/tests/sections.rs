@@ -14,7 +14,7 @@
 
 //! The sections of a game, wherever it is saved, loaded, gone back to or started over.
 
-use khora_data::scene::{SaveError, StampRevisions};
+use khora_data::scene::{GameToOpen, SaveError, StampRevisions};
 
 use super::*;
 use crate::checkpoints::CheckpointConfig;
@@ -169,7 +169,16 @@ fn a_game_no_engine_runs_keeps_every_section() {
         World::new(),
     );
 
-    let read = alone.load_game(&mut world, &save, own, &level, &NoStamps);
+    let read = alone.load_game(
+        &mut world,
+        GameToOpen {
+            save: &save,
+            level: own,
+            levels: &level,
+            without: &[],
+        },
+        &NoStamps,
+    );
     read.expect("the game loads");
     let saved = alone.save_game(&mut world, own, GOAL, &NoStamps);
 

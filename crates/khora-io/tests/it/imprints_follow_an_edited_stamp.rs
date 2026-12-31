@@ -570,6 +570,7 @@ fn a_game_saved_before_the_follow_loses_nothing() {
             save: bytes(&save),
             level: Some((level_id, bytes(&level))),
             levels: Arc::new(NoLevels),
+            without: Vec::new(),
         }
     });
 }

@@ -305,7 +305,7 @@ The index:
 | `active` | the zone new entities belonged to |
 | `met` | every traveller the game had, dead or alive |
 | `away` | those that left their level, by the opening they came from: `home` (its zone, none for the game's own level), `level`, `ids` |
-| `waiting` | those a level hangs from one that left it, and that have not come to it yet |
+| `waiting` | those a level hangs from one that left it, and that have not come to it yet; and those something names that a [missing mod](../concepts/saves.md#when-a-mod-is-gone) may bring |
 | `sheets` | in the order they follow: whose each is (`Game`, a `Zone`, or `Away` and a number), its length and its BLAKE3 digest |
 | `sections` | in the order they follow: the `name` of each, its length and its BLAKE3 digest |
 
@@ -341,9 +341,11 @@ came from. See [Scenes and game saves](../concepts/saves.md).
 | `level` | the scene's asset UUID |
 | `sheet` | how the world differs from it (below) |
 | `imprints` | the imprints the game made, as in a scene record; `sheet` lists their roots among the entities it draws, without their components |
+| `outlines` | for some of them: `root`, `bearers` (its parts that something not of it hangs from) and `traveller` (the name it travels under, empty for one without); read when the stamp is missing |
 
 In the compact encoding: the layout version and the tables, `level` (16 bytes), the
-sheet, then the imprints. Text and MessagePack write the same fields by name, the empty
+sheet, the imprints, then the outlines: a count, and for each its root, its bearers, a byte
+for whether it travels, then its name if it does. Text and MessagePack write the same fields by name, the empty
 ones left out. A sheet is never written as a snapshot: asked for `FastestLoad`, it is
 written compactly.
 

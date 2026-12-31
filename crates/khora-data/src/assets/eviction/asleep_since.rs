@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`Dormant`]: when a copy nothing names fell asleep.
+//! [`AsleepSince`]: when a copy nothing names fell asleep.
 
 /// When a copy nothing names was first seen unnamed: the maintenance run and the real time.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Dormant {
+pub struct AsleepSince {
     /// The maintenance run it was first seen unnamed in.
     pub since_run: u64,
     /// The real time, in seconds (`Time::real_seconds`), it was first seen unnamed at.

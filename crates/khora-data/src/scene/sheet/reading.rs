@@ -33,7 +33,7 @@ use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared_cells::conform;
 use crate::scene::entity_refs::with_named;
 use crate::scene::pages::{component, components_of, Components, Pages};
-use crate::scene::record::{LoadReport, Record, ReportEntry, ReportKind};
+use crate::scene::record::{Record, ReportEntry, ReportKind};
 use crate::scene::retired::is_retired;
 use crate::scene::save::{about_what_loads, as_held};
 use crate::scene::scene_record::SceneRecord;
@@ -96,10 +96,7 @@ impl Sheet {
         standing: &[DeclaredRecord],
     ) -> Result<(Sheet, Vec<ReportEntry>), LoadFailure> {
         let whole = self.traits.iter().try_for_each(TraitColumn::check);
-        whole.map_err(|message| LoadFailure {
-            message,
-            report: LoadReport::default(),
-        })?;
+        whole.map_err(LoadFailure::new)?;
         let level = components_of(below);
         let mut report = Vec::new();
         let mut traits = Vec::with_capacity(self.traits.len());
@@ -231,10 +228,10 @@ pub(in crate::scene) fn unknown(column: &TraitColumn) -> LoadFailure {
         || "a sheet".to_owned(),
         |id| format!("entity {:#x}", id.to_bits()),
     );
-    LoadFailure {
-        message: format!("{named}: unknown component type `{}`", column.component),
-        report: LoadReport::default(),
-    }
+    LoadFailure::new(format!(
+        "{named}: unknown component type `{}`",
+        column.component
+    ))
 }
 
 /// Reads the values of `columns`, already under today's names, as today's types.

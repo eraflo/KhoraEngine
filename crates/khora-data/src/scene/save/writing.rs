@@ -26,7 +26,9 @@ use super::save_file::{SaveFile, SavedZone, SheetKey};
 use super::written_sheet::WrittenSheet;
 use crate::ecs::World;
 use crate::scene::away::take_in;
+use crate::scene::dormant::gaps_in;
 use crate::scene::record::ReportEntry;
+use crate::scene::stamp::Without;
 use crate::scene::zone::{write_zone, ZoneLevel};
 use crate::scene::{read_scene_file, Away, SaveError, SceneEncoding, StampSource};
 
@@ -60,7 +62,8 @@ pub fn write_game(
         None => None,
         Some((id, file)) => {
             let level = read_scene_file(file).map_err(SaveError::Level)?;
-            let read = ZoneLevel::read(&level, None, stamps);
+            let without = Without::new(stamps, gaps_in(world, None));
+            let read = ZoneLevel::read(&level, None, &without);
             let (read, _) = read.map_err(|failure| SaveError::Base(failure.message))?;
             Some((id, read))
         }
@@ -175,9 +178,11 @@ impl Parts {
         stamps: &dyn StampSource,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SaveError> {
         let mut save = self.save;
-        // One no sheet draws died, or is home again.
+        // One no sheet draws died, or is home again; a part of what is dormant waits for it.
+        let waiting: HashSet<PersistentId> = save.waiting.iter().copied().collect();
+        let is_kept = |id| self.drawn.contains(&id) || waiting.contains(&id);
         let away = away.iter();
-        let away = away.filter_map(|away| away.retaining(|id| self.drawn.contains(&id)));
+        let away = away.filter_map(|away| away.retaining(is_kept));
         for away in away {
             save.away.extend(away.loosened(&self.whole, stamps)?);
         }

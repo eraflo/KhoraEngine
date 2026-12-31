@@ -21,6 +21,7 @@ mod frozen;
 mod laid_stamps;
 mod library;
 mod read_once;
+mod without;
 
 pub(super) use as_filed::AsFiled;
 pub(super) use as_laid::AsLaid;
@@ -29,3 +30,4 @@ pub use frozen::FrozenStamps;
 pub use laid_stamps::LaidStamps;
 pub use library::StampLibrary;
 pub(super) use read_once::ReadOnce;
+pub(in crate::scene) use without::Without;

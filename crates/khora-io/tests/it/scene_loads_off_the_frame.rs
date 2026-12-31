@@ -401,6 +401,7 @@ fn refusal_of_a_filed_game(save: &SceneFile, level: AssetUUID, level_file: &Scen
         save: bytes(save),
         level: Some((level, bytes(level_file))),
         levels: Arc::new(NoLevels),
+        without: Vec::new(),
     });
     engine.settle();
 
@@ -455,6 +456,7 @@ fn a_filed_save_of_another_level_is_refused() {
         save: bytes(&save),
         level: Some((level, bytes(&level_file))),
         levels: Arc::new(NoLevels),
+        without: Vec::new(),
     });
     engine.settle();
     assert_ok(hub.take_outcome(ticket), "the save over its own level");

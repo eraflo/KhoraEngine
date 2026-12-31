@@ -286,6 +286,12 @@ a level hangs today from one away comes with it, unless the sheet of its own pla
 by its own place before the other one opens, it is **waiting**: asleep under a number of its own (`World::have_wait`), kept in `SaveFile::waiting`, so what names it still does, and its own sheet does not count it
 as erased. `Prepared::binds_as_now` checks it all again as it lands. All the `Away` of one level are caught up at once, so a tie among them stays. One back in its zone is of its level again only if that level holds it (`Away::back_home`, `ZoneSheet::with_back`). Merged guests are put back by `away/rejoined.rs` (loops undone, the author's order).
 
+**Dormant** (`scene/dormant/`, component `ecs/components/dormant.rs`). A stamp or level that cannot be read refuses a load, `LoadFailure::missing` listing all of them (computed on the failure
+path alone, `needed.rs`, `stamp/lacking.rs`). Accepted (`GameToOpen::without`, `ZoneOpening::without`, `GameZones::without`, never a filter in a source of your own: `Without`, read by `StampSource::is_left_out`), what depends on one sleeps:
+`lull` (`asleep.rs`) turns the `SaveRecord` of a place, before it is unfolded, into one where each such entity holds its `Parent` (and its `Traveller`, so it is let off a zone) and a `Dormant` that keeps, encoded, all the sheet said of it. What only the stamp says and a game without it must know is in `SaveRecord::outlines` (`save/outline.rs`): the parts something else hangs from (it hangs from the root meanwhile), the name the root travels under. Orders of children are settled per parent (`ordering.rs`): what was kept while the children stand so, else today's. `ZoneLevel::read` drops the level's
+imprints that lack a stamp (`gaps()`), and what the sheet said of those goes to the place's **keeper** (`keeper_of(place)`). `woken` (`waking.rs`), at the end of every capture, puts it all back: **no file holds a `Dormant`**. A sheet is written against the
+level read without what its keeper needs (`gaps_in`), so it is right whether the mod came back or not. The zone of a missing level is left in the file itself before anything is read (`zones_left.rs`). A name no one answers to waits.
+
 **Asleep** (`ecs/world/{sleepers,directory,persistent_ids}.rs`, `scene/{elsewhere,ties}.rs`). An entity of a zone left keeps its `EntityId` and its identity:
 `World::contains` false, `World::is_asleep` true, given to no one. An opening lands on those ids (`Prepared.given`, `World::wake`), so a value that names one is
 never rewritten. Names outside the zone go through an `EntityDirectory` (`World::directory`, taken on the frame, shared by parts): a sheet writes them by
@@ -321,7 +327,7 @@ Problems tab as `ProblemSource::Load`). A value a component's own `check` finds 
 and reported `Unusable` — judged on the value that lands (a game save's merge or a stamp override may fix it).
 `SerializationService::{load_world, replace_world}` — `replace_world` stages before despawning anything.
 
-**Game saves** (`save/`). A scene holds what was authored; a `SaveRecord { level, sheet, imprints }` holds what
+**Game saves** (`save/`). A scene holds what was authored; a `SaveRecord { level, sheet, imprints, outlines }` holds what
 play changed against `level` (`AssetUUID`): a `Sheet`, and the imprints the game made, collapsed, beside it (a
 sheet never links). `capture_save_reporting(world, level, below, stamps)`; load = `compose_reporting(below, save,
 stamps)` → `prepare_game`, a **three-way merge** with the scene *as it is now*. `load_game` takes the level's id and

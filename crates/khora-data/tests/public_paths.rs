@@ -369,10 +369,22 @@ fn save_record_fields(x: &khora_data::scene::SaveRecord) {
         level,
         sheet,
         imprints,
+        outlines,
     } = x;
     let _: &Option<khora_core::asset::AssetUUID> = level;
     let _: &khora_data::scene::Sheet = sheet;
     let _: &Vec<khora_data::scene::ImprintRecord> = imprints;
+    let _: &Vec<khora_data::scene::Outline> = outlines;
+}
+
+fn outline_fields(x: &khora_data::scene::Outline) {
+    let khora_data::scene::Outline {
+        root,
+        bearers,
+        traveller,
+    } = x;
+    let _: &khora_core::ecs::PersistentId = root;
+    let _: (&Vec<khora_core::ecs::PersistentId>, &Option<String>) = (bearers, traveller);
 }
 
 fn imprint_record_fields(x: &khora_data::scene::ImprintRecord) {
@@ -1531,6 +1543,16 @@ fn module_ecs_paths_still_resolve() {
     is_copy::<khora_data::ecs::Teleported>();
     is_debug::<khora_data::ecs::Teleported>();
     is_default::<khora_data::ecs::Teleported>();
+    let _ = type_name::<khora_data::ecs::Dormant>();
+    let _ = |dormant: khora_data::ecs::Dormant| {
+        let _: Vec<khora_core::asset::AssetUUID> = dormant.needs;
+        let _: Vec<khora_core::ecs::entity::EntityId> = dormant.names;
+    };
+    is_clone::<khora_data::ecs::Dormant>();
+    is_component::<khora_data::ecs::Dormant>();
+    is_debug::<khora_data::ecs::Dormant>();
+    is_default::<khora_data::ecs::Dormant>();
+    is_eq::<khora_data::ecs::Dormant>();
     let _ = type_name::<khora_data::ecs::Traveller>();
     let _ = |traveller: khora_data::ecs::Traveller| -> String { traveller.name };
     let _ = khora_data::ecs::Traveller::id;
@@ -2067,11 +2089,12 @@ fn module_gpu_paths_still_resolve() {
     is_debug::<khora_data::assets::LivenessConfig>();
     is_partial_eq::<khora_data::assets::LivenessConfig>();
     is_default::<khora_data::assets::LivenessConfig>();
-    let _ =
-        |dormant: khora_data::assets::eviction::Dormant| (dormant.since_run, dormant.since_seconds);
-    is_copy::<khora_data::assets::eviction::Dormant>();
-    is_debug::<khora_data::assets::eviction::Dormant>();
-    is_partial_eq::<khora_data::assets::eviction::Dormant>();
+    let _ = |dormant: khora_data::assets::eviction::AsleepSince| {
+        (dormant.since_run, dormant.since_seconds)
+    };
+    is_copy::<khora_data::assets::eviction::AsleepSince>();
+    is_debug::<khora_data::assets::eviction::AsleepSince>();
+    is_partial_eq::<khora_data::assets::eviction::AsleepSince>();
     let _ = khora_data::assets::eviction::Dormancy::observe;
     let _ = khora_data::assets::eviction::Dormancy::choose;
     let _ = khora_data::assets::eviction::Dormancy::dormant;
@@ -2591,7 +2614,7 @@ fn applied_fields(x: &khora_data::scene::Applied) {
 }
 
 fn load_failure_fields(x: &khora_data::scene::LoadFailure) {
-    let _ = (&x.message, &x.report);
+    let _ = (&x.message, &x.report, &x.missing);
 }
 
 fn identity_variants(x: &khora_data::scene::Identity) {
@@ -2681,6 +2704,9 @@ fn module_scene_records_paths_still_resolve() {
     is_partial_eq::<khora_data::scene::Applied>();
     let _ = type_name::<khora_data::scene::LoadFailure>();
     let _ = load_failure_fields as fn(&khora_data::scene::LoadFailure);
+    let _: fn(String) -> khora_data::scene::LoadFailure = khora_data::scene::LoadFailure::new;
+    let _: fn(khora_core::asset::AssetUUID, String) -> khora_data::scene::LoadFailure =
+        khora_data::scene::LoadFailure::of_missing;
     is_debug::<khora_data::scene::LoadFailure>();
     is_clone::<khora_data::scene::LoadFailure>();
     is_partial_eq::<khora_data::scene::LoadFailure>();
@@ -2736,6 +2762,7 @@ fn module_scene_save_paths_still_resolve() {
     is_debug::<khora_data::scene::SaveRecord>();
     is_partial_eq::<khora_data::scene::SaveRecord>();
     let _ = imprint_record_fields as fn(&khora_data::scene::ImprintRecord);
+    let _ = outline_fields as fn(&khora_data::scene::Outline);
     let _: Of<'_, Option<khora_core::asset::AssetUUID>, khora_data::scene::SaveRecord> =
         khora_data::scene::capture_save;
     let _: Of<'_, khora_core::asset::AssetUUID, _> = khora_data::scene::capture_save_reporting;
@@ -2815,6 +2842,7 @@ fn every_path_to_a_saved_game_is_public() {
     let _ = |x: &khora_data::scene::GameZones| {
         let _ = (&x.open, &x.closed, &x.met);
         let _: &Vec<std::sync::Arc<khora_data::scene::Away>> = &x.away;
+        let _: &Vec<khora_core::asset::AssetUUID> = &x.without;
     };
     is_clone::<khora_data::scene::GameZones>();
     is_default::<khora_data::scene::GameZones>();
@@ -2829,6 +2857,7 @@ fn every_path_to_a_saved_game_is_public() {
     let _ = khora_data::scene::write_game;
     let _ = |x: &khora_data::scene::GameToOpen<'_>| {
         let _ = (x.save, x.level, x.levels);
+        let _: &[khora_core::asset::AssetUUID] = x.without;
     };
     let _ = khora_data::scene::prepare_save_with;
     let _ = save_open_error_variants as fn(&khora_data::scene::SaveOpenError);
@@ -3006,6 +3035,7 @@ fn every_zone_path_is_public() {
         let _: &khora_core::asset::AssetUUID = &opening.level;
         let _: &[std::sync::Arc<khora_data::scene::Away>] = opening.away;
         let _: &dyn khora_data::scene::LevelSource = opening.levels;
+        let _: &[khora_core::asset::AssetUUID] = opening.without;
     };
     let _ = khora_data::scene::prepare_zone_with;
     let _ = |kind: khora_data::scene::loading::LoadKind| match kind {
@@ -3021,7 +3051,8 @@ fn every_zone_path_is_public() {
             save,
             level,
             levels,
-        } => Some((save, level, levels)),
+            without,
+        } => Some((save, level, levels, without)),
         _ => None,
     };
 }

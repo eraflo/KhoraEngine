@@ -38,6 +38,8 @@ pub struct GameZones {
     pub away: Vec<Arc<Away>>,
     /// What the game keeps outside its world.
     pub sections: HeldSections,
+    /// The stamps and levels the game goes without, for the zones it opens.
+    pub without: Vec<AssetUUID>,
 }
 
 impl GameZones {

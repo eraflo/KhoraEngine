@@ -19,14 +19,10 @@ use std::rc::Rc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::ZoneId;
-use khora_core::scene::SceneFile;
 
 use crate::scene::record::ReportEntry;
-use crate::scene::zone::ZoneLevel;
-use crate::scene::{
-    read_into, read_scene_file, LevelSource, LoadCatalog, LoadFailure, SceneFileReadError,
-    SceneRecord, StampSource,
-};
+use crate::scene::zone::{read_level, ZoneLevel};
+use crate::scene::{read_into, LevelSource, LoadCatalog, LoadFailure, SceneRecord, StampSource};
 
 /// A level read.
 pub(in crate::scene) struct LevelRead {
@@ -59,20 +55,17 @@ impl<'l> LevelsToday<'l> {
         }
     }
 
-    /// Reads `file` as the level `id` of `zone`; its source is not asked for it.
+    /// Reads `record` as the level `id` of `zone`; its source is not asked for it.
     ///
-    /// # Errors
-    ///
-    /// The file cannot be read. A stamp that cannot is told by [`of`](Self::of).
+    /// A stamp that cannot be read is told by [`of`](Self::of).
     pub(in crate::scene) fn give(
         &mut self,
         zone: Option<ZoneId>,
         id: AssetUUID,
-        file: &SceneFile,
-    ) -> Result<(), SceneFileReadError> {
-        let read = self.expanded(zone, id, read_scene_file(file)?);
+        record: SceneRecord,
+    ) {
+        let read = self.expanded(zone, id, record);
         self.read.insert((zone, id), read);
-        Ok(())
     }
 
     /// Returns the level `id`, that of `zone` or of the game itself.
@@ -88,12 +81,8 @@ impl<'l> LevelsToday<'l> {
         if let Some(read) = self.read.get(&(zone, id)) {
             return read.clone();
         }
-        let file = self.source.level(id).map_err(failed);
-        let file = file.and_then(|bytes| {
-            let file = SceneFile::from_bytes(&bytes).map_err(|error| failed(error.to_string()))?;
-            read_scene_file(&file).map_err(|error| failed(error.to_string()))
-        });
-        let read = file.and_then(|record| self.expanded(zone, id, record));
+        let file = read_level(self.source, id);
+        let read = file.and_then(|(_, record)| self.expanded(zone, id, record));
         self.read.insert((zone, id), read.clone());
         read
     }
@@ -108,12 +97,5 @@ impl<'l> LevelsToday<'l> {
         let (level, expanding) = ZoneLevel::read(&record, zone, self.stamps)?;
         report.extend(expanding);
         Ok(Rc::new(LevelRead { id, level, report }))
-    }
-}
-
-fn failed(message: String) -> LoadFailure {
-    LoadFailure {
-        message,
-        report: Default::default(),
     }
 }

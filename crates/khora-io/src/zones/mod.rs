@@ -98,6 +98,7 @@ impl ZoneHub {
             file: None,
             sheet: None,
             brought: Vec::new(),
+            without: Vec::new(),
         };
         let mut state = self.state.lock_recovered();
         state.zones.opening.insert(zone, opening);
@@ -129,10 +130,13 @@ impl ZoneHub {
 
     /// Returns what `zone` is to be opened with; call it off the frame.
     pub(crate) fn kept(&self, zone: ZoneId) -> Kept {
-        let state = self.state.lock_recovered();
-        let opening = state.zones.opening.get(&zone);
-        let directory = opening.map_or_else(Default::default, |opening| opening.directory.clone());
+        let mut state = self.state.lock_recovered();
         let game = state.zones.game.clone();
+        let mut directory = EntityDirectory::default();
+        if let Some(opening) = state.zones.opening.get_mut(&zone) {
+            directory = opening.directory.clone();
+            opening.without.clone_from(&game.without);
+        }
         drop(state);
         let sheet = game.closed.get(&zone).cloned();
         // A zone opened first has no one from elsewhere.
@@ -147,6 +151,7 @@ impl ZoneHub {
             directory,
             met: game.met,
             away,
+            without: game.without,
         }
     }
 
@@ -179,7 +184,8 @@ impl ZoneHub {
     /// is about to land, and is told no more.
     pub(crate) fn suits(&self, world: &mut World, zone: ZoneId, prepared: &Prepared) -> bool {
         let state = self.state.lock_recovered();
-        let is_over = state.zones.is_over_its_sheet(zone);
+        let zones = &state.zones;
+        let is_over = zones.is_over_its_sheet(zone) && zones.is_without_the_same(zone);
         let suits = is_over && prepared.opens(zone, &state.zones.game.met);
         drop(state);
         let suits = suits && prepared.binds_as_now(world);
@@ -194,6 +200,23 @@ impl ZoneHub {
         drop(state);
         drop(former);
         suits
+    }
+
+    /// Returns whether the opening of `zone`, refused, was prepared for what the game goes
+    /// without now.
+    ///
+    /// One that was not is to be prepared again: what it lacked may be accepted since.
+    pub(crate) fn is_refused_for_good(&self, zone: ZoneId) -> bool {
+        self.state.lock_recovered().zones.is_without_the_same(zone)
+    }
+
+    /// Notes that the game goes without `missing` too.
+    pub(crate) fn go_without(&self, missing: &[AssetUUID]) {
+        let mut state = self.state.lock_recovered();
+        let without = &mut state.zones.game.without;
+        without.extend(missing);
+        without.sort_unstable();
+        without.dedup();
     }
 
     /// Notes the travellers of `world`: none of them is brought by a level again.
@@ -367,8 +390,10 @@ impl ZoneHub {
         let opening = std::mem::take(&mut state.zones.opening);
         let forgotten = Zones {
             opening,
+            number: state.last_game + 1,
             ..Zones::default()
         };
+        state.last_game = forgotten.number;
         let zones = std::mem::replace(&mut state.zones, forgotten);
         let whole = std::mem::take(&mut state.whole);
         let tidying = std::mem::take(&mut state.tidying);
@@ -407,7 +432,8 @@ impl ZoneHub {
     /// sleeps with it.
     ///
     /// `is_pending` says which loads are in flight: an opening filed since, not landed, stays,
-    /// but of a zone that is there then, or was kept over another level.
+    /// but of a zone that is there then, or was kept over another level. What the player
+    /// accepted since that the same game goes without, it goes without still.
     pub(crate) fn go_back(&self, mut then: Zones, is_pending: impl Fn(LoadTicket) -> bool) {
         self.sections.put(&std::mem::take(&mut then.game.sections));
         then.opening.retain(|_, opening| is_pending(opening.ticket));
@@ -418,6 +444,9 @@ impl ZoneHub {
             tidying,
             ..
         } = &mut *state;
+        if then.number == zones.number {
+            then.game.without.clone_from(&zones.game.without);
+        }
         let since = std::mem::take(&mut zones.opening).into_iter();
         then.go_on(since.filter(|(_, opening)| is_pending(opening.ticket)));
         let undone = std::mem::replace(zones, then);
@@ -442,12 +471,16 @@ pub(crate) struct Kept {
     pub(crate) directory: EntityDirectory,
     /// Those of the game away from their level, if its sheet may draw some.
     pub(crate) away: Vec<Arc<Away>>,
+    /// The stamps the game goes without.
+    pub(crate) without: Vec<AssetUUID>,
 }
 
 /// What the lock holds.
 #[derive(Default)]
 struct State {
     zones: Zones,
+    /// The number of the game begun last.
+    last_game: u64,
     /// The zones left whose sheet is not written yet, or that are being opened again.
     whole: HashMap<ZoneId, Whole>,
     /// Those of the games read and not landed, by the ticket of the load.

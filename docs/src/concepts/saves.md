@@ -50,6 +50,7 @@ A save, a `SaveRecord`, is that sheet and the name of its drawing:
 | `level` | the scene the save was taken against, by asset id |
 | `sheet` | [how the world differs from it](#a-sheet-over-a-level): the values that moved, the entities made and gone, the components put on and taken off, the children that changed places |
 | `imprints` | the [imprints](./stamps.md) the game made, each as a link to its stamp and a sheet of its own |
+| `outlines` | what a game [without the stamp](#when-a-mod-is-gone) of one of them must know of it: its parts that something else hangs from, and the name it travels under |
 
 A game that goes from level to level holds [several places](#a-game-of-several-places): its
 file has one such sheet for each.
@@ -329,7 +330,8 @@ level's id beside its file, and refuses a save of another level (`OtherLevel`).
 
 The whole load is [atomic](./serialization.md#atomic-loading): if anything
 cannot be read, a stamp that an imprint of the save links to included, the world is
-exactly as it was before the call.
+exactly as it was before the call. The player may choose to
+[go on without it](#when-a-mod-is-gone).
 
 ### What left its level
 
@@ -380,6 +382,69 @@ the `range` of a light, and no type reads a piece alone. So the load puts each p
 the level's own component, reads the whole through today's type, and takes the piece out
 again. A field, a variant or a component renamed since (`formerly`) is followed; a field
 that is gone is reported `Dropped`, and the level's value stays.
+
+## When a mod is gone
+
+A player goes on with a game, and a mod they had is no longer installed. The save holds a
+sword that mod brings, and a town it adds. What should happen?
+
+First, nothing. The load is refused, and says all that is missing at once, so the player can
+put it back. Or they choose to go on without it. Then the rest of the game loads, and what
+depended on the mod sleeps: it is kept, and comes back with the mod.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/missing-mod.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>With the mod.</strong> The sword is a link to the mod, and what the player did to it.</li>
+<li><strong>Without it.</strong> The sword is dormant: in the bag, bare, keeping what the save said.</li>
+<li><strong>Saved again.</strong> What it kept is written back, word for word.</li>
+<li><strong>The mod is back.</strong> The sword is whole.</li>
+</ol>
+</figure>
+
+What sleeps, and how, depends on what is missing:
+
+| What is missing | What becomes of it |
+|---|---|
+| The stamp of something made in play: the sword | It stays in the world, **dormant**: its parent and a `Dormant` component, nothing else, but the `Traveller` of one that travels |
+| The stamp of something a level holds: a lamp in the wood | It is not in the level. One dormant entity of the place, its **keeper**, holds what the player had done to it |
+| The level of a zone that was open: the town | The zone is left, as if the player had closed it. They are let off, with all they carry, and stand among the roots of the game |
+
+A dormant entity is an entity. It goes where its bearer goes, dies with it, and a
+[checkpoint](#checkpoints) brings it back. Whoever names it still does. A game can find it by its
+component, whose `needs` says which stamps it waits for, and show it as it likes: an empty slot
+in the bag, a line that says "missing content".
+
+What hangs from something missing sleeps too, for it has nowhere to be: the ribbon tied to the
+sword's hilt. Meanwhile it hangs from the sword itself, and goes where the sword goes. So does a stamp of the game itself that holds one of the mod's: an imprint is there
+whole, or it sleeps.
+
+**The file never says that a mod was gone.** As the game is saved, each dormant entity is replaced
+by what it kept, under its parent of the moment. A save made without the mod is thus an
+ordinary save. It needs the mod, says so if it is not there, and is whole if it is.
+
+A few things follow:
+
+- "Missing" is anything that cannot be had: no file, a damaged one, a stamp that holds nothing or
+  holds itself. All of them are named, those that a stamp holds included.
+- A place left whose level or lamp is missing is not opened before the player accepts that too.
+  What a load went without, the places opened after it go without.
+- A name towards someone missing is kept: the crate that aims at the mod's lamp aims at it again
+  once it is back.
+- Putting the mod back while the game runs wakes no one. A zone opened from then on is whole; the
+  rest is at the next load.
+- The game's own level is never gone without: there would be no game.
+- Where the player changed the order of children without the mod, theirs is kept, and what was
+  missing goes back where its level or its stamp has it.
+- A part the player took off an imprint is whole in the save, so it is there without the mod.
+- A lamp the level holds and the player hung on someone does not follow them while its mod is
+  gone: once it is back, the lamp stands where its level has it.
+- A dormant entity destroyed is destroyed. A game that destroys a keeper loses what the player had
+  done to what is missing there.
 
 ## A sheet over a level
 

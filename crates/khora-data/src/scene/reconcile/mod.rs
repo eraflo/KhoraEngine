@@ -112,7 +112,7 @@ impl Reconciliation {
     /// cannot be read; `world` is then exactly as it was.
     pub fn commit(self, world: &mut World) -> Result<LoadReport, LoadFailure> {
         if !self.readers.stand_in(world) {
-            return Err(refused(
+            return Err(LoadFailure::new(
                 "the world's components changed since this was prepared".to_owned(),
             ));
         }
@@ -279,13 +279,6 @@ impl Reconciliation {
         }
         bringing.report = LoadReport { entries: report };
         Ok(bringing)
-    }
-}
-
-fn refused(message: String) -> LoadFailure {
-    LoadFailure {
-        message,
-        report: LoadReport::default(),
     }
 }
 

@@ -164,6 +164,7 @@ impl Game {
             directory: &directory,
             away: &[],
             levels: &NoLevels,
+            without: &[],
         };
         let read = prepare_zone_with(&catalog, hold, opening, &NoStamps);
         let (prepared, said) = read.unwrap_or_else(|failed| panic!("the wood reads: {failed}"));

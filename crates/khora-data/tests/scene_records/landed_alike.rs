@@ -223,6 +223,7 @@ fn an_opening_prepared_off_the_frame_lands_as_one_prepared_on_it() {
             directory: &EntityDirectory::default(),
             away: &[],
             levels: &NoLevels,
+            without: &[],
         };
         let (load, _) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
         load

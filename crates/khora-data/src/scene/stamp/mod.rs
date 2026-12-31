@@ -27,11 +27,10 @@ use khora_core::ecs::PersistentId;
 use super::apply::LoadFailure;
 use super::capture::SaveError;
 use super::declared::described;
+use super::dormant::without_gaps;
 use super::entity_refs::parent_in;
 use super::pages::{components_of, owned, Pages};
-use super::record::{
-    to_record, EntityRef, LoadReport, Record, ReferenceWriter, ReportEntry, ReportKind,
-};
+use super::record::{to_record, EntityRef, Record, ReferenceWriter, ReportEntry, ReportKind};
 use super::save::{about_what_loads, sheet_between};
 use super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::sheet::{about, named_by};
@@ -41,6 +40,7 @@ mod catalog;
 mod claimed;
 mod follow;
 mod held_stamps;
+mod lacking;
 mod laying;
 mod loops;
 mod membership;
@@ -56,6 +56,7 @@ pub use catalog::StampCatalog;
 use claimed::Claimed;
 pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
 pub use held_stamps::HeldStamps;
+pub(super) use lacking::{is_there, lacking, members_of, missing_among};
 pub use laying::{lay_stamp, lay_stamp_at};
 use loops::{hung_in, undo_moves};
 pub(super) use membership::laid_in;
@@ -65,6 +66,7 @@ use rekey::{members, moved, moved_record, rekeyed};
 pub(super) use rekey::{referring, remap_record};
 pub use revisions::StampRevisions;
 use siblings::{children_of, orders, restore};
+pub(super) use sources::Without;
 use sources::{AsFiled, ReadOnce};
 pub use sources::{FrozenStamps, LaidStamps, StampLibrary};
 pub use stamp_asset::StampAsset;
@@ -100,6 +102,14 @@ pub trait StampSource {
         self.stamp(id)
     }
 
+    /// Returns whether the game goes without the stamp `id`, or one it holds.
+    ///
+    /// An imprint of such a stamp, and what hangs from it, is left out of what is read, not refused.
+    fn is_left_out(&self, id: AssetUUID) -> bool {
+        let _ = id;
+        false
+    }
+
     /// Takes the stamps a restored snapshot's imprints were laid from.
     ///
     /// Nothing to do for a source that holds no revision.
@@ -118,13 +128,6 @@ impl StampSource for NoStamps {
     }
 }
 
-fn failed(message: String) -> LoadFailure {
-    LoadFailure {
-        message,
-        report: LoadReport::default(),
-    }
-}
-
 /// The stamps being expanded, outermost first: one met again contains itself.
 type Stack = Vec<AssetUUID>;
 
@@ -135,13 +138,15 @@ fn read_stamp(
     stack: &Stack,
 ) -> Result<SceneRecord, LoadFailure> {
     if stack.contains(&id) {
-        return Err(failed(format!("the stamp {id} contains itself")));
+        let message = format!("the stamp {id} contains itself");
+        return Err(LoadFailure::of_missing(id, message));
     }
-    let record = stamps
-        .stamp(id)
-        .map_err(|error| failed(format!("the stamp {id} cannot be read: {error}")))?;
+    let record = stamps.stamp(id).map_err(|error| {
+        LoadFailure::of_missing(id, format!("the stamp {id} cannot be read: {error}"))
+    })?;
     if record.entities.is_empty() {
-        return Err(failed(format!("the stamp {id} holds no entity")));
+        let message = format!("the stamp {id} holds no entity");
+        return Err(LoadFailure::of_missing(id, message));
     }
     Ok(record)
 }
@@ -174,7 +179,7 @@ fn tie_to(root: PersistentId, slot: PersistentId) -> Option<Record> {
 }
 
 /// Returns the root a `Member` ties its entity to.
-fn tied_to(member: &Record) -> Option<PersistentId> {
+pub(super) fn tied_to(member: &Record) -> Option<PersistentId> {
     let Record::Struct { fields, .. } = member else {
         return None;
     };
@@ -390,6 +395,8 @@ pub fn expand(record: &SceneRecord, stamps: &dyn StampSource) -> Result<SceneRec
 
 /// Does [`expand`], and returns what the merges left out.
 ///
+/// An imprint of a stamp the source leaves out ([`StampSource::is_left_out`]) is not in it.
+///
 /// That is what an imprint changed that its stamp does not have: the stamp's
 /// removal wins.
 ///
@@ -399,7 +406,17 @@ pub fn expand_reporting(
     record: &SceneRecord,
     stamps: &dyn StampSource,
 ) -> Result<(SceneRecord, Vec<ReportEntry>), LoadFailure> {
-    let (expanded, report) = expand_in(record, &ReadOnce::new(stamps), &mut Stack::new())?;
+    let (record, _) = without_gaps(record, stamps)?;
+    let record = &*record;
+    let stamps = &ReadOnce::new(stamps);
+    let expanded = expand_in(record, stamps, &mut Stack::new());
+    let (expanded, report) = expanded.map_err(|failure| {
+        if failure.missing.is_empty() {
+            return failure;
+        }
+        let linked = record.imprints.iter().map(|imprint| imprint.stamp);
+        failure.lacking(missing_among(linked, stamps))
+    })?;
     let report = about_what_loads(&expanded, report);
     Ok((expanded, report))
 }

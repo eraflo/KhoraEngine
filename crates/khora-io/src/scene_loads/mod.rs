@@ -181,11 +181,9 @@ impl SceneLoadHub {
         true
     }
 
-    /// Replaces what `world` holds with the game `save` holds and its zones, at the call.
+    /// Replaces what `world` holds with `game` and its zones, at the call.
     ///
-    /// `level` is the level of the game itself and its scene file, `None` for a game all in
-    /// zones; the levels of the zones it had open are read from `levels`. What is filed
-    /// already lands after.
+    /// What is filed already lands after.
     ///
     /// # Errors
     ///
@@ -193,21 +191,22 @@ impl SceneLoadHub {
     pub fn load_game(
         &self,
         world: &mut World,
-        save: &SceneFile,
-        level: Option<(AssetUUID, &SceneFile)>,
-        levels: &dyn LevelSource,
+        game: GameToOpen<'_>,
         stamps: &dyn StampSource,
     ) -> LoadOutcome {
-        let game = GameToOpen {
-            save,
-            level,
-            levels,
-        };
         let (catalog, hold) = (world.load_catalog(), world.hold_freed());
         let (prepared, left_out, zones) = self.prepare_game(game, &catalog, hold, stamps)?;
         let mut report = self.replace(world, prepared, Some(zones));
         report.entries.extend(left_out);
         Ok(report)
+    }
+
+    /// Has the zones opened from now on be opened without `missing`, stamps that cannot be read.
+    ///
+    /// What depends on one of them is kept, dormant, until the game is loaded with it. Until
+    /// another game or level takes the place of this one.
+    pub fn go_without(&self, missing: &[AssetUUID]) {
+        self.zones.go_without(missing);
     }
 
     /// Saves the game `world` runs over `level`, and every zone it opened, at the call.
@@ -321,7 +320,9 @@ impl SceneLoadHub {
             log::warn!("scene load {}: refused, {message}", ticket.0);
             self.land(
                 ticket,
-                Err(SerializationServiceError::LoadFailed(failed(message))),
+                Err(SerializationServiceError::LoadFailed(LoadFailure::new(
+                    message,
+                ))),
             );
         }
     }
@@ -496,14 +497,6 @@ impl SceneLoadHub {
 
     fn target(&self) -> Option<Arc<Target>> {
         self.target.lock_recovered().clone()
-    }
-}
-
-/// Returns a load that failed before it adapted anything.
-fn failed(message: String) -> LoadFailure {
-    LoadFailure {
-        message,
-        report: LoadReport::default(),
     }
 }
 

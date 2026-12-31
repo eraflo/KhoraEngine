@@ -21,8 +21,8 @@
 //! `release`; a stored value is kept while it is named or a device copy made
 //! from it is held, and freed out of the store (a `Gone` arrival).
 
+mod asleep_since;
 mod dormancy;
-mod dormant;
 mod holder;
 mod liveness_config;
 
@@ -39,8 +39,8 @@ use crate::assets::{
 use crate::ecs::World;
 use crate::residency::{ResidencyRegistration, Wanted};
 
+pub use asleep_since::AsleepSince;
 pub use dormancy::Dormancy;
-pub use dormant::Dormant;
 pub use holder::Holder;
 pub use liveness_config::LivenessConfig;
 

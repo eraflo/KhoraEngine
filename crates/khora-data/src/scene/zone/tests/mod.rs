@@ -136,6 +136,7 @@ impl Trip {
             directory: &directory,
             away: &[],
             levels: &NoLevels,
+            without: &[],
         };
         prepare_zone_with(&catalog, hold, opening, &*self.stamps)
     }

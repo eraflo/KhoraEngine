@@ -241,6 +241,7 @@ fn differences_that_link_to_stamps_are_refused_by_every_encoding() {
                     level: Some(AssetUUID::new()),
                     sheet,
                     imprints,
+                    outlines: Vec::new(),
                 };
                 let written = encoding.encode_save(&save);
                 assert!(

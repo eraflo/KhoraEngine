@@ -210,7 +210,7 @@ a scene load to be prepared off the frame and reads its outcome by ticket.
 | Transforms | `sync_global_transform`, `update_transform` |
 | Hierarchy | `set_parent` |
 | Assets | `add_asset` (a value made in code, of any kind whose values are registered: published in the world's asset store, returned as an `AssetRef::<A>::Made` that saves leave out; a kind with no `AssetValueRegistration` for `A` is refused with `UnregisteredAsset`, naming the kind, and nothing is stored — see [what is not saved](../concepts/serialization.md)), `add_material`; `pin(scope, &asset_ref)` / `unpin(scope)` (keep what a reference names in memory while no entity names it, e.g. across a level transition — see [what stays in memory](../concepts/assets.md#what-stays-in-memory)); `set_assets`, `assets` (the store; the engine sets its own on the world it runs) |
-| Game saves | `save_game`, `load_game`; off the frame, `file_save_game` and `take_save_outcome`, `file_load_game` and `take_load_outcome` |
+| Game saves | `save_game`, `load_game`; off the frame, `file_save_game` and `take_save_outcome`, `file_load_game` and `take_load_outcome`; without a mod that is gone, `load_game_without`, `file_load_game_without`, `go_without` |
 | Zones | `open_zone`, `open_zone_as`, `close_zone`, `zones`, `active_zone`, `set_active_zone`, `zone_of`, `move_to_zone`; `set_levels` (where levels are read from: the engine sets the app's assets) |
 | Checkpoints | `lay_checkpoint`, `return_to_checkpoint`, `keep_checkpoint`, `forget_checkpoints`, `checkpoints` (how many are laid), `first_checkpoint` (the world as it was when the first was laid), `is_returning`; `set_checkpoints` (the engine sets its own on the world it runs) |
 | Internal | `inner_world`, `inner_world_mut` (low-level; prefer the wrapped surface) |
@@ -270,6 +270,13 @@ prepared off the frame, lands at a later frame boundary, and
 a save file lives is the game's decision — the engine hands back bytes and names
 no folder. Asking for `FastestLoad` writes a game save compactly, because a
 snapshot cannot hold the runtime state a save exists to keep.
+
+A load that needs a stamp or a level that cannot be read fails, and `missing()` on its error lists
+every one, sorted. `load_game_without(&save, level_id, &level, &missing)` and
+`file_load_game_without(&save, Some(level), &missing)` load the game without those, and
+`go_without(&missing)` has the zones opened later do without them too. What depended on one is
+kept, dormant, in the saves made since: see
+[When a mod is gone](../concepts/saves.md#when-a-mod-is-gone).
 
 The engine calls `set_stamps` on the world it hands to `setup` when an
 `Arc<Mutex<AssetService>>` is in `runtime.services` at boot (put there by the

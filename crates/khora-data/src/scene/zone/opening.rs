@@ -14,7 +14,7 @@
 
 //! A level read to be opened as a zone, on any thread.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
@@ -27,16 +27,19 @@ use crate::scene::apply::{prepare_given, Source};
 use crate::scene::away::{LevelsToday, Place};
 use crate::scene::component_registration::Kept;
 use crate::scene::declared::described;
+use crate::scene::dormant::{lull, Needs};
 use crate::scene::elsewhere::{Elsewhere, SheetNames};
+use crate::scene::entity_refs::named_outside;
 use crate::scene::lands::{Lands, Opening};
 use crate::scene::prepared::ZoneRead;
 use crate::scene::record::ReportEntry;
 use crate::scene::save::unfolded;
 use crate::scene::session_only_read::SessionOnlyRead;
+use crate::scene::stamp::{is_there, missing_among, Without};
 use crate::scene::ties::Ties;
 use crate::scene::{
-    about_what_loads, Away, LevelSource, LoadCatalog, LoadFailure, Prepared, SceneRecord,
-    StampSource,
+    about_what_loads, read_scene_file, Away, LevelSource, LoadCatalog, LoadFailure, Prepared,
+    SaveRecord, SceneRecord, StampSource,
 };
 
 /// A level to open as a zone.
@@ -58,6 +61,8 @@ pub struct ZoneOpening<'o> {
     pub away: &'o [Arc<Away>],
     /// Where the levels of those its sheet draws are read from.
     pub levels: &'o dyn LevelSource,
+    /// The stamps to open it without: what depends on one is kept, dormant.
+    pub without: &'o [AssetUUID],
 }
 
 impl std::fmt::Debug for ZoneOpening<'_> {
@@ -86,44 +91,80 @@ pub fn prepare_zone_with(
     opening: ZoneOpening<'_>,
     stamps: &dyn StampSource,
 ) -> Result<(Prepared, Vec<ReportEntry>), LoadFailure> {
+    // One given back since it was missing is not gone without.
+    let without = opening.without.iter().copied();
+    let without: Needs = without.filter(|id| !is_there(*id, stamps)).collect();
+    let record = read_scene_file(opening.file);
+    let record =
+        record.map_err(|error| LoadFailure::of_missing(opening.level, error.to_string()))?;
+    let sheet = opening.sheet.map(ZoneSheet::read).transpose();
+    let sheet = sheet.map_err(|why| {
+        LoadFailure::new(format!("what was done in the zone cannot be read: {why}"))
+    })?;
+    let sheets = sheet.iter().flat_map(|(sheet, _)| &sheet.imprints);
+    let linked = record.imprints.iter().chain(sheets);
+    let linked: Vec<AssetUUID> = linked.map(|imprint| imprint.stamp).collect();
+    let source = &Without::new(stamps, without.iter().copied());
+    let opened = open(catalog, hold, opening, (record, sheet), source);
+    opened.map_err(|failure| match failure.missing.is_empty() {
+        true => failure,
+        false => {
+            let missing = missing_among(linked, stamps);
+            failure.lacking(missing.difference(&without).copied())
+        }
+    })
+}
+
+/// Does [`prepare_zone_with`] for the level and the sheet read of `opening`.
+fn open(
+    catalog: &LoadCatalog,
+    hold: ReservationHold,
+    opening: ZoneOpening<'_>,
+    (record, sheet): (SceneRecord, Option<(SaveRecord, SheetNames)>),
+    stamps: &dyn StampSource,
+) -> Result<(Prepared, Vec<ReportEntry>), LoadFailure> {
     let ZoneOpening {
         zone,
         level: id,
-        file,
-        sheet,
+        file: _,
+        sheet: left,
         had,
         directory,
         away,
         levels,
+        without: _,
     } = opening;
     let mut levels = LevelsToday::new(catalog, levels, stamps);
-    let given = levels.give(Some(zone), id, file);
-    given.map_err(|error| failed(error.to_string()))?;
+    levels.give(Some(zone), id, record);
     let read = levels.of(Some(zone), id)?;
     let level = &read.level;
     let mut report = read.report.clone();
     let had = |traveller| had.contains(&traveller);
-    let (left, brought): (_, Vec<_>) = (level.travellers()).partition(|traveller| had(*traveller));
+    let (stayed, brought): (_, Vec<_>) =
+        (level.travellers()).partition(|traveller| had(*traveller));
     let travelling = match brought.is_empty() {
         true => SceneRecord::default(),
         false => level.newcomers(had),
     };
     let party = travelling.entities.iter().copied();
     let party = Away::of(level, id, party, |_| true, stamps);
-    let party = party.map_err(|error| failed(error.to_string()))?;
+    let party = party.map_err(|error| LoadFailure::new(error.to_string()))?;
 
     let mut caught_up = Vec::new();
     let (mut newcomers, mut waiting) = (Vec::new(), Vec::new());
+    // What a level lacks is kept as what was done in it is.
+    let is_lacking = !level.gaps().is_empty();
+    let sheet = sheet.or_else(|| is_lacking.then(Default::default));
     let (record, kept, names) = match sheet {
         None => (level.without(had), Kept::Scene, SheetNames::default()),
-        Some(sheet) => {
-            let (sheet, names) = sheet.read().map_err(|why| {
-                failed(format!("what was done in the zone cannot be read: {why}"))
-            })?;
+        Some((sheet, names)) => {
+            let mut dead: HashSet<PersistentId> = sheet.sheet.erased.iter().copied().collect();
+            let below = level.of_the_place();
+            let (sheet, asleep) = lull(sheet, Some(zone), (&below, level.gaps()), stamps)?;
             let (sheet, unfolding) = unfolded(&sheet, stamps)?;
             let place = Place {
                 zone: Some(zone),
-                below: &level.of_the_place(),
+                below: &below,
                 sheet: sheet.into_owned(),
                 names: &names,
             };
@@ -132,8 +173,23 @@ pub fn prepare_zone_with(
             newcomers.extend(place.newcomers);
             waiting = place.waiting;
             let record = joined(vec![place.record, travelling]);
+            if !asleep.is_empty() {
+                // Whoever is not there may be a part of what is missing.
+                dead.extend(record.entities.iter().chain(&waiting));
+                let own = left.iter().flat_map(|left| left.sleepers().entities.iter());
+                let own = own.filter_map(|one| directory.identity_of(*one));
+                let mut orphans: Vec<_> = own.collect();
+                orphans.extend(unanswered(
+                    &record,
+                    |name| names.get(&name).copied(),
+                    |id| directory.entity(id).is_some() || directory.knows(id),
+                ));
+                let mut met = HashSet::new();
+                orphans.retain(|id| !dead.contains(id) && met.insert(*id));
+                waiting.extend(orphans);
+            }
             let said = report.into_iter().chain(unfolding).chain(place.report);
-            report = about_what_loads(&record, said);
+            report = about_what_loads(&record, said.chain(asleep));
             (record, Kept::Game, names)
         }
     };
@@ -141,7 +197,7 @@ pub fn prepare_zone_with(
     let read = ZoneRead {
         record: record.into(),
         kept,
-        sleepers: sheet.map(|sheet| sheet.sleepers().clone()),
+        sleepers: left.map(|left| left.sleepers().clone()),
         waiting,
         names,
     };
@@ -151,7 +207,7 @@ pub fn prepare_zone_with(
     prepared.lands = Lands::Opening(Opening {
         zone,
         brought,
-        left,
+        left: stayed,
     });
     Ok((prepared.built(catalog), report))
 }
@@ -191,6 +247,19 @@ pub(in crate::scene) fn prepare_among(
     Ok(prepared)
 }
 
+/// Returns those the values of `record` name outside it whom `is_there` does not know, `names`
+/// saying who each is.
+pub(in crate::scene) fn unanswered(
+    record: &SceneRecord,
+    names: impl Fn(PersistentId) -> Option<PersistentId>,
+    is_there: impl Fn(PersistentId) -> bool,
+) -> Vec<PersistentId> {
+    let named = named_outside(record).into_iter();
+    let named = named.map(|name| (name, names(name).unwrap_or(name)));
+    let nobody = named.filter(|(name, one)| !is_there(*name) && !is_there(*one));
+    nobody.map(|(_, one)| one).collect()
+}
+
 /// Returns the entities of all of `parts`, in that order, each as its record holds it.
 ///
 /// A component two of them declare is as the first says.
@@ -204,11 +273,4 @@ pub(in crate::scene) fn joined(parts: Vec<SceneRecord>) -> SceneRecord {
     }
     whole.declared = described(&whole.pages, declared.iter().rev());
     whole
-}
-
-fn failed(message: String) -> LoadFailure {
-    LoadFailure {
-        message,
-        report: Default::default(),
-    }
 }

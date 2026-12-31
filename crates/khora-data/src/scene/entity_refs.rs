@@ -20,6 +20,7 @@ use khora_core::ecs::PersistentId;
 
 use super::record::Record;
 use super::scene_record::SceneRecord;
+use super::sheet::Sheet;
 
 /// Adds to `found` every entity `value` refers to.
 fn entities_in(value: &Record, found: &mut HashSet<PersistentId>) {
@@ -76,6 +77,17 @@ pub(crate) fn referenced(record: &SceneRecord) -> Vec<PersistentId> {
         entities_in(value, &mut found);
     }
     found.into_iter().collect()
+}
+
+/// Returns every entity the values `sheet` gives refer to.
+pub(crate) fn named_in(sheet: &Sheet) -> HashSet<PersistentId> {
+    let mut found = HashSet::new();
+    for value in sheet.traits.iter().flat_map(|column| &column.values) {
+        entities_in(value, &mut found);
+    }
+    found.extend(referenced(&sheet.drawn));
+    found.extend(referenced(&sheet.added));
+    found
 }
 
 /// Returns the entities `record`'s values refer to that it does not list.

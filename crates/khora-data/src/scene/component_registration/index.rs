@@ -125,7 +125,12 @@ mod tests {
         resumed.sort_unstable();
         assert_eq!(
             resumed,
-            ["BodyMotion", "PlaybackState", "SimulatedTransform"]
+            [
+                "BodyMotion",
+                "Dormant",
+                "PlaybackState",
+                "SimulatedTransform"
+            ]
         );
     }
 

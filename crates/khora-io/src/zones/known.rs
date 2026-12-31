@@ -32,6 +32,9 @@ pub(crate) struct Zones {
     /// Those open, those left, being opened again or not, and the travellers met.
     pub(super) game: GameZones,
     pub(super) opening: BTreeMap<ZoneId, Opening>,
+    /// Which of the games played since the engine started this is: a checkpoint may be of one
+    /// before.
+    pub(super) number: u64,
 }
 
 impl Zones {
@@ -56,6 +59,12 @@ impl Zones {
             (None, None) => true,
             _ => false,
         }
+    }
+
+    /// Returns whether the opening of `zone` was prepared without what the game goes without now.
+    pub(super) fn is_without_the_same(&self, zone: ZoneId) -> bool {
+        let opening = self.opening.get(&zone);
+        opening.is_none_or(|opening| opening.without == self.game.without)
     }
 
     /// Takes in `openings`, but those of a zone that is there, or kept over another level.
@@ -98,4 +107,6 @@ pub(super) struct Opening {
     pub(super) sheet: Option<Arc<ZoneSheet>>,
     /// Those it then brings that are away from their level, as that level has them.
     pub(super) brought: Vec<Arc<Away>>,
+    /// The stamps and levels it was last prepared without.
+    pub(super) without: Vec<AssetUUID>,
 }

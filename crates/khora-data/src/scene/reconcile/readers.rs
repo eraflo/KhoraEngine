@@ -23,7 +23,6 @@ use super::super::declared::DeclaredLoad;
 use super::super::load_catalog::LoadCatalog;
 use super::super::record::{LoadReport, Record, ReferenceReader};
 use super::super::scene_record::SceneRecord;
-use super::refused;
 use crate::ecs::{ComponentKey, RuntimeComponentDecl, World};
 
 /// The components of one world, as they were when a record was read for it.
@@ -79,7 +78,7 @@ impl Readers {
         value: &Record,
         references: &mut dyn ReferenceReader,
     ) -> Result<(ComponentKey, StagedComponent), LoadFailure> {
-        let unread = |error| refused(format!("`{name}` cannot be read: {error}"));
+        let unread = |error| LoadFailure::new(format!("`{name}` cannot be read: {error}"));
         if let Some(registration) = registration_of(name) {
             return (registration.stage)(value, references)
                 .map(|staged| (ComponentKey::Rust(registration.type_id), staged))
@@ -88,7 +87,7 @@ impl Readers {
         let load = self
             .loads
             .get(name)
-            .ok_or_else(|| refused(format!("nothing declares the component `{name}`")))?;
+            .ok_or_else(|| LoadFailure::new(format!("nothing declares the component `{name}`")))?;
         load.stage_record(value, references)
             .map(|staged| (load.key, staged))
             .map_err(unread)

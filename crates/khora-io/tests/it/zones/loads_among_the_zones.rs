@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use khora_core::ecs::ZoneId;
 use khora_data::ecs::World;
-use khora_data::scene::{NoStamps, StampRevisions};
+use khora_data::scene::{GameToOpen, NoStamps, StampRevisions};
 use khora_io::scene_loads::SceneLoadHub;
 use khora_io::zones::{ZoneStage, ZoneState};
 
@@ -180,11 +180,29 @@ fn a_game_is_loaded_at_the_call() {
 
     let good = levels.read(WOOD);
     levels.remove(WOOD);
-    let refused = hub.load_game(&mut world, &save, None, levels, &NoStamps);
+    let refused = hub.load_game(
+        &mut world,
+        GameToOpen {
+            save: &save,
+            level: None,
+            levels,
+            without: &[],
+        },
+        &NoStamps,
+    );
     assert!(refused.is_err());
     assert_eq!((world.entity_count(), stages(&hub)), (1, vec![]));
     levels.write(WOOD, good);
-    let read = hub.load_game(&mut world, &save, None, levels, &NoStamps);
+    let read = hub.load_game(
+        &mut world,
+        GameToOpen {
+            save: &save,
+            level: None,
+            levels,
+            without: &[],
+        },
+        &NoStamps,
+    );
 
     assert!(read.expect("the game loads").is_clean());
     let mut there = stages(&hub);

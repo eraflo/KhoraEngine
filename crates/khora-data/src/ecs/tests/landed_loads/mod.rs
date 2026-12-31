@@ -163,6 +163,7 @@ fn prepared(world: &World, level: &SceneRecord, zone: Option<ZoneId>) -> Prepare
         directory: &EntityDirectory::default(),
         away: &[],
         levels: &NoLevels,
+        without: &[],
     };
     let (load, said) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
     assert_eq!(said, [], "nothing is adapted");

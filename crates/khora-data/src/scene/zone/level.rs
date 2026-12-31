@@ -17,9 +17,11 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ZoneId};
 
 use crate::ecs::{SerializableTraveller, Traveller};
+use crate::scene::dormant::without_gaps;
 use crate::scene::entity_refs::parent_in;
 use crate::scene::pages::{component, components_of, owned, Pages};
 use crate::scene::record::{from_record, Record, ReportEntry, ReportKind};
@@ -28,7 +30,7 @@ use crate::scene::stamp::{members_moved, remap_record};
 use crate::scene::{expand_reporting, LoadFailure, SceneRecord, StampSource};
 
 /// The registered name of the component that says an entity travels.
-const TRAVELLER: &str = "Traveller";
+pub(in crate::scene) const TRAVELLER: &str = "Traveller";
 
 /// A level read for a zone: its stamps expanded, every entity under the identity it has there.
 ///
@@ -40,12 +42,15 @@ pub(in crate::scene) struct ZoneLevel {
     travelling: HashMap<PersistentId, PersistentId>,
     /// The nearest traveller above each traveller that hangs from one.
     carriers: HashMap<PersistentId, PersistentId>,
+    /// The stamps it is read without.
+    gaps: Vec<AssetUUID>,
 }
 
 impl ZoneLevel {
     /// Reads `level` for `zone`, or for the game itself, and returns what expanding it adapted.
     ///
-    /// Of two travellers of one name a zone would bring, the first is kept, and the second reported.
+    /// The imprints whose stamp the game goes without, by `stamps`, are not in it, nor what hangs
+    /// from them. Of two travellers of one name a zone would bring, the first is kept, and the second reported.
     ///
     /// # Errors
     /// A stamp cannot be read.
@@ -54,6 +59,8 @@ impl ZoneLevel {
         zone: Option<ZoneId>,
         stamps: &dyn StampSource,
     ) -> Result<(Self, Vec<ReportEntry>), LoadFailure> {
+        let (level, gaps) = without_gaps(level, stamps)?;
+        let level = &*level;
         let (record, mut report) = expand_reporting(level, stamps)?;
         let family = Family::of(&record);
         let Some(zone) = zone else {
@@ -62,6 +69,7 @@ impl ZoneLevel {
                 record,
                 travelling: family.nearest,
                 carriers: family.outer,
+                gaps,
             };
             return Ok((level, report));
         };
@@ -113,6 +121,7 @@ impl ZoneLevel {
             record,
             travelling,
             carriers,
+            gaps,
         };
         Ok((level, report))
     }
@@ -120,6 +129,11 @@ impl ZoneLevel {
     /// Returns the zone the level is read for; `None` for that of the game itself.
     pub(in crate::scene) fn zone(&self) -> Option<ZoneId> {
         self.zone
+    }
+
+    /// Returns the stamps the level is read without.
+    pub(in crate::scene) fn gaps(&self) -> &[AssetUUID] {
+        &self.gaps
     }
 
     /// Returns whether the level has the entity `id`.
@@ -275,7 +289,7 @@ fn up_from(
 }
 
 /// Returns the traveller `value` holds; one that cannot be read is refused where it loads.
-fn traveller_in(value: &Record) -> Option<Traveller> {
+pub(in crate::scene) fn traveller_in(value: &Record) -> Option<Traveller> {
     let read = from_record::<SerializableTraveller>(value, &mut Apart);
     read.ok().map(Traveller::from)
 }

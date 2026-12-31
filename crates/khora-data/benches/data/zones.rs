@@ -183,6 +183,7 @@ impl Trips {
             directory: &directory,
             away: &[],
             levels: &NoLevels,
+            without: &[],
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let prepared = prepare_zone_with(&catalog, hold, opening, &NoStamps);
@@ -262,6 +263,7 @@ fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
             directory: &Default::default(),
             away: &[],
             levels: &NoLevels,
+            without: &[],
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let prepared = prepare_zone_with(&catalog, hold, opening, &NoStamps);
@@ -320,6 +322,7 @@ fn games(c: &mut Criterion) {
                         save: &save,
                         level: (zones == 0).then_some((levels.0, &*levels.1)),
                         levels: &levels,
+                        without: &[],
                     };
                     let prepared = prepare_save_with(&catalog, hold, game, &NoStamps);
                     let prepared = prepared.expect("prepares").0.without_source();

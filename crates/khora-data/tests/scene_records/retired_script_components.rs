@@ -483,6 +483,7 @@ fn a_game_save_removing_a_script_and_its_state_loads() {
             ..Sheet::default()
         },
         imprints: Vec::new(),
+        outlines: Vec::new(),
     };
 
     let (composed, composing) = compose_reporting(&base, &save, &NoStamps)

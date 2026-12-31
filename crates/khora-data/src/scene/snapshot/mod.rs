@@ -25,7 +25,7 @@ use khora_core::ecs::PersistentId;
 use khora_core::scene::SceneFile;
 use khora_core::script::{ErgonType, ScriptValue};
 
-use super::apply::{failure, prepare_pages, to_register, LoadFailure, Prepared};
+use super::apply::{prepare_pages, to_register, LoadFailure, Prepared};
 use super::capture::{capture_pages, scene_entities, SaveError, Saved, SessionValues};
 use super::component_registration::{ComponentRegistration, Kept};
 use super::declared::{kind_name, kind_named, nowhere, plan_fields, DeclaredLoad};
@@ -239,13 +239,14 @@ pub fn prepare_snapshot_with(
 
 /// Reads the snapshot `file` holds, once.
 fn parse(file: &SceneFile) -> Result<Snapshot<'_>, LoadFailure> {
-    let refused = |message: String| failure(message, LoadReport::default());
     let encoding = encoding_of(file);
     if encoding != SNAPSHOT_ENCODING_ID {
-        return Err(refused(format!("a `{encoding}` file is not a snapshot")));
+        return Err(LoadFailure::new(format!(
+            "a `{encoding}` file is not a snapshot"
+        )));
     }
-    check_format(file).map_err(|error| refused(error.to_string()))?;
-    Snapshot::read(&file.payload).map_err(refused)
+    check_format(file).map_err(|error| LoadFailure::new(error.to_string()))?;
+    Snapshot::read(&file.payload).map_err(LoadFailure::new)
 }
 
 /// Prepares `snapshot`, checked against `world`.
@@ -254,8 +255,6 @@ fn prepare_parsed(
     hold: khora_core::ecs::ReservationHold,
     snapshot: Snapshot<'_>,
 ) -> Result<Prepared, LoadFailure> {
-    let refused = |message: String| failure(message, LoadReport::default());
-
     // Each declared component read onto the world's declaration, or
     // registered from the snapshot's when the world has none.
     let mut declared = HashMap::new();
@@ -271,10 +270,12 @@ fn prepare_parsed(
             } => {
                 let load = Arc::new(
                     plan_fields(world, name, *domain, fields.clone(), types.clone(), false)
-                        .map_err(refused)?,
+                        .map_err(LoadFailure::new)?,
                 );
                 if declared.insert(name.clone(), Arc::clone(&load)).is_some() {
-                    return Err(refused(format!("the snapshot lists `{name}` twice")));
+                    return Err(LoadFailure::new(format!(
+                        "the snapshot lists `{name}` twice"
+                    )));
                 }
                 Loaded::Declared(load)
             }

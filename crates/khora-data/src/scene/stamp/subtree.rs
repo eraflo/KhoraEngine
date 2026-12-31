@@ -34,7 +34,7 @@ use super::rekey::moved_record;
 use super::sources::AsLaid;
 use super::sources::Except;
 use super::sources::ReadOnce;
-use super::{collapse, collapse_reporting, expand, failed, Stack, StampSource};
+use super::{collapse, collapse_reporting, expand, Stack, StampSource};
 use crate::ecs::World;
 
 /// Returns `root` and everything under it as the bytes of a scene file.
@@ -119,16 +119,17 @@ pub fn copy_subtree(
     root: EntityId,
     stamps: &dyn StampSource,
 ) -> Result<(EntityId, LoadReport), LoadFailure> {
-    let record =
-        capture_subtree_in_session(world, root).map_err(|error| failed(error.to_string()))?;
+    let record = capture_subtree_in_session(world, root)
+        .map_err(|error| LoadFailure::new(error.to_string()))?;
     // An imprint inside is copied as an imprint of the same stamp, on the revision
     // it stands on: nothing is written, so its file has no need to read.
-    let record = collapse(&record, &AsLaid(stamps)).map_err(|error| failed(error.to_string()))?;
+    let record =
+        collapse(&record, &AsLaid(stamps)).map_err(|error| LoadFailure::new(error.to_string()))?;
     let (ids, report) = bring_fresh(world, &record, stamps, apply_in_session)?;
     let copy = ids
         .first()
         .and_then(|root| world.entity_with_id(*root))
-        .ok_or_else(|| failed("the subtree holds no entity".to_owned()))?;
+        .ok_or_else(|| LoadFailure::new("the subtree holds no entity".to_owned()))?;
     Ok((copy, report))
 }
 
@@ -145,12 +146,13 @@ pub fn instantiate_subtree(
     bytes: &[u8],
     stamps: &dyn StampSource,
 ) -> Result<EntityId, LoadFailure> {
-    let file = SceneFile::from_bytes(bytes).map_err(|error| failed(format!("{error:?}")))?;
-    let record = read_scene_file(&file).map_err(|error| failed(error.to_string()))?;
+    let file =
+        SceneFile::from_bytes(bytes).map_err(|error| LoadFailure::new(format!("{error:?}")))?;
+    let record = read_scene_file(&file).map_err(|error| LoadFailure::new(error.to_string()))?;
     let (ids, _) = bring_fresh(world, &record, stamps, apply)?;
     ids.first()
         .and_then(|root| world.entity_with_id(*root))
-        .ok_or_else(|| failed("the stamp holds no entity".to_owned()))
+        .ok_or_else(|| LoadFailure::new("the stamp holds no entity".to_owned()))
 }
 
 /// Brings `record` into `world` through `bring`, under fresh ids.

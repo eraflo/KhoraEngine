@@ -21,6 +21,7 @@ use khora_core::scene::SceneFile;
 use khora_data::scene::loading::{LoadKind, LoadTicket, SceneSource};
 use khora_data::scene::record::LoadReport;
 use khora_data::scene::saving::GameLevel;
+use khora_data::scene::GameToOpen;
 use khora_io::checkpoints::{CheckpointConfig, CheckpointHub};
 use khora_io::game_saves::GameSaveHub;
 use khora_io::levels::{LevelSource, NoLevels};
@@ -78,7 +79,27 @@ impl GameWorld {
         level: AssetUUID,
         base: &SceneFile,
     ) -> Result<LoadReport, SerializationServiceError> {
-        self.load_game_over(save, Some((level, base)))
+        self.load_game_over(save, Some((level, base)), &[])
+    }
+
+    /// Does [`load_game`](Self::load_game) without `missing`, stamps and levels that cannot be read.
+    ///
+    /// They are what the refused load said, by
+    /// [`SerializationServiceError::missing`]. What depended on them is kept
+    /// [`Dormant`](khora_data::ecs::Dormant), and in the next saves, and is back once a load finds
+    /// them. See the book: concepts/saves.md, "When a mod is gone".
+    ///
+    /// # Errors
+    ///
+    /// As [`load_game`](Self::load_game); for what is missing and not among `missing` too.
+    pub fn load_game_without(
+        &mut self,
+        save: &SceneFile,
+        level: AssetUUID,
+        base: &SceneFile,
+        missing: &[AssetUUID],
+    ) -> Result<LoadReport, SerializationServiceError> {
+        self.load_game_over(save, Some((level, base)), missing)
     }
 
     /// Files the game `save` holds and its zones, to be loaded off the frame.
@@ -89,11 +110,22 @@ impl GameWorld {
     /// [`take_load_outcome`](Self::take_load_outcome). A world no engine runs
     /// loads it at once.
     pub fn file_load_game(&mut self, save: &SceneFile, level: Option<GameLevel>) -> LoadTicket {
+        self.file_load_game_without(save, level, &[])
+    }
+
+    /// Does [`file_load_game`](Self::file_load_game) without `missing`, as
+    /// [`load_game_without`](Self::load_game_without) does.
+    pub fn file_load_game_without(
+        &mut self,
+        save: &SceneFile,
+        level: Option<GameLevel>,
+        missing: &[AssetUUID],
+    ) -> LoadTicket {
         let Some(loads) = self.loads.clone() else {
             // No engine runs this world, so no frame would land the load:
             // it is loaded at once, its outcome kept for its ticket.
             let level = level.as_ref().map(|level| (level.id, &*level.file));
-            let outcome = self.load_game_over(save, level);
+            let outcome = self.load_game_over(save, level, missing);
             return self.loads_here.file_done(outcome);
         };
         let stamps = self.stamps();
@@ -101,8 +133,17 @@ impl GameWorld {
             save: bytes(save),
             level: level.map(|level| (level.id, bytes(&level.file))),
             levels: self.levels_read(),
+            without: missing.to_vec(),
         };
         loads.file(&mut self.world, kind, stamps)
+    }
+
+    /// Has the zones opened from now on be opened without `missing`, stamps that cannot be read.
+    ///
+    /// They are what the refused opening said. Until another game or level takes the place of
+    /// this one.
+    pub fn go_without(&mut self, missing: &[AssetUUID]) {
+        self.loads().go_without(missing);
     }
 
     /// Starts over what the game keeps outside its world: each section at its default.
@@ -121,10 +162,17 @@ impl GameWorld {
         &mut self,
         save: &SceneFile,
         level: Option<(AssetUUID, &SceneFile)>,
+        without: &[AssetUUID],
     ) -> LoadOutcome {
         let loads = Arc::clone(self.loads());
         let (levels, stamps) = (self.levels_read(), self.stamps());
-        loads.load_game(&mut self.world, save, level, &*levels, &*stamps)
+        let game = GameToOpen {
+            save,
+            level,
+            levels: &*levels,
+            without,
+        };
+        loads.load_game(&mut self.world, game, &*stamps)
     }
 
     /// Takes the outcome of the load filed as `ticket`; `None` while in flight or once taken.

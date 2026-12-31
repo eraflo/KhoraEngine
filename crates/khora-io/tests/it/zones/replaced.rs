@@ -46,6 +46,7 @@ pub(super) fn saved_game() -> LoadKind {
         save: bytes(&save),
         level: Some((level, bytes(&base))),
         levels: Arc::new(NoLevels),
+        without: Vec::new(),
     }
 }
 

@@ -20,6 +20,9 @@ private.
   `set_stamps(Arc<dyn StampSource + Send + Sync>)` — the bootstrap already sets `AssetStamps` when an
   `AssetService` is present (`engine/bootstrap.rs`). A save is taken against the game's level (`None` when all of it is in zones), and
   holds every zone, open or left; a load puts them back.
+- Without a mod: a load that lacks stamps or levels fails with all of them (`SerializationServiceError::missing()`);
+  `load_game_without(…, missing)`, `file_load_game_without(…, missing)`, and `go_without(missing)` for the zones opened later. What
+  depended on them is `Dormant` (`khora_data::ecs::Dormant`), whole again at a load with the mod.
 - While frames run: `file_save_game(GameSave { path, level: Option<GameLevel { id, file }>, goal }) -> SaveTicket`, `take_save_outcome(ticket)`
   (`SaveEnd::Written(left_out)` | `Replaced`, or `NotWritten`: the former file stands). The hub is
   `khora-io/src/game_saves/`; `EngineCore::shutdown` writes what still waits, after the app's `on_shutdown`.

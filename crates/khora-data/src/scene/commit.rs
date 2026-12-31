@@ -106,8 +106,8 @@ impl Prepared {
         let Some(source) = self.source.clone() else {
             log::error!("a load kept no source and its components changed; nothing is added");
             return Err(LoadFailure {
-                message: "its components changed since it was prepared".to_owned(),
                 report: self.report,
+                ..LoadFailure::new("its components changed since it was prepared")
             });
         };
         drop(self);
@@ -152,8 +152,8 @@ impl Prepared {
         if !world.land_loaded(rows, &self.hold, &given) {
             log::error!("a load's ids are not held back for it; nothing is added");
             return Err(LoadFailure {
-                message: "its ids are not held back for it".to_owned(),
                 report: self.report,
+                ..LoadFailure::new("its ids are not held back for it")
             });
         }
         world.identify(&kept);

@@ -142,13 +142,14 @@ Nothing half-opened is ever in the world.
 | What happens | What you get |
 |---|---|
 | The level is missing, damaged, or names an unknown component | The outcome says why; the world and the zone's sheet are as they were |
+| The level holds a stamp that cannot be read | The outcome names it. The game may [open the zone without it](./saves.md#when-a-mod-is-gone): `go_without` |
 | The zone is open, or being opened | `ZoneRefused::AlreadyOpen`, at once |
 | The name is kept for another level | `ZoneRefused::OtherLevel`: what was done there would be lost |
 | `close_zone` on a zone being opened | The opening is withdrawn; a zone left stays as it was left |
 | A zone opens, and the level one of its entities came from cannot be read | It opens; that entity is as it was left, and the report says so |
 | Two travellers of one name in one level | The first is brought, the second reported |
 | A game is saved, and the sheet of a zone cannot be written | The save names the zone, and the former file stands |
-| A game is loaded, and the level of a zone open in it cannot be read | The outcome names the level; the world and its zones are as they were |
+| A game is loaded, and the level of a zone open in it cannot be read | The outcome names the level; the world and its zones are as they were. Loaded without it, the game has that zone left, its travellers let off |
 | A sheet cannot be written | The zone stays held in memory, whole; `ZoneStage::Closed { problem }` says why |
 
 `zones()` lists each zone the game opened: its level, and whether it is `Opening`, `Open` or

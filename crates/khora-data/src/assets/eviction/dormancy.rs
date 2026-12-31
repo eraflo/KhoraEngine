@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::asset::AssetUUID;
 
-use super::{Dormant, Holder, LivenessConfig};
+use super::{AsleepSince, Holder, LivenessConfig};
 
 /// The copies nothing names, each under its [`Holder`], with when it fell asleep.
 ///
@@ -27,7 +27,7 @@ use super::{Dormant, Holder, LivenessConfig};
 /// [`LivenessConfig`] says.
 #[derive(Debug, Default)]
 pub struct Dormancy {
-    asleep: HashMap<(Holder, AssetUUID), Dormant>,
+    asleep: HashMap<(Holder, AssetUUID), AsleepSince>,
 }
 
 impl Dormancy {
@@ -42,7 +42,7 @@ impl Dormancy {
         self.asleep
             .retain(|(of, uuid), _| *of != holder || unwanted.contains(uuid));
         for uuid in unwanted {
-            self.asleep.entry((holder, uuid)).or_insert(Dormant {
+            self.asleep.entry((holder, uuid)).or_insert(AsleepSince {
                 since_run: run,
                 since_seconds: seconds,
             });
@@ -60,7 +60,7 @@ impl Dormancy {
         run: u64,
         seconds: f64,
     ) -> Vec<(Holder, AssetUUID)> {
-        let mut ready: Vec<(&(Holder, AssetUUID), &Dormant)> = self
+        let mut ready: Vec<(&(Holder, AssetUUID), &AsleepSince)> = self
             .asleep
             .iter()
             .filter(|(_, dormant)| {
@@ -88,7 +88,7 @@ impl Dormancy {
     }
 
     /// Returns when the copy of `uuid` held by `holder` fell asleep, if it is dormant.
-    pub fn dormant(&self, holder: Holder, uuid: AssetUUID) -> Option<Dormant> {
+    pub fn dormant(&self, holder: Holder, uuid: AssetUUID) -> Option<AsleepSince> {
         self.asleep.get(&(holder, uuid)).copied()
     }
 }
@@ -97,7 +97,7 @@ impl Dormancy {
 mod tests {
     use khora_core::asset::AssetUUID;
 
-    use super::{Dormancy, Dormant, Holder, LivenessConfig};
+    use super::{AsleepSince, Dormancy, Holder, LivenessConfig};
 
     /// A holder of copies, a residency by its name.
     const MESHES: Holder = Holder::Copies("meshes");
@@ -145,7 +145,7 @@ mod tests {
         dormancy.observe(MESHES, &[copy], 10, 100.0);
         assert_eq!(
             dormancy.dormant(MESHES, copy),
-            Some(Dormant {
+            Some(AsleepSince {
                 since_run: 10,
                 since_seconds: 100.0,
             }),
@@ -169,7 +169,7 @@ mod tests {
 
         assert_eq!(
             dormancy.dormant(MESHES, copy),
-            Some(Dormant {
+            Some(AsleepSince {
                 since_run: 1,
                 since_seconds: 0.0,
             })

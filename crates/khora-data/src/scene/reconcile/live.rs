@@ -26,8 +26,7 @@ use super::super::component_registration::{
 };
 use super::super::declared::{is_saved_declared, write_value};
 use super::super::record::{
-    EntityRef, LoadReport, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry,
-    ReportKind,
+    EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ReportKind,
 };
 use super::super::sheet::PARENT;
 use super::naming::Naming;
@@ -170,10 +169,9 @@ fn component(
 }
 
 fn unwritten(name: &str, error: &RecordError) -> LoadFailure {
-    LoadFailure {
-        message: format!("the world's `{name}` cannot be written down: {error}"),
-        report: LoadReport::default(),
-    }
+    LoadFailure::new(format!(
+        "the world's `{name}` cannot be written down: {error}"
+    ))
 }
 
 /// Writes an entity as the record names it, one the record lacks by its own identity.

@@ -103,7 +103,8 @@ pub(crate) fn land_in_turn(
 /// Commits `load` into `world`, and returns the ticket and the outcome to file.
 ///
 /// `None` when it was filed again: prepared against components the world
-/// changed since, stamps the world's imprints have left, or a zone that is to open otherwise.
+/// changed since, stamps the world's imprints have left, or a zone that is to open otherwise,
+/// one refused among them.
 fn land(
     load: PreparedLoad,
     world: &mut World,
@@ -124,6 +125,11 @@ fn land(
         }
         if load.outcome.is_ok() && zones.put_back_whole(world, zone, hub.revisions()) {
             return Some((ticket, Ok(LoadReport::default())));
+        }
+        if load.outcome.is_err() && !zones.is_refused_for_good(zone) {
+            hub.take_refusal(ticket);
+            load.abandon();
+            return None;
         }
         zones.meet(world);
     }
@@ -173,10 +179,7 @@ fn zone_of(request: &SceneLoadRequest) -> Option<ZoneId> {
 }
 
 fn load_failed(message: String) -> SerializationServiceError {
-    SerializationServiceError::LoadFailed(LoadFailure {
-        message,
-        report: LoadReport::default(),
-    })
+    SerializationServiceError::LoadFailed(LoadFailure::new(message))
 }
 
 fn scene_intake_system(

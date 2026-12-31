@@ -14,6 +14,8 @@
 
 //! What a load that brought nothing in says.
 
+use khora_core::asset::AssetUUID;
+
 use super::record::LoadReport;
 
 /// Why a load brought nothing in.
@@ -23,6 +25,39 @@ pub struct LoadFailure {
     pub message: String,
     /// What the load had adapted before it stopped.
     pub report: LoadReport,
+    /// Every stamp and level it needs that cannot be read, sorted.
+    pub missing: Vec<AssetUUID>,
+}
+
+impl LoadFailure {
+    /// Creates the failure `message` tells, of a load that adapted nothing and lacks nothing.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            report: LoadReport::default(),
+            missing: Vec::new(),
+        }
+    }
+
+    /// Creates the failure `message` tells, for lack of the stamp or level `id`.
+    pub fn of_missing(id: AssetUUID, message: impl Into<String>) -> Self {
+        Self {
+            missing: vec![id],
+            ..Self::new(message)
+        }
+    }
+
+    /// Returns the failure for lack of all of `missing`, those it does not tell of named too.
+    pub(super) fn lacking(mut self, missing: impl IntoIterator<Item = AssetUUID>) -> Self {
+        let missing: Vec<AssetUUID> = missing.into_iter().collect();
+        let named = missing.iter().map(AssetUUID::to_string);
+        let others: Vec<String> = named.filter(|id| !self.message.contains(id)).collect();
+        if !others.is_empty() {
+            self.message = format!("{}; missing too: {}", self.message, others.join(", "));
+        }
+        self.missing = missing;
+        self
+    }
 }
 
 impl std::fmt::Display for LoadFailure {

@@ -40,6 +40,7 @@ mod frame_target_reaches_lanes;
 mod game_and_machine_identity;
 mod game_saves;
 mod game_saves_off_the_frame;
+mod games_without_a_missing_mod;
 mod host_monitors;
 mod kind_of_a_game;
 mod lane_agents_at_boot;

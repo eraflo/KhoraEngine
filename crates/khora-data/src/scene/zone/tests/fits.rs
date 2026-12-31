@@ -44,6 +44,7 @@ fn an_opening_fits_the_travellers_it_was_prepared_for() {
         directory: &directory,
         away: &[],
         levels: &NoLevels,
+        without: &[],
     };
     let hold = world.hold_reservations();
     let prepared = prepare_zone_with(&world.load_catalog(), hold, opening, &Files::default());

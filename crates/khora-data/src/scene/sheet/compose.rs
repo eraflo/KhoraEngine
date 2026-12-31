@@ -48,6 +48,19 @@ impl Sheet {
             .copied()
     }
 
+    /// Returns the entities of its level that the sheet hangs from another, each with whom.
+    pub(in crate::scene) fn parents(
+        &self,
+    ) -> impl Iterator<Item = (PersistentId, PersistentId)> + '_ {
+        let columns = self.traits.iter();
+        let columns = columns.filter(|column| column.component == PARENT);
+        let moved = columns.flat_map(|column| column.rows.iter().copied().zip(&column.values));
+        let moved = moved.filter_map(|(id, parent)| Some((id, named_by(parent)?)));
+        let added = components_of(&self.added).into_iter();
+        let added = added.filter_map(|(id, held)| Some((id, named_by(component(&held, PARENT)?)?)));
+        moved.chain(added)
+    }
+
     /// Returns whom of its level the sheet hangs elsewhere, and whom it erases.
     pub(in crate::scene) fn fates(&self) -> Fates {
         let let_go = self.removed.iter();
@@ -435,6 +448,14 @@ pub(in crate::scene) fn refuse(report: &mut Vec<ReportEntry>, refused: &[(Persis
 ///
 /// `None` when it names no entity the sheet knew: the entity is a root.
 fn hung_from(parent: &Record) -> Option<Record> {
+    match parent {
+        Record::Entity(EntityRef::Id(id)) => parent_to(*id),
+        _ => None,
+    }
+}
+
+/// Returns the `Parent` component that names `id`, written as a save writes it.
+pub(in crate::scene) fn parent_to(id: PersistentId) -> Option<Record> {
     /// Writes every entity as the one reference it holds.
     struct Only(EntityRef);
     impl ReferenceWriter for Only {
@@ -442,12 +463,9 @@ fn hung_from(parent: &Record) -> Option<Record> {
             self.0
         }
     }
-    let Record::Entity(reference @ EntityRef::Id(_)) = parent else {
-        return None;
-    };
     to_record(
         &SerializableParent::from(Parent::default()),
-        &mut Only(*reference),
+        &mut Only(EntityRef::Id(id)),
     )
     .ok()
 }

@@ -170,6 +170,7 @@ fn prepare_over(
         save,
         level,
         levels,
+        without: &[],
     };
     prepare_save_with(&catalog, hold, game, &NoStamps)
 }

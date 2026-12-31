@@ -20,7 +20,7 @@ use khora_core::math::Vec3;
 use khora_data::ecs::{Light, Name, Transform};
 use khora_data::scene::{
     capture_save, compose, prepare_game, ChildOrder, Digest, ImprintRecord, LoadFailure, NoStamps,
-    Placed, Redeclared, RemovedComponents, SaveRecord, Sheet, TraitColumn,
+    Outline, Placed, Redeclared, RemovedComponents, SaveRecord, Sheet, TraitColumn,
 };
 use serde_json::{json, Value};
 
@@ -124,6 +124,18 @@ fn full_save() -> SaveRecord {
         level: Some(AssetUUID::new()),
         sheet: full_sheet(),
         imprints: vec![imprint(8, full_sheet()), imprint(9, Sheet::default())],
+        outlines: vec![
+            Outline {
+                root: id(8),
+                bearers: vec![id(81), id(82)],
+                traveller: None,
+            },
+            Outline {
+                root: id(9),
+                bearers: Vec::new(),
+                traveller: Some("hero".to_owned()),
+            },
+        ],
     }
 }
 
@@ -539,6 +551,7 @@ fn one_name_table_per_save() {
         level: Some(AssetUUID::new()),
         sheet: sheet(),
         imprints: vec![imprint(8), imprint(9)],
+        outlines: Vec::new(),
     };
     let mut scene = holding(id(6), component, value());
     scene.imprints = save.imprints.clone();

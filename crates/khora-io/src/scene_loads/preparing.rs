@@ -26,11 +26,11 @@ use khora_data::scene::loading::{
 };
 use khora_data::scene::record::ReportEntry;
 use khora_data::scene::{
-    prepare_with, prepare_zone_with, GameToOpen, GameZones, LoadCatalog, Prepared, SceneRecord,
-    StampSource, ZoneOpening,
+    prepare_with, prepare_zone_with, GameToOpen, GameZones, LoadCatalog, LoadFailure, Prepared,
+    SceneRecord, StampSource, ZoneOpening,
 };
 
-use super::{failed, SceneLoadHub};
+use super::SceneLoadHub;
 use crate::serialization::{SerializationService, SerializationServiceError};
 use crate::zones::Kept;
 
@@ -67,6 +67,7 @@ impl SceneLoadHub {
                 save,
                 level,
                 levels,
+                without,
             } => {
                 let save = read(save)?;
                 let level = level.as_ref();
@@ -75,6 +76,7 @@ impl SceneLoadHub {
                     save: &save,
                     level: level.as_ref().map(|(id, file)| (*id, file)),
                     levels: &**levels,
+                    without,
                 };
                 let prepared = self.prepare_game(game, catalog, hold, stamps);
                 let (prepared, left_out, zones) = prepared?;
@@ -92,13 +94,24 @@ impl SceneLoadHub {
                 level,
                 levels,
             } => {
-                let file = Arc::new(scene_file(&levels.level(*level).map_err(unread)?)?);
+                // First: what it is prepared without is noted, whatever refuses it.
                 let Kept {
                     sheet,
                     met,
                     directory,
                     away,
+                    without,
                 } = self.zones.kept(*zone);
+                let file = levels.level(*level);
+                let file = file.map_err(unread).and_then(|file| scene_file(&file));
+                let file = file.map_err(|error| match error {
+                    SerializationServiceError::LoadFailed(failure) => {
+                        let missing = LoadFailure::of_missing(*level, failure.message);
+                        SerializationServiceError::LoadFailed(missing)
+                    }
+                    error => error,
+                });
+                let file = Arc::new(file?);
                 let opening = ZoneOpening {
                     zone: *zone,
                     level: *level,
@@ -108,6 +121,7 @@ impl SceneLoadHub {
                     directory: &directory,
                     away: &away,
                     levels: &**levels,
+                    without: &without,
                 };
                 let prepared = prepare_zone_with(catalog, hold, opening, stamps);
                 let prepared = prepared.map_err(SerializationServiceError::LoadFailed)?;
@@ -165,9 +179,9 @@ impl SceneLoading for SceneLoadHub {
                 .map(|why| (*why).to_owned())
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "no message".to_owned());
-            Err(SerializationServiceError::LoadFailed(failed(format!(
-                "preparing the load panicked: {why}"
-            ))))
+            Err(SerializationServiceError::LoadFailed(LoadFailure::new(
+                format!("preparing the load panicked: {why}"),
+            )))
         })
         .inspect_err(|error| log::warn!("scene load {}: {error}", ticket.0));
         let mut refusal = None;
@@ -215,7 +229,7 @@ fn read(source: &SceneSource) -> Result<SceneFile, SerializationServiceError> {
 }
 
 fn unread(error: String) -> SerializationServiceError {
-    SerializationServiceError::LoadFailed(failed(format!(
+    SerializationServiceError::LoadFailed(LoadFailure::new(format!(
         "the scene file could not be read: {error}"
     )))
 }
@@ -223,7 +237,7 @@ fn unread(error: String) -> SerializationServiceError {
 /// Returns the scene file `bytes` hold.
 fn scene_file(bytes: &[u8]) -> Result<SceneFile, SerializationServiceError> {
     SceneFile::from_bytes(bytes).map_err(|error| {
-        SerializationServiceError::LoadFailed(failed(format!(
+        SerializationServiceError::LoadFailed(LoadFailure::new(format!(
             "the bytes hold no scene file: {error:?}"
         )))
     })
@@ -274,6 +288,7 @@ mod tests {
             save: SceneSource::Bytes(save.to_bytes().into()),
             level: Some((id, SceneSource::Fetch(Arc::clone(&fetch) as _))),
             levels: Arc::new(NoLevels),
+            without: Vec::new(),
         };
         let ticket = hub.file(&mut world, kind, Arc::new(NoStamps));
         fetch.ticket.set(ticket).expect("filed once");

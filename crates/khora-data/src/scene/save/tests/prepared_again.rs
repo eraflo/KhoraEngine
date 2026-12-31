@@ -136,6 +136,7 @@ fn a_game_read_before_the_components_changed_lands_whole() {
             directory: &world.directory(),
             away: &[],
             levels: &NoLevels,
+            without: &[],
         };
         let opened = prepare_zone_with(&catalog, hold, opening, &NoStamps);
         land(opened.expect("it opens").0, &mut world);

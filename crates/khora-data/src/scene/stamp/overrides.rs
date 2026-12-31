@@ -36,8 +36,8 @@ use super::rekey::{members, remap_value};
 use super::sources::Except;
 use super::sources::ReadOnce;
 use super::{
-    collapse, expand, failed, read_stamp, record_from, rows_of, stamp_under, Stack, StampSource,
-    LINK, MEMBER,
+    collapse, expand, read_stamp, record_from, rows_of, stamp_under, Stack, StampSource, LINK,
+    MEMBER,
 };
 use crate::ecs::World;
 
@@ -93,7 +93,7 @@ pub fn stamp_world(
 ) -> Result<World, LoadFailure> {
     let root = world
         .persistent_id(imprint.root)
-        .ok_or_else(|| failed("the imprint root is not alive".to_owned()))?;
+        .ok_or_else(|| LoadFailure::new("the imprint root is not alive".to_owned()))?;
     // The stamp as the imprint compares against it: nothing is loaded from
     // it, so what reading it adapted is not reported.
     let (base, _) = stamp_under(

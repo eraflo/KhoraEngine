@@ -1,0 +1,101 @@
+<svg id="fig-persistence-missing-mod" class="kp-figure" viewBox="0 0 760 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-missing-mod-title kp-missing-mod-desc">
+  <title id="kp-missing-mod-title">A sword of a mod sleeps while the mod is gone, and is whole once it is back</title>
+  <desc id="kp-missing-mod-desc">A player carries a sword that a mod brings. The mod is removed. The game is loaded without it: the sword is still in the bag, bare, and holds what the save said of it. The next save says it again. With the mod back, the sword is as it was.</desc>
+  <style>
+    #fig-persistence-missing-mod { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-missing-mod .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-missing-mod .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-missing-mod .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-missing-mod .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-missing-mod .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-missing-mod .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-missing-mod .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-missing-mod .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-missing-mod .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-missing-mod .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-missing-mod .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-missing-mod .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-missing-mod .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-missing-mod .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-missing-mod-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="390" rx="8"/>
+  <!-- the mod, the save, the bag -->
+  <rect class="kp-panel" x="24" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="44" y="52">The mod</text>
+  <rect class="kp-panel" x="268" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="288" y="52">The save</text>
+  <rect class="kp-panel" x="512" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="532" y="52">The player’s bag</text>
+  <g data-on="1 4">
+    <rect class="kp-col" x="44" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="56" y="91">sword.kstamp</text>
+    <text class="kp-mono" x="56" y="110">a blade, a light</text>
+  </g>
+  <g data-on="2 3">
+    <rect class="kp-gone" x="44" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-gone-text" x="56" y="91">sword.kstamp</text>
+    <text class="kp-gone-text" x="56" y="110">not there</text>
+  </g>
+  <g data-on="1 2 3 4">
+    <rect class="kp-col" x="288" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="300" y="91">sword: chipped</text>
+    <text class="kp-mono" x="300" y="110">in the bag</text>
+  </g>
+  <g data-on="1">
+    <rect class="kp-col" x="532" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="544" y="91">sword</text>
+    <text class="kp-mono" x="544" y="110">chipped</text>
+  </g>
+  <g data-on="2 3">
+    <rect class="kp-gone" x="532" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="544" y="91">sword, dormant</text>
+    <text class="kp-gone-text" x="544" y="110">keeps: chipped</text>
+  </g>
+  <g data-on="2">
+    <path class="kp-flow" d="M472,95 L529,95" marker-end="url(#kp-missing-mod-arrow)"/>
+    <text class="kp-label" x="502" y="86" text-anchor="middle">load</text>
+  </g>
+  <g data-on="3">
+    <path class="kp-flow" d="M532,95 L475,95" marker-end="url(#kp-missing-mod-arrow)"/>
+    <text class="kp-label" x="502" y="86" text-anchor="middle">save</text>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col-hot" x="532" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-gold" x="544" y="91">sword</text>
+    <text class="kp-mono" x="544" y="110">chipped</text>
+    <path class="kp-flow" d="M380,120 L380,166 L624,166 L624,123" marker-end="url(#kp-missing-mod-arrow)"/>
+    <path class="kp-flow" d="M136,120 L136,166 L380,166"/>
+    <text class="kp-label" x="380" y="186" text-anchor="middle">what the mod says, and what the player did</text>
+  </g>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="230" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="260">The game with the mod</text>
+    <text class="kp-label" x="44" y="288">The player chipped the sword, and put it in the bag. The save says so, and links to the</text>
+    <text class="kp-label" x="44" y="308">mod for the rest.</text>
+    <text class="kp-strong" x="44" y="352">A link, not a copy.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="260">The mod is gone, the player goes on without it</text>
+    <text class="kp-label" x="44" y="288">The sword is in the bag still: its place there, and nothing else. It cannot be seen or used.</text>
+    <text class="kp-label" x="44" y="308">It keeps what the save said of it, word for word.</text>
+    <text class="kp-strong" x="44" y="352">Dormant, not lost.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="260">The game is saved again</text>
+    <text class="kp-label" x="44" y="288">What the sword kept is written back where it was read. The file is an ordinary save: nothing</text>
+    <text class="kp-label" x="44" y="308">in it says that the mod was gone.</text>
+    <text class="kp-strong" x="44" y="352">Saved ten times without the mod, it says the same.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="260">The mod is back</text>
+    <text class="kp-label" x="44" y="288">The save is loaded as any other. The sword is whole, chipped, in the bag, or wherever the</text>
+    <text class="kp-label" x="44" y="308">bag was taken meanwhile.</text>
+    <text class="kp-gold" x="44" y="352">As if the mod had never left.</text>
+  </g>
+</svg>

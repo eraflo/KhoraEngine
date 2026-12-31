@@ -81,6 +81,18 @@ pub enum SerializationServiceError {
     SectionUnread(SectionUnread),
 }
 
+impl SerializationServiceError {
+    /// Returns every stamp and level a load lacked, for it to be asked again without them.
+    ///
+    /// None for what failed otherwise.
+    pub fn missing(&self) -> &[AssetUUID] {
+        match self {
+            Self::LoadFailed(failure) => &failure.missing,
+            _ => &[],
+        }
+    }
+}
+
 impl std::fmt::Display for SerializationServiceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -511,14 +523,13 @@ impl SerializationService {
             save: save_file,
             level: Some((level, base_file)),
             levels: &NoLevels,
+            without: &[],
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_freed());
         let prepared = Self::prepare_save(game, &catalog, hold, self.stamps())?;
         let (prepared, left_out, zones) = prepared;
         if !(zones.open.is_empty() && zones.closed.is_empty()) {
-            let message = "the game opened zones: a SceneLoadHub loads it".to_owned();
-            let report = LoadReport::default();
-            let failure = LoadFailure { message, report };
+            let failure = LoadFailure::new("the game opened zones: a SceneLoadHub loads it");
             return Err(SerializationServiceError::LoadFailed(failure));
         }
         let restore = |laid| self.stamps().restore(laid);
@@ -706,6 +717,7 @@ mod tests {
             save: &save,
             level: Some((level, &base)),
             levels: &NoLevels,
+            without: &[],
         };
         let hold = world.hold_freed();
         let refused = SerializationService::prepare_save(over(other), &catalog, hold, &NoStamps);

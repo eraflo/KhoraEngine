@@ -169,6 +169,38 @@ restored part-way through what they were doing, and run `OnLoad` before anything
 else. Like every load, `load_game` either succeeds or leaves the world exactly as
 it was.
 
+### Go on without a mod
+
+A save may link to a stamp or a level the player no longer has: a mod taken off. The load fails, and
+its error says all that is missing. Ask the player, then load without it:
+
+```rust,ignore
+let refused = match world.load_game(&save, level_id, &level_file) {
+    Ok(report) => return Ok(report),
+    Err(refused) => refused,
+};
+let missing = refused.missing().to_vec();
+if missing.is_empty() || !self.player_goes_on_without(&missing) {
+    return Err(refused);
+}
+world.load_game_without(&save, level_id, &level_file, &missing)
+```
+
+`file_load_game_without(&save, level, &missing)` does it while frames run.
+
+What depended on the mod is dormant, and whole again once a save is loaded with it. To show it to
+the player, look for the `Dormant` component:
+
+```rust,ignore
+for (entity, dormant) in world.query::<(EntityId, &Dormant)>() {
+    self.mark_as_missing(entity, &dormant.needs);
+}
+```
+
+A [zone](../concepts/zones.md) left may lack something too, told by the outcome of `open_zone`. Call
+`world.go_without(&missing)`, then open it again. See
+[When a mod is gone](../concepts/saves.md#when-a-mod-is-gone).
+
 ### Save what no entity holds
 
 Quests, a play clock, what the player unlocked: declare the value once, and it is saved,

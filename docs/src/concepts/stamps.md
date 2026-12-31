@@ -206,6 +206,9 @@ A link is only as good as the file it names:
 - **Loading** a scene whose stamp is missing, unreadable, or links back to
   itself fails — atomically, so the world is left as it was — and says which
   stamp. A half-expanded scene would be worse than none.
+- **Loading a game** fails the same way, and the player may choose to
+  [go on without it](./saves.md#when-a-mod-is-gone): the imprint sleeps, and is whole again with
+  its stamp.
 - **Saving** never fails for that reason: an imprint whose stamp cannot be
   read is written whole, as plain entities, and the save reports it
   (`WrittenWhole`, on its root). The other imprints stay links. It becomes a link

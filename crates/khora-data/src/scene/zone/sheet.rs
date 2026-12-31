@@ -26,9 +26,11 @@ use khora_core::sync::LockExt;
 
 use super::level::ZoneLevel;
 use crate::ecs::{DetachedZone, EntityDirectory, Fates, Sleepers, World, WorldPhoto};
+use crate::scene::dormant::gaps_in;
 use crate::scene::elsewhere::SheetNames;
 use crate::scene::record::ReportEntry;
 use crate::scene::save::{SavedZone, WrittenSheet};
+use crate::scene::stamp::Without;
 use crate::scene::{
     read_save_file, read_scene_file, Away, CompactEncoding, SaveRecord, SceneEncoding, StampSource,
 };
@@ -329,7 +331,8 @@ pub(in crate::scene) fn write_zone(
 ) -> Result<WrittenSheet, String> {
     let (level, file) = over;
     let read = read_scene_file(file).map_err(|error| error.to_string())?;
-    let read = ZoneLevel::read(&read, Some(zone), stamps);
+    let without = Without::new(stamps, gaps_in(world, Some(zone)));
+    let read = ZoneLevel::read(&read, Some(zone), &without);
     let (read, _) = read.map_err(|failure| failure.message)?;
     let over = Some((level, &read));
     let written = WrittenSheet::of(world, over, directory, back, stamps, encoding);

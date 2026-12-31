@@ -57,10 +57,7 @@ pub(in crate::scene) fn as_read(
     let captured = capture_keeping_session_values(&world, kept);
     captured
         .map(|record| (record, report))
-        .map_err(|error| LoadFailure {
-            message: error.to_string(),
-            report: Default::default(),
-        })
+        .map_err(|error| LoadFailure::new(error.to_string()))
 }
 
 /// Returns a scratch world holding `scene`, its imprints expanded, as this build reads it.

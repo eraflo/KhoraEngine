@@ -21,7 +21,7 @@ use khora_core::ecs::PersistentId;
 use super::super::apply::{apply, prepare_at, Identity, LoadFailure};
 use super::super::scene_record::{ImprintRecord, SceneRecord};
 use super::super::sheet::Sheet;
-use super::{expand, failed, StampSource};
+use super::{expand, StampSource};
 use crate::ecs::World;
 
 /// Brings `stamp` into `world` as a new linked imprint and returns its root.
@@ -40,7 +40,7 @@ pub fn lay_stamp(
     apply(world, &expanded, Identity::Keep)?;
     world
         .entity_with_id(root)
-        .ok_or_else(|| failed(format!("the stamp {stamp} brought no root")))
+        .ok_or_else(|| LoadFailure::new(format!("the stamp {stamp} brought no root")))
 }
 
 /// Brings `stamp` into `world` as a new linked imprint rooted at the reserved `entity`.
@@ -62,7 +62,7 @@ pub fn lay_stamp_at(
         && !world.contains(entity)
         && world.reserver().is_handed(entity);
     if !reserved {
-        return Err(failed(format!(
+        return Err(LoadFailure::new(format!(
             "{entity:?} is no id this world reserved for a spawn"
         )));
     }
