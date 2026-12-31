@@ -16,16 +16,22 @@
 //! saves, the script commands' writes, the imprints of an edited stamp, and zones. One binary links the crate and criterion once,
 //! where one per benchmark linked them each time.
 
+mod crpecs;
 mod game_save;
+mod levels;
 mod query;
+mod scene_files;
 mod scene_load;
 mod script_commands;
 mod stamp_follow;
 mod zones;
 
 criterion::criterion_main!(
+    crpecs::benches,
     game_save::benches,
+    levels::benches,
     query::benches,
+    scene_files::benches,
     scene_load::benches,
     script_commands::benches,
     stamp_follow::benches,

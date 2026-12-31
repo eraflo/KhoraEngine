@@ -63,6 +63,16 @@ yourself:** the reference is the only witness of what the engine should draw.
 3. Never widen the bars, nor change a scene, to make it pass.
 How it works: the book, *contributing/setup.md*, "The reference images".
 
+## Benches
+At the end of a step that touches the data layer, a load or a hot path, before its commit, on a quiet machine:
+1. `cargo xtask bench` (minutes; a filter runs some alone). It runs each bench on the last commit and on the
+   working tree, seconds apart, and lists what moved. `--against <commit>` compares with another.
+2. Report what is slower, what was not aimed at included; explain it or fix it.
+3. `cargo xtask bench --record <step>` once the code is final, and commit the lines with it. Never edit a line
+   already there, and never conclude from two lines of different runs: the machine's pace moves by half.
+A bench prepares its world inside its own `bench_function` closure: the gate runs each bench in a process of its
+own, and a setup outside would run in all of them.
+
 ## When tests fail
 Report the failure honestly with the output. Investigate the root cause before patching; never paper over
 a failing test by ignoring it. If a step was skipped (e.g. you didn't run the sandbox), say so.

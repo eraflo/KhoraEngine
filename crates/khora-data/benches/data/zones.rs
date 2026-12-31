@@ -64,8 +64,9 @@ fn leaving_and_back(c: &mut Criterion) {
     group.sample_size(20);
     for count in [10, 100, 1000] {
         let held = ENTITIES / count;
-        let mut world = world_of(count);
+        let mut world = None;
         group.bench_function(format!("{held} taken out"), |b| {
+            let world = world.get_or_insert_with(|| world_of(count));
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
                 for _ in 0..runs {
@@ -78,6 +79,7 @@ fn leaving_and_back(c: &mut Criterion) {
             })
         });
         group.bench_function(format!("{held} put back in"), |b| {
+            let world = world.get_or_insert_with(|| world_of(count));
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
                 for _ in 0..runs {
@@ -117,8 +119,8 @@ fn landing(c: &mut Criterion) {
     group.warm_up_time(Duration::from_millis(200));
     group.measurement_time(Duration::from_millis(200));
     for count in [1_000, 10_000] {
-        let level = level_of(count);
         group.bench_function(format!("{count} entities land"), |b| {
+            let level = level_of(count);
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
                 for _ in 0..runs {
@@ -229,9 +231,7 @@ fn sleeping(c: &mut Criterion) {
     // What is off the frame costs many times what is measured, and runs as many times.
     group.warm_up_time(Duration::from_millis(200));
     group.measurement_time(Duration::from_millis(200));
-    let mut trips = Trips::new();
-    // The first directory gives every entity its identity, once for the world's life.
-    trips.round();
+    let mut trips = None;
     let steps: [(&str, Step); 4] = [
         ("opened again", |spent| spent.opened),
         ("left", |spent| spent.left),
@@ -240,6 +240,12 @@ fn sleeping(c: &mut Criterion) {
     ];
     for (name, step) in steps {
         group.bench_function(name, |b| {
+            let trips = trips.get_or_insert_with(|| {
+                let mut trips = Trips::new();
+                // The first directory gives every entity its identity, once for the world's life.
+                trips.round();
+                trips
+            });
             b.iter_custom(|runs| (0..runs).map(|_| step(trips.round())).sum())
         });
     }
@@ -311,8 +317,8 @@ fn games(c: &mut Criterion) {
     group.warm_up_time(Duration::from_millis(200));
     group.measurement_time(Duration::from_millis(200));
     for zones in [0, 3] {
-        let (save, levels) = game_saved(zones);
         group.bench_function(format!("lands with {zones} zones"), |b| {
+            let (save, levels) = game_saved(zones);
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
                 for _ in 0..runs {
@@ -342,8 +348,8 @@ fn queries(c: &mut Criterion) {
     let mut group = c.benchmark_group("Queries over 100k entities");
     group.sample_size(20);
     for count in [1, 10, 100, 1000] {
-        let world = world_of(count);
         group.bench_function(format!("{count} zones"), |b| {
+            let world = world_of(count);
             b.iter(|| {
                 let places = world.query::<(&Transform, &GlobalTransform)>();
                 black_box(places.map(|(place, _)| place.translation.x).sum::<f32>())

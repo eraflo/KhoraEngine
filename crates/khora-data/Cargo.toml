@@ -31,5 +31,9 @@ name = "data"
 path = "benches/data/main.rs"
 harness = false
 
+[[bench]]
+name = "memory"
+harness = false
+
 [lints]
 workspace = true

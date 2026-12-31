@@ -17,6 +17,7 @@
 
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use criterion::{criterion_group, BatchSize, Criterion};
 use khora_core::asset::AssetUUID;
@@ -113,13 +114,24 @@ fn bench_stamp_follow(c: &mut Criterion) {
         let made = world.spawn((Transform::default(), Name::new("Gained")));
         world.set_parent(made, Some(member));
     };
-    let mut bench = |name: &str, mut laid: Laid| {
+    let mut bench = |name: &str, laid: &dyn Fn() -> Laid| {
         group.bench_function(format!("{name}: prepare, off the frame"), |b| {
-            b.iter(|| drop(black_box(laid.swap())));
+            let mut laid = laid();
+            b.iter_custom(|runs| {
+                let mut spent = Duration::ZERO;
+                for _ in 0..runs {
+                    let start = Instant::now();
+                    let follow = laid.swap();
+                    spent += start.elapsed();
+                    // Followed, for the next version to be another than the one laid.
+                    black_box(follow.commit(&mut laid.world));
+                }
+                spent
+            });
         });
-        // The two versions in turn: each commit brings the imprints to the other.
-        let laid = std::cell::RefCell::new(laid);
         group.bench_function(format!("{name}: commit, on the frame"), |b| {
+            // The two versions in turn: each commit brings the imprints to the other.
+            let laid = std::cell::RefCell::new(laid());
             b.iter_batched(
                 || laid.borrow_mut().swap(),
                 |follow| {
@@ -130,8 +142,8 @@ fn bench_stamp_follow(c: &mut Criterion) {
             );
         });
     };
-    bench("one value", laid(value));
-    bench("a member gained or lost", laid(gained));
+    bench("one value", &|| laid(value));
+    bench("a member gained or lost", &|| laid(gained));
     group.finish();
 }
 

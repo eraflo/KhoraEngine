@@ -24,14 +24,14 @@ use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
 use khora_data::scene::{
     capture_subtree, capture_world, collapse, expand, lay_stamp, prepare, read_scene_file,
-    write_scene_file, CompactEncoding, Identity, SceneRecord, StampSource,
+    write_scene_file, CompactEncoding, Identity, NoStamps, SceneRecord, StampSource,
 };
 use std::hint::black_box;
 use std::sync::Arc;
 
 /// 10 000 entities, each a transform and a name — the shape most of a scene
 /// is made of.
-fn scene() -> World {
+pub(super) fn scene() -> World {
     let mut world = World::new();
     for i in 0..10_000 {
         let at = i as f32;
@@ -44,7 +44,7 @@ fn scene() -> World {
 }
 
 /// The one stamp of a scene.
-struct OneStamp(SceneRecord);
+pub(super) struct OneStamp(SceneRecord);
 
 impl StampSource for OneStamp {
     fn stamp(&self, _: AssetUUID) -> Result<SceneRecord, String> {
@@ -52,48 +52,55 @@ impl StampSource for OneStamp {
     }
 }
 
-/// A scene of 1 000 imprints of a stamp of five entities, each moved, and that stamp.
-fn stamped_scene() -> (SceneRecord, OneStamp) {
+/// Returns the source of a stamp of `members` entities, a root and what hangs under it.
+pub(super) fn one_stamp(members: usize) -> OneStamp {
     let mut stage = World::new();
     let root = stage.spawn((Transform::default(), Name::new("Root")));
-    for i in 1..5 {
+    for i in 1..members {
         let at = Transform::from_translation(Vec3::new(i as f32, 0.0, 0.0));
         let member = stage.spawn((at, Name::new(format!("Member {i}"))));
         stage.set_parent(member, Some(root));
     }
-    let stamps = OneStamp(capture_subtree(&stage, root).expect("captures"));
+    OneStamp(capture_subtree(&stage, root).expect("captures"))
+}
 
+/// Returns a world of 1 000 imprints of the stamp, each moved, and `others` entities beside them.
+pub(super) fn stamped_world(stamps: &OneStamp, others: usize) -> World {
     let mut world = World::new();
+    for i in 0..others {
+        let at = Transform::from_translation(Vec3::new(i as f32, 0.0, 0.0));
+        let entity = world.spawn((at, Name::new(format!("Rock {i}"))));
+        world.mark_authored(entity);
+    }
     let stamp = AssetUUID::new_v5("stamps/one.kstamp");
     for i in 0..1_000 {
-        let root = lay_stamp(&mut world, stamp, &stamps).expect("lays");
+        let root = lay_stamp(&mut world, stamp, stamps).expect("lays");
         if let Some(mut placed) = world.get_mut::<Transform>(root) {
             placed.translation = Vec3::new(i as f32, 1.0, 0.0);
         }
     }
-    let whole = capture_world(&world).expect("captures");
-    (collapse(&whole, &stamps).expect("collapses"), stamps)
+    world
 }
 
+/// Expanding a scene of 1 000 imprints.
 fn bench_expansion(c: &mut Criterion) {
-    let (scene, stamps) = stamped_scene();
     let mut group = c.benchmark_group("Scene load, 1k imprints");
     group.sample_size(20);
     group.bench_function("expanded", |b| {
+        let stamps = one_stamp(5);
+        let whole = capture_world(&stamped_world(&stamps, 0)).expect("captures");
+        let scene = collapse(&whole, &stamps).expect("collapses");
         b.iter(|| black_box(expand(black_box(&scene), &stamps).expect("expands")));
     });
     group.finish();
 }
 
 fn bench_scene_load(c: &mut Criterion) {
-    let world = scene();
-    let compact = write_scene_file(&capture_world(&world).expect("captures"), &CompactEncoding)
-        .expect("encodes");
-    let snapshot = Arc::new(write_snapshot(&world, &khora_data::scene::NoStamps).expect("writes"));
-
     let mut group = c.benchmark_group("Scene load, 10k entities");
     group.sample_size(20);
     group.bench_function("compact record", |b| {
+        let record = capture_world(&scene()).expect("captures");
+        let compact = write_scene_file(&record, &CompactEncoding).expect("encodes");
         b.iter(|| {
             let mut target = World::new();
             let record = read_scene_file(black_box(&compact)).expect("decodes");
@@ -102,6 +109,7 @@ fn bench_scene_load(c: &mut Criterion) {
         });
     });
     group.bench_function("snapshot", |b| {
+        let snapshot = Arc::new(write_snapshot(&scene(), &NoStamps).expect("writes"));
         b.iter(|| {
             let mut target = World::new();
             let prepared =

@@ -5,8 +5,10 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (10929 tests, 12 doc, xtask 380). Treat the live count as truth. The gate skips what
+- **Build**: `cargo gate` green (10929 tests, 12 doc, xtask 411). Treat the live count as truth. The gate skips what
   passed on the same tree and runs its failed tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate").
+- **Benches**: `cargo xtask bench` runs each on the last commit and on the working tree, seconds apart, and says what
+  moved; `--record <step>` keeps both in `benchmarks/measures.jsonl` (`xtask/src/bench/`; skill *build-and-test*, "Benches").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
 - **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): the bug batch and the ECS core (one

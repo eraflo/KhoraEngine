@@ -102,6 +102,23 @@ enum Commands {
         secs: Option<u64>,
     },
 
+    /// Run the benches on two versions of the code and say what moved.
+    ///
+    /// Builds the last commit apart, then runs each bench on it and on the
+    /// working tree, seconds apart: the machine's own pace moves too much
+    /// for a time taken another day to compare. Takes minutes and wants a
+    /// quiet machine; a slower bench is told, never a failure.
+    Bench {
+        /// Run only the benches whose name matches this regex.
+        filter: Option<String>,
+        /// The commit to compare with.
+        #[clap(long, value_name = "REV", default_value = "HEAD")]
+        against: String,
+        /// Add both versions' measures to `benchmarks/measures.jsonl`, under the name of this step of work.
+        #[clap(long, value_name = "STEP")]
+        record: Option<String>,
+    },
+
     /// Make the last image drawn of a scene its reference image.
     ///
     /// Copies `target/render/<scene>/got.png`, which the scene's test wrote,
@@ -156,6 +173,12 @@ fn main() -> Result<()> {
             Commands::LintFile { paths } => std::process::exit(commands::lint_file::run(&paths)),
 
             Commands::Smoke { only, secs } => commands::smoke::run(only, secs)?,
+
+            Commands::Bench {
+                filter,
+                against,
+                record,
+            } => commands::bench::run(filter.as_deref(), &against, record.as_deref())?,
 
             Commands::AcceptRender { scenes } => commands::accept_render::run(&scenes)?,
             Commands::Assets(command) => match command {

@@ -14,9 +14,11 @@
 
 //! The workspace's convention checks, shared by `cargo xtask lint-file` and
 //! the layout tests in `xtask/tests/`, the logic of `cargo xtask gate`, the
-//! reading of a smoke run's log, and the acceptance of a reference image.
+//! reading of a smoke run's log, the acceptance of a reference image, and the
+//! comparison of `cargo xtask bench`'s measures with those recorded.
 
 pub mod accept_render;
+pub mod bench;
 pub mod gate;
 pub mod lint;
 pub mod smoke;

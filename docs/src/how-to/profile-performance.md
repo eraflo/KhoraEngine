@@ -216,8 +216,16 @@ epoch, so they never invalidate a cached View.
 - **Let GORNA pick the cheap path under pressure** instead of hard-coding a quality level — but pin it
   (`AdaptationMode::Manual`) while you A/B a specific change so adaptation is not a variable (see
   [Debug a frame](./debug-a-frame.md)).
-- **Criterion benches.** The ECS query path has a criterion benchmark
-  (`crates/khora-data/benches/data/query.rs`): run it with `cargo bench -p khora-data -- "ECS Queries"`. The AGDF
+- **Criterion benches, on two versions of the code.** `cargo xtask bench` builds the last commit apart, runs
+  each bench on it and then on your working tree, and lists what is slower or faster. The two runs are seconds
+  apart because the machine's own pace moves more than most changes do: one program went from 1.4 to 2.4 ms
+  within an hour. For the same reason a time written down another day says little by itself. Both versions run
+  the benches of the working tree, since a bench's program holds engine code, compiled otherwise when the
+  benches beside it change. What seems to have moved runs twice more before it is told.
+  `cargo xtask bench "ECS"` runs those whose name matches; `--against <commit>` compares with an older version,
+  to find what crept up little by little; `--record <step>` adds both versions' measures to
+  `benchmarks/measures.jsonl`. They cover the ECS core (`crates/khora-data/benches/data/crpecs.rs`), scenes,
+  levels, zones, saves and memory. Leave the machine quiet meanwhile. The AGDF
   layout numbers come from the `layout_bench` *example* ([§4](#agdf--data-layout)), not a criterion
   harness.
 

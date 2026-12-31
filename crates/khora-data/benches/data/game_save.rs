@@ -65,12 +65,13 @@ fn on_the_frame(c: &mut Criterion) {
     let mut group = c.benchmark_group("Game save, on the frame");
     group.sample_size(20);
     for count in [10_000, 100_000] {
-        let (mut world, _) = level(count);
+        let mut world = None;
         group.bench_function(format!("photo of {count}, all moved since the last"), |b| {
+            let world = world.get_or_insert_with(|| level(count).0);
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
                 for _ in 0..runs {
-                    move_all(&mut world);
+                    move_all(world);
                     let start = Instant::now();
                     let photo = world.photo();
                     spent += start.elapsed();
@@ -82,7 +83,8 @@ fn on_the_frame(c: &mut Criterion) {
         for held in [false, true] {
             let title = format!("move {count}, a photo held: {held}");
             group.bench_function(title, |b| {
-                let world = std::cell::RefCell::new(&mut world);
+                let world = world.get_or_insert_with(|| level(count).0);
+                let world = std::cell::RefCell::new(world);
                 b.iter_custom(|runs| {
                     let photo = || held.then(|| world.borrow_mut().photo());
                     only(runs, photo, |_| move_all(&mut world.borrow_mut()))
@@ -96,18 +98,17 @@ fn on_the_frame(c: &mut Criterion) {
 fn off_the_frame(c: &mut Criterion) {
     let mut group = c.benchmark_group("Game save, off the frame");
     group.sample_size(10);
-    let (mut world, rocks) = level(10_000);
-    let below = capture_world(&world).expect("captures");
-    let level = AssetUUID::new();
     for moved in [0, 100, 10_000] {
-        for rock in &rocks[..moved] {
-            if let Some(mut place) = world.get_mut::<Transform>(*rock) {
-                place.translation.z += 1.0;
-            }
-        }
-        let photo = world.photo();
         group.bench_function(format!("10000 entities, {moved} moved"), |b| {
-            b.iter(|| capture_save(&photo, level, &below, &NoStamps).expect("saves"))
+            let (mut world, rocks) = level(10_000);
+            let below = capture_world(&world).expect("captures");
+            for rock in &rocks[..moved] {
+                if let Some(mut place) = world.get_mut::<Transform>(*rock) {
+                    place.translation.z += 1.0;
+                }
+            }
+            let (photo, id) = (world.photo(), AssetUUID::new());
+            b.iter(|| capture_save(&photo, id, &below, &NoStamps).expect("saves"))
         });
     }
     group.finish();
