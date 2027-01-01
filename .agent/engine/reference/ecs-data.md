@@ -351,6 +351,11 @@ changes nothing when it fails (`DirectiveUnmet`). `SaveFile::directives` notes t
 started with this build, whose save notes every name of the file. A sheet changed loses its `over`. Read through `LevelSource::{directives, level_named}`
 (`AssetLevels`: `AssetReader::project_file`, packed at `../saves.ron` and sealed).
 
+Saves of former versions in `<project>/saves/*.ksave` are tried by the built game itself (`khora-sdk/src/saves_tried/`): `run_winit`, started
+with `KHORA_TRY_SAVE=<file>`, boots no window, family nor frame (`EngineBootstrap::begin_to_load`), loads it, opens each zone left, and answers
+with a `TriedSave` on its standard output. `TriedSave::about` sorts each `ReportKind` (lost, in conflict, to check, not said): a new kind is sorted there.
+Build Game (`khora-editor/src/build_game/old_saves.rs`) starts a game per save, in a copy of the build, before it swaps the build in; one refused stops it.
+
 What a game keeps outside its world is a **section** (`save/sections/`, `register_save_section!(T, "name")`): the runtime's `Arc<RwLock<T>>`, in
 the save's index after the sheets, msgpack by field name. `SaveSections` (held by `ZoneHub`) takes the values with the zones (`now`), reads a save's
 before anything lands (`read`), puts them as it lands (`put`), and keeps the bytes of those no build registers. Plain values only: `check_save_sections`

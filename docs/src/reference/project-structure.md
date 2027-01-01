@@ -17,6 +17,8 @@ contract.
 ├── README.md
 ├── .gitattributes         # scenes and stamps are merged by the editor (merge=khora)
 ├── .gitignore             # target/, the lock files (.khora/*.lock, dist/*.lock), IDE folders, OS and editor scratch files
+├── saves.ron              # what the studio says of old saves (optional)
+├── saves/                 # *.ksave of former versions, tried by Build Game (optional)
 ├── src/                   # native Rust extensions (created empty; see tier 2)
 └── assets/                # runtime data (loaded by the engine)
     ├── scenes/            # *.kscene
@@ -27,7 +29,7 @@ contract.
     └── scripts/           # Ergon modules, **/*.erg — the only folder compiled; main.erg is seeded
 ```
 
-The hub creates every folder in this tree, even when empty, so the editor's asset
+The hub creates every folder in this tree but the optional one, even when empty, so the editor's asset
 browser can surface the canonical categories from day one.
 
 The first time the editor opens a project, it writes
@@ -44,7 +46,8 @@ Two kinds of file have no folder of their own:
   made in the editor (the editor freezes it in `.khora/asset-registry.ron`). See [Stamps](../concepts/stamps.md).
 - **Game saves** have no convention at all. `GameWorld::save_game` returns a
   `SceneFile` (magic bytes `KHORASAV`) and the game decides where its bytes go;
-  the engine names no folder and no extension. A save holds only the
+  the engine names no folder and no extension. Those a project keeps in `saves/` as `.ksave` files are
+  [tried by Build Game](../concepts/saves.md#old-saves-tried-before-shipping). A save holds only the
   differences from its scene, so it is useless without the scene it names —
   see [Scenes and game saves](../concepts/saves.md).
 
@@ -101,6 +104,7 @@ its body with a custom `EngineApp` impl.
 | `name` | `string` | Hub input, sanitised (alphanumerics, `_`, `-`, spaces → `_`) | Human-readable name. Distinct from the on-disk folder name when sanitisation changed it. |
 | `engine_version` | `string` | Hub's available-engines dropdown | The Khora SDK release the project targets. Shown in the editor status bar and command-palette footer. |
 | `created_at` | `u64` | Unix epoch seconds at creation | Informational; not used for runtime logic. |
+| `allow_refused_saves` | `bool` | Written by hand, optional | `true` has Build Game go on when an [old save](../concepts/saves.md#old-saves-tried-before-shipping) is refused. |
 
 The descriptor type is `ProjectDescriptor` in
 [`crates/khora-hub/src/services/project.rs`](https://github.com/eraflo/KhoraEngine/blob/main/crates/khora-hub/src/services/project.rs) — private to the hub today, but

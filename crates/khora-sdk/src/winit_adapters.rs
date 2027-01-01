@@ -298,9 +298,13 @@ pub(crate) fn start_engine<A: EngineApp>(
 /// to `winit::event_loop::ActiveEventLoop`). It blocks, so it is the last thing
 /// `main` does. See the book: reference/sdk.md, "`run_winit` — the entry point".
 ///
+/// A game started with [`TRY_SAVE_VAR`](crate::saves_tried::TRY_SAVE_VAR) tries an old save
+/// instead, without a window, and the process ends.
+///
 /// # Errors
 ///
-/// When the winit event loop cannot be created, or ends in an error.
+/// When the winit event loop cannot be created, or ends in an error; when a game asked to try
+/// an old save cannot open.
 ///
 /// # Panics
 ///
@@ -339,6 +343,12 @@ pub(crate) fn start_engine<A: EngineApp>(
 pub fn run_winit<W: WindowProvider, A: EngineApp>(
     bootstrap: impl FnOnce(&dyn KhoraWindow, &mut khora_core::Runtime, &dyn Any) + 'static,
 ) -> Result<()> {
+    // Before anything asks for a window: a build machine may have none.
+    if let Some(answered) = crate::saves_tried::answer_if_asked::<A>() {
+        answered?;
+        // Ended here: what the game's `main` does after its run is for a game that ran.
+        std::process::exit(0);
+    }
     log::info!("Khora Engine: Starting...");
 
     let event_loop = EventLoop::new()?;

@@ -249,7 +249,7 @@ whole engine is built and linked. Three settings keep that down:
   `cargo hakari generate` and `cargo hakari manage-deps`; the gate fails until
   you do.
 - **No test build for a target without tests.** A target that holds no test
-  sets `test = false` (`sandbox`, `khora-runtime`). The gate runs cargo's
+  sets `test = false` (`sandbox`, the `khora-runtime` binary, whose tests start it from `tests/it/`). The gate runs cargo's
   default test targets, which leave those out, then the benches as smoke tests
   (`--bench '*'`; `--all-targets` would build the left-out targets anyway, as
   an explicit selection overrides `test = false`). An `xtask` check fails if a test is written in a target

@@ -31,8 +31,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod cargo_build;
+mod old_saves;
 mod runtime_stamp;
 use cargo_build::stage_with_cargo_build;
+pub(crate) use old_saves::Trial;
 use runtime_stamp::{build_with_runtime, RuntimeStampBuild};
 
 /// Build profile selecting the pack's compression; every preset signs its pack.
@@ -144,9 +146,16 @@ pub struct BuildOutcome {
     /// What an interrupted build left beside the build's folder, and what was
     /// done with it; the previous build when it could not be removed.
     pub reclaimed: Vec<Reclaimed>,
+    /// What the built game said of the project's old saves; `None` when none was tried.
+    pub(crate) old_saves: Trial,
 }
 
 impl BuildOutcome {
+    /// Returns whether nothing was left out, and no old save tried has anything to look at.
+    pub(crate) fn is_clean(&self) -> bool {
+        self.left_out.is_empty() && self.old_saves.is_clean()
+    }
+
     /// Returns the outcome of the same build once its folder is moved to `output_dir`.
     fn moved_to(self, output_dir: &Path) -> Self {
         let binary_path = match self.binary_path.file_name() {
@@ -163,7 +172,8 @@ impl BuildOutcome {
 
 /// Returns the line a build's result is reported by: built, and what it left out, or why it failed.
 ///
-/// A build that left files out says how many and names each, with why; one
+/// A build that left files out says how many and names each, with why; one that
+/// tried old saves says how many, and why each refused is; one
 /// that reclaimed what an interrupted build left says what it did with it.
 pub(crate) fn result_line(result: &Result<BuildOutcome>) -> String {
     let out = match result {
@@ -188,7 +198,8 @@ pub(crate) fn result_line(result: &Result<BuildOutcome>) -> String {
             )
         }
     };
-    format!("{line}{}", reclaimed_note(&out.reclaimed))
+    let tried = out.old_saves.summary();
+    format!("{line}{tried}{}", reclaimed_note(&out.reclaimed))
 }
 
 /// Stages a build for the host OS with the **Release** preset, signed with
@@ -313,11 +324,18 @@ pub(crate) fn build_for_target(
                         pack_bytes: pack_out.pack_bytes(),
                         left_out: pack_out.left_out,
                         reclaimed: Vec::new(),
+                        old_saves: Trial::default(),
                     }
                 }
             };
             write_runtime_config_of(staged, &game, preset, physics)?;
-            Ok(outcome)
+            // Last: the game reads all a build holds.
+            let project = pvfs.reads().guard(&pvfs.root);
+            let old_saves = old_saves::try_those_of(&project, &outcome.binary_path, staged)?;
+            Ok(BuildOutcome {
+                old_saves,
+                ..outcome
+            })
         });
     let built = outcome.with_context(|| {
         format!(

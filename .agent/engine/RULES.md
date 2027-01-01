@@ -163,6 +163,7 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
   - A scene holds what was authored; a game save holds only how the running world differs from its levels: one file (`SaveFile`, `khora-data/src/scene/save/save_file.rs`) of a `Sheet` (values, not components) per place, the game itself and each zone, open or left, merged three-way on load; what left the level it came from is kept beside them as that level had it (`Away`), so a patch reaches it; an imprint in a scene is a `Sheet` over its stamp. Never put engine-written state in a scene.
   - A patch that must win over saves already made says so in `<project>/saves.ron` (`Forget`, `Moved`, `Default`; `khora-data/src/scene/directives/`), applied
     once per save as it is read. Never write a one-off fix-up of saves in code; a renamed type or field stays `formerly`.
+    Saves of former versions kept in `<project>/saves/*.ksave` are tried by the game Build Game just staged (`khora-sdk/src/saves_tried/`).
   - A load that lacks a stamp or a level is refused, naming all of them (`LoadFailure::missing`). Only the player goes without (`load_game_without`, `go_without`): what depended on it is then
     `Dormant` in the world and unchanged in the saves (`khora-data/src/scene/dormant/`). Never drop what cannot be read, never write a `Dormant` to a file.
   - Stamp members are keyed by `PersistentId::within(root, inner)`. Its namespace (`WITHIN`, `khora-core/src/ecs/persistent_id.rs`) is fixed forever — changing it re-keys every imprint in every saved scene.

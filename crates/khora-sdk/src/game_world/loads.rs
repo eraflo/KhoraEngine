@@ -63,6 +63,12 @@ impl GameWorld {
         }
     }
 
+    /// Lands everything filed, at the call: no frame runs in this world.
+    pub(crate) fn land_now(&mut self) {
+        let loads = Arc::clone(self.loads());
+        loads.land_here(&mut self.world);
+    }
+
     /// Replaces this world's contents with the game `save` holds, over a level, and its zones.
     ///
     /// `base` holds the level, as it is today, and `level` names it: the one
@@ -154,11 +160,12 @@ impl GameWorld {
     }
 
     /// Returns where the levels of zones and the studio's directives are read from.
-    pub(super) fn levels_read(&self) -> Arc<dyn LevelSource> {
+    pub(crate) fn levels_read(&self) -> Arc<dyn LevelSource> {
         self.levels.clone().unwrap_or_else(|| Arc::new(NoLevels))
     }
 
-    fn load_game_over(
+    /// Loads the game `save` holds over `level`, without `without`, at the call.
+    pub(crate) fn load_game_over(
         &mut self,
         save: &SceneFile,
         level: Option<(AssetUUID, &SceneFile)>,

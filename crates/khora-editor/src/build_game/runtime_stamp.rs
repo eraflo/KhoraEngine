@@ -75,6 +75,7 @@ pub(super) fn build_with_runtime(build: RuntimeStampBuild<'_>) -> Result<BuildOu
         pack_bytes: pack_out.pack_bytes(),
         left_out: pack_out.left_out,
         reclaimed: Vec::new(),
+        old_saves: super::Trial::default(),
     })
 }
 

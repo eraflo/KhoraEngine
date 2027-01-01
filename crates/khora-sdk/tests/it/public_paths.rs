@@ -70,6 +70,7 @@ mod every_pub_mod {
     use khora_sdk::prelude::materials as _;
     use khora_sdk::prelude::math as _;
     use khora_sdk::renderer as _;
+    use khora_sdk::saves_tried as _;
     use khora_sdk::scripts as _;
     use khora_sdk::tool_ui as _;
     use khora_sdk::winit_adapters as _;
@@ -93,6 +94,12 @@ fn runtime_config_fields(x: &khora_sdk::RuntimeConfig) {
     let _: &String = &x.default_scene;
     let _: &Option<String> = &x.window_title;
     let _: &Option<String> = &x.preset;
+}
+
+fn tried_save_fields(x: &khora_sdk::saves_tried::TriedSave) {
+    let _: &String = &x.name;
+    let _: &Option<String> = &x.refused;
+    let _: [&Vec<String>; 3] = [&x.lost, &x.conflicts, &x.to_check];
 }
 
 fn declared_component_error_variants(x: &khora_sdk::DeclaredComponentError) {
@@ -1196,6 +1203,8 @@ fn module_crate_root_paths_still_resolve() {
     let _ = khora_sdk::run_default;
     let _ = type_name::<khora_sdk::RuntimeConfig>();
     let _ = runtime_config_fields as fn(&khora_sdk::RuntimeConfig);
+    let _ = tried_save_fields as fn(&khora_sdk::saves_tried::TriedSave);
+    let _: &str = khora_sdk::saves_tried::TRY_SAVE_VAR;
     let _: fn(&std::path::Path) -> khora_sdk::RuntimeConfig =
         khora_sdk::RuntimeConfig::load_or_default;
     let _: fn() -> khora_sdk::RuntimeConfig = khora_sdk::RuntimeConfig::defaults;

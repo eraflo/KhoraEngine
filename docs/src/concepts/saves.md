@@ -515,6 +515,56 @@ A few things follow:
 
 A field renamed needs none of this: [`formerly`](./serialization.md) follows it.
 
+## Old saves tried before shipping
+
+How does a studio know that a patch breaks nobody's game? It tries. Keep a few saves written by
+the versions players have, and have the new game open them before anyone else does.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/old-saves-tried.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Kept.</strong> Two saves of former versions sit in the project, in <code>saves/</code>.</li>
+<li><strong>Tried.</strong> Build Game has the game it just built open the first. It loads, one sword lost.</li>
+<li><strong>Refused.</strong> The second was made in a tower the patch has no more.</li>
+<li><strong>Stopped.</strong> The build fails, and the former one stays. The studio mends, and builds again.</li>
+</ol>
+</figure>
+
+Put them in `<project>/saves/`, as `.ksave` files. Each time, [Build Game](../reference/editor.md#09--build-game)
+starts the built game once per save; with no save there, nothing is started. The game itself does it, not the
+editor: it alone has the project's Rust components, its [sections](#what-a-game-keeps-outside-its-world) and its
+compiled scripts.
+
+For each save, it loads the game as it is, `saves.ron` included, then opens every zone the game had left. It says:
+
+| Said | What it covers | The build |
+|---|---|---|
+| refused | the save does not read, its level or a stamp is gone, a zone left does not open | stops |
+| lost | a value with no place to go, what was done to an entity the level has no more, a name that names nobody | goes on, with a warning |
+| in conflict | a value the player and the patch both changed, two changes that cannot hold together | goes on, with a warning |
+| to check | a directive that could not be applied, a value the engine cannot use | goes on, with a warning |
+
+What costs the player nothing is not said: a new field at its default, a field renamed, a change a directive asked for.
+Many entities in the same trouble make one line, with their number.
+
+A game that crashes on a save, or is still at it after two minutes, refuses it. Each save has a game of its own, so the
+others are tried all the same, whatever becomes of one.
+
+To ship all the same, take the save out of `saves/`, or write `"allow_refused_saves": true` in `project.json`: the
+build then goes on, and still says what was refused.
+
+**How it is asked.** The game is started with the variable `KHORA_TRY_SAVE` naming the save. `run_winit` looks at it
+before anything else, so a game with a `main` of its own answers too. No window opens, `setup` does not run and no frame
+is played: the engine opens the pack, compiles its scripts, calls `EngineApp::provide`, where a game gives its sections,
+and loads. A section that only `setup` or the bootstrap closure installs is at its default there. The answer is one line
+of the standard output (`khora_sdk::saves_tried::TriedSave`), so a build machine can read it as the editor does.
+
+The games run in a copy of the build, thrown away after. What one writes beside itself, a log or its settings, is not shipped.
+
 ## A sheet over a level
 
 `Sheet` (`khora_data::scene::sheet`) is the sheet as a value: records in, records out, no

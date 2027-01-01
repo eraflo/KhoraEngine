@@ -114,6 +114,26 @@ impl<A: EngineApp> EngineBootstrap<A> {
         }
     }
 
+    /// Boots `app` over `runtime` as far as loading a saved game at the call needs, and no further.
+    ///
+    /// The scripts of a pack are compiled and the app gives its save sections; it is not set up, no
+    /// family is registered and no frame can run. Returns the world, and the runtime it reads through.
+    ///
+    /// # Panics
+    ///
+    /// As [`begin`](Self::begin), and for what is registered wrong, as [`finish`](Self::finish) says.
+    pub(crate) fn begin_to_load(app: A, runtime: Runtime, seal: &GameSeal) -> (GameWorld, Runtime) {
+        let begun = Self::begin_with(app, runtime, khora_core::platform::input_channel(), seal);
+        let (app, mut game_world) = (begun.app, begun.game_world);
+        let mut runtime = begun.runtime.unwrap_or_default();
+        // What the boot filed of the game it opened: no family compiles it.
+        land_boot_work(&mut runtime, &mut game_world);
+        app.provide(&mut runtime);
+        super::runtime_entries::adopt_sections(&mut runtime);
+        super::registrations::check();
+        (game_world, runtime)
+    }
+
     /// Runs the application's [`EngineApp::setup`] over the game world.
     ///
     /// Does nothing once [`register`](Self::register) has run.

@@ -288,7 +288,7 @@ pub(crate) fn run_build_game(
     let result = build_game::build_for_host(&pvfs, &project_name);
     let line = build_game::result_line(&result);
     match &result {
-        Ok(out) if out.left_out.is_empty() => log::info!("{line}"),
+        Ok(out) if out.is_clean() => log::info!("{line}"),
         Ok(_) => log::warn!("{line}"),
         Err(_) => log::error!("{line}"),
     }

@@ -551,6 +551,15 @@ holds the target: a build runs on the editor's frame, and waiting would freeze
 the editor behind another's build. The lock file is left in place; the system
 releases the lock of an editor that ends, killed or not.
 
+**Old saves.** When `<project>/saves/` holds `.ksave` files, the game just staged tries each, without a window,
+before the swap ([Old saves tried before shipping](../concepts/saves.md#old-saves-tried-before-shipping)). The
+result line counts the saves tried and those refused, losing something, in conflict or to check; each save with
+something to look at has a line of its own. A save refused fails the build and leaves the previous
+one, unless `project.json` says `"allow_refused_saves": true`; one the game crashes on, or is still at after two
+minutes, is refused. The games run in a copy of the staged folder (`khora-trial/`, in it), removed after, so the
+trial takes the room of a second build for its time. It runs on the editor's frame, as the build does
+(`build_game/old_saves.rs`).
+
 The console's result line says `built` and where, with the asset count and the
 bytes packed. An external file the pack left out — refused by the guard, over its
 container's cap, or missing — is not packed, and the build goes on: the line then

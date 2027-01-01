@@ -98,6 +98,9 @@ the window closes. The bootstrap closure receives:
 - `&dyn Any` — the winit `ActiveEventLoop` (downcast it if needed; `khora_sdk::winit`
   is re-exported for that).
 
+A game started with `KHORA_TRY_SAVE=<file>` tries that old save and ends the process, with no window
+and no frame: see [Old saves tried before shipping](../concepts/saves.md#old-saves-tried-before-shipping).
+
 ### What the engine installs when the app brings none
 
 The boot reads what the bootstrap closure put in the runtime, then fills each gap

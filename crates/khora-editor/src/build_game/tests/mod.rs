@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+mod after_a_trial;
+mod builds_with_old_saves;
+mod old_saves;
+
 use super::*;
 
 #[test]
@@ -51,7 +55,7 @@ fn a_project_named_like_a_windows_device_builds_a_binary_kept_apart_from_it() {
 /// The `runtime.json` the runtime reads, for a project named "Khora Demo"
 /// built with the Release preset. The SDK's reader test parses the same
 /// file, so what is written here is what the runtime gets back.
-const READ_BY_THE_RUNTIME: &str = include_str!("../../../khora-sdk/tests/fixtures/runtime.json");
+const READ_BY_THE_RUNTIME: &str = include_str!("../../../../khora-sdk/tests/fixtures/runtime.json");
 
 /// Every field the runtime reads is written, with the value the runtime
 /// expects — the window title included.

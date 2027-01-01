@@ -31,7 +31,6 @@ pub(crate) struct GameSeal {
 
 impl GameSeal {
     /// Returns the seal of the binary in `exe_dir`, stamped with `key`.
-    #[cfg(test)]
     pub(crate) fn new(exe_dir: &Path, key: Option<PackKey>) -> Self {
         Self {
             exe_dir: Some(exe_dir.to_path_buf()),
