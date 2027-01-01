@@ -22,6 +22,7 @@ mod entities;
 mod fixtures;
 pub(in crate::scene) mod laws;
 mod leaves;
+pub(in crate::scene) mod lists;
 mod loops;
 mod lost_work;
 mod odd_values;

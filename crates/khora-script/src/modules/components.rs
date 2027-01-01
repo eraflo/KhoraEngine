@@ -91,6 +91,7 @@ pub fn declared_components(resolved: &Resolved, program: &Program) -> Vec<Declar
                     ),
                     default: default_of(program, &decl.name, slot, &field.ty),
                     hints: super::inspector::hints_of(field),
+                    merge: super::merge_rule::merge_of(field),
                 })
                 .collect(),
             kind: DeclaredKind::Component,

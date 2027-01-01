@@ -14,10 +14,12 @@
 
 //! [`MergeRule`], what a merge keeps of a value both sides moved.
 
+use serde::{Deserialize, Serialize};
+
 /// What a merge keeps of a value the game and the level both moved.
 ///
 /// A value only one side moved is that side's, whatever the rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum MergeRule {
     /// The game's value.
     #[default]
@@ -26,6 +28,8 @@ pub enum MergeRule {
     Relative,
     /// The greater of the two values.
     Highest,
+    /// Each element of a list by itself: what either added or changed is kept.
+    List,
 }
 
 #[cfg(test)]

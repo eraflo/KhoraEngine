@@ -180,6 +180,8 @@ pub struct Adventurer {
     /// The same rule as `Counter`, on a plain number.
     #[component(merge = "relative")]
     pub coins: u32,
+    /// Merged by its elements: what either side added is there.
+    pub bag: Vec<Item>,
     /// Under a hundredth, a change is none.
     #[component(tolerance = 0.01)]
     pub stamina: f32,
@@ -191,9 +193,13 @@ pub struct Adventurer {
 
 | Key | Takes | On |
 |---|---|---|
-| `merge` | `"keep"` (the default), `"relative"`, `"highest"` | the two last: an integer, `f32`, `f64` |
+| `merge` | `"keep"` (the default, but of a `Vec`), `"relative"`, `"highest"` | the two last: an integer, `f32`, `f64` |
 | `tolerance` | a float, positive and finite | a float, a vector, a rotation (radians), a colour |
 | `whole` | nothing | any field; not beside `merge` |
+
+A `Vec` field with neither `merge` nor `whole` is
+[merged by its elements](../concepts/saves.md#a-list-both-changed), one of bytes aside.
+Give each element a name of its own, a text, an asset or an entity: it is found again by it.
 
 A key on a type it cannot work on, on a skipped field or on a tuple field fails the
 build. Laying a [sheet over a level](../concepts/saves.md#a-sheet-over-a-level) reads

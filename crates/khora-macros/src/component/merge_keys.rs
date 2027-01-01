@@ -85,18 +85,21 @@ impl MergeKeys {
         Ok(())
     }
 
-    /// Returns the `FieldMerge` of `field`, `None` when it declares no key.
+    /// Returns the `FieldMerge` of `field`, `None` when it declares no key and is no list.
     ///
+    /// A list with no `merge` nor `whole` merges by its elements.
     /// The bounds a rule or a tolerance puts on the field's type are written
     /// with that type's own tokens, so an unmet one points at the field.
     pub(super) fn field_merge(&self, field: &syn::Field) -> Option<syn::Expr> {
-        if self.rule.is_none() && self.tolerance.is_none() && !self.whole {
+        let is_list = !self.whole && is_list(&field.ty);
+        if self.rule.is_none() && self.tolerance.is_none() && !self.whole && !is_list {
             return None;
         }
         let name = field.ident.as_ref()?.unraw().to_string();
         let ty = &field.ty;
-        let rule = self.rule.unwrap_or("Keep");
-        let range = if rule == "Keep" {
+        let default = if is_list { "List" } else { "Keep" };
+        let rule = self.rule.unwrap_or(default);
+        let range = if matches!(rule, "Keep" | "List") {
             quote! { ::core::option::Option::None }
         } else {
             quote! { <#ty as ::khora_core::merge::MergeNumber>::RANGE }
@@ -122,6 +125,24 @@ impl MergeKeys {
             }
         })
     }
+}
+
+/// Returns whether `ty` is written as a `Vec` of values; one of bytes is a single value.
+fn is_list(ty: &syn::Type) -> bool {
+    let syn::Type::Path(path) = ty else {
+        return false;
+    };
+    let Some(last) = path.path.segments.last() else {
+        return false;
+    };
+    let syn::PathArguments::AngleBracketed(of) = &last.arguments else {
+        return false;
+    };
+    let is_bytes = matches!(
+        of.args.first(),
+        Some(syn::GenericArgument::Type(syn::Type::Path(item))) if item.path.is_ident("u8")
+    );
+    last.ident == "Vec" && !is_bytes
 }
 
 /// Returns the `MergeRule` variant the `merge = "…"` key in `meta` names.

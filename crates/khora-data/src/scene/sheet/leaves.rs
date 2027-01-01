@@ -18,7 +18,8 @@
 //! values, which are looked into; a newtype is looked through.
 
 use super::leaf_path::{LeafPath, LeafStep};
-use crate::scene::component_registration::{ComponentRegistration, FieldMerge};
+use super::rules::Rules;
+use crate::scene::component_registration::ComponentRegistration;
 use crate::scene::record::{same, Record, VariantPayload};
 
 /// The record name of [`Gauge`](khora_core::merge::Gauge).
@@ -41,6 +42,7 @@ const WHOLE_STRUCTS: &[(&str, &[&str])] = &[
     ("Mat4", &["cols"]),
     ("Ray", &["origin", "direction"]),
     (GAUGE, &["current", "max"]),
+    ("khora.ScriptAssetFields", &["uuid", "kind", "form"]),
 ];
 
 /// The part of a value a path's next step applies to.
@@ -54,7 +56,7 @@ enum Place<'r> {
 ///
 /// `rules` are the component's: a field they keep whole is a leaf.
 pub(in crate::scene) fn walk<'r>(
-    rules: &[FieldMerge],
+    rules: Rules<'_>,
     below: &'r Record,
     now: &'r Record,
     visit: &mut impl FnMut(&LeafPath, &'r Record, &'r Record),
@@ -115,7 +117,7 @@ pub fn steps_to_leaf(
     let mut at = LeafPath::default();
     let mut place = Held::Value(value);
     for (index, step) in path.iter().enumerate() {
-        if rule_at(registration.merge, &at).is_some_and(|rule| rule.whole) {
+        if Rules::derived(registration.merge).is_whole(&at) {
             return index;
         }
         let Some((next, to)) = place.step(step) else {
@@ -185,14 +187,6 @@ fn place_mut<'r>(component: &'r mut Record, path: &LeafPath) -> Option<Place<'r>
     Some(place)
 }
 
-/// Returns the rule the component declares at `path`, one of its own fields.
-pub(super) fn rule_at<'m>(rules: &'m [FieldMerge], path: &LeafPath) -> Option<&'m FieldMerge> {
-    match path.0.as_slice() {
-        [LeafStep::Field(field)] => rules.iter().find(|rule| rule.field == field),
-        _ => None,
-    }
-}
-
 /// Returns `record` without the newtypes around it, but one that carries its own rule.
 pub(in crate::scene) fn bare(record: &Record) -> &Record {
     match record {
@@ -201,7 +195,7 @@ pub(in crate::scene) fn bare(record: &Record) -> &Record {
     }
 }
 
-fn bare_mut(record: &mut Record) -> &mut Record {
+pub(super) fn bare_mut(record: &mut Record) -> &mut Record {
     if matches!(record, Record::Newtype { name, .. } if carries_a_rule(name)) {
         return record;
     }
@@ -224,7 +218,7 @@ fn field_mut<'r>(fields: &'r mut [(String, Record)], name: &str) -> Option<Place
 }
 
 fn into_value<'r>(
-    rules: &[FieldMerge],
+    rules: Rules<'_>,
     path: &mut LeafPath,
     below: &'r Record,
     now: &'r Record,
@@ -234,7 +228,7 @@ fn into_value<'r>(
     if same(below, now) {
         return;
     }
-    if rule_at(rules, path).is_some_and(|rule| rule.whole) {
+    if rules.is_whole(path) {
         return visit(path, below, now);
     }
     match (below, now) {
@@ -280,7 +274,7 @@ fn into_value<'r>(
 }
 
 fn into_fields<'r>(
-    rules: &[FieldMerge],
+    rules: Rules<'_>,
     path: &mut LeafPath,
     below: &'r [(String, Record)],
     now: &'r [(String, Record)],
@@ -300,7 +294,7 @@ fn same_fields(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|((a, _), (b, _))| a == b)
 }
 
-fn is_whole(name: &str, fields: &[(String, Record)]) -> bool {
+pub(super) fn is_whole(name: &str, fields: &[(String, Record)]) -> bool {
     WHOLE_STRUCTS.iter().any(|(whole, names)| {
         *whole == name
             && names.len() == fields.len()

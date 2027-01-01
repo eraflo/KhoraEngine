@@ -29,6 +29,8 @@ pub(super) struct ApartField {
     pub(super) name: String,
     /// Whether ours' declaration is kept, else ours has none and theirs' is.
     pub(super) is_ours: bool,
+    /// Whether the two give it one form and only merge it by two rules: its values all read.
+    pub(super) is_rule: bool,
 }
 
 impl ApartField {
@@ -122,11 +124,15 @@ fn merge_declared(
         if fields.iter().any(|known| known.name == name) {
             continue;
         }
-        let (was, our, their) = (
-            was.and_then(|was| was.field(name)),
-            our.field(name),
-            their.field(name),
-        );
+        let sides = [was, Some(our), Some(their)].map(|side| side?.field(name));
+        let [was_rule, our_rule, their_rule] = sides.map(|field| field?.merge);
+        let sides = sides.map(|field| {
+            let merge = None;
+            field
+                .cloned()
+                .map(|field| DeclaredFieldRecord { merge, ..field })
+        });
+        let [was, our, their] = &sides;
         let is_settled = our == their || was == their || was == our;
         let kept = if is_settled && was == our {
             their
@@ -137,10 +143,30 @@ fn merge_declared(
                 component: first.name.clone(),
                 name: name.to_owned(),
                 is_ours: our.is_some(),
+                is_rule: false,
             });
-            our.or(their)
+            if our.is_some() {
+                our
+            } else {
+                their
+            }
         };
-        fields.extend(kept.cloned());
+        let is_ours = our.is_some() && (their.is_none() || was_rule != our_rule);
+        let is_rule_apart =
+            our_rule != their_rule && was_rule != our_rule && was_rule != their_rule;
+        if is_settled && is_rule_apart && our.is_some() && their.is_some() {
+            said.push(ApartField {
+                component: first.name.clone(),
+                name: name.to_owned(),
+                is_ours: true,
+                is_rule: true,
+            });
+        }
+        let merge = if is_ours { our_rule } else { their_rule };
+        let kept = kept
+            .clone()
+            .map(|kept| DeclaredFieldRecord { merge, ..kept });
+        fields.extend(kept);
     }
     let is_domain_ours = was.is_none_or(|was| was.domain != our.domain);
     let is_resumable = match was {
@@ -156,6 +182,7 @@ fn merge_declared(
             component: first.name.clone(),
             name: String::new(),
             is_ours: true,
+            is_rule: false,
         });
     }
     DeclaredRecord {

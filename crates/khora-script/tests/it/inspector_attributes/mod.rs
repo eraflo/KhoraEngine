@@ -29,6 +29,7 @@
 //! and nothing the program runs changes with it.
 
 mod carried;
+mod merge;
 mod parse_recovery;
 mod placement;
 mod range_defaults;

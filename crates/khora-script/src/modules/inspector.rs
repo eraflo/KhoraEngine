@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The field attributes that tell the inspector how to show a field:
-//! `[Range]`, `[Tooltip]`, `[Header]`. No run time reads them.
+//! The attributes a field takes, and those that tell the inspector how to show it:
+//! `[Range]`, `[Tooltip]`, `[Header]`. No run time reads these three.
 //!
 //! See the book: reference/ergon.md, "Field attributes".
 
@@ -23,6 +23,7 @@ use crate::ast::{Attribute, BehaviorDecl, BehaviorMember, Expr, Field, Item, Typ
 use crate::bytecode::keys::type_name;
 use crate::diagnostics::Diagnostic;
 
+use super::merge_rule::{report_merge, MERGE};
 use super::Resolved;
 
 /// `[Range(0, 100)]`.
@@ -33,7 +34,7 @@ pub const TOOLTIP: &str = "Tooltip";
 pub const HEADER: &str = "Header";
 
 /// The attributes a field takes.
-pub const FIELD_ATTRIBUTES: [&str; 3] = [RANGE, TOOLTIP, HEADER];
+pub const FIELD_ATTRIBUTES: [&str; 4] = [RANGE, TOOLTIP, HEADER, MERGE];
 
 /// What a field the inspector shows may be ranged as, after any `?` or `[]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub(crate) fn report_field_attributes(field: &Field, diagnostics: &mut Vec<Diagn
                     attribute.span,
                 )
                 .with_note(
-                    "a field takes `[Range(min, max)]`, `[Tooltip(\"…\")]` and `[Header(\"…\")]`",
+                    "a field takes `[Range(min, max)]`, `[Tooltip(\"…\")]`, `[Header(\"…\")]` and `[Merge(rule)]`",
                 ),
             );
             continue;
@@ -94,6 +95,7 @@ pub(crate) fn report_field_attributes(field: &Field, diagnostics: &mut Vec<Diagn
         }
         match attribute.name.as_str() {
             RANGE => report_range(field, attribute, diagnostics),
+            MERGE => report_merge(field, attribute, diagnostics),
             name => {
                 if text_of(attribute).is_none() {
                     let example = if name == TOOLTIP {

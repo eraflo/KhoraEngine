@@ -15,20 +15,14 @@
 //! Whether two values are near enough to be one.
 
 use super::leaf_path::LeafPath;
-use super::leaves::rule_at;
-use crate::scene::component_registration::FieldMerge;
+use super::rules::Rules;
 use crate::scene::record::Record;
 
-/// Returns whether the leaf at `path` of a component that declares `rules` moved
+/// Returns whether the leaf at `path` of a component merged by `rules` moved
 /// by no more than its field tolerates.
-pub(super) fn is_a_nudge(
-    rules: &[FieldMerge],
-    path: &LeafPath,
-    below: &Record,
-    now: &Record,
-) -> bool {
-    rule_at(rules, path)
-        .is_some_and(|rule| rule.tolerance > 0.0 && within(below, now, rule.tolerance))
+pub(super) fn is_a_nudge(rules: Rules<'_>, path: &LeafPath, below: &Record, now: &Record) -> bool {
+    let tolerance = rules.tolerance(path);
+    tolerance > 0.0 && within(below, now, tolerance)
 }
 
 /// Returns whether `now` is within `tolerance` of `below`.

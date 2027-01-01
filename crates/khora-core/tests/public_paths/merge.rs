@@ -39,6 +39,7 @@ fn merge_rule_variants(x: &MergeRule) {
         MergeRule::Keep => {}
         MergeRule::Relative => {}
         MergeRule::Highest => {}
+        MergeRule::List => {}
     }
 }
 

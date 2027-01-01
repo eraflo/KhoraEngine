@@ -96,6 +96,7 @@ impl<'r> ScriptColumns<'r> {
         let rows = column.rows.iter().zip(&column.below).zip(&column.values);
         for (row, ((id, digest), value)) in rows.enumerate() {
             let (mut value, mut digest, mut widened) = (value_written(value), *digest, false);
+            let mut was = column.was.get(row).map(value_written);
             if let Some((own, slot)) = own {
                 let Some(fit) = fitted(&own.layout, slot, &value, None) else {
                     report.push(entry(&column, *id, ReportKind::Dropped));
@@ -113,6 +114,7 @@ impl<'r> ScriptColumns<'r> {
                     value = over.value;
                     digest = over.digest;
                     widened |= over.widened;
+                    was = was.map(|was| since.typed(field, (own, slot), &was).unwrap_or(was));
                 }
             }
             if widened {
@@ -121,7 +123,7 @@ impl<'r> ScriptColumns<'r> {
             kept.rows.push(*id);
             kept.below.push(digest);
             kept.values.push(value);
-            kept.was.extend(column.was.get(row).map(value_written));
+            kept.was.extend(was);
         }
         kept
     }
@@ -139,6 +141,13 @@ impl Declared {
             layout: layout_of(record)?,
             record: record.clone(),
         })
+    }
+
+    /// Returns `value`, of the slot of `own`, in the type this gives `field`.
+    fn typed(&self, field: &str, (own, slot): (&Self, usize), value: &Record) -> Option<Record> {
+        let to = self.layout.slot_of(field)?;
+        let (value, _) = fitted(&self.layout, to, value, own.layout.ty(slot))?;
+        Some(value)
     }
 }
 

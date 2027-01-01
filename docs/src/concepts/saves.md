@@ -589,7 +589,8 @@ A sheet holds:
 **One value at a time.** A sheet looks into a struct, and into an enum that kept its
 variant, down to values it treats as one: a number, a text, a list, an option, a vector,
 a rotation. Two rotations are never mixed axis by axis: the mix would be no rotation.
-Mark a field `#[component(whole)]` to have the sheet treat it as one value too.
+Mark a field `#[component(whole)]` to have the sheet treat it as one value too. A list is
+written as one value, and [merged by its elements](#a-list-both-changed).
 
 **Both moved it.** Beside each value the sheet keeps a digest of what the level held.
 When the level still holds that, the player's value comes back exactly. When it does not,
@@ -605,6 +606,10 @@ Three types carry their rule wherever they are in a struct or an enum, so a game
 what a value *is*: `Gauge` (health, fuel: what is missing stays missing, so 130 of
 damage stay 130 when the maximum rises), `Counter` and `Best`. They are in
 `khora_core::merge`.
+
+In Ergon, `[Merge(Relative)]` and `[Merge(Highest)]` on a field
+[say the same](../reference/ergon.md#field-attributes): without one, a script's gold keeps
+the player's amount and loses what the patch gave.
 
 **A mix nobody made.** Two changes can each be right and be wrong together: a camera's
 near plane from the player, past the far plane from the author. When a component's check
@@ -628,6 +633,57 @@ when the game loads read them all, as they read any older file.
 `tolerance` says how much is nothing: a tenth of a millimetre for `Transform`. It is
 measured from the level, so a slow drift is written once it passes it.
 
+### A list both changed
+
+Picture two people who each got a copy of one shopping list. Each crosses out and adds, and
+then a third person writes the one list both meant: what either crossed out is gone, what
+either added is there. Nobody compares line 2 with line 2: they read what is written.
+
+A list in a save is merged the same way, from three versions of it: the level's when the
+game was saved, the player's, and the level's today.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/list-merge.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Before.</strong> The level gives a sword and a potion.</li>
+<li><strong>Both change it.</strong> The player drinks the potion and finds a bow. The patch adds a shield.</li>
+<li><strong>Who is who.</strong> Each element is found again in the level's former list. The sword is in all three; the bow and the shield are new.</li>
+<li><strong>The merge.</strong> The sword stays, the potion is gone, the shield and the bow are both there.</li>
+</ol>
+</figure>
+
+**Who is who.** An element is the one it was when the two are equal, or have the same
+*name*: the first text, asset or entity it holds, in the order of its fields, those of an
+enum's variant included. So a
+`{ name: "sword", wear: 3 }` is still the sword once its wear is 5. Numbers and vectors have
+no name: when as many stand between two elements found again, they go by their place, so the
+third slot of an ammunition list stays the third slot. Two slots that swap their numbers read
+as two elements moved.
+
+| To one element | The result |
+|---|---|
+| one side changed it | its change |
+| both changed it | field by field; the same field, by its type's rule, else the player's, and `BothChanged` |
+| one side took it out, the other left it alone | it is gone |
+| one side took it out, the other changed it | the player's choice, and `BothChanged` |
+| either added it | it is there |
+
+The order is the level's of today. What the player added or moved goes after the element it
+follows in the player's list; where both added at one place, the level's come first.
+
+It holds for an array a script holds, at any depth, and for a `Vec` field of a Rust
+component (a `Vec<u8>` is one value: bytes mean something together only). A struct a script
+holds is merged by its fields too. `merge = "keep"` or `whole`, and `[Merge(Keep)]` in
+Ergon, keep the value whole.
+
+Two limits. An element moved *and* renamed is one taken out and one added. And past 512
+elements a list is one value, the player's kept whole: comparing two lists costs the product
+of their lengths, and a load must stay short.
+
 ### The formal part
 
 *This part is for readers who want the guarantees stated precisely.*
@@ -641,7 +697,8 @@ their own digests, and no type name. Two maps with the same entries are one valu
 
 **Taking.** *S* = *W* ⊖ *L* holds, for each leaf present on both sides with
 *d*(*L*(*e*, *c*, *p*), *W*(*e*, *c*, *p*)) > *t*<sub>c,p</sub>, the triple (*h*(*L*(*e*, *c*, *p*)),
-*W*(*e*, *c*, *p*), *L*(*e*, *c*, *p*)), the last only for a rule that computes with it.
+*W*(*e*, *c*, *p*), *L*(*e*, *c*, *p*)), the last only for a rule that computes with it, a
+list's included.
 *t* is the tolerance (0 by default, where any other bits differ) and *d* the greatest
 distance between two of the value's numbers; for a rotation, the angle, and the
 difference in length.
@@ -653,6 +710,29 @@ difference in length.
 
 with *m*(*l*, *w*, *l*′) = *w* for keep, *l*′ + (*w* − *l*) held to the field's type for
 relative, max(*w*, *l*′) for highest. A leaf the sheet does not hold is *L*′'s.
+
+**Lists.** Let *l*, *w*, *l*′ be lists of at most *N* = 512 elements. ν(*x*) is the name of
+*x*, or none, and *x* ~ *y* when *h*(*x*) = *h*(*y*), or ν(*x*) = ν(*y*) and there is one. A
+*pairing* of *l* with a list *s* is a partial injection π<sub>s</sub> from the places of *l*
+to those of *s*. It is taken in four passes: the increasing one of greatest weight, where a
+pair of equal elements counts (*N* + 1)², one of the same name *N* + 1, and either 1 more when
+both stand at the same place, so no number of alike elements outweighs an equal one, and the
+place settles a tie only; then, in each gap of it of one length on both sides and
+with no name in it, place by place; then the equal elements left; then those left of one
+name. The increasing pairing takes O(|*l*| · |*s*|) time and memory.
+
+For a place *i* of *l*, with *w*<sub>i</sub> and *l*′<sub>i</sub> its elements in *w* and
+*l*′ where paired:
+
+> *m*(*l*, *w*, *l*′)<sub>i</sub> = *m*(*l*<sub>i</sub>, *w*<sub>i</sub>, *l*′<sub>i</sub>) when both are there;
+> *w*<sub>i</sub> when *l*′ lacks it and *w*<sub>i</sub> ≠ *l*<sub>i</sub>; nothing otherwise,
+
+and every element of *w* or *l*′ paired with none of *l* is in the result once. Since π is an
+injection, nothing is lost that no side took out, and nothing is there twice. With *w* = *l*
+the result is *l*′, and with *l*′ = *l* it is *w*: the third law below holds for lists too.
+In a [merge of two branches](../how-to/save-and-load-scenes.md), the two results *m*(*l*, *w*, *l*′) and *m*(*l*, *l*′, *w*)
+hold the same elements when neither disagrees, and may order those added at one place two
+ways: the one of the smaller digest is taken, so both people get one file.
 
 **Declarations.** Let *D* be how a script's component is declared: *D*<sub>L</sub> in the
 level then, *D*<sub>W</sub> in the world, *D*<sub>L′</sub> in the level now. When

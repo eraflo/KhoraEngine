@@ -163,6 +163,7 @@ merge — so the rules are the same:
 | The imprint… | Recorded as | When the stamp changes |
 |---|---|---|
 | changed a value | the value, beside a digest of the stamp's then | the imprint keeps its value; the stamp's other values reach it |
+| changed a list | the list, beside the stamp's then | the two are [merged by their elements](./saves.md#a-list-both-changed) |
 | added a component | the component | it stays |
 | removed a component | its name | it stays removed |
 | deleted a member | the member's id | it stays deleted |

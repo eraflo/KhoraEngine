@@ -72,6 +72,7 @@ const OPTIONAL: &[&str] = &[
     "declared.fields.hints.header",
     "declared.fields.hints.range",
     "declared.fields.hints.tooltip",
+    "declared.fields.merge",
     "spawns.stamp",
 ];
 

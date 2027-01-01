@@ -40,6 +40,7 @@ mod patched_bags;
 mod patched_between_places;
 mod patched_hangings;
 mod patched_levels_read;
+mod patched_lists;
 mod patched_newcomers;
 mod patched_nobody;
 mod patched_notes;

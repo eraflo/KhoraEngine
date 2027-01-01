@@ -30,7 +30,9 @@ use crate::scene::declared::DeclaredRecord;
 use crate::scene::dormant::{give, retain};
 use crate::scene::pages::components_of;
 use crate::scene::record::{Record, SharedRecord};
-use crate::scene::sheet::{leaf_mut, path_today, walk, LeafPath, Sheet, TraitColumn, PARENT};
+use crate::scene::sheet::{
+    leaf_mut, path_today, walk, LeafPath, Rules, Sheet, TraitColumn, PARENT,
+};
 use crate::scene::{collapse, expand, SaveRecord, SceneRecord, StampSource};
 
 /// The value to forget: a component by its name of today, or what is at a path in it.
@@ -279,7 +281,7 @@ fn take_back(
     value: &Value<'_>,
     group: &str,
 ) -> Result<bool, String> {
-    let rules = registration_named(value.component).map_or(&[][..], |known| known.merge);
+    let rules = Rules::of(value.component, &[]);
     let mut former: Vec<(LeafPath, Record)> = Vec::new();
     let mut whole = None;
     walk(rules, then, now, &mut |path, was, held| {

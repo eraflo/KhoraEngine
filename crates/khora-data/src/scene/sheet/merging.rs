@@ -17,9 +17,10 @@
 use khora_core::merge::MergeRule;
 
 use super::leaf_path::LeafPath;
-use super::leaves::{rule_at, BEST, COUNTER, GAUGE};
-use crate::scene::component_registration::FieldMerge;
-use crate::scene::record::{same, Record};
+use super::leaves::{BEST, COUNTER, GAUGE};
+use super::parts::{self, has_parts, is_mergeable_list};
+use super::rules::Rules;
+use crate::scene::record::{same, Record, VariantPayload};
 
 /// How one leaf merges.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,32 +33,33 @@ pub(in crate::scene) enum Merging {
     Highest,
     /// What is missing to be full is the sheet's.
     Gauge,
+    /// Each element of a list, each field of a script's struct, by its own rule.
+    Parts,
 }
 
 impl Merging {
-    /// Returns how `value` merges at `path` of a component that declares `rules`.
+    /// Returns how `value` merges at `path` of a component merged by `rules`.
     ///
     /// A type that carries its rule keeps it wherever it is.
-    pub(in crate::scene) fn of(rules: &[FieldMerge], path: &LeafPath, value: &Record) -> Self {
+    pub(in crate::scene) fn of(rules: Rules<'_>, path: &LeafPath, value: &Record) -> Self {
         match value {
             Record::Struct { name, .. } if name == GAUGE => return Self::Gauge,
             Record::Newtype { name, .. } if name == COUNTER => return Self::Relative(None),
             Record::Newtype { name, .. } if name == BEST => return Self::Highest,
             _ => {}
         }
-        match rule_at(rules, path) {
-            Some(field) => match field.rule {
-                MergeRule::Keep => Self::Keep,
-                MergeRule::Relative => Self::Relative(field.range),
-                MergeRule::Highest => Self::Highest,
-            },
-            None => Self::Keep,
+        match rules.rule(path) {
+            Some((MergeRule::Relative, range)) => Self::Relative(range),
+            Some((MergeRule::Highest, _)) => Self::Highest,
+            Some((MergeRule::List, _)) if is_mergeable_list(value) => Self::Parts,
+            None | Some((MergeRule::List, _)) if has_parts(value) => Self::Parts,
+            _ => Self::Keep,
         }
     }
 
     /// Returns whether it computes with the level's former value.
     pub(in crate::scene) fn needs_the_former(self) -> bool {
-        matches!(self, Self::Relative(_) | Self::Gauge)
+        matches!(self, Self::Relative(_) | Self::Gauge | Self::Parts)
     }
 
     /// Returns the leaf the sheet moved from `was` to `held`, over a level now at `today`.
@@ -78,6 +80,7 @@ impl Merging {
                 .map(|value| (value, false)),
             Self::Highest => highest(held, today).map(|value| (value, false)),
             Self::Gauge => was.and_then(|was| gauge(was, held, today)),
+            Self::Parts => was.map(|was| parts::merged(was, held, today)),
         };
         computed.unwrap_or_else(|| (held.clone(), !same(held, today)))
     }
@@ -166,6 +169,11 @@ fn amounts(record: &Record) -> Option<[f32; 2]> {
 fn number(record: &Record) -> Option<Number> {
     match record {
         Record::Newtype { value, .. } => number(value),
+        // A script's.
+        Record::Variant {
+            payload: VariantPayload::Newtype(value),
+            ..
+        } => number(value),
         Record::I64(value) => Some(Number::Integer(i128::from(*value))),
         Record::U64(value) => Some(Number::Integer(i128::from(*value))),
         Record::F32(value) => Some(Number::Float(f64::from(*value))),
@@ -180,6 +188,18 @@ fn with_number(shape: &Record, number: Number) -> Option<Record> {
         (Record::Newtype { name, value }, number) => Record::Newtype {
             name: name.clone(),
             value: Box::new(with_number(value, number)?),
+        },
+        (
+            Record::Variant {
+                enum_name,
+                variant,
+                payload: VariantPayload::Newtype(value),
+            },
+            number,
+        ) => Record::Variant {
+            enum_name: enum_name.clone(),
+            variant: variant.clone(),
+            payload: VariantPayload::Newtype(Box::new(with_number(value, number)?)),
         },
         (Record::I64(_), Number::Integer(value)) => {
             Record::I64(value.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)

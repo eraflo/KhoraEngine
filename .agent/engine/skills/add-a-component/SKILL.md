@@ -40,7 +40,7 @@ Components live in `crates/khora-data/src/ecs/components/`. The `#[derive(Compon
    never refused or rewritten (RULES §7).
 8. A field the game and the author may both move says how it merges when the game's value is not the answer:
    `merge = "relative" | "highest"`, `tolerance`, `whole`, or a type of `khora_core::merge` (`Gauge`,
-   `Counter`, `Best`).
+   `Counter`, `Best`). A `Vec` merges by its elements by itself: give them a name (a text, an asset, an entity).
 
 ## Changing a shipped component later
 - **Rename** the type or a field: keep the old name in `#[component(formerly = "Old")]` (repeatable; on a

@@ -29,7 +29,7 @@ use crate::scene::pages::Pages;
 use crate::scene::record::{same, Digest, Record};
 use crate::scene::scene_record::SceneRecord;
 use crate::scene::sheet::{
-    is_broken, leaf_mut, LeafPath, RemovedComponents, Sheet, TraitColumn, PARENT,
+    is_broken, leaf_mut, LeafPath, RemovedComponents, Rules, Sheet, TraitColumn, PARENT,
 };
 
 /// What two sheets disagreed on: the member, its component if one, where, and what happened.
@@ -54,7 +54,10 @@ pub(super) fn merge_sheets(
         false => !side.erases(id),
     };
 
-    let mut merged = Merged::default();
+    let mut merged = Merged {
+        declared,
+        ..Merged::default()
+    };
     for id in &members {
         let id = *id;
         let was = has(&base, id);
@@ -77,12 +80,14 @@ pub(super) fn merge_sheets(
             _ => {}
         }
     }
-    merged.finish(&base, &ours, &theirs, declared)
+    merged.finish(&base, &ours, &theirs)
 }
 
 /// The parts of the merged sheet, member by member.
 #[derive(Default)]
-struct Merged {
+struct Merged<'d> {
+    /// How the components scripts declare are declared, merged.
+    declared: &'d [DeclaredRecord],
     /// By component, place, and whether the former value is known.
     traits: BTreeMap<(String, String, bool), TraitColumn>,
     drawn: HashMap<PersistentId, OwnedComponents>,
@@ -93,7 +98,7 @@ struct Merged {
     said: SheetSaid,
 }
 
-impl Merged {
+impl Merged<'_> {
     fn erased_by(&mut self, id: PersistentId, kind: MergeConflictKind) {
         self.said.push((id, None, LeafPath::default(), kind));
     }
@@ -197,7 +202,7 @@ impl Merged {
                     said = self.merge_moves(id, name, [was, our, their], witnesses);
                 }
                 (Some(was), Some(our), Some(their), ..) => {
-                    let (merged, conflicts) = merge_held(name, was, our, their);
+                    let (merged, conflicts) = merge_held(name, [was, our, their], self.declared);
                     if let Some(merged) = &merged {
                         self.put(id, name, &Does::Gives(merged), None);
                     }
@@ -232,7 +237,7 @@ impl Merged {
         witnesses: [Option<&Record>; 2],
     ) -> Vec<(LeafPath, MergeConflictKind)> {
         let registration = registration_named(name);
-        let rules = registration.map_or(&[][..], |registration| registration.merge);
+        let rules = Rules::of(name, self.declared);
         let changed = |side: &[Trait<'_>], path: &LeafPath| match (at(was, path), at(side, path)) {
             (Some(was), Some(now)) => !was.is(now),
             (None, None) => false,
@@ -289,6 +294,7 @@ impl Merged {
                     } else {
                         there
                     };
+                    let other = (here.below == there.below).then_some(there);
                     let former = match was {
                         Some(was) => moved_onto(rules, was, onto),
                         None if here.below == there.below => here.was.or(there.was).cloned(),
@@ -298,11 +304,13 @@ impl Merged {
                     let settled = sides
                         .map(|(our, their)| settle(rules, path, former.as_ref(), &our, &their));
                     let (from, value) = match settled {
-                        Some((value, true)) if here.below == there.below => {
-                            (here.knowing(Some(there)), value)
+                        Some((value, is_settled)) => {
+                            if !is_settled {
+                                said.push(((*path).clone(), MergeConflictKind::BothChanged));
+                            }
+                            (onto.knowing(other), value)
                         }
-                        Some((value, true)) => (*onto, value),
-                        _ => {
+                        None => {
                             said.push(((*path).clone(), MergeConflictKind::BothChanged));
                             (*here, here.value.clone())
                         }
@@ -348,13 +356,8 @@ impl Merged {
         said
     }
 
-    fn finish(
-        self,
-        base: &Parts<'_>,
-        ours: &Parts<'_>,
-        theirs: &Parts<'_>,
-        declared: &[DeclaredRecord],
-    ) -> (Sheet, SheetSaid) {
+    fn finish(self, base: &Parts<'_>, ours: &Parts<'_>, theirs: &Parts<'_>) -> (Sheet, SheetSaid) {
+        let declared = self.declared;
         let part = |held: Vec<(PersistentId, OwnedComponents)>| {
             let mut pages = Pages::default();
             let mut entities = Vec::with_capacity(held.len());

@@ -61,7 +61,7 @@ pub fn merge_scenes(
 ) -> Result<SceneMerge, LoadFailure> {
     let (declared, apart) = declarations(base, ours, theirs);
     let (mut was, mut their) = (base.clone(), theirs.clone());
-    for field in &apart {
+    for field in apart.iter().filter(|field| !field.is_rule) {
         field.take_out_of(&mut was);
         if field.is_ours {
             field.take_out_of(&mut their);

@@ -168,6 +168,9 @@ switches it off while editing.
   (`field_hints`, `World::set_field_hints`) every reload, so a hint edit never relays out; `declared_cards`
   hands them to `DeclaredFieldView.hints`; the card draws them in `widgets/inspector/declared/{hints,ranged}.rs`
   (`UiBuilder::drag_value_f32_in` clamps only an edit).
+- **`[Merge(Keep | Relative | Highest)]`** on the same fields (`modules/merge_rule.rs`, the two last on a plain number alone)
+  is no hint: `DeclaredField.merge` goes into the layout (`PackedLayout::merge`, compared by `same_as`, so editing it relays
+  out) and the saved declaration (`DeclaredFieldRecord::merge`), where a sheet reads it.
 - **Scheduling (R2).** Attributes checked in `khora-script/src/modules/schedule.rs` (`[Critical]` no args
   and no parens — `Attribute.parenthesized`; `[Budget(d)]` one positive Duration; `[Rate(f)]` one positive
   `hz` literal — `TokenKind::Frequency`/`Expr::Frequency`, refused as a value; once each; on systems too;

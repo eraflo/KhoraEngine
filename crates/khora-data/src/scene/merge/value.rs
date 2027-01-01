@@ -16,19 +16,21 @@
 
 use super::sheet_parts::Trait;
 use super::MergeConflictKind;
-use crate::scene::component_registration::{registration_named, FieldMerge};
+use crate::scene::component_registration::registration_named;
+use crate::scene::declared::DeclaredRecord;
 use crate::scene::record::{same, Digest, Record};
-use crate::scene::sheet::{is_broken, leaf_mut, walk, LeafPath, Merging, PARENT};
+use crate::scene::sheet::{is_broken, leaf_mut, walk, LeafPath, Merging, Rules, PARENT};
 
 /// What a merge could not settle in one component: where, and what happened there.
 pub(super) type Said = Vec<(LeafPath, MergeConflictKind)>;
 
 /// Merges a component `ours` and `theirs` may hold, take off or give, from what `base` held.
+///
+/// `declared` are the merged declarations of the components scripts declare.
 pub(super) fn merge_held(
     name: &str,
-    base: Option<&Record>,
-    ours: Option<&Record>,
-    theirs: Option<&Record>,
+    [base, ours, theirs]: [Option<&Record>; 3],
+    declared: &[DeclaredRecord],
 ) -> (Option<Record>, Said) {
     if same_held(ours, theirs) || same_held(base, theirs) {
         return (ours.cloned(), Said::new());
@@ -40,7 +42,7 @@ pub(super) fn merge_held(
     let both = || whole(MergeConflictKind::BothChanged);
     match (base, ours, theirs) {
         (Some(base), Some(ours), Some(theirs)) => {
-            let (merged, said) = merge_component(name, base, ours, theirs);
+            let (merged, said) = merge_component(name, [base, ours, theirs], declared);
             (Some(merged), said)
         }
         (None, Some(_), Some(_)) => (ours.cloned(), both()),
@@ -61,10 +63,13 @@ pub(super) fn same_held(a: Option<&Record>, b: Option<&Record>) -> bool {
 }
 
 /// Merges the component `name` both sides changed, ours whole when its check refuses the two together.
-fn merge_component(name: &str, base: &Record, ours: &Record, theirs: &Record) -> (Record, Said) {
+fn merge_component(
+    name: &str,
+    [base, ours, theirs]: [&Record; 3],
+    declared: &[DeclaredRecord],
+) -> (Record, Said) {
     let registration = registration_named(name);
-    let rules = registration.map_or(&[][..], |registration| registration.merge);
-    let (merged, said) = merge_leaves(rules, base, ours, theirs);
+    let (merged, said) = merge_leaves(Rules::of(name, declared), base, ours, theirs);
     let is_refused = registration
         .filter(|registration| registration.check.is_some())
         .is_some_and(|registration| is_broken(registration, &merged, [ours, theirs]));
@@ -82,12 +87,7 @@ struct Move<'r> {
     held: &'r Record,
 }
 
-fn merge_leaves(
-    rules: &[FieldMerge],
-    base: &Record,
-    ours: &Record,
-    theirs: &Record,
-) -> (Record, Said) {
+fn merge_leaves(rules: Rules<'_>, base: &Record, ours: &Record, theirs: &Record) -> (Record, Said) {
     let by_ours = moves(rules, base, ours);
     let by_theirs = moves(rules, base, theirs);
     let mut merged = theirs.clone();
@@ -126,7 +126,7 @@ fn merge_leaves(
     (merged, said)
 }
 
-fn moves<'r>(rules: &[FieldMerge], base: &'r Record, side: &'r Record) -> Vec<Move<'r>> {
+fn moves<'r>(rules: Rules<'_>, base: &'r Record, side: &'r Record) -> Vec<Move<'r>> {
     let mut moves = Vec::new();
     walk(rules, base, side, &mut |path, was, held| {
         moves.push(Move {
@@ -147,11 +147,7 @@ pub(super) fn overlap(a: &LeafPath, b: &LeafPath) -> bool {
 ///
 /// The two may have read two stamps: a rule that computes counts from one of them.
 /// `None` when that takes a former value a file does not hold.
-pub(super) fn moved_onto(
-    rules: &[FieldMerge],
-    moved: &Trait<'_>,
-    onto: &Trait<'_>,
-) -> Option<Record> {
+pub(super) fn moved_onto(rules: Rules<'_>, moved: &Trait<'_>, onto: &Trait<'_>) -> Option<Record> {
     let merging = Merging::of(rules, moved.path, moved.value);
     if moved.below == onto.below || !merging.needs_the_former() {
         return Some(moved.value.clone());
@@ -162,9 +158,9 @@ pub(super) fn moved_onto(
 
 /// Returns the value two moves of one leaf make, and whether it settles both.
 ///
-/// Settled only when it is the same whoever merges; ours otherwise.
+/// Settled only when it is the same whoever merges; otherwise ours where they disagree.
 pub(super) fn settle(
-    rules: &[FieldMerge],
+    rules: Rules<'_>,
     path: &LeafPath,
     was: Option<&Record>,
     ours: &Record,
@@ -177,13 +173,15 @@ pub(super) fn settle(
     let (here, here_disagrees) = merging.merged(was, ours, theirs);
     let (there, there_disagrees) = merging.merged(was, theirs, ours);
     if here_disagrees || there_disagrees {
-        return (ours.clone(), false);
+        // Ours where the two disagree, and in a list what each did elsewhere.
+        let is_list = merging == Merging::Parts;
+        return (if is_list { here } else { ours.clone() }, false);
     }
     if same(&here, &there) {
         return (here, true);
     }
-    // The sum of two moves, rounded one way or the other.
-    if matches!(merging, Merging::Relative(_)) {
+    // The sum of two moves, rounded one way or the other; two lists that add at one place.
+    if matches!(merging, Merging::Relative(_) | Merging::Parts) {
         let is_first = Digest::of(&here) < Digest::of(&there);
         return (if is_first { here } else { there }, true);
     }

@@ -14,6 +14,7 @@
 
 //! How the three versions are read before they are merged: names, scripts, and no base at all.
 
+use khora_core::merge::MergeRule;
 use khora_core::script::ScriptValue;
 
 use super::*;
@@ -489,5 +490,49 @@ fn a_value_lost_in_a_list_or_under_a_former_name_is_told() {
             let is_told = told.any(|one| one == (id(1), Unfit));
             assert!(is_told, "5 horns are lost: {:?}", merge.conflicts);
         }
+    }
+}
+
+/// Two guards, 1 and 2, whose script gives their gold the merge rule `rule`, holding `gold`.
+fn paid(rule: Option<MergeRule>, gold: [i64; 2]) -> SceneRecord {
+    level(|world| {
+        let field = PackedField {
+            name: "gold".to_owned(),
+            kind: FieldKind::Int,
+            default: ScriptValue::Int(0),
+        };
+        let layout = PackedLayout::new(vec![field]).expect("a valid layout");
+        world
+            .register_runtime_component(RuntimeComponentDecl {
+                name: GUARD.to_owned(),
+                domain: SemanticDomain::Physics,
+                provenance: ComponentProvenance::Authored,
+                resumable: false,
+                layout: layout.with_merges(vec![rule]),
+            })
+            .expect("the name is free");
+        for (n, gold) in [1, 2].into_iter().zip(gold) {
+            let entity = place(world, n, Name::new("guard"));
+            guard(world, entity, &[("gold", gold)]);
+        }
+    })
+}
+
+/// The rule alone is declared apart, the field is of one type: what each side wrote in it stays.
+#[test]
+fn a_field_given_two_merge_rules_keeps_the_values_of_both_sides() {
+    let base = paid(None, [100, 100]);
+    let one = paid(Some(MergeRule::Relative), [130, 100]);
+    let other = paid(Some(MergeRule::Highest), [100, 170]);
+    for (ours, theirs) in [(&one, &other), (&other, &one)] {
+        let merge = merged(&base, ours, theirs);
+        let world = opened(&merge.record);
+        let gold = [1, 2].map(|n| guarded(&world, at(&world, n), "gold"));
+        assert_eq!(
+            gold,
+            [130, 170].map(ScriptValue::Int),
+            "{:?}",
+            merge.conflicts
+        );
     }
 }

@@ -17,6 +17,7 @@
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
+use khora_core::merge::MergeRule;
 use khora_core::script::{ErgonType, ScriptValue};
 
 use crate::ecs::LossCause;
@@ -158,6 +159,8 @@ pub struct PackedLayout {
     /// Per field, its Ergon type where known: what tells apart values its
     /// kind does not — a `string?` and an `int?` are both any value.
     types: Vec<Option<ErgonType>>,
+    /// Per field, how a merge of two changes to it goes, where its declaration says so.
+    merges: Vec<Option<MergeRule>>,
     /// Per field, in declaration order: where it sits in a row.
     places: Vec<Place>,
     /// Bytes of the inline part of a row.
@@ -216,6 +219,7 @@ impl PackedLayout {
         }
         Ok(Self {
             types: vec![None; fields.len()],
+            merges: vec![None; fields.len()],
             fields,
             places,
             stride,
@@ -253,6 +257,19 @@ impl PackedLayout {
         Ok(layout)
     }
 
+    /// Returns this layout, each field merging by the rule at its position in `merges`.
+    pub fn with_merges(mut self, merges: Vec<Option<MergeRule>>) -> Self {
+        for (own, rule) in self.merges.iter_mut().zip(merges) {
+            *own = rule;
+        }
+        self
+    }
+
+    /// Returns the rule field `slot` merges by, where its declaration gives one.
+    pub fn merge(&self, slot: usize) -> Option<MergeRule> {
+        self.merges.get(slot).copied().flatten()
+    }
+
     /// Returns the Ergon type of field `slot`, where known.
     pub fn ty(&self, slot: usize) -> Option<&ErgonType> {
         self.types.get(slot).and_then(Option::as_ref)
@@ -276,9 +293,9 @@ impl PackedLayout {
         self.finite = provenance.is_copied_on_duplicate();
     }
 
-    /// Returns whether `other` holds the same fields, of the same types.
+    /// Returns whether `other` holds the same fields, of the same types, merged alike.
     pub fn same_as(&self, other: &PackedLayout) -> bool {
-        self.fields == other.fields && self.types == other.types
+        self.fields == other.fields && self.types == other.types && self.merges == other.merges
     }
 
     /// Returns `value` as field `slot` keeps it, or `None` when its kind or known type refuses it.

@@ -242,6 +242,7 @@ fn declared_field(field: &Field, slot: usize, behavior: &str, program: &Program)
         ty,
         default,
         hints: super::inspector::hints_of(field),
+        merge: super::merge_rule::merge_of(field),
     }
 }
 
@@ -252,6 +253,7 @@ fn companion_fields() -> Vec<DeclaredField> {
         ty,
         default,
         hints: khora_core::script::FieldHints::default(),
+        merge: None,
     };
     let text = || ErgonType::Optional(Box::new(ErgonType::Str));
     vec![

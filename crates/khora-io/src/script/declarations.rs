@@ -501,7 +501,7 @@ fn keep_relayout(report: &mut DeclarationReport, module: &str, relaid: RelayoutR
 
 /// Returns the packed layout `component` declares, each field of its Ergon type.
 fn layout_of(component: &DeclaredComponent) -> Result<PackedLayout, khora_data::ecs::LayoutError> {
-    PackedLayout::typed(
+    let layout = PackedLayout::typed(
         component
             .fields
             .iter()
@@ -516,7 +516,9 @@ fn layout_of(component: &DeclaredComponent) -> Result<PackedLayout, khora_data::
             .iter()
             .map(|field| field.ty.clone())
             .collect(),
-    )
+    )?;
+    let merges = component.fields.iter().map(|field| field.merge);
+    Ok(layout.with_merges(merges.collect()))
 }
 
 /// Registers in `world` what the compile path staged in `runtime`'s

@@ -23,6 +23,7 @@ use super::child_order::place;
 use super::hierarchy::{children_of, listed, named_by, undo_loops, PARENT};
 use super::leaves::{leaf_mut, walk};
 use super::merging::Merging;
+use super::rules::Rules;
 use super::tolerance::is_a_nudge;
 use super::{Sheet, TraitColumn};
 use crate::ecs::{Fates, Parent, SerializableParent};
@@ -222,7 +223,8 @@ impl<'r> Laying<'r> {
     fn lay(&mut self, column: &'r TraitColumn) {
         let name = column.component.as_str();
         let registration = registration_named(name);
-        let rules = registration.map_or(&[][..], |registration| registration.merge);
+        // As it was declared when the sheet was taken, which kept what the rule needs.
+        let rules = Rules::of(name, &self.sheet.declared);
         let checked = registration.is_some_and(|registration| registration.check.is_some());
         let digests = column.below.iter();
         for (row, ((id, held), digest)) in column
@@ -313,8 +315,9 @@ impl<'r> Laying<'r> {
             }
             // Nothing but nudges the sheet left out: the witness is the merge.
             let mut nudges = true;
-            walk(registration.merge, merged, witness, &mut |path, a, b| {
-                nudges &= is_a_nudge(registration.merge, path, a, b);
+            let rules = Rules::derived(registration.merge);
+            walk(rules, merged, witness, &mut |path, a, b| {
+                nudges &= is_a_nudge(rules, path, a, b);
             });
             *merged = witness.clone();
             if !nudges {

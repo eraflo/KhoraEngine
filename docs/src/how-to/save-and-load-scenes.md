@@ -348,15 +348,19 @@ Without this step Git keeps your file as it was and marks it as a conflict.
 **What merges by itself.** Everything only one of you changed: two entities, two
 components of one entity, two fields of one component, two members of one
 [imprint](../concepts/stamps.md), entities both of you added. So does a field
-declared `merge = "relative"` or `"highest"`, by [its rule](../concepts/saves.md).
+declared `merge = "relative"` or `"highest"`, by [its rule](../concepts/saves.md), and a
+list you both changed, [by its elements](../concepts/saves.md#a-list-both-changed).
 Two people who each merge the other's branch end with the same file.
+
+When the two sides give one script field two different `[Merge]` rules, ours stands and the
+merge says so; the values each side wrote in that field are merged as usual.
 
 **What is a conflict.** The two changes cannot both stand, so one is kept and Git
 is told:
 
 | What happened | What is kept |
 |---|---|
-| You both changed the same value | Yours |
+| You both changed the same value, or the same value of one element of a list | Yours; in a list, what each did to the other elements stands |
 | One erased an entity, the other changed it or something under it | The entity, with all that was under it |
 | One took a component off, the other changed it | The component |
 | The two changes together make a value the component's check refuses | Your component, whole |

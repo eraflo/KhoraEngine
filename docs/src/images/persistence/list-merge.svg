@@ -1,0 +1,121 @@
+<svg id="fig-persistence-list-merge" class="kp-figure" viewBox="0 0 760 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-list-title kp-list-desc">
+  <title id="kp-list-title">A list the player and a patch both changed</title>
+  <desc id="kp-list-desc">The level gives a sword and a potion. The player drinks the potion and finds a bow; the patch adds a shield. Each element is found again in the former list, and the merged list holds the sword, the shield and the bow.</desc>
+  <style>
+    #fig-persistence-list-merge { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-list-merge .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-list-merge .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-list-merge .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-list-merge .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-list-merge .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-list-merge .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-list-merge .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-list-merge .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-list-merge .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-list-merge .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-list-merge .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-list-merge .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-list-merge .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-list-merge .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-list-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="340" rx="8"/>
+  <rect class="kp-panel" x="24" y="24" width="712" height="186" rx="6"/>
+  <text class="kp-station" x="44" y="54">What a bag holds</text>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="226" width="712" height="100" rx="6"/>
+  <g data-on="1">
+    <text class="kp-label" x="40" y="88">the level’s, then</text>
+    <rect class="kp-col" x="36" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="116">sword</text>
+    <rect class="kp-col" x="36" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="150">potion</text>
+    <text class="kp-title" x="44" y="256">One list</text>
+    <text class="kp-label" x="44" y="284">The level gives a sword and a potion. The save notes both.</text>
+    <text class="kp-strong" x="44" y="312">Now the player plays, and the author writes a patch.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-label" x="40" y="88">the level’s, then</text>
+    <rect class="kp-col" x="36" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="116">sword</text>
+    <rect class="kp-col" x="36" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="150">potion</text>
+    <text class="kp-label" x="220" y="88">the player’s</text>
+    <rect class="kp-col" x="216" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="228" y="116">sword</text>
+    <rect class="kp-col-hot" x="216" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="228" y="150">bow</text>
+    <rect class="kp-gone" x="216" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-gone-text" x="228" y="184">potion</text>
+    <text class="kp-label" x="400" y="88">the level’s today</text>
+    <rect class="kp-col" x="396" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="408" y="116">sword</text>
+    <rect class="kp-col-hot" x="396" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="408" y="150">shield</text>
+    <rect class="kp-col" x="396" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="408" y="184">potion</text>
+    <text class="kp-title" x="44" y="256">Both change it</text>
+    <text class="kp-label" x="44" y="284">The player drank the potion and found a bow. The patch adds a shield.</text>
+    <text class="kp-strong" x="44" y="312">Keeping the player’s list whole would lose the shield.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-label" x="40" y="88">the level’s, then</text>
+    <rect class="kp-col" x="36" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="116">sword</text>
+    <rect class="kp-col" x="36" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="150">potion</text>
+    <text class="kp-label" x="220" y="88">the player’s</text>
+    <rect class="kp-col" x="216" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="228" y="116">sword</text>
+    <rect class="kp-col-hot" x="216" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="228" y="150">bow</text>
+    <rect class="kp-gone" x="216" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-gone-text" x="228" y="184">potion</text>
+    <text class="kp-label" x="400" y="88">the level’s today</text>
+    <rect class="kp-col" x="396" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="408" y="116">sword</text>
+    <rect class="kp-col-hot" x="396" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="408" y="150">shield</text>
+    <rect class="kp-col" x="396" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="408" y="184">potion</text>
+    <path class="kp-flow" d="M216,112 L187,112" marker-end="url(#kp-list-arrow)"/>
+    <text class="kp-title" x="44" y="256">Who is who</text>
+    <text class="kp-label" x="44" y="284">Each element is found again in the level’s former list: an equal one, else one of the same name.</text>
+    <text class="kp-strong" x="44" y="312">The sword and the potion are known. The bow and the shield are new.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-label" x="40" y="88">the level’s, then</text>
+    <rect class="kp-col" x="36" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="116">sword</text>
+    <rect class="kp-col" x="36" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="48" y="150">potion</text>
+    <text class="kp-label" x="220" y="88">the player’s</text>
+    <rect class="kp-col" x="216" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="228" y="116">sword</text>
+    <rect class="kp-col-hot" x="216" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="228" y="150">bow</text>
+    <rect class="kp-gone" x="216" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-gone-text" x="228" y="184">potion</text>
+    <text class="kp-label" x="400" y="88">the level’s today</text>
+    <rect class="kp-col" x="396" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="408" y="116">sword</text>
+    <rect class="kp-col-hot" x="396" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="408" y="150">shield</text>
+    <rect class="kp-col" x="396" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="408" y="184">potion</text>
+    <text class="kp-label" x="580" y="88">merged</text>
+    <rect class="kp-col" x="576" y="98" width="148" height="28" rx="3"/>
+    <text class="kp-mono" x="588" y="116">sword</text>
+    <rect class="kp-col-hot" x="576" y="132" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="588" y="150">shield</text>
+    <rect class="kp-col-hot" x="576" y="166" width="148" height="28" rx="3"/>
+    <text class="kp-gold" x="588" y="184">bow</text>
+    <text class="kp-title" x="44" y="256">The merge</text>
+    <text class="kp-label" x="44" y="284">The potion, drunk, is gone. Both additions are there, the level’s first.</text>
+    <text class="kp-gold" x="44" y="312">Nothing either side did is lost.</text>
+  </g>
+</svg>

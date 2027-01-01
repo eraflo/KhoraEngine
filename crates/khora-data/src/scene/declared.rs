@@ -22,6 +22,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use khora_core::ecs::entity::EntityId;
+use khora_core::merge::MergeRule;
 use khora_core::script::{ErgonType, ScriptValue};
 
 use super::component_registration::{registration_named, Kept, StagedComponent};
@@ -49,6 +50,14 @@ const KINDS: [(FieldKind, &str); 10] = [
     (FieldKind::Color, "Color"),
     (FieldKind::Entity, "Entity"),
     (FieldKind::Value, "Value"),
+];
+
+/// Every merge rule, as a file names it.
+const MERGES: [(MergeRule, &str); 4] = [
+    (MergeRule::Keep, "Keep"),
+    (MergeRule::Relative, "Relative"),
+    (MergeRule::Highest, "Highest"),
+    (MergeRule::List, "List"),
 ];
 
 /// An entity no world holds: what a default naming an entity reads as.
@@ -96,6 +105,17 @@ impl DeclaredRecord {
         joined
     }
 
+    /// Returns this declaration, each field `other` has too merging as it does there.
+    pub(super) fn merged_as(&self, other: &DeclaredRecord) -> DeclaredRecord {
+        let mut joined = self.clone();
+        for own in &mut joined.fields {
+            if let Some(field) = other.field(&own.name) {
+                own.merge = field.merge;
+            }
+        }
+        joined
+    }
+
     /// Returns its field named `name`.
     pub(super) fn field(&self, name: &str) -> Option<&DeclaredFieldRecord> {
         self.fields.iter().find(|field| field.name == name)
@@ -114,6 +134,9 @@ pub struct DeclaredFieldRecord {
     /// values of one kind (a `string?` and an `int?`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ty: Option<ErgonType>,
+    /// How it merges when a save and its level both moved it, where its script says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeRule>,
     /// What a new row starts with, written as a value of the field is.
     pub default: Record,
 }
@@ -149,6 +172,7 @@ pub(super) fn declaration(
                 name: field.name.clone(),
                 kind: field.kind,
                 ty: layout.ty(slot).cloned(),
+                merge: layout.merge(slot),
                 // An entity a default names is no entity of the file.
                 default: encode(&field.default, &mut Outside).unwrap_or(Record::Unit),
             })
@@ -202,20 +226,21 @@ pub(crate) fn declaration_to_record(declared: &DeclaredRecord) -> Record {
                     declared
                         .fields
                         .iter()
-                        .map(|field| Record::Struct {
-                            name: "Field".to_owned(),
-                            fields: vec![
+                        .map(|field| {
+                            let ty = field.ty.as_ref();
+                            let ty = ty.map_or(Record::None, |ty| text(&ty.signature()));
+                            let mut parts = vec![
                                 ("name".to_owned(), text(&field.name)),
                                 ("kind".to_owned(), text(kind_name(field.kind))),
-                                (
-                                    "ty".to_owned(),
-                                    field
-                                        .ty
-                                        .as_ref()
-                                        .map_or(Record::None, |ty| text(&ty.signature())),
-                                ),
+                                ("ty".to_owned(), ty),
                                 ("default".to_owned(), field.default.clone()),
-                            ],
+                            ];
+                            let merge = field.merge.map(merge_name);
+                            parts.extend(merge.map(|rule| ("merge".to_owned(), text(rule))));
+                            Record::Struct {
+                                name: "Field".to_owned(),
+                                fields: parts,
+                            }
                         })
                         .collect(),
                 ),
@@ -270,6 +295,14 @@ pub(crate) fn declaration_from_record(record: &Record) -> Result<DeclaredRecord,
                     kind: kind_named(kind)
                         .ok_or_else(|| format!("`{kind}` is not a field kind"))?,
                     ty,
+                    // Written only when given, as `resumable` is.
+                    merge: match record_part(field, "merge") {
+                        Some(Record::Str(rule)) => Some(
+                            merge_named(rule)
+                                .ok_or_else(|| format!("`{rule}` is no merge rule"))?,
+                        ),
+                        _ => None,
+                    },
                     default: part(field, "default")?.clone(),
                 })
             })
@@ -288,6 +321,19 @@ fn record_part<'r>(record: &'r Record, name: &str) -> Option<&'r Record> {
         .iter()
         .find(|(known, _)| known == name)
         .map(|(_, value)| value)
+}
+
+fn merge_name(rule: MergeRule) -> &'static str {
+    let mut names = MERGES.iter();
+    let named = names.find(|(known, _)| *known == rule);
+    named.map_or("Keep", |(_, name)| name)
+}
+
+fn merge_named(name: &str) -> Option<MergeRule> {
+    let mut names = MERGES.iter();
+    names
+        .find(|(_, known)| *known == name)
+        .map(|(rule, _)| *rule)
 }
 
 pub(crate) fn kind_name(kind: FieldKind) -> &'static str {
@@ -529,14 +575,19 @@ pub(crate) fn plan(world: &LoadCatalog, declared: &DeclaredRecord) -> Result<Dec
         .iter()
         .map(|field| field.ty.clone())
         .collect();
-    plan_fields(
+    let mut load = plan_fields(
         world,
         name,
         declared.domain,
         fields,
         types,
         declared.resumable,
-    )
+    )?;
+    if let Some(register) = &mut load.register {
+        let merges = declared.fields.iter().map(|field| field.merge).collect();
+        register.layout = register.layout.clone().with_merges(merges);
+    }
+    Ok(load)
 }
 
 /// Plans reading into `world` a declared component the file describes.

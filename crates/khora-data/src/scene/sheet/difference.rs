@@ -24,6 +24,7 @@ use super::hierarchy::{children_of, Children};
 use super::leaf_path::LeafPath;
 use super::leaves::walk;
 use super::merging::Merging;
+use super::rules::Rules;
 use super::side::{Held, RecordSide, Side, WorldSide};
 use super::tolerance::is_a_nudge;
 use super::{Digest, RemovedComponents, Sheet, TraitColumn};
@@ -82,7 +83,7 @@ impl Sheet {
         let in_level: HashSet<PersistentId> = below.entities().iter().copied().collect();
         let entities = now.entities().to_vec();
 
-        let mut traits = Traits::over(nobody);
+        let mut traits = Traits::over(nobody, declared);
         let mut drawn = Part::default();
         let mut added = Part::default();
         let mut witnesses = Part::default();
@@ -147,7 +148,7 @@ impl Sheet {
         let alive: HashSet<PersistentId> = entities.iter().copied().collect();
         let erased = below.entities().iter().filter(|id| !alive.contains(id));
         Ok(Sheet {
-            declared: traits.declared(declared),
+            declared: traits.declared(),
             traits: traits.columns(),
             orders: orders(&placed_in(below), &placed_in(now), &entities, &in_level),
             drawn: drawn.record(declared),
@@ -174,6 +175,8 @@ fn owned((name, value): (&str, Cow<'_, Record>)) -> (String, Record) {
 struct Traits<'n> {
     /// Those the level names that no one answers to.
     nobody: &'n HashSet<PersistentId>,
+    /// How the components scripts declare are declared.
+    declarations: &'n [DeclaredRecord],
     columns: Vec<TraitColumn>,
     /// The level's values of each column, and whether the column keeps them.
     former: Vec<(Vec<Record>, bool)>,
@@ -181,9 +184,10 @@ struct Traits<'n> {
 }
 
 impl<'n> Traits<'n> {
-    fn over(nobody: &'n HashSet<PersistentId>) -> Self {
+    fn over(nobody: &'n HashSet<PersistentId>, declarations: &'n [DeclaredRecord]) -> Self {
         Self {
             nobody,
+            declarations,
             columns: Vec::new(),
             former: Vec::new(),
             by_leaf: HashMap::new(),
@@ -195,7 +199,7 @@ impl<'n> Traits<'n> {
     /// Returns whether it added one to a component that declares a check.
     fn compare(&mut self, entity: PersistentId, name: &str, old: &Record, value: &Record) -> bool {
         let registration = registration_named(name);
-        let rules = registration.map_or(&[][..], |registration| registration.merge);
+        let rules = Rules::of(name, self.declarations);
         let nobody = self.nobody;
         let (columns, former) = (&mut self.columns, &mut self.former);
         let by_path = self.by_leaf.entry(name.to_owned()).or_default();
@@ -214,7 +218,7 @@ impl<'n> Traits<'n> {
                         path: path.clone(),
                         ..TraitColumn::default()
                     });
-                    former.push((Vec::new(), Merging::of(rules, path, now).needs_the_former()));
+                    former.push((Vec::new(), false));
                     by_path.insert(path.clone(), known);
                     known
                 }
@@ -227,19 +231,22 @@ impl<'n> Traits<'n> {
             was.push(below.clone());
             // A copy of an imprint names its own entities: the digest of a
             // reference is taken again from the value.
-            *kept |= refers(below);
+            *kept |= refers(below)
+                || [below, now]
+                    .iter()
+                    .all(|value| Merging::of(rules, path, value).needs_the_former());
         });
         moved && registration.is_some_and(|registration| registration.check.is_some())
     }
 
-    /// Returns the declarations among `declared` of the components the columns name.
-    fn declared(&self, declared: &[DeclaredRecord]) -> Vec<DeclaredRecord> {
+    /// Returns the declarations of the components the columns name.
+    fn declared(&self) -> Vec<DeclaredRecord> {
         let named: HashSet<&str> = self
             .columns
             .iter()
             .map(|column| column.component.as_str())
             .collect();
-        declared
+        self.declarations
             .iter()
             .filter(|declared| named.contains(declared.name.as_str()))
             .cloned()

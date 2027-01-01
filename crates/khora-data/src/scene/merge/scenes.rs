@@ -238,7 +238,8 @@ impl Merging<'_> {
                 let apart = (LeafPath::default(), MergeConflictKind::BothChanged);
                 (our.map(SharedRecord::into_record), vec![apart])
             } else {
-                merge_held(name, former.as_deref(), our.as_deref(), their.as_deref())
+                let sides = [former.as_deref(), our.as_deref(), their.as_deref()];
+                merge_held(name, sides, self.declared)
             };
             components.extend(merged.map(|merged| (name.to_owned(), merged.into())));
             for (path, kind) in said {

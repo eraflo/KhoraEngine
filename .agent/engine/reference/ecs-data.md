@@ -366,7 +366,10 @@ records as this build reads them, entities in capture order. Game saves and impr
 is compared as one value: anything but a struct or a same-variant enum that holds named values (`leaves.rs`);
 math structs, `Gauge` and `whole` fields are leaves, newtypes are looked through. A trait column keeps the
 level's `Digest`: unchanged, the sheet's value comes back exactly; changed, the rule decides (`merging.rs`:
-`merge = …`, or the type's own: `Gauge`, `Counter`, `Best` of `khora_core::merge`). A merged component whose
+`merge = …`, or the type's own: `Gauge`, `Counter`, `Best` of `khora_core::merge`; a script's from its declaration,
+`DeclaredFieldRecord::merge`, the sheet's own; both read through `Rules`, `sheet/rules.rs`). A script's array or struct, and a
+`Vec` field (`MergeRule::List`, given by the derive), merge by their parts from `was`, the sheet's and today's (`sheet/parts.rs`:
+paired by equality, then by *name*, the first text, asset or entity inside; over 512 elements, one value). A merged component whose
 `check` finds a problem neither side had is the sheet's, whole (`witnesses`, `MergeRefused`). A digest's tags
 (`record/digest.rs`) are in files: never renumber them. A sheet from a file goes through `read_over` (`reading.rs`):
 each piece is put into the level's component, read whole by today's type, taken out again (`names_today.rs` follows

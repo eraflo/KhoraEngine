@@ -221,7 +221,8 @@ registration declares fails the load, naming it); an engine type (`Vec2`, `Vec3`
 number of `?` (optional) and `[]` (array) suffixes — `Mesh?[]` is an array of
 optional meshes. Records, compact declarations and snapshot tables all carry this
 text. A field's **kind**, its storage, is another name beside it: `Bool`, `Int`,
-`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Entity` or `Value`.
+`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Entity` or `Value`. A field whose script
+gives it a `[Merge(…)]` has a third, `merge`: `Keep`, `Relative` or `Highest`; no other writes it.
 
 On 10 000 entities (a transform and a name each), a snapshot loads in about
 11 ms where the compact record takes about 73 ms
@@ -382,7 +383,7 @@ hexadecimal digits:
 ```
 
 `was` is there for a rule that computes with the level's value (`relative`, a `Gauge`, a
-`Counter`), and for a value that refers to an entity. A column whose lengths differ is
+`Counter`, a list or a script's struct merged by its parts), and for a value that refers to an entity. A column whose lengths differ is
 refused, and so is a sheet whose record links to a stamp: a file cannot nest links in
 links.
 

@@ -56,6 +56,7 @@ mod imprints_follow_an_edited_stamp;
 mod imprints_made_in_play;
 mod index_dependencies;
 mod index_kind_names;
+mod lists_merged_in_saves;
 mod machine_profiles;
 mod pack_external_files;
 mod pack_limits;

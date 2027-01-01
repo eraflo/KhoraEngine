@@ -126,13 +126,15 @@ impl Sheet {
             let scripts = scripts.into_iter();
             traits.extend(scripts.map(|column| columns.align(column, &mut report)));
         }
-        // A component the level was saved again with is what the level says.
-        let is_the_levels = |declared: &DeclaredRecord| {
-            let is_same = |one: &DeclaredRecord| one.name == declared.name;
-            below.declared.iter().any(is_same) && !standing.iter().any(is_same)
+        // A component the level was saved again with is what the level says, but for how its
+        // fields merge: the sheet kept what its own rules need.
+        let as_today = |declared: &DeclaredRecord| {
+            let is_same = |one: &&DeclaredRecord| one.name == declared.name;
+            let levels = below.declared.iter().find(is_same);
+            let levels = levels.filter(|_| !standing.iter().any(|one| is_same(&one)));
+            levels.map_or_else(|| declared.clone(), |today| today.merged_as(declared))
         };
-        let declared = self.declared.iter().filter(|one| !is_the_levels(one));
-        let declared = declared.cloned().collect();
+        let declared = self.declared.iter().map(as_today).collect();
 
         let below = &*below;
         let part = |part: &SceneRecord| {

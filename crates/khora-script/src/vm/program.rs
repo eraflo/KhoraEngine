@@ -444,6 +444,8 @@ pub struct DeclaredField {
     ///
     /// Editor-only: nothing at run time reads it.
     pub hints: khora_core::script::FieldHints,
+    /// How it merges when a save and its level both changed it, as `[Merge(…)]` says.
+    pub merge: Option<khora_core::merge::MergeRule>,
 }
 
 /// One component write: the component, and the fields it names. A field left

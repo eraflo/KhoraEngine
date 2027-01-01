@@ -149,7 +149,7 @@ pub(in crate::scene) fn place(children: &mut Vec<PersistentId>, placed: &[Placed
 }
 
 /// Returns the indices of the longest increasing run of `ranks`, gaps allowed.
-fn longest_run(ranks: &[Option<usize>]) -> HashSet<usize> {
+pub(super) fn longest_run(ranks: &[Option<usize>]) -> HashSet<usize> {
     // `ends[n]` is where the run of n + 1 items that ends lowest ends.
     let mut ends: Vec<usize> = Vec::new();
     let mut before: Vec<Option<usize>> = vec![None; ranks.len()];
