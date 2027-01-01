@@ -92,220 +92,29 @@ fn the_material_residency_runs_after_the_texture_residency() {
 mod mesh_on_gpu {
     //! What the mesh residency does with a device that refuses its buffers.
 
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use khora_core::asset::{AssetHandle, AssetUUID};
     use khora_core::lane::OutputDeck;
-    use khora_core::math::dimension::{Extent3D, Origin3D};
-    use khora_core::renderer::api::command::{
-        BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId,
-        CommandBufferId,
-    };
-    use khora_core::renderer::api::device::GraphicsAdapterInfo;
     use khora_core::renderer::api::gpu_scene::{create_plane, GpuMesh, Mesh};
-    use khora_core::renderer::api::pipeline::{
-        ComputePipelineDescriptor, ComputePipelineId, PipelineLayoutDescriptor, PipelineLayoutId,
-        RenderPipelineDescriptor, RenderPipelineId,
-    };
-    use khora_core::renderer::api::resource::{
-        BufferDescriptor, BufferId, BufferUsage, SamplerDescriptor, SamplerId, TextureDescriptor,
-        TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
-    };
-    use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId};
-    use khora_core::renderer::error::ResourceError;
-    use khora_core::renderer::traits::CommandEncoder;
+    use khora_core::renderer::api::resource::BufferUsage;
     use khora_core::renderer::GraphicsDevice;
     use khora_core::residency::Residency;
     use khora_core::Runtime;
+    use khora_testkit::{Ask, FakeGpu, GpuKind, GpuObject};
 
     use crate::ecs::{AssetRef, Observer, SystemContext, World};
     use crate::residency::{run_residency, MeshOnGpu};
     use crate::AssetStore;
 
-    /// A device that refuses every index buffer while `refuse_indices` is
-    /// set, and records the buffers it made and the ones given back.
-    #[derive(Debug, Default)]
-    struct IndexRefusing {
-        refuse_indices: AtomicBool,
-        next_id: AtomicUsize,
-        made: Mutex<Vec<BufferId>>,
-        destroyed: Mutex<Vec<BufferId>>,
-    }
-
-    impl IndexRefusing {
-        fn refusing() -> Self {
-            let device = Self::default();
-            device.refuse_indices.store(true, Ordering::Relaxed);
-            device
-        }
-        fn buffer(&self, descriptor: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-            if descriptor.usage.contains(BufferUsage::INDEX)
-                && self.refuse_indices.load(Ordering::Relaxed)
-            {
-                return Err(ResourceError::BackendError(
-                    "no room for an index buffer".into(),
-                ));
-            }
-            let id = BufferId(self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
-            self.made.lock().expect("the made log").push(id);
-            Ok(id)
-        }
-        fn made(&self) -> Vec<BufferId> {
-            self.made.lock().expect("the made log").clone()
-        }
-        fn destroyed(&self) -> Vec<BufferId> {
-            self.destroyed.lock().expect("the destroyed log").clone()
-        }
-    }
-
-    impl GraphicsDevice for IndexRefusing {
-        fn create_shader_module(
-            &self,
-            _d: &ShaderModuleDescriptor,
-        ) -> Result<ShaderModuleId, ResourceError> {
-            unreachable!("a mesh upload compiles no shader")
-        }
-        fn destroy_shader_module(&self, _id: ShaderModuleId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload compiles no shader")
-        }
-        fn create_render_pipeline(
-            &self,
-            _d: &RenderPipelineDescriptor,
-        ) -> Result<RenderPipelineId, ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn replace_render_pipeline(
-            &self,
-            _id: RenderPipelineId,
-            _d: &RenderPipelineDescriptor,
-        ) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn create_pipeline_layout(
-            &self,
-            _d: &PipelineLayoutDescriptor,
-        ) -> Result<PipelineLayoutId, ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn create_compute_pipeline(
-            &self,
-            _d: &ComputePipelineDescriptor,
-        ) -> Result<ComputePipelineId, ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn replace_compute_pipeline(
-            &self,
-            _id: ComputePipelineId,
-            _d: &ComputePipelineDescriptor,
-        ) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload builds no pipeline")
-        }
-        fn create_bind_group_layout(
-            &self,
-            _d: &BindGroupLayoutDescriptor,
-        ) -> Result<BindGroupLayoutId, ResourceError> {
-            unreachable!("a mesh upload binds nothing")
-        }
-        fn create_bind_group(
-            &self,
-            _d: &BindGroupDescriptor,
-        ) -> Result<BindGroupId, ResourceError> {
-            unreachable!("a mesh upload binds nothing")
-        }
-        fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload binds nothing")
-        }
-        fn destroy_bind_group(&self, _id: BindGroupId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload binds nothing")
-        }
-        fn create_buffer(&self, d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-            self.buffer(d)
-        }
-        fn create_buffer_with_data(
-            &self,
-            d: &BufferDescriptor,
-            _data: &[u8],
-        ) -> Result<BufferId, ResourceError> {
-            self.buffer(d)
-        }
-        fn destroy_buffer(&self, id: BufferId) -> Result<(), ResourceError> {
-            self.destroyed.lock().expect("the destroyed log").push(id);
-            Ok(())
-        }
-        fn write_buffer(
-            &self,
-            _id: BufferId,
-            _offset: u64,
-            _data: &[u8],
-        ) -> Result<(), ResourceError> {
-            Ok(())
-        }
-        fn write_buffer_async<'a>(
-            &'a self,
-            _id: BufferId,
-            _offset: u64,
-            _data: &'a [u8],
-        ) -> Box<dyn std::future::Future<Output = Result<(), ResourceError>> + Send + 'static>
-        {
-            Box::new(std::future::ready(Ok(())))
-        }
-        fn create_texture(&self, _d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-            unreachable!("a mesh upload makes no texture")
-        }
-        fn destroy_texture(&self, _id: TextureId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload makes no texture")
-        }
-        fn write_texture(
-            &self,
-            _id: TextureId,
-            _data: &[u8],
-            _bytes_per_row: Option<u32>,
-            _offset: Origin3D,
-            _size: Extent3D,
-        ) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload makes no texture")
-        }
-        fn create_texture_view(
-            &self,
-            _texture: TextureId,
-            _d: &TextureViewDescriptor,
-        ) -> Result<TextureViewId, ResourceError> {
-            unreachable!("a mesh upload makes no texture")
-        }
-        fn destroy_texture_view(&self, _id: TextureViewId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload makes no texture")
-        }
-        fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-            unreachable!("a mesh upload makes no sampler")
-        }
-        fn destroy_sampler(&self, _id: SamplerId) -> Result<(), ResourceError> {
-            unreachable!("a mesh upload makes no sampler")
-        }
-        fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-            unreachable!("a mesh upload records no command")
-        }
-        fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {
-            unreachable!("a mesh upload records no command")
-        }
-        fn get_surface_format(&self) -> Option<TextureFormat> {
-            None
-        }
-        fn get_surface_size(&self) -> (u32, u32) {
-            (0, 0)
-        }
-        fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-            unreachable!("a mesh upload reads no adapter")
-        }
-        fn supports_feature(&self, _feature_name: &str) -> bool {
-            false
-        }
+    /// A GPU that refuses every index buffer.
+    fn refusing_indices() -> FakeGpu {
+        let gpu = FakeGpu::new();
+        gpu.refuse_when(|ask| {
+            matches!(ask, Ask::Make(_, GpuObject::Buffer { usage, .. })
+                if usage.contains(BufferUsage::INDEX))
+        });
+        gpu
     }
 
     /// **A mesh the device refuses leaves nothing behind.**
@@ -314,8 +123,8 @@ mod mesh_on_gpu {
     /// vertex buffer already made for that mesh goes back to the device.
     #[test]
     fn a_refused_index_buffer_gives_the_vertex_buffer_back() {
-        let device = IndexRefusing::refusing();
-        let mut target: &dyn GraphicsDevice = &device;
+        let gpu = refusing_indices();
+        let mut target: &dyn GraphicsDevice = &gpu;
         let Err(refusal) =
             MeshOnGpu::make(AssetUUID::new(), &create_plane(1.0, 0.0), (), &mut target)
         else {
@@ -325,10 +134,11 @@ mod mesh_on_gpu {
             refusal.reason.contains("index buffer"),
             "the refusal names the index buffer: {refusal}"
         );
-        assert_eq!(device.made().len(), 1, "only the vertex buffer was made");
+        let made = gpu.made();
+        assert_eq!(made.len(), 1, "only the vertex buffer was made");
         assert_eq!(
-            device.destroyed(),
-            device.made(),
+            gpu.destroyed(),
+            vec![(GpuKind::Buffer, made[0].id)],
             "the vertex buffer goes back to the device"
         );
     }
@@ -355,12 +165,12 @@ mod mesh_on_gpu {
     #[test]
     fn a_refused_mesh_is_uploaded_once_the_device_accepts() {
         let store = AssetStore::new();
-        let device = Arc::new(IndexRefusing::refusing());
+        let gpu = refusing_indices();
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(gpu.clone()) as Arc<dyn GraphicsDevice>);
         let uuid = AssetUUID::new_v5("meshes/plane");
         store
             .store::<Mesh>()
@@ -380,7 +190,7 @@ mod mesh_on_gpu {
         run_meshes(&mut world, &runtime);
         assert!(!resident(&store), "a refused mesh has no GPU copy");
 
-        device.refuse_indices.store(false, Ordering::Relaxed);
+        gpu.refuse_nothing();
         run_meshes(&mut world, &runtime);
         assert!(
             resident(&store),
@@ -407,10 +217,10 @@ mod by_arrival {
     use khora_core::renderer::GraphicsDevice;
     use khora_core::residency::{Form, Residency};
     use khora_core::Runtime;
+    use khora_testkit::{FakeGpu, FakePipelines, GpuKind, GpuObject};
 
     use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-    use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
-    use crate::gpu::tests::free_unnamed_at_once;
+    use crate::gpu::tests::{free_unnamed_at_once, texture_of_view};
     use crate::gpu::SharedSamplers;
     use crate::residency::{GpuTexture, MaterialOnGpu, MeshOnGpu, TextureForm, TextureOnGpu};
     use crate::{AssetEviction, AssetStore};
@@ -463,14 +273,14 @@ mod by_arrival {
     /// made on the frame.
     struct Gpu {
         store: AssetStore,
-        device: Arc<RecordingDevice>,
+        device: FakeGpu,
         runtime: Runtime,
     }
 
     impl Gpu {
         fn new() -> Self {
             let store = AssetStore::new();
-            let device = Arc::new(RecordingDevice::default());
+            let device = FakeGpu::new();
             let mut runtime = Runtime::default();
             runtime.resources.insert(store.clone());
             runtime.resources.insert(SharedSamplers {
@@ -478,14 +288,14 @@ mod by_arrival {
             });
             runtime
                 .resources
-                .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+                .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
             runtime
                 .resources
                 .insert(Arc::new(Mutex::new(AssetEviction::new())));
             free_unnamed_at_once(&mut runtime);
             runtime
                 .backends
-                .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+                .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
             Self {
                 store,
                 device,
@@ -592,6 +402,16 @@ mod by_arrival {
         }
     }
 
+    /// The pages `gpu` made for a UI atlas 64 pixels wide, in order.
+    fn atlas_pages(gpu: &FakeGpu) -> Vec<usize> {
+        (gpu.made_of(GpuKind::Texture).into_iter())
+            .filter(
+                |made| matches!(made.object, GpuObject::Texture { size, .. } if size.width == 64),
+            )
+            .map(|made| made.id)
+            .collect()
+    }
+
     /// Stores a copy of `make` under `uuid` in `Assets<A>` more times than its
     /// journal keeps, so the residency reading it next reads a resync.
     fn overflow_arrivals<A: khora_core::asset::Stored>(
@@ -647,12 +467,13 @@ mod by_arrival {
             panic!("the landed mesh is resident under its uuid");
         };
         assert_eq!(
-            gpu.device.data_of(resident.vertex_buffer),
-            Some(vertices.clone()),
+            gpu.device.contents(resident.vertex_buffer),
+            vertices,
             "the GPU copy holds the landed mesh's vertices"
         );
+        let writes = gpu.device.writes();
         assert_eq!(
-            gpu.device.uploads_of(&vertices),
+            writes.iter().filter(|write| write.data == vertices).count(),
             1,
             "one GPU copy for both entities, not made again on a later frame"
         );
@@ -685,8 +506,8 @@ mod by_arrival {
             "a new GPU copy, not the old one"
         );
         assert_eq!(
-            gpu.device.data_of(second.vertex_buffer),
-            Some(vertices),
+            gpu.device.contents(second.vertex_buffer),
+            vertices,
             "the new GPU copy holds the replacing mesh's vertices"
         );
     }
@@ -712,10 +533,10 @@ mod by_arrival {
         gpu.frame(&mut world);
         gpu.evict(&mut world);
 
-        let destroyed = gpu.device.destroyed_buffers();
+        let destroyed = gpu.device.destroyed_of(GpuKind::Buffer);
         for buffer in [first.vertex_buffer, first.index_buffer] {
             assert!(
-                destroyed.contains(&buffer),
+                destroyed.contains(&buffer.0),
                 "the old copy's {buffer:?} is given back: {destroyed:?}"
             );
         }
@@ -724,7 +545,7 @@ mod by_arrival {
         };
         for buffer in [second.vertex_buffer, second.index_buffer] {
             assert!(
-                !destroyed.contains(&buffer),
+                !destroyed.contains(&buffer.0),
                 "the new copy's {buffer:?} is kept: {destroyed:?}"
             );
         }
@@ -755,10 +576,10 @@ mod by_arrival {
         );
 
         gpu.evict(&mut world);
-        let destroyed = gpu.device.destroyed_buffers();
+        let destroyed = gpu.device.destroyed_of(GpuKind::Buffer);
         for buffer in [resident.vertex_buffer, resident.index_buffer] {
             assert!(
-                destroyed.contains(&buffer),
+                destroyed.contains(&buffer.0),
                 "the gone copy's {buffer:?} is given back: {destroyed:?}"
             );
         }
@@ -773,10 +594,10 @@ mod by_arrival {
     #[test]
     fn mesh_release_is_the_only_way_its_buffers_are_freed() {
         let released_by = |mesh: &GpuMesh| {
-            let probe = RecordingDevice::default();
+            let probe = FakeGpu::new();
             let mut target: &dyn GraphicsDevice = &probe;
             MeshOnGpu::release(mesh, &mut target);
-            probe.destroyed_buffers()
+            probe.destroyed()
         };
         let gpu = Gpu::new();
         let mut world = World::new();
@@ -794,13 +615,13 @@ mod by_arrival {
             panic!("the premise: the replaced mesh is resident");
         };
         assert!(
-            gpu.device.destroyed_buffers().is_empty(),
+            gpu.device.destroyed_of(GpuKind::Buffer).is_empty(),
             "nothing is freed during the runs"
         );
 
         gpu.evict(&mut world);
         assert_eq!(
-            gpu.device.destroyed_buffers(),
+            gpu.device.destroyed(),
             released_by(&first),
             "the old copy is freed by its release, and nothing else"
         );
@@ -810,7 +631,7 @@ mod by_arrival {
         let mut expected = released_by(&first);
         expected.extend(released_by(&second));
         assert_eq!(
-            gpu.device.destroyed_buffers(),
+            gpu.device.destroyed(),
             expected,
             "the evicted copy is freed by its release; no buffer is freed twice"
         );
@@ -849,7 +670,7 @@ mod by_arrival {
             "a material whose texture is missing is not resident"
         );
         assert!(
-            gpu.device.textures().is_empty(),
+            gpu.device.made_of(GpuKind::Texture).is_empty(),
             "nothing of the material is uploaded while it waits"
         );
 
@@ -870,12 +691,12 @@ mod by_arrival {
             "the material binds the texture's sRGB copy"
         );
         assert_eq!(
-            gpu.device.texture_of_view(view),
+            texture_of_view(&gpu.device, view),
             Some(srgb.texture),
             "the view is of the sRGB copy's own upload"
         );
         assert_eq!(
-            gpu.device.textures().len(),
+            gpu.device.made_of(GpuKind::Texture).len(),
             1,
             "a texture read only as colour is uploaded once"
         );
@@ -1217,11 +1038,15 @@ mod by_arrival {
             "the GPU copy made from the same material and texture is kept"
         );
         assert_eq!(
-            gpu.device.bind_groups().len(),
+            gpu.device.made_of(GpuKind::BindGroup).len(),
             1,
             "the material is made once"
         );
-        assert_eq!(gpu.device.textures().len(), 1, "the texture is made once");
+        assert_eq!(
+            gpu.device.made_of(GpuKind::Texture).len(),
+            1,
+            "the texture is made once"
+        );
     }
 
     /// **A texture gone from the store takes its materials off the GPU until it lands again.**
@@ -1271,7 +1096,7 @@ mod by_arrival {
         );
         gpu.evict(&mut world);
         assert!(
-            gpu.device.destroyed_textures().contains(&first.texture),
+            gpu.device.is_destroyed(GpuKind::Texture, first.texture.0),
             "the GPU copy taken off gives its texture back"
         );
 
@@ -1496,13 +1321,7 @@ mod by_arrival {
         let fourth = land(&gpu, "ui/e.png");
         show(&mut world, fourth);
         frame(&gpu, &mut world);
-        let pages: Vec<_> = gpu
-            .device
-            .textures()
-            .into_iter()
-            .filter(|texture| texture.size.width == 64)
-            .map(|texture| texture.id)
-            .collect();
+        let pages = atlas_pages(&gpu.device);
         assert_eq!(pages.len(), 2, "the premise: the page was started afresh");
         frame(&gpu, &mut world);
 
@@ -1514,7 +1333,7 @@ mod by_arrival {
             "no rect replaced is kept for the material"
         );
         assert!(
-            gpu.device.destroyed_textures().contains(&pages[0]),
+            gpu.device.is_destroyed(GpuKind::Texture, pages[0]),
             "the old page is destroyed with its last rect"
         );
     }
@@ -1595,13 +1414,11 @@ mod by_arrival {
         let fourth = land(&gpu, "ui/e.png");
         show(&mut world, fourth);
         frame(&gpu, &mut world);
-        let pages = gpu
-            .device
-            .textures()
-            .into_iter()
-            .filter(|texture| texture.size.width == 64)
-            .count();
-        assert_eq!(pages, 2, "the premise: the page was started afresh");
+        assert_eq!(
+            atlas_pages(&gpu.device).len(),
+            2,
+            "the premise: the page was started afresh"
+        );
         frame(&gpu, &mut world);
         frame(&gpu, &mut world);
 

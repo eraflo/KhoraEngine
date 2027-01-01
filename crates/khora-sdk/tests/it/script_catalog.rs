@@ -20,40 +20,18 @@
 
 use std::sync::Arc;
 
+use crate::rig::{boot, resource, App};
 use khora_sdk::khora_core::projection::Interest;
 use khora_sdk::khora_core::script::{ScriptCatalog, ScriptReads};
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-/// A game: every hook left to the engine's defaults.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use khora_sdk::Runtime;
 
 /// **The bootstrap inserts the catalog**, declaring nothing until a module is
 /// loaded.
 #[test]
 fn the_bootstrap_inserts_the_script_catalog() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
-    let catalog = engine
-        .runtime()
-        .resources
-        .get::<Arc<ScriptCatalog>>()
-        .cloned()
-        .expect("the bootstrap inserts the script catalog");
+    let catalog = resource::<Arc<ScriptCatalog>>(engine.runtime());
     assert!(
         catalog.declared().is_empty(),
         "nothing is loaded, nothing declared"
@@ -64,14 +42,8 @@ fn the_bootstrap_inserts_the_script_catalog() {
 /// until a program that reads something is loaded.
 #[test]
 fn the_bootstrap_inserts_the_demand_on_the_script_flow() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
-    let reads = engine
-        .runtime()
-        .resources
-        .get::<Arc<Interest<ScriptReads>>>()
-        .cloned()
-        .expect("the bootstrap inserts the demand on the script flow");
+    let reads = resource::<Arc<Interest<ScriptReads>>>(engine.runtime());
     assert!(reads.wanted().is_empty(), "nothing is loaded, nothing read");
 }

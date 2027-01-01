@@ -65,19 +65,262 @@ structs_hold_at_most_16_fields crates/khora-script/src/bytecode/mod.rs::Compiler
 # --- fn_summaries_start_with_a_verb ------------------------------------------
 
 
-# --- every_public_fn_is_named_by_a_test --------------------------------------
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::bus_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::deck_input_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::resource_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::locked_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::budget_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::take_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::works_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::frame_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/compile_check.rs::lane_of_family  # Deliberate: called only by the code `register_agent!` expands to
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::pass_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::deck_output_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::staged_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/output_ops.rs::works_output_field  # Deliberate: called only by the code the lane derives of khora-macros generate
-every_public_fn_is_named_by_a_test crates/khora-core/src/lane/contract/io/input_source.rs::keep_takes  # Deliberate: called only by the code the lane derives of khora-macros generate
-
+# --- every_public_item_is_used -----------------------------------------------
+every_public_item_is_used crates/khora-control/src/cost_model.rs::latest_ms  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/dcc_service/mod.rs::adaptation_mode  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/dcc_service/mod.rs::get_context  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/dcc_service/mod.rs::recorded_decisions  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/dcc_service/mod.rs::replay_decisions  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/dcc_service/mod.rs::set_adaptation_mode  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/dcc_service/mod.rs::stop_replay  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/evaluation/scenarios.rs::simulate  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/metrics/mod.rs::get_max  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/metrics/mod.rs::get_min  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/substrate/data_system_runner.rs::data_system_last_seen  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/substrate/flow_runner.rs::flow_last_seen  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-control/src/worker_pool.rs::thread_count  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/agent/completion.rs::known_ids  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/agent/contention.rs::locking  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/agent/contention.rs::reading_deck  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/agent/contention.rs::writing_deck  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/agent/execution_phase.rs::is_builtin  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/agent/registration.rs::check_registrations  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/event/mailbox.rs::discard_mail_of_inactive  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::budget_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::bus_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::deck_input_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::frame_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::locked_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::resource_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::take_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/compile_check.rs::works_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/guard.rs::Verdict  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/lane/contract/io/pass.rs::descriptor_mut  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/lane/contract/output_ops.rs::deck_output_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/output_ops.rs::pass_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/output_ops.rs::staged_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/contract/output_ops.rs::works_output_field  # Deliberate: called only by the code the lane derives of khora-macros generate
+every_public_item_is_used crates/khora-core/src/lane/plumbing/bus.rs::set_frame  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::MAGENTA  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::from_hex  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::from_oklch  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::from_srgb  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::from_vec4  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::gray  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::premultiplied  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::to_hex  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::to_srgb  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::to_vec4  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/color.rs::unpremultiplied  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/cube.rs::from_direction  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/extent_1d.rs::Extent1D  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/geometry.rs::contains_point  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/geometry.rs::from_point  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/geometry.rs::merged_with_point  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/matrix/cube.rs::cube_face_view_projs  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/matrix/mat3.rs::from_scale_vec2  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/mod.rs::approx_eq  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/mod.rs::degrees_to_radians  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/mod.rs::radians_to_degrees  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/mod.rs::saturate  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/origin_2d.rs::Origin2D  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/quaternion.rs::from_euler_xyz  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/quaternion.rs::magnitude  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/quaternion.rs::to_euler_xyz  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/ray.rs::intersect_aabb  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/rect_2d.rs::Rect2D  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/rect_2d.rs::from_center_size  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/simd.rs::compose_trs_to_mat4  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/simd.rs::compose_trs_to_mat4_scalar  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/math/simd.rs::normalize_quat_batch  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/merge/best.rs::Best  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/physics/collider_desc.rs::compute_aabb  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/physics/debug.rs::DebugLine  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/physics/settings.rs::is_default  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/platform/input_map.rs::clear_action  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/problems.rs::of_module  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/frame/render_context.rs::RenderContext  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/ibl/bindings.rs::IBL_BINDING_COUNT  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/material/bindings.rs::material_bind_group_layout_entries  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/material/uniforms.rs::ALPHA_CUTOFF  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/material/uniforms.rs::METALLIC  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/material/uniforms.rs::ROUGHNESS  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/resource/texture.rs::row_size  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/resource/texture.rs::to_descriptor  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/shader/defs.rs::SHADOW_CUBE_NEAR  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/api/util/flags.rs::from_stage  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/light/forward_plus.rs::high_light_count  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/light/forward_plus.rs::light_grid_buffer_size  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/light/forward_plus.rs::light_index_buffer_size  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/renderer/light/forward_plus.rs::low_overhead  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/runtime/typed_registry.rs::require  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/runtime/typed_registry.rs::with_parent  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/script/buffer.rs::warn_on_conflicts  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/script/value.rs::as_array  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/script/value.rs::as_fields  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/telemetry/vram_report.rs::VramReport  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/time/mod.rs::with_fixed_delta  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/ui/align2.rs::CENTER_BOTTOM  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/ui/align2.rs::LEFT_BOTTOM  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/ui/align2.rs::LEFT_CENTER  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/ui/align2.rs::RIGHT_BOTTOM  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/ui/align2.rs::RIGHT_CENTER  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/ui/editor/inspected.rs::override_count  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/util/bitflags.rs::ALL_DECLARED  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/util/bitflags.rs::from_bits_truncate  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/util/bitflags.rs::intersects  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-core/src/util/stopwatch.rs::elapsed_us  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/assets/named.rs::scan_holders  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/assets/named_index/mod.rs::pages_recounted  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/bitset.rs::get_block  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/components/camera.rs::default_orthographic  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/components/physics/collider.rs::new_box  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/components/physics/collider.rs::new_sphere  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/components/physics/rigid_body.rs::new_dynamic  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/components/physics/rigid_body.rs::new_static  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/layout/bandit.rs::SlidingWindowUcb1  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/layout/bandit.rs::net_reward  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/layout/bandit.rs::should_switch  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/layout/decay.rs::DecayCounter  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/mut_guard.rs::bypass_change_detection  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/systems/script_commands/applied.rs::whole_written_from  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/systems/script_commands/mod.rs::apply_all  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::for_each_soa_column_mut  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::get_many_mut  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::remove_component_domain  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/detached_zone.rs::forget_zone  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/directory.rs::known_as  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/identity.rs::spawn_reserved  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/mod.rs::component_access_stats  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/mod.rs::component_layout  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/relayout_report.rs::lost_in  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/relayout_report.rs::lost_nothing  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world/rows.rs::set_field  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world_ext.rs::entities_with_all_tags  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world_ext.rs::entities_with_any_tag  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ecs/world_ext.rs::entities_with_tag  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/flow/selection.rs::from_entities  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/gpu/ibl/environment_map.rs::from_asset  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/gpu/ibl/mod.rs::is_baked  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/gpu/ibl/mod.rs::procedural  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/physics/collision.rs::CollisionPairs  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/render/mod.rs::ShadowResult  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/save/mod.rs::capture_save  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/save/mod.rs::prepare_game_with  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/stamp/membership.rs::detach_imprint  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/stamp/overrides.rs::apply_to_stamp  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/stamp/subtree.rs::instantiate_subtree  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/stamp/subtree.rs::serialize_stamp  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/scene/stamp/subtree.rs::serialize_subtree  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ui/image_atlas.rs::ensure_atlas  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ui/ui_interaction.rs::UiInteraction  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-data/src/ui/ui_style.rs::UiStyle  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-editor/src/commands/history.rs::can_redo  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-editor/src/commands/history.rs::can_undo  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-editor/src/commands/history.rs::redo  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-editor/src/commands/history.rs::undo_depth  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-editor/src/ops/stamp_overrides/mod.rs::inspect_stamp  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/graphics/wgpu/offscreen/mod.rs::OffscreenRenderSystem  # Deliberate: draws the reference images, in the SDK's tests.
+every_public_item_is_used crates/khora-infra/src/physics/khora/dynamic_tree.rs::DynamicTreeIterator  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/physics/khora/dynamic_tree.rs::get_user_data  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/physics/khora/dynamic_tree.rs::query_pairs  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/physics/khora/solver.rs::ImpulseSolver  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/ui/egui/overlay.rs::update_viewport_texture  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/ui/egui/shell.rs::last_status  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-infra/src/ui/egui/shell.rs::resolve_viewport_texture  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/asset_service/invalidation.rs::invalidate  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::cached_count  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::decode_requests  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::has_failed  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::load_raw  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/decoders/audio/wav.rs::WavDecoder  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/defaults.rs::open_loose_files  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/asset/pack_builder/mod.rs::with_progress  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/fs/replace_dir.rs::replace_dir_with  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/script/declarations.rs::is_orphaned  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/script/project_compiler.rs::compile_all  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/serialization.rs::CURRENT_SCENE_VERSION  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/serialization.rs::load_world  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/serialization.rs::replace_world  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/serialization.rs::save_world  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/serialization.rs::save_world_with  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/serialization.rs::saved_level  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-io/src/trust/quarantine.rs::release_strict  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/loading/family.rs::LOADING  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/render/forward_plus/gpu_resources.rs::is_initialized  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/render/shader_complexity.rs::ShaderComplexity  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/render/shader_complexity.rs::cost_multiplier  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/script/runtime.rs::add_program  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/script/runtime.rs::module_count  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/script/runtime.rs::pending_len  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-lanes/src/script/runtime.rs::weighted_instances  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/arena/persistent.rs::store_owned  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/bytecode/keys.rs::field_key  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/bytecode/keys.rs::state_key  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/bytecode/keys.rs::statement_key  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/bytecode/mod.rs::bind_local  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/bytecode/mod.rs::hide_locals  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/bytecode/mod.rs::reveal_locals  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/dispatch/mod.rs::handles  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/modules/loader.rs::MemoryLoader  # Deliberate: serves the scripts' tests their modules.
+every_public_item_is_used crates/khora-script/src/pipeline.rs::succeeded  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-script/src/vm/mod.rs::is_finished  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/engine/mod.rs::engine_hints  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/engine/mod.rs::game_world_mut  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/engine/mod.rs::set_engine_hint  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/engine/mod.rs::set_runtime  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/engine/readiness.rs::set_timeout  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_assets.rs::open_game_assets  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/loads.rs::file_load_game  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/loads.rs::load_game_without  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/loads.rs::reset_sections  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::add_asset  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::file_save_game  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::get_transform  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::spawn_camera  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::spawn_entity  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::take_save_outcome  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/game_world/mod.rs::update_transform  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/vessel.rs::with_scale  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-sdk/src/vessel.rs::with_transform  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::get_all_counters  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::get_all_gauges  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::get_namespace_metrics  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::increment_by  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::register_counter_with_labels  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::register_gauge  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::register_gauge_with_labels  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/metrics.rs::with_backend  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/storage/memory_backend.rs::get_stats  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/storage/memory_backend.rs::put_metrics  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-telemetry/src/storage/memory_backend.rs::remove_metrics_by_namespace  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/brand.rs::ACCENT  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/brand.rs::AMBER  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/brand.rs::LINE_STRONG  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/brand.rs::SILVER_DIM  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/brand.rs::VIOLET  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::RecordingUiBuilder  # Deliberate: the double the tools' widget tests draw on.
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::circles_filled  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::interact_ids  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::painted_text  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::rects_filled  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::text_family  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::used_fill  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_click  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_click_at  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_drag  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_hover  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_key  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_pixels_per_point  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_pointer  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_press  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_scroll  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/testing/mod.rs::with_viewport_image  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/chips.rs::kbd_chip  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/fields.rs::axis_field  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/fields.rs::property_row  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/indicators.rs::health_bar  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/mod.rs::on_primary  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/nav.rs::breadcrumb  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/nav.rs::selectable_row  # Unsorted: only tests name it
+every_public_item_is_used crates/khora-tool-ui/src/widgets/paint.rs::hairline_v  # Unsorted: only tests name it

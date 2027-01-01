@@ -18,16 +18,11 @@
 //! it refuses a behavior's state — while the behaviors and components of the
 //! same module attach.
 
-use std::path::PathBuf;
-
 use khora_sdk::khora_core::script::ScriptValue;
 use khora_sdk::prelude::ecs::Transform;
-use khora_sdk::{DeclaredComponentError, GameWorld};
+use khora_sdk::DeclaredComponentError;
 
-use khora_io::script::declarations::{apply_declarations, DeclaredComponents};
-use khora_io::script::project_compiler::ProjectCompiler;
-
-const MODULE: &str = "clock.erg";
+use crate::rig::world_declaring;
 
 /// A system beside a behavior and a component, in one module.
 const CLOCK: &str = "component Loot { int value = 1; }
@@ -37,48 +32,15 @@ const CLOCK: &str = "component Loot { int value = 1; }
                          void Update(float dt) { ticks += 1; }
                      }";
 
-/// A fresh directory holding `scripts/clock.erg`.
-fn scripts_with_clock() -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "khora-sdk-system-components-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos())
-    ));
-    let scripts = root.join("scripts");
-    std::fs::create_dir_all(&scripts).expect("a scratch script directory");
-    std::fs::write(scripts.join(MODULE), CLOCK).expect("the script is written");
-    root
-}
-
-/// A game world knowing what `clock.erg` declares, as the engine registers
-/// it from the initial load.
-fn world_declaring_clock() -> GameWorld {
-    let root = scripts_with_clock();
-    let compiled = ProjectCompiler::default().compile_all(&root.join("scripts"));
-    assert_eq!(compiled.reloads.len(), 1, "`{MODULE}` compiles");
-    let mut world = GameWorld::new();
-    let report = apply_declarations(
-        world.inner_world_mut(),
-        &mut DeclaredComponents::default(),
-        &compiled.declarations,
-    );
-    let _ = std::fs::remove_dir_all(&root);
-    for name in ["Clock", "Clock#state", "Guard", "Loot"] {
-        assert!(
-            report.registered.contains(&name.to_owned()),
-            "`{name}` is registered: {report:?}"
-        );
-    }
-    world
-}
-
 /// **A system's component and its state are refused by name**, while the
 /// module's behavior and component attach.
 #[test]
 fn a_systems_component_and_state_are_not_a_games_to_attach() {
-    let mut world = world_declaring_clock();
+    let mut world = world_declaring("clock.erg", CLOCK);
+    for name in ["Clock", "Clock#state", "Guard", "Loot"] {
+        let key = world.inner_world().components().key_named(name);
+        assert!(key.is_some(), "the premise: `{name}` is registered");
+    }
     let entity = world.spawn(Transform::identity());
 
     for name in ["Clock", "Clock#state"] {

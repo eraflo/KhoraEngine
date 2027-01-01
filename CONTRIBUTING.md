@@ -66,7 +66,7 @@ Direct code contributions are welcome, but given the architectural nature of the
 
 ### Pull Request Process
 
-1.  Ensure any new code adheres to our coding standards by running `cargo xtask all`.
+1.  Ensure any new code adheres to our coding standards by running `cargo gate`.
 2.  Update the documentation (the book in `docs/src` for concepts, `rustdoc` comments for API) with any relevant changes.
 3.  Open a pull request and link it to the relevant issue.
 

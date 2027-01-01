@@ -193,9 +193,9 @@ fn named_by_reads_the_index() {
         CpuTexture, SampleCount, TextureDimension, TextureFormat, TextureUsage,
     };
     use khora_core::renderer::GraphicsDevice;
+    use khora_testkit::FakeGpu;
 
     use crate::assets::SharedNamedIndex;
-    use crate::gpu::tests::device::RecordingDevice;
     use crate::residency::{ImageOnGpu, UiImageRect};
     use crate::ui::{UiImage, UiImageAtlas};
 
@@ -210,7 +210,7 @@ fn named_by_reads_the_index() {
         .insert(Arc::new(UiImageAtlas::with_size(64)));
     runtime
         .backends
-        .insert(Arc::new(RecordingDevice::default()) as Arc<dyn GraphicsDevice>);
+        .insert(Arc::new(FakeGpu::new()) as Arc<dyn GraphicsDevice>);
     free_unnamed_at_once(&mut runtime);
     for uuid in [badge, wall] {
         store

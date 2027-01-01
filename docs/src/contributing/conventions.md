@@ -35,20 +35,22 @@ Decide where things go before writing any code, test or doc:
 11. Reread the docs of what you changed: no parameter that is gone.
 12. Keep one home per fact: name the `LABEL` const, never repeat its string; a
     design goes to the book.
-13. Give every new public function a unit test (`#[cfg(test)]`), not only an
-    integration test.
+13. Make an item public only for code outside the tests that uses it; what only
+    its crate uses is `pub(crate)`. An item kept for a use to come is listed
+    with that use in `xtask/tests/layout_allow.txt`.
 14. Put a test in the test file of the module it pins, named by the behaviour it
     pins.
-15. Add every new public `khora_core` item to the public-paths guard
-    (`crates/khora-core/tests/public_paths/`).
+15. Test with the doubles of `khora-testkit`: a fake GPU and a fake pipeline
+    system that record what they are asked and can refuse it.
 16. Update the book (`docs/src/`) in the same change when a name or behaviour it
     describes changes.
 
-Before reporting a change, run both and leave them clean:
+Before reporting a change, run this and leave it clean. It reads what differs
+from the last commit, and checks its format, these conventions, clippy, the docs
+and the tests of the packages changed:
 
 ```sh
-cargo xtask lint-file <every .rs file touched>
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
+cargo xtask check
 ```
 
 ## Math

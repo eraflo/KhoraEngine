@@ -20,36 +20,12 @@
 //! site or restarted, each value reaches the parameter it was named for —
 //! never its neighbour's.
 
-use khora_core::script::{FrozenMachine, PendingBody};
+use crate::support::{build, every_cut, finish, fresh_store, start};
+use khora_core::script::PendingBody;
 use khora_script::vm::{resume, ResumeTier, Suspension};
-use khora_script::{Host, Machine, Program, Run, Value};
+use khora_script::{Host, Program, Run, Value};
 
-use super::{build, finish, Instance};
-use crate::support::fresh_store;
-
-/// Every cut a run of `F` takes for each fuel slice from one up, frozen.
-fn every_cut(program: &Program) -> Vec<(u64, FrozenMachine)> {
-    let mut whole = Machine::new(program, "F", &[]).expect("F exists");
-    let (_, cost) = whole.run_counting(program, &mut Host::new(), u64::MAX);
-    let mut cuts = Vec::new();
-    for slice in 1..=cost {
-        let mut machine = Machine::new(program, "F", &[]).expect("F exists");
-        let mut host = Host::new();
-        loop {
-            match machine.run(program, &mut host, slice) {
-                Run::Completed => break,
-                Run::Suspended(Suspension::OutOfFuel) => cuts.push((
-                    slice,
-                    machine
-                        .freeze(program, PendingBody::Update)
-                        .expect("a machine of its program freezes"),
-                )),
-                other => panic!("slice {slice}: {other:?}"),
-            }
-        }
-    }
-    cuts
-}
+use super::Instance;
 
 /// **Out of fuel, anywhere in the call.** `F` calls `Pair(b: Two(), a:
 /// Three())`: `b` is evaluated first, and held while `a` is. Cut at every
@@ -137,7 +113,7 @@ fn a_frame_awaiting_in_a_labelled_call_resumes_into_reordered_parameters_without
     let edited = striking("int times, int damage");
 
     let mut host = Host::new().with_fields(fresh_store(&original, "Guard"));
-    let mut machine = Machine::new(&original, "Guard.Go", &[]).expect("Go");
+    let mut machine = start(&original, "Guard.Go", &[]);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting),
@@ -149,12 +125,12 @@ fn a_frame_awaiting_in_a_labelled_call_resumes_into_reordered_parameters_without
         .expect("a machine of its program freezes");
     assert_eq!(frozen.frames.len(), 2, "stopped inside the call");
 
-    let (machine, tier) = resume(&frozen, original.fingerprint(), &edited)
+    let (mut machine, tier) = resume(&frozen, original.fingerprint(), &edited)
         .unwrap_or_else(|abandoned| panic!("abandoned {abandoned:?}"));
     assert_ne!(tier, ResumeTier::Exact, "the program changed");
 
     let mut guard = Instance::of(&edited, "Guard");
-    finish(machine, &edited, &mut guard.host);
+    finish(&mut machine, &edited, &mut guard.host).unwrap();
     assert_eq!(
         guard.field("landed"),
         Value::Int(32),

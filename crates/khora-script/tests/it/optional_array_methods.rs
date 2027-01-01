@@ -19,36 +19,8 @@
 //! compile: the call changes the array when there is one, and does nothing
 //! when there is none.
 
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Diagnostic, Host};
-
-/// The checker's and the compiler's diagnostics for `source`.
-fn diagnostics(source: &str) -> (Vec<String>, Vec<String>, Program) {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    let compiled = compile(&parsed.module);
-    let messages = |list: &[Diagnostic]| {
-        list.iter()
-            .map(|diagnostic| diagnostic.message.clone())
-            .collect::<Vec<_>>()
-    };
-    (
-        messages(&checked.diagnostics),
-        messages(&compiled.diagnostics),
-        compiled.program,
-    )
-}
-
-fn run(program: &Program, function: &str) -> Value {
-    let mut machine = Machine::new(program, function, &[]).expect("the function exists");
-    match machine.run(program, &mut Host::new(), u64::MAX) {
-        Run::Completed => machine.result(),
-        other => panic!("`{function}`: {other:?}"),
-    }
-}
+use crate::support::{build, run};
+use khora_script::vm::Value;
 
 /// **A method called through `?.` that the checker accepts compiles, and
 /// runs on the array when there is one.** `ys?.Push(2)` on `[1]` makes two
@@ -70,15 +42,7 @@ fn push_and_remove_at_through_a_question_dot_compile_when_the_checker_accepts_th
                       int[] zs = xs ?? [7, 7, 7];
                       return zs.Length;
                   }";
-    let (checker, compiler, program) = diagnostics(source);
-    assert!(
-        checker.is_empty(),
-        "the premise: the checker accepts `?.Push` and `?.RemoveAt` on `int[]?`: {checker:?}"
-    );
-    assert!(
-        compiler.is_empty(),
-        "the checker accepted the program, the compiler refused it: {compiler:?}"
-    );
-    assert_eq!(run(&program, "Present"), Value::Int(22));
-    assert_eq!(run(&program, "Absent"), Value::Int(3));
+    let program = build(source);
+    assert_eq!(run(&program, "Present", &[]), Value::Int(22));
+    assert_eq!(run(&program, "Absent", &[]), Value::Int(3));
 }

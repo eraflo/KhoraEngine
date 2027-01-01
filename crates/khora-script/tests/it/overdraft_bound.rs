@@ -21,44 +21,8 @@
 //! every other operation, however large, either fits in the bound or is a
 //! place the run stops before.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Machine, Program, Run};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
+use crate::support::{build, instance, ints, start_member};
+use khora_script::vm::Run;
 
 /// **No run spends more than its fuel plus the overdraft bound, unless it
 /// started at a sized operation.** A guard holds a ten-by-hundred grid as its
@@ -88,10 +52,8 @@ fn no_run_spends_past_its_fuel_more_than_the_overdraft_bound() {
     for member in ["Put", "Go"] {
         let mut worst: Option<(u64, u64)> = None;
         for fuel in 1..=3_000u64 {
-            let mut host = instance(&program);
-            let function = resolve_member(&program, "Guard", member, &host)
-                .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-            let mut machine = Machine::new(&program, &function, &[]).expect("the member exists");
+            let mut host = instance(&program, "Guard");
+            let mut machine = start_member(&program, "Guard", member, &[], &host);
             let (run, spent) = machine.run_counting(&program, &mut host, fuel);
             assert!(
                 !matches!(run, Run::Faulted(_)),

@@ -14,32 +14,11 @@
 
 //! A saved boundary value converted into a slot of a declared struct type.
 
+use crate::support::{build, record};
 use khora_core::script::ScriptValue;
 use khora_script::arena::Owned;
 use khora_script::bridge::to_owned_as;
-use khora_script::vm::{Program, Value};
-use khora_script::{check, compile, lex, parse};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-fn record(fields: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        fields
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
+use khora_script::vm::Value;
 
 const PAIR: &str = "struct Pair { int a; float f = 1.5; Entity? who = null; }
                     fn int G() { return 0; }";

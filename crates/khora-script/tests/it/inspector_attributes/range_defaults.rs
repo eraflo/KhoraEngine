@@ -16,7 +16,8 @@
 //! in two units, a bound at `f32` precision, a default inside a nested shape,
 //! and a field written with no default at all.
 
-use super::{build, refused_at, HOSTS};
+use super::HOSTS;
+use crate::support::{build, refused_at, refused_saying, said};
 
 /// **The same duration written in two units lies at the bound it equals**:
 /// `3000ms` is `3s`, `1500ms` is `1.5s`, `0.7s` is `700ms` — a default
@@ -130,11 +131,7 @@ fn a_nested_default_is_refused_in_an_arrays_words() {
             &["the default holds `500`"],
         );
         let source = host("[Range(0, 10)] int[][] grid = [[500], [other]];");
-        let refusal = super::refused_saying(&source, &["constant"]);
-        assert!(
-            !super::said(&refusal).contains("outside"),
-            "{}",
-            super::said(&refusal)
-        );
+        let refusal = refused_saying(&source, &["constant"]);
+        assert!(!said(&refusal).contains("outside"), "{}", said(&refusal));
     }
 }

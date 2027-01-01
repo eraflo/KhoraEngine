@@ -21,71 +21,8 @@
 //! in the behavior's layout, `schedule`, which the script lane reads: the
 //! budget in seconds, the rate in hertz.
 
+use crate::support::{build, refused_saying, said, underlined};
 use khora_script::vm::{Program, Schedule};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, MemoryLoader};
-
-fn compile(source: &str) -> CompileOutcome {
-    compile_module(&MemoryLoader::new().with("main.erg", source), "main.erg")
-}
-
-fn errors(result: &CompileOutcome) -> Vec<&Diagnostic> {
-    result.diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-/// What a diagnostic tells the author: its line and its note.
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn build(source: &str) -> Program {
-    let result = compile(source);
-    let found: Vec<String> = errors(&result).into_iter().map(said).collect();
-    assert!(found.is_empty(), "should compile:\n{source}\n{found:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// What `diagnostic` underlines in `source`.
-fn underlined<'s>(source: &'s str, diagnostic: &Diagnostic) -> &'s str {
-    source
-        .get(diagnostic.span.start as usize..diagnostic.span.end as usize)
-        .unwrap_or("<out of the file>")
-}
-
-/// Whether `text` holds `fragment`, compared without case; a fragment may
-/// list `|`-separated alternatives, one of which must be there.
-fn holds(text: &str, fragment: &str) -> bool {
-    let text = text.to_lowercase();
-    fragment
-        .split('|')
-        .any(|alternative| text.contains(&alternative.to_lowercase()))
-}
-
-/// The refusal of `source` saying every one of `fragments`; panics when it
-/// compiles or when no error says them all.
-fn refused_saying(source: &str, fragments: &[&str]) -> Diagnostic {
-    let result = compile(source);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{source}"
-    );
-    errors(&result)
-        .into_iter()
-        .find(|d| fragments.iter().all(|fragment| holds(&said(d), fragment)))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal of\n{source}\nsaying {fragments:?}; got {:?}",
-                errors(&result)
-                    .into_iter()
-                    .map(|d| format!("{} @ {:?}", said(d), underlined(source, d)))
-                    .collect::<Vec<_>>()
-            )
-        })
-}
 
 /// `<attributes> behavior Guard { … }`, a behavior with a field and an
 /// `Update`, so the attributes are all a refusal can be about.

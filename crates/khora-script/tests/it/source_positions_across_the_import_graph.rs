@@ -19,15 +19,8 @@
 //! offset changes nothing a running program observes — its code and
 //! fingerprints are those of the module at offset zero.
 
-use khora_script::{compile_module, CompileOutcome, MemoryLoader};
-
-fn compile(modules: &[(&str, &str)], entry: &str) -> CompileOutcome {
-    let mut loader = MemoryLoader::new();
-    for &(path, source) in modules {
-        loader = loader.with(path, source);
-    }
-    compile_module(&loader, entry)
-}
+use crate::support::compile_modules;
+use khora_script::CompileOutcome;
 
 /// The module and line each error of `outcome` is located at.
 fn errors_at(outcome: &CompileOutcome) -> Vec<(String, u32)> {
@@ -49,7 +42,7 @@ fn errors_at(outcome: &CompileOutcome) -> Vec<(String, u32)> {
 /// once, located in it.
 #[test]
 fn a_module_imported_through_two_paths_is_located_once() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("shared.erg", "fn float S() {\n    return Abs(true);\n}\n"),
             ("left.erg", "import \"shared.erg\";\nfn void L() { }\n"),
@@ -70,7 +63,7 @@ fn a_module_imported_through_two_paths_is_located_once() {
 /// at the start of the module placed after it.
 #[test]
 fn an_error_at_the_end_of_an_imported_module_is_located_in_it() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("unclosed.erg", "fn void U() {\n    var x = 1;\n"),
             ("after.erg", "fn void A() { }\n"),
@@ -95,7 +88,7 @@ fn an_error_at_the_end_of_an_imported_module_is_located_in_it() {
 /// **A bad entry path is located nowhere**: no module was read.
 #[test]
 fn a_bad_entry_path_is_located_nowhere() {
-    let outcome = compile(&[], "../outside.erg");
+    let outcome = compile_modules(&[], "../outside.erg");
 
     assert!(!outcome.succeeded());
     assert!(
@@ -115,17 +108,14 @@ fn a_bad_entry_path_is_located_nowhere() {
 #[test]
 fn a_module_placed_further_along_compiles_to_the_same_function() {
     let helper = "fn int Count(int n) {\n    var total = 0;\n    for (var i = 0; i < n; i += 1) { total += i; }\n    return total;\n}\n";
-    let alone = compile(&[("helper.erg", helper)], "helper.erg");
-    let imported = compile(
-        &[
+    let alone = compile_modules(&[("helper.erg", helper)], "helper.erg");
+    let imported = compile_modules(&[
             ("helper.erg", helper),
             (
                 "main.erg",
                 "// a long preamble, so the helper sits well past offset zero\nimport \"helper.erg\";\nfn int Main() { return Count(3); }\n",
             ),
-        ],
-        "main.erg",
-    );
+        ], "main.erg");
 
     let alone = alone.program.expect("compiles alone");
     let imported = imported.program.expect("compiles imported");

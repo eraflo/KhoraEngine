@@ -19,39 +19,17 @@
 //! runs and charges, past its budget if it must; that overdraft is bounded by
 //! the program's costliest stretch, so the DCC's budget still holds.
 
+use crate::support::{build, run_sliced, start};
 use khora_core::script::PendingBody;
 use khora_script::vm::{SiteKind, Suspension};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host, Machine, Program, Run, Value};
-
-/// A call costing far more than an instruction, so a stretch holding it is
-/// the program's costliest.
-#[ergon_fn(name = "SafepointWall", cost = 40)]
-fn safepoint_wall() -> i64 {
-    1
-}
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use khora_script::{Host, Program, Run, Value};
 
 /// Loops, calls, long statements, and a native in the middle of one.
 const BUSY: &str = "fn int Sum(int a, int b) { int s = a + b; return s; }
                     fn int F() {
                         int total = 0;
                         for (int i = 0; i < 4; i = i + 1) {
-                            total = total + Sum(i, i * 2) * 3 - Sum(1, 2) + SafepointWall();
+                            total = total + Sum(i, i * 2) * 3 - Sum(1, 2) + Wall();
                         }
                         int k = 0;
                         while (k < 3) {
@@ -61,14 +39,6 @@ const BUSY: &str = "fn int Sum(int a, int b) { int s = a + b; return s; }
                         return total;
                     }";
 
-/// What `F` returns, and what it costs, run in one go.
-fn uninterrupted(program: &Program) -> (Value, u64) {
-    let mut machine = Machine::new(program, "F", &[]).expect("F exists");
-    let (run, cost) = machine.run_counting(program, &mut Host::new(), u64::MAX);
-    assert_eq!(run, Run::Completed);
-    (machine.result(), cost)
-}
-
 /// **Where a run stops for fuel.** For every slice from one to the whole
 /// run's cost, every suspension leaves the innermost frame at a site of its
 /// function that is an entry, a statement's start, a loop's head or a call's
@@ -76,10 +46,10 @@ fn uninterrupted(program: &Program) -> (Value, u64) {
 #[test]
 fn fuel_runs_out_only_at_safepoints() {
     let program = build(BUSY);
-    let (expected, cost) = uninterrupted(&program);
+    let (expected, cost) = run_sliced(&program, "F", &[], u64::MAX);
 
     for slice in 1..=cost {
-        let mut machine = Machine::new(&program, "F", &[]).expect("F exists");
+        let mut machine = start(&program, "F", &[]);
         let mut host = Host::new();
         let mut cuts = 0;
         loop {
@@ -125,7 +95,7 @@ fn fuel_runs_out_only_at_safepoints() {
 #[test]
 fn a_run_never_overdraws_more_than_the_programs_longest_stretch() {
     let program = build(BUSY);
-    let (_, cost) = uninterrupted(&program);
+    let (_, cost) = run_sliced(&program, "F", &[], u64::MAX);
     let longest = program.max_overdraft();
     assert!(
         longest >= 40,
@@ -137,7 +107,7 @@ fn a_run_never_overdraws_more_than_the_programs_longest_stretch() {
     );
 
     for slice in 1..=cost {
-        let mut machine = Machine::new(&program, "F", &[]).expect("F exists");
+        let mut machine = start(&program, "F", &[]);
         let mut host = Host::new();
         let mut total = 0;
         loop {
@@ -165,12 +135,12 @@ fn a_run_never_overdraws_more_than_the_programs_longest_stretch() {
 fn a_slice_smaller_than_a_stretch_still_makes_progress() {
     let program = build(
         "fn int F() {
-             int a = SafepointWall();
-             int b = SafepointWall();
+             int a = Wall();
+             int b = Wall();
              return a + b;
          }",
     );
-    let mut machine = Machine::new(&program, "F", &[]).expect("F exists");
+    let mut machine = start(&program, "F", &[]);
     let mut host = Host::new();
 
     let (run, spent) = machine.run_counting(&program, &mut host, 1);
@@ -244,7 +214,7 @@ fn a_hand_built_loop_stops_at_its_backward_jump() {
         ..Program::default()
     };
 
-    let mut machine = Machine::new(&program, "Count", &[]).expect("Count exists");
+    let mut machine = start(&program, "Count", &[]);
     let (run, spent) = machine.run_counting(&program, &mut Host::new(), 100);
 
     assert_eq!(run, Run::Suspended(Suspension::OutOfFuel));

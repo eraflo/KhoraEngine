@@ -33,16 +33,16 @@ use khora_data::residency::UiImageRect;
 use khora_data::ui::components::{UiImage, UiTransform};
 use khora_data::ui::UiImageAtlas;
 use khora_data::{AssetEviction, AssetStore};
+use khora_testkit::{FakeGpu, GpuKind};
 
-use super::upload_log::UploadLog;
-use super::{decoded, free_unnamed_at_once, run_system, SIDE, SMALL_ATLAS};
+use super::{decoded, free_unnamed_at_once, run_system, texels, SIDE, SMALL_ATLAS};
 
 /// The UI images of one test: shown on entities of their own, placed by the
 /// `image_on_gpu` residency, their rects released by the eviction at the
 /// maintenance that ends each frame.
 pub(super) struct UiImages {
     pub(super) store: AssetStore,
-    pub(super) device: Arc<UploadLog>,
+    pub(super) device: FakeGpu,
     pub(super) runtime: Runtime,
     pub(super) world: World,
     /// The side of the atlas, in pixels.
@@ -61,7 +61,7 @@ impl UiImages {
     /// The residency over an atlas `size` pixels square.
     pub(super) fn with_atlas(size: u32) -> Self {
         let store = AssetStore::new();
-        let device = Arc::new(UploadLog::default());
+        let device = FakeGpu::new();
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
         runtime
@@ -73,7 +73,7 @@ impl UiImages {
         free_unnamed_at_once(&mut runtime);
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         Self {
             store,
             device,
@@ -214,16 +214,13 @@ impl UiImages {
 
     /// How many atlas pages were made: the device makes no other texture.
     pub(super) fn pages_made(&self) -> usize {
-        self.device.textures().len()
+        self.device.made_of(GpuKind::Texture).len()
     }
 
     /// The texture of the live page: the last page made.
     pub(super) fn live_page(&self) -> TextureId {
-        *self
-            .device
-            .textures()
-            .last()
-            .expect("an atlas page was made")
+        let pages = self.device.made_of(GpuKind::Texture);
+        TextureId(pages.last().expect("an atlas page was made").id)
     }
 
     /// Where `copy`'s rect starts in its page, in texels.
@@ -258,9 +255,8 @@ impl UiImages {
         let copy = self
             .rect_of(image)
             .unwrap_or_else(|| panic!("{what}: the image has a rect"));
-        let texels =
-            self.device
-                .texels(self.live_page(), self.origin_of(copy), self.extent_of(copy));
+        let (origin, size) = (self.origin_of(copy), self.extent_of(copy));
+        let texels = texels::held(&self.device, self.live_page(), origin, size);
         assert!(!texels.is_empty(), "{what}: its rect is empty");
         assert!(
             texels.iter().all(|byte| *byte == fill),

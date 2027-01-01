@@ -26,6 +26,7 @@ use khora_core::sync::LockExt;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+use crate::rig::{boot, resource, App};
 use khora_agents::registered_agent::{registered_agents, RegisteredAgent};
 use khora_sdk::khora_core::agent::gorna::{AgentId, StrategyId};
 use khora_sdk::khora_core::agent::{Agent, AgentImportance, ExecutionPhase};
@@ -41,11 +42,8 @@ use khora_sdk::khora_core::lane::LaneError;
 use khora_sdk::khora_core::lane::{Lane, LaneReport};
 use khora_sdk::khora_core::renderer::GraphicsDevice;
 use khora_sdk::Activation;
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-use crate::render_doubles::QueueLog;
+use khora_sdk::{EngineCore, Runtime};
+use khora_testkit::FakeGpu;
 
 // ─── The probe family ───────────────────────────────────────────────────────
 
@@ -236,23 +234,8 @@ khora_sdk::inventory::submit! {
 
 // ─── The app ────────────────────────────────────────────────────────────────
 
-/// A game registering no agent of its own.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// The agents `engine` registers in `phase`.
-fn agents_in(engine: &EngineCore<Game>, phase: ExecutionPhase) -> Vec<AgentId> {
+fn agents_in(engine: &EngineCore<App>, phase: ExecutionPhase) -> Vec<AgentId> {
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock().expect("the registry lock");
     registry
@@ -269,8 +252,7 @@ fn agents_in(engine: &EngineCore<Game>, phase: ExecutionPhase) -> Vec<AgentId> {
 /// registration names.
 #[test]
 fn bootstrap_registers_one_lane_agent_per_collected_registration() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let output = agents_in(&engine, ExecutionPhase::OUTPUT);
     assert!(
@@ -289,8 +271,7 @@ fn bootstrap_registers_one_lane_agent_per_collected_registration() {
 /// families. It runs in `TRANSFORM`, and it is the one agent named `script`.
 #[test]
 fn the_script_family_boots_as_a_lane_agent_from_its_registration() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let transform = agents_in(&engine, ExecutionPhase::TRANSFORM);
     let named_script = transform
@@ -344,14 +325,8 @@ fn the_script_family_boots_as_a_lane_agent_from_its_registration() {
 /// through `register_agent!` can.
 #[test]
 fn a_linked_family_is_known_to_the_engines_activation() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
-    let activation = engine
-        .runtime()
-        .resources
-        .get::<Arc<Activation>>()
-        .cloned()
-        .expect("the bootstrap publishes the engine's activation");
+    let engine = boot(App::idle(), Runtime::new());
+    let activation = resource::<Arc<Activation>>(engine.runtime());
 
     assert!(activation.is_active(AgentId::new("ecs")), "on at boot");
     assert_eq!(activation.deactivate(AgentId::new("ecs")), Ok(()));
@@ -364,14 +339,13 @@ fn a_linked_family_is_known_to_the_engines_activation() {
 /// shut down exactly once, and handed the engine's own graphics device.
 #[test]
 fn engine_shutdown_releases_every_lane() {
-    let device = Arc::new(QueueLog::default());
+    let device = Arc::new(FakeGpu::new());
     let mut runtime = Runtime::new();
     runtime
         .backends
         .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
     let ours = address(device.as_ref());
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, runtime);
+    let mut engine = boot(App::idle(), runtime);
 
     engine.shutdown();
 
@@ -393,7 +367,7 @@ fn engine_shutdown_releases_every_lane() {
 // ─── The device's capabilities ──────────────────────────────────────────────
 
 /// The strategies the probe family's agent offers in `engine`.
-fn probe_menu(engine: &EngineCore<Game>) -> Vec<StrategyId> {
+fn probe_menu(engine: &EngineCore<App>) -> Vec<StrategyId> {
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock().expect("the registry lock");
     let probe = registry
@@ -423,37 +397,32 @@ fn probe_menu(engine: &EngineCore<Game>) -> Vec<StrategyId> {
 /// menu; over a device that has none, or with no device at all, it leaves it.
 #[test]
 fn boot_reads_the_device_caps_from_the_installed_device() {
-    let with_storage = Arc::new(QueueLog::with_caps(DeviceCaps {
-        storage_buffers: true,
-        ..DeviceCaps::default()
-    }));
+    let mut with_storage = FakeGpu::new();
+    with_storage.caps.storage_buffers = true;
     let mut runtime = Runtime::new();
     runtime
         .backends
-        .insert(with_storage as Arc<dyn GraphicsDevice>);
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, runtime);
+        .insert(Arc::new(with_storage) as Arc<dyn GraphicsDevice>);
+    let engine = boot(App::idle(), runtime);
     let menu = probe_menu(&engine);
     assert!(
         menu.contains(&StrategyId::HighPerformance),
         "a device with storage buffers keeps the storage lane: {menu:?}"
     );
 
-    let without_storage = Arc::new(QueueLog::default());
+    let without_storage = Arc::new(FakeGpu::new());
     let mut runtime = Runtime::new();
     runtime
         .backends
         .insert(without_storage as Arc<dyn GraphicsDevice>);
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, runtime);
+    let engine = boot(App::idle(), runtime);
     let menu = probe_menu(&engine);
     assert!(
         !menu.contains(&StrategyId::HighPerformance),
         "a device without storage buffers drops the storage lane: {menu:?}"
     );
 
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
     let menu = probe_menu(&engine);
     assert!(
         !menu.contains(&StrategyId::HighPerformance),
@@ -473,8 +442,7 @@ fn boot_reads_the_device_caps_from_the_installed_device() {
 /// its crate.
 #[test]
 fn boot_records_each_agents_origin() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock().expect("the registry lock");
@@ -528,37 +496,24 @@ impl khora_sdk::khora_core::agent::Agent for Squatter {
 /// The squatter the app registered, kept in the runtime so a test finds it.
 struct Squatting(Arc<Mutex<dyn khora_sdk::khora_core::agent::Agent>>);
 
-/// A game whose `provide` registers an agent under the probe family's id,
-/// through the agent registry the engine publishes in the runtime.
-struct SquattingGame;
-
-impl PhaseProvider for SquattingGame {}
-impl EngineApp for SquattingGame {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
+/// Registers a squatter under the probe family's id, through the agent registry the engine
+/// publishes in the runtime an app's `provide` fills.
+fn squat(runtime: &mut Runtime) {
+    let squatter: Arc<Mutex<dyn khora_sdk::khora_core::agent::Agent>> =
+        Arc::new(Mutex::new(Squatter {
+            place: Arc::new(Mutex::new(khora_sdk::khora_core::agent::Place::new(
+                AgentId::new("ecs"),
+            ))),
+        }));
+    if let Some(registry) = runtime
+        .resources
+        .get::<Arc<Mutex<khora_sdk::AgentRegistry>>>()
+    {
+        registry
+            .lock_recovered()
+            .register(Arc::clone(&squatter), 1.0);
     }
-    fn new() -> Self {
-        SquattingGame
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        let squatter: Arc<Mutex<dyn khora_sdk::khora_core::agent::Agent>> =
-            Arc::new(Mutex::new(Squatter {
-                place: Arc::new(Mutex::new(khora_sdk::khora_core::agent::Place::new(
-                    AgentId::new("ecs"),
-                ))),
-            }));
-        if let Some(registry) = runtime
-            .resources
-            .get::<Arc<Mutex<khora_sdk::AgentRegistry>>>()
-        {
-            registry
-                .lock_recovered()
-                .register(Arc::clone(&squatter), 1.0);
-        }
-        runtime.resources.insert(Squatting(squatter));
-    }
+    runtime.resources.insert(Squatting(squatter));
 }
 
 /// **A checked family never boots without its agent.** The registry keeps
@@ -569,8 +524,7 @@ impl EngineApp for SquattingGame {
 #[test]
 fn a_family_whose_agent_id_an_app_took_refuses_to_boot() {
     let booted = std::panic::catch_unwind(|| {
-        let mut engine = EngineCore::<SquattingGame>::new();
-        engine.bootstrap(SquattingGame, Runtime::new());
+        let engine = boot(App::idle().providing(squat), Runtime::new());
         let squatter = Arc::clone(
             &engine
                 .runtime()

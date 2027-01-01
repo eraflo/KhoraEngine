@@ -20,35 +20,12 @@
 //! has the site, the frame is rebuilt there with the bound name carried as a
 //! local, and the body finishes as the edited code would.
 
+use crate::support::{build, finish, int_fields, resumed, start, try_run};
 use std::collections::BTreeSet;
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
 use khora_core::script::{FrozenMachine, PendingBody};
-use khora_script::arena::Persisted;
 use khora_script::vm::{resume, ResumeTier, SiteKind, Suspension};
-use khora_script::{check, compile, lex, parse, Function, Host, Machine, Program, Run, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 2,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use khora_script::{Function, Host, Program, Run, Value};
 
 /// `Guard`, with the same fields in every version, and `members`.
 fn guard(members: &str) -> Program {
@@ -68,18 +45,6 @@ fn guard(members: &str) -> Program {
     ))
 }
 
-/// Runs `machine` to the end, every `await` treated as elapsed.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return,
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
 /// `Guard.Attack(args)` of `original` stopped at its first `await` and
 /// frozen, resumed into `edited` on the same instance and run to its end:
 /// the frozen machine, the tier, and `(starts, landed, extra)` afterwards.
@@ -88,37 +53,10 @@ fn attack_resumed(
     edited: &Program,
     args: &[Value],
 ) -> (FrozenMachine, ResumeTier, [Option<i64>; 3]) {
-    let mut host = Host::new()
-        .with_fields(fresh_store(original, "Guard"))
-        .for_entity(SUBJECT);
-    let mut machine = Machine::new(original, "Guard.Attack", args).expect("Attack");
-    assert_eq!(
-        machine.run(original, &mut host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    host.awaiting = None;
-    let frozen = machine
-        .freeze(original, PendingBody::Sequence)
-        .expect("a machine of its program freezes");
-
-    let (mut machine, tier) = resume(&frozen, original.fingerprint(), edited)
-        .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
-    let mut host = Host::new()
-        .with_fields(host.fields.clone())
-        .for_entity(SUBJECT);
-    finish(&mut machine, edited, &mut host);
-
-    let layout = edited.layout("Guard").expect("a layout");
-    let field = |name: &str| match host.fields.get(layout.slot_of(name)?) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    };
-    (
-        frozen,
-        tier,
-        [field("starts"), field("landed"), field("extra")],
-    )
+    let attack = resumed(original, edited, "Guard.Attack", args);
+    let names = ["starts", "landed", "extra"];
+    let fields = int_fields(edited, "Guard", names, &attack.host);
+    (attack.frozen, attack.tier, fields)
 }
 
 /// The site the innermost frame of `frozen` stands at, in `program`.
@@ -326,19 +264,6 @@ fn match_arms_saying_the_same_thing_have_distinct_sites() {
 
 // ─── Any cut, rebuilt ───────────────────────────────────────────────────────
 
-/// Runs `machine` to its end in one go.
-fn result_of(mut machine: Machine, program: &Program) -> Result<Value, String> {
-    let mut host = Host::new();
-    for _ in 0..1000 {
-        match machine.run(program, &mut host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("still running after 1000 resumes".to_owned())
-}
-
 /// **Any cut, rebuilt, finishes as the edited code would.** For every fuel
 /// slice, every cut of a body with a `match` in a loop, an `if (var …)` with a
 /// `continue`, a `while (var …)` and a `break` is resumed into an edit of its
@@ -378,15 +303,15 @@ fn every_cut_through_control_flow_resumed_into_edited_code_finishes_with_the_edi
     };
     let original = build(&source("return total;"));
     let edited = build(&source("int bonus = 1000;\n return total + bonus;"));
-    let expected = result_of(Machine::new(&edited, "F", &[]).expect("F"), &edited);
+    let expected = try_run(&edited, "F", &[]);
     assert!(expected.is_ok(), "{expected:?}");
 
-    let mut whole = Machine::new(&original, "F", &[]).expect("F");
+    let mut whole = start(&original, "F", &[]);
     let (_, cost) = whole.run_counting(&original, &mut Host::new(), u64::MAX);
     let mut rebuilt = 0;
     let mut rebuilt_in_an_arm = 0;
     for slice in 1..=cost {
-        let mut machine = Machine::new(&original, "F", &[]).expect("F");
+        let mut machine = start(&original, "F", &[]);
         let mut host = Host::new();
         loop {
             match machine.run(&original, &mut host, slice) {
@@ -396,7 +321,7 @@ fn every_cut_through_control_flow_resumed_into_edited_code_finishes_with_the_edi
                         .freeze(&original, PendingBody::Update)
                         .unwrap_or_else(|| panic!("slice {slice}: a cut freezes"));
                     let sites: Vec<&String> = frozen.frames.iter().map(|f| &f.site).collect();
-                    let (resumed, tier) = resume(&frozen, original.fingerprint(), &edited)
+                    let (mut resumed, tier) = resume(&frozen, original.fingerprint(), &edited)
                         .unwrap_or_else(|why| panic!("slice {slice}: abandoned {why:?}"));
                     if tier == ResumeTier::Rebuilt {
                         rebuilt += 1;
@@ -405,7 +330,7 @@ fn every_cut_through_control_flow_resumed_into_edited_code_finishes_with_the_edi
                         }
                     }
                     assert_eq!(
-                        result_of(resumed, &edited),
+                        finish(&mut resumed, &edited, &mut Host::new()),
                         expected,
                         "slice {slice}, frozen at {sites:?}, resumed {tier:?}"
                     );

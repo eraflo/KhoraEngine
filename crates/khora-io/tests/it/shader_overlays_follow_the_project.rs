@@ -37,8 +37,7 @@ use khora_data::ecs::{DataSystemRegistration, World};
 use khora_io::asset::AssetWatch;
 use khora_io::systems::shader_hot_reload::{logical_name_for_shader_path, OverlaysSeen};
 use khora_io::trust::{ProjectTrust, ProjectTrustState};
-
-use super::restricted_problems::{RecordingPipelines, UnusedDevice};
+use khora_testkit::{FakeGpu, FakePipelines};
 
 /// How long the pump may take to reach what is awaited: a save goes through
 /// the OS's own thread.
@@ -126,17 +125,17 @@ struct Tool {
     watch: Arc<AssetWatch>,
     problems: Arc<Problems>,
     trust: Arc<ProjectTrustState>,
-    pipelines: Arc<RecordingPipelines>,
+    pipelines: Arc<FakePipelines>,
 }
 
 impl Tool {
     fn opening(project: &Project, trust: ProjectTrust) -> Self {
-        Tool::opening_with(project, trust, RecordingPipelines::default())
+        Tool::opening_with(project, trust, FakePipelines::default())
     }
 
     /// Opens `project` at `trust`, as [`Tool::opening`] does, with `pipelines`
     /// as the pipeline system.
-    fn opening_with(project: &Project, trust: ProjectTrust, pipelines: RecordingPipelines) -> Self {
+    fn opening_with(project: &Project, trust: ProjectTrust, pipelines: FakePipelines) -> Self {
         Tool::opening_through(AssetWatch::default(), project, trust, pipelines)
     }
 
@@ -144,7 +143,7 @@ impl Tool {
     /// that drops every change: the pump hears only the rescans.
     fn opening_dropping_every_change(project: &Project, trust: ProjectTrust) -> Self {
         let watch = AssetWatch::with_events_per_second(0);
-        Tool::opening_through(watch, project, trust, RecordingPipelines::default())
+        Tool::opening_through(watch, project, trust, FakePipelines::default())
     }
 
     /// Opens `project` at `trust` through `watch`, with `pipelines` as the
@@ -153,7 +152,7 @@ impl Tool {
         watch: AssetWatch,
         project: &Project,
         trust: ProjectTrust,
-        pipelines: RecordingPipelines,
+        pipelines: FakePipelines,
     ) -> Self {
         let watch = Arc::new(watch);
         watch.watch(&project.assets()).expect("watches the assets");
@@ -167,7 +166,7 @@ impl Tool {
         let pipelines = Arc::new(pipelines);
         let as_system: Arc<dyn PipelineSystem> = pipelines.clone();
         runtime.resources.insert(as_system);
-        let device: Arc<dyn GraphicsDevice> = Arc::new(UnusedDevice);
+        let device: Arc<dyn GraphicsDevice> = Arc::new(FakeGpu::new());
         runtime.backends.insert(device);
         std::thread::sleep(Duration::from_millis(150));
         Tool {
@@ -181,7 +180,7 @@ impl Tool {
 
     /// The overlays the pipeline system holds now.
     fn held(&self) -> BTreeMap<String, String> {
-        self.pipelines.held()
+        self.pipelines.held_overlays()
     }
 
     /// What the restricted mode lists as not run.
@@ -323,10 +322,10 @@ fn a_project_turned_restricted_drops_its_overlays() {
     );
 
     tool.trust.set(ProjectTrust::Restricted);
-    pump_until(&tool.runtime, || tool.pipelines.clears() > 0);
+    pump_until(&tool.runtime, || tool.pipelines.overlay_clears() > 0);
 
     assert!(
-        tool.pipelines.clears() > 0,
+        tool.pipelines.overlay_clears() > 0,
         "the overlays are cleared once the project is restricted"
     );
     assert!(
@@ -358,7 +357,7 @@ fn another_project_opened_drops_the_overlays_of_the_one_before() {
     });
 
     assert!(
-        tool.pipelines.clears() > 0,
+        tool.pipelines.overlay_clears() > 0,
         "the overlays are cleared when the watched roots change"
     );
     assert!(
@@ -567,7 +566,7 @@ fn the_pump_hands_over_only_the_modules_the_pipeline_system_composes() {
     let tool = Tool::opening_with(
         &project,
         ProjectTrust::Trusted,
-        RecordingPipelines::composing(&["khora::std::camera"]),
+        FakePipelines::composing(&["khora::std::camera"]),
     );
     let lib_module = module_of(lib);
     let probe_module = module_of(probe);

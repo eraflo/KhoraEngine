@@ -12,20 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The UI family, registered and booted as the engine boots it: one
-//! `LaneAgent` built from the registration the family submitted, checked
-//! against the runtime before the first frame.
-//!
-//! These replace the UI agent's own tests: its id, its phase, its importance,
-//! the one lane it held (by name and kind), the one strategy it offered, what
-//! it declared — the atlas it reads, never locks — and that it leaves the
-//! asset store to the residency. A frame drawn through the agent into the
-//! frame's target needs a `FrameContext` among the runtime's resources
-//! (built with `FrameContext::new()`); the lane's frames are
-//! `khora-lanes/tests/it/ui/`.
+//! The UI family's texts, shaped and rasterised into the glyph atlas its
+//! lane draws from. The lane's frames are `khora-lanes/tests/it/ui/`.
 
-pub mod fixtures;
-mod frames;
 mod glyphs_on_gpu;
-mod registration;
 mod text_layout;

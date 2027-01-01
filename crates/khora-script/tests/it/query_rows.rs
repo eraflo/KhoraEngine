@@ -20,22 +20,9 @@
 //! `return` leave a query as they leave any loop, the innermost one first. A
 //! query run again — inside another loop — takes its rows again.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use crate::support::{build_with_engine, crowd, instance, run_on, seeing};
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::{
-    ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, ProjectedComponent,
-    ScriptValue,
-};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{compile_module, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
+use khora_script::vm::{Program, Value};
 
 const ENGINE: &str = "
 component Health { int current; int max; }
@@ -43,107 +30,10 @@ component Regen { float rate; }
 component Dead { float since; }
 ";
 
-fn build(main: &str) -> Program {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    let result = compile_module(&loader, "main.erg");
-    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// A column of rows already converted.
-struct Rows(Vec<ScriptValue>);
-
-impl ColumnSnapshot for Rows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn read(&self, row: usize) -> ScriptValue {
-        self.0[row].clone()
-    }
-}
-
-fn struct_of(pairs: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
-fn projected(
-    name: &str,
-    holders: &[(u32, ScriptValue)],
-    default: ScriptValue,
-) -> ProjectedComponent {
-    let rows = holders.iter().map(|(_, row)| row.clone()).collect();
-    let index: HashMap<EntityId, (u32, u32)> = holders
-        .iter()
-        .enumerate()
-        .map(|(row, (index, _))| {
-            (
-                EntityId {
-                    index: *index,
-                    generation: 1,
-                },
-                (0, row as u32),
-            )
-        })
-        .collect();
-    ProjectedComponent::new(
-        ComponentName::new(name),
-        vec![Box::new(Rows(rows))],
-        index,
-        Some(default),
-    )
-}
-
-/// Entities 10, 20, … 70 hold `Health` with `current` 1 … 7 and `Regen`;
-/// entity 40 is `Dead`, so `without Dead` sweeps 1, 2, 3, 5, 6, 7.
-fn projection() -> ComponentProjection {
-    let health = |current: i64| {
-        struct_of(&[
-            ("current", ScriptValue::Int(current)),
-            ("max", ScriptValue::Int(10)),
-        ])
-    };
-    let regen = struct_of(&[("rate", ScriptValue::Float(1.0))]);
-    let dead = struct_of(&[("since", ScriptValue::Float(0.0))]);
-    let holders: Vec<(u32, ScriptValue)> = [7, 3, 1, 6, 4, 2, 5]
-        .into_iter()
-        .map(|n| (n * 10, health(i64::from(n))))
-        .collect();
-    let regens: Vec<(u32, ScriptValue)> = [5, 1, 7, 2, 6, 3, 4]
-        .into_iter()
-        .map(|n| (n * 10, regen.clone()))
-        .collect();
-    ComponentProjection::new(vec![
-        projected("Health", &holders, health(100)),
-        projected("Regen", &regens, regen.clone()),
-        projected("Dead", &[(40, dead.clone())], dead),
-    ])
-}
-
 /// Runs `Census.<function>` whole on a fresh instance, returning its result.
 fn run(program: &Program, function: &str) -> Value {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Census"))
-        .for_entity(SUBJECT);
-    host.components = FrameComponents::new(Arc::new(projection()));
-    let name = format!("Census.{function}");
-    let mut machine = Machine::new(program, &name, &[]).expect("the function exists");
-    assert_eq!(
-        machine.run(program, &mut host, u64::MAX),
-        Run::Completed,
-        "`{name}` completes"
-    );
-    machine.result()
+    let mut host = seeing(instance(program, "Census"), crowd());
+    run_on(&mut host, program, &format!("Census.{function}"), &[])
 }
 
 /// **A row an earlier row's body took out of the query is skipped.** At the
@@ -152,7 +42,8 @@ fn run(program: &Program, function: &str) -> Value {
 /// the rows around them are visited as before.
 #[test]
 fn a_row_an_earlier_row_took_out_of_the_query_is_skipped() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "behavior Census {
              int Sweep() {
                  int total = 0;
@@ -178,7 +69,8 @@ fn a_row_an_earlier_row_took_out_of_the_query_is_skipped() {
 /// nested query both are the inner sweep's — `return` leaves every sweep.
 #[test]
 fn break_continue_and_return_leave_a_query_as_they_leave_a_loop() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "behavior Census {
              int Flat() {
                  int total = 0;
@@ -228,7 +120,8 @@ fn break_continue_and_return_leave_a_query_as_they_leave_a_loop() {
 /// and third sweeps see the `Dead` the first one added to entity 10.
 #[test]
 fn a_query_in_a_loop_takes_its_rows_again_each_time() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "behavior Census {
              int Sweeps() {
                  int total = 0;

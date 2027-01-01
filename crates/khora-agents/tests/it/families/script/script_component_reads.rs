@@ -26,7 +26,6 @@ use std::sync::{Arc, Mutex};
 use khora_agents::lane_agent::LaneAgent;
 use khora_control::substrate::run_data_systems;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{LaneBus, OutputDeck, Reserve};
 use khora_core::projection::Interest;
@@ -34,7 +33,7 @@ use khora_core::script::{
     engine_event_channel, ComponentName, ComponentProjection, ScriptCatalog, ScriptReads,
     ScriptValue,
 };
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::ecs::{
     Collider, ComponentProvenance, FieldKind, PackedField, PackedLayout, RigidBody,
     RuntimeComponentDecl, SemanticDomain, TickPhase, Transform, World,
@@ -49,7 +48,8 @@ use khora_script::vm::{Program, Value};
 use khora_script::{compile_module, Diagnostic, MemoryLoader, ENGINE_COMPONENTS_MODULE};
 
 use super::behavior_session::{attach, declared_in};
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
+use crate::families::{agent_of, run_once};
 
 const MODULE: &str = "game/probe.erg";
 
@@ -100,8 +100,7 @@ impl Session {
         let catalog = Arc::new(ScriptCatalog::default());
         let reads = Arc::new(Interest::<ScriptReads>::new());
 
-        let mut runtime = Runtime::default();
-        runtime.services.insert(Arc::clone(&scripts));
+        let mut runtime = runtime_with(&scripts);
         runtime.resources.insert(reserve.clone());
         runtime
             .resources
@@ -110,7 +109,7 @@ impl Session {
         runtime.resources.insert(catalog);
         runtime.resources.insert(Arc::clone(&reads));
 
-        let mut agent = script_agent();
+        let mut agent = agent_of("script");
         // The DCC does this every frame; without it there is no fuel.
         crate::protocol::pin_with(
             &mut agent,
@@ -178,17 +177,7 @@ impl Session {
         let mut bus = LaneBus::new();
         publish_script_views(&mut bus, view);
         let mut deck = OutputDeck::new();
-        let permit = self.agent.contention();
-        {
-            let mut ctx = EngineContext::for_agent(
-                Arc::clone(&self.runtime),
-                &bus,
-                &mut deck,
-                &permit,
-                Some(self.agent.id()),
-            );
-            khora_agents::lane_agent::run_frame(&mut self.agent, &mut ctx);
-        }
+        run_once(&mut self.agent, &self.runtime, &bus, &mut deck);
         (deck, projected)
     }
 

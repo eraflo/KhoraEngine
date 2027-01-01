@@ -19,25 +19,19 @@
 //! takes, and a name the engine already uses. What the declarations become in
 //! the program is `declared_components`; the `World` side is the engine's.
 
+use crate::support::{
+    build_with_engine, errors, importing_engine, program_of, range_of, refusal, refusals, said,
+    start, underlined, within, EngineLoader, Rows, SUBJECT,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use khora_core::ecs::entity::EntityId;
 use khora_core::script::{
-    ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, ProjectedComponent,
-    ScriptValue,
+    ComponentName, ComponentProjection, FrameComponents, ProjectedComponent, ScriptValue,
 };
 use khora_script::arena::Owned;
-use khora_script::modules::SourceLoader;
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE,
-};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use khora_script::vm::{Program, Run, Value};
+use khora_script::{compile_module, CompileOutcome, Diagnostic, Host};
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -53,129 +47,21 @@ component Collider {
 /// The name of every engine component — what `PreludeLoader` answers.
 const ENGINE_NAMES: [&str; 3] = ["RigidBody", "Collider", "OldBody"];
 
-/// A loader serving `modules` and the engine module, and naming the engine's
-/// components the way the engine's own loader does.
-struct EngineLoader {
-    inner: MemoryLoader,
-    names: Vec<String>,
-}
-
-impl EngineLoader {
-    fn new(modules: &[(&str, &str)]) -> Self {
-        let mut inner = MemoryLoader::new().with(ENGINE_COMPONENTS_MODULE, ENGINE);
-        for &(path, source) in modules {
-            inner = inner.with(path, source);
-        }
-        Self {
-            inner,
-            names: ENGINE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
-        }
-    }
-}
-
-impl SourceLoader for EngineLoader {
-    fn load(&self, path: &str) -> Option<String> {
-        self.inner.load(path)
-    }
-
-    fn engine_components(&self) -> &[String] {
-        &self.names
-    }
-}
-
-/// `main.erg` alone (it does not import the engine module), beside `others`.
+/// Compiles `main` beside `others`, the engine's module served to them.
 fn compile_with(main: &str, others: &[(&str, &str)]) -> CompileOutcome {
-    let mut modules = vec![("main.erg", main)];
-    modules.extend_from_slice(others);
-    compile_module(&EngineLoader::new(&modules), "main.erg")
+    let modules = [&[("main.erg", main)], others].concat();
+    let loader = EngineLoader::new(ENGINE, &ENGINE_NAMES, &modules);
+    compile_module(&loader, "main.erg")
 }
 
-fn compile(main: &str) -> CompileOutcome {
-    compile_with(main, &[])
-}
-
-fn errors_of(result: &CompileOutcome) -> Vec<&Diagnostic> {
-    result.diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
+/// Returns the program of `main`, compiled with nothing to say.
 fn build(main: &str) -> Program {
-    let result = compile(main);
-    let errors = errors_of(&result);
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
+    program_of(main, compile_with(main, &[]))
 }
 
-fn assert_compiles(main: &str) {
-    let result = compile(main);
-    assert!(
-        result.succeeded(),
-        "should compile:\n{main}\n{:?}",
-        errors_of(&result)
-            .iter()
-            .map(|d| said(d))
-            .collect::<Vec<_>>()
-    );
-}
-
-/// The refusals of `main`.
-fn refusals(main: &str) -> Vec<Diagnostic> {
-    let control = compile("fn void Probe() { }");
-    assert!(
-        control.succeeded(),
-        "the loader compiles a plain module: {:?}",
-        errors_of(&control)
-    );
-    let result = compile(main);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{main}"
-    );
-    result
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// The refusal of `main` saying `fragment`.
-fn refused_saying(main: &str, fragment: &str) -> Diagnostic {
-    let found = refusals(main);
-    found
-        .iter()
-        .find(|d| said(d).contains(fragment))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal saying {fragment:?} for\n{main}\ngot {:?}",
-                found.iter().map(said).collect::<Vec<_>>()
-            )
-        })
-}
-
-/// What `diagnostic` underlines in `source`.
-fn underlined<'s>(source: &'s str, diagnostic: &Diagnostic) -> &'s str {
-    &source[diagnostic.span.start as usize..diagnostic.span.end as usize]
-}
-
-/// The byte range of the first `needle` in `source`.
-fn range_of(source: &str, needle: &str) -> std::ops::Range<u32> {
-    let start = source
-        .find(needle)
-        .unwrap_or_else(|| panic!("{needle:?} is in the source"));
-    start as u32..(start + needle.len()) as u32
-}
-
-/// Whether `diagnostic`'s span lies within `range`.
-fn within(diagnostic: &Diagnostic, range: &std::ops::Range<u32>) -> bool {
-    diagnostic.span.start >= range.start && diagnostic.span.end <= range.end
+/// Returns the error `main` is refused for that says `fragment`.
+fn refused(main: &str, fragment: &str) -> Diagnostic {
+    refusal(main, &compile_with(main, &[]), &[fragment])
 }
 
 // ─── Name clashes ───────────────────────────────────────────────────────────
@@ -187,22 +73,12 @@ fn within(diagnostic: &Diagnostic, range: &std::ops::Range<u32>) -> bool {
 /// itself declares those names, and is not refused.
 #[test]
 fn a_name_clash_is_refused_at_compile_time() {
-    let engine = compile_module(
-        &EngineLoader::new(&[(
-            "main.erg",
-            "import \"engine/components.erg\";
-             fn void F(Entity e) { e.Set(RigidBody { mass: 2.0 }); }",
-        )]),
-        "main.erg",
-    );
-    assert!(
-        engine.succeeded(),
-        "the engine module may declare the engine's components: {:?}",
-        errors_of(&engine)
-    );
+    build(&importing_engine(
+        "fn void F(Entity e) { e.Set(RigidBody { mass: 2.0 }); }",
+    ));
 
     let main = "fn void Probe() { }\ncomponent RigidBody { float mass = 1.0; }";
-    let refusal = refused_saying(main, "`RigidBody` is an engine component");
+    let refusal = refused(main, "`RigidBody` is an engine component");
     let text = said(&refusal);
     assert!(
         text.contains("Choose another name"),
@@ -236,7 +112,7 @@ fn a_name_clash_is_refused_at_compile_time() {
         imported.diagnostics.iter().map(said).collect::<Vec<_>>()
     );
 
-    refused_saying(
+    refused(
         "component OldBody { int n = 0; }",
         "`OldBody` is an engine component",
     );
@@ -246,7 +122,7 @@ fn a_name_clash_is_refused_at_compile_time() {
 /// like an engine one.
 #[test]
 fn a_component_of_a_new_name_compiles() {
-    assert_compiles(
+    build(
         "component Shield { int charge = 3; }
          fn void F(Entity e) { e.Set(Shield { charge: 5 }); }",
     );
@@ -258,7 +134,7 @@ fn a_component_of_a_new_name_compiles() {
     assert!(
         imported.succeeded(),
         "a component from an imported module compiles: {:?}",
-        errors_of(&imported)
+        errors(&imported)
     );
 }
 
@@ -268,7 +144,7 @@ fn a_component_of_a_new_name_compiles() {
 #[test]
 fn every_domain_is_accepted() {
     for domain in ["Spatial", "Render", "Audio", "Physics", "Ui", "Script"] {
-        assert_compiles(&format!(
+        build(&format!(
             "[Domain({domain})]
              component Health {{ int current = 100; int max = 100; }}"
         ));
@@ -280,7 +156,7 @@ fn every_domain_is_accepted() {
 #[test]
 fn an_unknown_domain_is_refused_at_its_name() {
     let main = "[Domain(Phisics)]\ncomponent Health { int current = 100; }";
-    let refusal = refused_saying(main, "Phisics");
+    let refusal = refused(main, "Phisics");
     assert_eq!(underlined(main, &refusal), "Phisics");
     let text = said(&refusal);
     for domain in ["Spatial", "Physics", "Script"] {
@@ -303,7 +179,7 @@ fn domain_takes_exactly_one_name() {
         "[Domain(\"Physics\")]",
     ] {
         let main = format!("{attribute}\ncomponent Health {{ int current = 100; }}");
-        let found = refusals(&main);
+        let found = refusals(&main, &compile_with(&main, &[]));
         let range = range_of(&main, attribute);
         assert!(
             found
@@ -321,7 +197,7 @@ fn domain_takes_exactly_one_name() {
 fn domain_is_given_at_most_once() {
     for second in ["[Domain(Ui)]", "[Domain(Physics)]"] {
         let main = format!("[Domain(Physics)] {second}\ncomponent Health {{ int current = 100; }}");
-        let found = refusals(&main);
+        let found = refusals(&main, &compile_with(&main, &[]));
         let first = range_of(&main, "[Domain(Physics)]");
         let at = main[first.end as usize..]
             .find(second)
@@ -346,7 +222,7 @@ fn only_domain_applies_to_a_component() {
     for attribute in ["[Critical]", "[Budget(0.2ms)]", "[Rate(10)]"] {
         let main = format!("{attribute}\ncomponent Health {{ int current = 100; }}");
         let name = &attribute[1..attribute.find(['(', ']']).expect("an attribute name")];
-        let found = refusals(&main);
+        let found = refusals(&main, &compile_with(&main, &[]));
         let range = range_of(&main, attribute);
         assert!(
             found
@@ -357,12 +233,12 @@ fn only_domain_applies_to_a_component() {
         );
     }
 
-    assert_compiles("[Domain(Physics)]\ncomponent Health { int current = 100; }");
+    build("[Domain(Physics)]\ncomponent Health { int current = 100; }");
     for main in [
         "[Domain(Physics)]\nstruct Loot { int value = 0; }",
         "[Domain(Physics)]\nfn void F() { }",
     ] {
-        let found = refusals(main);
+        let found = refusals(main, &compile_with(main, &[]));
         let range = range_of(main, "[Domain(Physics)]");
         assert!(
             found.iter().any(|d| within(d, &range)),
@@ -378,7 +254,7 @@ fn only_domain_applies_to_a_component() {
 #[test]
 fn a_component_default_must_fit_its_field() {
     let main = "component Health { int current = \"full\"; }";
-    let refusal = refused_saying(main, "expected `int`, found `string`");
+    let refusal = refused(main, "expected `int`, found `string`");
     assert_eq!(underlined(main, &refusal), "\"full\"");
 }
 
@@ -393,7 +269,7 @@ fn a_component_default_must_be_a_constant() {
             "Hundred()",
         ),
     ] {
-        let refusal = refused_saying(main, "default must be a constant");
+        let refusal = refused(main, "default must be a constant");
         // The default as written inside the component, not a same-named
         // function declared before it.
         let component = main.find("component").expect("a component");
@@ -411,7 +287,7 @@ fn a_component_default_must_be_a_constant() {
 /// numbers, flags, text, optionals and arrays needs none written.
 #[test]
 fn a_field_without_a_default_takes_its_zero() {
-    assert_compiles(
+    build(
         "component Tally {
              int n;
              float f;
@@ -431,38 +307,19 @@ fn a_field_without_a_default_takes_its_zero() {
 /// rows, is not held to it.
 #[test]
 fn a_field_with_no_zero_needs_a_default() {
-    let engine = compile_module(
-        &EngineLoader::new(&[(
-            "main.erg",
-            "import \"engine/components.erg\";\nfn void Probe() { }",
-        )])
-        .with_engine_module("component Link { Entity target; Vec3 offset; }"),
-        "main.erg",
-    );
-    assert!(
-        engine.succeeded(),
-        "the engine module's fields need no default: {:?}",
-        errors_of(&engine)
-    );
+    let engine = "component Link { Entity target; Vec3 offset; }";
+    build_with_engine(engine, "fn void Probe() { }");
 
     for (main, field) in [
         ("component Leash { Entity owner; }", "owner"),
         ("component Mover { Vec3 heading; }", "heading"),
     ] {
-        let refusal = refused_saying(main, &format!("`{field}`"));
+        let refusal = refused(main, &format!("`{field}`"));
         let text = said(&refusal);
         assert!(
             text.contains("default"),
             "the refusal says the field needs a default; got {text:?}"
         );
-    }
-}
-
-impl EngineLoader {
-    /// The same loader, its engine module replaced by `source`.
-    fn with_engine_module(mut self, source: &str) -> Self {
-        self.inner = self.inner.with(ENGINE_COMPONENTS_MODULE, source);
-        self
     }
 }
 
@@ -496,18 +353,6 @@ fn a_script_component_layout_carries_its_defaults() {
     );
 }
 
-/// A column of rows already converted.
-struct Rows(Vec<ScriptValue>);
-
-impl ColumnSnapshot for Rows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn read(&self, row: usize) -> ScriptValue {
-        self.0[row].clone()
-    }
-}
-
 /// A row of a script component that lacks a field — one laid out before the
 /// field was added — reads the declared default for it, not the zero.
 #[test]
@@ -530,8 +375,7 @@ fn a_copy_missing_a_field_takes_its_declared_default() {
     )]);
     let mut host = Host::new().for_entity(SUBJECT);
     host.components = FrameComponents::new(Arc::new(projection));
-    let mut machine =
-        Machine::new(&program, "F", &[Value::Entity(SUBJECT)]).expect("the function exists");
+    let mut machine = start(&program, "F", &[Value::Entity(SUBJECT)]);
 
     assert_eq!(machine.run(&program, &mut host, u64::MAX), Run::Completed);
     assert_eq!(machine.result(), Value::Int(5100));
@@ -545,7 +389,7 @@ fn a_copy_missing_a_field_takes_its_declared_default() {
 #[test]
 fn a_component_field_named_twice_is_refused() {
     let main = "component Tally { int n = 1; int n = 2; }";
-    let found = refusals(main);
+    let found = refusals(main, &compile_with(main, &[]));
     assert!(
         found.iter().any(|d| said(d).contains("`n`")),
         "the second `n` should be refused; got {:?}",
@@ -563,7 +407,7 @@ fn a_component_default_out_of_float_range_is_refused() {
         "component Far { float reach = -1e39; }",
         "component Far { Duration wait = 1e39s; }",
     ] {
-        let found = refusals(main);
+        let found = refusals(main, &compile_with(main, &[]));
         assert!(
             !found.is_empty(),
             "an infinite default should be refused:\n{main}"
@@ -578,7 +422,7 @@ fn a_component_default_out_of_float_range_is_refused() {
 /// though the engine stores those inline.
 #[test]
 fn an_engine_value_field_takes_a_constructor_default() {
-    assert_compiles(
+    build(
         "component Aim {
              Vec3 heading = Vec3(0.0, 0.0, 1.0);
              Color tint = Color(1.0, 1.0, 1.0, 1.0);

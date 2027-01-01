@@ -18,8 +18,6 @@
 //! default, a name given to what takes none. `become` is held to its state's
 //! parameters, labelled or not.
 
-use super::{refused_at, refused_saying};
-
 /// A callee with an `int` and a `float` parameter, and `call` written in a
 /// function beside it.
 fn calling(call: &str) -> String {
@@ -236,3 +234,4 @@ fn become_with_a_name_the_state_does_not_have_is_refused() {
         &["`Chase` has no parameter `pray`", "`prey`"],
     );
 }
+use crate::support::{refused_at, refused_saying};

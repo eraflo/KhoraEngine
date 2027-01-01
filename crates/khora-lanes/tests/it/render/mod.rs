@@ -16,7 +16,7 @@
 //! `ForwardPlusLane` — run on the typed contract: fetched from an
 //! `InputSource` holding the frame's target and clear colour and the shadow
 //! frame on the deck, their two passes committed through an `OutputSink`
-//! whose passes open on a ledger device and lend its pipeline system.
+//! whose passes open on a fake GPU and lend its pipeline system.
 //!
 //! Beside them, the GPU copies the render domain registers as a kind of the
 //! `loading` family's work.

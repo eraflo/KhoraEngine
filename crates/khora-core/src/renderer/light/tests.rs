@@ -14,6 +14,7 @@
 
 use super::*;
 use crate::math::EPSILON;
+use crate::renderer::api::shader::defs::ShaderDefs;
 
 fn approx_eq(a: f32, b: f32) -> bool {
     (a - b).abs() < EPSILON
@@ -102,4 +103,33 @@ fn test_light_type_variants() {
     assert!(matches!(dir, LightType::Directional(_)));
     assert!(matches!(point, LightType::Point(_)));
     assert!(matches!(spot, LightType::Spot(_)));
+}
+
+/// The light caps the lighting uniforms are sized by are the values the shaders receive as defines.
+#[test]
+fn light_caps_are_the_shader_defs_values() {
+    assert_eq!(
+        MAX_DIRECTIONAL_LIGHTS,
+        ShaderDefs::MAX_DIRECTIONAL_LIGHTS as usize
+    );
+    assert_eq!(MAX_POINT_LIGHTS, ShaderDefs::MAX_POINT_LIGHTS as usize);
+    assert_eq!(MAX_SPOT_LIGHTS, ShaderDefs::MAX_SPOT_LIGHTS as usize);
+}
+
+/// The arrays the shaders index up to `MAX_*_LIGHTS` hold that many lights.
+#[test]
+fn lighting_uniform_arrays_hold_the_shader_defs_counts() {
+    let uniforms: LightingUniforms = bytemuck::Zeroable::zeroed();
+    assert_eq!(
+        uniforms.directional_lights.len(),
+        ShaderDefs::MAX_DIRECTIONAL_LIGHTS as usize
+    );
+    assert_eq!(
+        uniforms.point_lights.len(),
+        ShaderDefs::MAX_POINT_LIGHTS as usize
+    );
+    assert_eq!(
+        uniforms.spot_lights.len(),
+        ShaderDefs::MAX_SPOT_LIGHTS as usize
+    );
 }

@@ -23,8 +23,9 @@ use khora_core::lane::OutputDeck;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 
-use super::fixtures::{bus_with, run_script_agent, runtime_with, script_agent};
+use super::fixtures::{bus_with, runtime_with};
 use crate::families::script::behavior_session::{compile, Project};
+use crate::families::{agent_of, run_once};
 
 /// `Heavy`: a loop of three hundred a turn, the same every turn.
 const HEAVY: Project = &[(
@@ -77,13 +78,13 @@ fn never_lent_a_budget_a_behaviour_heavier_than_the_guess_finishes_its_turn() {
     scripts.add_program(module, compile(HEAVY, module));
     let shared = Arc::new(Mutex::new(scripts));
     let runtime = Arc::new(runtime_with(&shared));
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     let bus = bus_with(heavies(1));
 
     let mut completed = 0;
     let mut spent = Vec::new();
     for _ in 0..300 {
-        run_script_agent(&mut agent, &runtime, &bus, &mut OutputDeck::new());
+        run_once(&mut agent, &runtime, &bus, &mut OutputDeck::new());
         let scripts = shared.lock().expect("uncontended in test");
         completed += scripts.last_report().completed;
         spent.push(scripts.last_report().spent);

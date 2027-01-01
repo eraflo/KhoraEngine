@@ -14,33 +14,16 @@
 
 //! The frame rate an application aims for reaches the DCC.
 
-use khora_sdk::{
-    EngineApp, EngineCore, FrameTarget, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-/// An application that provides a target of 30 frames a second.
-struct Cinematic;
-
-impl PhaseProvider for Cinematic {}
-impl EngineApp for Cinematic {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Cinematic
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(FrameTarget::Rate(30.0));
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use crate::rig::{boot, App};
+use khora_sdk::{FrameTarget, Runtime};
 
 /// **The frame target an application provides is the one the DCC aims for.**
 #[test]
 fn the_frame_target_an_application_provides_reaches_the_dcc() {
-    let mut engine = EngineCore::<Cinematic>::new();
-    engine.bootstrap(Cinematic, Runtime::new());
+    let cinematic = App::idle().providing(|runtime| {
+        runtime.resources.insert(FrameTarget::Rate(30.0));
+    });
+    let engine = boot(cinematic, Runtime::new());
 
     let dcc = engine.dcc().expect("the bootstrap starts the DCC");
     assert_eq!(dcc.get_context().frame_target, FrameTarget::Rate(30.0));

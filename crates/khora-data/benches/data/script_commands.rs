@@ -16,7 +16,7 @@ const ENTITIES: usize = 10_000;
 
 fn bench_set_component(c: &mut Criterion) {
     let mut world = World::default();
-    let entities: Vec<_> = (0..ENTITIES)
+    let entities: Vec<_> = (0..super::sized(ENTITIES))
         .map(|_| {
             world.spawn((
                 Transform::new(Vec3::ZERO, Quaternion::IDENTITY, Vec3::ONE),
@@ -45,7 +45,7 @@ fn bench_set_component(c: &mut Criterion) {
 /// The same writes as one column write: resolved once, applied page by page.
 fn bench_write_column(c: &mut Criterion) {
     let mut world = World::default();
-    let entities: Vec<_> = (0..ENTITIES)
+    let entities: Vec<_> = (0..super::sized(ENTITIES))
         .map(|_| {
             world.spawn((
                 Transform::new(Vec3::ZERO, Quaternion::IDENTITY, Vec3::ONE),

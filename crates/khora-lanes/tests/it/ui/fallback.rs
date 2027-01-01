@@ -23,10 +23,10 @@ use std::sync::Arc;
 use khora_core::renderer::api::resource::TextureViewId;
 use khora_data::ui::UiImageAtlas;
 
-use super::fixtures::{
-    assert_everything_released, atlas_view, Bound, GpuKind, Ledger, Scene, Ui, OLD_CAPACITY,
-    RESIDENT_GLYPHS,
-};
+use khora_testkit::{BoundResource, FakeGpu, GpuKind, LANE_OWNED};
+
+use super::fixtures::{atlas_view, Scene, Ui, OLD_CAPACITY, RESIDENT_GLYPHS};
+use crate::gpu_checks::assert_everything_released;
 
 /// An image atlas whose GPU texture does not exist yet, as the engine
 /// inserts it before any UI image is wanted.
@@ -38,7 +38,7 @@ fn empty_atlas() -> Arc<UiImageAtlas> {
 fn bound_view(ui: &Ui, n: usize) -> TextureViewId {
     let group = ui.quad_pass(n).bind_group(2).expect("the atlas at group 2");
     match ui.device.bound_at(group, 0) {
-        Some(Bound::View(view)) => view,
+        Some(BoundResource::View(view)) => view,
         other => panic!("a view at binding 0 of group 2, not {other:?}"),
     }
 }
@@ -102,7 +102,7 @@ fn the_atlas_texture_once_made_replaces_the_fallback_binding() {
     let fallback_group = ui.quad_pass(0).bind_group(2).expect("the fallback");
 
     assert!(
-        atlas.ensure_atlas(&Ledger::counting_from(8_500_000)),
+        atlas.ensure_atlas(&FakeGpu::counting_from(8_500_000)),
         "the residency makes the atlas on a device of its own"
     );
     ui.record(&Scene::new().with_atlas(Arc::clone(&atlas)))
@@ -151,15 +151,16 @@ fn a_refusal_while_building_over_an_empty_atlas_leaks_nothing() {
         let mut ui = Ui::new();
         ui.record(&Scene::new().with_resident_text().with_atlas(empty_atlas()))
             .recorded();
-        ui.device.asked()
+        ui.device.asked(&LANE_OWNED)
     };
 
     for refused in 1..=steps {
-        let mut ui = Ui::on(Ledger::refusing_the(refused));
+        let mut ui = Ui::new();
+        ui.device.refuse_the(refused, &LANE_OWNED);
         let scene = Scene::new().with_resident_text().with_atlas(empty_atlas());
 
         ui.record(&scene).failed();
-        ui.device.stop_refusing();
+        ui.device.refuse_nothing();
         ui.record(&scene).recorded();
 
         assert_last_frame_draws_its_own_glyphs(&ui);
@@ -185,11 +186,12 @@ fn a_failed_frame_leaves_the_next_frame_its_own_glyphs() {
     let build = {
         let mut ui = Ui::new();
         ui.record(&scene()).recorded();
-        ui.device.asked()
+        ui.device.asked(&LANE_OWNED)
     };
 
     // The growth: the first object the second frame asks for.
-    let mut ui = Ui::on(Ledger::refusing_the(build + 1));
+    let mut ui = Ui::new();
+    ui.device.refuse_the(build + 1, &LANE_OWNED);
     ui.record(&scene()).recorded();
     ui.record(&scene().with_node_count(4 * OLD_CAPACITY))
         .failed();
@@ -197,7 +199,8 @@ fn a_failed_frame_leaves_the_next_frame_its_own_glyphs() {
     assert_last_frame_draws_its_own_glyphs(&ui);
 
     // The bind group over a new atlas view: likewise.
-    let mut ui = Ui::on(Ledger::refusing_the(build + 1));
+    let mut ui = Ui::new();
+    ui.device.refuse_the(build + 1, &LANE_OWNED);
     ui.record(&scene()).recorded();
     let moved = scene().with_atlas(super::fixtures::gpu_atlas());
     ui.record(&moved).failed();

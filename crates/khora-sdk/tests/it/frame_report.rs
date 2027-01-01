@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::agent::gorna::{AgentId, StrategyId};
 use khora_sdk::khora_core::agent::{Agent, Contention, Place};
 use khora_sdk::khora_core::lane::cost::{Cost, PerDevice};
@@ -37,35 +38,24 @@ use khora_sdk::khora_core::renderer::traits::FrameTargets;
 use khora_sdk::khora_core::renderer::GraphicsDevice;
 use khora_sdk::khora_core::telemetry::ResourceMonitor;
 use khora_sdk::khora_core::EngineContext;
-use khora_sdk::{
-    DccContext, EngineApp, EngineCore, ExecutionTiming, GameWorld, InputEvent, PhaseProvider,
-    Runtime, WindowConfig,
-};
+use khora_sdk::{DccContext, EngineCore, ExecutionTiming, Runtime};
 
 /// How long a slow `update` works, well over the 16.66 ms frame target.
 const SLOW_UPDATE: Duration = Duration::from_millis(30);
 /// How long the display keeps the frame waiting in `begin_frame`.
 const DISPLAY_WAIT: Duration = Duration::from_millis(40);
 
-/// An application whose `update` works [`SLOW_UPDATE`] while `slow` is set,
-/// and returns at once otherwise.
-struct Workload {
-    slow: Arc<AtomicBool>,
-}
-
-impl Workload {
-    fn slow() -> Self {
-        Workload {
-            slow: Arc::new(AtomicBool::new(true)),
+/// Boots over `runtime` an application whose `update` works [`SLOW_UPDATE`]
+/// while `slow` is set, with a [`Graded`] agent registered beside the
+/// engine's own.
+fn booted(slow: &Arc<AtomicBool>, runtime: Runtime) -> EngineCore<App> {
+    let slow = Arc::clone(slow);
+    let app = App::idle().updating(move |_| {
+        if slow.load(Ordering::Relaxed) {
+            std::thread::sleep(SLOW_UPDATE);
         }
-    }
-}
-
-/// `app`, booted over `runtime`, with a [`Graded`] agent registered beside
-/// the engine's own.
-fn booted(app: Workload, runtime: Runtime) -> EngineCore<Workload> {
-    let mut engine = EngineCore::<Workload>::new();
-    engine.bootstrap(app, runtime);
+    });
+    let engine = boot(app, runtime);
     register_after_boot(&engine, Graded::shared(), 0.5);
     engine
 }
@@ -132,24 +122,6 @@ impl Agent for Graded {
         Arc::clone(&self.place)
     }
 }
-impl PhaseProvider for Workload {}
-impl EngineApp for Workload {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Workload {
-            slow: Arc::new(AtomicBool::new(false)),
-        }
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {
-        if self.slow.load(Ordering::Relaxed) {
-            std::thread::sleep(SLOW_UPDATE);
-        }
-    }
-}
-
 /// A renderer whose display keeps every frame waiting [`DISPLAY_WAIT`] in
 /// `begin_frame`, as a vsync'd swapchain acquisition does.
 #[derive(Debug)]
@@ -204,7 +176,7 @@ impl khora_sdk::RenderSystem for WaitingDisplay {
 
 /// The DCC's budget multiplier, read from the live context the engine shares
 /// among the runtime's resources.
-fn multiplier<A: EngineApp>(engine: &EngineCore<A>) -> f32 {
+fn multiplier(engine: &EngineCore<App>) -> f32 {
     engine
         .runtime()
         .resources
@@ -217,11 +189,7 @@ fn multiplier<A: EngineApp>(engine: &EngineCore<A>) -> f32 {
 
 /// Ticks until the multiplier drops below `below` or `secs` seconds have
 /// passed; the multiplier it dropped to, if it did.
-fn tick_until_below<A: EngineApp>(
-    engine: &mut EngineCore<A>,
-    below: f32,
-    secs: u64,
-) -> Option<f32> {
+fn tick_until_below(engine: &mut EngineCore<App>, below: f32, secs: u64) -> Option<f32> {
     let deadline = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < deadline {
         engine.tick();
@@ -239,7 +207,7 @@ fn tick_until_below<A: EngineApp>(
 /// frames the DCC pulls the budget multiplier below 1.0.
 #[test]
 fn a_slow_frame_pulls_the_multiplier_down() {
-    let mut engine = booted(Workload::slow(), Runtime::new());
+    let mut engine = booted(&Arc::new(AtomicBool::new(true)), Runtime::new());
     assert_eq!(multiplier(&engine), 1.0, "the DCC starts at full budget");
 
     let dropped = tick_until_below(&mut engine, 1.0, 10);
@@ -267,12 +235,7 @@ fn the_display_wait_is_not_counted_in_the_frame() {
         })));
     runtime.backends.insert(renderer);
     let slow = Arc::new(AtomicBool::new(false));
-    let mut engine = booted(
-        Workload {
-            slow: Arc::clone(&slow),
-        },
-        runtime,
-    );
+    let mut engine = booted(&slow, runtime);
 
     let mut lowest = multiplier(&engine);
     for _ in 0..30 {
@@ -369,12 +332,7 @@ fn the_present_wait_is_not_counted_in_the_frame() {
         })));
     runtime.backends.insert(renderer);
     let slow = Arc::new(AtomicBool::new(false));
-    let mut engine = booted(
-        Workload {
-            slow: Arc::clone(&slow),
-        },
-        runtime,
-    );
+    let mut engine = booted(&slow, runtime);
 
     let mut lowest = multiplier(&engine);
     for _ in 0..30 {
@@ -421,26 +379,6 @@ fn slow_agent(runs: &Arc<AtomicUsize>) -> Arc<Mutex<dyn Agent>> {
     .shared()
 }
 
-/// A fast application whose one agent, registered once it booted, works
-/// [`SLOW_AGENT`] in the scheduler.
-struct SlowScheduled {
-    runs: Arc<AtomicUsize>,
-}
-
-impl PhaseProvider for SlowScheduled {}
-impl EngineApp for SlowScheduled {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        SlowScheduled {
-            runs: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// **The agents' work is the frame's.** A fast `update`, but an agent working
 /// 30 ms in the scheduler: the frame closes after the scheduler ran, so the
 /// frames the DCC reads last at least that long. What the governor makes of
@@ -448,10 +386,8 @@ impl EngineApp for SlowScheduled {
 /// what the DCC was told, which load can only lengthen.
 #[test]
 fn a_slow_agents_work_is_in_the_frames_the_dcc_reads() {
-    let app = SlowScheduled::new();
-    let runs = Arc::clone(&app.runs);
-    let mut engine = EngineCore::<SlowScheduled>::new();
-    engine.bootstrap(app, Runtime::new());
+    let runs = Arc::new(AtomicUsize::new(0));
+    let mut engine = boot(App::idle(), Runtime::new());
     register_after_boot(&engine, slow_agent(&runs), 0.5);
     engine
         .dcc()
@@ -576,7 +512,7 @@ impl khora_sdk::RenderSystem for TimedGpu {
 }
 
 /// The GPU load the DCC reads, from the live context it shares.
-fn gpu_load<A: EngineApp>(engine: &EngineCore<A>) -> Option<f32> {
+fn gpu_load(engine: &EngineCore<App>) -> Option<f32> {
     engine
         .runtime()
         .resources
@@ -601,7 +537,7 @@ fn a_frames_gpu_time_reaches_the_dcc_as_the_gpus_load() {
     runtime
         .backends
         .insert(TimedGpu::shared(|_| Some(16.0), &timed));
-    let mut engine = booted(Workload::new(), runtime);
+    let mut engine = booted(&Arc::default(), runtime);
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut read = None;
@@ -627,7 +563,7 @@ fn a_renderer_without_gpu_timestamps_leaves_the_gpus_load_unknown() {
     let timed = Arc::new(AtomicUsize::new(0));
     let mut runtime = Runtime::new();
     runtime.backends.insert(TimedGpu::shared(|_| None, &timed));
-    let mut engine = booted(Workload::new(), runtime);
+    let mut engine = booted(&Arc::default(), runtime);
 
     for _ in 0..30 {
         engine.tick();

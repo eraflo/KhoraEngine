@@ -19,65 +19,8 @@
 //! array the call changes is never a `null` the test let through — whatever
 //! another body did to the place while this one waited, or ran out of fuel.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Suspension, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => next_frame(host),
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-}
-
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
-
-fn machine_for(program: &Program, member: &str, host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, &[]).expect("the member exists")
-}
-
-fn call(program: &Program, member: &str, host: &mut Host) -> Result<Value, Fault> {
-    let machine = machine_for(program, member, host);
-    let result = finish(machine, program, host);
-    next_frame(host);
-    result
-}
+use crate::support::{build, call, finish, instance, next_frame, start_member};
+use khora_script::vm::{Run, Suspension, Value};
 
 /// **An element receiver is evaluated once.** `grid[Next()]?.Push(5)` with
 /// `grid = [[1], null]`: `Next()` returns 0 the first time it is called, so
@@ -98,9 +41,9 @@ fn an_element_receiver_of_a_question_dot_is_evaluated_once() {
              }
          }",
     );
-    let mut host = instance(&program);
+    let mut host = instance(&program, "Guard");
     assert_eq!(
-        call(&program, "Run", &mut host),
+        call(&program, "Guard", "Run", &[], &mut host),
         Ok(Value::Int(102)),
         "`Next()` runs once, and `grid[0]` gains the 5"
     );
@@ -123,23 +66,23 @@ const FIELD: &str = "behavior Guard {
 #[test]
 fn a_field_emptied_while_a_question_dot_push_waits_is_not_pushed_to() {
     let program = build(FIELD);
-    let mut host = instance(&program);
-    let mut machine = machine_for(&program, "Append", &host);
+    let mut host = instance(&program, "Guard");
+    let mut machine = start_member(&program, "Guard", "Append", &[], &host);
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting),
         "the premise: `Append` stops at the await in its argument"
     );
     next_frame(&mut host);
-    call(&program, "Clear", &mut host).expect("the other write runs");
-    let resumed = finish(machine, &program, &mut host);
+    call(&program, "Guard", "Clear", &[], &mut host).expect("the other write runs");
+    let resumed = finish(&mut machine, &program, &mut host);
     next_frame(&mut host);
     assert!(
         resumed.is_ok(),
         "the push resumed onto the null another body wrote: {resumed:?}"
     );
     assert_eq!(
-        call(&program, "Count", &mut host),
+        call(&program, "Guard", "Count", &[], &mut host),
         Ok(Value::Int(3)),
         "the field is still the null written meanwhile"
     );
@@ -155,8 +98,8 @@ fn a_field_emptied_while_a_question_dot_push_is_out_of_fuel_is_not_pushed_to() {
     let mut faults = Vec::new();
     let mut stopped_between = false;
     for slice in 1..12 {
-        let mut host = instance(&program);
-        let mut machine = machine_for(&program, "Push", &host);
+        let mut host = instance(&program, "Guard");
+        let mut machine = start_member(&program, "Guard", "Push", &[], &host);
         // One slice, then the field emptied, then the rest.
         match machine.run(&program, &mut host, slice) {
             Run::Completed => continue,
@@ -165,8 +108,8 @@ fn a_field_emptied_while_a_question_dot_push_is_out_of_fuel_is_not_pushed_to() {
         }
         stopped_between = true;
         next_frame(&mut host);
-        call(&program, "Clear", &mut host).expect("the other write runs");
-        if let Err(fault) = finish(machine, &program, &mut host) {
+        call(&program, "Guard", "Clear", &[], &mut host).expect("the other write runs");
+        if let Err(fault) = finish(&mut machine, &program, &mut host) {
             faults.push(format!("slice {slice}: {fault:?}"));
         }
     }

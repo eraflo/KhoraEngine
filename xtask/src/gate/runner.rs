@@ -91,9 +91,9 @@ impl GateReport {
 
 /// Runs `steps` in order through `host`, up to the first that fails.
 ///
-/// A step whose receipt matches the tree is skipped, unless `fresh`. Writes a
-/// receipt for each step that passes on a tree that stood still, and deletes
-/// the one of each step it runs.
+/// A step whose receipt matches the files it reads is skipped, unless `fresh`.
+/// Writes a receipt for each step that passes while those files stood still,
+/// and deletes the one of each step it runs.
 pub fn run_gate(
     host: &mut dyn Host,
     steps: &[Step],
@@ -141,7 +141,8 @@ pub fn run_gate(
         let seconds = start.elapsed().as_secs_f64();
         if outcome == Outcome::Passed {
             let after = host.state().ok();
-            if let Some(fingerprint) = fingerprint.filter(|_| after == state) {
+            let stood_still = after.as_ref().map(|state| state.fingerprint(step)) == fingerprint;
+            if let Some(fingerprint) = fingerprint.filter(|_| stood_still) {
                 // Best effort: without it, the step only runs again.
                 let _ = receipts.write(
                     step.id,

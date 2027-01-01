@@ -22,31 +22,8 @@
 //! combines the functions' by name, so the order the compiler emits them in is
 //! not part of it — and it is the same in every build.
 
-use khora_script::{check, compile, lex, parse, Program};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// The fingerprint of the function named `name`.
-fn fingerprint_of(program: &Program, name: &str) -> u64 {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .fingerprint
-}
+use crate::support::{build, function};
+use khora_script::Program;
 
 /// How many instructions the function named `name` compiled to.
 fn length_of(program: &Program, name: &str) -> usize {
@@ -84,13 +61,13 @@ fn a_function_fingerprint_ignores_where_its_callees_and_literals_sit() {
         "the premise: the callee moved"
     );
     assert_ne!(
-        fingerprint_of(&original, "F"),
-        fingerprint_of(&original, "Helper"),
+        function(&original, "F").fingerprint,
+        function(&original, "Helper").fingerprint,
         "two functions of different code have different fingerprints"
     );
     assert_eq!(
-        fingerprint_of(&original, "F"),
-        fingerprint_of(&moved, "F"),
+        function(&original, "F").fingerprint,
+        function(&moved, "F").fingerprint,
         "the same code, laid out elsewhere, is the same fingerprint"
     );
 }
@@ -116,13 +93,13 @@ fn a_function_fingerprint_names_its_fields_not_their_slots() {
     );
 
     assert_ne!(
-        fingerprint_of(&original, "Guard.Hurt"),
-        fingerprint_of(&original, "Guard.Heal"),
+        function(&original, "Guard.Hurt").fingerprint,
+        function(&original, "Guard.Heal").fingerprint,
         "two members of different code have different fingerprints"
     );
     assert_eq!(
-        fingerprint_of(&original, "Guard.Hurt"),
-        fingerprint_of(&shifted, "Guard.Hurt"),
+        function(&original, "Guard.Hurt").fingerprint,
+        function(&shifted, "Guard.Hurt").fingerprint,
         "`health` moved to another slot; `Hurt` is the same code"
     );
 }
@@ -168,8 +145,8 @@ fn a_function_fingerprint_changes_with_its_code() {
             "{what}: the premise — the same length of code"
         );
         assert_ne!(
-            fingerprint_of(&before, "F"),
-            fingerprint_of(&after, "F"),
+            function(&before, "F").fingerprint,
+            function(&after, "F").fingerprint,
             "{what} changed, and the fingerprint did not"
         );
     }
@@ -229,13 +206,13 @@ fn editing_a_literal_changes_the_program_fingerprint() {
 
     assert_ne!(before.fingerprint(), after.fingerprint());
     assert_ne!(
-        fingerprint_of(&before, "Guard.Hurt"),
-        fingerprint_of(&after, "Guard.Hurt"),
+        function(&before, "Guard.Hurt").fingerprint,
+        function(&after, "Guard.Hurt").fingerprint,
         "the member holding the literal changed"
     );
     assert_eq!(
-        fingerprint_of(&before, "Guard.Heal"),
-        fingerprint_of(&after, "Guard.Heal"),
+        function(&before, "Guard.Heal").fingerprint,
+        function(&after, "Guard.Heal").fingerprint,
         "the member that does not hold the literal is unchanged"
     );
 }
@@ -269,10 +246,13 @@ fn the_fingerprint_is_a_pinned_value() {
     let program = build(PINNED_SOURCE);
 
     assert_eq!(
-        (program.fingerprint(), fingerprint_of(&program, "Twice")),
+        (
+            program.fingerprint(),
+            function(&program, "Twice").fingerprint
+        ),
         (PINNED_PROGRAM, PINNED_TWICE),
         "the fingerprints of a fixed source moved: {:#018x} / {:#018x}",
         program.fingerprint(),
-        fingerprint_of(&program, "Twice")
+        function(&program, "Twice").fingerprint
     );
 }

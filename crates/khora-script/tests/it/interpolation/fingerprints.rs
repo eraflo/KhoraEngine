@@ -21,9 +21,8 @@
 //! store that description is not: another function's interpolation leaves
 //! this one's fingerprint alone.
 
+use crate::support::{build, function};
 use khora_script::Program;
-
-use super::{build, function};
 
 fn fingerprint_of_f(source: &str) -> u64 {
     function(&build(source), "F").fingerprint

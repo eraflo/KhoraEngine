@@ -18,11 +18,11 @@
 //! one layout every behavior's companion has — where each behavior and
 //! system sits in its module, and the names the compiler refuses a system.
 
+use crate::support::{declared, program_of, said, EngineLoader};
 use khora_core::ecs::SemanticDomain;
 use khora_core::script::{ErgonType, ScriptValue};
-use khora_script::modules::SourceLoader;
-use khora_script::vm::{DeclaredComponent, DeclaredKind, Program};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, MemoryLoader};
+use khora_script::vm::{DeclaredKind, Program};
+use khora_script::{compile_module, CompileOutcome};
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -35,81 +35,16 @@ component RigidBody {
 /// `formerly` names included.
 const ENGINE_NAMES: [&str; 2] = ["RigidBody", "OldBody"];
 
-/// A loader serving `modules` and the engine module, naming the engine's
-/// components the way the engine's own loader does.
-struct EngineLoader {
-    inner: MemoryLoader,
-    names: Vec<String>,
-}
-
-impl EngineLoader {
-    fn new(modules: &[(&str, &str)]) -> Self {
-        let mut inner = MemoryLoader::new().with(khora_script::ENGINE_COMPONENTS_MODULE, ENGINE);
-        for &(path, source) in modules {
-            inner = inner.with(path, source);
-        }
-        Self {
-            inner,
-            names: ENGINE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
-        }
-    }
-}
-
-impl SourceLoader for EngineLoader {
-    fn load(&self, path: &str) -> Option<String> {
-        self.inner.load(path)
-    }
-
-    fn engine_components(&self) -> &[String] {
-        &self.names
-    }
-}
-
+/// Compiles `main` beside `others`, the engine's module served to them.
 fn compile_with(main: &str, others: &[(&str, &str)]) -> CompileOutcome {
-    let mut modules = vec![("main.erg", main)];
-    modules.extend_from_slice(others);
-    compile_module(&EngineLoader::new(&modules), "main.erg")
+    let modules = [&[("main.erg", main)], others].concat();
+    let loader = EngineLoader::new(ENGINE, &ENGINE_NAMES, &modules);
+    compile_module(&loader, "main.erg")
 }
 
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
+/// Returns the program of `main`, compiled beside `others` with nothing to say.
 fn build_with(main: &str, others: &[(&str, &str)]) -> Program {
-    let result = compile_with(main, others);
-    let errors: Vec<String> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn build(main: &str) -> Program {
-    build_with(main, &[])
-}
-
-fn declared<'p>(program: &'p Program, name: &str) -> &'p DeclaredComponent {
-    program
-        .declared
-        .iter()
-        .find(|declared| declared.name == name)
-        .unwrap_or_else(|| {
-            panic!(
-                "`{name}` is declared; the program declares {:?}",
-                program
-                    .declared
-                    .iter()
-                    .map(|declared| declared.name.as_str())
-                    .collect::<Vec<_>>()
-            )
-        })
+    program_of(main, compile_with(main, others))
 }
 
 /// The system of the plan: fields with and without a default, `Update`, a
@@ -131,7 +66,7 @@ const REGENERATION: &str = "system Regeneration {
 /// companion, the behavior's — each naming the module that wrote the system.
 #[test]
 fn a_system_declares_its_component_and_its_state_companion() {
-    let program = build(REGENERATION);
+    let program = build_with(REGENERATION, &[]);
 
     assert_eq!(
         program
@@ -179,10 +114,13 @@ fn a_system_declares_its_component_and_its_state_companion() {
 /// defaults — what keeps its timers, a sweep part-way and its fault.
 #[test]
 fn a_systems_state_companion_has_the_behaviors_layout() {
-    let program = build(&format!(
-        "behavior Plain {{ }}
+    let program = build_with(
+        &format!(
+            "behavior Plain {{ }}
          {REGENERATION}"
-    ));
+        ),
+        &[],
+    );
 
     let system = declared(&program, "Regeneration#state");
     let behavior = declared(&program, "Plain#state");
@@ -196,7 +134,7 @@ fn a_systems_state_companion_has_the_behaviors_layout() {
 /// row its singleton entity holds.
 #[test]
 fn an_empty_system_declares_a_component_with_no_fields() {
-    let program = build("system Spawner { every 2s { } }");
+    let program = build_with("system Spawner { every 2s { } }", &[]);
 
     let system = declared(&program, "Spawner");
     assert_eq!(system.kind, DeclaredKind::System);
@@ -211,7 +149,7 @@ fn an_empty_system_declares_a_component_with_no_fields() {
 /// place, and a system is numbered among the behaviors.
 #[test]
 fn the_order_of_behaviors_and_systems_is_their_source_position_in_their_module() {
-    let program = build(
+    let program = build_with(
         "behavior Zulu { int a = 0; }
          component Loot { int value = 1; }
          system Mike { int b = 0; }
@@ -219,6 +157,7 @@ fn the_order_of_behaviors_and_systems_is_their_source_position_in_their_module()
          fn int Twice(int n) { return n * 2; }
          behavior Alpha { int c = 0; }
          system Bravo { int d = 0; }",
+        &[],
     );
 
     let order = |name: &str| declared(&program, name).order;
@@ -336,6 +275,6 @@ fn a_system_named_like_an_imported_behavior_is_refused() {
         result.diagnostics.iter().map(said).collect::<Vec<_>>()
     );
     // What the refusal is about: the same module alone declares a system.
-    let alone = build("system Guard { int n = 0; }");
+    let alone = build_with("system Guard { int n = 0; }", &[]);
     assert_eq!(declared(&alone, "Guard").kind, DeclaredKind::System);
 }

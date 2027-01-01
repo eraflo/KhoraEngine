@@ -15,10 +15,11 @@
 //! What applies to an asset: `==` and `!=` with an asset of its kind or with
 //! `null`. Another kind, an entity, arithmetic and ordering are refused.
 
+use crate::support::{build, refused_at, run};
 use khora_core::asset::kinds;
 use khora_script::vm::Value;
 
-use super::{asset, asset_of, build, bullet_uuid, other_uuid, refused_at, run_fn, KINDS};
+use super::{asset, asset_of, bullet_uuid, other_uuid, KINDS};
 
 /// **Two assets of one kind compare by identity**: the same asset is equal,
 /// another is not, and `!=` says the opposite.
@@ -30,15 +31,12 @@ fn two_assets_of_one_kind_compare_by_identity() {
          fn bool SameBare(Stamp a, Stamp b) { return a == b; }",
     );
     let (one, two) = (asset(bullet_uuid()), asset(other_uuid()));
-    assert_eq!(run_fn(&program, "Same", &[one, one]), Value::Bool(true));
-    assert_eq!(run_fn(&program, "Same", &[one, two]), Value::Bool(false));
-    assert_eq!(run_fn(&program, "Differ", &[one, two]), Value::Bool(true));
-    assert_eq!(run_fn(&program, "Differ", &[one, one]), Value::Bool(false));
-    assert_eq!(run_fn(&program, "SameBare", &[one, one]), Value::Bool(true));
-    assert_eq!(
-        run_fn(&program, "SameBare", &[two, one]),
-        Value::Bool(false)
-    );
+    assert_eq!(run(&program, "Same", &[one, one]), Value::Bool(true));
+    assert_eq!(run(&program, "Same", &[one, two]), Value::Bool(false));
+    assert_eq!(run(&program, "Differ", &[one, two]), Value::Bool(true));
+    assert_eq!(run(&program, "Differ", &[one, one]), Value::Bool(false));
+    assert_eq!(run(&program, "SameBare", &[one, one]), Value::Bool(true));
+    assert_eq!(run(&program, "SameBare", &[two, one]), Value::Bool(false));
 }
 
 /// **An asset compares with `null`**: a chosen asset is not `null`, an
@@ -51,19 +49,16 @@ fn an_asset_compares_with_null() {
          fn bool Same(Sound? a, Sound? b) { return a == b; }",
     );
     let shot = asset_of(bullet_uuid(), kinds::SOUND);
-    assert_eq!(run_fn(&program, "Unset", &[shot]), Value::Bool(false));
-    assert_eq!(run_fn(&program, "Unset", &[Value::Null]), Value::Bool(true));
-    assert_eq!(run_fn(&program, "Chosen", &[shot]), Value::Bool(true));
+    assert_eq!(run(&program, "Unset", &[shot]), Value::Bool(false));
+    assert_eq!(run(&program, "Unset", &[Value::Null]), Value::Bool(true));
+    assert_eq!(run(&program, "Chosen", &[shot]), Value::Bool(true));
+    assert_eq!(run(&program, "Chosen", &[Value::Null]), Value::Bool(false));
     assert_eq!(
-        run_fn(&program, "Chosen", &[Value::Null]),
+        run(&program, "Same", &[shot, Value::Null]),
         Value::Bool(false)
     );
     assert_eq!(
-        run_fn(&program, "Same", &[shot, Value::Null]),
-        Value::Bool(false)
-    );
-    assert_eq!(
-        run_fn(&program, "Same", &[Value::Null, Value::Null]),
+        run(&program, "Same", &[Value::Null, Value::Null]),
         Value::Bool(true)
     );
 }

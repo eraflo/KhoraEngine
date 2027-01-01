@@ -17,26 +17,10 @@
 
 use std::time::Duration;
 
+use crate::rig::{boot, resource, App};
 use khora_sdk::khora_core::agent::gorna::protocol::{Epoch, Trigger};
 use khora_sdk::khora_core::agent::gorna::{DecisionView, DecisionWatch};
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-/// An application that does nothing: the bootstrap alone is under test.
-struct Idle;
-
-impl PhaseProvider for Idle {}
-impl EngineApp for Idle {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Idle
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use khora_sdk::Runtime;
 
 /// A decision no round of the engine would publish: of epoch `epoch`, far
 /// beyond any the DCC opens in a test, opened by a policy change and replayed.
@@ -67,15 +51,9 @@ fn shared(from: &DecisionWatch, to: &DecisionWatch, epoch: u64) -> bool {
 /// DCC's handle publishes is read through the resource, and the reverse.
 #[test]
 fn the_engine_puts_the_decision_watch_in_the_runtime() {
-    let mut engine = EngineCore::<Idle>::new();
-    engine.bootstrap(Idle, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
-    let in_the_runtime = engine
-        .runtime()
-        .resources
-        .get::<DecisionWatch>()
-        .cloned()
-        .expect("the bootstrap puts the DCC's decision watch in the runtime");
+    let in_the_runtime = resource::<DecisionWatch>(engine.runtime());
     let dcc = engine
         .dcc()
         .expect("the bootstrap starts the DCC")

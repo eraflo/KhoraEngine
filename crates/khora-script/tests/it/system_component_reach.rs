@@ -16,19 +16,9 @@
 //! script attaches it, writes it, or sweeps it — an entity given it would be
 //! a second instance of the system, run each frame beside the first.
 
-use khora_script::{compile_module, MemoryLoader, ENGINE_COMPONENTS_MODULE};
+use crate::support::compile_with_engine;
 
 const ENGINE: &str = "component Health { int current; int max; }";
-
-fn compiles(main: &str) -> bool {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    compile_module(&loader, "main.erg").succeeded()
-}
 
 const CLOCK: &str = "system Clock { int ticks = 0; void Update(float dt) { ticks += 1; } }";
 
@@ -37,9 +27,9 @@ const CLOCK: &str = "system Clock { int ticks = 0; void Update(float dt) { ticks
 /// binding it, are each refused.
 #[test]
 fn no_script_attaches_writes_or_sweeps_a_systems_component() {
-    assert!(compiles(&format!(
+    assert!(compile_with_engine(ENGINE, &format!(
         "{CLOCK} behavior Probe {{ void Update(float dt) {{ Entity e = this; e.Set(Health {{ current: 1 }}); bool b = e.Has(Health); foreach (Health h) {{ }} }} }}"
-    )));
+    ), &[]).succeeded());
     for body in [
         "Entity e = this; e.Set(Clock { ticks: 5 });",
         "Entity e = this; e.Add(Clock { ticks: 5 });",
@@ -49,9 +39,12 @@ fn no_script_attaches_writes_or_sweeps_a_systems_component() {
         "foreach (Clock c) { }",
     ] {
         assert!(
-            !compiles(&format!(
-                "{CLOCK} behavior Probe {{ void Update(float dt) {{ {body} }} }}"
-            )),
+            !compile_with_engine(
+                ENGINE,
+                &format!("{CLOCK} behavior Probe {{ void Update(float dt) {{ {body} }} }}"),
+                &[]
+            )
+            .succeeded(),
             "compiled: {body}"
         );
     }

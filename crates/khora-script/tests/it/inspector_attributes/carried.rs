@@ -17,10 +17,11 @@
 //! unit — read back from a serialized program, and invisible to everything the
 //! program runs.
 
+use crate::support::{build, declared};
 use khora_core::script::{FieldHints, FieldRange};
 use khora_script::vm::{DeclaredKind, Program};
 
-use super::{build, declared, hints, HOSTS};
+use super::{hints, HOSTS};
 
 fn range(min: f64, max: f64) -> Option<FieldRange> {
     Some(FieldRange { min, max })

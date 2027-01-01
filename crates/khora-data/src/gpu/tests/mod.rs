@@ -12,14 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Test doubles shared by the GPU projection, upload and eviction tests.
+//! What the GPU projection, upload and eviction tests share.
 
-pub(crate) mod device;
-mod encoder;
-pub(crate) mod pipelines;
-
+use khora_core::renderer::api::resource::{TextureId, TextureViewId};
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
+use khora_testkit::{FakeGpu, GpuKind, GpuObject};
 
 use crate::assets::LivenessConfig;
 
@@ -32,4 +30,12 @@ pub(crate) fn free_unnamed_at_once(runtime: &mut Runtime) {
         frees_per_run: 16,
     });
     runtime.resources.insert(SharedTime::default());
+}
+
+/// The texture `view` was made of, if `gpu` made it.
+pub(crate) fn texture_of_view(gpu: &FakeGpu, view: TextureViewId) -> Option<TextureId> {
+    match gpu.find(GpuKind::TextureView, view.0)?.object {
+        GpuObject::TextureView { texture, .. } => Some(texture),
+        _ => None,
+    }
 }

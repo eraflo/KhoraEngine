@@ -30,9 +30,9 @@ use khora_data::ui::UiImageAtlas;
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_telemetry::MetricsRegistry;
+use khora_testkit::FakeGpu;
 
-use super::upload_log::UploadLog;
-use super::{free_unnamed_at_once, run_system};
+use super::{free_unnamed_at_once, run_system, uploads_of};
 
 /// The image the tests show, relative to the project's assets folder.
 const IMAGE: &str = "ui/badge.png";
@@ -69,7 +69,7 @@ struct Project {
     root: PathBuf,
     service: Arc<Mutex<AssetService>>,
     store: AssetStore,
-    device: Arc<UploadLog>,
+    device: FakeGpu,
     reserve: Reserve,
     runtime: Runtime,
 }
@@ -91,7 +91,7 @@ impl Project {
         .expect("the project opens");
         let service = Arc::new(Mutex::new(service));
         let store = AssetStore::new();
-        let device = Arc::new(UploadLog::default());
+        let device = FakeGpu::new();
         let reserve = Reserve::new();
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
@@ -104,7 +104,7 @@ impl Project {
         runtime.services.insert(Arc::clone(&service));
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         Self {
             _dir: dir,
             root,
@@ -208,14 +208,14 @@ fn an_image_changed_on_disk_is_uploaded_again() {
 
     project.settle(&mut world);
     project.frame(&mut world);
-    let first = project.device.uploads_of(2, 2);
+    let first = uploads_of(&project.device, 2, 2);
     assert_eq!(
         first.len(),
         1,
         "the image is uploaded once, and not again while its file stays the same"
     );
     assert_eq!(
-        first[0].bytes,
+        first[0].data,
         pixels([255, 0, 0, 255]),
         "the image's pixels"
     );
@@ -224,14 +224,14 @@ fn an_image_changed_on_disk_is_uploaded_again() {
     project.save_image(&png([0, 255, 0, 255]));
     project.settle(&mut world);
     project.frame(&mut world);
-    let all = project.device.uploads_of(2, 2);
+    let all = uploads_of(&project.device, 2, 2);
     assert_eq!(all.len(), 2, "the changed image is uploaded once more");
     assert_eq!(
-        all[1].bytes,
+        all[1].data,
         pixels([0, 255, 0, 255]),
         "the second upload carries the new pixels"
     );
-    assert_ne!(all[0].bytes, all[1].bytes, "the file's pixels changed");
+    assert_ne!(all[0].data, all[1].data, "the file's pixels changed");
     assert!(project.placed(), "the atlas still places the image");
 }
 

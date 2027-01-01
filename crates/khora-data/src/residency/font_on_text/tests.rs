@@ -32,11 +32,11 @@ use khora_core::ui::text::{
     ShapeRequest, ShapedGlyph, ShapedText, TextShaper,
 };
 use khora_core::Runtime;
+use khora_testkit::FakeGpu;
 
 use super::{FontOnText, FontsOnText};
 use crate::assets::AssetEviction;
 use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-use crate::gpu::tests::device::RecordingDevice;
 use crate::gpu::tests::free_unnamed_at_once;
 use crate::tests::logs::{record_warnings, warnings};
 use crate::ui::{GlyphAtlas, UiText, UiTextLayout, UiTransform};
@@ -314,7 +314,7 @@ impl Rig {
         if with_rasterizer {
             let backend: Arc<dyn GlyphRasterizer> = rasterizer.clone();
             runtime.backends.insert(backend);
-            let device: Arc<dyn GraphicsDevice> = Arc::new(RecordingDevice::default());
+            let device: Arc<dyn GraphicsDevice> = Arc::new(FakeGpu::new());
             runtime.backends.insert(device);
             runtime.resources.insert(Arc::new(GlyphAtlas::default()));
         }

@@ -35,6 +35,8 @@ use khora_data::ecs::{Imprint, Name, Parent, Transform, World};
 use khora_data::scene::{capture_subtree, SceneRecord, StampCatalog, StampLibrary, StampSource};
 
 use super::behavior_session::{attach, field, int, Project, Session};
+use crate::families::script::fixtures::runtime_with;
+use crate::families::{agent_of, run_once};
 
 /// Stamps filled in once the session's world declares what they hold.
 #[derive(Debug, Clone, Default)]
@@ -262,11 +264,9 @@ fn a_null_stamp_faults_the_turn_and_spawns_nothing() {
 fn the_scripting_agent_hands_its_lane_the_stamp_catalog() {
     use std::collections::BTreeSet;
 
-    use crate::families::script::fixtures::script_agent;
-    use khora_core::agent::Agent;
     use khora_core::lane::{LaneBus, OutputDeck};
     use khora_core::script::{CommandBuffer, WorldCommand};
-    use khora_core::EngineContext;
+
     use khora_data::flow::{
         ReservationView, ScriptArrival, ScriptInstance, ScriptProgram, ScriptView, StampCatalogView,
     };
@@ -297,17 +297,13 @@ fn the_scripting_agent_hands_its_lane_the_stamp_catalog() {
                 program: Some(khora_script::compile(&parsed.module).program),
             },
         );
-        let mut runtime = Runtime::default();
-        runtime.services.insert(
-            Arc::new(Mutex::new(khora_lanes::script::ScriptRuntime::new()))
-                as Arc<Mutex<khora_lanes::script::ScriptRuntime>>,
-        );
+        let mut runtime = runtime_with(&Arc::default());
         runtime.resources.insert(reloads);
         let runtime = Arc::new(runtime);
 
         let mut world = World::new();
         let gun = world.spawn(Transform::identity());
-        let mut agent = script_agent();
+        let mut agent = agent_of("script");
         crate::protocol::pin_with(
             &mut agent,
             khora_core::agent::gorna::StrategyId::Balanced,
@@ -356,17 +352,7 @@ fn the_scripting_agent_hands_its_lane_the_stamp_catalog() {
             let mut deck = OutputDeck::new();
             // What the engine handed over is taken in first, as the boundary does.
             crate::families::script::script_intake::run_intake(&runtime);
-            let permit = agent.contention();
-            {
-                let mut ctx = EngineContext::for_agent(
-                    Arc::clone(&runtime),
-                    &bus,
-                    &mut deck,
-                    &permit,
-                    Some(agent.id()),
-                );
-                khora_agents::lane_agent::run_frame(&mut agent, &mut ctx);
-            }
+            run_once(&mut agent, &runtime, &bus, &mut deck);
             let spawned = deck.take::<CommandBuffer>().as_slice().iter().any(|command| {
                 matches!(command, WorldCommand::SpawnStamp { stamp, .. } if *stamp == bullet)
             });

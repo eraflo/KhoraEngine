@@ -12,172 +12,296 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What the shipped agents actually declare.
+//! What the shipped lanes and agents actually declare.
 //!
 //! The scheduler's own tests prove the *mechanism* on synthetic declarations.
 //! They cannot catch the failure mode that matters here: an agent that declares
 //! more than it touches breaks nothing, reddens nothing, and quietly serialises
 //! a wave that could have run concurrently. Only the real declarations can show
-//! that, so they are asserted here.
+//! that, so they are asserted here, whole: a read too many fails like a read
+//! missing. The loading family's are in its own folder: its two lanes read
+//! request channels and stage what they load.
 
+use std::any::{type_name, TypeId};
+use std::sync::{Arc, Mutex};
+
+use crate::families::{agent_of, agent_on, registration_of, EVERY_CAP};
 use khora_core::agent::{Agent, Contention, ExecutionPhase};
-use khora_data::ui::UiImageAtlas;
-use std::any::TypeId;
-use std::sync::Arc;
-
-use crate::families::overlay::fixtures::{
-    agent_of, gizmo_registration, grid_registration, wireframe_registration,
+use khora_core::audio::AudioMixBus;
+use khora_core::event::Channel;
+use khora_core::lane::guard::{SinkKind, SourceKind};
+use khora_core::lane::io::{Budget, FixedStep, Target};
+use khora_core::lane::ClearColor;
+use khora_core::physics::{ContactBatch, PhysicsProvider};
+use khora_core::projection::Interest;
+use khora_core::renderer::api::frame::FrameContext;
+use khora_core::renderer::api::shadow::ShadowFrame;
+use khora_core::renderer::traits::PipelineSystem;
+use khora_core::renderer::GraphicsDevice;
+use khora_core::script::{BehaviorWriteback, CommandBuffer, ScriptEvent, ScriptReads};
+use khora_data::flow::{
+    AudioPlaybackWriteback, AudioView, PhysicsStepResult, ReservationView, ScriptView, ShadowView,
+    StampCatalogView,
 };
-use crate::families::render::fixtures::{render_agent, EVERY_CAP};
-use crate::families::ui::fixtures::ui_agent;
+use khora_data::render::{
+    GizmoPassSlot, GizmoView, GridPassSlot, GridView, RenderWorld, ScenePassSlot, ShadowPassSlot,
+    SkyboxPassSlot, TransparentPassSlot, UiPassSlot, WireframePassSlot, WireframeView,
+};
+use khora_data::ui::{GlyphAtlas, UiImageAtlas, UiScene};
+use khora_data::{AssetStore, IblBaker};
+use khora_lanes::script::ScriptRuntime;
+use khora_script::reload::ScriptReload;
 
-/// One agent as the scheduler groups it: the phase it runs in and what it
-/// declares.
-pub(crate) struct Placed {
-    pub(crate) phase: ExecutionPhase,
-    pub(crate) contention: Contention,
+/// A type, and its name for a message.
+type Named = (TypeId, &'static str);
+
+/// Returns `T` and its name.
+fn named<T: ?Sized + 'static>() -> Named {
+    (TypeId::of::<T>(), type_name::<T>())
 }
 
-/// `agent`'s phase and declaration.
-pub(crate) fn placed<A: Agent>(agent: &A) -> Placed {
-    Placed {
-        phase: agent.execution_timing().phase,
-        contention: agent.contention(),
+/// The physics provider as the engine registers it.
+type SharedProvider = Arc<Mutex<Box<dyn PhysicsProvider>>>;
+
+// ─── What the lanes declare ─────────────────────────────────────────────────
+
+/// Asserts `found` and `expected` hold the same entries, whatever their
+/// order; `what` names whose they are.
+fn assert_same<K: Copy + PartialEq + std::fmt::Debug>(
+    found: &[(K, TypeId, &'static str)],
+    expected: &[(K, Named)],
+    what: &str,
+) {
+    for (kind, (ty, name)) in expected {
+        let holds = (found.iter()).any(|(k, t, _)| k == kind && t == ty);
+        assert!(holds, "{what}: {name} ({kind:?}) in {found:?}");
+    }
+    assert_eq!(found.len(), expected.len(), "{what}: no more: {found:?}");
+}
+
+/// **Each lane declares what it reads and writes, and nothing else.** A lane
+/// that draws takes its pipelines from the pass, never as a runtime resource
+/// a headless boot does not hold; a lit lane's read of the shadow frame is
+/// what orders the renderer after the shadows. Only the physics provider and
+/// the scripting world are locked: their lanes change them.
+#[test]
+fn each_lane_declares_what_it_reads_and_writes() {
+    use SinkKind::{Deck as ToDeck, Pass};
+    use SourceKind::{Budget as Lent, Bus, Deck, Frame, Locked, Resource};
+
+    let scene = (Bus, named::<RenderWorld>());
+    let target = (Frame, named::<Target>());
+    let assets = (Resource, named::<AssetStore>());
+    let environment = (Resource, named::<IblBaker>());
+    let clear = (Frame, named::<ClearColor>());
+    let shadows = (Deck, named::<ShadowFrame>());
+    let lit = vec![scene, target, clear, shadows, assets, environment];
+    let passes = vec![
+        (Pass, named::<ScenePassSlot>()),
+        (Pass, named::<TransparentPassSlot>()),
+    ];
+
+    let table = [
+        (
+            "audio",
+            "SpatialMixingLane",
+            vec![
+                (Bus, named::<AudioView>()),
+                (Resource, named::<Arc<dyn AudioMixBus>>()),
+            ],
+            vec![(ToDeck, named::<AudioPlaybackWriteback>())],
+        ),
+        (
+            "physics",
+            "StandardPhysicsLane",
+            vec![
+                (Locked, named::<SharedProvider>()),
+                (Frame, named::<FixedStep>()),
+            ],
+            vec![
+                (ToDeck, named::<PhysicsStepResult>()),
+                (ToDeck, named::<ContactBatch>()),
+            ],
+        ),
+        (
+            "script",
+            "BudgetedScriptLane",
+            vec![
+                (Bus, named::<ScriptView>()),
+                (Bus, named::<ReservationView>()),
+                (Bus, named::<StampCatalogView>()),
+                (Locked, named::<Arc<Mutex<ScriptRuntime>>>()),
+                (Lent, named::<Budget>()),
+            ],
+            vec![
+                (ToDeck, named::<CommandBuffer>()),
+                (ToDeck, named::<BehaviorWriteback>()),
+            ],
+        ),
+        (
+            "shadows",
+            "ShadowsLane",
+            vec![scene, (Bus, named::<ShadowView>()), assets],
+            vec![
+                (Pass, named::<ShadowPassSlot>()),
+                (ToDeck, named::<ShadowFrame>()),
+            ],
+        ),
+        (
+            "renderer",
+            "SimpleUnlitLane",
+            vec![scene, target, clear, assets],
+            passes.clone(),
+        ),
+        ("renderer", "LitForwardLane", lit.clone(), passes.clone()),
+        ("renderer", "ForwardPlusLane", lit, passes),
+        (
+            "skybox",
+            "SkyboxLane",
+            vec![scene, target, environment],
+            vec![(Pass, named::<SkyboxPassSlot>())],
+        ),
+        (
+            "grid",
+            "GridLane",
+            vec![(Bus, named::<GridView>()), scene, target],
+            vec![(Pass, named::<GridPassSlot>())],
+        ),
+        (
+            "wireframe",
+            "WireframeLane",
+            vec![(Bus, named::<WireframeView>()), scene, target, assets],
+            vec![(Pass, named::<WireframePassSlot>())],
+        ),
+        (
+            "gizmo",
+            "GizmoLane",
+            vec![(Bus, named::<GizmoView>()), scene, target],
+            vec![(Pass, named::<GizmoPassSlot>())],
+        ),
+        (
+            "ui",
+            "UiLane",
+            vec![
+                (Bus, named::<UiScene>()),
+                target,
+                (Resource, named::<Arc<UiImageAtlas>>()),
+                (Resource, named::<Arc<GlyphAtlas>>()),
+                assets,
+            ],
+            vec![(Pass, named::<UiPassSlot>())],
+        ),
+    ];
+
+    for (family, name, reads, writes) in table {
+        let lane = (registration_of(family).lanes.iter())
+            .map(|make| make())
+            .find(|lane| lane.name().ends_with(name))
+            .unwrap_or_else(|| panic!("the {family} family has a `{name}`"));
+        let declaration = lane.declaration();
+        let inputs: Vec<_> = (declaration.inputs().iter())
+            .map(|input| (input.kind, input.ty, input.type_name))
+            .collect();
+        assert_same(&inputs, &reads, &format!("{name} reads"));
+        let outputs: Vec<_> = (declaration.outputs().iter())
+            .map(|output| (output.kind, output.ty, output.type_name))
+            .collect();
+        assert_same(&outputs, &writes, &format!("{name} writes"));
     }
 }
 
-/// Where `phase` runs in the frame's default phase order.
-fn rank(phase: ExecutionPhase) -> usize {
-    ExecutionPhase::DEFAULT_ORDER
-        .iter()
-        .position(|p| *p == phase)
-        .unwrap_or_else(|| panic!("{phase:?} is a phase of the frame's order"))
-}
+// ─── What the agents declare ────────────────────────────────────────────────
 
-/// What `one` and `other` would fight over in a wave, leaving out a deck slot
-/// one reads and the other writes in an **earlier** phase. Waves are formed
-/// within a phase, and the boot accepts a deck read only of a slot an earlier
-/// phase wrote, so such a pair never shares a wave: the reader sees the slot
-/// as that phase left it. Anything else — a resource locked by one and read
-/// or locked by the other, a slot both write, a slot read and written within
-/// one phase — is reported.
-pub(crate) fn wave_conflicts(one: &Placed, other: &Placed) -> Vec<TypeId> {
-    let read_after_written = |reader: &Placed, writer: &Placed, slot: &TypeId| {
-        reader.contention.deck_reads.contains(slot)
-            && writer.contention.deck.contains(slot)
-            && rank(writer.phase) < rank(reader.phase)
-    };
-    one.contention
-        .conflicts_with(&other.contention)
-        .into_iter()
-        .filter(|slot| {
-            !read_after_written(one, other, slot) && !read_after_written(other, one, slot)
-        })
-        .collect()
-}
-
-/// **The gain the contract was written for.** The render and UI agents both
-/// sit in `OUTPUT`, and what they declare is all that decides whether they
-/// share a wave: two agents run at once unless their contentions conflict.
-/// The render and UI agents' do not, so they may share a concurrent wave.
+/// **Each agent contends for what its lanes read and write**, and for what
+/// it lends them: the device and the pipeline system always, the frame context
+/// when a target comes from it. Nothing is locked but the physics provider and
+/// the scripting world; a read left out would be refused by
+/// `EngineContext::resource`, and a slot left out would lose one writer's
+/// value at the merge of a concurrent wave. The UI's atlases are filled by
+/// data systems before any agent runs: a lock would keep every other reader
+/// out of its wave for nothing.
 #[test]
-fn the_render_and_ui_agents_do_not_contend() {
-    let render = render_agent(&EVERY_CAP).contention();
-    let ui = ui_agent().contention();
+fn each_agent_contends_for_what_its_lanes_read_and_write() {
+    let lent = [
+        named::<Arc<dyn GraphicsDevice>>(),
+        named::<Arc<dyn PipelineSystem>>(),
+    ];
+    let frame = named::<Arc<FrameContext>>();
+    let assets = named::<AssetStore>();
+    let environment = named::<IblBaker>();
 
-    assert!(
-        render.conflicts_with(&ui).is_empty(),
-        "render and UI may share a concurrent wave"
-    );
-}
-
-/// Reading is free. No two of the seven render-family agents would fight in
-/// a wave: what they share at run time, they only read, and a shared *read*
-/// is not contention — if it were, each of them would land in a wave of its
-/// own. A deck slot one of them reads from another's earlier phase (the
-/// renderer reads the shadows' frame) keeps the two in different phases,
-/// never in one wave, so it is not counted ([`wave_conflicts`]).
-#[test]
-fn the_agents_sharing_read_only_handles_do_not_contend() {
-    let all = [
-        ("renderer", placed(&render_agent(&EVERY_CAP))),
+    let table = [
+        (
+            "audio",
+            vec![named::<Arc<dyn AudioMixBus>>()],
+            vec![],
+            vec![named::<AudioPlaybackWriteback>()],
+        ),
+        (
+            "physics",
+            vec![],
+            vec![named::<SharedProvider>()],
+            vec![named::<PhysicsStepResult>(), named::<ContactBatch>()],
+        ),
+        (
+            "script",
+            vec![],
+            vec![named::<Arc<Mutex<ScriptRuntime>>>()],
+            vec![named::<CommandBuffer>(), named::<BehaviorWriteback>()],
+        ),
         (
             "shadows",
-            placed(&crate::families::shadows::fixtures::shadow_agent()),
+            vec![assets],
+            vec![],
+            vec![named::<ShadowFrame>(), named::<ShadowPassSlot>()],
+        ),
+        (
+            "renderer",
+            vec![frame, assets, environment],
+            vec![],
+            vec![named::<ScenePassSlot>(), named::<TransparentPassSlot>()],
         ),
         (
             "skybox",
-            placed(&crate::families::skybox::fixtures::skybox_agent()),
+            vec![frame, environment],
+            vec![],
+            vec![named::<SkyboxPassSlot>()],
         ),
-        ("grid", placed(&agent_of(grid_registration()))),
-        ("wireframe", placed(&agent_of(wireframe_registration()))),
-        ("gizmo", placed(&agent_of(gizmo_registration()))),
-        ("ui", placed(&ui_agent())),
+        ("grid", vec![frame], vec![], vec![named::<GridPassSlot>()]),
+        (
+            "wireframe",
+            vec![frame, assets],
+            vec![],
+            vec![named::<WireframePassSlot>()],
+        ),
+        ("gizmo", vec![frame], vec![], vec![named::<GizmoPassSlot>()]),
+        (
+            "ui",
+            vec![
+                frame,
+                assets,
+                named::<Arc<UiImageAtlas>>(),
+                named::<Arc<GlyphAtlas>>(),
+            ],
+            vec![],
+            vec![named::<UiPassSlot>()],
+        ),
     ];
 
-    for (position, (name, one)) in all.iter().enumerate() {
-        for (other_name, other) in &all[position + 1..] {
-            let conflicts = wave_conflicts(one, other);
-            assert!(
-                conflicts.is_empty(),
-                "the {name} and the {other_name} share handles by reading them: {conflicts:?}"
-            );
+    for (id, reads, locks, slots) in table {
+        let contention = agent_on(id, &EVERY_CAP).contention();
+        for (found, expected, what) in [
+            (&contention.reads, [&lent[..], &reads].concat(), "reads"),
+            (&contention.writes, locks, "locks"),
+            (&contention.deck, slots, "writes"),
+        ] {
+            for (ty, name) in &expected {
+                assert!(found.contains(ty), "the `{id}` agent {what} {name}");
+            }
+            let names: Vec<_> = expected.iter().map(|(_, name)| name).collect();
+            assert_eq!(found.len(), expected.len(), "`{id}` {what} only {names:?}");
         }
     }
-}
-
-/// Every render-family agent writes its own deck slot — the one thing among
-/// them that genuinely could collide, and the reason `deck` is part of the same
-/// declaration rather than a method beside it.
-#[test]
-fn each_render_agent_writes_a_slot_of_its_own() {
-    let slots: Vec<_> = [
-        render_agent(&EVERY_CAP).contention(),
-        crate::families::shadows::fixtures::shadow_agent().contention(),
-        crate::families::skybox::fixtures::skybox_agent().contention(),
-        agent_of(grid_registration()).contention(),
-        agent_of(wireframe_registration()).contention(),
-        agent_of(gizmo_registration()).contention(),
-        ui_agent().contention(),
-    ]
-    .iter()
-    .flat_map(|c| c.deck.clone())
-    .collect();
-
-    let mut unique = slots.clone();
-    unique.sort();
-    unique.dedup();
-
-    assert_eq!(unique.len(), slots.len(), "no slot is claimed twice");
-}
-
-// ─── Every deck slot a lane writes is declared by its agent ─────────────────
-//
-// A lane writes through the deck its agent lends it. A slot written but not
-// declared breaks nothing on a serial frame and silently loses one writer's
-// data at the merge of a concurrent wave — so the declaration is pinned here,
-// slot by slot, against what each lane actually writes. A family on the typed
-// contract declares its slots through its outputs (the tests under
-// `families/<family>/`: audio in `mod.rs`, physics, shadows, skybox and ui in
-// `registration.rs`).
-
-/// The `image_on_gpu` `DataSystem` uploads every UI image into the shared atlas
-/// before any agent runs; the UI lane only reads the atlas's view and rects.
-/// So the UI agent declares the atlas as a read: a lock would keep every
-/// other reader of the atlas out of its wave for nothing.
-#[test]
-fn ui_agent_reads_the_atlas_without_locking_it() {
-    let contention = ui_agent().contention();
-    let atlas = TypeId::of::<Arc<UiImageAtlas>>();
-
-    assert!(
-        contention.reads.contains(&atlas),
-        "the UI agent reads the atlas, so it declares it under `reads`"
-    );
-    assert!(
-        !contention.writes.contains(&atlas),
-        "the atlas is read, not locked: it must not sit under `writes`"
-    );
 }
 
 /// **The script family's agent leaves the engine's channels and the demand to
@@ -188,14 +312,7 @@ fn ui_agent_reads_the_atlas_without_locking_it() {
 /// still locks the scripting world its lane runs against.
 #[test]
 fn the_script_agent_locks_neither_engine_channel_nor_reaches_the_demand() {
-    use khora_core::event::Channel;
-    use khora_core::projection::Interest;
-    use khora_core::script::{ScriptEvent, ScriptReads};
-    use khora_lanes::script::ScriptRuntime;
-    use khora_script::reload::ScriptReload;
-    use std::sync::Mutex;
-
-    let contention = crate::families::script::fixtures::script_agent().contention();
+    let contention = agent_of("script").contention();
 
     assert!(
         !contention.may_reach(TypeId::of::<Channel<ScriptReload>>()),
@@ -213,4 +330,89 @@ fn the_script_agent_locks_neither_engine_channel_nor_reaches_the_demand() {
         contention.may_lock(TypeId::of::<Arc<Mutex<ScriptRuntime>>>()),
         "the lane still runs against the scripting world"
     );
+}
+
+// ─── Side by side in a wave ─────────────────────────────────────────────────
+
+/// One agent as the scheduler groups it: the phase it runs in and what it
+/// declares.
+struct Placed {
+    phase: ExecutionPhase,
+    contention: Contention,
+}
+
+/// Where `phase` runs in the frame's default phase order.
+fn rank(phase: ExecutionPhase) -> usize {
+    ExecutionPhase::DEFAULT_ORDER
+        .iter()
+        .position(|p| *p == phase)
+        .unwrap_or_else(|| panic!("{phase:?} is a phase of the frame's order"))
+}
+
+/// What `one` and `other` would fight over in a wave, leaving out a deck slot
+/// one reads and the other writes in an **earlier** phase. Waves are formed
+/// within a phase, and the boot accepts a deck read only of a slot an earlier
+/// phase wrote, so such a pair never shares a wave: the reader sees the slot
+/// as that phase left it. Anything else — a resource locked by one and read
+/// or locked by the other, a slot both write, a slot read and written within
+/// one phase — is reported.
+fn wave_conflicts(one: &Placed, other: &Placed) -> Vec<TypeId> {
+    let read_after_written = |reader: &Placed, writer: &Placed, slot: &TypeId| {
+        reader.contention.deck_reads.contains(slot)
+            && writer.contention.deck.contains(slot)
+            && rank(writer.phase) < rank(reader.phase)
+    };
+    one.contention
+        .conflicts_with(&other.contention)
+        .into_iter()
+        .filter(|slot| {
+            !read_after_written(one, other, slot) && !read_after_written(other, one, slot)
+        })
+        .collect()
+}
+
+/// **The gain the contract was written for**: no two of the seven agents that
+/// draw would fight in a wave, and no slot is claimed twice. What they share
+/// at run time they only read, and a shared *read* is not contention — if it
+/// were, each would land in a wave of its own. A deck slot one of them reads
+/// from another's earlier phase (the renderer reads the shadows' frame) keeps
+/// the two in different phases, never in one wave, so it is not counted
+/// ([`wave_conflicts`]).
+#[test]
+fn the_agents_that_draw_do_not_contend() {
+    let all = [
+        "renderer",
+        "shadows",
+        "skybox",
+        "grid",
+        "wireframe",
+        "gizmo",
+        "ui",
+    ]
+    .map(|id| {
+        let agent = agent_on(id, &EVERY_CAP);
+        let placed = Placed {
+            phase: agent.execution_timing().phase,
+            contention: agent.contention(),
+        };
+        (id, placed)
+    });
+
+    for (position, (name, one)) in all.iter().enumerate() {
+        for (other_name, other) in &all[position + 1..] {
+            let conflicts = wave_conflicts(one, other);
+            assert!(
+                conflicts.is_empty(),
+                "the {name} and the {other_name} share handles by reading them: {conflicts:?}"
+            );
+            let claimed = &other.contention.deck;
+            assert!(
+                one.contention
+                    .deck
+                    .iter()
+                    .all(|slot| !claimed.contains(slot)),
+                "the {name} and the {other_name} claim one slot"
+            );
+        }
+    }
 }

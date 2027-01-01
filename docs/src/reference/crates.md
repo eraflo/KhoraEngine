@@ -32,6 +32,7 @@ of `khora-data`, `khora-script` and `khora-lanes`, not a member.
 | `khora-telemetry` | `TelemetryService`, metrics, monitors. |
 | `khora-infra` | The default backends, one folder each: `graphics/wgpu` (and the `.wgsl` tree with its composition), `physics/rapier`, `physics/khora` (in-house, incomplete), `audio/cpal` with `DefaultMixBus`, `ui/taffy`, `ui/text`, `ui/egui`, `platform/winit`, `telemetry` (resource monitors), `memory`. Uses `khora-core` only. |
 | `khora-tool-ui` | The tools' design system: the brand palette, shared widgets, the dock tree. Used by `khora-editor` and `khora-hub`; never reached by the SDK, so a game never compiles Khora's brand. |
+| `khora-testkit` | The doubles the tests share: a fake GPU and a fake pipeline system that record what they are asked and can refuse it. A dev-dependency only: nothing shipped holds it. |
 | `khora-io` | Everything that crosses the disk: `AssetService`, decoders, the VFS, signed packs, the trust boundary (`trust/`), `SerializationService`, `SceneLoadHub`, the project script compiler, atomic and bounded file access (`fs/`). |
 | `khora-lanes` | One folder per family (`audio`, `loading`, `physics`, `render`, `script`, `shadows`, `skybox`, `ui`, `overlay/{grid,wireframe,gizmo}`): its `LaneFamily`, its lanes, and its `registration.rs` holding the family's one `register_agent!`. |
 | `khora-agents` | `LaneAgent` (`lane_agent/`), the one implementor of `Agent`, and the boot that builds one per registered family (`registered_agent.rs`). |
@@ -51,7 +52,7 @@ row names. Never a cycle.
 | Tier | Crates | Uses |
 |---|---|---|
 | floor | `khora-core`, `khora-macros` | nothing |
-| on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui` | core; data and script add macros; control adds data |
+| on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui`, `khora-testkit` (used by tests only) | core; data and script add macros; control adds data |
 | middle | `khora-io` | core, data, script, telemetry |
 | middle | `khora-lanes` | core, data, macros, script |
 | strategists | `khora-agents` | core, data, lanes, script (`khora-infra` as a dev-dependency only, for its tests) |

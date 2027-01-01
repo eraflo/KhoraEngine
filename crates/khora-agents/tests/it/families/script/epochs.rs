@@ -31,8 +31,9 @@ use khora_core::lane::OutputDeck;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 
-use super::fixtures::{bus_with, run_script_agent, runtime_with, script_agent};
+use super::fixtures::{bus_with, runtime_with};
 use crate::families::script::behavior_session::{compile, Project};
+use crate::families::{agent_of, run_once};
 
 /// `Heavy`: a loop of three hundred a turn.
 const HEAVY: Project = &[(
@@ -100,7 +101,7 @@ fn an_envelope_priced_on_an_empty_scene_is_reported_short_once_behaviours_arrive
     scripts.add_program(module, compile(HEAVY, module));
     let shared = Arc::new(Mutex::new(scripts));
     let runtime = Arc::new(runtime_with(&shared));
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     agent.apply(
         Epoch(1),
         Some(&on_the_host(Duration::from_micros(1))),
@@ -108,7 +109,7 @@ fn an_envelope_priced_on_an_empty_scene_is_reported_short_once_behaviours_arrive
         None,
     );
 
-    run_script_agent(
+    run_once(
         &mut agent,
         &runtime,
         &bus_with(heavies(0)),
@@ -122,7 +123,7 @@ fn an_envelope_priced_on_an_empty_scene_is_reported_short_once_behaviours_arrive
 
     let mut short = false;
     for _ in 0..6 {
-        run_script_agent(
+        run_once(
             &mut agent,
             &runtime,
             &bus_with(heavies(4)),

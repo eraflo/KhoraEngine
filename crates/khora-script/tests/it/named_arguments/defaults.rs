@@ -20,9 +20,10 @@
 //! engine gives every argument, a handler's parameters are its event's
 //! payload, and a payload is raised whole.
 
+use crate::support::{build, compile_source, errors, refused_at, run};
 use khora_script::vm::Value;
 
-use super::{build, compile, errors, refused_at, run_fn, Instance};
+use super::Instance;
 
 // ─── What a default may be ──────────────────────────────────────────────────
 
@@ -46,12 +47,12 @@ fn a_constant_default_of_every_kind_is_accepted_and_taken() {
            fn bool FlagDefault() { return Flag(); }"#,
     );
 
-    assert_eq!(run_fn(&program, "CountDefault", &[]), Value::Int(-4));
-    assert_eq!(run_fn(&program, "LabelDefault", &[]), Value::Bool(true));
-    assert_eq!(run_fn(&program, "WaitDefault", &[]), Value::Float(2.0));
-    assert_eq!(run_fn(&program, "TurnDefault", &[]), Value::Bool(true));
-    assert_eq!(run_fn(&program, "AlongDefault", &[]), Value::Float(2.0));
-    assert_eq!(run_fn(&program, "FlagDefault", &[]), Value::Bool(true));
+    assert_eq!(run(&program, "CountDefault", &[]), Value::Int(-4));
+    assert_eq!(run(&program, "LabelDefault", &[]), Value::Bool(true));
+    assert_eq!(run(&program, "WaitDefault", &[]), Value::Float(2.0));
+    assert_eq!(run(&program, "TurnDefault", &[]), Value::Bool(true));
+    assert_eq!(run(&program, "AlongDefault", &[]), Value::Float(2.0));
+    assert_eq!(run(&program, "FlagDefault", &[]), Value::Bool(true));
 }
 
 /// **Computed is refused**, with the message a field's default gets: a call
@@ -183,9 +184,9 @@ fn a_default_constructed_with_named_arguments_builds_the_value_its_names_say() {
          fn float Written() { return Aim(Vec3(z: 3.0, x: 1.0, y: 2.0)); }",
     );
 
-    assert_eq!(run_fn(&program, "Written", &[]), Value::Float(123.0));
+    assert_eq!(run(&program, "Written", &[]), Value::Float(123.0));
     assert_eq!(
-        run_fn(&program, "Defaulted", &[]),
+        run(&program, "Defaulted", &[]),
         Value::Float(123.0),
         "the default is `x = 1`, `y = 2`, `z = 3`"
     );
@@ -202,7 +203,7 @@ fn a_default_of_a_struct_declared_below_the_function_is_accepted() {
          struct P { int x = 1; int y = 2; }",
     );
 
-    assert_eq!(run_fn(&program, "G", &[]), Value::Int(15));
+    assert_eq!(run(&program, "G", &[]), Value::Int(15));
 }
 
 /// **A default means the same at every call.** `Vec3(1.0, 2.0, 3.0)` and
@@ -221,7 +222,7 @@ fn a_default_means_the_same_whichever_scope_it_is_passed_from() {
              float Go() { return Green(); }
          }",
     );
-    assert_eq!(run_fn(&program, "Free", &[]), Value::Float(0.5));
+    assert_eq!(run(&program, "Free", &[]), Value::Float(0.5));
     assert_eq!(Instance::of(&program, "Lamp").call("Go"), Value::Float(0.5));
 
     // The method takes what the constructor takes: the default is still not
@@ -236,7 +237,7 @@ fn a_default_means_the_same_whichever_scope_it_is_passed_from() {
              float Go() { return Aim(); }
          }",
     );
-    assert_eq!(run_fn(&program, "Free", &[]), Value::Float(123.0));
+    assert_eq!(run(&program, "Free", &[]), Value::Float(123.0));
     assert_eq!(
         Instance::of(&program, "Turret").call("Go"),
         Value::Float(123.0),
@@ -260,7 +261,7 @@ fn a_wrong_default_is_reported_once_however_many_calls_leave_it_out() {
              fn int A() {{ return F(); }}
              fn int B() {{ return F() + F(); }}"
         );
-        let result = compile(&source);
+        let result = compile_source(&source);
         let found: Vec<&str> = errors(&result)
             .into_iter()
             .map(|d| d.message.as_str())

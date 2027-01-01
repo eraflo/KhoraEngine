@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The script family's registration and agent as the engine boots them, the
-//! Views its lane reads on the bus, and one run of the bare lane through an
-//! `InputSource` as the agent lends one.
+//! The runtime the script agent runs against, the Views its lane reads on the
+//! bus, and one run of the bare lane through an `InputSource` as the agent
+//! lends one.
 //!
 //! The lane reads three Views: the script flow's, the reservations' and the
 //! stamp catalog's. A frame here publishes all three, the last two at what
@@ -25,25 +25,21 @@
 //! world has measured — [`ScriptRuntime::fuel_for`], the one definition the
 //! lane spends by. A fuel too large to lend is what a second buys.
 
-use std::any::TypeId;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use khora_agents::lane_agent::{lane_agent, LaneAgent};
-use khora_agents::registered_agent::registered_agents;
+use khora_agents::lane_agent::LaneAgent;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::registration::AgentRegistration;
-use khora_core::agent::Agent;
 use khora_core::ecs::EntityReserver;
-use khora_core::gpu::{DeviceCaps, GpuSetup};
+use khora_core::gpu::GpuSetup;
 use khora_core::lane::cost::Cost;
 use khora_core::lane::erased::{AnyLane, Erased, RunOutcome};
 use khora_core::lane::io::{Budget, FrameId, InputSource, OutputSink};
 use khora_core::lane::LaneReport;
 use khora_core::lane::{LaneBus, OutputDeck};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::flow::{ReservationView, ScriptView, StampCatalogView};
-use khora_lanes::script::{BudgetedScriptLane, ScriptFamily, ScriptRuntime};
+use khora_lanes::script::{BudgetedScriptLane, ScriptRuntime};
 
 use crate::protocol::pin_with;
 
@@ -56,37 +52,9 @@ pub const ALL_THE_TIME: Duration = Duration::from_secs(1);
 /// The frame a bare run is stamped for.
 const FRAME: FrameId = FrameId(1);
 
-// ─── The registration and the agent ─────────────────────────────────────────
-
-/// The script family's registration, as the engine collects it.
-pub fn script_registration() -> &'static AgentRegistration {
-    let found: Vec<&'static AgentRegistration> = registered_agents()
-        .into_iter()
-        .filter(|registration| registration.family == TypeId::of::<ScriptFamily>())
-        .collect();
-    match found.as_slice() {
-        [one] => one,
-        [] => panic!(
-            "the script family is not registered: no registration of `ScriptFamily` was submitted"
-        ),
-        many => panic!("the script family is registered {} times", many.len()),
-    }
-}
-
-/// The script family's agent, as the engine builds it from its registration.
-pub fn script_agent() -> LaneAgent {
-    lane_agent(script_registration(), &DeviceCaps::default())
-}
-
-/// Pins `agent` to `strategy`, lending it `time_limit` on every device: the
-/// fuel its lane runs on.
-pub fn grant_row(agent: &mut LaneAgent, strategy: StrategyId, time_limit: Duration) {
-    pin_with(agent, strategy, time_limit);
-}
-
 /// Pins `agent` to the whole level, lending it `time_limit` on every device.
 pub fn grant(agent: &mut LaneAgent, time_limit: Duration) {
-    grant_row(agent, StrategyId::Balanced, time_limit);
+    pin_with(agent, StrategyId::Balanced, time_limit);
 }
 
 /// A runtime holding `scripts` as the engine registers the scripting world.
@@ -127,22 +95,6 @@ pub fn bus_with(view: ScriptView) -> LaneBus {
     let mut bus = LaneBus::new();
     publish_script_views(&mut bus, view);
     bus
-}
-
-// ─── Running the agent ──────────────────────────────────────────────────────
-
-/// One whole frame of `agent` over `bus`, into `deck`, as a caller driving
-/// the agent runs it: with the agent's own declaration and no world.
-pub fn run_script_agent(
-    agent: &mut LaneAgent,
-    runtime: &Arc<Runtime>,
-    bus: &LaneBus,
-    deck: &mut OutputDeck,
-) {
-    let permit = agent.contention();
-    let id = agent.id();
-    let mut context = EngineContext::for_agent(Arc::clone(runtime), bus, deck, &permit, Some(id));
-    khora_agents::lane_agent::run_frame(agent, &mut context);
 }
 
 // ─── Running the bare lane ──────────────────────────────────────────────────

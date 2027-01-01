@@ -27,10 +27,11 @@
 //! | `Entity` | `Entity#12`, `Entity#12v3` when its generation is not 0 |
 //! | `string` | the text as it is |
 
+use crate::support::{build, run, run_text};
 use khora_core::ecs::entity::EntityId;
 use khora_script::vm::Value;
 
-use super::{build, run_fn, shown, text_of};
+use super::shown;
 
 // ─── Numbers ────────────────────────────────────────────────────────────────
 
@@ -83,7 +84,7 @@ fn an_infinite_or_undefined_float_is_shown_by_name() {
 #[test]
 fn a_shown_float_equals_the_literal_spelling_it() {
     let program = build("fn bool F() { float x = 2.0; return $\"{x}\" == \"2.0\"; }");
-    assert_eq!(run_fn(&program, "F", &[]), Value::Bool(true));
+    assert_eq!(run(&program, "F", &[]), Value::Bool(true));
 }
 
 // ─── Units ──────────────────────────────────────────────────────────────────
@@ -229,7 +230,7 @@ fn a_color_is_shown_as_rgba() {
 /// The text `F(Entity e)` shows for `entity`.
 fn entity_shown(entity: EntityId) -> String {
     let program = build("fn string F(Entity e) { return $\"{e}\"; }");
-    text_of(&program, "F", &[Value::Entity(entity)])
+    run_text(&program, "F", &[Value::Entity(entity)])
 }
 
 #[test]

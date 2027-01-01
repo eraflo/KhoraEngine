@@ -18,11 +18,13 @@
 
 use khora_core::renderer::api::command::BindGroupId;
 
-use super::fixtures::{Bound, GpuKind, Scene, Sky};
+use khora_testkit::{BoundResource, GpuKind};
+
+use super::fixtures::{Scene, Sky};
 
 /// The environment bind group the frame's pass bound at group 1.
 fn env_bind_group(sky: &Sky, frame: usize) -> BindGroupId {
-    let passes = sky.device.lane_passes();
+    let passes = sky.device.passes();
     passes[frame]
         .bind_group(1)
         .unwrap_or_else(|| panic!("frame {frame} binds the environment at group 1"))
@@ -44,7 +46,7 @@ fn a_new_env_cube_replaces_the_bind_group() {
     );
 
     sky.record(&first).recorded();
-    let bind_groups_after_one = sky.device.lane_made_of(GpuKind::BindGroup).len();
+    let bind_groups_after_one = sky.device.made_of(GpuKind::BindGroup).len();
     sky.record(&first).recorded();
     let kept = env_bind_group(&sky, 0);
     assert_eq!(
@@ -53,13 +55,13 @@ fn a_new_env_cube_replaces_the_bind_group() {
         "the same cube keeps its bind group"
     );
     assert_eq!(
-        sky.device.lane_made_of(GpuKind::BindGroup).len(),
+        sky.device.made_of(GpuKind::BindGroup).len(),
         bind_groups_after_one,
         "and makes none"
     );
     assert_eq!(
         sky.device.bound_at(kept, 0),
-        Some(Bound::View(first.env_cube())),
+        Some(BoundResource::View(first.env_cube())),
         "it binds the first bake's cube"
     );
 
@@ -69,7 +71,7 @@ fn a_new_env_cube_replaces_the_bind_group() {
     assert_ne!(replaced, kept, "a new cube gets a new bind group");
     assert_eq!(
         sky.device.bound_at(replaced, 0),
-        Some(Bound::View(second.env_cube())),
+        Some(BoundResource::View(second.env_cube())),
         "it binds the new bake's cube"
     );
     assert!(

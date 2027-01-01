@@ -49,8 +49,7 @@
 //! A run that suspends is resumed until it completes: for fuel, and for an
 //! `await`, which a row treats as having elapsed at once.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{instance, SUBJECT};
 use khora_script::dispatch::{deliver, resolve_member};
 use khora_script::vm::{Machine, Program, Run, Suspension, Value};
 use khora_script::{check, compile, lex, parse, Host};
@@ -1367,12 +1366,6 @@ const PENDING: &[(&str, Row)] = &[];
 
 // ─── The runner ─────────────────────────────────────────────────────────────
 
-/// The entity a behavior row's instance belongs to.
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
 /// The fuel a whole row may spend before it counts as not finishing.
 ///
 /// Far above anything a row needs; low enough that a construct compiled into
@@ -1455,9 +1448,7 @@ fn execute(program: &Program, row: &Row, slice: u64) -> Result<Value, String> {
         .filter(|behavior| program.layout(behavior).is_some());
 
     if let Some(behavior) = behavior {
-        host = Host::new()
-            .with_fields(fresh_store(program, behavior))
-            .for_entity(SUBJECT);
+        host = instance(program, behavior);
     }
 
     let mut last = Value::Unit;

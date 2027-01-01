@@ -188,11 +188,11 @@ fn a_quote_builds_nothing() {
         let _ = renderer.quote(&Scene::new().with_meshes(3).with_lamps(2));
 
         assert!(
-            renderer.device.lane_made().is_empty(),
+            renderer.device.made().is_empty(),
             "{which:?}: {:?}",
-            renderer.device.lane_made()
+            renderer.device.made()
         );
-        assert!(renderer.device.lane_opened().is_empty(), "{which:?}");
-        assert!(renderer.pipelines.lane_pipelines().is_empty(), "{which:?}");
+        assert!(renderer.device.opened().is_empty(), "{which:?}");
+        assert!(renderer.pipelines.pipelines().is_empty(), "{which:?}");
     }
 }

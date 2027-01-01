@@ -36,7 +36,7 @@ use khora_data::ecs::{
     Transform,
 };
 
-use super::rig::{angle_between_degrees, Rig, HALF};
+use super::rig::{angle_between_degrees, matrix_gap, tilt_degrees, Rig, HALF};
 
 /// `collider` turned into a sensor.
 fn sensor(mut collider: Collider) -> Collider {
@@ -49,27 +49,6 @@ fn surfaced(mut collider: Collider, friction: f32, restitution: f32) -> Collider
     collider.friction = friction;
     collider.restitution = restitution;
     collider
-}
-
-/// How far, in degrees, a body's up axis leans from world up.
-fn tilt_degrees(rotation: Quat) -> f32 {
-    let up = rotation.normalize() * Vec3::Y;
-    up.normalize()
-        .dot(Vec3::Y)
-        .clamp(-1.0, 1.0)
-        .acos()
-        .to_degrees()
-}
-
-/// The largest element-wise difference between two matrices.
-fn matrix_gap(a: Mat4, b: Mat4) -> f32 {
-    let mut gap = 0.0f32;
-    for i in 0..4 {
-        for j in 0..4 {
-            gap = gap.max((a.cols[i][j] - b.cols[i][j]).abs());
-        }
-    }
-    gap
 }
 
 /// Whether `kinds` holds a `Started` followed, later, by a `Stopped`.

@@ -17,62 +17,10 @@
 //! shutdown — never one the bake or the `PipelineSystem` owns, never one
 //! twice.
 
-use std::collections::HashSet;
+use khora_testkit::GpuKind;
 
-use super::fixtures::{GpuKind, Sky, SkyLedger, PIPELINE_SYSTEM_IDS};
-
-/// Asserts that every object the lane made on `device` was destroyed, exactly
-/// once, and that nothing else was: not the bake's cubes and samplers, not
-/// the `PipelineSystem`'s layouts and pipelines.
-fn assert_everything_released(device: &SkyLedger) {
-    let made = device.lane_made();
-    let destroyed = device.destroyed();
-
-    let leaked: Vec<String> = made
-        .iter()
-        .filter(|made| !destroyed.contains(&(made.kind, made.id)))
-        .map(|made| format!("{:?} #{} {:?}", made.kind, made.id, made.label))
-        .collect();
-    assert!(
-        leaked.is_empty(),
-        "the shutdown leaves {} objects alive:\n  {}",
-        leaked.len(),
-        leaked.join("\n  ")
-    );
-
-    let bake: Vec<(GpuKind, usize)> = device
-        .bake_made()
-        .iter()
-        .map(|made| (made.kind, made.id))
-        .collect();
-    let foreign: Vec<String> = destroyed
-        .iter()
-        .filter(|(kind, id)| !made.iter().any(|made| made.kind == *kind && made.id == *id))
-        .map(|(kind, id)| {
-            let owner = if bake.contains(&(*kind, *id)) {
-                "the bake's"
-            } else if *id >= PIPELINE_SYSTEM_IDS {
-                "the PipelineSystem's"
-            } else {
-                "never made"
-            };
-            format!("{kind:?} #{id} ({owner})")
-        })
-        .collect();
-    assert!(
-        foreign.is_empty(),
-        "the lane destroys what it does not own:\n  {}",
-        foreign.join("\n  ")
-    );
-
-    let mut seen = HashSet::new();
-    let twice: Vec<String> = destroyed
-        .iter()
-        .filter(|entry| !seen.insert(**entry))
-        .map(|(kind, id)| format!("{kind:?} #{id}"))
-        .collect();
-    assert!(twice.is_empty(), "destroyed twice: {twice:?}");
-}
+use super::fixtures::Sky;
+use crate::gpu_checks::assert_everything_released;
 
 /// **The uniform buffer and its bind group are built once**: three frames
 /// over one bake into one target build one uniform buffer, and the second
@@ -83,18 +31,18 @@ fn the_uniform_buffer_is_built_once() {
     let scene = sky.scene();
 
     sky.record(&scene).recorded();
-    let made_by_the_first = sky.device.lane_made().len();
+    let made_by_the_first = sky.device.made().len();
     sky.record(&scene).recorded();
     sky.record(&scene).recorded();
 
     assert_eq!(
-        sky.device.lane_made_of(GpuKind::Buffer).len(),
+        sky.device.made_of(GpuKind::Buffer).len(),
         1,
         "one uniform buffer: {:?}",
-        sky.device.lane_made()
+        sky.device.made()
     );
     assert_eq!(
-        sky.device.lane_made().len(),
+        sky.device.made().len(),
         made_by_the_first,
         "the later frames build nothing"
     );
@@ -112,10 +60,10 @@ fn shutdown_releases_what_the_skybox_built() {
     sky.record(&first).recorded();
     sky.record(&second).recorded();
     assert!(
-        !sky.device.lane_made_of(GpuKind::Buffer).is_empty()
-            && sky.device.lane_made_of(GpuKind::BindGroup).len() >= 3,
+        !sky.device.made_of(GpuKind::Buffer).is_empty()
+            && sky.device.made_of(GpuKind::BindGroup).len() >= 3,
         "the lane made its buffer and bind groups, so its shutdown proves something: {:?}",
-        sky.device.lane_made()
+        sky.device.made()
     );
 
     sky.shut_down();
@@ -135,7 +83,7 @@ fn a_lane_run_after_shutdown_builds_again() {
 
     sky.record(&scene).recorded();
 
-    let passes = sky.device.lane_passes();
+    let passes = sky.device.passes();
     assert_eq!(
         passes.len(),
         2,

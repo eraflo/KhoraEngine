@@ -117,9 +117,9 @@ Choices we made, and what we said no to. The global ledger.
 ## 04 — Process
 
 ### We said yes to
-- **Tests are the contract.** ~2520 workspace tests. Adding a feature without a test is a code smell.
+- **Tests are the contract.** Adding a feature without a test is a code smell.
 - **CHANGELOG is auto-generated.** No human edits.
-- **CI runs `cargo fmt`, `cargo clippy`, `cargo nextest run`, `cargo deny` and an MSRV `cargo check` directly (`cargo xtask all` is the local equivalent).** fmt + clippy + test + doc. If it passes there, it passes locally.
+- **CI runs `cargo fmt`, `cargo clippy`, `cargo nextest run`, `cargo deny` and an MSRV `cargo check` directly (`cargo gate` is the local equivalent).** fmt + clippy + test + doc. If it passes there, it passes locally.
 - **Documentation ships with the engine.** When the engine changes, the book changes in the same commit.
 - **Decisions logged in writing.** This document is the long-form artifact.
 

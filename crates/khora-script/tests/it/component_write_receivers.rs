@@ -15,18 +15,12 @@
 //! The receiver of an entity method, whatever expression yields the entity,
 //! and the values a component write carries, whatever expression yields them.
 
+use crate::support::{build_with_engine, compile_with_engine, queued, start, SUBJECT};
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::Vec3;
 use khora_core::script::{ComponentName, ScriptValue, WorldCommand};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE,
-};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use khora_script::vm::{Run, Value};
+use khora_script::Host;
 
 const OTHER: EntityId = EntityId {
     index: 8,
@@ -50,30 +44,6 @@ struct Pose {
 }
 ";
 
-fn compile(main: &str) -> CompileOutcome {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    compile_module(&loader, "main.erg")
-}
-
-fn build(main: &str) -> Program {
-    let result = compile(main);
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile: {errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn queued(program: &Program, function: &str, args: &[Value]) -> Vec<WorldCommand> {
-    let mut host = Host::new().for_entity(SUBJECT);
-    let mut machine = Machine::new(program, function, args).expect("the function exists");
-    assert_eq!(machine.run(program, &mut host, u64::MAX), Run::Completed);
-    host.commands.as_slice().to_vec()
-}
-
 fn health(entity: EntityId, fields: &[(&str, i64)]) -> WorldCommand {
     WorldCommand::SetComponent {
         entity,
@@ -91,7 +61,8 @@ fn health(entity: EntityId, fields: &[(&str, i64)]) -> WorldCommand {
 /// called on it like on any other.
 #[test]
 fn a_narrowed_optional_entity_takes_methods() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn void Main(Entity? target) {
              if (var t = target) {
                  t.Set(Health { current: 3 });
@@ -113,7 +84,8 @@ fn a_narrowed_optional_entity_takes_methods() {
 /// field, a call's result, a conditional.
 #[test]
 fn any_entity_expression_is_a_receiver() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "struct Pair { Entity a; Entity b; }
          fn Entity Pick(Entity e) { return e; }
          fn void Main(Entity[] es, Pair p, bool flag) {
@@ -144,7 +116,7 @@ fn any_entity_expression_is_a_receiver() {
             fields: vec![Value::Entity(SUBJECT), Value::Entity(OTHER)],
         })
         .expect("room for a pair");
-    let mut machine = Machine::new(
+    let mut machine = start(
         &program,
         "Main",
         &[
@@ -152,8 +124,7 @@ fn any_entity_expression_is_a_receiver() {
             Value::Obj(khora_script::vm::value::ObjRef::Arena(pair)),
             Value::Bool(true),
         ],
-    )
-    .expect("Main exists");
+    );
     assert_eq!(machine.run(&program, &mut host, u64::MAX), Run::Completed);
 
     assert_eq!(
@@ -172,7 +143,8 @@ fn any_entity_expression_is_a_receiver() {
 /// still carries its own values.
 #[test]
 fn a_write_inside_a_field_value_comes_first() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn int Bump(Entity e) { e.Set(Health { max: 9 }); return 4; }
          fn void Main(Entity e) { e.Set(Health { max: 7, current: Bump(e) }); }",
     );
@@ -190,7 +162,8 @@ fn a_write_inside_a_field_value_comes_first() {
 /// boundary as the values the script made.
 #[test]
 fn a_write_carries_built_text_arrays_structs_and_null() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         r#"fn string Word(int n) { if (n > 2) { return "big"; } return "small"; }
            fn void Main(Entity e, int n) {
                e.Set(Label { text: "size: " + Word(n), counts: [n, n + 1], pose: Pose { at: Vec3(1.0, 2.0, 3.0), name: "p" + Word(1) }, aim: null });
@@ -225,8 +198,11 @@ fn a_write_carries_built_text_arrays_structs_and_null() {
 /// a receiver written with an operator is parenthesised.
 #[test]
 fn the_rewrite_of_an_operator_receiver_keeps_its_meaning() {
-    let result =
-        compile("fn void Main(Entity? a, Entity b) { SetPosition(a ?? b, Vec3(0.0, 0.0, 0.0)); }");
+    let result = compile_with_engine(
+        ENGINE,
+        "fn void Main(Entity? a, Entity b) { SetPosition(a ?? b, Vec3(0.0, 0.0, 0.0)); }",
+        &[],
+    );
     let said: Vec<String> = result
         .diagnostics
         .iter()

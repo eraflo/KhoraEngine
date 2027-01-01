@@ -20,12 +20,8 @@
 use khora_core::renderer::api::pipeline::enums::{BlendFactor, BlendOperation, PrimitiveTopology};
 use khora_core::renderer::api::resource::{SampleCount, TextureFormat};
 
-use super::fixtures::{sampled_target, target, Requested, Scene, Ui, SURFACE_FORMAT, UI_SHADER};
-
-/// The UI pipelines the lane asked for, in order.
-fn ui_pipelines(ui: &Ui) -> Vec<Requested> {
-    ui.pipelines.of(UI_SHADER)
-}
+use super::fixtures::{sampled_target, target, Scene, Ui, UI_SHADER};
+use crate::gpu_checks::color_formats;
 
 /// **The UI pipeline follows the target format.** A target in
 /// `Rgba16Float` gets a pipeline built for `Rgba16Float` — not the surface's
@@ -42,13 +38,18 @@ fn the_ui_pipeline_follows_the_target_format() {
 
     ui.record(&scene).recorded();
 
-    let built = ui_pipelines(&ui);
+    let built = ui.pipelines.of(UI_SHADER);
     assert_eq!(built.len(), 1, "one UI pipeline: {built:?}");
-    assert_eq!(built[0].colors, [TextureFormat::Rgba16Float]);
-    assert_ne!(built[0].colors, [SURFACE_FORMAT], "not the surface's");
-    assert_eq!(built[0].depth, None, "the UI tests no depth");
-    assert_eq!(built[0].samples, SampleCount::X1);
-    assert_eq!(ui.quad_pass(0).pipelines, [built[0].id], "drawn with it");
+    let (id, pipeline) = &built[0];
+    assert_eq!(color_formats(pipeline), [TextureFormat::Rgba16Float]);
+    assert_ne!(
+        Some(color_formats(pipeline)[0]),
+        ui.device.surface_format,
+        "not the surface's"
+    );
+    assert!(pipeline.depth_stencil.is_none(), "the UI tests no depth");
+    assert_eq!(pipeline.multisample.count, SampleCount::X1);
+    assert_eq!(ui.quad_pass(0).pipelines, [*id], "drawn with it");
 }
 
 /// **The UI pipeline draws quads as triangle strips, blended over the
@@ -63,17 +64,26 @@ fn the_ui_pipeline_draws_quads_as_triangle_strips_blended_over_the_frame() {
 
     ui.record(&Scene::new()).recorded();
 
-    let built = ui_pipelines(&ui);
+    let built = ui.pipelines.of(UI_SHADER);
     assert_eq!(built.len(), 1, "{built:?}");
-    let pipeline = &built[0];
-    assert_eq!(pipeline.topology, PrimitiveTopology::TriangleStrip);
+    let (_, pipeline) = &built[0];
     assert_eq!(
-        pipeline.vertex_buffers, 0,
+        pipeline.primitive.topology,
+        PrimitiveTopology::TriangleStrip
+    );
+    assert!(
+        pipeline.vertex_buffers.is_empty(),
         "the corners come from the index"
     );
-    assert_eq!(pipeline.layouts, 3, "projection, instances, atlas");
-    assert_eq!(pipeline.blends.len(), 1, "one colour target");
-    let blend = pipeline.blends[0].expect("the UI blends over the frame");
+    assert_eq!(
+        pipeline.bind_group_layouts.len(),
+        3,
+        "projection, instances, atlas"
+    );
+    assert_eq!(pipeline.color_targets.len(), 1, "one colour target");
+    let blend = pipeline.color_targets[0]
+        .blend
+        .expect("the UI blends over the frame");
     assert_eq!(
         (
             blend.color.src_factor,
@@ -118,7 +128,7 @@ fn a_new_target_format_builds_a_new_ui_pipeline() {
         let pipelines = ui.quad_pass(frame).pipelines;
         assert_eq!(pipelines.len(), 1, "frame {frame}");
         assert_eq!(
-            ui.pipelines.by_id(pipelines[0]).colors,
+            color_formats(&ui.pipelines.spec(pipelines[0])),
             [format],
             "frame {frame} draws with a pipeline built for {format:?}"
         );
@@ -144,10 +154,10 @@ fn the_ui_pipeline_ignores_the_depth_format() {
         .recorded();
     }
 
-    let built = ui_pipelines(&ui);
+    let built = ui.pipelines.of(UI_SHADER);
     assert_eq!(built.len(), 1, "one pipeline for every depth: {built:?}");
     for frame in 0..3 {
-        assert_eq!(ui.quad_pass(frame).pipelines, [built[0].id], "{frame}");
+        assert_eq!(ui.quad_pass(frame).pipelines, [built[0].0], "{frame}");
     }
 }
 
@@ -166,7 +176,7 @@ fn the_ui_pipeline_follows_the_targets_samples() {
     )))
     .recorded();
 
-    let built = ui_pipelines(&ui);
+    let built = ui.pipelines.of(UI_SHADER);
     assert_eq!(built.len(), 1, "{built:?}");
-    assert_eq!(built[0].samples, SampleCount::X4);
+    assert_eq!(built[0].1.multisample.count, SampleCount::X4);
 }

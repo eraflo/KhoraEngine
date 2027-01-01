@@ -38,12 +38,12 @@ use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind};
 
 use super::{assert_uses_agree, system};
 use crate::assets::AssetEviction;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
-use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::{Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
@@ -684,8 +684,8 @@ crate::register_residency!(
 /// kind of work played by hand, a pass per request.
 struct Carpentry {
     store: AssetStore,
-    device: Arc<RecordingDevice>,
-    pipelines: LayoutOnlyPipelines,
+    device: FakeGpu,
+    pipelines: FakePipelines,
     samplers: SharedSamplers,
     reserve: Reserve,
     runtime: Runtime,
@@ -696,7 +696,7 @@ impl Carpentry {
     /// A carpentry whose floor names `chairs` and `stools`.
     fn new(chairs: &[AssetUUID], stools: &[AssetUUID]) -> Self {
         let store = AssetStore::new();
-        let device = Arc::new(RecordingDevice::default());
+        let device = FakeGpu::new();
         let reserve = Reserve::new();
         let samplers = SharedSamplers {
             linear_repeat: SamplerId(7),
@@ -708,7 +708,7 @@ impl Carpentry {
         runtime.resources.insert(CopyRequest::<Lathe>::channel());
         runtime
             .resources
-            .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+            .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
         runtime.resources.insert(samplers);
         runtime.resources.insert(Floor {
             chairs: chairs.iter().map(|uuid| AssetRef::Asset(*uuid)).collect(),
@@ -716,12 +716,12 @@ impl Carpentry {
         });
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         free_unnamed_at_once(&mut runtime);
         Self {
             store,
             device,
-            pipelines: LayoutOnlyPipelines,
+            pipelines: FakePipelines::default(),
             samplers,
             reserve,
             runtime,
@@ -821,7 +821,7 @@ impl Carpentry {
     /// Makes each GPU request's pass, as the GPU's kind of work does, each staged under its request's lease.
     fn pass(&self, requests: Vec<CopyRequest<Gpu>>) -> Staging {
         let reach = GpuReach {
-            device: &*self.device,
+            device: &self.device,
             pipelines: &self.pipelines,
             samplers: &self.samplers,
         };
@@ -838,7 +838,7 @@ impl Carpentry {
 
     /// Makes each lathe request's pass, as the lathe's kind of work does, each staged under its request's lease.
     fn lathe_pass(&self, requests: Vec<CopyRequest<Lathe>>) -> Staging {
-        let reach: &dyn GraphicsDevice = &*self.device;
+        let reach: &dyn GraphicsDevice = &self.device;
         let mut staging = Staging::new();
         for request in requests {
             let (made, lease) = request.make(&self.store, &reach);
@@ -900,16 +900,18 @@ impl Carpentry {
 
     /// How many buffers were uploaded holding `label`.
     fn uploads_of(&self, label: &str) -> usize {
-        self.device.uploads_of(label.as_bytes())
+        let writes = self.device.writes();
+        (writes.iter())
+            .filter(|write| write.data == label.as_bytes())
+            .count()
     }
 
     /// Every label uploaded that starts with `prefix`.
     fn uploads_starting_with(&self, prefix: &str) -> Vec<String> {
-        self.device
-            .buffers_with_data()
-            .into_iter()
-            .filter(|bytes| bytes.starts_with(prefix.as_bytes()))
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        let writes = self.device.writes();
+        (writes.iter())
+            .filter(|write| write.data.starts_with(prefix.as_bytes()))
+            .map(|write| String::from_utf8_lossy(&write.data).into_owned())
             .collect()
     }
 
@@ -932,10 +934,8 @@ fn maintenance(shop: &Carpentry) {
 
 /// Returns whether a buffer uploaded holding `label` was given back to `shop`'s device.
 fn released_made_of(shop: &Carpentry, label: &str) -> bool {
-    shop.device
-        .destroyed_buffers()
-        .iter()
-        .any(|buffer| shop.device.data_of(*buffer).as_deref() == Some(label.as_bytes()))
+    let released = shop.device.destroyed_of(GpuKind::Buffer);
+    (released.into_iter()).any(|buffer| shop.device.contents(BufferId(buffer)) == label.as_bytes())
 }
 
 /// Runs the spindles' and the rails' residencies once, then makes and lands
@@ -953,7 +953,7 @@ fn rack_cycle(shop: &mut Carpentry) -> usize {
         .drain();
     let filed = lathe.len() + bench.len();
     shop.land(shop.lathe_pass(lathe));
-    let reach: &dyn GraphicsDevice = &*shop.device;
+    let reach: &dyn GraphicsDevice = &shop.device;
     let mut staging = Staging::new();
     for request in bench {
         let (made, lease) = request.make(&shop.store, &reach);

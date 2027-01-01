@@ -17,16 +17,9 @@
 //! evaluated before the write, a stop can fall between them, and the run
 //! still queues each write exactly once, with the values a whole run queues.
 
-use khora_core::ecs::entity::EntityId;
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE,
-};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use crate::support::{build_with_engine, start, SUBJECT};
+use khora_script::vm::{Run, Value};
+use khora_script::Host;
 
 const ENGINE: &str = "
 component Health {
@@ -65,23 +58,6 @@ fn void Main(Entity e, int n) {
 }
 "#;
 
-fn compile(main: &str) -> CompileOutcome {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    compile_module(&loader, "main.erg")
-}
-
-fn build(main: &str) -> Program {
-    let result = compile(main);
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile: {errors:?}");
-    result.program.expect("a program with no errors")
-}
-
 fn args() -> Vec<Value> {
     vec![Value::Entity(SUBJECT), Value::Int(5)]
 }
@@ -93,10 +69,10 @@ fn args() -> Vec<Value> {
 /// program's bound.
 #[test]
 fn a_computed_write_cut_at_every_slice_is_queued_once_with_its_values() {
-    let program = build(MAIN);
+    let program = build_with_engine(ENGINE, MAIN);
 
     let mut whole_host = Host::new().for_entity(SUBJECT);
-    let mut whole = Machine::new(&program, "Main", &args()).expect("Main exists");
+    let mut whole = start(&program, "Main", &args());
     let (run, cost) = whole.run_counting(&program, &mut whole_host, u64::MAX);
     assert_eq!(run, Run::Completed);
     let expected = whole_host.end_frame().as_slice().to_vec();
@@ -105,7 +81,7 @@ fn a_computed_write_cut_at_every_slice_is_queued_once_with_its_values() {
     let mut wrong = Vec::new();
     for slice in 1..=cost + 1 {
         let mut host = Host::new().for_entity(SUBJECT);
-        let mut machine = Machine::new(&program, "Main", &args()).expect("Main exists");
+        let mut machine = start(&program, "Main", &args());
         let mut queued = Vec::new();
         let mut frames = 0;
         loop {
@@ -151,23 +127,26 @@ fn a_computed_write_cut_and_reloaded_into_edited_code_is_queued_once_with_its_va
     use khora_core::script::PendingBody;
     use khora_script::vm::{resume, ResumeTier};
 
-    let program = build(MAIN);
-    let edited = build(&format!(
-        r#"fn void Before(Entity e) {{
+    let program = build_with_engine(ENGINE, MAIN);
+    let edited = build_with_engine(
+        ENGINE,
+        &format!(
+            r#"fn void Before(Entity e) {{
                e.Set(Health {{ max: 1, current: 2 }});
                e.Remove(Label);
                Spawn(Vec3(0.0, 0.0, 0.0), Label {{ aim: null, text: "shift" }});
            }}
            {}"#,
-        MAIN.replace("int total = 0;", "int total = 0 * n;")
-            .replace(
-                "e.Add(Health { max: Count(n) });",
-                "e.Add(Health { max: Count(n) + 0 });"
-            )
-    ));
+            MAIN.replace("int total = 0;", "int total = 0 * n;")
+                .replace(
+                    "e.Add(Health { max: Count(n) });",
+                    "e.Add(Health { max: Count(n) + 0 });"
+                )
+        ),
+    );
 
     let mut whole_host = Host::new().for_entity(SUBJECT);
-    let mut whole = Machine::new(&program, "Main", &args()).expect("Main exists");
+    let mut whole = start(&program, "Main", &args());
     let (run, cost) = whole.run_counting(&program, &mut whole_host, u64::MAX);
     assert_eq!(run, Run::Completed);
     let expected = whole_host.end_frame().as_slice().to_vec();
@@ -176,7 +155,7 @@ fn a_computed_write_cut_and_reloaded_into_edited_code_is_queued_once_with_its_va
     let mut tiers = Vec::new();
     for slice in 1..=cost + 1 {
         let mut host = Host::new().for_entity(SUBJECT);
-        let mut machine = Machine::new(&program, "Main", &args()).expect("Main exists");
+        let mut machine = start(&program, "Main", &args());
         let mut current = &program;
         let mut queued = Vec::new();
         let mut restarted = false;

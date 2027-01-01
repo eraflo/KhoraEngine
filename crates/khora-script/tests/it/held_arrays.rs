@@ -20,95 +20,10 @@
 //! next frame built at the same index, and never as a fault. A save writes it
 //! element by element (`FrozenValue::Array`).
 
+use crate::support::{build, finish_shown, next_frame, occupied_host, start, stopped};
 use khora_core::script::{FrozenMachine, FrozenValue, PendingBody};
-use khora_script::arena::Object;
 use khora_script::vm::{resume, ResumeTier};
-use khora_script::{
-    check, compile, ergon_fn, lex, parse, Host, Machine, Program, Run, Suspension, Value,
-};
-
-/// Text no literal below spells, so a string holding it was built running.
-#[ergon_fn(name = "HeldArrayTail")]
-fn held_array_tail() -> String {
-    "bcd".to_owned()
-}
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Puts other arrays and other text at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for n in 0..4 {
-        host.arena
-            .alloc(Object::Array(vec![Value::Int(-7); n + 2]))
-            .expect("the arena has room");
-        host.arena
-            .alloc(Object::Str("zzzz".to_owned()))
-            .expect("the arena has room");
-    }
-}
-
-/// Ends the frame as the lane does and fills the next one with other objects.
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-    occupy(host);
-}
-
-fn fresh_host() -> Host {
-    let mut host = Host::new();
-    occupy(&mut host);
-    host
-}
-
-/// What `machine` finished with: an `int`, or the text of a string.
-fn outcome(machine: &Machine, program: &Program, host: &Host) -> Result<String, String> {
-    match machine.result() {
-        Value::Int(n) => Ok(n.to_string()),
-        Value::Str(_) => machine
-            .resolve_str(machine.result(), program, host)
-            .map(str::to_owned)
-            .map_err(|fault| format!("{fault:?}")),
-        other => Err(format!("returned {other:?}")),
-    }
-}
-
-/// Runs to the end, `fuel` per run, a fresh frame per suspension.
-fn finish(
-    machine: &mut Machine,
-    program: &Program,
-    host: &mut Host,
-    fuel: u64,
-) -> Result<String, String> {
-    for _ in 0..100_000 {
-        match machine.run(program, host, fuel) {
-            Run::Suspended(_) => next_frame(host),
-            Run::Completed => return outcome(machine, program, host),
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("never finished".to_owned())
-}
-
-/// `function` of `program`, stopped at its first `await` in `host`.
-fn stopped(program: &Program, function: &str, host: &mut Host) -> Machine {
-    let mut machine = Machine::new(program, function, &[]).expect("the member exists");
-    assert_eq!(
-        machine.run(program, host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "`{function}` stopped at its await"
-    );
-    machine
-}
+use khora_script::{Host, Machine, Run, Suspension};
 
 /// Arrays built before an `await`, read after it — ints, text built while
 /// running, and arrays inside an array — with other arrays built after it in
@@ -121,9 +36,9 @@ const GUARD: &str = r#"behavior Guard {
                                return xs[0] + xs[1] + xs[2] + xs.Length * 100;
                            }
                            async string Names() {
-                               string[] names = ["a" + HeldArrayTail(), "x"];
+                               string[] names = ["a" + TextTail(), "x"];
                                await 1.0s;
-                               string[] noise = ["zz" + HeldArrayTail()];
+                               string[] noise = ["zz" + TextTail()];
                                return names[0] + names[1];
                            }
                            async int Grid() {
@@ -154,17 +69,17 @@ fn an_array_survives_an_await() {
     let mut wrong = Vec::new();
     for (function, wanted) in EXPECTED {
         let mut host = Host::new();
-        let mut machine = stopped(&program, function, &mut host);
+        let mut machine = stopped(&program, function, &[], &mut host);
         next_frame(&mut host);
-        let got = finish(&mut machine, &program, &mut host, u64::MAX);
+        let got = finish_shown(&mut machine, &program, &mut host, u64::MAX);
         if got.as_deref() != Ok(wanted) {
             wrong.push(format!("`{function}` after a reset arena: {got:?}"));
         }
 
         let mut first = Host::new();
-        let mut machine = stopped(&program, function, &mut first);
-        let mut second = fresh_host();
-        let got = finish(&mut machine, &program, &mut second, u64::MAX);
+        let mut machine = stopped(&program, function, &[], &mut first);
+        let mut second = occupied_host();
+        let got = finish_shown(&mut machine, &program, &mut second, u64::MAX);
         if got.as_deref() != Ok(wanted) {
             wrong.push(format!("`{function}` in another host: {got:?}"));
         }
@@ -183,8 +98,8 @@ fn an_array_survives_a_fuel_suspension() {
     let mut wrong = Vec::new();
     for (function, wanted) in EXPECTED {
         for slice in 1..=60u64 {
-            let mut machine = Machine::new(&program, function, &[]).expect("the member exists");
-            let got = finish(&mut machine, &program, &mut Host::new(), slice);
+            let mut machine = start(&program, function, &[]);
+            let got = finish_shown(&mut machine, &program, &mut Host::new(), slice);
             if got.as_deref() != Ok(wanted) {
                 wrong.push(format!("`{function}` at slice {slice}: {got:?}"));
                 break;
@@ -213,8 +128,8 @@ fn an_array_rebuilt_in_a_loop_survives_every_fuel_slice() {
     );
     let mut wrong = Vec::new();
     for slice in 1..=60u64 {
-        let mut machine = Machine::new(&program, "F", &[]).expect("the function exists");
-        let got = finish(&mut machine, &program, &mut Host::new(), slice);
+        let mut machine = start(&program, "F", &[]);
+        let got = finish_shown(&mut machine, &program, &mut Host::new(), slice);
         if got.as_deref() != Ok("1234") {
             wrong.push(format!("slice {slice}: {got:?}"));
         }
@@ -232,7 +147,7 @@ fn an_array_rebuilt_in_a_loop_survives_every_fuel_slice() {
 fn an_array_survives_a_save() {
     let program = build(GUARD);
     let mut host = Host::new();
-    let machine = stopped(&program, "Guard.Sum", &mut host);
+    let machine = stopped(&program, "Guard.Sum", &[], &mut host);
     let frozen = machine
         .freeze(&program, PendingBody::Sequence)
         .expect("a machine of this program freezes");
@@ -249,7 +164,7 @@ fn an_array_survives_a_save() {
     let mut wrong = Vec::new();
     for (function, wanted) in EXPECTED {
         let mut host = Host::new();
-        let machine = stopped(&program, function, &mut host);
+        let machine = stopped(&program, function, &[], &mut host);
         let frozen = machine
             .freeze(&program, PendingBody::Sequence)
             .expect("a machine of this program freezes");
@@ -268,7 +183,7 @@ fn an_array_survives_a_save() {
             wrong.push(format!("`{function}`: did not thaw into its own program"));
             continue;
         };
-        let got = finish(&mut thawed, &program, &mut fresh_host(), u64::MAX);
+        let got = finish_shown(&mut thawed, &program, &mut occupied_host(), u64::MAX);
         if got.as_deref() != Ok(wanted) {
             wrong.push(format!("`{function}` thawed: {got:?}"));
         }
@@ -299,10 +214,10 @@ fn a_serialised_machine_mid_await_keeps_its_arrays() {
     let mut wrong = Vec::new();
     for (function, wanted) in EXPECTED {
         let mut host = Host::new();
-        let machine = stopped(&program, function, &mut host);
+        let machine = stopped(&program, function, &[], &mut host);
         let json = serde_json::to_string(&machine).expect("a machine serialises");
         let mut loaded: Machine = serde_json::from_str(&json).expect("and parses");
-        let got = finish(&mut loaded, &program, &mut fresh_host(), u64::MAX);
+        let got = finish_shown(&mut loaded, &program, &mut occupied_host(), u64::MAX);
         if got.as_deref() != Ok(wanted) {
             wrong.push(format!("`{function}`: {got:?}"));
         }
@@ -318,7 +233,7 @@ fn a_serialised_machine_mid_await_keeps_its_arrays() {
 fn a_rebuilt_frame_keeps_its_held_arrays() {
     let original = build(GUARD);
     let mut host = Host::new();
-    let machine = stopped(&original, "Guard.Sum", &mut host);
+    let machine = stopped(&original, "Guard.Sum", &[], &mut host);
     let frozen = machine
         .freeze(&original, PendingBody::Sequence)
         .expect("freezes");
@@ -331,7 +246,7 @@ fn a_rebuilt_frame_keeps_its_held_arrays() {
         .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
     assert_eq!(tier, ResumeTier::Rebuilt, "the premise");
     assert_eq!(
-        finish(&mut resumed, &edited, &mut fresh_host(), u64::MAX),
+        finish_shown(&mut resumed, &edited, &mut occupied_host(), u64::MAX),
         Ok("3006".to_owned())
     );
 }
@@ -355,7 +270,7 @@ fn a_retyped_array_local_is_not_rebuilt_with_the_saved_elements() {
     };
     let original = build(&source("int[]", "[1, 2, 3]", ""));
     let mut host = Host::new();
-    let machine = stopped(&original, "Guard.Count", &mut host);
+    let machine = stopped(&original, "Guard.Count", &[], &mut host);
     let frozen = machine
         .freeze(&original, PendingBody::Sequence)
         .expect("freezes");
@@ -370,7 +285,7 @@ fn a_retyped_array_local_is_not_rebuilt_with_the_saved_elements() {
             "the ints went into `string[] xs`"
         );
         assert_eq!(
-            finish(&mut resumed, &edited, &mut fresh_host(), u64::MAX),
+            finish_shown(&mut resumed, &edited, &mut occupied_host(), u64::MAX),
             Ok("10".to_owned()),
             "run again from the entry"
         );
@@ -396,15 +311,15 @@ const WALKER: &str = r#"behavior Guard {
 #[test]
 fn a_foreach_suspended_mid_walk_resumes_where_it_was() {
     let program = build(WALKER);
-    let mut machine = Machine::new(&program, "Guard.Walk", &[]).expect("the member exists");
+    let mut machine = start(&program, "Guard.Walk", &[]);
     assert_eq!(
-        finish(&mut machine, &program, &mut Host::new(), u64::MAX),
+        finish_shown(&mut machine, &program, &mut Host::new(), u64::MAX),
         Ok("123".to_owned())
     );
 
     // Stopped at the second element's `await`, saved, thawed elsewhere.
     let mut host = Host::new();
-    let mut machine = stopped(&program, "Guard.Walk", &mut host);
+    let mut machine = stopped(&program, "Guard.Walk", &[], &mut host);
     next_frame(&mut host);
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
@@ -425,7 +340,7 @@ fn a_foreach_suspended_mid_walk_resumes_where_it_was() {
     );
     let mut thawed = Machine::thaw(&frozen, &program).expect("thaws");
     assert_eq!(
-        finish(&mut thawed, &program, &mut fresh_host(), u64::MAX),
+        finish_shown(&mut thawed, &program, &mut occupied_host(), u64::MAX),
         Ok("123".to_owned()),
         "resumed at the second element, not the first"
     );
@@ -438,7 +353,7 @@ fn a_foreach_suspended_mid_walk_resumes_where_it_was() {
 fn a_foreach_frame_is_rebuilt_at_its_element() {
     let original = build(WALKER);
     let mut host = Host::new();
-    let mut machine = stopped(&original, "Guard.Walk", &mut host);
+    let mut machine = stopped(&original, "Guard.Walk", &[], &mut host);
     next_frame(&mut host);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
@@ -458,7 +373,7 @@ fn a_foreach_frame_is_rebuilt_at_its_element() {
         "the frame is rebuilt at its site"
     );
     assert_eq!(
-        finish(&mut resumed, &edited, &mut fresh_host(), u64::MAX),
+        finish_shown(&mut resumed, &edited, &mut occupied_host(), u64::MAX),
         Ok("1123".to_owned())
     );
 }

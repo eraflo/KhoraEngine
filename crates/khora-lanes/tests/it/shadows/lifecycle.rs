@@ -17,73 +17,16 @@
 //! and every object it made is released on shutdown — never one of the
 //! `PipelineSystem`'s, never one twice.
 
-use std::collections::HashSet;
-
 use khora_core::lane::erased::RunOutcome;
 use khora_core::renderer::api::resource::TextureViewDimension;
 
+use khora_testkit::GpuKind;
+
 use super::fixtures::{
-    view_proj, GpuKind, Made, Scene, ShadowLedger, Shadows, ATLAS_LIGHTS, CUBE_LIGHTS, HIGH, LOW,
-    MEDIUM, PIPELINE_SYSTEM_IDS,
+    depth_textures, refuse_a_cube_atlas, view_proj, views_of, Scene, Shadows, ATLAS_LIGHTS,
+    CUBE_LIGHTS, HIGH, LOW, MEDIUM,
 };
-
-/// The kinds of object a lane owns once made: the `PipelineSystem` owns the
-/// pipelines and layouts.
-fn owned(made: &Made) -> bool {
-    matches!(
-        made.kind,
-        GpuKind::Buffer
-            | GpuKind::Texture
-            | GpuKind::TextureView
-            | GpuKind::Sampler
-            | GpuKind::BindGroup
-    )
-}
-
-/// Asserts that every object `device` made and a lane owns was destroyed,
-/// exactly once, and that nothing else was.
-fn assert_everything_released(device: &ShadowLedger) {
-    let made = device.made();
-    let destroyed = device.destroyed();
-
-    let leaked: Vec<String> = made
-        .iter()
-        .filter(|made| owned(made) && !destroyed.contains(&(made.kind, made.id)))
-        .map(|made| format!("{:?} #{} {:?}", made.kind, made.id, made.label))
-        .collect();
-    assert!(
-        leaked.is_empty(),
-        "the shutdown leaves {} objects alive:\n  {}",
-        leaked.len(),
-        leaked.join("\n  ")
-    );
-
-    let foreign: Vec<String> = destroyed
-        .iter()
-        .filter(|(kind, id)| !made.iter().any(|made| made.kind == *kind && made.id == *id))
-        .map(|(kind, id)| {
-            let owner = if *id >= PIPELINE_SYSTEM_IDS {
-                "the PipelineSystem's"
-            } else {
-                "never made"
-            };
-            format!("{kind:?} #{id} ({owner})")
-        })
-        .collect();
-    assert!(
-        foreign.is_empty(),
-        "the lane destroys what it does not own:\n  {}",
-        foreign.join("\n  ")
-    );
-
-    let mut seen = HashSet::new();
-    let twice: Vec<String> = destroyed
-        .iter()
-        .filter(|entry| !seen.insert(**entry))
-        .map(|(kind, id)| format!("{kind:?} #{id}"))
-        .collect();
-    assert!(twice.is_empty(), "destroyed twice: {twice:?}");
-}
+use crate::gpu_checks::assert_everything_released;
 
 /// **The atlases are built on the first record**, not before: a lane that
 /// never ran holds nothing on the device.
@@ -98,7 +41,7 @@ fn the_atlases_are_built_on_the_first_record() {
     shadows.record(HIGH, &Scene::new()).recorded();
 
     assert_eq!(
-        shadows.device.depth_textures(),
+        depth_textures(&shadows.device),
         [(512, CUBE_LIGHTS * 6), (2048, ATLAS_LIGHTS)],
         "the first record builds the level's two atlases"
     );
@@ -110,21 +53,17 @@ fn a_second_frame_at_the_same_level_builds_nothing() {
     let mut shadows = Shadows::new();
     let scene = Scene::new().with_sun(view_proj(1.0));
     shadows.record(MEDIUM, &scene).recorded();
-    let textures_after_one = count(&shadows.device, GpuKind::Texture);
+    let textures_after_one = shadows.device.made_of(GpuKind::Texture).len();
 
     shadows.record(MEDIUM, &scene).recorded();
 
     assert_eq!(
-        count(&shadows.device, GpuKind::Texture),
+        shadows.device.made_of(GpuKind::Texture).len(),
         textures_after_one,
         "the atlases are kept across frames"
     );
     assert!(
-        shadows
-            .device
-            .destroyed()
-            .iter()
-            .all(|(kind, _)| *kind != GpuKind::Texture),
+        shadows.device.destroyed_of(GpuKind::Texture).is_empty(),
         "and nothing is destroyed"
     );
 }
@@ -140,7 +79,7 @@ fn a_level_change_rebuilds_the_atlases_at_the_new_size() {
     shadows.record(LOW, &scene).recorded();
 
     assert_eq!(
-        shadows.device.depth_textures(),
+        depth_textures(&shadows.device),
         [(128, CUBE_LIGHTS * 6), (512, ATLAS_LIGHTS)],
         "only the low level's atlases are alive"
     );
@@ -160,18 +99,18 @@ fn after_a_level_change_the_frame_names_the_new_atlases() {
 
     let bindings = frame.bindings().expect("the frame names its atlases");
     assert_eq!(
-        shadows.device.views_of(TextureViewDimension::D2Array),
+        views_of(&shadows.device, TextureViewDimension::D2Array),
         vec![bindings.atlas_2d],
         "the live 2D-array view"
     );
     assert_eq!(
-        shadows.device.views_of(TextureViewDimension::CubeArray),
+        views_of(&shadows.device, TextureViewDimension::CubeArray),
         vec![bindings.atlas_cube],
         "the live cube-array view"
     );
     let alive: Vec<usize> = shadows.device.alive().iter().map(|made| made.id).collect();
     for pass in &shadows.device.passes()[passes_before..] {
-        let depth = pass.depth.expect("a depth pass");
+        let depth = pass.depth_view().expect("a depth pass");
         assert!(
             alive.contains(&depth.0),
             "a pass after the change draws into a live view, not {depth:?}"
@@ -189,11 +128,7 @@ fn shutdown_releases_everything_the_lane_built() {
         .record(HIGH, &Scene::new().with_sun(view_proj(1.0)))
         .recorded();
     assert!(
-        shadows
-            .device
-            .made()
-            .iter()
-            .any(|made| made.kind == GpuKind::Buffer),
+        !shadows.device.made_of(GpuKind::Buffer).is_empty(),
         "the lane made its uniform rings, so its shutdown proves something"
     );
 
@@ -223,7 +158,8 @@ fn shutdown_after_a_level_change_releases_each_atlas_once() {
 /// included.
 #[test]
 fn a_prepare_retried_after_a_refusal_leaks_nothing() {
-    let mut shadows = Shadows::on(ShadowLedger::refusing_once_a_texture_of(CUBE_LIGHTS * 6));
+    let mut shadows = Shadows::new();
+    refuse_a_cube_atlas(&shadows.device);
     let scene = Scene::new().with_sun(view_proj(1.0));
 
     let refused = shadows.record(HIGH, &scene);
@@ -234,7 +170,7 @@ fn a_prepare_retried_after_a_refusal_leaks_nothing() {
     );
     shadows.record(HIGH, &scene).recorded();
     assert_eq!(
-        shadows.device.depth_textures(),
+        depth_textures(&shadows.device),
         [(512, CUBE_LIGHTS * 6), (2048, ATLAS_LIGHTS)],
         "one pair of atlases is alive after the retry"
     );
@@ -256,18 +192,10 @@ fn a_lane_run_after_shutdown_builds_its_atlases_again() {
     shadows.record(LOW, &scene).recorded();
 
     assert_eq!(
-        shadows.device.depth_textures(),
+        depth_textures(&shadows.device),
         [(128, CUBE_LIGHTS * 6), (512, ATLAS_LIGHTS)],
         "the atlases are alive again"
     );
-}
-
-fn count(device: &ShadowLedger, kind: GpuKind) -> usize {
-    device
-        .made()
-        .iter()
-        .filter(|made| made.kind == kind)
-        .count()
 }
 
 /// **A uniform ring the device refuses halfway leaks nothing.** The camera
@@ -277,7 +205,8 @@ fn count(device: &ShadowLedger, kind: GpuKind) -> usize {
 /// nothing alive — the buffer made before the refusal included.
 #[test]
 fn a_uniform_ring_refused_halfway_leaks_nothing() {
-    let mut shadows = Shadows::on(ShadowLedger::refusing_the_nth(GpuKind::BindGroup, 1));
+    let mut shadows = Shadows::new();
+    shadows.device.refuse_the(1, &[GpuKind::BindGroup]);
     let scene = Scene::new().with_sun(view_proj(1.0));
 
     let refused = shadows.record(HIGH, &scene);
@@ -300,7 +229,8 @@ fn a_uniform_ring_refused_halfway_leaks_nothing() {
 /// high level records on them without building anything.
 #[test]
 fn a_level_refused_after_another_keeps_the_one_built() {
-    let mut shadows = Shadows::on(ShadowLedger::refusing_the_nth(GpuKind::Sampler, 2));
+    let mut shadows = Shadows::new();
+    shadows.device.refuse_the(2, &[GpuKind::Sampler]);
     let scene = Scene::new().with_sun(view_proj(1.0));
     shadows.record(HIGH, &scene).recorded();
     let alive_at_high: Vec<usize> = shadows.device.alive().iter().map(|made| made.id).collect();
@@ -326,14 +256,14 @@ fn a_level_refused_after_another_keeps_the_one_built() {
     let (frame, _) = recorded.recorded();
     let bindings = frame.bindings().expect("the frame names its atlases");
     assert_eq!(
-        shadows.device.views_of(TextureViewDimension::D2Array),
+        views_of(&shadows.device, TextureViewDimension::D2Array),
         vec![bindings.atlas_2d],
         "the frame binds the high atlas that stood"
     );
     assert!(
         shadows.device.made()[made_before..]
             .iter()
-            .all(|made| made.kind != GpuKind::Texture),
+            .all(|made| made.kind() != GpuKind::Texture),
         "back at the high level, no atlas is built again"
     );
 

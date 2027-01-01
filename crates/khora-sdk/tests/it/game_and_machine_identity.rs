@@ -19,10 +19,11 @@
 
 use std::sync::Arc;
 
+use crate::rig::boot;
 use khora_sdk::khora_core::platform::MachineIdentity;
 use khora_sdk::{
-    EngineApp, EngineCore, GameIdentity, GameWorld, InputEvent, PhaseProvider, Runtime,
-    WindowConfig, ENGINE_VERSION,
+    EngineApp, GameIdentity, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
+    ENGINE_VERSION,
 };
 
 /// An app that says nothing of its game: only its window is titled.
@@ -96,8 +97,7 @@ fn an_app_names_its_game() {
 /// GPU, but its CPU named — and the game the app named.
 #[test]
 fn the_engine_puts_both_identities_in_the_runtime() {
-    let mut engine = EngineCore::<Named>::new();
-    engine.bootstrap(Named, Runtime::new());
+    let engine = boot(Named, Runtime::new());
     let resources = &engine.runtime().resources;
 
     let machine = resources

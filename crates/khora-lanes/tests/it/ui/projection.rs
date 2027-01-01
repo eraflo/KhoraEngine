@@ -18,7 +18,8 @@
 
 use khora_core::math::Extent2D;
 
-use super::fixtures::{assert_projects_onto_clip_space, floats, sized, Scene, Ui};
+use super::fixtures::{assert_projects_onto_clip_space, sized, Scene, Ui};
+use crate::gpu_checks::floats;
 
 /// The projection the `n`-th quad pass drew with, as sixteen floats.
 fn projection(ui: &Ui, n: usize) -> Vec<f32> {
@@ -40,7 +41,7 @@ fn assert_frame_projects(width: u32, height: u32) {
 }
 
 /// **The UI projection is uploaded for the target's size**: 1024×768 and
-/// 1384×561 — never the ledger's 3×3 surface.
+/// 1384×561 — never the GPU's 3×3 surface.
 #[test]
 fn the_ui_projection_is_uploaded_for_the_targets_size() {
     assert_frame_projects(1024, 768);

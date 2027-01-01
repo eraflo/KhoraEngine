@@ -123,3 +123,6 @@ pub(crate) fn engine_events_source() -> String {
     }
     source
 }
+
+#[cfg(test)]
+mod tests;

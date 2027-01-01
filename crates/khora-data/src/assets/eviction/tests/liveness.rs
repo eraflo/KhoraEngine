@@ -36,16 +36,14 @@ fn resident<A: khora_core::asset::Stored>(store: &AssetStore, uuid: &AssetUUID) 
 #[test]
 fn a_gpu_copy_no_reference_names_is_evicted() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    store
-        .store::<GpuMesh>()
-        .write()
-        .unwrap()
-        .insert(uuid, AssetHandle::new(mesh_with_buffers(30, 31)));
+    let mesh = made_mesh(&gpu);
+    let buffers = HashSet::from([mesh.vertex_buffer.0, mesh.index_buffer.0]);
+    cache(&store, uuid, mesh);
     let entity = world.spawn(AssetRef::<Mesh>::Asset(uuid));
-    let device = Arc::new(DestroyRecorder::default());
-    let runtime = runtime_with(&store, device.clone());
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);
@@ -63,8 +61,8 @@ fn a_gpu_copy_no_reference_names_is_evicted() {
         "no reference names it any more: it is evicted"
     );
     assert_eq!(
-        device.buffers(),
-        HashSet::from([BufferId(30), BufferId(31)]),
+        HashSet::from_iter(gpu.destroyed_of(GpuKind::Buffer)),
+        buffers,
         "its buffers are given back"
     );
 }
@@ -76,16 +74,16 @@ fn a_gpu_copy_no_reference_names_is_evicted() {
 #[test]
 fn a_gpu_material_no_reference_names_is_evicted() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    store
-        .store::<GpuMaterial>()
-        .write()
-        .unwrap()
-        .insert(uuid, AssetHandle::new(textured_material(40)));
+    let material = GpuMaterial {
+        base_color_view: Some(made_texture(&gpu).view),
+        ..made_material(&gpu)
+    };
+    cache(&store, uuid, material.clone());
     let entity = world.spawn(AssetRef::<Box<dyn Material>>::Asset(uuid));
-    let device = Arc::new(DestroyRecorder::default());
-    let runtime = runtime_with(&store, device.clone());
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);
@@ -100,10 +98,20 @@ fn a_gpu_material_no_reference_names_is_evicted() {
         !resident::<GpuMaterial>(&store, &uuid),
         "no reference names it any more: it is evicted"
     );
-    assert_eq!(device.bind_groups(), vec![BindGroupId(41)]);
-    assert_eq!(device.buffers(), HashSet::from([BufferId(40)]));
+    assert_eq!(
+        gpu.destroyed_of(GpuKind::BindGroup),
+        vec![material.bind_group.0]
+    );
+    assert_eq!(
+        gpu.destroyed_of(GpuKind::Buffer),
+        vec![material.uniform_buffer.0]
+    );
     assert!(
-        device.views().is_empty(),
+        gpu.destroyed_of(GpuKind::Sampler).is_empty(),
+        "the sampler is shared"
+    );
+    assert!(
+        gpu.destroyed_of(GpuKind::TextureView).is_empty(),
         "the view it binds is its texture's copy, not the material's"
     );
 }
@@ -114,21 +122,21 @@ fn a_gpu_material_no_reference_names_is_evicted() {
 #[test]
 fn a_gpu_copy_still_named_is_kept() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    cache_mesh(&store, uuid);
+    cache(&store, uuid, made_mesh(&gpu));
     let gone = world.spawn(AssetRef::<Mesh>::Asset(uuid));
     world.spawn(AssetRef::<Mesh>::Asset(uuid));
     world.despawn(gone);
-    let device = Arc::new(DestroyRecorder::default());
 
-    AssetEviction::new().tick(&world, &runtime_with(&store, device.clone()));
+    AssetEviction::new().tick(&world, &runtime_with(&store, &gpu));
 
     assert!(
         resident::<GpuMesh>(&store, &uuid),
         "the GPU mesh another entity still names is kept"
     );
-    assert_eq!(device.buffer_destroys(), 0, "nothing is given back");
+    assert!(gpu.destroyed().is_empty(), "nothing is given back");
 }
 
 /// **A GPU material still named is kept.**
@@ -137,24 +145,24 @@ fn a_gpu_copy_still_named_is_kept() {
 #[test]
 fn a_gpu_material_still_named_is_kept() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let reference = AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(Box::new(
         khora_core::asset::StandardMaterial::default(),
     )));
     let uuid = reference.uuid();
-    cache_material(&store, uuid);
+    cache(&store, uuid, made_material(&gpu));
     let gone = world.spawn(reference.clone());
     world.spawn(reference);
     world.despawn(gone);
-    let device = Arc::new(DestroyRecorder::default());
 
-    AssetEviction::new().tick(&world, &runtime_with(&store, device.clone()));
+    AssetEviction::new().tick(&world, &runtime_with(&store, &gpu));
 
     assert!(
         resident::<GpuMaterial>(&store, &uuid),
         "the GPU material another entity still names is kept"
     );
-    assert!(device.bind_groups().is_empty(), "nothing is given back");
+    assert!(gpu.destroyed().is_empty(), "nothing is given back");
 }
 
 /// **A GPU mesh a script field names is kept.**
@@ -164,9 +172,10 @@ fn a_gpu_material_still_named_is_kept() {
 #[test]
 fn a_gpu_mesh_a_script_field_names_is_kept() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new_v5("meshes/turret.obj");
-    cache_mesh(&store, uuid);
+    cache(&store, uuid, made_mesh(&gpu));
     let ty = ErgonType::Optional(Box::new(ErgonType::Asset(kinds::MESH)));
     let layout = PackedLayout::typed(
         vec![PackedField {
@@ -199,7 +208,7 @@ fn a_gpu_mesh_a_script_field_names_is_kept() {
             )]),
         )
         .expect("`Turret` attaches");
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);
@@ -223,12 +232,12 @@ fn a_gpu_mesh_a_script_field_names_is_kept() {
 #[test]
 fn a_gpu_mesh_a_made_reference_names_is_kept() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    cache_mesh(&store, uuid);
+    cache(&store, uuid, made_mesh(&gpu));
     let entity = world.spawn(AssetRef::<Mesh>::Made(uuid));
-    let device = Arc::new(DestroyRecorder::default());
-    let runtime = runtime_with(&store, device.clone());
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);

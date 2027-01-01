@@ -15,7 +15,7 @@
 //! Named arguments at a host's hand-written native: a variadic one takes its
 //! arguments in order, whether it is called by name or on an entity.
 
-use super::{errors, NativeContext, NativeFn, NativeRegistry, NativeTy};
+use super::{check_errors_with, NativeContext, NativeFn, NativeRegistry, NativeTy};
 use crate::vm::Value;
 
 /// `Tag(Entity, string, ...)`: variadic, its first parameter an entity, so a
@@ -38,7 +38,7 @@ fn a_variadic_native_called_on_an_entity_takes_no_named_argument() {
     let mut natives = NativeRegistry::new();
     natives.register(&TAG);
 
-    let found = errors(
+    let found = check_errors_with(
         "fn void Main(Entity e) { e.Tag(label: \"boss\"); }",
         &natives,
     );

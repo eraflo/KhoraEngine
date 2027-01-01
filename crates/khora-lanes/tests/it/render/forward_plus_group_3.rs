@@ -19,7 +19,9 @@
 
 use khora_core::renderer::api::command::{BindGroupId, CommandBufferId};
 
-use super::fixtures::{sized, Bound, GpuKind, Renderer, Scene, Which};
+use khora_testkit::{BoundResource, GpuKind};
+
+use super::fixtures::{sized, Renderer, Scene, Which};
 
 /// The light-index and light-grid bindings of Forward+'s group 3.
 const LIGHT_INDICES: u32 = 4;
@@ -39,7 +41,7 @@ fn group_3(renderer: &Renderer, buffer: CommandBufferId) -> BindGroupId {
 /// The buffer `group` binds at `binding`.
 fn buffer_at(renderer: &Renderer, group: BindGroupId, binding: u32) -> usize {
     match renderer.device.bound_at(group, binding) {
-        Some(Bound::Buffer(buffer)) => buffer.0,
+        Some(BoundResource::Buffer(buffer)) => buffer.0,
         other => panic!("binding {binding} binds a buffer: {other:?}"),
     }
 }

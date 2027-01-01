@@ -18,8 +18,8 @@
 //! unit length.
 //!
 //! The shader is composed by the engine's own `WgpuPipelineSystem` under its
-//! logical name, and the WGSL it hands the device is caught by a recording
-//! `GraphicsDevice`, then built as a render pipeline on a real wgpu device
+//! logical name, and the WGSL it hands the device is read back from a
+//! `FakeGpu`, then built as a render pipeline on a real wgpu device
 //! (any adapter, the software fallback included). Each test writes level 0 of
 //! a small texture, draws level 1 from it with one full-screen triangle that
 //! reads level 0 alone, bound at group 0, binding 0, and reads level 1 back.
@@ -27,31 +27,23 @@
 //! each test then returns.
 
 use std::borrow::Cow;
-use std::sync::{mpsc, Mutex, MutexGuard};
+use std::sync::{mpsc, MutexGuard};
 
 use khora_core::math::Vec3;
 use khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-    BindGroupLayoutId, BindingType, CommandBufferId, TextureSampleType, TextureViewDimension,
+    BindGroupLayoutEntry, BindingType, TextureSampleType, TextureViewDimension,
 };
-use khora_core::renderer::api::device::GraphicsAdapterInfo;
 use khora_core::renderer::api::pipeline::state::ColorWrites;
 use khora_core::renderer::api::pipeline::{
-    ColorTargetStateDescriptor, ComputePipelineDescriptor, ComputePipelineId, LayoutSpec,
-    MultisampleStateDescriptor, PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec,
-    PrimitiveStateDescriptor, RenderPipelineDescriptor, RenderPipelineId,
+    ColorTargetStateDescriptor, LayoutSpec, MultisampleStateDescriptor, PipelineSpec,
+    PrimitiveStateDescriptor,
 };
-use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, SampleCount, SamplerDescriptor, SamplerId, TextureDescriptor,
-    TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::shader::{
-    ShaderModuleDescriptor, ShaderModuleId, ShaderSourceData, ShaderVariantKey,
-};
+use khora_core::renderer::api::resource::{SampleCount, TextureFormat};
+use khora_core::renderer::api::shader::ShaderVariantKey;
 use khora_core::renderer::api::util::ShaderStageFlags;
-use khora_core::renderer::error::ResourceError;
-use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice, PipelineSystem};
+use khora_core::renderer::traits::PipelineSystem;
 use khora_infra::graphics::WgpuPipelineSystem;
+use khora_testkit::{Event, FakeGpu, GpuKind, GpuObject};
 
 /// The downsample shader's logical name.
 const MIP_DOWNSAMPLE: &str = "khora::pipelines::mip_downsample";
@@ -68,165 +60,6 @@ const BLACK: [u8; 4] = [0, 0, 0, 255];
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 
 // ─── The shader, composed by the engine ─────────────────────────────────────
-
-/// A `GraphicsDevice` that keeps the WGSL the `PipelineSystem` composes and
-/// the fragment entry of each render pipeline it is asked for, and builds
-/// nothing: the module is compiled on the real device afterwards.
-#[derive(Debug, Default)]
-struct ComposedWgsl {
-    source: Mutex<Option<String>>,
-    fragment_entries: Mutex<Vec<String>>,
-}
-
-impl GraphicsDevice for ComposedWgsl {
-    fn create_shader_module(
-        &self,
-        d: &ShaderModuleDescriptor,
-    ) -> Result<ShaderModuleId, ResourceError> {
-        let ShaderSourceData::Wgsl(source) = &d.source;
-        *self.source.lock().expect("the composed-source lock") = Some(source.to_string());
-        Ok(ShaderModuleId(0))
-    }
-    fn destroy_shader_module(&self, _id: ShaderModuleId) -> Result<(), ResourceError> {
-        unreachable!("the shader is composed, never destroyed")
-    }
-    fn create_render_pipeline(
-        &self,
-        d: &RenderPipelineDescriptor,
-    ) -> Result<RenderPipelineId, ResourceError> {
-        let mut entries = self
-            .fragment_entries
-            .lock()
-            .expect("the fragment-entries lock");
-        entries.push(d.fragment_entry_point.as_deref().unwrap_or("").to_owned());
-        Ok(RenderPipelineId(entries.len()))
-    }
-    fn replace_render_pipeline(
-        &self,
-        _id: RenderPipelineId,
-        d: &RenderPipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        self.fragment_entries
-            .lock()
-            .expect("the fragment-entries lock")
-            .push(d.fragment_entry_point.as_deref().unwrap_or("").to_owned());
-        Ok(())
-    }
-    fn create_pipeline_layout(
-        &self,
-        _d: &PipelineLayoutDescriptor,
-    ) -> Result<PipelineLayoutId, ResourceError> {
-        Ok(PipelineLayoutId(0))
-    }
-    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-        unreachable!("the pipeline is composed, never destroyed")
-    }
-    fn create_compute_pipeline(
-        &self,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<ComputePipelineId, ResourceError> {
-        unreachable!("the downsample is a render pipeline")
-    }
-    fn replace_compute_pipeline(
-        &self,
-        _id: ComputePipelineId,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        unreachable!("the downsample is a render pipeline")
-    }
-    fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
-        unreachable!("the downsample is a render pipeline")
-    }
-    fn create_bind_group_layout(
-        &self,
-        _d: &BindGroupLayoutDescriptor,
-    ) -> Result<BindGroupLayoutId, ResourceError> {
-        Ok(BindGroupLayoutId(0))
-    }
-    fn create_bind_group(&self, _d: &BindGroupDescriptor) -> Result<BindGroupId, ResourceError> {
-        unreachable!("composing binds nothing")
-    }
-    fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
-        unreachable!("composing destroys nothing")
-    }
-    fn destroy_bind_group(&self, _id: BindGroupId) -> Result<(), ResourceError> {
-        unreachable!("composing binds nothing")
-    }
-    fn create_buffer(&self, _d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-        unreachable!("composing makes no buffer")
-    }
-    fn create_buffer_with_data(
-        &self,
-        _d: &BufferDescriptor,
-        _data: &[u8],
-    ) -> Result<BufferId, ResourceError> {
-        unreachable!("composing makes no buffer")
-    }
-    fn destroy_buffer(&self, _id: BufferId) -> Result<(), ResourceError> {
-        unreachable!("composing makes no buffer")
-    }
-    fn write_buffer(&self, _id: BufferId, _offset: u64, _data: &[u8]) -> Result<(), ResourceError> {
-        unreachable!("composing makes no buffer")
-    }
-    fn write_buffer_async<'a>(
-        &'a self,
-        _id: BufferId,
-        _offset: u64,
-        _data: &'a [u8],
-    ) -> Box<dyn std::future::Future<Output = Result<(), ResourceError>> + Send + 'static> {
-        unreachable!("composing makes no buffer")
-    }
-    fn create_texture(&self, _d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-        unreachable!("composing makes no texture")
-    }
-    fn destroy_texture(&self, _id: TextureId) -> Result<(), ResourceError> {
-        unreachable!("composing makes no texture")
-    }
-    fn write_texture(
-        &self,
-        _id: TextureId,
-        _data: &[u8],
-        _bytes_per_row: Option<u32>,
-        _offset: khora_core::math::dimension::Origin3D,
-        _size: khora_core::math::dimension::Extent3D,
-    ) -> Result<(), ResourceError> {
-        unreachable!("composing makes no texture")
-    }
-    fn create_texture_view(
-        &self,
-        _id: TextureId,
-        _d: &TextureViewDescriptor,
-    ) -> Result<TextureViewId, ResourceError> {
-        unreachable!("composing makes no texture")
-    }
-    fn destroy_texture_view(&self, _id: TextureViewId) -> Result<(), ResourceError> {
-        unreachable!("composing makes no texture")
-    }
-    fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-        unreachable!("composing makes no sampler")
-    }
-    fn destroy_sampler(&self, _id: SamplerId) -> Result<(), ResourceError> {
-        unreachable!("composing makes no sampler")
-    }
-    fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        unreachable!("composing records no command")
-    }
-    fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {
-        unreachable!("composing records no command")
-    }
-    fn get_surface_format(&self) -> Option<TextureFormat> {
-        None
-    }
-    fn get_surface_size(&self) -> (u32, u32) {
-        (0, 0)
-    }
-    fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-        unreachable!("composing reads no adapter")
-    }
-    fn supports_feature(&self, _feature_name: &str) -> bool {
-        false
-    }
-}
 
 /// The source level's binding: one unfiltered 2D float texture, read by the fragment stage.
 fn source_entry() -> BindGroupLayoutEntry {
@@ -273,16 +106,15 @@ fn downsample_spec(entry: &'static str, format: TextureFormat) -> PipelineSpec {
 /// `format`, built through `PipelineSystem::pipeline` by its logical name.
 fn composed_downsample(entry: &'static str, format: TextureFormat) -> String {
     let system = WgpuPipelineSystem::new().expect("the pipeline system registers its libs");
-    let capture = ComposedWgsl::default();
+    let device = FakeGpu::new();
     system
-        .pipeline(&capture, &downsample_spec(entry, format))
+        .pipeline(&device, &downsample_spec(entry, format))
         .unwrap_or_else(|e| panic!("`{MIP_DOWNSAMPLE}` does not compose for `{entry}`: {e:?}"));
-    let source = capture
-        .source
-        .lock()
-        .expect("the composed-source lock")
-        .take();
-    source.expect("composing the downsample hands its WGSL to the device")
+    let module = device.made_of(GpuKind::ShaderModule).pop();
+    match module.map(|made| made.object) {
+        Some(GpuObject::ShaderModule { source }) => source,
+        _ => panic!("composing the downsample hands its WGSL to the device"),
+    }
 }
 
 // ─── Level 1, drawn on the GPU ──────────────────────────────────────────────
@@ -688,7 +520,7 @@ fn mips_of_a_normal_map_stay_unit_length() {
 #[test]
 fn each_downsample_entry_is_a_pipeline_of_its_own_in_one_format() {
     let system = WgpuPipelineSystem::new().expect("the pipeline system registers its libs");
-    let device = ComposedWgsl::default();
+    let device = FakeGpu::new();
 
     let data = system
         .pipeline(
@@ -703,14 +535,18 @@ fn each_downsample_entry_is_a_pipeline_of_its_own_in_one_format() {
         )
         .expect("the normal map's downsample is built");
 
-    let built = device
-        .fragment_entries
-        .lock()
-        .expect("the fragment-entries lock")
-        .clone();
+    let built = device.pick(|event| match event {
+        Event::Made(made) | Event::Replaced(made) => match &made.object {
+            GpuObject::RenderPipeline { fragment, .. } => {
+                fragment.as_ref().map(|(_, entry)| entry.clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    });
     assert_eq!(
         built,
-        vec![COLOUR_ENTRY.to_owned(), NORMAL_ENTRY.to_owned()],
+        [COLOUR_ENTRY, NORMAL_ENTRY],
         "the device is asked for a pipeline of each entry"
     );
     assert_ne!(

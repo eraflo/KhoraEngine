@@ -14,37 +14,11 @@
 
 //! A struct literal cut by fuel, resumed into code that edited its struct.
 
+use crate::support::{build, finish, start};
 use khora_core::script::PendingBody;
 use khora_script::arena::Owned;
-use khora_script::vm::{resume, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-fn finish(machine: &mut Machine, program: &Program) -> Result<Value, String> {
-    let mut host = Host::new();
-    for _ in 0..10_000 {
-        match machine.run(program, &mut host, u64::MAX) {
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Completed => return Ok(machine.result()),
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("never finished".to_owned())
-}
+use khora_script::vm::{resume, Run, Value};
+use khora_script::Host;
 
 const BAG: &str = "struct Bag { int[] xs; int n; }
                    fn int Two() { return 2; }
@@ -68,7 +42,7 @@ fn a_struct_literal_cut_at_every_slice_survives_a_reorder_and_an_added_field() {
 
     let mut wrong = Vec::new();
     for cut in 1..200 {
-        let mut machine = Machine::new(&original, "Guard.Build", &[]).expect("`Build` exists");
+        let mut machine = start(&original, "Guard.Build", &[]);
         let mut host = Host::new();
         let mut cuts = 0;
         let stopped = loop {
@@ -92,7 +66,7 @@ fn a_struct_literal_cut_at_every_slice_survives_a_reorder_and_an_added_field() {
         let Ok((mut resumed, tier)) = resume(&frozen, original.fingerprint(), &edited) else {
             continue;
         };
-        match finish(&mut resumed, &edited) {
+        match finish(&mut resumed, &edited, &mut Host::new()) {
             Ok(Value::Int(202)) => {}
             other => wrong.push(format!("cut {cut} ({tier:?}): {other:?}")),
         }
@@ -169,7 +143,7 @@ fn a_nested_struct_literal_cut_at_every_slice_survives_a_reorder_of_both() {
 
     let mut wrong = Vec::new();
     for cut in 1..200 {
-        let mut machine = Machine::new(&original, "Guard.Build", &[]).expect("`Build` exists");
+        let mut machine = start(&original, "Guard.Build", &[]);
         let mut host = Host::new();
         let mut cuts = 0;
         let stopped = loop {
@@ -193,7 +167,7 @@ fn a_nested_struct_literal_cut_at_every_slice_survives_a_reorder_of_both() {
         let Ok((mut resumed, tier)) = resume(&frozen, original.fingerprint(), &edited) else {
             continue;
         };
-        match finish(&mut resumed, &edited) {
+        match finish(&mut resumed, &edited, &mut Host::new()) {
             Ok(Value::Int(723)) => {}
             other => wrong.push(format!("cut {cut} ({tier:?}): {other:?}")),
         }

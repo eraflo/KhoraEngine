@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::rig::resource;
 use khora_sdk::khora_core::agent::gorna::AgentId;
 use khora_sdk::{
     EngineApp, EngineBootstrap, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime,
@@ -119,12 +120,7 @@ fn bootstrapping_in_stages_leaves_the_engine_as_one_bootstrap_does() {
         reference.dcc().expect("the reference DCC").agent_count(),
         "the same agents are registered"
     );
-    let activation = core
-        .runtime()
-        .resources
-        .get::<Arc<khora_sdk::Activation>>()
-        .cloned()
-        .expect("the runtime the engine holds carries the engine's own entries");
+    let activation = resource::<Arc<khora_sdk::Activation>>(core.runtime());
     core.tick();
     assert!(
         !activation.is_active(AUDIO),

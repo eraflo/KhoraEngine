@@ -17,41 +17,29 @@
 //! what is destroyed, a rasteriser that records what it is asked, and the
 //! asset store its fonts land in.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use khora_core::asset::font::Font;
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::OutputDeck;
-use khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_core::math::Vec2;
-use khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId, CommandBufferId,
-};
-use khora_core::renderer::api::device::GraphicsAdapterInfo;
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineDescriptor, ComputePipelineId, PipelineLayoutDescriptor, PipelineLayoutId,
-    RenderPipelineDescriptor, RenderPipelineId,
-};
-use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, SamplerDescriptor, SamplerId, TextureDescriptor, TextureFormat,
-    TextureId, TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId};
-use khora_core::renderer::error::ResourceError;
-use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice};
+use khora_core::renderer::api::resource::{TextureFormat, TextureId};
+use khora_core::renderer::traits::GraphicsDevice;
 use khora_core::residency::Residency;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::ui::text::{
     FontError, GlyphImage, GlyphKey, GlyphKind, GlyphRasterizer, ShapedGlyph,
 };
 use khora_core::Runtime;
+use khora_testkit::{FakeGpu, GpuKind, GpuObject, Upload};
 
 use super::glyphs_on_gpu;
 use crate::ecs::AssetRef;
 use crate::ecs::{
     ComponentKey, DataSystemRegistration, Observer, SystemContext, Tick, TickPhase, World,
 };
+use crate::gpu::tests::texture_of_view;
 use crate::residency::{FontOnText, FontsOnText};
 use crate::ui::{GlyphAtlas, UiText, UiTextLayout, UiTransform};
 use crate::AssetStore;
@@ -155,115 +143,6 @@ impl GlyphRasterizer for FakeRasterizer {
     }
 }
 
-// --- the recording device ---
-
-/// One texture the device made.
-#[derive(Debug, Clone, Copy)]
-struct MadeTexture {
-    id: TextureId,
-    format: TextureFormat,
-    size: Extent3D,
-}
-
-/// One `write_texture` the device received.
-#[derive(Debug, Clone, Copy)]
-struct Upload {
-    texture: TextureId,
-    width: u32,
-    height: u32,
-    bytes: usize,
-}
-
-#[derive(Debug, Default)]
-struct DeviceLog {
-    next_id: usize,
-    textures: Vec<MadeTexture>,
-    views: Vec<(TextureViewId, TextureId)>,
-    uploads: Vec<Upload>,
-    destroyed_textures: Vec<TextureId>,
-    destroyed_views: Vec<TextureViewId>,
-}
-
-impl DeviceLog {
-    fn next(&mut self) -> usize {
-        self.next_id += 1;
-        self.next_id
-    }
-}
-
-/// A device that makes every texture and view it is asked for and records
-/// them, every upload and every destruction.
-#[derive(Debug, Default)]
-struct GlyphDevice {
-    log: Mutex<DeviceLog>,
-}
-
-impl GlyphDevice {
-    fn log(&self) -> MutexGuard<'_, DeviceLog> {
-        self.log.lock_recovered()
-    }
-
-    fn textures(&self) -> Vec<MadeTexture> {
-        self.log().textures.clone()
-    }
-
-    /// The textures made in an RGBA format.
-    fn rgba_textures(&self) -> Vec<MadeTexture> {
-        self.textures()
-            .into_iter()
-            .filter(|t| is_rgba(t.format))
-            .collect()
-    }
-
-    /// The textures made in R8.
-    fn r8_textures(&self) -> Vec<MadeTexture> {
-        self.textures()
-            .into_iter()
-            .filter(|t| t.format == TextureFormat::R8Unorm)
-            .collect()
-    }
-
-    fn texture(&self, id: TextureId) -> Option<MadeTexture> {
-        self.textures().into_iter().find(|t| t.id == id)
-    }
-
-    /// The texture `view` was made on.
-    fn texture_of_view(&self, view: TextureViewId) -> Option<TextureId> {
-        self.log()
-            .views
-            .iter()
-            .find(|(v, _)| *v == view)
-            .map(|(_, texture)| *texture)
-    }
-
-    /// The uploads into `texture` smaller than the texture itself: the
-    /// glyphs, without the clear an atlas is made with.
-    fn glyph_uploads_to(&self, texture: TextureId) -> Vec<Upload> {
-        let Some(made) = self.texture(texture) else {
-            return Vec::new();
-        };
-        self.log()
-            .uploads
-            .iter()
-            .filter(|u| u.texture == texture)
-            .filter(|u| (u.width, u.height) != (made.size.width, made.size.height))
-            .copied()
-            .collect()
-    }
-
-    fn upload_count(&self) -> usize {
-        self.log().uploads.len()
-    }
-
-    fn destroyed_textures(&self) -> Vec<TextureId> {
-        self.log().destroyed_textures.clone()
-    }
-
-    fn destroyed_views(&self) -> Vec<TextureViewId> {
-        self.log().destroyed_views.clone()
-    }
-}
-
 fn is_rgba(format: TextureFormat) -> bool {
     matches!(
         format,
@@ -271,161 +150,8 @@ fn is_rgba(format: TextureFormat) -> bool {
     )
 }
 
-impl GraphicsDevice for GlyphDevice {
-    fn create_shader_module(
-        &self,
-        _d: &ShaderModuleDescriptor,
-    ) -> Result<ShaderModuleId, ResourceError> {
-        unreachable!("placing glyphs compiles no shader")
-    }
-    fn destroy_shader_module(&self, _id: ShaderModuleId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs compiles no shader")
-    }
-    fn create_render_pipeline(
-        &self,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<RenderPipelineId, ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn replace_render_pipeline(
-        &self,
-        _id: RenderPipelineId,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn create_pipeline_layout(
-        &self,
-        _d: &PipelineLayoutDescriptor,
-    ) -> Result<PipelineLayoutId, ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn create_compute_pipeline(
-        &self,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<ComputePipelineId, ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn replace_compute_pipeline(
-        &self,
-        _id: ComputePipelineId,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs builds no pipeline")
-    }
-    fn create_bind_group_layout(
-        &self,
-        _d: &BindGroupLayoutDescriptor,
-    ) -> Result<BindGroupLayoutId, ResourceError> {
-        unreachable!("placing glyphs binds nothing")
-    }
-    fn create_bind_group(&self, _d: &BindGroupDescriptor) -> Result<BindGroupId, ResourceError> {
-        unreachable!("placing glyphs binds nothing")
-    }
-    fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs binds nothing")
-    }
-    fn destroy_bind_group(&self, _id: BindGroupId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs binds nothing")
-    }
-    fn create_buffer(&self, _d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-        unreachable!("placing glyphs makes no buffer")
-    }
-    fn create_buffer_with_data(
-        &self,
-        _d: &BufferDescriptor,
-        _data: &[u8],
-    ) -> Result<BufferId, ResourceError> {
-        unreachable!("placing glyphs makes no buffer")
-    }
-    fn destroy_buffer(&self, _id: BufferId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs makes no buffer")
-    }
-    fn write_buffer(&self, _id: BufferId, _offset: u64, _data: &[u8]) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs makes no buffer")
-    }
-    fn write_buffer_async<'a>(
-        &'a self,
-        _id: BufferId,
-        _offset: u64,
-        _data: &'a [u8],
-    ) -> Box<dyn std::future::Future<Output = Result<(), ResourceError>> + Send + 'static> {
-        unreachable!("placing glyphs makes no buffer")
-    }
-    fn create_texture(&self, d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-        let mut log = self.log();
-        let id = TextureId(log.next());
-        log.textures.push(MadeTexture {
-            id,
-            format: d.format,
-            size: d.size,
-        });
-        Ok(id)
-    }
-    fn destroy_texture(&self, id: TextureId) -> Result<(), ResourceError> {
-        self.log().destroyed_textures.push(id);
-        Ok(())
-    }
-    fn write_texture(
-        &self,
-        id: TextureId,
-        data: &[u8],
-        _bytes_per_row: Option<u32>,
-        _offset: Origin3D,
-        size: Extent3D,
-    ) -> Result<(), ResourceError> {
-        self.log().uploads.push(Upload {
-            texture: id,
-            width: size.width,
-            height: size.height,
-            bytes: data.len(),
-        });
-        Ok(())
-    }
-    fn create_texture_view(
-        &self,
-        texture: TextureId,
-        _d: &TextureViewDescriptor,
-    ) -> Result<TextureViewId, ResourceError> {
-        let mut log = self.log();
-        let id = TextureViewId(log.next());
-        log.views.push((id, texture));
-        Ok(id)
-    }
-    fn destroy_texture_view(&self, id: TextureViewId) -> Result<(), ResourceError> {
-        self.log().destroyed_views.push(id);
-        Ok(())
-    }
-    fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-        unreachable!("placing glyphs samples nothing")
-    }
-    fn destroy_sampler(&self, _id: SamplerId) -> Result<(), ResourceError> {
-        unreachable!("placing glyphs samples nothing")
-    }
-    fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        unreachable!("placing glyphs records no command")
-    }
-    fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {
-        unreachable!("placing glyphs records no command")
-    }
-    fn get_surface_format(&self) -> Option<TextureFormat> {
-        None
-    }
-    fn get_surface_size(&self) -> (u32, u32) {
-        (0, 0)
-    }
-    fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-        unreachable!("placing glyphs reads no adapter")
-    }
-    fn supports_feature(&self, _feature_name: &str) -> bool {
-        false
-    }
+fn is_r8(format: TextureFormat) -> bool {
+    format == TextureFormat::R8Unorm
 }
 
 // --- the scene ---
@@ -450,7 +176,7 @@ struct Scene {
     world: World,
     runtime: Runtime,
     store: AssetStore,
-    device: Arc<GlyphDevice>,
+    device: FakeGpu,
     rasterizer: Arc<FakeRasterizer>,
     atlas: Arc<GlyphAtlas>,
     last_seen: Tick,
@@ -470,14 +196,14 @@ impl Scene {
     /// A scene whose runtime holds the store and only the `parts` asked for.
     /// The device, the rasteriser and the atlas are kept to be read either way.
     fn build(atlas: GlyphAtlas, parts: Parts) -> Self {
-        let device = Arc::new(GlyphDevice::default());
+        let device = FakeGpu::new();
         let rasterizer = Arc::new(FakeRasterizer::default());
         let atlas = Arc::new(atlas);
         let store = AssetStore::new();
         let mut runtime = Runtime::new();
         runtime.resources.insert(store.clone());
         if parts.device {
-            let backend: Arc<dyn GraphicsDevice> = device.clone();
+            let backend: Arc<dyn GraphicsDevice> = Arc::new(device.clone());
             runtime.backends.insert(backend);
         }
         if parts.rasterizer {
@@ -573,18 +299,38 @@ impl Scene {
 
     /// The texture behind the mask atlas's view, once there is one.
     fn mask_texture(&self) -> Option<TextureId> {
-        self.atlas
-            .views()
-            .0
-            .and_then(|view| self.device.texture_of_view(view))
+        texture_of_view(&self.device, self.atlas.views().0?)
     }
 
     /// The texture behind the colour atlas's view, once there is one.
     fn color_texture(&self) -> Option<TextureId> {
-        self.atlas
-            .views()
-            .1
-            .and_then(|view| self.device.texture_of_view(view))
+        texture_of_view(&self.device, self.atlas.views().1?)
+    }
+
+    /// Each texture the device made in a format `wanted`, in order, with its width and height.
+    fn textures_in(&self, wanted: fn(TextureFormat) -> bool) -> Vec<(TextureId, (u32, u32))> {
+        let made = self.device.made_of(GpuKind::Texture);
+        (made.into_iter())
+            .filter_map(|made| match made.object {
+                GpuObject::Texture { size, format, .. } if wanted(format) => {
+                    Some((TextureId(made.id), (size.width, size.height)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The uploads into `texture` smaller than the texture itself: the
+    /// glyphs, without the clear an atlas is made with.
+    fn glyph_uploads_to(&self, texture: TextureId) -> Vec<Upload> {
+        let textures = self.textures_in(|_| true);
+        let whole = textures.iter().find(|(made, _)| *made == texture);
+        let mut uploads = self.device.uploads();
+        uploads.retain(|upload| {
+            let size = (upload.size.width, upload.size.height);
+            upload.texture == texture && whole.is_some_and(|(_, whole)| size != *whole)
+        });
+        uploads
     }
 }
 
@@ -711,11 +457,7 @@ fn a_glyph_used_twice_in_one_text_or_two_is_rasterised_once() {
     assert_eq!(scene.rasterizer.times_asked(&a), 1);
     assert_eq!(scene.atlas.len(), 1);
     let mask = scene.mask_texture().expect("a mask atlas");
-    assert_eq!(
-        scene.device.glyph_uploads_to(mask).len(),
-        1,
-        "uploaded once"
-    );
+    assert_eq!(scene.glyph_uploads_to(mask).len(), 1, "uploaded once");
 }
 
 /// **An unchanged layout rasterises nothing on the next run**, and uploads
@@ -726,14 +468,14 @@ fn an_unchanged_layout_rasterises_nothing_on_the_next_run() {
     scene.text(Font::BUILT_IN, &chars("Hello"));
     scene.run();
     let asked = scene.rasterizer.asked().len();
-    let uploads = scene.device.upload_count();
+    let uploads = scene.device.uploads().len();
 
     scene.run();
     scene.run();
 
     assert_eq!(scene.rasterizer.asked().len(), asked, "nothing asked again");
     assert_eq!(
-        scene.device.upload_count(),
+        scene.device.uploads().len(),
         uploads,
         "nothing uploaded again"
     );
@@ -777,11 +519,8 @@ fn no_atlas_is_made_before_a_glyph_needs_it() {
 
     scene.run();
 
-    assert!(
-        scene.device.textures().is_empty(),
-        "{:?}",
-        scene.device.textures()
-    );
+    let textures = scene.device.made_of(GpuKind::Texture);
+    assert!(textures.is_empty(), "{textures:?}");
     assert_eq!(scene.atlas.views(), (None, None));
     assert!(scene.atlas.is_empty());
 }
@@ -797,34 +536,40 @@ fn colour_glyphs_go_to_the_rgba_atlas_and_masks_to_the_r8_one() {
 
     scene.run();
 
-    assert_eq!(scene.device.r8_textures().len(), 1, "one R8 atlas");
-    assert_eq!(scene.device.rgba_textures().len(), 1, "one RGBA atlas");
     let mask = scene.mask_texture().expect("a mask view");
     let color = scene.color_texture().expect("a colour view");
+    let made_in = |wanted| -> Vec<_> {
+        let textures = scene.textures_in(wanted);
+        textures.iter().map(|(texture, _)| *texture).collect()
+    };
     assert_eq!(
-        scene.device.texture(mask).map(|t| t.format),
-        Some(TextureFormat::R8Unorm),
-        "the mask view is the R8 texture's"
+        made_in(is_r8),
+        vec![mask],
+        "one R8 atlas, the mask view's texture"
     );
-    assert!(
-        scene
-            .device
-            .texture(color)
-            .is_some_and(|t| is_rgba(t.format)),
-        "the colour view is the RGBA texture's"
+    assert_eq!(
+        made_in(is_rgba),
+        vec![color],
+        "one RGBA atlas, the colour view's texture"
     );
 
-    let masks = scene.device.glyph_uploads_to(mask);
+    let masks = scene.glyph_uploads_to(mask);
     assert_eq!(masks.len(), 1);
-    assert_eq!((masks[0].width, masks[0].height), (MASK_WIDTH, MASK_HEIGHT));
-    assert_eq!(masks[0].bytes, (MASK_WIDTH * MASK_HEIGHT) as usize);
-    let colors = scene.device.glyph_uploads_to(color);
+    assert_eq!(
+        (masks[0].size.width, masks[0].size.height),
+        (MASK_WIDTH, MASK_HEIGHT)
+    );
+    assert_eq!(masks[0].data.len(), (MASK_WIDTH * MASK_HEIGHT) as usize);
+    let colors = scene.glyph_uploads_to(color);
     assert_eq!(colors.len(), 1);
     assert_eq!(
-        (colors[0].width, colors[0].height),
+        (colors[0].size.width, colors[0].size.height),
         (COLOR_WIDTH, COLOR_HEIGHT)
     );
-    assert_eq!(colors[0].bytes, (COLOR_WIDTH * COLOR_HEIGHT * 4) as usize);
+    assert_eq!(
+        colors[0].data.len(),
+        (COLOR_WIDTH * COLOR_HEIGHT * 4) as usize
+    );
 
     let a = scene
         .atlas
@@ -848,13 +593,13 @@ fn the_rgba_atlas_is_made_only_when_a_colour_glyph_needs_it() {
 
     assert!(scene.atlas.views().0.is_some(), "the mask atlas is made");
     assert_eq!(scene.atlas.views().1, None, "no colour atlas yet");
-    assert!(scene.device.rgba_textures().is_empty());
+    assert!(scene.textures_in(is_rgba).is_empty());
 
     scene.text(Font::BUILT_IN, &[(COLOR_GLYPHS, 0.0)]);
     scene.run();
 
     assert!(scene.atlas.views().1.is_some(), "the colour atlas is made");
-    assert_eq!(scene.device.rgba_textures().len(), 1);
+    assert_eq!(scene.textures_in(is_rgba).len(), 1);
 }
 
 /// **Each atlas is a square of the size asked.**
@@ -865,14 +610,10 @@ fn each_atlas_is_a_square_of_the_size_asked() {
 
     scene.run();
 
-    let textures = scene.device.textures();
+    let textures = scene.textures_in(|_| true);
     assert_eq!(textures.len(), 2, "{textures:?}");
-    for texture in textures {
-        assert_eq!(
-            (texture.size.width, texture.size.height),
-            (256, 256),
-            "{texture:?}"
-        );
+    for (texture, size) in textures {
+        assert_eq!(size, (256, 256), "{texture:?}");
     }
 }
 
@@ -884,9 +625,9 @@ fn the_default_atlas_is_1024_pixels_square() {
 
     scene.run();
 
-    let mask = scene.device.r8_textures();
+    let mask = scene.textures_in(is_r8);
     assert_eq!(mask.len(), 1);
-    assert_eq!((mask[0].size.width, mask[0].size.height), (1024, 1024));
+    assert_eq!(mask[0].1, (1024, 1024));
 }
 
 // --- subpixel bins ---
@@ -983,17 +724,17 @@ fn a_full_atlas_is_rebuilt_with_only_the_glyphs_in_use() {
     let new_texture = scene.mask_texture().expect("its texture");
     assert_ne!(new_texture, old_texture);
     assert!(
-        scene.device.destroyed_textures().contains(&old_texture),
+        scene.device.is_destroyed(GpuKind::Texture, old_texture.0),
         "the old texture is destroyed: {:?}",
-        scene.device.destroyed_textures()
+        scene.device.destroyed()
     );
     assert!(
-        scene.device.destroyed_views().contains(&old_view),
+        scene.device.is_destroyed(GpuKind::TextureView, old_view.0),
         "the old view is destroyed: {:?}",
-        scene.device.destroyed_views()
+        scene.device.destroyed()
     );
     assert!(
-        !scene.device.destroyed_textures().contains(&new_texture),
+        !scene.device.is_destroyed(GpuKind::Texture, new_texture.0),
         "the new texture lives"
     );
 
@@ -1013,7 +754,7 @@ fn a_full_atlas_is_rebuilt_with_only_the_glyphs_in_use() {
     }
     assert_eq!(scene.atlas.len(), 10, "only the glyphs in use");
     assert_eq!(
-        scene.device.glyph_uploads_to(new_texture).len(),
+        scene.glyph_uploads_to(new_texture).len(),
         10,
         "the new atlas holds the 10 glyphs in use, each once"
     );
@@ -1046,8 +787,10 @@ fn rebuilding_the_mask_atlas_leaves_the_colour_atlas_alone() {
         Some(color_view),
         "the colour one kept"
     );
-    assert!(!scene.device.destroyed_textures().contains(&color_texture));
-    assert!(!scene.device.destroyed_views().contains(&color_view));
+    assert!(!scene.device.is_destroyed(GpuKind::Texture, color_texture.0));
+    assert!(!scene
+        .device
+        .is_destroyed(GpuKind::TextureView, color_view.0));
     assert_eq!(scene.atlas.slot(&emoji), Some(emoji_slot));
 }
 
@@ -1074,15 +817,16 @@ fn a_full_colour_atlas_is_rebuilt_without_touching_the_mask_atlas() {
     assert_ne!(new_color_view, old_color_view);
     assert!(scene
         .device
-        .destroyed_textures()
-        .contains(&old_color_texture));
-    assert!(scene.device.destroyed_views().contains(&old_color_view));
+        .is_destroyed(GpuKind::Texture, old_color_texture.0));
+    assert!(scene
+        .device
+        .is_destroyed(GpuKind::TextureView, old_color_view.0));
     assert_eq!(
         scene.atlas.views().0,
         Some(mask_view),
         "the mask atlas kept"
     );
-    assert!(!scene.device.destroyed_textures().contains(&mask_texture));
+    assert!(!scene.device.is_destroyed(GpuKind::Texture, mask_texture.0));
     assert!(scene
         .atlas
         .slot(&key(Font::BUILT_IN, b'a' as u16))
@@ -1096,7 +840,7 @@ fn a_full_colour_atlas_is_rebuilt_without_touching_the_mask_atlas() {
     }
     let new_color_texture = scene.color_texture().expect("its texture");
     assert_eq!(
-        scene.device.glyph_uploads_to(new_color_texture).len(),
+        scene.glyph_uploads_to(new_color_texture).len(),
         6,
         "the new colour atlas holds the 6 glyphs in use"
     );
@@ -1262,7 +1006,7 @@ fn without_a_rasteriser_nothing_happens() {
     scene.run();
     scene.run();
 
-    assert!(scene.device.textures().is_empty());
+    assert!(scene.device.made_of(GpuKind::Texture).is_empty());
     assert!(scene.atlas.is_empty());
     assert_eq!(scene.atlas.views(), (None, None));
 }
@@ -1284,7 +1028,7 @@ fn without_an_atlas_nothing_happens() {
     scene.run();
 
     assert!(scene.rasterizer.asked().is_empty());
-    assert!(scene.device.textures().is_empty());
+    assert!(scene.device.made_of(GpuKind::Texture).is_empty());
 }
 
 // --- the registration ---
@@ -1477,7 +1221,7 @@ fn a_glyph_no_atlas_can_hold_does_not_rebuild_the_atlas() {
         );
     }
     assert!(
-        !scene.device.destroyed_textures().contains(&mask),
+        !scene.device.is_destroyed(GpuKind::Texture, mask.0),
         "the mask atlas had room: kept"
     );
     assert_eq!(
@@ -1614,7 +1358,7 @@ fn glyphs_in_use_that_only_grew_rebuild_no_atlas() {
     scene.run();
 
     assert!(
-        !scene.device.destroyed_textures().contains(&mask),
+        !scene.device.is_destroyed(GpuKind::Texture, mask.0),
         "nothing left the glyphs in use: the mask atlas is kept"
     );
     assert_eq!(scene.rasterizer.times_asked(&one), asked_for_one);

@@ -16,6 +16,7 @@ log = "0.4"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
 khora-control = { path = "../khora-control" }
 khora-io = { path = "../khora-io" }
 khora-infra = { path = "../khora-infra" }

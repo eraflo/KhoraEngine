@@ -22,10 +22,10 @@ use std::sync::Arc;
 use khora_core::agent::Agent;
 use khora_core::lane::OutputDeck;
 use khora_data::render::ShadowPassSlot;
+use khora_testkit::FakeGpu;
 
-use crate::families::shadows::fixtures::{
-    bus_with_a_sun, run_once, shadow_agent, shadows_runtime, SubmitLog,
-};
+use super::fixtures::bus_with_a_sun;
+use crate::families::{agent_of, drawing_runtime, run_once};
 
 /// **Shadows go through the frame graph.** Run over a frame, the shadow agent
 /// submits nothing to the device; every command buffer it finished is in its
@@ -33,10 +33,10 @@ use crate::families::shadows::fixtures::{
 /// registered pass order.
 #[test]
 fn shadows_go_through_the_frame_graph() {
-    let mut agent = shadow_agent();
+    let mut agent = agent_of("shadows");
     let contention = agent.contention();
-    let device = Arc::new(SubmitLog::new());
-    let runtime = Arc::new(shadows_runtime(&device));
+    let device = Arc::new(FakeGpu::new());
+    let runtime = Arc::new(drawing_runtime(&device));
     let mut deck = OutputDeck::new();
 
     run_once(&mut agent, &runtime, &bus_with_a_sun(), &mut deck);

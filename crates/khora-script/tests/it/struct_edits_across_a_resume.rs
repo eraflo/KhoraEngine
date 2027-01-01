@@ -22,37 +22,10 @@
 //! faulting on a value the former program put where the reloaded program
 //! expects another.
 
+use crate::support::{build, finish, start};
 use khora_core::script::PendingBody;
-use khora_script::vm::{resume, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs to the end, a fresh frame per suspension.
-fn finish(machine: &mut Machine, program: &Program) -> Result<Value, String> {
-    let mut host = Host::new();
-    for _ in 0..10_000 {
-        match machine.run(program, &mut host, u64::MAX) {
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Completed => return Ok(machine.result()),
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("never finished".to_owned())
-}
+use khora_script::vm::{resume, Fault, Machine, Program, Run, Value};
+use khora_script::Host;
 
 /// What a frame frozen in `original` does once resumed into `edited`:
 /// `None` when the resume abandoned it, else how it finished.
@@ -60,12 +33,12 @@ fn resumed(
     machine: &Machine,
     original: &Program,
     edited: &Program,
-) -> Option<Result<Value, String>> {
+) -> Option<Result<Value, Fault>> {
     let frozen = machine
         .freeze(original, PendingBody::Sequence)
         .expect("the machine freezes");
     let (mut machine, _) = resume(&frozen, original.fingerprint(), edited).ok()?;
-    Some(finish(&mut machine, edited))
+    Some(finish(&mut machine, edited, &mut Host::new()))
 }
 
 const PAIR: &str = "struct Pair { int a; int b; }
@@ -91,7 +64,7 @@ fn a_frame_cut_inside_a_struct_literal_survives_a_reorder_of_its_fields() {
 
     let mut wrong = Vec::new();
     for cut in 1..40 {
-        let mut machine = Machine::new(&original, "Guard.Build", &[]).expect("`Build` exists");
+        let mut machine = start(&original, "Guard.Build", &[]);
         let mut host = Host::new();
         let mut cuts = 0;
         let stopped = loop {
@@ -142,7 +115,7 @@ fn a_held_struct_whose_field_was_retyped_is_not_rebuilt_with_the_old_kind() {
             .replace("return p.b;", "return p.a.Length * 10 + p.b;"),
     );
 
-    let mut machine = Machine::new(&original, "Guard.Hold", &[]).expect("`Hold` exists");
+    let mut machine = start(&original, "Guard.Hold", &[]);
     let mut host = Host::new();
     assert!(
         matches!(

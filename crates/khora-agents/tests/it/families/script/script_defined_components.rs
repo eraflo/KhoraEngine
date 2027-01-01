@@ -26,11 +26,10 @@ use std::sync::{Arc, Mutex};
 use khora_agents::lane_agent::LaneAgent;
 use khora_control::substrate::run_data_systems;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{LaneBus, OutputDeck, Reserve};
 use khora_core::script::{engine_event_channel, ScriptCatalog, ScriptValue};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::ecs::{DataSystemRegistration, Role, SemanticDomain, TickPhase, Transform, World};
 use khora_data::flow::{Flow, FlowContext, ScriptFlow};
 use khora_io::script::declarations::{DeclaredComponents, ScriptDeclarations};
@@ -42,7 +41,8 @@ use khora_script::vm::{Program, Value};
 use khora_script::{compile_module, Diagnostic, MemoryLoader};
 
 use super::behavior_session::{attach, declared_in};
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::publish_script_views;
+use crate::families::{agent_of, run_once};
 
 const HEALTH_MODULE: &str = "game/health.erg";
 const MEDIC_MODULE: &str = "game/medic.erg";
@@ -181,7 +181,7 @@ impl Session {
                 khora_core::script::ScriptReads,
             >::new()));
 
-        let mut agent = script_agent();
+        let mut agent = agent_of("script");
         crate::protocol::pin_with(
             &mut agent,
             StrategyId::Balanced,
@@ -230,17 +230,7 @@ impl Session {
         let mut bus = LaneBus::new();
         publish_script_views(&mut bus, view);
         let mut deck = OutputDeck::new();
-        let permit = self.agent.contention();
-        {
-            let mut ctx = EngineContext::for_agent(
-                Arc::clone(&self.runtime),
-                &bus,
-                &mut deck,
-                &permit,
-                Some(self.agent.id()),
-            );
-            khora_agents::lane_agent::run_frame(&mut self.agent, &mut ctx);
-        }
+        run_once(&mut self.agent, &self.runtime, &bus, &mut deck);
         run_data_systems(
             &mut self.world,
             &self.runtime,

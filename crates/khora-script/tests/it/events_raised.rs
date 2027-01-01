@@ -21,19 +21,13 @@
 //! stored. The string form `Raise("Damaged", 3)` is refused with the fix in
 //! its message, and the free form `Raise(this, …)` stays refused.
 
+use crate::support::{
+    build, build_with_engine, function, refused_saying, refused_with_engine, start, SUBJECT,
+};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{ScriptEvent, ScriptValue};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader, NativeRegistry,
-    ENGINE_COMPONENTS_MODULE,
-};
-
-/// The entity a behavior runs as.
-const SUBJECT: EntityId = EntityId {
-    index: 7,
-    generation: 1,
-};
+use khora_script::vm::{Program, Run, Value};
+use khora_script::{Host, NativeRegistry};
 
 /// Another entity, for a receiver that is not `this`.
 const OTHER: EntityId = EntityId {
@@ -47,58 +41,15 @@ event Hit(float amount);
 event Ping;
 ";
 
-fn compile(source: &str) -> CompileOutcome {
-    compile_module(
-        &MemoryLoader::new().with("main.erg", format!("{EVENTS}{source}")),
-        "main.erg",
-    )
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn errors(result: &CompileOutcome) -> Vec<String> {
-    result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect()
-}
-
-fn build(source: &str) -> Program {
-    let result = compile(source);
-    let found = errors(&result);
-    assert!(found.is_empty(), "should compile:\n{source}\n{found:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// Asserts `source` is refused; `fragments`, when given, must all be said by
-/// one of its errors.
-fn refused_saying(source: &str, fragments: &[&str]) {
-    let result = compile(source);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{source}"
-    );
-    let found = errors(&result);
-    assert!(
-        found
-            .iter()
-            .any(|text| fragments.iter().all(|fragment| text.contains(fragment))),
-        "expected a refusal of\n{source}\nsaying {fragments:?}; got {found:?}"
-    );
+/// Returns `source` with the events it raises declared above it.
+fn declaring(source: &str) -> String {
+    format!("{EVENTS}{source}")
 }
 
 /// Runs `function` as the subject's behavior; what it raised afterwards.
 fn raised_by(program: &Program, function: &str, args: &[Value]) -> Vec<ScriptEvent> {
     let mut host = Host::new().for_entity(SUBJECT);
-    let mut machine = Machine::new(program, function, args).expect("the function exists");
+    let mut machine = start(program, function, args);
     assert_eq!(machine.run(program, &mut host, u64::MAX), Run::Completed);
     host.take_events().as_slice().to_vec()
 }
@@ -110,11 +61,11 @@ fn raised_by(program: &Program, function: &str, args: &[Value]) -> Vec<ScriptEve
 /// arguments in order.
 #[test]
 fn a_typed_raise_queues_the_event_with_its_payload() {
-    let program = build(
+    let program = build(&declaring(
         "behavior Guard {
              void Hurt() { this.Raise(Damaged(3, this)); }
          }",
-    );
+    ));
 
     let raised = raised_by(&program, "Guard.Hurt", &[]);
     assert_eq!(raised.len(), 1, "one event raised: {raised:?}");
@@ -129,7 +80,9 @@ fn a_typed_raise_queues_the_event_with_its_payload() {
 /// An event with no payload is raised with an empty construction.
 #[test]
 fn an_event_without_a_payload_is_raised_empty() {
-    let program = build("behavior Bell { void Ring() { this.Raise(Ping()); } }");
+    let program = build(&declaring(
+        "behavior Bell { void Ring() { this.Raise(Ping()); } }",
+    ));
 
     let raised = raised_by(&program, "Bell.Ring", &[]);
     assert_eq!(raised.len(), 1, "one event raised: {raised:?}");
@@ -141,7 +94,9 @@ fn an_event_without_a_payload_is_raised_empty() {
 /// event lands on the receiver, not on whoever runs the code.
 #[test]
 fn a_free_function_raises_on_its_receiver() {
-    let program = build("fn void Strike(Entity target) { target.Raise(Damaged(4, target)); }");
+    let program = build(&declaring(
+        "fn void Strike(Entity target) { target.Raise(Damaged(4, target)); }",
+    ));
 
     let raised = raised_by(&program, "Strike", &[Value::Entity(OTHER)]);
     assert_eq!(raised.len(), 1, "one event raised: {raised:?}");
@@ -156,31 +111,19 @@ fn a_free_function_raises_on_its_receiver() {
 /// queries — checked like any other raise.
 #[test]
 fn a_system_raises_on_an_entity_it_queried() {
-    let compile_system = |body: &str| {
-        let main = format!(
-            "import \"{ENGINE_COMPONENTS_MODULE}\";\n{EVENTS}
+    let engine = "component Health { int current; }";
+    let system = |body: &str| {
+        format!(
+            "{EVENTS}
              system Pulse {{
                  void Update(float dt) {{
                      foreach (Entity e, Health h) {{ {body} }}
                  }}
              }}"
-        );
-        compile_module(
-            &MemoryLoader::new()
-                .with(
-                    ENGINE_COMPONENTS_MODULE,
-                    "component Health { int current; }",
-                )
-                .with("main.erg", main),
-            "main.erg",
         )
     };
-
-    let accepted = compile_system("e.Raise(Damaged(h.current, e));");
-    assert!(accepted.succeeded(), "{:?}", errors(&accepted));
-
-    let refused = compile_system("e.Raise(Damaged(true, e));");
-    assert!(!refused.succeeded(), "a `bool` is not the `int` it carries");
+    build_with_engine(engine, &system("e.Raise(Damaged(h.current, e));"));
+    refused_with_engine(engine, &system("e.Raise(Damaged(true, e));"), &["`int`"]);
 }
 
 // ─── The arguments, against the declaration ─────────────────────────────────
@@ -189,7 +132,9 @@ fn a_system_raises_on_an_entity_it_queried() {
 /// payload carries the float.
 #[test]
 fn an_int_argument_widens_to_a_float_parameter() {
-    let program = build("behavior Guard { void Hurt() { this.Raise(Hit(3)); } }");
+    let program = build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Hit(3)); } }",
+    ));
 
     let raised = raised_by(&program, "Guard.Hurt", &[]);
     assert_eq!(raised.len(), 1, "one event raised: {raised:?}");
@@ -211,19 +156,21 @@ fn a_duration_or_an_angle_parameter_takes_only_its_unit() {
     };
 
     for unit in ["Wait(2s)", "Wait(500ms)", "Turn(90deg)"] {
-        build(&raising(unit));
+        build(&declaring(&raising(unit)));
     }
     for bare in ["Wait(2)", "Turn(1)", "Wait(2.0)"] {
-        refused_saying(&raising(bare), &[]);
+        refused_saying(&declaring(&raising(bare)), &[]);
     }
 }
 
 /// A `float` does not narrow to an `int`.
 #[test]
 fn a_float_argument_does_not_narrow_to_an_int_parameter() {
-    build("behavior Guard { void Hurt() { this.Raise(Damaged(1, this)); } }");
+    build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Damaged(1, this)); } }",
+    ));
     refused_saying(
-        "behavior Guard { void Hurt() { this.Raise(Damaged(1.5, this)); } }",
+        &declaring("behavior Guard { void Hurt() { this.Raise(Damaged(1.5, this)); } }"),
         &[],
     );
 }
@@ -231,7 +178,9 @@ fn a_float_argument_does_not_narrow_to_an_int_parameter() {
 /// **Each argument is the type its parameter declares.**
 #[test]
 fn an_argument_of_another_type_is_refused() {
-    build("behavior Guard { void Hurt() { this.Raise(Damaged(1, this)); } }");
+    build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Damaged(1, this)); } }",
+    ));
     for arguments in [
         "true, this",
         "\"three\", this",
@@ -239,7 +188,9 @@ fn an_argument_of_another_type_is_refused() {
         "3, Vec3(0.0, 0.0, 0.0)",
     ] {
         refused_saying(
-            &format!("behavior Guard {{ void Hurt() {{ this.Raise(Damaged({arguments})); }} }}"),
+            &declaring(&format!(
+                "behavior Guard {{ void Hurt() {{ this.Raise(Damaged({arguments})); }} }}"
+            )),
             &[],
         );
     }
@@ -248,15 +199,19 @@ fn an_argument_of_another_type_is_refused() {
 /// **As many arguments as the event declares**, naming the event when not.
 #[test]
 fn a_raise_with_the_wrong_number_of_arguments_is_refused() {
-    build("behavior Guard { void Hurt() { this.Raise(Damaged(1, this)); } }");
+    build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Damaged(1, this)); } }",
+    ));
     for arguments in ["", "1", "1, this, 2"] {
         refused_saying(
-            &format!("behavior Guard {{ void Hurt() {{ this.Raise(Damaged({arguments})); }} }}"),
+            &declaring(&format!(
+                "behavior Guard {{ void Hurt() {{ this.Raise(Damaged({arguments})); }} }}"
+            )),
             &["`Damaged`"],
         );
     }
     refused_saying(
-        "behavior Bell { void Ring() { this.Raise(Ping(1)); } }",
+        &declaring("behavior Bell { void Ring() { this.Raise(Ping(1)); } }"),
         &["`Ping`"],
     );
 }
@@ -266,7 +221,7 @@ fn a_raise_with_the_wrong_number_of_arguments_is_refused() {
 #[test]
 fn a_raise_of_an_unknown_event_is_refused() {
     refused_saying(
-        "behavior Guard { void Hurt() { this.Raise(Damagd(1, this)); } }",
+        &declaring("behavior Guard { void Hurt() { this.Raise(Damagd(1, this)); } }"),
         &["no event named `Damagd`"],
     );
 }
@@ -275,17 +230,24 @@ fn a_raise_of_an_unknown_event_is_refused() {
 /// be in hand, nor what another call returned.
 #[test]
 fn a_raise_of_something_other_than_an_event_construction_is_refused() {
-    build("behavior Guard { void Hurt() { this.Raise(Ping()); } }");
+    build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Ping()); } }",
+    ));
     refused_saying(
-        "behavior Guard { void Hurt() { int x = 3; this.Raise(x); } }",
+        &declaring("behavior Guard { void Hurt() { int x = 3; this.Raise(x); } }"),
         &[],
     );
     refused_saying(
-        "fn int Three() { return 3; }
+        &declaring(
+            "fn int Three() { return 3; }
          behavior Guard { void Hurt() { this.Raise(Three()); } }",
+        ),
         &[],
     );
-    refused_saying("behavior Guard { void Hurt() { this.Raise(); } }", &[]);
+    refused_saying(
+        &declaring("behavior Guard { void Hurt() { this.Raise(); } }"),
+        &[],
+    );
 }
 
 // ─── An event is raised, not stored ─────────────────────────────────────────
@@ -315,7 +277,7 @@ fn an_event_constructed_outside_a_raise_is_refused() {
         ),
     ];
     for (source, fix) in elsewhere {
-        refused_saying(source, &["raised, not stored", fix]);
+        refused_saying(&declaring(source), &["raised, not stored", fix]);
     }
 }
 
@@ -325,19 +287,23 @@ fn an_event_constructed_outside_a_raise_is_refused() {
 /// declaration to write and the raise that names it.
 #[test]
 fn the_string_form_is_refused_with_the_declaration_to_write() {
-    build("behavior Guard { void Hurt() { this.Raise(Damaged(3, this)); } }");
+    build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Damaged(3, this)); } }",
+    ));
     refused_saying(
-        r#"behavior Guard { void Hurt() { this.Raise("Struck", 3); } }"#,
+        &declaring(r#"behavior Guard { void Hurt() { this.Raise("Struck", 3); } }"#),
         &["event Struck", "Raise(Struck(3))"],
     );
     // Where the event is declared, the string form is refused all the same.
     refused_saying(
-        r#"behavior Bell { void Ring() { this.Raise("Ping"); } }"#,
+        &declaring(r#"behavior Bell { void Ring() { this.Raise("Ping"); } }"#),
         &["Raise(Ping())"],
     );
     // A computed name cannot be checked at all.
     refused_saying(
-        r#"behavior Guard { void Hurt() { string name = "Struck"; this.Raise(name, 3); } }"#,
+        &declaring(
+            r#"behavior Guard { void Hurt() { string name = "Struck"; this.Raise(name, 3); } }"#,
+        ),
         &[],
     );
 }
@@ -345,9 +311,11 @@ fn the_string_form_is_refused_with_the_declaration_to_write() {
 /// **The free form stays refused**, with its method rewrite.
 #[test]
 fn the_free_form_of_raise_is_refused_with_its_rewrite() {
-    build("behavior Guard { void Hurt() { this.Raise(Damaged(3, this)); } }");
+    build(&declaring(
+        "behavior Guard { void Hurt() { this.Raise(Damaged(3, this)); } }",
+    ));
     refused_saying(
-        "behavior Guard { void Hurt() { Raise(this, Damaged(3, this)); } }",
+        &declaring("behavior Guard { void Hurt() { Raise(this, Damaged(3, this)); } }"),
         &["Write `this.Raise(Damaged(3, this))`"],
     );
 }
@@ -375,29 +343,22 @@ fn raise_is_no_longer_an_engine_function() {
 
 // ─── What a raise's fingerprint names ───────────────────────────────────────
 
-fn fingerprint_of(program: &Program, name: &str) -> u64 {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .fingerprint
-}
-
 /// **A raise is hashed by the event it names.** Two bodies identical but for
 /// the event raised are different code.
 #[test]
 fn a_raise_fingerprint_names_the_event() {
-    let hit = build(
+    let hit = build(&declaring(
         "event Bump(float amount);
          behavior Guard { void Go() { this.Raise(Hit(1.0)); } }",
-    );
-    let bump = build(
+    ));
+    let bump = build(&declaring(
         "event Bump(float amount);
          behavior Guard { void Go() { this.Raise(Bump(1.0)); } }",
-    );
+    ));
 
     assert_ne!(
-        fingerprint_of(&hit, "Guard.Go"),
-        fingerprint_of(&bump, "Guard.Go"),
+        function(&hit, "Guard.Go").fingerprint,
+        function(&bump, "Guard.Go").fingerprint,
         "the event raised is part of the code"
     );
 }
@@ -407,27 +368,19 @@ fn a_raise_fingerprint_names_the_event() {
 #[test]
 fn a_raise_fingerprint_ignores_where_the_event_is_declared() {
     let body = "behavior Guard { void Go() { this.Raise(Hit(1.0)); } }";
-    let original = build(body);
-    let moved = compile_module(
-        &MemoryLoader::new().with(
-            "main.erg",
-            format!(
-                "event Alpha(int a);
-                 event Ping;
-                 event Hit(float amount);
-                 event Damaged(int amount, Entity source);
-                 event Omega;
-                 {body}"
-            ),
-        ),
-        "main.erg",
-    );
-    assert!(moved.succeeded(), "{:?}", errors(&moved));
-    let moved = moved.program.expect("compiled");
+    let original = build(&declaring(body));
+    let moved = build(&format!(
+        "event Alpha(int a);
+         event Ping;
+         event Hit(float amount);
+         event Damaged(int amount, Entity source);
+         event Omega;
+         {body}"
+    ));
 
     assert_eq!(
-        fingerprint_of(&original, "Guard.Go"),
-        fingerprint_of(&moved, "Guard.Go")
+        function(&original, "Guard.Go").fingerprint,
+        function(&moved, "Guard.Go").fingerprint
     );
 }
 
@@ -437,7 +390,7 @@ fn a_raise_fingerprint_ignores_where_the_event_is_declared() {
 /// `async` call — so the body stops in the middle of the raise, the entity
 /// and the first value already in their registers — then runs `after`.
 fn striking_guard(declaration: &str, after: &str) -> Program {
-    build(&format!(
+    build(&declaring(&format!(
         "{declaration}
          behavior Guard {{
              int later = 0;
@@ -447,7 +400,7 @@ fn striking_guard(declaration: &str, after: &str) -> Program {
                  {after}
              }}
          }}"
-    ))
+    )))
 }
 
 const STRUCK_INT: &str = "event Struck(int first, int second, Entity source);";
@@ -466,7 +419,7 @@ fn struck_across_an_edit(
     let mut host = Host::new()
         .with_fields(layout.fresh_store())
         .for_entity(SUBJECT);
-    let mut machine = Machine::new(before, "Guard.Attack", &[]).expect("the member exists");
+    let mut machine = start(before, "Guard.Attack", &[]);
     assert_eq!(
         machine.run(before, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting),

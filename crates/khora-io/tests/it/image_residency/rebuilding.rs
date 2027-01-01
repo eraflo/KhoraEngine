@@ -19,12 +19,13 @@
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
-use khora_core::renderer::api::resource::TextureUsage;
+use khora_core::renderer::api::resource::{TextureId, TextureUsage};
 use khora_data::assets::LivenessConfig;
 use khora_data::ui::UiImageAtlas;
+use khora_testkit::{FakeGpu, GpuKind, GpuObject};
 
 use super::ui_images::UiImages;
-use super::{SIDE, SMALL_ATLAS};
+use super::{uploads_of, SIDE, SMALL_ATLAS};
 
 /// Shows `a` to `d`, which fill a [`SMALL_ATLAS`] page, and runs a frame; returns their uuids.
 fn a_full_page(images: &mut UiImages) -> [AssetUUID; 4] {
@@ -112,6 +113,16 @@ fn a_page_with_room_lost(images: &mut UiImages) -> [AssetUUID; 3] {
     [a, x, c]
 }
 
+/// Returns the first view `device` made of `texture`.
+fn view_of(device: &FakeGpu, texture: TextureId) -> usize {
+    let views = device.made_of(GpuKind::TextureView);
+    let view = views.iter().find(
+        |view| matches!(view.object, GpuObject::TextureView { texture: of, .. } if of == texture),
+    );
+    view.unwrap_or_else(|| panic!("no view of {texture:?} was made"))
+        .id
+}
+
 /// **An image the full page had no room for fits once the images hidden are
 /// released.** The page holds four images, three of which are then hidden; a
 /// fifth, shown next, is placed on a page started afresh with the image still
@@ -149,7 +160,7 @@ fn images_in_use_keep_drawing_at_their_new_rects_after_a_rebuild() {
     let mut images = UiImages::new();
     let [a, b, c, d] = a_full_page(&mut images);
     let old_texture = images.live_page();
-    let old_view = images.device.view_of(old_texture);
+    let old_view = view_of(&images.device, old_texture);
     images.hide(a);
     images.frame();
 
@@ -160,12 +171,12 @@ fn images_in_use_keep_drawing_at_their_new_rects_after_a_rebuild() {
     let texture = images.live_page();
     assert_ne!(texture, old_texture, "the fresh page is a new texture");
     assert_ne!(
-        images.device.view_of(texture),
+        view_of(&images.device, texture),
         old_view,
         "with a new view, which the UI lane binds"
     );
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "the old page lives through the frame's render"
     );
     let mut rects = Vec::new();
@@ -176,19 +187,21 @@ fn images_in_use_keep_drawing_at_their_new_rects_after_a_rebuild() {
         rects.push(rect);
     }
     assert_eq!(
-        images.device.last_upload_of(SIDE, SIDE).texture,
-        texture,
+        uploads_of(&images.device, SIDE, SIDE)
+            .last()
+            .map(|upload| upload.texture),
+        Some(texture),
         "the image that found no room is uploaded into the fresh page"
     );
 
     images.maintenance();
     assert_eq!(
-        images.device.destroyed_textures(),
-        vec![old_texture],
+        images.device.destroyed_of(GpuKind::Texture),
+        vec![old_texture.0],
         "the old page is destroyed at the maintenance"
     );
     assert_eq!(
-        images.device.destroyed_views(),
+        images.device.destroyed_of(GpuKind::TextureView),
         vec![old_view],
         "and its view"
     );
@@ -349,20 +362,17 @@ fn a_rebuild_carries_each_rect_by_a_gpu_copy() {
         );
     }
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         5,
         "the carried images are not uploaded again: only the new one is"
     );
     for (image, fill) in [(b, 2), (c, 3), (d, 4), (e, 5)] {
         images.assert_drawn(image, fill, "an image on the fresh page");
     }
-    for page in images.device.textures() {
+    for page in images.device.made_of(GpuKind::Texture) {
         assert!(
-            images
-                .device
-                .usage_of(page)
-                .contains(TextureUsage::COPY_SRC),
-            "every page can be copied from"
+            matches!(page.object, GpuObject::Texture { usage, .. } if usage.contains(TextureUsage::COPY_SRC)),
+            "every page can be copied from: {page:?}"
         );
     }
 }
@@ -383,11 +393,9 @@ fn a_rebuild_keeps_a_last_good_copy_whose_new_file_is_too_large() {
     images.frame();
     assert_eq!(images.pages_made(), 2, "the premise: a fresh page");
     images.assert_drawn(badge, 1, "the last good copy, carried");
-    let badge_uploads = images
-        .device
-        .uploads_of(SIDE, SIDE)
+    let badge_uploads = uploads_of(&images.device, SIDE, SIDE)
         .into_iter()
-        .filter(|upload| upload.bytes.iter().all(|byte| *byte == 1))
+        .filter(|upload| upload.data.iter().all(|byte| *byte == 1))
         .count();
     assert_eq!(
         badge_uploads, 1,
@@ -397,10 +405,7 @@ fn a_rebuild_keeps_a_last_good_copy_whose_new_file_is_too_large() {
     images.frames(3);
     images.assert_drawn(badge, 1, "the too-large file stays refused");
     assert!(
-        images
-            .device
-            .uploads_of(SMALL_ATLAS * 2, SMALL_ATLAS * 2)
-            .is_empty(),
+        uploads_of(&images.device, SMALL_ATLAS * 2, SMALL_ATLAS * 2).is_empty(),
         "the too-large file is never uploaded"
     );
     assert_eq!(images.pages_made(), 2, "and starts no page");
@@ -413,33 +418,33 @@ fn a_rebuild_keeps_a_last_good_copy_whose_new_file_is_too_large() {
 fn a_full_atlas_page_is_freed_at_maintenance_not_at_pre_extract() {
     let mut images = UiImages::new();
     let LeftOut { badge, .. } = a_badge_left_out_by_a_rebuild(&mut images);
-    let first_page = images.device.textures()[0];
+    let first_page = images.device.made_of(GpuKind::Texture)[0].id;
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "nothing is destroyed at `PreExtract`"
     );
 
     images.maintenance();
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "the old page holds the badge's last good rect: it lives"
     );
 
     images.hide(badge);
     images.run();
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "nothing is destroyed at `PreExtract`"
     );
     images.maintenance();
     assert_eq!(
-        images.device.destroyed_textures(),
+        images.device.destroyed_of(GpuKind::Texture),
         vec![first_page],
         "its last rect released, the old page is destroyed"
     );
     assert_eq!(
-        images.device.destroyed_views(),
-        vec![images.device.view_of(first_page)],
+        images.device.destroyed_of(GpuKind::TextureView),
+        vec![view_of(&images.device, TextureId(first_page))],
         "with its view"
     );
 }
@@ -461,7 +466,7 @@ fn a_page_full_of_wanted_rects_is_not_rebuilt_again() {
     );
     assert!(images.rect_of(e).is_none(), "the image waits");
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         4,
         "the waiting image is not uploaded"
     );
@@ -611,19 +616,19 @@ fn the_old_page_goes_once_the_image_whose_new_file_started_the_rebuild_is_placed
     assert_eq!(images.pages_made(), 2, "the premise: one fresh page");
     images.assert_drawn(x, 6, "the premise: the image, from its new file");
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "the old page lives through the frame's render"
     );
 
     images.maintenance();
     assert_eq!(
-        images.device.destroyed_textures(),
-        vec![old_page],
+        images.device.destroyed_of(GpuKind::Texture),
+        vec![old_page.0],
         "the old page is destroyed at the maintenance"
     );
     assert_eq!(
-        images.device.destroyed_views(),
-        vec![images.device.view_of(old_page)],
+        images.device.destroyed_of(GpuKind::TextureView),
+        vec![view_of(&images.device, old_page)],
         "with its view"
     );
 }
@@ -658,7 +663,7 @@ fn an_image_whose_new_file_finds_no_room_after_its_rebuild_keeps_its_last_good_c
     assert_eq!(images.pages_made(), 2, "no other page while nothing goes");
     images.assert_drawn(x, 2, "its last good copy, on the frames after");
     assert_eq!(
-        images.device.destroyed_textures().len(),
+        images.device.destroyed_of(GpuKind::Texture).len(),
         1,
         "the old page is destroyed once its last copy is carried"
     );
@@ -703,9 +708,9 @@ fn a_retired_page_freed_to_make_room_is_destroyed_at_maintenance() {
     let LeftOut { x, badge, .. } = a_badge_left_out_by_a_rebuild(&mut images);
     images.runtime.resources.insert(LivenessConfig::default());
     images.maintenance();
-    let first_page = images.device.textures()[0];
+    let first_page = images.device.made_of(GpuKind::Texture)[0].id;
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "the premise: the old page holds the badge's last good rect"
     );
 
@@ -717,12 +722,15 @@ fn a_retired_page_freed_to_make_room_is_destroyed_at_maintenance() {
     images.run();
 
     assert!(
-        images.device.destroyed_textures().is_empty(),
+        images.device.destroyed_of(GpuKind::Texture).is_empty(),
         "nothing is destroyed at `PreExtract`"
     );
     images.maintenance();
     assert!(
-        images.device.destroyed_textures().contains(&first_page),
+        images
+            .device
+            .destroyed_of(GpuKind::Texture)
+            .contains(&first_page),
         "its last rect released, the old page is destroyed at the maintenance"
     );
 }
@@ -749,7 +757,7 @@ fn an_image_shown_again_while_it_sleeps_keeps_its_rect() {
 
     assert_eq!(images.rect_of(a), Some(rect), "the image keeps its rect");
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         1,
         "the image is uploaded once"
     );

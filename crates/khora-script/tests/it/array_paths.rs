@@ -22,82 +22,14 @@
 //! would put back a stale copy and erase whatever another body wrote to the
 //! field in the meantime.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::arena::Object;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Suspension, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Puts other objects at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for n in 0..4 {
-        host.arena
-            .alloc(Object::Array(vec![Value::Int(-1); n + 1]))
-            .expect("the arena has room");
-        host.arena
-            .alloc(Object::Str("other".to_owned()))
-            .expect("the arena has room");
-    }
-}
-
-/// Ends the frame as the lane does and fills the next one with other objects.
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-    occupy(host);
-}
-
-/// Runs to the end, a frame per suspension.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => next_frame(host),
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-fn instance(program: &Program) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT)
-}
-
-fn machine_for(program: &Program, member: &str, args: &[Value], host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, args).expect("the member exists")
-}
-
-fn call(program: &Program, member: &str, args: &[Value], host: &mut Host) -> Result<Value, Fault> {
-    let mut machine = machine_for(program, member, args, host);
-    finish(&mut machine, program, host)
-}
+use crate::support::{build, call, finish, instance, next_frame, start_member};
+use khora_script::vm::{Fault, Program, Run, Suspension, Value};
+use khora_script::Host;
 
 /// The guard's `xs`, element by element.
 fn elements(program: &Program, host: &mut Host) -> Vec<Result<Value, Fault>> {
     (0..3)
-        .map(|i| call(program, "At", &[Value::Int(i)], host))
+        .map(|i| call(program, "Guard", "At", &[Value::Int(i)], host))
         .collect()
 }
 
@@ -140,8 +72,8 @@ fn a_write_through_a_path_lands_once() {
     ];
     let mut wrong = Vec::new();
     for (member, wanted) in cases {
-        let mut host = instance(&program);
-        let mut machine = machine_for(&program, member, &[], &host);
+        let mut host = instance(&program, "Guard");
+        let mut machine = start_member(&program, "Guard", member, &[], &host);
         assert_eq!(
             machine.run(&program, &mut host, u64::MAX),
             Run::Suspended(Suspension::Awaiting),
@@ -164,15 +96,15 @@ fn a_write_through_a_path_lands_once() {
 fn a_field_written_during_the_right_hand_side_keeps_that_write() {
     let program = build(GUARD);
     for (member, second) in [("Put", 7), ("Bump", 9)] {
-        let mut host = instance(&program);
-        let mut machine = machine_for(&program, member, &[], &host);
+        let mut host = instance(&program, "Guard");
+        let mut machine = start_member(&program, "Guard", member, &[], &host);
         assert_eq!(
             machine.run(&program, &mut host, u64::MAX),
             Run::Suspended(Suspension::Awaiting),
             "`{member}`: the premise, stopped inside the right-hand side"
         );
         next_frame(&mut host);
-        call(&program, "Poke", &[], &mut host).expect("the other write runs");
+        call(&program, "Guard", "Poke", &[], &mut host).expect("the other write runs");
         next_frame(&mut host);
 
         finish(&mut machine, &program, &mut host).expect("the write finishes");
@@ -197,8 +129,8 @@ fn a_write_through_a_path_lands_once_at_every_fuel_slice() {
         ("Nested", Value::Int(173)),
     ] {
         for slice in 1..=60u64 {
-            let mut host = instance(&program);
-            let mut machine = machine_for(&program, member, &[], &host);
+            let mut host = instance(&program, "Guard");
+            let mut machine = start_member(&program, "Guard", member, &[], &host);
             let mut got = Err("never finished".to_owned());
             for _ in 0..100_000 {
                 match machine.run(&program, &mut host, slice) {

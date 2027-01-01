@@ -21,10 +21,10 @@ use khora_core::lane::Lane;
 use khora_data::render::{GizmoPassSlot, GridPassSlot, WireframePassSlot};
 use khora_lanes::overlay::{GizmoLane, GridLane, WireframeLane};
 
-use super::fixtures::{
-    assert_everything_released, GpuKind, Ledger, Overlay, OverlaySlot, Scene, GIZMO_SHADER,
-    GRID_SHADER, WIREFRAME_SHADER,
-};
+use khora_testkit::{GpuKind, LANE_OWNED};
+
+use super::fixtures::{Overlay, OverlaySlot, Scene, GIZMO_SHADER, GRID_SHADER, WIREFRAME_SHADER};
+use crate::gpu_checks::assert_everything_released;
 
 /// The scene every failure frame draws: one uploaded mesh, one line, every
 /// overlay on.
@@ -36,7 +36,7 @@ fn scene() -> Scene {
 fn objects_of_a_build<L: Lane + Default, S: OverlaySlot>() -> usize {
     let mut overlay = Overlay::<L, S>::new();
     overlay.record(&scene()).recorded();
-    overlay.device.asked()
+    overlay.device.asked(&LANE_OWNED)
 }
 
 /// For every step of the build, a lane whose device refuses that step: the
@@ -48,7 +48,8 @@ fn assert_a_refusal_anywhere_leaks_nothing<L: Lane + Default, S: OverlaySlot>(la
     assert!(steps > 1, "{lane}: a build makes several objects: {steps}");
 
     for refused in 1..=steps {
-        let mut overlay = Overlay::<L, S>::on(Ledger::refusing_the(refused));
+        let mut overlay = Overlay::<L, S>::new();
+        overlay.device.refuse_the(refused, &LANE_OWNED);
         let scene = scene();
 
         let failed = overlay.record(&scene);
@@ -65,7 +66,7 @@ fn assert_a_refusal_anywhere_leaks_nothing<L: Lane + Default, S: OverlaySlot>(la
             "{lane}: a failed frame commits no pass"
         );
 
-        overlay.device.stop_refusing();
+        overlay.device.refuse_nothing();
         overlay.record(&scene).recorded();
         let drawn = overlay.device.passes();
         assert!(
@@ -114,7 +115,7 @@ fn assert_a_refused_pipeline_keeps_the_buffers<L: Lane + Default, S: OverlaySlot
 
     overlay.record(&scene).failed();
     overlay.record(&scene).failed();
-    overlay.pipelines.stop_refusing();
+    overlay.pipelines.refuse_nothing();
     overlay.record(&scene).recorded();
 
     let made = overlay.device.made_of(GpuKind::Buffer);
@@ -127,7 +128,7 @@ fn assert_a_refused_pipeline_keeps_the_buffers<L: Lane + Default, S: OverlaySlot
     assert_eq!(built.len(), 1, "{lane}: built once it is allowed");
     let passes = overlay.device.passes();
     assert_eq!(passes.len(), 1, "{lane}: only the allowed frame draws");
-    assert_eq!(passes[0].pipelines, [built[0].id], "{lane}");
+    assert_eq!(passes[0].pipelines, [built[0].0], "{lane}");
     overlay.shut_down();
     assert_everything_released(&overlay.device);
 }

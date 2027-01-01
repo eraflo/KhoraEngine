@@ -25,64 +25,9 @@
 //! `__`, a name another declaration already has, or two parameters with one
 //! name.
 
+use crate::support::{build, compile_modules, program_of, refusal, refused_saying};
 use khora_core::script::ErgonType;
 use khora_script::vm::{EventSignature, Program};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, MemoryLoader};
-
-fn compile_with(loader: &MemoryLoader) -> CompileOutcome {
-    compile_module(loader, "main.erg")
-}
-
-fn compile(source: &str) -> CompileOutcome {
-    compile_with(&MemoryLoader::new().with("main.erg", source))
-}
-
-fn errors(result: &CompileOutcome) -> Vec<&Diagnostic> {
-    result.diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-/// What a diagnostic tells the author: its line and its note.
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn build_with(loader: &MemoryLoader) -> Program {
-    let result = compile_with(loader);
-    let found: Vec<String> = errors(&result).into_iter().map(said).collect();
-    assert!(found.is_empty(), "should compile: {found:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn build(source: &str) -> Program {
-    build_with(&MemoryLoader::new().with("main.erg", source))
-}
-
-/// Asserts `result` was refused with an error saying every one of
-/// `fragments`, compared without case.
-fn assert_refused_saying(result: &CompileOutcome, source: &str, fragments: &[&str]) {
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{source}"
-    );
-    let found: Vec<String> = errors(result).into_iter().map(said).collect();
-    assert!(
-        found.iter().any(|text| {
-            let text = text.to_lowercase();
-            fragments
-                .iter()
-                .all(|fragment| text.contains(&fragment.to_lowercase()))
-        }),
-        "expected a refusal of\n{source}\nsaying {fragments:?}; got {found:?}"
-    );
-}
-
-fn refused_saying(source: &str, fragments: &[&str]) {
-    assert_refused_saying(&compile(source), source, fragments);
-}
 
 /// The signature of the event named `name` the program lists.
 fn signature<'p>(program: &'p Program, name: &str) -> &'p EventSignature {
@@ -241,14 +186,18 @@ fn an_event_name_another_declaration_has_is_refused() {
 /// struct of the same name in the importer are one name too many.
 #[test]
 fn an_event_name_clashes_across_modules() {
-    let loader = MemoryLoader::new()
-        .with("events.erg", "event Ping(int value);")
-        .with(
-            "main.erg",
-            r#"import "events.erg";
+    let loader = compile_modules(
+        &[
+            ("events.erg", "event Ping(int value);"),
+            (
+                "main.erg",
+                r#"import "events.erg";
                struct Ping { int value; }"#,
-        );
-    assert_refused_saying(&compile_with(&loader), "main.erg", &["`Ping`"]);
+            ),
+        ],
+        "main.erg",
+    );
+    refusal("main.erg", &loader, &["`Ping`"]);
 }
 
 /// **`Touched` and `Separated` are the engine's.** A script declaring either
@@ -268,18 +217,22 @@ fn a_script_cannot_declare_an_engine_event() {
 /// raised and handled in a module importing it, and listed by the program.
 #[test]
 fn an_event_declared_in_an_imported_module_is_in_scope() {
-    let loader = MemoryLoader::new()
-        .with("combat.erg", "event Damaged(int amount);")
-        .with(
-            "main.erg",
-            r#"import "combat.erg";
+    let loader = compile_modules(
+        &[
+            ("combat.erg", "event Damaged(int amount);"),
+            (
+                "main.erg",
+                r#"import "combat.erg";
                behavior Guard {
                    int health = 100;
                    void Hurt() { this.Raise(Damaged(3)); }
                    on Damaged(int amount) { health -= amount; }
                }"#,
-        );
-    let program = build_with(&loader);
+            ),
+        ],
+        "main.erg",
+    );
+    let program = program_of("main.erg", loader);
 
     assert_eq!(signature(&program, "Damaged").params, vec![ErgonType::Int]);
 }
@@ -288,26 +241,30 @@ fn an_event_declared_in_an_imported_module_is_in_scope() {
 /// can name: handling or raising its event is refused as an unknown event.
 #[test]
 fn an_event_declared_in_a_module_not_imported_is_not_in_scope() {
-    let handled = MemoryLoader::new()
-        .with("combat.erg", "event Damaged(int amount);")
-        .with("main.erg", "behavior Guard { on Damaged(int amount) { } }");
-    assert_refused_saying(
-        &compile_with(&handled),
+    let handled = compile_modules(
+        &[
+            ("combat.erg", "event Damaged(int amount);"),
+            ("main.erg", "behavior Guard { on Damaged(int amount) { } }"),
+        ],
+        "main.erg",
+    );
+    refusal(
         "main.erg (handling)",
+        &handled,
         &["no event named `Damaged`"],
     );
 
-    let raised = MemoryLoader::new()
-        .with("combat.erg", "event Damaged(int amount);")
-        .with(
-            "main.erg",
-            "behavior Guard { void Hurt() { this.Raise(Damaged(3)); } }",
-        );
-    assert_refused_saying(
-        &compile_with(&raised),
-        "main.erg (raising)",
-        &["no event named `Damaged`"],
+    let raised = compile_modules(
+        &[
+            ("combat.erg", "event Damaged(int amount);"),
+            (
+                "main.erg",
+                "behavior Guard { void Hurt() { this.Raise(Damaged(3)); } }",
+            ),
+        ],
+        "main.erg",
     );
+    refusal("main.erg (raising)", &raised, &["no event named `Damaged`"]);
 }
 
 // ─── What the program knows ─────────────────────────────────────────────────
@@ -316,15 +273,19 @@ fn an_event_declared_in_a_module_not_imported_is_not_in_scope() {
 /// own, the ones it imports and the engine's — sorted by name, each once.
 #[test]
 fn the_program_lists_every_event_it_knows_sorted_by_name() {
-    let loader = MemoryLoader::new()
-        .with("signals.erg", "event Alarm(Vec3 at, Duration lasting);")
-        .with(
-            "main.erg",
-            r#"import "signals.erg";
+    let loader = compile_modules(
+        &[
+            ("signals.erg", "event Alarm(Vec3 at, Duration lasting);"),
+            (
+                "main.erg",
+                r#"import "signals.erg";
                event Zeal(int level, Entity source);
                event Ping;"#,
-        );
-    let program = build_with(&loader);
+            ),
+        ],
+        "main.erg",
+    );
+    let program = program_of("main.erg", loader);
 
     let event = |name: &str, params: Vec<ErgonType>| EventSignature {
         name: name.to_owned(),

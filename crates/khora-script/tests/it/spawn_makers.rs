@@ -14,12 +14,13 @@
 
 //! What a script spawns is queued with the entity whose script it is.
 
+use crate::support::{build, start};
 use khora_core::asset::{kinds, AssetUUID, NamedAsset};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{ScriptAsset, WorldCommand};
 use khora_script::dispatch::invoke;
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{compile_module, Diagnostic, Host, MemoryLoader};
+use khora_script::vm::{Run, Value};
+use khora_script::Host;
 
 const FIRST: EntityId = EntityId {
     index: 4,
@@ -45,13 +46,6 @@ behavior Gunner {
     }
 }";
 
-fn program() -> Program {
-    let result = compile_module(&MemoryLoader::new().with("main.erg", SOURCE), "main.erg");
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile: {errors:?}");
-    result.program.expect("a program with no errors")
-}
-
 fn bullet() -> Value {
     let stamp = NamedAsset::asset(AssetUUID::from_bytes([0x1a; 16]), kinds::STAMP);
     Value::Asset(ScriptAsset::new(stamp))
@@ -71,7 +65,7 @@ fn makers(host: &Host) -> Vec<Option<EntityId>> {
 
 #[test]
 fn a_scripts_spawn_names_its_maker() {
-    let program = program();
+    let program = build(SOURCE);
     let mut host = Host::new().for_entity(FIRST);
     let fired = invoke(&program, "Gunner", "Fire", &[bullet()], &mut host, u64::MAX);
     assert_eq!(fired.expect("it fires").outcome, Run::Completed);
@@ -81,7 +75,7 @@ fn a_scripts_spawn_names_its_maker() {
 /// A body stopped part-way goes on after another entity's ran on the same host.
 #[test]
 fn a_body_resumed_still_spawns_for_its_own_entity() {
-    let program = program();
+    let program = build(SOURCE);
     let mut host = Host::new().for_entity(FIRST);
     let begun = invoke(&program, "Gunner", "Fire", &[bullet()], &mut host, 60);
     let mut stopped = begun.expect("it starts").suspended.expect("it is cut");
@@ -99,9 +93,9 @@ fn a_body_resumed_still_spawns_for_its_own_entity() {
 
 #[test]
 fn a_function_run_for_no_entity_spawns_with_no_maker() {
-    let program = program();
+    let program = build(SOURCE);
     let mut host = Host::new();
-    let mut machine = Machine::new(&program, "Shoot", &[]).expect("the function exists");
+    let mut machine = start(&program, "Shoot", &[]);
     assert_eq!(machine.run(&program, &mut host, u64::MAX), Run::Completed);
     assert_eq!(makers(&host), [None]);
 }

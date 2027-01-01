@@ -16,9 +16,7 @@
 //! it draws, through the copy the reload replaces in the asset store: no
 //! entity is given or stripped of anything.
 
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::{
@@ -26,31 +24,10 @@ use khora_core::asset::{
     StandardMaterial,
 };
 use khora_core::ecs::entity::EntityId;
-use khora_core::gpu::DeviceCaps;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
-use khora_core::math::dimension::{Extent3D, Origin3D};
-use khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-    BindGroupLayoutId, CommandBufferId, ComputePassDescriptor, RenderPassDescriptor,
-};
-use khora_core::renderer::api::device::GraphicsAdapterInfo;
 use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::material::GpuMaterial;
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, LayoutKey,
-    PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec, RenderPipelineDescriptor,
-    RenderPipelineId,
-};
-use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, IndexFormat, SamplerDescriptor, SamplerId, TextureDescriptor,
-    TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey};
-use khora_core::renderer::error::{RenderError, ResourceError};
-use khora_core::renderer::traits::{
-    CommandEncoder, ComputePass, GpuProfiler, GraphicsDevice, PipelineSystem, RenderPass,
-    RenderPassError,
-};
+use khora_core::renderer::traits::{GraphicsDevice, PipelineSystem};
 use khora_core::residency::Residency;
 use khora_core::time::SharedTime;
 use khora_core::Runtime;
@@ -61,6 +38,7 @@ use khora_data::residency::{MaterialOnGpu, TextureOnGpu, Wanted};
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_telemetry::MetricsRegistry;
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind, GpuObject};
 
 /// A triangle, as an OBJ file.
 const TRIANGLE_OBJ: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
@@ -78,348 +56,6 @@ inventory::submit!(CpuReaderRegistration::of::<Box<dyn Material>>(
     "hot_reload_tests",
     Wanted::Named
 ));
-
-/// What the device was asked to make and give back.
-#[derive(Debug, Default)]
-struct Ledger {
-    buffers_with_data: Vec<(BufferId, Vec<u8>)>,
-    destroyed_buffers: Vec<BufferId>,
-    textures: Vec<(TextureId, Extent3D)>,
-    views: Vec<(TextureViewId, TextureId)>,
-}
-
-/// A render pass that records nothing: a texture's mip chain is drawn with no GPU here.
-struct UnrecordedPass;
-
-impl RenderPass<'_> for UnrecordedPass {
-    fn set_pipeline(&mut self, _pipeline: &RenderPipelineId) {}
-    fn set_bind_group(&mut self, _index: u32, _bind_group: &BindGroupId, _offsets: &[u32]) {}
-    fn set_vertex_buffer(&mut self, _slot: u32, _buffer: &BufferId, _offset: u64) {}
-    fn set_index_buffer(&mut self, _buffer: &BufferId, _offset: u64, _format: IndexFormat) {}
-    fn draw(&mut self, _vertices: std::ops::Range<u32>, _instances: std::ops::Range<u32>) {}
-    fn draw_indexed(
-        &mut self,
-        _indices: std::ops::Range<u32>,
-        _base_vertex: i32,
-        _instances: std::ops::Range<u32>,
-    ) {
-    }
-    fn set_viewport(&mut self, _x: f32, _y: f32, _w: f32, _h: f32, _near: f32, _far: f32) {}
-    fn set_scissor_rect(&mut self, _x: u32, _y: u32, _width: u32, _height: u32) {}
-}
-
-/// An encoder whose render passes record nothing, finished into a fresh command buffer.
-struct UnrecordedEncoder {
-    /// The command buffer `finish` gives.
-    buffer: CommandBufferId,
-}
-
-impl CommandEncoder for UnrecordedEncoder {
-    fn begin_render_pass<'e>(
-        &'e mut self,
-        _descriptor: &RenderPassDescriptor<'e>,
-    ) -> Result<Box<dyn RenderPass<'e> + 'e>, RenderPassError> {
-        Ok(Box::new(UnrecordedPass))
-    }
-    fn begin_compute_pass<'e>(
-        &'e mut self,
-        _descriptor: &ComputePassDescriptor<'e>,
-    ) -> Box<dyn ComputePass<'e> + 'e> {
-        unreachable!("a residency runs no compute pass")
-    }
-    fn begin_profiler_compute_pass<'e>(
-        &'e mut self,
-        _label: Option<&str>,
-        _profiler: &'e dyn GpuProfiler,
-        _pass_index: u32,
-    ) -> Box<dyn ComputePass<'e> + 'e> {
-        unreachable!("a residency runs no profiler pass")
-    }
-    fn copy_buffer_to_buffer(
-        &mut self,
-        _source: &BufferId,
-        _source_offset: u64,
-        _destination: &BufferId,
-        _destination_offset: u64,
-        _size: u64,
-    ) {
-        unreachable!("a residency copies no buffer")
-    }
-    fn copy_texture_to_texture(
-        &mut self,
-        _source: khora_core::renderer::api::resource::TextureId,
-        _source_origin: khora_core::math::Origin3D,
-        _destination: khora_core::renderer::api::resource::TextureId,
-        _destination_origin: khora_core::math::Origin3D,
-        _size: khora_core::math::Extent3D,
-    ) {
-        unreachable!("a residency copies no texture")
-    }
-    fn finish(self: Box<Self>) -> Option<CommandBufferId> {
-        Some(self.buffer)
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-/// A device that makes whatever it is asked to and records the buffers made
-/// with data, the buffers given back, and each texture with its views.
-#[derive(Debug, Default)]
-struct GpuLedger {
-    next_id: AtomicUsize,
-    ledger: Mutex<Ledger>,
-}
-
-impl GpuLedger {
-    fn id(&self) -> usize {
-        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    fn ledger(&self) -> std::sync::MutexGuard<'_, Ledger> {
-        self.ledger.lock().expect("the device ledger")
-    }
-
-    /// The bytes `buffer` was made with, if it was made with data.
-    fn data_of(&self, buffer: BufferId) -> Option<Vec<u8>> {
-        self.ledger()
-            .buffers_with_data
-            .iter()
-            .find(|(id, _)| *id == buffer)
-            .map(|(_, bytes)| bytes.clone())
-    }
-
-    /// Returns how many buffers were made holding exactly `bytes`.
-    fn uploads_of(&self, bytes: &[u8]) -> usize {
-        self.ledger()
-            .buffers_with_data
-            .iter()
-            .filter(|(_, data)| data.as_slice() == bytes)
-            .count()
-    }
-
-    fn destroyed_buffers(&self) -> Vec<BufferId> {
-        self.ledger().destroyed_buffers.clone()
-    }
-
-    /// Returns how many textures `width` pixels wide were made.
-    fn textures_of_width(&self, width: u32) -> usize {
-        self.ledger()
-            .textures
-            .iter()
-            .filter(|(_, size)| size.width == width)
-            .count()
-    }
-
-    /// The size of the texture `view` was made on.
-    fn size_behind(&self, view: TextureViewId) -> Option<Extent3D> {
-        let ledger = self.ledger();
-        let texture = ledger
-            .views
-            .iter()
-            .find(|(v, _)| *v == view)
-            .map(|(_, texture)| *texture)?;
-        ledger
-            .textures
-            .iter()
-            .find(|(t, _)| *t == texture)
-            .map(|(_, size)| *size)
-    }
-}
-
-impl GraphicsDevice for GpuLedger {
-    fn create_shader_module(
-        &self,
-        _d: &ShaderModuleDescriptor,
-    ) -> Result<ShaderModuleId, ResourceError> {
-        Ok(ShaderModuleId(self.id()))
-    }
-    fn destroy_shader_module(&self, _id: ShaderModuleId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_render_pipeline(
-        &self,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<RenderPipelineId, ResourceError> {
-        Ok(RenderPipelineId(self.id()))
-    }
-    fn replace_render_pipeline(
-        &self,
-        _id: RenderPipelineId,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_pipeline_layout(
-        &self,
-        _d: &PipelineLayoutDescriptor,
-    ) -> Result<PipelineLayoutId, ResourceError> {
-        Ok(PipelineLayoutId(self.id()))
-    }
-    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_compute_pipeline(
-        &self,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<ComputePipelineId, ResourceError> {
-        Ok(ComputePipelineId(self.id() as u64))
-    }
-    fn replace_compute_pipeline(
-        &self,
-        _id: ComputePipelineId,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_bind_group_layout(
-        &self,
-        _d: &BindGroupLayoutDescriptor,
-    ) -> Result<BindGroupLayoutId, ResourceError> {
-        Ok(BindGroupLayoutId(self.id()))
-    }
-    fn create_bind_group(&self, _d: &BindGroupDescriptor) -> Result<BindGroupId, ResourceError> {
-        Ok(BindGroupId(self.id()))
-    }
-    fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn destroy_bind_group(&self, _id: BindGroupId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_buffer(&self, _d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-        Ok(BufferId(self.id()))
-    }
-    fn create_buffer_with_data(
-        &self,
-        _d: &BufferDescriptor,
-        data: &[u8],
-    ) -> Result<BufferId, ResourceError> {
-        let buffer = BufferId(self.id());
-        self.ledger()
-            .buffers_with_data
-            .push((buffer, data.to_vec()));
-        Ok(buffer)
-    }
-    fn destroy_buffer(&self, id: BufferId) -> Result<(), ResourceError> {
-        self.ledger().destroyed_buffers.push(id);
-        Ok(())
-    }
-    fn write_buffer(&self, _id: BufferId, _offset: u64, _data: &[u8]) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn write_buffer_async<'a>(
-        &'a self,
-        _id: BufferId,
-        _offset: u64,
-        _data: &'a [u8],
-    ) -> Box<dyn Future<Output = Result<(), ResourceError>> + Send + 'static> {
-        Box::new(async { Ok(()) })
-    }
-    fn create_texture(&self, d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-        let texture = TextureId(self.id());
-        self.ledger().textures.push((texture, d.size));
-        Ok(texture)
-    }
-    fn destroy_texture(&self, _id: TextureId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn write_texture(
-        &self,
-        _texture_id: TextureId,
-        _data: &[u8],
-        _bytes_per_row: Option<u32>,
-        _offset: Origin3D,
-        _size: Extent3D,
-    ) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_texture_view(
-        &self,
-        texture_id: TextureId,
-        _d: &TextureViewDescriptor,
-    ) -> Result<TextureViewId, ResourceError> {
-        let view = TextureViewId(self.id());
-        self.ledger().views.push((view, texture_id));
-        Ok(view)
-    }
-    fn destroy_texture_view(&self, _id: TextureViewId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-        Ok(SamplerId(self.id()))
-    }
-    fn destroy_sampler(&self, _id: SamplerId) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        Box::new(UnrecordedEncoder {
-            buffer: CommandBufferId(self.id() as u64),
-        })
-    }
-    fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {}
-    fn get_surface_format(&self) -> Option<TextureFormat> {
-        Some(TextureFormat::Rgba8UnormSrgb)
-    }
-    fn get_surface_size(&self) -> (u32, u32) {
-        (800, 600)
-    }
-    fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-        GraphicsAdapterInfo::default()
-    }
-    fn supports_feature(&self, _feature_name: &str) -> bool {
-        false
-    }
-    // A modern GPU, which can view a texture in another format than its own.
-    fn caps(&self) -> DeviceCaps {
-        DeviceCaps {
-            view_formats: true,
-            ..DeviceCaps::default()
-        }
-    }
-}
-
-/// A pipeline system whose every material layout is one fixed id, every
-/// inline layout another, and every render pipeline (a texture's mip chain's)
-/// one fixed id.
-#[derive(Debug, Default)]
-struct MaterialLayouts;
-
-impl PipelineSystem for MaterialLayouts {
-    fn layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _key: LayoutKey,
-        _variant: &ShaderVariantKey,
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        Ok(BindGroupLayoutId(0))
-    }
-    fn inline_layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _label: &'static str,
-        _entries: &[BindGroupLayoutEntry],
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        Ok(BindGroupLayoutId(1))
-    }
-    fn pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &PipelineSpec,
-    ) -> Result<RenderPipelineId, RenderError> {
-        Ok(RenderPipelineId(1))
-    }
-    fn compute_pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &ComputePipelineSpec,
-    ) -> Result<ComputePipelineId, RenderError> {
-        unreachable!("a residency builds no pipeline")
-    }
-}
 
 /// The registered data system called `name`.
 fn data_system(name: &str) -> &'static DataSystemRegistration {
@@ -500,7 +136,7 @@ struct Project {
     root: PathBuf,
     service: Arc<Mutex<AssetService>>,
     store: AssetStore,
-    device: Arc<GpuLedger>,
+    device: FakeGpu,
     reserve: Reserve,
     runtime: Runtime,
 }
@@ -524,16 +160,18 @@ impl Project {
         .expect("the project opens");
         let service = Arc::new(Mutex::new(service));
         let store = AssetStore::new();
-        let device = Arc::new(GpuLedger::default());
+        let mut device = FakeGpu::new();
+        // A modern GPU, which can view a texture in another format than its own.
+        device.caps.view_formats = true;
         let reserve = Reserve::new();
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
         runtime
             .resources
-            .insert(SharedSamplers::make(&*device).expect("the device makes the samplers"));
+            .insert(SharedSamplers::make(&device).expect("the device makes the samplers"));
         runtime
             .resources
-            .insert(Arc::new(MaterialLayouts) as Arc<dyn PipelineSystem>);
+            .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
         runtime
             .resources
             .insert(Arc::new(Mutex::new(AssetEviction::new())));
@@ -542,7 +180,7 @@ impl Project {
         runtime.services.insert(Arc::clone(&service));
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         Self {
             _dir: dir,
             root,
@@ -700,18 +338,19 @@ fn hot_reload_redraws_every_entity_without_visiting_them() {
         panic!("the quad is resident under the same uuid");
     };
     assert_eq!(
-        project.device.data_of(second.vertex_buffer),
-        Some(vertices.clone()),
+        project.device.contents(second.vertex_buffer),
+        vertices,
         "the GPU copy every entity draws holds the quad"
     );
+    let writes = project.device.writes();
     assert_eq!(
-        project.device.uploads_of(&vertices),
+        writes.iter().filter(|write| write.data == vertices).count(),
         1,
         "the quad is made resident once for the three entities"
     );
-    let destroyed = project.device.destroyed_buffers();
+    let destroyed = project.device.destroyed_of(GpuKind::Buffer);
     assert!(
-        destroyed.contains(&first.vertex_buffer),
+        destroyed.contains(&first.vertex_buffer.0),
         "the triangle's vertex buffer is given back: {destroyed:?}"
     );
     for entity in &entities {
@@ -830,6 +469,17 @@ fn a_repainted_texture_remakes_every_material_naming_it_on_the_gpu() {
     project.save(image, &png(5));
     project.settle(&mut world);
 
+    let textures = project.device.made_of(GpuKind::Texture);
+    let repainted: Vec<usize> = textures
+        .iter()
+        .filter(|made| matches!(made.object, GpuObject::Texture { size, .. } if size.width == 5))
+        .map(|made| made.id)
+        .collect();
+    assert_eq!(
+        repainted.len(),
+        1,
+        "the repainted image is uploaded once for both materials"
+    );
     for (uuid, old) in [by_asset, inline_uuid].into_iter().zip(before) {
         let Some(new) = project.gpu_material(uuid) else {
             panic!("the material {uuid:?} is resident again");
@@ -841,16 +491,12 @@ fn a_repainted_texture_remakes_every_material_naming_it_on_the_gpu() {
         let view = new
             .base_color_view
             .expect("the material binds its base colour texture");
-        assert_eq!(
-            project.device.size_behind(view).map(|size| size.width),
-            Some(5),
-            "the material {uuid:?} binds the repainted image"
+        let view = project.device.find(GpuKind::TextureView, view.0);
+        let object = view.expect("the device made the view").object;
+        assert!(
+            matches!(object, GpuObject::TextureView { texture, .. } if texture.0 == repainted[0]),
+            "the material {uuid:?} binds the repainted image, not {object:?}"
         );
     }
-    assert_eq!(
-        project.device.textures_of_width(5),
-        1,
-        "the repainted image is uploaded once for both materials"
-    );
     assert_untagged(&world, &entities);
 }

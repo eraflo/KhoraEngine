@@ -16,8 +16,6 @@
 //! shows. A struct's field and a state's field parse one and are refused;
 //! one written before anything else in a behavior is a parse error.
 
-use super::{refused_at, refused_saying};
-
 /// The attributes a field takes, each well-formed on an `int` field.
 const WELL_FORMED: [&str; 3] = [
     "[Range(0, 10)]",
@@ -134,3 +132,4 @@ fn an_attribute_before_a_system_method_is_a_parse_error() {
         &["attributes inside a behavior apply to its fields"],
     );
 }
+use crate::support::{refused_at, refused_saying};

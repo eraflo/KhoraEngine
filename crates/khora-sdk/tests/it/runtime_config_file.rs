@@ -16,32 +16,24 @@
 //! is given, and falls back to the defaults when the file is missing or
 //! malformed rather than refusing to start.
 
+use crate::rig::Scratch;
 use khora_sdk::{RuntimeConfig, RUNTIME_CONFIG_FILE};
-
-fn scratch_dir(tag: &str) -> std::io::Result<std::path::PathBuf> {
-    let dir = std::env::temp_dir().join(format!("khora-sdk-it-{tag}-{}", std::process::id()));
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)?;
-    }
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
 
 #[test]
 fn a_runtime_json_on_disk_is_read_and_a_bad_one_falls_back() -> std::io::Result<()> {
-    let dir = scratch_dir("runtime-config")?;
+    let project = Scratch::new("runtime-config");
+    let dir = project.root();
 
-    let missing = RuntimeConfig::load_or_default(&dir);
+    let missing = RuntimeConfig::load_or_default(dir);
 
     std::fs::write(
         dir.join(RUNTIME_CONFIG_FILE),
         include_str!("../fixtures/runtime.json"),
     )?;
-    let written = RuntimeConfig::load_or_default(&dir);
+    let written = RuntimeConfig::load_or_default(dir);
 
     std::fs::write(dir.join(RUNTIME_CONFIG_FILE), "{ not json")?;
-    let malformed = RuntimeConfig::load_or_default(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    let malformed = RuntimeConfig::load_or_default(dir);
 
     assert_eq!(missing, RuntimeConfig::defaults());
     assert_eq!(malformed, RuntimeConfig::defaults());

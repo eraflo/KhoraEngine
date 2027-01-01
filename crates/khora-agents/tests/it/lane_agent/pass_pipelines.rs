@@ -36,8 +36,9 @@ use khora_core::lane::{Lane, LaneReport};
 use khora_core::lane::{LaneBus, LaneError, OutputDeck};
 use khora_core::renderer::api::command::CommandBufferId;
 use khora_core::renderer::traits::PipelineSystem;
+use khora_testkit::FakeGpu;
 
-use crate::families::shadows::fixtures::{run_once, shadows_runtime, SubmitLog};
+use crate::families::{drawing_runtime, run_once};
 
 /// A pass slot holding the buffer its pass finished into.
 #[derive(Debug, Default, PartialEq)]
@@ -167,8 +168,8 @@ static LENT: AgentRegistration = khora_core::register_agent! {
 /// that very pipeline system, and the pass closes into its slot.
 #[test]
 fn the_agent_lends_a_pass_the_runtimes_pipeline_system() {
-    let device = Arc::new(SubmitLog::new());
-    let runtime = Arc::new(shadows_runtime(&device));
+    let device = Arc::new(FakeGpu::new());
+    let runtime = Arc::new(drawing_runtime(&device));
     let ours = runtime
         .resources
         .get::<Arc<dyn PipelineSystem>>()

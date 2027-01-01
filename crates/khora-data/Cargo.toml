@@ -23,6 +23,7 @@ ron = "0.12.0"
 rmp-serde = "1.3"
 
 [dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
 criterion = "0.8"
 wide = "0.7"            # explicit-SIMD probe for the layout benchmark (example only)
 

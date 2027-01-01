@@ -41,10 +41,11 @@ use khora_sdk::khora_data::ecs::{Camera, GlobalTransform, World};
 use khora_sdk::khora_data::render::{
     extract_active_camera_view, EditorViewportOverride, ExtractedView, RenderWorld,
 };
-use khora_sdk::{EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, WindowConfig};
+use khora_sdk::EngineCore;
 
 use super::protocol::register_after_boot;
 use super::render_doubles::{insert_frame_context, install_renderer, RecordingRenderer};
+use crate::rig::{boot_setting_up, world, App};
 
 const POSITION: Vec3 = Vec3::new(1.0, 2.0, 5.0);
 
@@ -155,32 +156,10 @@ static CAMERA_PROBE: AgentRegistration = khora_sdk::khora_core::register_agent! 
 
 // ─── An engine with one camera ──────────────────────────────────────────────
 
-/// An application with one active camera.
-struct OneCamera {
-    spawned: Arc<Mutex<Option<EntityId>>>,
-}
-
-impl PhaseProvider for OneCamera {}
-impl EngineApp for OneCamera {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        OneCamera {
-            spawned: Arc::default(),
-        }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let entity = world.spawn((GlobalTransform::at_position(POSITION), camera()));
-        *self.spawned.lock().expect("the camera id") = Some(entity);
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
-/// An engine drawing [`OneCamera`] into a 1024×768 target, the probe family
+/// An engine drawing a world with one active camera into a 1024×768 target, the probe family
 /// among its own.
 struct Filmed {
-    engine: EngineCore<OneCamera>,
+    engine: EngineCore<App>,
     camera: EntityId,
     seen: SeenViews,
 }
@@ -194,20 +173,11 @@ impl Filmed {
         let seen = SeenViews::default();
         runtime.resources.insert(seen.clone());
 
-        let spawned = Arc::new(Mutex::new(None));
-        let mut engine = EngineCore::<OneCamera>::new();
-        engine.bootstrap(
-            OneCamera {
-                spawned: Arc::clone(&spawned),
-            },
-            runtime,
-        );
+        let (engine, camera) = boot_setting_up(App::idle(), runtime, |world, _| {
+            world.spawn((GlobalTransform::at_position(POSITION), camera()))
+        });
         let probe = lane_agent(&CAMERA_PROBE, &DeviceCaps::default());
         register_after_boot(&engine, Arc::new(Mutex::new(probe)), 1.0);
-        let camera = spawned
-            .lock()
-            .expect("the camera id")
-            .expect("setup spawned the camera");
         Self {
             engine,
             camera,
@@ -217,9 +187,7 @@ impl Filmed {
 
     /// Replaces the scene camera's values.
     fn set_camera(&mut self, camera: Camera) {
-        self.engine
-            .game_world_mut()
-            .expect("a game world")
+        world(&mut self.engine)
             .inner_world_mut()
             .set_component(self.camera, camera);
     }
@@ -227,8 +195,7 @@ impl Filmed {
     /// Runs one frame, and returns the view its lane read.
     fn frame(&mut self) -> Option<ExtractedView> {
         self.seen.0.lock().expect("the views seen").clear();
-        let runtime = Arc::clone(self.engine.runtime());
-        self.engine.tick_with_runtime(runtime);
+        self.engine.tick();
         let mut seen = self.seen.0.lock().expect("the views seen");
         assert_eq!(seen.len(), 1, "the lane runs once a frame");
         seen.remove(0)

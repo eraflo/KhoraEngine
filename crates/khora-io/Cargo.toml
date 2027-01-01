@@ -62,6 +62,7 @@ ring = "0.17"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
 tempfile = "3.25.0"
 
 [lints]

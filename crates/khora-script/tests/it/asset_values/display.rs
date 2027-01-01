@@ -16,17 +16,18 @@
 //! the hyphenated form's first group — `Asset#1a2b3c4d` — and `null` for an
 //! optional left empty.
 
+use crate::support::{build, run_text};
 use khora_core::asset::{kinds, AssetKind, AssetUUID};
 use khora_script::vm::Value;
 
-use super::{asset, asset_of, build, bullet_uuid, text_of, KINDS};
+use super::{asset, asset_of, bullet_uuid, KINDS};
 
 /// **An asset is shown as `Asset#` and its UUID's first eight hex digits.**
 #[test]
 fn an_asset_is_shown_by_the_first_eight_hex_digits_of_its_uuid() {
     let program = build(r#"fn string F(Stamp bullet) { return $"{bullet}"; }"#);
     assert_eq!(
-        text_of(&program, "F", &[asset(bullet_uuid())]),
+        run_text(&program, "F", &[asset(bullet_uuid())]),
         "Asset#1a2b3c4d"
     );
 }
@@ -43,7 +44,7 @@ fn the_shown_digits_are_the_uuid_s_first_group() {
     ] {
         let first_group = uuid.to_string()[..8].to_owned();
         assert_eq!(
-            text_of(&program, "F", &[asset_of(uuid, kinds::MESH)]),
+            run_text(&program, "F", &[asset_of(uuid, kinds::MESH)]),
             format!("Asset#{first_group}"),
             "{uuid}"
         );
@@ -59,7 +60,7 @@ fn every_kind_is_shown_alike_and_an_empty_one_as_null() {
             r#"fn string F({kind}? chosen) {{ return $"[{{chosen}}]"; }}"#
         ));
         assert_eq!(
-            text_of(
+            run_text(
                 &program,
                 "F",
                 &[asset_of(
@@ -71,7 +72,7 @@ fn every_kind_is_shown_alike_and_an_empty_one_as_null() {
             "a chosen `{kind}`"
         );
         assert_eq!(
-            text_of(&program, "F", &[Value::Null]),
+            run_text(&program, "F", &[Value::Null]),
             "[null]",
             "an empty `{kind}?`"
         );
@@ -83,7 +84,7 @@ fn every_kind_is_shown_alike_and_an_empty_one_as_null() {
 fn an_asset_is_shown_among_other_holes() {
     let program = build(r#"fn string F(Sound? hit, int times) { return $"play {hit} x{times}"; }"#);
     assert_eq!(
-        text_of(
+        run_text(
             &program,
             "F",
             &[asset_of(bullet_uuid(), kinds::SOUND), Value::Int(3)]

@@ -24,8 +24,9 @@ use khora_core::renderer::api::material::GpuMaterial;
 use khora_core::renderer::api::shader::ShaderVariantKey;
 use khora_core::sync::RwLockExt;
 use khora_data::AssetStore;
+use khora_testkit::RecordedPass;
 
-use super::fixtures::{RecordedPass, Renderer, Scene, Surface, LIT_LANES};
+use super::fixtures::{Renderer, Scene, Surface, LIT_LANES};
 
 /// The material bind group of the scene's `index`-th mesh: what tells its
 /// draw apart in a pass.
@@ -37,8 +38,8 @@ fn material_of(scene: &Scene, index: usize) -> BindGroupId {
 fn drawn(pass: &RecordedPass) -> Vec<BindGroupId> {
     pass.bind_groups
         .iter()
-        .filter(|(group, _)| *group == 2)
-        .map(|(_, bind_group)| *bind_group)
+        .filter(|set| set.group == 2)
+        .map(|set| set.bind_group)
         .collect()
 }
 
@@ -163,7 +164,7 @@ fn the_lit_lanes_ask_one_pipeline_per_variant() {
 
         let (passes, _) = record(&mut renderer, &scene);
         // A second frame asks for nothing more: the lane kept them.
-        let asked = renderer.pipelines.lane_pipelines().len();
+        let asked = renderer.pipelines.pipelines().len();
         record(&mut renderer, &scene);
 
         let pass = &passes[0];
@@ -172,7 +173,7 @@ fn the_lit_lanes_ask_one_pipeline_per_variant() {
         let variants: Vec<ShaderVariantKey> = pass
             .pipelines
             .iter()
-            .map(|id| renderer.pipelines.requested(*id).variant)
+            .map(|id| renderer.pipelines.spec(*id).variant)
             .collect();
         assert!(variants.contains(&normal_mapped), "{which:?}: {variants:?}");
         assert!(
@@ -180,7 +181,7 @@ fn the_lit_lanes_ask_one_pipeline_per_variant() {
             "{which:?}: {variants:?}"
         );
         assert_eq!(
-            renderer.pipelines.lane_pipelines().len(),
+            renderer.pipelines.pipelines().len(),
             asked,
             "{which:?}: nothing asked again"
         );

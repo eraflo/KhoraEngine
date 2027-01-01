@@ -21,42 +21,7 @@
 //! - `.Length` is read, never written.
 //! - `T[] xs;` starts at `[]`, so it needs no value.
 
-use khora_script::{check, lex, parse, Diagnostic};
-
-/// The errors the checker reports for `source`, which must lex and parse.
-fn errors(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// Asserts every source is accepted, naming each that is not.
-fn assert_all_accepted(sources: &[&str]) {
-    let wrong: Vec<String> = sources
-        .iter()
-        .filter_map(|source| {
-            let found = errors(source);
-            (!found.is_empty()).then(|| format!("expected\n{source}\nto check, got {found:?}"))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
-
-/// Asserts every source is refused with an error, naming each that is not.
-fn assert_all_refused(sources: &[&str]) {
-    let wrong: Vec<String> = sources
-        .iter()
-        .filter(|source| errors(source).is_empty())
-        .map(|source| format!("expected\n{source}\nto be refused, it checked"))
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
+use crate::support::{assert_all_accepted, assert_all_refused};
 
 /// **`[]` needs a type from where it goes.** Bound to a written type — a
 /// local, a field — it is an empty array of that type; bound by `var`, there

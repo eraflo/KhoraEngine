@@ -10,11 +10,12 @@ and [`security-privacy.md`](./security-privacy.md).
 
 ## 1 — Must always
 
-- Validate every change with `cargo gate` (format, feature unification, clippy, `cargo doc`, tests, doc tests — what CI runs) before committing; iterate with `cargo t -p <crate> [filter]`. See `skills/build-and-test` for where the build time goes.
+- Validate every change with `cargo gate` (format, feature unification, clippy, `cargo doc`, tests, doc tests — what CI runs) before committing; `cargo xtask check` checks what you changed, and is clean before any report; iterate with `cargo t -p <crate> [filter]`. See `skills/build-and-test` for where the build time goes.
 - Use the engine's own math types `khora_core::math::{Vec3, Mat4, Quaternion, LinearRgba, …}` — never raw `glam`.
 - Naming: `snake_case` (Rust), `PascalCase` (types), `kebab-case` (crate names). See [`conventions.md`](./conventions.md).
 - Read [`conventions.md`](./conventions.md) *Before you write* before writing. The conventions are checked by `cargo xtask lint-file` (the hook runs it after every write) and by the lints and the `cargo doc` step of `cargo gate`; an agent runs `lint-file` on the files it touched and `cargo doc` before reporting.
-- Add `#[cfg(test)]` unit tests for any new public function.
+- Every public item is used outside the tests, or listed in `xtask/tests/layout_allow.txt` with the use it is kept for. A test pins a behaviour, never that an item exists.
+- Test with the doubles of `khora-testkit` (`FakeGpu`, `FakePipelines`), never a fake device of your own.
 - Add a `// SAFETY:` comment on every `unsafe` block explaining why the invariant holds.
 - Log via `log::{info,warn,error,debug,trace}` — never `println!` / `eprintln!`. **Sole exception:** the engine's own log sink (`EditorLogCapture::log` in `khora-editor/src/log_capture.rs`) writes to stderr with `eprintln!` because a `log::Log` implementation calling `log::*` would recurse infinitely.
 - Validate at system boundaries (user input, file I/O, GPU errors). Trust internal API contracts.
@@ -23,7 +24,7 @@ and [`security-privacy.md`](./security-privacy.md).
 ## 2 — Build & test
 
 - Compile with zero warnings at the configured lint level; clippy clean (part of `cargo gate`).
-- All workspace tests must pass before declaring work complete (~7600 today; treat the live count as truth).
+- All workspace tests must pass before declaring work complete .
 - A step of `cargo gate` that passed is skipped while nothing it depends on changed: after a failure, run the gate again as it is. `--fresh` runs everything; use it after a driver or system update.
 - A test the gate lists as **unstable** (failed under load, passed 3/3 alone) lets the gate pass, never goes unsaid: name it in the report and follow it up with an issue (`skills/build-and-test`).
 - **Never accept a reference image on your own.** `cargo xtask accept-render` runs only on the owner's yes, after they saw `target/render/<scene>/compare.png`; a refactor changes no picture (`skills/build-and-test`, "Reference images").
@@ -69,7 +70,7 @@ Measurements and levers: `docs/research/2026-11-06_build-time-and-target-size.md
   | Tier | Crates | Depends on |
   |---|---|---|
   | floor | `khora-core`, `khora-macros` | nothing |
-  | on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui` | core (+ `macros` for data/script, + `data` for control) |
+  | on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui`, `khora-testkit` (a dev-dependency only) | core (+ `macros` for data/script, + `data` for control) |
   | middle | `khora-io`, `khora-lanes` | core, data, script, telemetry / core, macros (the lane derives), data, script |
   | strategists | `khora-agents` | core, data, lanes, script (control, io, infra, telemetry as dev-dependencies, for tests) |
   | façade | `khora-sdk` | agents, control, core, data, infra, io, lanes, telemetry |

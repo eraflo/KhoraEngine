@@ -18,12 +18,12 @@
 //! `Name#state`, the same fixed layout for every behavior, always in the
 //! `Script` domain — and the names the compiler refuses a behavior.
 
+use crate::support::{declared, program_of, refusals, said, underlined, within, EngineLoader};
 use khora_core::ecs::SemanticDomain;
 use khora_core::math::Vec3;
 use khora_core::script::{ErgonType, ScriptValue};
-use khora_script::modules::SourceLoader;
 use khora_script::vm::{DeclaredComponent, DeclaredKind, Program};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, MemoryLoader};
+use khora_script::{compile_module, CompileOutcome};
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -53,83 +53,16 @@ const COMPANION: [(&str, &str); 10] = [
     ("fixed_owed", "float[]"),
 ];
 
-/// A loader serving `modules` and the engine module, naming the engine's
-/// components the way the engine's own loader does.
-struct EngineLoader {
-    inner: MemoryLoader,
-    names: Vec<String>,
-}
-
-impl EngineLoader {
-    fn new(modules: &[(&str, &str)]) -> Self {
-        let mut inner = MemoryLoader::new().with(khora_script::ENGINE_COMPONENTS_MODULE, ENGINE);
-        for &(path, source) in modules {
-            inner = inner.with(path, source);
-        }
-        Self {
-            inner,
-            names: ENGINE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
-        }
-    }
-}
-
-impl SourceLoader for EngineLoader {
-    fn load(&self, path: &str) -> Option<String> {
-        self.inner.load(path)
-    }
-
-    fn engine_components(&self) -> &[String] {
-        &self.names
-    }
-}
-
+/// Compiles `main` beside `others`, the engine's module served to them.
 fn compile_with(main: &str, others: &[(&str, &str)]) -> CompileOutcome {
-    let mut modules = vec![("main.erg", main)];
-    modules.extend_from_slice(others);
-    compile_module(&EngineLoader::new(&modules), "main.erg")
+    let modules = [&[("main.erg", main)], others].concat();
+    let loader = EngineLoader::new(ENGINE, &ENGINE_NAMES, &modules);
+    compile_module(&loader, "main.erg")
 }
 
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
+/// Returns the program of `main`, compiled beside `others` with nothing to say.
 fn build_with(main: &str, others: &[(&str, &str)]) -> Program {
-    let result = compile_with(main, others);
-    let errors: Vec<String> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn build(main: &str) -> Program {
-    build_with(main, &[])
-}
-
-/// The errors of `main` compiled beside `others`; panics when it compiles.
-fn refusals_with(main: &str, others: &[(&str, &str)]) -> Vec<Diagnostic> {
-    let result = compile_with(main, others);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{main}"
-    );
-    result
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// What `diagnostic` underlines in `source`.
-fn underlined<'s>(source: &'s str, diagnostic: &Diagnostic) -> &'s str {
-    &source[diagnostic.span.start as usize..diagnostic.span.end as usize]
+    program_of(main, compile_with(main, others))
 }
 
 /// The byte range of the first `needle` in `source` at or after `from`.
@@ -139,27 +72,6 @@ fn range_after(source: &str, needle: &str, from: usize) -> std::ops::Range<u32> 
         .unwrap_or_else(|| panic!("{needle:?} is in the source"))
         + from;
     start as u32..(start + needle.len()) as u32
-}
-
-fn within(diagnostic: &Diagnostic, range: &std::ops::Range<u32>) -> bool {
-    diagnostic.span.start >= range.start && diagnostic.span.end <= range.end
-}
-
-fn declared<'p>(program: &'p Program, name: &str) -> &'p DeclaredComponent {
-    program
-        .declared
-        .iter()
-        .find(|declared| declared.name == name)
-        .unwrap_or_else(|| {
-            panic!(
-                "`{name}` is declared; the program declares {:?}",
-                program
-                    .declared
-                    .iter()
-                    .map(|declared| declared.name.as_str())
-                    .collect::<Vec<_>>()
-            )
-        })
 }
 
 /// Each field's name and its type as written.
@@ -186,13 +98,14 @@ fn companion_shape() -> Vec<(String, String)> {
 /// each naming the module that wrote the behavior, sorted by name.
 #[test]
 fn a_behavior_declares_its_component_and_its_state_companion() {
-    let program = build(
+    let program = build_with(
         "behavior Guard {
              float speed = 1.5;
              int hp;
              string? title;
              void Update(float dt) { hp += 1; }
          }",
+        &[],
     );
 
     assert_eq!(
@@ -243,7 +156,7 @@ fn a_behavior_declares_its_component_and_its_state_companion() {
 /// spawned, and no fault.
 #[test]
 fn every_state_companion_has_the_same_fixed_layout() {
-    let program = build(
+    let program = build_with(
         "behavior Plain { }
          behavior Busy {
              int count = 0;
@@ -253,6 +166,7 @@ fn every_state_companion_has_the_same_fixed_layout() {
              state Alert { float since = 0.0; }
              async void Strike() { await 0.5s; count += 2; }
          }",
+        &[],
     );
 
     let plain = declared(&program, "Plain#state");
@@ -289,11 +203,14 @@ fn every_state_companion_has_the_same_fixed_layout() {
 #[test]
 fn a_behavior_takes_its_domain_beside_the_scheduling_attributes() {
     for domain in SemanticDomain::ALL.iter().copied() {
-        let program = build(&format!(
-            "[Critical] [Domain({})] [Budget(0.2ms)] [Rate(10hz)]
+        let program = build_with(
+            &format!(
+                "[Critical] [Domain({})] [Budget(0.2ms)] [Rate(10hz)]
              behavior Hover {{ float height = 0.4; }}",
-            domain.name()
-        ));
+                domain.name()
+            ),
+            &[],
+        );
         assert_eq!(
             declared(&program, "Hover").domain,
             domain,
@@ -314,7 +231,7 @@ fn a_behavior_takes_its_domain_beside_the_scheduling_attributes() {
 /// type's zero, else — for a type with no zero — its neutral value.
 #[test]
 fn a_behavior_field_registers_its_constant_default_else_its_zero_else_its_neutral_value() {
-    let program = build(
+    let program = build_with(
         "behavior Guard {
              float speed = 2;
              Duration cooldown = 2s;
@@ -323,6 +240,7 @@ fn a_behavior_field_registers_its_constant_default_else_its_zero_else_its_neutra
              Vec3 home = Vec3(1.0, 2.0, 3.0);
              Vec3 heading;
          }",
+        &[],
     );
     let guard = declared(&program, "Guard");
     let field = |name: &str| {
@@ -410,7 +328,7 @@ fn a_component_declared_beside_a_behavior_stays_a_component() {
 fn a_behavior_named_like_an_engine_component_is_refused_at_its_name() {
     for name in ["RigidBody", "OldBody"] {
         let main = format!("fn void Probe() {{ }}\nbehavior {name} {{ int hp = 1; }}");
-        let found = refusals_with(&main, &[]);
+        let found = refusals(&main, &compile_with(&main, &[]));
         let at = range_after(&main, name, main.find("behavior").expect("a behavior"));
         let refusal = found.iter().find(|d| within(d, &at)).unwrap_or_else(|| {
             panic!(
@@ -460,7 +378,7 @@ fn a_behavior_named_like_a_project_component_or_another_behavior_is_refused() {
         ),
     ];
     for (main, others) in cases {
-        let found = refusals_with(main, others);
+        let found = refusals(main, &compile_with(main, others));
         let at = range_after(main, "Guard", main.find("behavior").expect("a behavior"));
         assert!(
             found.iter().any(|d| within(d, &at) && said(d).contains("Guard")),
@@ -475,7 +393,7 @@ fn a_behavior_named_like_a_project_component_or_another_behavior_is_refused() {
 #[test]
 fn a_behavior_domain_is_checked_like_a_component_domain() {
     let main = "[Domain(Phisics)]\nbehavior Hover { float height = 0.4; }";
-    let found = refusals_with(main, &[]);
+    let found = refusals(main, &compile_with(main, &[]));
     assert!(
         found.iter().any(|d| underlined(main, d) == "Phisics"),
         "the misspelt domain should be refused at it; got {:?}",
@@ -483,7 +401,7 @@ fn a_behavior_domain_is_checked_like_a_component_domain() {
     );
 
     let main = "[Domain(Physics)] [Domain(Ui)]\nbehavior Hover { float height = 0.4; }";
-    let found = refusals_with(main, &[]);
+    let found = refusals(main, &compile_with(main, &[]));
     let second = range_after(main, "[Domain(Ui)]", 0);
     assert!(
         found
@@ -498,7 +416,7 @@ fn a_behavior_domain_is_checked_like_a_component_domain() {
 /// but no script can name it — not to write it, remove it, or read it.
 #[test]
 fn a_state_companion_is_declared_where_no_script_can_name_it() {
-    let program = build("behavior Guard { int hp = 1; }");
+    let program = build_with("behavior Guard { int hp = 1; }", &[]);
     assert_eq!(
         declared(&program, "Guard#state").kind,
         DeclaredKind::BehaviorState {
@@ -538,12 +456,15 @@ fn a_behavior_field_registers_the_default_a_component_field_does() {
              Inner inner = Inner { x: 1 };
              Outer outer = Outer { n: 2 };
              Color tint = Color(1.0, 0.5, 0.25, 1.0);";
-    let program = build(&format!(
-        "struct Inner {{ float x = 0.0; }}
+    let program = build_with(
+        &format!(
+            "struct Inner {{ float x = 0.0; }}
          struct Outer {{ Inner inner = Inner {{ x: 4.0 }}; int n = 0; }}
          component Tuned {{ {fields} }}
          behavior Guard {{ {fields} void Update(float dt) {{ }} }}"
-    ));
+        ),
+        &[],
+    );
     let component = declared(&program, "Tuned");
     let behavior = declared(&program, "Guard");
     for (theirs, ours) in component.fields.iter().zip(&behavior.fields) {

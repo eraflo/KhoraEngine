@@ -16,7 +16,8 @@
 //! behavior's or a system's field — each refusal held on all three, at the
 //! attribute, naming what to write — and the forms it accepts.
 
-use super::{build, refused_at, HOSTS};
+use super::HOSTS;
+use crate::support::{build, refused_at};
 
 /// Every `(attribute, field)` refused on every host, saying `fragments` at
 /// the attribute.

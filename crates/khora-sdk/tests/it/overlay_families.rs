@@ -32,8 +32,10 @@ use khora_sdk::khora_data::render::{
     WireframePassSlot,
 };
 use khora_sdk::{ExecutionPhase, ExecutionTiming};
+use khora_testkit::FakeGpu;
 
-use super::render_doubles::{install_renderer, QueueLog, RecordingRenderer};
+use super::render_doubles::{install_renderer, RecordingRenderer};
+use crate::rig::{boot, App};
 
 /// The eight pass slots, in the order the frame must submit them.
 fn declared_order() -> [TypeId; 8] {
@@ -121,22 +123,6 @@ fn every_pass_reversed() -> Arc<Mutex<dyn Agent>> {
     Hand::new(AgentId::new("asset"), output(), layer).shared()
 }
 
-/// An application whose only agent, registered once it booted, records
-/// every pass, reversed.
-struct Reversed;
-
-impl khora_sdk::PhaseProvider for Reversed {}
-impl khora_sdk::EngineApp for Reversed {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        Reversed
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
-
 /// **The overlay passes reach the device after the UI, grid then wireframe
 /// then gizmos.** Recorded in reverse, with the resources their slots
 /// declare — the grid and the wireframe read only the depth, the gizmos
@@ -144,7 +130,7 @@ impl khora_sdk::EngineApp for Reversed {
 /// but that order puts the gizmos after the UI.
 #[test]
 fn overlay_passes_submit_after_the_ui_in_compositing_order() {
-    let device = Arc::new(QueueLog::default());
+    let device = Arc::new(FakeGpu::new());
     let mut runtime = Runtime::new();
     let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
@@ -152,8 +138,7 @@ fn overlay_passes_submit_after_the_ui_in_compositing_order() {
         .backends
         .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
 
-    let mut engine = khora_sdk::EngineCore::<Reversed>::new();
-    engine.bootstrap(Reversed, runtime);
+    let mut engine = boot(App::idle(), runtime);
     register_after_boot(&engine, every_pass_reversed(), 1.0);
     let frame_runtime = Arc::clone(engine.runtime());
     engine.tick_with_runtime(frame_runtime);
@@ -170,27 +155,11 @@ fn overlay_passes_submit_after_the_ui_in_compositing_order() {
     );
 }
 
-/// A game registering no agent of its own.
-struct Game;
-
-impl khora_sdk::PhaseProvider for Game {}
-impl khora_sdk::EngineApp for Game {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
-
 /// **The engine boots one agent per overlay**, in `OUTPUT`: the grid's, the
 /// wireframe's and the gizmos', once each — and no agent holding all three.
 #[test]
 fn the_engine_boots_one_agent_per_overlay() {
-    let mut engine = khora_sdk::EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock().expect("the registry lock");

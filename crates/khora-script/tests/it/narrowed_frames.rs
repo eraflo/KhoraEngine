@@ -17,69 +17,9 @@
 //! subject temporary is still live at its await, and the second branch of an
 //! `else if (var …)` chain, each rebuilt or resumed with the right values.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::PendingBody;
-use khora_script::arena::Persisted;
-use khora_script::vm::{resume, ResumeTier, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 5,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-fn run(program: &Program, entry: &str, args: &[Value]) -> Value {
-    let mut machine = Machine::new(program, entry, args).expect("the entry exists");
-    match machine.run(program, &mut Host::new(), 1_000_000) {
-        Run::Completed => machine.result(),
-        other => panic!("`{entry}` did not finish: {other:?}"),
-    }
-}
-
-/// Every slice of `entry(args)`, each cut frozen and resumed exactly: the
-/// result is the uninterrupted one.
-fn survives_every_cut(program: &Program, entry: &str, args: &[Value], expected: &Value) {
-    let mut whole = Machine::new(program, entry, args).expect("the entry exists");
-    let (_, cost) = whole.run_counting(program, &mut Host::new(), u64::MAX);
-    for slice in 1..=cost.max(60) {
-        let mut host = Host::new();
-        let mut machine = Machine::new(program, entry, args).expect("the entry exists");
-        loop {
-            match machine.run(program, &mut host, slice) {
-                Run::Completed => break,
-                Run::Suspended(Suspension::Awaiting) => host.awaiting = None,
-                Run::Suspended(Suspension::OutOfFuel) => {
-                    let frozen = machine
-                        .freeze(program, PendingBody::Update)
-                        .unwrap_or_else(|| panic!("slice {slice}: a cut freezes"));
-                    let (resumed, tier) = resume(&frozen, program.fingerprint(), program)
-                        .unwrap_or_else(|why| panic!("slice {slice}: abandoned {why:?}"));
-                    assert_eq!(tier, ResumeTier::Exact, "slice {slice}");
-                    machine = resumed;
-                }
-                Run::Faulted(fault) => panic!("slice {slice}: faulted {fault:?}"),
-            }
-        }
-        assert_eq!(&machine.result(), expected, "slice {slice}");
-    }
-}
+use crate::support::{assert_survives_every_cut, build, int_fields, resumed, run};
+use khora_script::vm::ResumeTier;
+use khora_script::{Program, Value};
 
 /// **Nested matches share registers safely.** Each arm declares locals over
 /// the registers its subject was tested in, and holds an inner `match`; all
@@ -117,7 +57,7 @@ fn nested_matches_take_each_case_through_every_cut() {
     for (a, b, expected) in cases {
         let args = [a, b];
         assert_eq!(run(&program, "F", &args), Value::Int(expected), "{args:?}");
-        survives_every_cut(&program, "F", &args, &Value::Int(expected));
+        assert_survives_every_cut(&program, "F", &args, &Value::Int(expected));
     }
 }
 
@@ -139,17 +79,6 @@ fn guard(members: &str) -> Program {
     ))
 }
 
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return,
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
 /// `Guard.Attack(args)` of `original` stopped at its await, resumed into
 /// `edited`: the tier and `(starts, landed)` once it finished.
 fn attack_resumed(
@@ -157,31 +86,9 @@ fn attack_resumed(
     edited: &Program,
     args: &[Value],
 ) -> (ResumeTier, [Option<i64>; 2]) {
-    let mut host = Host::new()
-        .with_fields(fresh_store(original, "Guard"))
-        .for_entity(SUBJECT);
-    let mut machine = Machine::new(original, "Guard.Attack", args).expect("Attack");
-    assert_eq!(
-        machine.run(original, &mut host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    host.awaiting = None;
-    let frozen = machine
-        .freeze(original, PendingBody::Sequence)
-        .expect("a machine of its program freezes");
-    let (mut machine, tier) = resume(&frozen, original.fingerprint(), edited)
-        .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
-    let mut host = Host::new()
-        .with_fields(host.fields.clone())
-        .for_entity(SUBJECT);
-    finish(&mut machine, edited, &mut host);
-    let layout = edited.layout("Guard").expect("a layout");
-    let field = |name: &str| match host.fields.get(layout.slot_of(name)?) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    };
-    (tier, [field("starts"), field("landed")])
+    let attack = resumed(original, edited, "Guard.Attack", args);
+    let fields = int_fields(edited, "Guard", ["starts", "landed"], &attack.host);
+    (attack.tier, fields)
 }
 
 /// **A `null` arm of a called subject.** The subject's temporary is still

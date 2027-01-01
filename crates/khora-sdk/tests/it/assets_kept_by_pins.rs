@@ -16,7 +16,7 @@
 //! naming it, until its scope is unpinned; an app sets how long what nothing
 //! names sleeps by providing a `LivenessConfig`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use khora_sdk::khora_core::ecs::entity::EntityId;
 use khora_sdk::khora_core::math::{Aabb, Vec3};
@@ -29,9 +29,11 @@ use khora_sdk::khora_core::Runtime;
 use khora_sdk::khora_data::ecs::AssetRef;
 use khora_sdk::khora_data::AssetStore;
 use khora_sdk::prelude::ecs::{GlobalTransform, Transform};
-use khora_sdk::{EngineCore, GameWorld, LivenessConfig};
+use khora_sdk::GameWorld;
+use khora_testkit::FakeGpu;
 
-use crate::render_doubles::{insert_frame_context, install_renderer, QueueLog, RecordingRenderer};
+use crate::render_doubles::{insert_frame_context, install_renderer, RecordingRenderer};
+use crate::rig::{boot_setting_up, resource, world, App};
 
 /// The scope the next level's assets are pinned under.
 const LEVEL2: &str = "level2";
@@ -41,15 +43,6 @@ const FRAMES_KEPT: usize = 10;
 
 /// How many frames an unpinned copy may take to be freed under a zero sleep.
 const FRAMES_TO_FREE: usize = 10;
-
-/// A liveness under which a copy nothing names is freed by the first maintenance that sees it.
-fn zero_sleep() -> LivenessConfig {
-    LivenessConfig {
-        min_dormant_runs: 0,
-        max_dormant_seconds: 0.0,
-        ..LivenessConfig::default()
-    }
-}
 
 /// One indexed triangle in the XY plane, offset by `x` so each mesh differs.
 fn triangle(x: f32) -> Mesh {
@@ -65,16 +58,6 @@ fn triangle(x: f32) -> Mesh {
         primitive_type: PrimitiveTopology::TriangleList,
         bounding_box,
     }
-}
-
-/// Returns the engine's asset store.
-fn engine_store<A: khora_sdk::EngineApp>(engine: &EngineCore<A>) -> AssetStore {
-    engine
-        .runtime()
-        .resources
-        .get::<AssetStore>()
-        .expect("the engine's asset store")
-        .clone()
 }
 
 /// Returns whether `store` holds a mesh, on the CPU, under `mesh`'s uuid.
@@ -94,43 +77,6 @@ fn gpu_copy(store: &AssetStore, mesh: &AssetRef<Mesh>) -> Option<BufferId> {
         .map(|copy| copy.vertex_buffer)
 }
 
-/// What an app's setup made: the entity drawn with a mesh made in code, and that mesh.
-type Made = Arc<Mutex<Option<(EntityId, AssetRef<Mesh>)>>>;
-
-/// An app whose setup draws one entity with a mesh made in code and pins that
-/// mesh under `"level"`, and whose `provide` installs a zero sleep.
-struct PinsInSetup {
-    made: Made,
-}
-
-impl khora_sdk::PhaseProvider for PinsInSetup {}
-impl khora_sdk::EngineApp for PinsInSetup {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        PinsInSetup {
-            made: Arc::default(),
-        }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let mesh = world
-            .add_asset(triangle(0.0))
-            .expect("a mesh is a registered kind");
-        let entity = world.spawn((
-            Transform::identity(),
-            GlobalTransform::identity(),
-            mesh.clone(),
-        ));
-        world.pin("level", &mesh);
-        *self.made.lock().expect("the mesh made in setup") = Some((entity, mesh));
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(zero_sleep());
-    }
-}
-
 /// **A pinned mesh made in code stays with no entity naming it, and goes once unpinned.**
 ///
 /// The app pins the mesh it draws, and provides a liveness under which what
@@ -140,27 +86,24 @@ impl khora_sdk::EngineApp for PinsInSetup {
 /// keep it thirty seconds.
 #[test]
 fn a_made_mesh_pinned_survives_without_an_entity() {
-    let made: Made = Arc::default();
-    let mut engine = EngineCore::<PinsInSetup>::new();
-    engine.bootstrap(
-        PinsInSetup {
-            made: Arc::clone(&made),
-        },
-        Runtime::new(),
-    );
-    let store = engine_store(&engine);
-    let (entity, mesh) = made
-        .lock()
-        .expect("the mesh made in setup")
-        .clone()
-        .expect("setup made a mesh");
+    let (mut engine, (entity, mesh)) =
+        boot_setting_up(App::freeing_at_once(), Runtime::new(), |world, _| {
+            let mesh = world
+                .add_asset(triangle(0.0))
+                .expect("a mesh is a registered kind");
+            let entity = world.spawn((
+                Transform::identity(),
+                GlobalTransform::identity(),
+                mesh.clone(),
+            ));
+            world.pin("level", &mesh);
+            (entity, mesh)
+        });
+    let store = resource::<AssetStore>(engine.runtime());
     engine.tick();
     assert!(holds_mesh(&store, &mesh), "the premise: the mesh is stored");
 
-    assert!(engine
-        .game_world_mut()
-        .expect("a game world")
-        .despawn(entity));
+    assert!(world(&mut engine).despawn(entity));
     for frame in 0..FRAMES_KEPT {
         engine.tick();
         assert!(
@@ -169,10 +112,7 @@ fn a_made_mesh_pinned_survives_without_an_entity() {
         );
     }
 
-    engine
-        .game_world_mut()
-        .expect("a game world")
-        .unpin("level");
+    world(&mut engine).unpin("level");
     let freed = (0..FRAMES_TO_FREE).any(|_| {
         engine.tick();
         !holds_mesh(&store, &mesh)
@@ -185,53 +125,13 @@ fn a_made_mesh_pinned_survives_without_an_entity() {
 }
 
 /// The first level's meshes and entities.
-#[derive(Clone)]
 struct Levels {
     /// Named by the first level only.
     a: AssetRef<Mesh>,
     /// Named by both levels.
     b: AssetRef<Mesh>,
     /// The first level's entities.
-    level1: Vec<EntityId>,
-}
-
-/// An app whose setup makes two meshes and draws the first level with them,
-/// and whose `provide` installs a zero sleep.
-struct TwoLevels {
-    levels: Arc<Mutex<Option<Levels>>>,
-}
-
-impl khora_sdk::PhaseProvider for TwoLevels {}
-impl khora_sdk::EngineApp for TwoLevels {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        TwoLevels {
-            levels: Arc::default(),
-        }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let [a, b] = [0.0, 1.0].map(|x| {
-            world
-                .add_asset(triangle(x))
-                .expect("a mesh is a registered kind")
-        });
-        let level1 = [&a, &b]
-            .map(|mesh| {
-                world.spawn((
-                    Transform::identity(),
-                    GlobalTransform::identity(),
-                    mesh.clone(),
-                ))
-            })
-            .to_vec();
-        *self.levels.lock().expect("the levels") = Some(Levels { a, b, level1 });
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(zero_sleep());
-    }
+    level1: [EntityId; 2],
 }
 
 /// **A level transition keeps the assets both levels share, and frees the others.**
@@ -242,29 +142,33 @@ impl khora_sdk::EngineApp for TwoLevels {
 /// copy every frame, never made again; A's stored value and GPU copy go.
 #[test]
 fn a_level_transition_keeps_the_shared_assets() {
-    let levels: Arc<Mutex<Option<Levels>>> = Arc::default();
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
     let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
     runtime
         .backends
-        .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
-    let mut engine = EngineCore::<TwoLevels>::new();
-    engine.bootstrap(
-        TwoLevels {
-            levels: Arc::clone(&levels),
-        },
-        runtime,
-    );
+        .insert(Arc::new(FakeGpu::new()) as Arc<dyn GraphicsDevice>);
+    let setup = |world: &mut GameWorld, _: &Runtime| {
+        let [a, b] = [0.0, 1.0].map(|x| {
+            world
+                .add_asset(triangle(x))
+                .expect("a mesh is a registered kind")
+        });
+        let level1 = [&a, &b].map(|mesh| {
+            world.spawn((
+                Transform::identity(),
+                GlobalTransform::identity(),
+                mesh.clone(),
+            ))
+        });
+        Levels { a, b, level1 }
+    };
+    let (mut engine, levels) = boot_setting_up(App::freeing_at_once(), runtime, setup);
     let frame_runtime = Arc::clone(engine.runtime());
     engine.tick_with_runtime(Arc::clone(&frame_runtime));
-    let store = engine_store(&engine);
-    let Levels { a, b, level1 } = levels
-        .lock()
-        .expect("the levels")
-        .clone()
-        .expect("setup made the levels");
+    let store = resource::<AssetStore>(engine.runtime());
+    let Levels { a, b, level1 } = levels;
     let shared_copy = gpu_copy(&store, &b).expect("the premise: B is resident on the GPU");
     assert!(
         gpu_copy(&store, &a).is_some(),

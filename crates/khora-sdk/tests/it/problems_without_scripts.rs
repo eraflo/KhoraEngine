@@ -17,39 +17,15 @@
 //! data checks (a camera whose near plane sits at its eye) have somewhere to
 //! report.
 
-use std::sync::Arc;
-
-use khora_sdk::khora_core::problems::Problems;
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use crate::rig::{boot, problems, App};
+use khora_sdk::Runtime;
 
 /// An engine bootstrapped from an empty runtime, with no script mounted and
 /// no frame run, holds `Arc<Problems>` — empty.
 #[test]
 fn problems_exist_without_scripts() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
-    let problems = engine
-        .runtime()
-        .resources
-        .get::<Arc<Problems>>()
-        .cloned()
-        .expect("an application without scripts still holds the Problems");
+    let problems = problems(engine.runtime());
     assert!(problems.all().is_empty(), "{:?}", problems.all());
 }

@@ -18,7 +18,9 @@
 //! given back, when the atlas texture was made again. The lane only reads
 //! the atlas: it never makes nor destroys the atlas's texture or view.
 
-use super::fixtures::{atlas_view, gpu_atlas, Bound, GpuKind, Scene, Ui};
+use khora_testkit::{BoundResource, GpuKind};
+
+use super::fixtures::{atlas_view, gpu_atlas, Scene, Ui};
 
 /// **The atlas bind group binds the atlas's view and a sampler** the lane
 /// made, at group 2.
@@ -32,11 +34,11 @@ fn the_atlas_bind_group_binds_the_atlas_view_and_a_sampler() {
     let group = ui.quad_pass(0).bind_group(2).expect("the atlas at group 2");
     assert_eq!(
         ui.device.bound_at(group, 0),
-        Some(Bound::View(atlas_view(&scene.atlas))),
+        Some(BoundResource::View(atlas_view(&scene.atlas))),
         "the atlas's view at binding 0"
     );
     match ui.device.bound_at(group, 1) {
-        Some(Bound::Sampler(sampler)) => assert!(
+        Some(BoundResource::Sampler(sampler)) => assert!(
             ui.device.find(GpuKind::Sampler, sampler.0).is_some(),
             "a sampler the lane made"
         ),
@@ -98,7 +100,7 @@ fn a_new_atlas_view_replaces_the_atlas_bind_group() {
     assert_ne!(second, first, "a new bind group");
     assert_eq!(
         ui.device.bound_at(second, 0),
-        Some(Bound::View(atlas_view(&second_atlas))),
+        Some(BoundResource::View(atlas_view(&second_atlas))),
         "over the new view"
     );
     assert!(

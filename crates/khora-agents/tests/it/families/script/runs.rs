@@ -28,8 +28,9 @@ use khora_core::Runtime;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 
-use super::fixtures::{bus_with, grant, run_script_agent, runtime_with, script_agent};
+use super::fixtures::{bus_with, grant, runtime_with};
 use crate::families::script::behavior_session::{compile, Project};
+use crate::families::{agent_of, run_once};
 use crate::protocol::said;
 
 /// The guard's module, loaded.
@@ -97,7 +98,7 @@ fn wired(loaded: bool) -> (Arc<Runtime>, Arc<Mutex<ScriptRuntime>>) {
 /// One frame of `agent` over the scene with one guard.
 fn run_one_frame(agent: &mut khora_agents::lane_agent::LaneAgent, runtime: &Arc<Runtime>) {
     let bus = bus_with(a_scene_with_one_script());
-    run_script_agent(agent, runtime, &bus, &mut OutputDeck::new());
+    run_once(agent, runtime, &bus, &mut OutputDeck::new());
 }
 
 /// How much mail is waiting on the scripting world.
@@ -120,7 +121,7 @@ fn leave_mail(shared: &Arc<Mutex<ScriptRuntime>>) {
 #[test]
 fn a_script_family_never_lent_a_budget_runs_its_whole_level_from_its_first_frame() {
     let (runtime, shared) = wired(true);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
 
     run_one_frame(&mut agent, &runtime);
 
@@ -143,7 +144,7 @@ fn a_script_family_never_lent_a_budget_runs_its_whole_level_from_its_first_frame
 #[test]
 fn lent_nothing_the_mail_waits_for_a_frame_that_can_deliver_it() {
     let (runtime, shared) = wired(false);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     grant(&mut agent, Duration::ZERO);
     leave_mail(&shared);
 
@@ -158,7 +159,7 @@ fn lent_nothing_the_mail_waits_for_a_frame_that_can_deliver_it() {
 #[test]
 fn a_deferred_behaviour_keeps_what_it_was_never_told() {
     let (runtime, shared) = wired(true);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     grant(&mut agent, Duration::from_nanos(1));
     leave_mail(&shared);
 
@@ -182,7 +183,7 @@ fn a_deferred_behaviour_keeps_what_it_was_never_told() {
 #[test]
 fn a_behaviour_that_gets_its_turn_is_told_once() {
     let (runtime, shared) = wired(false);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     grant(&mut agent, Duration::from_millis(1));
     leave_mail(&shared);
 
@@ -201,7 +202,7 @@ fn a_behaviour_that_gets_its_turn_is_told_once() {
 #[test]
 fn the_run_report_stays_on_the_scripting_world() {
     let (runtime, shared) = wired(true);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     grant(&mut agent, Duration::from_millis(1));
 
     run_one_frame(&mut agent, &runtime);
@@ -222,7 +223,7 @@ fn the_run_report_stays_on_the_scripting_world() {
 #[test]
 fn deferred_turns_are_work_not_done_never_an_overrun() {
     let (runtime, _shared) = wired(true);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     grant(&mut agent, Duration::from_nanos(1));
     run_one_frame(&mut agent, &runtime);
     let short = agent.report();

@@ -24,34 +24,10 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::script::{EventQueue, ScriptEvent, ScriptValue, WorldCommand};
 
 use crate::arena::{Persisted, PersistentStore};
-use crate::bytecode::compile_with;
-use crate::dispatch::{deliver, handles, NotDelivered};
-use crate::lexer::lex;
+use crate::dispatch::{deliver, handles, tick_timers, NotDelivered, Ticked};
 use crate::native::Host;
-use crate::parser::parse;
-use crate::types::check_with;
+use crate::tests::rig::build_with;
 use crate::vm::{Program, Run, Value};
-
-/// Compiles against the registry the host will run with — the same one on both
-/// sides, which is the contract the indices depend on.
-fn build_with(source: &str, natives: &crate::native::NativeRegistry) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-
-    let parsed = parse(lexed.tokens.clone());
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-
-    let checked = check_with(&parsed.module, natives);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-
-    let compiled = compile_with(&parsed.module, natives);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
 
 fn build(source: &str) -> Program {
     build_with(source, &registry_with_despawn())
@@ -131,6 +107,33 @@ fn health(host: &Host) -> i64 {
     match host.fields.get(0) {
         Some(Persisted::Scalar(value)) => value.as_int().expect("health is an int"),
         other => panic!("expected an int in slot 0, found {other:?}"),
+    }
+}
+
+/// Returns a host running a fresh `Guard` of `program`, every field at its
+/// default.
+fn host_of(program: &Program) -> Host {
+    Host {
+        natives: registry_with_despawn(),
+        ..Host::new()
+    }
+    .with_fields(program.layout("Guard").expect("a layout").fresh_store())
+}
+
+/// Returns the number the slot `slot` of `host` holds.
+fn count(host: &Host, slot: usize) -> i64 {
+    match host.fields.get(slot) {
+        Some(Persisted::Scalar(Value::Int(n))) => *n,
+        other => panic!("expected an int at {slot}, found {other:?}"),
+    }
+}
+
+/// Ticks the timers of the `Guard` in `host` for `frames` frames of a 60th of
+/// a second.
+fn play(program: &Program, host: &mut Host, frames: usize) {
+    for _ in 0..frames {
+        let Ticked { fault, .. } = tick_timers(program, "Guard", host, 1.0 / 60.0, u64::MAX);
+        assert!(fault.is_none(), "{fault:?}");
     }
 }
 
@@ -688,7 +691,7 @@ fn a_string_field_is_kept_by_value() {
 // ─── States ─────────────────────────────────────────────────────────────────
 
 mod states {
-    use super::{build, entity, living, registry_with_despawn};
+    use super::{build, entity, host_of, living, registry_with_despawn};
     use crate::arena::{Persisted, PersistentStore};
     use crate::dispatch::{current_state, deliver, handles};
     use crate::native::Host;
@@ -723,18 +726,6 @@ mod states {
     event Damaged(int amount);
     event Healed(int amount);
     "#;
-
-    fn host_of(program: &Program) -> Host {
-        let layout = program.layout("Guard").expect("Guard has a layout");
-        let mut host = Host {
-            natives: registry_with_despawn(),
-            ..Host::new()
-        }
-        .with_fields(PersistentStore::with_slots(layout.slot_count()));
-
-        host.fields = program.layout("Guard").expect("a layout").fresh_store();
-        host
-    }
 
     fn hurt(program: &Program, host: &mut Host, amount: i64) {
         let target = entity(0);
@@ -911,11 +902,10 @@ mod states {
 // ─── Declarative time ───────────────────────────────────────────────────────
 
 mod timers {
-    use super::{build, registry_with_despawn};
-    use crate::arena::{Persisted, PersistentStore};
-    use crate::dispatch::{count_down, count_rearm, rearm_after_fault, tick_timers, Ticked};
-    use crate::native::Host;
-    use crate::vm::{Program, Value};
+    use super::{build, count, host_of, play};
+    use crate::arena::Persisted;
+    use crate::dispatch::{count_down, count_rearm, rearm_after_fault, tick_timers};
+    use crate::vm::Value;
 
     /// A guard that counts its own scans, and gives up once.
     const GUARD: &str = r#"
@@ -932,32 +922,6 @@ mod timers {
         }
     }
     "#;
-
-    fn host_of(program: &Program) -> Host {
-        let layout = program.layout("Guard").expect("a layout");
-        let mut host = Host {
-            natives: registry_with_despawn(),
-            ..Host::new()
-        }
-        .with_fields(PersistentStore::with_slots(layout.slot_count()));
-        host.fields = program.layout("Guard").expect("a layout").fresh_store();
-        host
-    }
-
-    fn count(host: &Host, slot: usize) -> i64 {
-        match host.fields.get(slot) {
-            Some(Persisted::Scalar(Value::Int(n))) => *n,
-            other => panic!("expected an int at {slot}, found {other:?}"),
-        }
-    }
-
-    /// Sixty frames of a sixtieth of a second — one second of play.
-    fn play(program: &Program, host: &mut Host, frames: usize) {
-        for _ in 0..frames {
-            let Ticked { fault, .. } = tick_timers(program, "Guard", host, 1.0 / 60.0, u64::MAX);
-            assert!(fault.is_none(), "{fault:?}");
-        }
-    }
 
     /// **The layout.** Each timer gets a countdown after the states.
     #[test]
@@ -1137,12 +1101,10 @@ mod timers {
 /// state's declared fields stayed unset. The canonical Guard of the design has
 /// both — `state Patrol { every 0.5s { … } }` — and neither worked.
 mod state_scoped {
-    use super::{build, registry_with_despawn};
-    use crate::arena::{Persisted, PersistentStore};
-    use crate::dispatch::{deliver, tick_timers, Ticked};
+    use super::{build, count, entity, host_of, play};
+    use crate::dispatch::deliver;
     use crate::native::Host;
-    use crate::vm::{Program, Value};
-    use khora_core::ecs::entity::EntityId;
+    use crate::vm::Program;
     use khora_core::script::{ScriptEvent, ScriptValue};
 
     /// A guard that scans while patrolling and closes while chasing, with a
@@ -1175,35 +1137,6 @@ mod state_scoped {
     event Lost(int by);
     "#;
 
-    fn host_of(program: &Program) -> Host {
-        let layout = program.layout("Guard").expect("a layout");
-        let mut host = Host {
-            natives: registry_with_despawn(),
-            ..Host::new()
-        }
-        .with_fields(PersistentStore::with_slots(layout.slot_count()));
-        host.entity = Some(EntityId {
-            index: 0,
-            generation: 1,
-        });
-        host.fields = program.layout("Guard").expect("a layout").fresh_store();
-        host
-    }
-
-    fn count(host: &Host, slot: usize) -> i64 {
-        match host.fields.get(slot) {
-            Some(Persisted::Scalar(Value::Int(n))) => *n,
-            other => panic!("expected an int at {slot}, found {other:?}"),
-        }
-    }
-
-    fn play(program: &Program, host: &mut Host, frames: usize) {
-        for _ in 0..frames {
-            let Ticked { fault, .. } = tick_timers(program, "Guard", host, 1.0 / 60.0, u64::MAX);
-            assert!(fault.is_none(), "{fault:?}");
-        }
-    }
-
     fn raise(program: &Program, host: &mut Host, event: &str) {
         let event =
             ScriptEvent::new(host.entity.expect("a subject"), event).with(ScriptValue::Int(1));
@@ -1216,7 +1149,7 @@ mod state_scoped {
     fn a_states_declared_field_gets_its_default() {
         let program = build(GUARD);
         let layout = program.layout("Guard").expect("a layout");
-        let mut host = host_of(&program);
+        let mut host = host_of(&program).for_entity(entity(0));
 
         // `laps` is `Patrol`'s only slot, and `Patrol` is where a fresh
         // instance starts.
@@ -1235,7 +1168,7 @@ mod state_scoped {
     #[test]
     fn a_schedule_inside_a_state_fires_while_in_it() {
         let program = build(GUARD);
-        let mut host = host_of(&program);
+        let mut host = host_of(&program).for_entity(entity(0));
 
         play(&program, &mut host, 40); // two thirds of a second
         assert_eq!(count(&host, 0), 1, "the patrol scanned");
@@ -1247,7 +1180,7 @@ mod state_scoped {
     #[test]
     fn a_schedule_stops_when_its_state_is_left() {
         let program = build(GUARD);
-        let mut host = host_of(&program);
+        let mut host = host_of(&program).for_entity(entity(0));
 
         play(&program, &mut host, 40);
         assert_eq!(count(&host, 0), 1);
@@ -1269,7 +1202,7 @@ mod state_scoped {
     #[test]
     fn re_entering_a_state_re_arms_its_schedule() {
         let program = build(GUARD);
-        let mut host = host_of(&program);
+        let mut host = host_of(&program).for_entity(entity(0));
 
         // Almost due, then leave and come straight back.
         play(&program, &mut host, 29);
@@ -1308,7 +1241,7 @@ mod state_scoped {
             event Spotted(int by);
             "#,
         );
-        let mut host = host_of(&program);
+        let mut host = host_of(&program).for_entity(entity(0));
 
         play(&program, &mut host, 20);
         let while_patrolling = count(&host, 0);

@@ -94,7 +94,7 @@ any edge outside a crate's tier, and pins the two edges below.
 | Tier | Crates | Depends on, today |
 |---|---|---|
 | floor | `khora-core`, `khora-macros` | nothing |
-| on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui` | `khora-core`; data and script also `khora-macros`; control also `khora-data` |
+| on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui`, `khora-testkit` (used by tests only) | `khora-core`; data and script also `khora-macros`; control also `khora-data` |
 | middle | `khora-io`, `khora-lanes` | io: core, data, script, telemetry · lanes: core, macros, data, script |
 | strategists | `khora-agents` | core, data, lanes, script |
 | façade | `khora-sdk` | agents, control, core, data, infra, io, lanes, telemetry |

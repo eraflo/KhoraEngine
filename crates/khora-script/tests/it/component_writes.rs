@@ -22,18 +22,14 @@
 //! the mirror serves; the real mirror and a real `World` are the engine's
 //! end-to-end tests.
 
-use khora_core::ecs::entity::EntityId;
+use crate::support::{
+    build_with_engine, compile_with_engine, errors, function, queued, record, refused_with_engine,
+    said, start, SUBJECT,
+};
 use khora_core::math::{Quaternion, Vec3};
 use khora_core::script::{ComponentName, ScriptValue, WorldCommand};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE,
-};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use khora_script::vm::{Run, Value};
+use khora_script::{Host, ENGINE_COMPONENTS_MODULE};
 
 /// The engine module, as the mirror would serve it: components an author may
 /// write, and structs for what the engine writes itself.
@@ -70,103 +66,14 @@ struct GlobalTransform {
 }
 ";
 
-/// `main.erg` importing the engine module, compiled.
-fn compile(main: &str) -> CompileOutcome {
-    compile_with(main, &[])
-}
-
-/// `main.erg`, with the engine module and `others` beside it.
-fn compile_with(main: &str, others: &[(&str, &str)]) -> CompileOutcome {
-    let mut loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    for &(path, source) in others {
-        loader = loader.with(path, source);
-    }
-    compile_module(&loader, "main.erg")
-}
-
-fn errors_of(result: &CompileOutcome) -> Vec<&Diagnostic> {
-    result.diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-fn build(main: &str) -> Program {
-    let result = compile(main);
-    let errors = errors_of(&result);
-    assert!(errors.is_empty(), "should compile: {errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// The refusals of `main` — after proving the engine module compiles, so a
-/// refusal is about `main` and not about a module the language cannot read.
-fn refusals(main: &str) -> Vec<Diagnostic> {
-    let control = compile("fn void Probe() { }");
-    assert!(
-        control.succeeded(),
-        "the engine module must compile on its own: {:?}",
-        errors_of(&control)
-    );
-    let result = compile(main);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{main}"
-    );
-    result
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn refused_saying(main: &str, fragment: &str) -> Diagnostic {
-    let found = refusals(main);
-    found
-        .iter()
-        .find(|d| said(d).contains(fragment))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal saying {fragment:?}; got {:?}",
-                found.iter().map(said).collect::<Vec<_>>()
-            )
-        })
-}
-
-/// What `function` queued, run whole as the subject's behavior.
-fn queued(program: &Program, function: &str, args: &[Value]) -> Vec<WorldCommand> {
-    let mut host = Host::new().for_entity(SUBJECT);
-    let mut machine = Machine::new(program, function, args).expect("the function exists");
-    assert_eq!(machine.run(program, &mut host, u64::MAX), Run::Completed);
-    host.commands.as_slice().to_vec()
-}
-
-fn patch(fields: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        fields
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
 // ─── What each operation queues ─────────────────────────────────────────────
 
 /// **A patch, not a value.** `Set` sends the fields it names and nothing
 /// else: a field left out is not filled with a default, it is left alone.
 #[test]
 fn a_set_sends_only_the_fields_it_names() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "behavior Anchor {
              void Go() { this.Set(RigidBody { mass: 12.0 }); }
          }",
@@ -177,7 +84,7 @@ fn a_set_sends_only_the_fields_it_names() {
         vec![WorldCommand::SetComponent {
             entity: SUBJECT,
             component: ComponentName::new("RigidBody"),
-            value: patch(&[("mass", ScriptValue::Float(12.0))]),
+            value: record(&[("mass", ScriptValue::Float(12.0))]),
         }]
     );
 }
@@ -186,11 +93,9 @@ fn a_set_sends_only_the_fields_it_names() {
 /// engine type stays itself, a number is the number the script made.
 #[test]
 fn a_set_carries_the_values_the_script_computed() {
-    let program = build(
-        "fn void Main(Entity e, float m) {
+    let program = build_with_engine(ENGINE, "fn void Main(Entity e, float m) {
              e.Set(RigidBody { mass: m * 6.0, initial_velocity: Vec3(1.0, 0.0, 0.0), ccd_enabled: true });
-         }",
-    );
+         }");
 
     assert_eq!(
         queued(
@@ -201,7 +106,7 @@ fn a_set_carries_the_values_the_script_computed() {
         vec![WorldCommand::SetComponent {
             entity: SUBJECT,
             component: ComponentName::new("RigidBody"),
-            value: patch(&[
+            value: record(&[
                 ("mass", ScriptValue::Float(12.0)),
                 (
                     "initial_velocity",
@@ -217,14 +122,17 @@ fn a_set_carries_the_values_the_script_computed() {
 /// diagnostic about them should echo back.
 #[test]
 fn a_patch_keeps_the_order_the_fields_were_written_in() {
-    let program = build("fn void Main(Entity e) { e.Set(Health { max: 10, current: 5 }); }");
+    let program = build_with_engine(
+        ENGINE,
+        "fn void Main(Entity e) { e.Set(Health { max: 10, current: 5 }); }",
+    );
 
     assert_eq!(
         queued(&program, "Main", &[Value::Entity(SUBJECT)]),
         vec![WorldCommand::SetComponent {
             entity: SUBJECT,
             component: ComponentName::new("Health"),
-            value: patch(&[
+            value: record(&[
                 ("max", ScriptValue::Int(10)),
                 ("current", ScriptValue::Int(5))
             ]),
@@ -236,7 +144,8 @@ fn a_patch_keeps_the_order_the_fields_were_written_in() {
 /// applies the patch over them — and `Remove` names the component alone.
 #[test]
 fn add_and_remove_queue_their_commands() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "behavior Anchor {
              void Grip() { this.Add(Collider { friction: 0.8 }); }
              void Release() { this.Remove(Collider); }
@@ -248,7 +157,7 @@ fn add_and_remove_queue_their_commands() {
         vec![WorldCommand::AddComponent {
             entity: SUBJECT,
             component: ComponentName::new("Collider"),
-            value: patch(&[("friction", ScriptValue::Float(0.8))]),
+            value: record(&[("friction", ScriptValue::Float(0.8))]),
         }]
     );
     assert_eq!(
@@ -264,11 +173,9 @@ fn add_and_remove_queue_their_commands() {
 /// patch, in the order written.
 #[test]
 fn a_spawn_carries_each_component_patch() {
-    let program = build(
-        "fn void Main() {
+    let program = build_with_engine(ENGINE, "fn void Main() {
              Spawn(Vec3(1.0, 2.0, 3.0), RigidBody { mass: 3.0 }, Collider { friction: 0.8, is_sensor: true });
-         }",
-    );
+         }");
 
     let queued = queued(&program, "Main", &[]);
     let [WorldCommand::Spawn {
@@ -287,11 +194,11 @@ fn a_spawn_carries_each_component_patch() {
         vec![
             (
                 ComponentName::new("RigidBody"),
-                patch(&[("mass", ScriptValue::Float(3.0))]),
+                record(&[("mass", ScriptValue::Float(3.0))]),
             ),
             (
                 ComponentName::new("Collider"),
-                patch(&[
+                record(&[
                     ("friction", ScriptValue::Float(0.8)),
                     ("is_sensor", ScriptValue::Bool(true)),
                 ]),
@@ -308,26 +215,31 @@ fn a_spawn_carries_each_component_patch() {
 #[test]
 fn a_component_is_not_a_variable_type() {
     let message = "`RigidBody` is a component";
-    let local = refused_saying("fn void F() { RigidBody r; }", message);
+    let local = refused_with_engine(ENGINE, "fn void F() { RigidBody r; }", &[message]);
     let note = said(&local);
     assert!(
         note.contains("Set(RigidBody"),
         "the refusal says how a component is written; got {note:?}"
     );
-    refused_saying("fn void F(RigidBody r) { }", message);
-    refused_saying("struct Bag { RigidBody body; }", message);
-    refused_saying("fn RigidBody F() { return null; }", message);
+    refused_with_engine(ENGINE, "fn void F(RigidBody r) { }", &[message]);
+    refused_with_engine(ENGINE, "struct Bag { RigidBody body; }", &[message]);
+    refused_with_engine(ENGINE, "fn RigidBody F() { return null; }", &[message]);
 }
 
 /// A component literal is an argument of `Set`, `Add` or `Spawn` and nothing
 /// else — a value nothing writes would be a patch of nothing.
 #[test]
 fn a_component_literal_is_only_an_argument() {
-    refused_saying(
+    refused_with_engine(
+        ENGINE,
         "fn void F() { var x = RigidBody { mass: 1.0 }; }",
-        "RigidBody",
+        &["RigidBody"],
     );
-    refused_saying("fn void F() { Log(RigidBody { mass: 1.0 }); }", "RigidBody");
+    refused_with_engine(
+        ENGINE,
+        "fn void F() { Log(RigidBody { mass: 1.0 }); }",
+        &["RigidBody"],
+    );
 }
 
 /// **A derived component is not writable.** `GlobalTransform` is something the
@@ -336,32 +248,20 @@ fn a_component_literal_is_only_an_argument() {
 #[test]
 fn a_derived_component_is_not_writable() {
     let message = "`GlobalTransform` is not a component a script writes";
-    refused_saying(
-        "behavior Mover { void Go() { this.Set(GlobalTransform { translation: Vec3(0.0, 0.0, 0.0) }); } }",
-        message,
-    );
-    refused_saying(
-        "behavior Mover { void Go() { this.Add(GlobalTransform { translation: Vec3(0.0, 0.0, 0.0) }); } }",
-        message,
-    );
-    refused_saying(
-        "fn void Main() { Spawn(Vec3(0.0, 0.0, 0.0), GlobalTransform { translation: Vec3(0.0, 0.0, 0.0) }); }",
-        message,
-    );
+    refused_with_engine(ENGINE, "behavior Mover { void Go() { this.Set(GlobalTransform { translation: Vec3(0.0, 0.0, 0.0) }); } }", &[message]);
+    refused_with_engine(ENGINE, "behavior Mover { void Go() { this.Add(GlobalTransform { translation: Vec3(0.0, 0.0, 0.0) }); } }", &[message]);
+    refused_with_engine(ENGINE, "fn void Main() { Spawn(Vec3(0.0, 0.0, 0.0), GlobalTransform { translation: Vec3(0.0, 0.0, 0.0) }); }", &[message]);
 }
 
 /// `Transform` is a struct too, and the refusal points at what places an
 /// entity instead — the placement natives, by name.
 #[test]
 fn a_transform_write_points_at_the_placement_natives() {
-    let refusal = refused_saying(
-        "behavior Mover {
+    let refusal = refused_with_engine(ENGINE, "behavior Mover {
              void Go() {
                  this.Set(Transform { translation: Vec3(0.0, 1.0, 0.0), rotation: Quat(0.0, 0.0, 0.0, 1.0), scale: Vec3(1.0, 1.0, 1.0) });
              }
-         }",
-        "SetPosition",
-    );
+         }", &["SetPosition"]);
     let text = said(&refusal);
     assert!(
         text.contains("Transform"),
@@ -384,7 +284,7 @@ fn an_unknown_field_is_rejected() {
         "fn void F(Entity e) { e.Add(RigidBody { weight: 1.0 }); }",
         "fn void F() { Spawn(Vec3(0.0, 0.0, 0.0), RigidBody { weight: 1.0 }); }",
     ] {
-        let refusal = refused_saying(main, "weight");
+        let refusal = refused_with_engine(ENGINE, main, &["weight"]);
         let source = format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}");
         let underlined = &source[refusal.span.start as usize..refusal.span.end as usize];
         assert_eq!(underlined, "weight", "in {main}");
@@ -394,26 +294,30 @@ fn an_unknown_field_is_rejected() {
 /// Every value must fit its field.
 #[test]
 fn a_field_of_the_wrong_type_is_rejected() {
-    refused_saying(
+    refused_with_engine(
+        ENGINE,
         r#"fn void F(Entity e) { e.Set(RigidBody { mass: "heavy" }); }"#,
-        "expected `float`, found `string`",
+        &["expected `float`, found `string`"],
     );
-    refused_saying(
+    refused_with_engine(
+        ENGINE,
         r#"fn void F() { Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 1.5 }); }"#,
-        "expected `int`, found `float`",
+        &["expected `int`, found `float`"],
     );
 }
 
 /// `Remove` takes a component's name — not a literal, not a plain struct.
 #[test]
 fn remove_takes_a_bare_component_name() {
-    refused_saying(
+    refused_with_engine(
+        ENGINE,
         "fn void F(Entity e) { e.Remove(RigidBody { mass: 1.0 }); }",
-        "RigidBody",
+        &["RigidBody"],
     );
-    refused_saying(
+    refused_with_engine(
+        ENGINE,
         "fn void F(Entity e) { e.Remove(GlobalTransform); }",
-        "GlobalTransform",
+        &["GlobalTransform"],
     );
 }
 
@@ -421,11 +325,12 @@ fn remove_takes_a_bare_component_name() {
 /// none twice.
 #[test]
 fn spawn_takes_a_position_then_distinct_components() {
-    refusals("fn void F() { Spawn(RigidBody { mass: 1.0 }); }");
-    refused_saying(
-        "fn void F() { Spawn(Vec3(0.0, 0.0, 0.0), RigidBody { mass: 1.0 }, RigidBody { mass: 2.0 }); }",
-        "RigidBody",
+    refused_with_engine(
+        ENGINE,
+        "fn void F() { Spawn(RigidBody { mass: 1.0 }); }",
+        &[],
     );
+    refused_with_engine(ENGINE, "fn void F() { Spawn(Vec3(0.0, 0.0, 0.0), RigidBody { mass: 1.0 }, RigidBody { mass: 2.0 }); }", &["RigidBody"]);
 }
 
 /// **A script declares components of its own**, in its own module
@@ -433,7 +338,8 @@ fn spawn_takes_a_position_then_distinct_components() {
 /// commands — as the engine's.
 #[test]
 fn a_component_declared_in_a_script_is_written_like_an_engine_one() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "component Shield { int charge; }
          behavior Bearer { void Go() { this.Set(Shield { charge: 3 }); } }",
     );
@@ -442,16 +348,17 @@ fn a_component_declared_in_a_script_is_written_like_an_engine_one() {
         vec![WorldCommand::SetComponent {
             entity: SUBJECT,
             component: ComponentName::new("Shield"),
-            value: patch(&[("charge", ScriptValue::Int(3))]),
+            value: record(&[("charge", ScriptValue::Int(3))]),
         }]
     );
 
-    let imported = compile_with(
+    let imported = compile_with_engine(
+        ENGINE,
         "import \"gear/shield.erg\";
          behavior Bearer { void Go() { this.Add(Shield { charge: 4 }); this.Remove(Shield); } }",
         &[("gear/shield.erg", "component Shield { int charge; }")],
     );
-    let errors = errors_of(&imported);
+    let errors = errors(&imported);
     assert!(errors.is_empty(), "should compile: {errors:?}");
     let program = imported.program.expect("a program with no errors");
     assert_eq!(
@@ -460,7 +367,7 @@ fn a_component_declared_in_a_script_is_written_like_an_engine_one() {
             WorldCommand::AddComponent {
                 entity: SUBJECT,
                 component: ComponentName::new("Shield"),
-                value: patch(&[("charge", ScriptValue::Int(4))]),
+                value: record(&[("charge", ScriptValue::Int(4))]),
             },
             WorldCommand::RemoveComponent {
                 entity: SUBJECT,
@@ -477,7 +384,8 @@ fn a_component_declared_in_a_script_is_written_like_an_engine_one() {
 /// component's fields — and a run is charged what its instructions cost.
 #[test]
 fn a_write_costs_one_plus_its_fields() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn void One(Entity e, float x) { e.Set(Trio { a: x }); }
          fn void Two(Entity e, float x) { e.Set(Trio { a: x, b: x }); }
          fn void Three(Entity e, float x) { e.Add(Trio { a: x, b: x, c: x }); }
@@ -503,7 +411,7 @@ fn a_write_costs_one_plus_its_fields() {
             vec![Value::Entity(SUBJECT), Value::Float(1.0)]
         };
         let mut host = Host::new().for_entity(SUBJECT);
-        let mut machine = Machine::new(&program, function, &args).expect("the function exists");
+        let mut machine = start(&program, function, &args);
         let (run, spent) = machine.run_counting(&program, &mut host, u64::MAX);
         assert_eq!(run, Run::Completed);
         let declared: u64 = code.iter().map(|instruction| instruction.cost()).sum();
@@ -520,11 +428,8 @@ fn a_write_costs_one_plus_its_fields() {
 /// another write compiled before it — does not.
 #[test]
 fn a_write_hashes_its_names() {
-    fn fingerprint(main: &str, function: &str) -> u64 {
-        build(main)
-            .function(function)
-            .expect("compiled")
-            .fingerprint
+    fn fingerprint(main: &str, name: &str) -> u64 {
+        function(&build_with_engine(ENGINE, main), name).fingerprint
     }
 
     let set = "fn void F(Entity e) { e.Set(Trio { a: 1.0 }); }";

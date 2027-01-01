@@ -21,25 +21,15 @@
 //! command naming `b` after it names that same id. A value left unused is
 //! still a spawn.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
+use crate::support::{
+    build, build_with_engine, entity_of, function, record, run_with_commands, spawning_host, start,
+    SUBJECT,
+};
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::{Quaternion, Vec3};
-use khora_core::script::{
-    ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, ProjectedComponent,
-    ScriptValue, WorldCommand,
-};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{
-    check, compile, compile_module, lex, parse, CompileOutcome, Diagnostic, Host, MemoryLoader,
-    ENGINE_COMPONENTS_MODULE,
-};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use khora_core::script::{ComponentName, ScriptValue, WorldCommand};
+use khora_script::vm::{Program, Run, Value};
+use khora_script::Host;
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -53,108 +43,11 @@ component Collider {
 }
 ";
 
-fn compile_main(main: &str) -> CompileOutcome {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    compile_module(&loader, "main.erg")
-}
-
-fn errors_of(result: &CompileOutcome) -> Vec<String> {
-    result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect()
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn build(main: &str) -> Program {
-    let result = compile_main(main);
-    let errors = errors_of(&result);
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn fields(pairs: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
-/// A column of rows already converted.
-struct Rows(Vec<ScriptValue>);
-
-impl ColumnSnapshot for Rows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn read(&self, row: usize) -> ScriptValue {
-        self.0[row].clone()
-    }
-}
-
-/// A component the program reads, held by nobody, with `default` as its
-/// default row.
-fn read_by_nobody(name: &str, default: ScriptValue) -> ProjectedComponent {
-    ProjectedComponent::new(
-        ComponentName::new(name),
-        vec![Box::new(Rows(Vec::new()))],
-        HashMap::new(),
-        Some(default),
-    )
-}
-
-/// A host over a working set reading `Health` and `Collider`, neither held by
-/// anyone: whatever an entity holds in it, this frame's commands gave it.
-fn host() -> Host {
-    let mut host = Host::new().for_entity(SUBJECT);
-    host.components = FrameComponents::new(Arc::new(ComponentProjection::new(vec![
-        read_by_nobody(
-            "Health",
-            fields(&[
-                ("current", ScriptValue::Int(100)),
-                ("max", ScriptValue::Int(100)),
-            ]),
-        ),
-        read_by_nobody(
-            "Collider",
-            fields(&[
-                ("friction", ScriptValue::Float(0.5)),
-                ("is_sensor", ScriptValue::Bool(false)),
-            ]),
-        ),
-    ])));
-    host
-}
-
-/// Runs `function` whole on a fresh host: its result and what it queued.
-fn run(program: &Program, function: &str) -> (Value, Vec<WorldCommand>) {
-    let mut host = host();
-    let mut machine = Machine::new(program, function, &[]).expect("the function exists");
-    assert_eq!(machine.run(program, &mut host, u64::MAX), Run::Completed);
-    (machine.result(), host.commands.as_slice().to_vec())
-}
-
 /// Runs `function` on a fresh host `slice` fuel at a time, resumed until it
 /// completes: its result and what it queued.
 fn run_sliced(program: &Program, function: &str, slice: u64) -> (Value, Vec<WorldCommand>) {
-    let mut host = host();
-    let mut machine = Machine::new(program, function, &[]).expect("the function exists");
+    let mut host = spawning_host();
+    let mut machine = start(program, function, &[]);
     for _ in 0..100_000 {
         match machine.run(program, &mut host, slice) {
             Run::Completed => return (machine.result(), host.commands.as_slice().to_vec()),
@@ -176,27 +69,21 @@ fn spawned(commands: &[WorldCommand]) -> Vec<EntityId> {
         .collect()
 }
 
-fn entity_of(value: &Value) -> EntityId {
-    match value {
-        Value::Entity(entity) => *entity,
-        other => panic!("an entity, not {other:?}"),
-    }
-}
-
 // ─── What `Spawn` returns ───────────────────────────────────────────────────
 
 /// **`Spawn` is the entity it spawns.** The value it returns is the id the
 /// queued `Spawn` carries, with the spawn's position and components.
 #[test]
 fn spawn_returns_the_entity_its_command_carries() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn Entity F() {
              var b = Spawn(Vec3(1.0, 2.0, 3.0), Health { current: 7, max: 10 });
              return b;
          }",
     );
 
-    let (result, commands) = run(&program, "F");
+    let (result, commands) = run_with_commands(spawning_host(), &program, "F", &[]);
 
     let b = entity_of(&result);
     assert_eq!(
@@ -207,7 +94,7 @@ fn spawn_returns_the_entity_its_command_carries() {
             rotation: Quaternion::IDENTITY,
             components: vec![(
                 ComponentName::new("Health"),
-                fields(&[
+                record(&[
                     ("current", ScriptValue::Int(7)),
                     ("max", ScriptValue::Int(10)),
                 ]),
@@ -221,7 +108,8 @@ fn spawn_returns_the_entity_its_command_carries() {
 /// `Entity?`, and is passed where an `Entity` is taken.
 #[test]
 fn spawn_has_the_type_entity() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn Entity Keep(Entity e) { return e; }
          fn Entity F() {
              Entity a = Spawn(Vec3(0.0, 0.0, 0.0));
@@ -230,7 +118,7 @@ fn spawn_has_the_type_entity() {
          }",
     );
 
-    let (result, commands) = run(&program, "F");
+    let (result, commands) = run_with_commands(spawning_host(), &program, "F", &[]);
 
     let ids = spawned(&commands);
     assert_eq!(ids.len(), 3, "three spawns: {commands:?}");
@@ -241,7 +129,8 @@ fn spawn_has_the_type_entity() {
 /// every other the run holds.
 #[test]
 fn two_spawns_are_two_entities() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn Entity F() {
              var a = Spawn(Vec3(0.0, 0.0, 0.0));
              var b = Spawn(Vec3(0.0, 0.0, 0.0));
@@ -249,7 +138,7 @@ fn two_spawns_are_two_entities() {
          }",
     );
 
-    let (result, commands) = run(&program, "F");
+    let (result, commands) = run_with_commands(spawning_host(), &program, "F", &[]);
 
     let ids = spawned(&commands);
     assert_eq!(ids.len(), 2);
@@ -261,14 +150,15 @@ fn two_spawns_are_two_entities() {
 /// id of its own all the same.
 #[test]
 fn spawns_whose_value_is_unused_carry_distinct_ids() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn void F() {
              Spawn(Vec3(0.0, 1.0, 0.0), Health { current: 3 });
              Spawn(Vec3(0.0, 2.0, 0.0));
          }",
     );
 
-    let (_, commands) = run(&program, "F");
+    let (_, commands) = run_with_commands(spawning_host(), &program, "F", &[]);
 
     let ids = spawned(&commands);
     assert_eq!(ids.len(), 2, "both spawns are queued: {commands:?}");
@@ -282,14 +172,15 @@ fn spawns_whose_value_is_unused_carry_distinct_ids() {
 /// `Set` of the id the spawn carries, after the spawn.
 #[test]
 fn a_set_after_a_spawn_names_the_spawned_entity() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn void F() {
              var b = Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 7, max: 10 });
              b.Set(Health { current: 3 });
          }",
     );
 
-    let (_, commands) = run(&program, "F");
+    let (_, commands) = run_with_commands(spawning_host(), &program, "F", &[]);
 
     let ids = spawned(&commands);
     assert_eq!(ids.len(), 1);
@@ -299,7 +190,7 @@ fn a_set_after_a_spawn_names_the_spawned_entity() {
         WorldCommand::SetComponent {
             entity: ids[0],
             component: ComponentName::new("Health"),
-            value: fields(&[("current", ScriptValue::Int(3))]),
+            value: record(&[("current", ScriptValue::Int(3))]),
         }
     );
 }
@@ -308,7 +199,8 @@ fn a_set_after_a_spawn_names_the_spawned_entity() {
 /// named, and the default row's for the others.
 #[test]
 fn get_in_the_same_turn_reads_what_was_spawned() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn int Whole() {
              var b = Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 7, max: 10 });
              if (var h = b.Get(Health)) { return h.current * 1000 + h.max; }
@@ -321,9 +213,12 @@ fn get_in_the_same_turn_reads_what_was_spawned() {
          }",
     );
 
-    assert_eq!(run(&program, "Whole").0, Value::Int(7010));
     assert_eq!(
-        run(&program, "Partial").0,
+        run_with_commands(spawning_host(), &program, "Whole", &[]).0,
+        Value::Int(7010)
+    );
+    assert_eq!(
+        run_with_commands(spawning_host(), &program, "Partial", &[]).0,
         Value::Int(7100),
         "`max` from the default row"
     );
@@ -333,7 +228,8 @@ fn get_in_the_same_turn_reads_what_was_spawned() {
 /// names changes, the other keeps the spawn's value.
 #[test]
 fn get_after_a_set_reads_the_set_merged_onto_the_spawn() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn int F() {
              var b = Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 7, max: 10 });
              b.Set(Health { current: 3 });
@@ -342,14 +238,18 @@ fn get_after_a_set_reads_the_set_merged_onto_the_spawn() {
          }",
     );
 
-    assert_eq!(run(&program, "F").0, Value::Int(3010));
+    assert_eq!(
+        run_with_commands(spawning_host(), &program, "F", &[]).0,
+        Value::Int(3010)
+    );
 }
 
 /// **`b.Has` answers for the spawned entity**: it holds what the spawn
 /// attached, and not a component the spawn did not carry.
 #[test]
 fn has_in_the_same_turn_answers_for_the_spawned_entity() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn int F() {
              var b = Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 7 });
              int answer = 0;
@@ -359,7 +259,10 @@ fn has_in_the_same_turn_answers_for_the_spawned_entity() {
          }",
     );
 
-    assert_eq!(run(&program, "F").0, Value::Int(1));
+    assert_eq!(
+        run_with_commands(spawning_host(), &program, "F", &[]).0,
+        Value::Int(1)
+    );
 }
 
 /// **A spawn reserves its id once, however its run is cut.** At every slice
@@ -367,7 +270,8 @@ fn has_in_the_same_turn_answers_for_the_spawned_entity() {
 /// returns that entity.
 #[test]
 fn a_spawn_reserves_once_however_its_run_is_sliced() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "fn Entity F() {
              var b = Spawn(Vec3(0.0, 0.0, 0.0), Health { current: 7, max: 10 });
              b.Set(Health { current: 3 });
@@ -389,29 +293,6 @@ fn a_spawn_reserves_once_however_its_run_is_sliced() {
 }
 
 // ─── Fingerprints and cost ──────────────────────────────────────────────────
-
-fn program_of(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-fn function_fingerprint(program: &Program, name: &str) -> u64 {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .fingerprint
-}
 
 /// A module of every component operation but `Spawn`, and a function beside a
 /// spawning one.
@@ -452,11 +333,11 @@ const FIRE_COST: u64 = 14;
 #[test]
 fn code_without_a_spawn_keeps_its_fingerprint() {
     assert_eq!(
-        program_of(WITHOUT_SPAWN).fingerprint(),
+        build(WITHOUT_SPAWN).fingerprint(),
         WITHOUT_SPAWN_FINGERPRINT
     );
     assert_eq!(
-        function_fingerprint(&program_of(WITH_SPAWN), "Quiet"),
+        function(&build(WITH_SPAWN), "Quiet").fingerprint,
         QUIET_FINGERPRINT
     );
 }
@@ -467,7 +348,7 @@ fn code_without_a_spawn_keeps_its_fingerprint() {
 #[test]
 fn a_function_holding_a_spawn_changes_its_fingerprint() {
     assert_ne!(
-        function_fingerprint(&program_of(WITH_SPAWN), "Fire"),
+        function(&build(WITH_SPAWN), "Fire").fingerprint,
         FIRE_FINGERPRINT_BEFORE_SPAWN_RETURNED
     );
 }
@@ -475,9 +356,9 @@ fn a_function_holding_a_spawn_changes_its_fingerprint() {
 /// A spawn whose value is unused costs what it cost.
 #[test]
 fn a_spawn_keeps_its_cost() {
-    let program = program_of(WITH_SPAWN);
+    let program = build(WITH_SPAWN);
     let mut host = Host::new();
-    let mut machine = Machine::new(&program, "Fire", &[]).expect("`Fire` exists");
+    let mut machine = start(&program, "Fire", &[]);
     let (outcome, cost) = machine.run_counting(&program, &mut host, u64::MAX);
     assert_eq!(outcome, Run::Completed);
     assert_eq!(cost, FIRE_COST);

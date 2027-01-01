@@ -25,6 +25,8 @@ use khora_data::ecs::{
 };
 use std::hint::black_box;
 
+use super::sized;
+
 /// The entities a walk goes through.
 const WALKED: usize = 100_000;
 
@@ -72,7 +74,7 @@ fn walks(c: &mut Criterion) {
     let mut group = c.benchmark_group("ECS walk, 100k entities");
     group.sample_size(20);
     group.bench_function("one column written", |b| {
-        let (world, _) = world.get_or_insert_with(|| mixed(WALKED));
+        let (world, _) = world.get_or_insert_with(|| mixed(sized(WALKED)));
         b.iter(|| {
             for mut place in world.query_mut::<&mut Transform>() {
                 place.translation.y += 1.0;
@@ -80,7 +82,7 @@ fn walks(c: &mut Criterion) {
         });
     });
     group.bench_function("one column read, another of its domain written", |b| {
-        let (world, _) = world.get_or_insert_with(|| mixed(WALKED));
+        let (world, _) = world.get_or_insert_with(|| mixed(sized(WALKED)));
         b.iter(|| {
             for (place, mut global) in world.query_mut::<(&Transform, &mut GlobalTransform)>() {
                 global.0 = khora_core::math::affine_transform::AffineTransform(place.to_mat4());
@@ -88,7 +90,7 @@ fn walks(c: &mut Criterion) {
         });
     });
     group.bench_function("three domains joined", |b| {
-        let (world, _) = world.get_or_insert_with(|| mixed(WALKED));
+        let (world, _) = world.get_or_insert_with(|| mixed(sized(WALKED)));
         b.iter(|| {
             let rows = world.query::<(&Transform, &RigidBody, &Light)>();
             black_box(
@@ -98,11 +100,11 @@ fn walks(c: &mut Criterion) {
         });
     });
     group.bench_function("without a component", |b| {
-        let (world, _) = world.get_or_insert_with(|| mixed(WALKED));
+        let (world, _) = world.get_or_insert_with(|| mixed(sized(WALKED)));
         b.iter(|| black_box(world.query::<(&Transform, Without<RigidBody>)>().count()));
     });
     group.bench_function("each entity's component by its id", |b| {
-        let (world, entities) = world.get_or_insert_with(|| mixed(WALKED));
+        let (world, entities) = world.get_or_insert_with(|| mixed(sized(WALKED)));
         b.iter(|| {
             let places = entities.iter().filter_map(|&e| world.get::<Transform>(e));
             black_box(places.map(|at| at.translation.x).sum::<f32>())
@@ -114,7 +116,7 @@ fn walks(c: &mut Criterion) {
 /// Writing a watched component, and finding which rows changed.
 fn changes(c: &mut Criterion) {
     let watched = || {
-        let (mut world, entities) = mixed(WALKED);
+        let (mut world, entities) = mixed(sized(WALKED));
         world.observe(ComponentKey::of::<Transform>());
         (world, entities)
     };
@@ -128,7 +130,10 @@ fn changes(c: &mut Criterion) {
             }
         });
     });
-    for (name, moved) in [("none found", 0), ("one in a hundred found", WALKED / 100)] {
+    for (name, moved) in [
+        ("none found", 0),
+        ("one in a hundred found", sized(WALKED) / 100),
+    ] {
         group.bench_function(name, |b| {
             let (mut world, entities) = watched();
             let quiet = world.current_tick();
@@ -155,7 +160,7 @@ fn structure(c: &mut Criterion) {
         b.iter_batched_ref(
             World::new,
             |world| {
-                for _ in 0..CHANGED {
+                for _ in 0..sized(CHANGED) {
                     let place = (Transform::identity(), GlobalTransform::identity());
                     world.spawn((place.0, place.1, RigidBody::default()));
                 }
@@ -210,7 +215,7 @@ fn structure(c: &mut Criterion) {
     for (name, change) in changes {
         group.bench_function(name, |b| {
             b.iter_batched_ref(
-                || mixed(CHANGED),
+                || mixed(sized(CHANGED)),
                 |(world, entities)| change(world, entities),
                 BatchSize::LargeInput,
             );
@@ -226,7 +231,7 @@ fn sheets(c: &mut Criterion) {
     group.bench_function("wiped, all moved", |b| {
         b.iter_batched_ref(
             || {
-                let (mut world, _) = mixed(CHANGED);
+                let (mut world, _) = mixed(sized(CHANGED));
                 world.lay_sheet();
                 for mut place in world.query_mut::<&mut Transform>() {
                     place.translation.y += 1.0;

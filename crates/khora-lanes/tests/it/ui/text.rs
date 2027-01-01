@@ -27,11 +27,14 @@ use khora_core::renderer::api::pipeline::enums::PrimitiveTopology;
 use khora_core::renderer::api::resource::{SampleCount, TextureFormat};
 use khora_core::ui::text::{GlyphKind, ShapedGlyph};
 
+use khora_testkit::{BoundResource, GpuKind, Start};
+
 use super::fixtures::{
-    assert_everything_released, glyph_text, key, sampled_target, target, Bound, GlyphQuad, Glyphs,
-    GpuKind, Scene, Ui, COLOR_GLYPHS, COLOR_VIEW, OLD_CAPACITY, RESIDENT_GLYPHS, SPACE,
-    UI_TEXT_BINDINGS, UI_TEXT_SHADER,
+    bindings_of, glyph_text, key, sampled_target, target, GlyphQuad, Glyphs, Scene, Ui,
+    COLOR_GLYPHS, COLOR_VIEW, OLD_CAPACITY, RESIDENT_GLYPHS, SPACE, UI_TEXT_BINDINGS,
+    UI_TEXT_SHADER,
 };
+use crate::gpu_checks::{assert_everything_released, color_formats};
 
 /// `count` 'A's at whole-pixel pens, 64 a line 12 px apart, lines 8 px
 /// apart — all within an 800 × 600 target, all one resident key.
@@ -174,15 +177,11 @@ fn the_glyphs_are_drawn_in_the_ui_pass_after_the_quads_with_the_ui_text_pipeline
     assert!(
         !glyphs.is_empty(),
         "the glyphs are drawn: {:?}",
-        ui.device.drawn()
+        ui.device.draws()
     );
     assert!(!quads.is_empty(), "the quads are drawn");
     let last_quad = quads.iter().map(|draw| draw.seq).max().unwrap_or(0);
     for glyph in &glyphs {
-        assert_eq!(
-            glyph.buffer, pass.command_buffer,
-            "through the UI pass's encoder"
-        );
         assert!(
             glyph.seq > last_quad,
             "after the quads: {glyph:?}, {quads:?}"
@@ -197,22 +196,33 @@ fn the_glyphs_are_drawn_in_the_ui_pass_after_the_quads_with_the_ui_text_pipeline
             .device
             .passes()
             .into_iter()
-            .find(|recorded| recorded.drawn.iter().any(|draw| draw.seq == glyph.seq))
+            .find(|recorded| recorded.draws.iter().any(|draw| draw.seq == glyph.seq))
             .expect("the glyph draw is in a render pass");
-        assert_eq!(into.colors, [COLOR_VIEW], "into the frame's colour");
-        assert_eq!(into.depth, None, "with no depth");
-        assert!(into.loads_color, "over what the frame holds");
+        assert_eq!(
+            into.buffer, pass.command_buffer,
+            "through the UI pass's encoder"
+        );
+        assert_eq!(into.color_views(), [COLOR_VIEW], "into the frame's colour");
+        assert_eq!(into.depth_view(), None, "with no depth");
+        assert_eq!(
+            into.colors[0].start,
+            Start::Load,
+            "over what the frame holds"
+        );
     }
     let built = ui.pipelines.of(UI_TEXT_SHADER);
     assert_eq!(built.len(), 1, "one glyph pipeline: {built:?}");
-    let pipeline = &built[0];
-    assert_eq!(pipeline.colors, [TextureFormat::Rgba16Float]);
-    assert_eq!(pipeline.depth, None);
-    assert_eq!(pipeline.samples, SampleCount::X1);
-    assert_eq!(pipeline.topology, PrimitiveTopology::TriangleStrip);
-    assert_eq!(pipeline.vertex_buffers, 0);
+    let (id, pipeline) = &built[0];
+    assert_eq!(color_formats(pipeline), [TextureFormat::Rgba16Float]);
+    assert!(pipeline.depth_stencil.is_none());
+    assert_eq!(pipeline.multisample.count, SampleCount::X1);
+    assert_eq!(
+        pipeline.primitive.topology,
+        PrimitiveTopology::TriangleStrip
+    );
+    assert!(pipeline.vertex_buffers.is_empty());
     assert!(
-        glyphs.iter().all(|draw| draw.pipeline == Some(pipeline.id)),
+        glyphs.iter().all(|draw| draw.pipeline == Some(*id)),
         "drawn with it"
     );
 }
@@ -239,9 +249,9 @@ fn the_ui_text_pipeline_follows_the_target_format_and_samples_not_its_depth() {
         .pipelines
         .of(UI_TEXT_SHADER)
         .iter()
-        .map(|requested| {
-            assert_eq!(requested.colors.len(), 1, "{requested:?}");
-            (requested.colors[0], requested.samples)
+        .map(|(_, spec)| {
+            assert_eq!(spec.color_targets.len(), 1, "{spec:?}");
+            (spec.color_targets[0].format, spec.multisample.count)
         })
         .collect();
     assert_eq!(
@@ -265,9 +275,14 @@ fn the_ui_text_pipeline_layout_binds_exactly_what_the_shader_reads() {
 
     let built = ui.pipelines.of(UI_TEXT_SHADER);
     assert_eq!(built.len(), 1, "{built:?}");
-    assert_eq!(built[0].layouts, 3, "projection, glyphs, atlases");
+    let (_, pipeline) = &built[0];
     assert_eq!(
-        built[0].bindings,
+        pipeline.bind_group_layouts.len(),
+        3,
+        "projection, glyphs, atlases"
+    );
+    assert_eq!(
+        bindings_of(pipeline),
         UI_TEXT_BINDINGS.into_iter().collect::<BTreeSet<_>>()
     );
 }
@@ -363,7 +378,10 @@ fn the_glyph_bind_group_is_remade_when_the_atlas_views_change_and_not_otherwise(
     assert_eq!(colour, None, "no colour glyph yet");
     assert_eq!(Some(ui.view_at(first, 0)), mask, "the mask atlas at 2.0");
     assert!(
-        matches!(ui.device.bound_at(first, 2), Some(Bound::Sampler(_))),
+        matches!(
+            ui.device.bound_at(first, 2),
+            Some(BoundResource::Sampler(_))
+        ),
         "a sampler at 2.2"
     );
 
@@ -485,8 +503,8 @@ fn more_glyphs_than_the_storage_holds_grow_it() {
     let size = ui
         .device
         .find(GpuKind::Buffer, grown.0)
-        .and_then(|made| made.size)
-        .expect("the lane made the glyph storage");
+        .expect("the lane made the glyph storage")
+        .size();
     assert!(
         size >= (MANY * super::fixtures::GLYPH_FLOATS * 4) as u64,
         "the storage holds {MANY} glyphs: {size} bytes"
@@ -616,7 +634,7 @@ fn a_text_none_of_whose_glyphs_is_resident_binds_no_glyph_group() {
         .device
         .made()
         .into_iter()
-        .filter(|made| matches!(made.kind, GpuKind::BindGroup | GpuKind::Texture))
+        .filter(|made| matches!(made.kind(), GpuKind::BindGroup | GpuKind::Texture))
         .map(|made| made.label)
         .collect();
     assert!(

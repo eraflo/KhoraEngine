@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+use crate::rig::{named, the};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_sdk::khora_data::ecs::AssetRef;
 use khora_sdk::khora_data::scene::record::ReportKind;
@@ -30,7 +31,7 @@ use khora_sdk::{
 
 /// A level as it ships — two authored entities — its scene file, and the
 /// identity the game knows it by.
-fn level() -> (GameWorld, SceneFile, AssetUUID) {
+pub(super) fn level() -> (GameWorld, SceneFile, AssetUUID) {
     let mut world = GameWorld::new();
     for (name, x) in [("Hero", 0.0), ("Door", 5.0)] {
         let entity = world.spawn((
@@ -61,15 +62,11 @@ pub(super) fn game_sheet(file: &SceneFile) -> SaveRecord {
     read_save_file(own).unwrap_or_else(|e| panic!("the game's sheet reads: {e:?}"))
 }
 
-fn named(world: &GameWorld, name: &str) -> Option<Transform> {
-    world
-        .iter_entities()
-        .find(|entity| {
-            world
-                .get_component::<Name>(*entity)
-                .is_some_and(|n| n.as_str() == name)
-        })
-        .and_then(|entity| world.get_transform(entity).copied())
+/// Returns where the first entity of `world` called `name` stands.
+fn place_of(world: &GameWorld, name: &str) -> Option<Vec3> {
+    let found = named(world, name);
+    let place = world.get_transform(*found.first()?)?;
+    Some(place.translation)
 }
 
 /// **The façade a game saves through.** What the run changed and spawned
@@ -78,14 +75,7 @@ fn named(world: &GameWorld, name: &str) -> Option<Transform> {
 #[test]
 fn a_game_world_saves_and_loads_a_game() {
     let (mut world, scene, scene_id) = level();
-    let hero = world
-        .iter_entities()
-        .find(|entity| {
-            world
-                .get_component::<Name>(*entity)
-                .is_some_and(|n| n.as_str() == "Hero")
-        })
-        .expect("the hero");
+    let hero = the(&world, "Hero");
     world.update_transform(hero, |t| t.translation = Vec3::new(2.0, 0.0, 1.0));
     world.spawn((
         Transform::from_translation(Vec3::new(9.0, 0.0, 0.0)),
@@ -103,18 +93,9 @@ fn a_game_world_saves_and_loads_a_game() {
         .expect("the game loads");
 
     assert_eq!(loaded.iter_entities().count(), 3);
-    assert_eq!(
-        named(&loaded, "Hero").map(|t| t.translation),
-        Some(Vec3::new(2.0, 0.0, 1.0))
-    );
-    assert_eq!(
-        named(&loaded, "Door").map(|t| t.translation),
-        Some(Vec3::new(5.0, 0.0, 0.0))
-    );
-    assert_eq!(
-        named(&loaded, "Loot").map(|t| t.translation),
-        Some(Vec3::new(9.0, 0.0, 0.0))
-    );
+    assert_eq!(place_of(&loaded, "Hero"), Some(Vec3::new(2.0, 0.0, 1.0)));
+    assert_eq!(place_of(&loaded, "Door"), Some(Vec3::new(5.0, 0.0, 0.0)));
+    assert_eq!(place_of(&loaded, "Loot"), Some(Vec3::new(9.0, 0.0, 0.0)));
 }
 
 /// A save that cannot be loaded leaves the `GameWorld` exactly as it was.
@@ -131,10 +112,7 @@ fn a_game_world_refuses_a_damaged_save_whole() {
     let before = target.iter_entities().count();
     assert!(target.load_game(&save, scene_id, &scene).is_err());
     assert_eq!(target.iter_entities().count(), before);
-    assert_eq!(
-        named(&target, "Hero").map(|t| t.translation),
-        Some(Vec3::ZERO)
-    );
+    assert_eq!(place_of(&target, "Hero"), Some(Vec3::ZERO));
 }
 
 /// The two ways a `GameWorld` loads a game, by name.
@@ -183,7 +161,7 @@ fn a_game_world_refuses_a_save_of_another_level() {
         );
         assert_eq!(target.iter_entities().collect::<Vec<_>>(), [resident]);
         assert_eq!(
-            named(&target, "Resident").map(|t| t.translation),
+            place_of(&target, "Resident"),
             Some(Vec3::new(1.0, 2.0, 3.0)),
             "{way}"
         );
@@ -196,7 +174,7 @@ fn a_game_world_refuses_a_save_of_another_level() {
 #[test]
 fn a_game_keeps_what_play_changed_and_follows_the_level_for_the_rest() {
     let (mut world, scene, scene_id) = level();
-    let hero = entity_named(&world, "Hero");
+    let hero = the(&world, "Hero");
     let played_at = Vec3::new(2.0, 0.0, 1.0);
     world.update_transform(hero, |t| t.translation = played_at);
     world.spawn((
@@ -214,10 +192,7 @@ fn a_game_keeps_what_play_changed_and_follows_the_level_for_the_rest() {
     service
         .load_world(&scene, authoring.inner_world_mut())
         .expect("the level opens");
-    let (hero, door) = (
-        entity_named(&authoring, "Hero"),
-        entity_named(&authoring, "Door"),
-    );
+    let (hero, door) = (the(&authoring, "Hero"), the(&authoring, "Door"));
     let grown = Vec3::new(2.0, 2.0, 2.0);
     authoring.update_transform(hero, |t| {
         t.translation = Vec3::new(-7.0, 0.0, 0.0);
@@ -244,7 +219,7 @@ fn a_game_keeps_what_play_changed_and_follows_the_level_for_the_rest() {
         let report = load(&mut loaded, &save, scene_id, &edited)
             .unwrap_or_else(|e| panic!("{way}: the game does not load: {e}"));
 
-        let hero = named(&loaded, "Hero").expect("the hero");
+        let hero = loaded.get_transform(the(&loaded, "Hero")).expect("placed");
         assert_eq!(hero.translation, played_at, "{way}: what play changed");
         assert_eq!(
             hero.scale, grown,
@@ -255,7 +230,7 @@ fn a_game_keeps_what_play_changed_and_follows_the_level_for_the_rest() {
             ("Chest", Vec3::new(0.0, 0.0, 8.0)),
             ("Loot", Vec3::new(9.0, 0.0, 0.0)),
         ] {
-            let found = named(&loaded, name).map(|t| t.translation);
+            let found = place_of(&loaded, name);
             assert_eq!(found, Some(at), "{way}: {name}");
         }
         assert_eq!(loaded.iter_entities().count(), 4, "{way}");
@@ -277,7 +252,7 @@ fn a_game_keeps_what_play_changed_and_follows_the_level_for_the_rest() {
 #[test]
 fn a_mesh_made_in_code_gives_the_level_its_own_back() {
     let (mut world, _, scene_id) = level();
-    let hero = entity_named(&world, "Hero");
+    let hero = the(&world, "Hero");
     let authored = AssetRef::<Mesh>::Asset(AssetUUID::new_v5("meshes/hero.gltf"));
     world.add_component(hero, authored.clone());
     let scene = SerializationService::new()
@@ -305,7 +280,7 @@ fn a_mesh_made_in_code_gives_the_level_its_own_back() {
         .load_game(&save, scene_id, &scene)
         .expect("the game loads");
     assert!(report.is_clean(), "{report:?}");
-    let hero = entity_named(&loaded, "Hero");
+    let hero = the(&loaded, "Hero");
     assert_eq!(
         loaded.get_component::<AssetRef<Mesh>>(hero),
         Some(&authored)
@@ -379,22 +354,7 @@ fn a_game_world_saves_a_game_over_a_level_holding_an_imprint() {
     loaded
         .load_game(&save, scene_id, &scene)
         .expect("the game loads");
-    assert_eq!(
-        named(&loaded, "Crate").map(|t| t.translation),
-        Some(Vec3::new(4.0, 0.0, 0.0))
-    );
-}
-
-/// The entity of `world` named `name`.
-fn entity_named(world: &GameWorld, name: &str) -> khora_sdk::prelude::ecs::EntityId {
-    world
-        .iter_entities()
-        .find(|entity| {
-            world
-                .get_component::<Name>(*entity)
-                .is_some_and(|n| n.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("no entity named {name}"))
+    assert_eq!(place_of(&loaded, "Crate"), Some(Vec3::new(4.0, 0.0, 0.0)));
 }
 
 /// **A game save says what it left out.** A mesh made in code given to an
@@ -403,7 +363,7 @@ fn entity_named(world: &GameWorld, name: &str) -> khora_sdk::prelude::ecs::Entit
 #[test]
 fn save_game_reporting_reports_a_mesh_made_in_code_left_out() {
     let (mut world, scene, id) = level();
-    let hero = entity_named(&world, "Hero");
+    let hero = the(&world, "Hero");
     world.add_component(hero, AssetRef::<Mesh>::Made(AssetUUID::new()));
 
     let (_, left_out) = world
@@ -430,7 +390,7 @@ fn a_mesh_made_in_code_written_into_a_game_save_is_dropped_and_reported() {
     use khora_sdk::khora_data::scene::{write_save_file, CompactEncoding};
 
     let (mut world, scene, id) = level();
-    let hero = entity_named(&world, "Hero");
+    let hero = the(&world, "Hero");
     world.add_component(hero, AssetRef::<Mesh>::Asset(AssetUUID::new()));
     let saved = world
         .save_game(id, &scene, SerializationGoal::EditorInterchange)
@@ -463,7 +423,7 @@ fn a_mesh_made_in_code_written_into_a_game_save_is_dropped_and_reported() {
         .load_game(&forged, id, &scene)
         .expect("the save loads");
 
-    let hero = entity_named(&world, "Hero");
+    let hero = the(&world, "Hero");
     assert_eq!(
         world.get_component::<AssetRef<Mesh>>(hero),
         None,

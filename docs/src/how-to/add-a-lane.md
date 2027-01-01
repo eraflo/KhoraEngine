@@ -272,8 +272,8 @@ boot refuses the family. The registration builds the lane with `Default`.
 
 Unit tests go beside the lane; its integration tests in
 `crates/khora-lanes/tests/it/<family>/`. Drive the whole family through one frame
-with `khora_agents::lane_agent::run_frame`, in
-`crates/khora-agents/tests/it/families/<family>/`, as in
+with `agent_of` and `run_once` of
+`crates/khora-agents/tests/it/families/mod.rs`, in the family's folder there, as in
 [Add a subsystem (a family)](./add-a-family.md#step-8--verify-it-works), and assert
 on what the lane wrote into the deck. Then:
 

@@ -15,9 +15,9 @@
 //! The text of a tooltip and a header as the inspector receives it, and the
 //! attributes of a field declared in an imported module.
 
-use khora_script::{compile_module, MemoryLoader};
+use crate::support::{build, compile_modules};
 
-use super::{build, hints, HOSTS};
+use super::{hints, HOSTS};
 
 /// **A tooltip and a header are carried as written**: escapes resolved,
 /// non-ASCII text and surrounding spaces kept, nothing trimmed or folded.
@@ -42,33 +42,41 @@ fn a_tooltip_and_a_header_are_carried_as_written() {
 /// refusals stops the program that imports it.
 #[test]
 fn a_field_declared_in_an_imported_module_carries_its_hints() {
-    let loader = MemoryLoader::new()
-        .with(
-            "gear/shield.erg",
-            "component Shield { [Range(0, 50)] [Tooltip(\"Absorbs\")] int armor = 10; }",
-        )
-        .with(
-            "main.erg",
-            "import \"gear/shield.erg\";
+    let loader = compile_modules(
+        &[
+            (
+                "gear/shield.erg",
+                "component Shield { [Range(0, 50)] [Tooltip(\"Absorbs\")] int armor = 10; }",
+            ),
+            (
+                "main.erg",
+                "import \"gear/shield.erg\";
              behavior Guard { int hp = 1; void Update(float dt) { hp += 1; } }",
-        );
-    let result = compile_module(&loader, "main.erg");
+            ),
+        ],
+        "main.erg",
+    );
+    let result = loader;
     let program = result.program.expect("the imported module compiles");
     let shield = hints(&program, "Shield", "armor");
     assert_eq!(shield.tooltip.as_deref(), Some("Absorbs"));
     let range = shield.range.expect("`armor` carries its range");
     assert_eq!((range.min, range.max), (0.0, 50.0));
 
-    let refused = MemoryLoader::new()
-        .with(
-            "gear/shield.erg",
-            "component Shield { [Range(0, 50)] int armor = 99; }",
-        )
-        .with(
-            "main.erg",
-            "import \"gear/shield.erg\";\nbehavior Guard { int hp = 1; }",
-        );
-    let result = compile_module(&refused, "main.erg");
+    let refused = compile_modules(
+        &[
+            (
+                "gear/shield.erg",
+                "component Shield { [Range(0, 50)] int armor = 99; }",
+            ),
+            (
+                "main.erg",
+                "import \"gear/shield.erg\";\nbehavior Guard { int hp = 1; }",
+            ),
+        ],
+        "main.erg",
+    );
+    let result = refused;
     assert!(
         !result.succeeded(),
         "a default outside its range in an imported module stops the program"

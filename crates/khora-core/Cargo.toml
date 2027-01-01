@@ -38,6 +38,7 @@ inventory = "0.3"
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
 criterion = "0.8"
 # The lane derives, tested here against the types they name. A dev
 # dependency only: khora-core ships depending on no workspace crate.

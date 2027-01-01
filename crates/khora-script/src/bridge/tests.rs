@@ -262,7 +262,7 @@ fn null_reaches_a_register_as_the_absent_optional() {
 #[test]
 fn an_event_still_refuses_a_null_payload() {
     use crate::dispatch::{deliver, NotDelivered};
-    use crate::{check, compile, lex, parse, Host};
+    use crate::Host;
     use khora_core::script::ScriptEvent;
 
     let source = r#"event Hurt(int amount);
@@ -270,19 +270,7 @@ fn an_event_still_refuses_a_null_payload() {
                         int hits = 0;
                         on Hurt(int amount) { hits += 1; }
                     }"#;
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    let program = compiled.program;
+    let program = crate::tests::rig::build(source);
 
     let target = EntityId {
         index: 1,

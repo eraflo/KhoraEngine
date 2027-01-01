@@ -20,36 +20,19 @@
 
 use std::sync::Arc;
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::agent::gorna::{AgentId, StrategyId};
 use khora_sdk::khora_core::agent::ExecutionPhase;
 use khora_sdk::khora_core::gpu::DeviceCaps;
 use khora_sdk::khora_core::renderer::GraphicsDevice;
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-use crate::render_doubles::QueueLog;
-
-/// A game registering no agent of its own.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use khora_sdk::{EngineCore, Runtime};
+use khora_testkit::FakeGpu;
 
 /// The renderer's name.
 const RENDERER: AgentId = AgentId::new("renderer");
 
 /// The strategies the `renderer` agent of `engine` offers, sorted by name.
-fn renderer_menu(engine: &EngineCore<Game>) -> Vec<StrategyId> {
+fn renderer_menu(engine: &EngineCore<App>) -> Vec<StrategyId> {
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock().expect("the registry lock");
     let renderer = registry
@@ -85,8 +68,7 @@ fn by_name(mut ids: Vec<StrategyId>) -> Vec<StrategyId> {
 /// forward lanes — no PBR row, and no Forward+ without a device to run it.
 #[test]
 fn a_headless_boot_registers_the_render_family_as_the_renderer() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     {
         let dcc = engine.dcc().expect("bootstrapped");
@@ -110,12 +92,13 @@ fn a_headless_boot_registers_the_render_family_as_the_renderer() {
 #[test]
 fn forward_plus_is_on_the_renderers_menu_over_a_capable_device() {
     let boot_on = |caps: DeviceCaps| {
+        let mut device = FakeGpu::new();
+        device.caps = caps;
         let mut runtime = Runtime::new();
         runtime
             .backends
-            .insert(Arc::new(QueueLog::with_caps(caps)) as Arc<dyn GraphicsDevice>);
-        let mut engine = EngineCore::<Game>::new();
-        engine.bootstrap(Game, runtime);
+            .insert(Arc::new(device) as Arc<dyn GraphicsDevice>);
+        let engine = boot(App::idle(), runtime);
         renderer_menu(&engine)
     };
 

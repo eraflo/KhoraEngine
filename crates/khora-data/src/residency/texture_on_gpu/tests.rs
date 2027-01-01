@@ -30,12 +30,13 @@ use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{Form, Residency, ResidencyError};
 use khora_core::Runtime;
+use khora_testkit::{
+    Ask, BoundResource, Event, FakeGpu, FakePipelines, GpuKind, GpuObject, InlineLayout,
+    RecordedPass,
+};
 
 use super::{GpuTexture, TextureForm, TextureOnGpu, TextureReach};
-use crate::gpu::tests::device::{
-    Call, CreatedTexture, CreatedView, Destroyed, RecordedPass, RecordingDevice,
-};
-use crate::gpu::tests::pipelines::RecordingPipelines;
+use crate::gpu::tests::texture_of_view;
 
 /// The logical name of the shader every mip level is drawn with.
 const MIP_DOWNSAMPLE: &str = "khora::pipelines::mip_downsample";
@@ -62,14 +63,17 @@ fn rgba8_texture(width: u32, height: u32) -> CpuTexture {
     texture_sized(TextureFormat::Rgba8Unorm, width, height)
 }
 
-/// Makes `source`'s copy in `form` on `device` and `pipelines`.
+/// Makes `source`'s copy in `form` on `gpu` and `pipelines`.
 fn make_on(
-    device: &RecordingDevice,
-    pipelines: &RecordingPipelines,
+    gpu: &FakeGpu,
+    pipelines: &dyn PipelineSystem,
     source: &CpuTexture,
     form: TextureForm,
 ) -> Result<GpuTexture, ResidencyError> {
-    let mut reach = TextureReach { device, pipelines };
+    let mut reach = TextureReach {
+        device: gpu,
+        pipelines,
+    };
     TextureOnGpu::make(
         khora_core::asset::AssetUUID::new(),
         source,
@@ -80,104 +84,92 @@ fn make_on(
 
 /// Makes `source`'s copy in `form`, which the device and the pipeline system accept.
 fn made(
-    device: &RecordingDevice,
-    pipelines: &RecordingPipelines,
+    gpu: &FakeGpu,
+    pipelines: &dyn PipelineSystem,
     source: &CpuTexture,
     form: TextureForm,
 ) -> GpuTexture {
-    make_on(device, pipelines, source, form)
+    make_on(gpu, pipelines, source, form)
         .unwrap_or_else(|refusal| panic!("the {form:?} copy is made: {refusal:?}"))
 }
 
-/// A runtime whose graphics device is `device`, with a pipeline system.
-fn runtime_on(device: RecordingDevice) -> Runtime {
+/// A runtime whose graphics device is `gpu`, with a pipeline system.
+fn runtime_on(gpu: &FakeGpu) -> Runtime {
     let mut runtime = Runtime::default();
     runtime
         .backends
-        .insert(Arc::new(device) as Arc<dyn GraphicsDevice>);
+        .insert(Arc::new(gpu.clone()) as Arc<dyn GraphicsDevice>);
     runtime
         .resources
-        .insert(Arc::new(RecordingPipelines::default()) as Arc<dyn PipelineSystem>);
+        .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
     runtime
 }
 
-/// The texture `copy` holds, as the device created it.
-fn texture_of(device: &RecordingDevice, copy: &GpuTexture) -> CreatedTexture {
-    device
-        .textures()
-        .into_iter()
-        .find(|texture| texture.id == copy.texture)
-        .unwrap_or_else(|| panic!("the device created the copy's texture {:?}", copy.texture))
+/// A GPU that can view a texture in another format than its own.
+fn with_view_formats() -> FakeGpu {
+    let mut gpu = FakeGpu::new();
+    gpu.caps.view_formats = true;
+    gpu
+}
+
+/// How many mip levels the texture `copy` holds was made with.
+fn levels_of(gpu: &FakeGpu, copy: &GpuTexture) -> u32 {
+    let made = gpu.find(GpuKind::Texture, copy.texture.0);
+    let Some(GpuObject::Texture {
+        mip_level_count, ..
+    }) = made.map(|made| made.object)
+    else {
+        panic!("the device made the copy's texture {:?}", copy.texture);
+    };
+    mip_level_count
 }
 
 /// The render passes writing a level of `copy`'s texture, in the order begun.
-fn chain_of(device: &RecordingDevice, copy: &GpuTexture) -> Vec<RecordedPass> {
-    device
-        .passes()
-        .into_iter()
-        .filter(|pass| {
-            pass.attachments
-                .iter()
-                .any(|attachment| device.texture_of_view(attachment.view) == Some(copy.texture))
-        })
+fn chain_of(gpu: &FakeGpu, copy: &GpuTexture) -> Vec<RecordedPass> {
+    let of_copy = |view| texture_of_view(gpu, view) == Some(copy.texture);
+    (gpu.passes().into_iter())
+        .filter(|pass| pass.color_views().into_iter().any(of_copy))
         .collect()
 }
 
 /// The texture views the bind groups set in `pass` bind.
-fn views_read_in(device: &RecordingDevice, pass: &RecordedPass) -> Vec<CreatedView> {
-    let groups = device.created_bind_groups();
-    pass.bind_groups
-        .iter()
-        .flat_map(|(_, id)| {
-            groups
-                .iter()
-                .filter(move |group| group.id == *id)
-                .flat_map(|group| group.entries.iter().filter_map(|entry| entry.view))
-        })
-        .map(|view| {
-            device
-                .view(view)
-                .unwrap_or_else(|| panic!("the bound view {view:?} was made on this device"))
-        })
-        .collect()
+fn views_read_in(gpu: &FakeGpu, pass: &RecordedPass) -> Vec<GpuObject> {
+    let groups = (pass.bind_groups.iter())
+        .filter_map(|set| gpu.find(GpuKind::BindGroup, set.bind_group.0))
+        .map(|made| made.object);
+    let mut views = Vec::new();
+    for group in groups {
+        let GpuObject::BindGroup { entries, .. } = group else {
+            continue;
+        };
+        for (_, bound) in entries {
+            if let BoundResource::View(view) = bound {
+                let made = gpu.find(GpuKind::TextureView, view.0);
+                views.extend(made.map(|made| made.object));
+            }
+        }
+    }
+    views
 }
 
 /// The level `pass` writes: its one colour attachment's mip level.
 fn level_written(pass: &RecordedPass) -> u32 {
-    match pass.attachments.as_slice() {
-        [attachment] => attachment.base_mip_level,
+    match pass.colors.as_slice() {
+        [attachment] => attachment.mip_level,
         attachments => panic!("a mip pass writes one attachment, not {attachments:?}"),
     }
 }
 
 /// Asserts every texture, view and bind group the device made was given back, and nothing was submitted.
-fn assert_nothing_left(device: &RecordingDevice, when: &str) {
-    let destroyed = device.destroyed();
-    for texture in device.textures() {
-        assert!(
-            destroyed.contains(&Destroyed::Texture(texture.id)),
-            "{when}: the texture {:?} is given back",
-            texture.id
-        );
+fn assert_nothing_left(gpu: &FakeGpu, when: &str) {
+    for kind in [GpuKind::Texture, GpuKind::TextureView, GpuKind::BindGroup] {
+        let left = gpu.alive_of(kind);
+        assert!(left.is_empty(), "{when}: each is given back: {left:?}");
     }
-    for view in device.views() {
-        assert!(
-            destroyed.contains(&Destroyed::View(view.view)),
-            "{when}: the view {:?} is given back",
-            view.view
-        );
-    }
-    for group in device.created_bind_groups() {
-        assert!(
-            destroyed.contains(&Destroyed::BindGroup(group.id)),
-            "{when}: the bind group {:?} is given back",
-            group.id
-        );
-    }
+    let submitted = gpu.submitted();
     assert!(
-        device.submitted().is_empty(),
-        "{when}: nothing is submitted: {:?}",
-        device.submitted()
+        submitted.is_empty(),
+        "{when}: nothing is submitted: {submitted:?}"
     );
 }
 
@@ -192,27 +184,34 @@ fn assert_nothing_left(device: &RecordingDevice, when: &str) {
 /// copy's view covers every level.
 #[test]
 fn a_texture_copy_holds_its_full_mip_chain() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
     let copy = made(
-        &device,
+        &gpu,
         &pipelines,
         &rgba8_texture(256, 256),
         TextureForm::Linear,
     );
 
-    let texture = texture_of(&device, &copy);
-    assert_eq!(texture.mip_level_count, 9, "log2(256) + 1 levels");
+    let made = gpu.find(GpuKind::Texture, copy.texture.0);
+    let Some(GpuObject::Texture {
+        mip_level_count,
+        usage,
+        ..
+    }) = made.map(|made| made.object)
+    else {
+        panic!("the device made the copy's texture");
+    };
+    assert_eq!(mip_level_count, 9, "log2(256) + 1 levels");
     assert!(
-        texture.usage.contains(
+        usage.contains(
             TextureUsage::TEXTURE_BINDING
                 | TextureUsage::COPY_DST
                 | TextureUsage::RENDER_ATTACHMENT
         ),
-        "the texture is sampled, written and rendered to: {:?}",
-        texture.usage
+        "the texture is sampled, written and rendered to: {usage:?}"
     );
-    let passes = chain_of(&device, &copy);
+    let passes = chain_of(&gpu, &copy);
     assert_eq!(passes.len(), 8, "one pass per level after the first");
     for (level, pass) in (1..).zip(&passes) {
         assert_eq!(
@@ -220,28 +219,33 @@ fn a_texture_copy_holds_its_full_mip_chain() {
             level,
             "pass {level} writes level {level}"
         );
-        let read = views_read_in(&device, pass);
-        let [source] = read.as_slice() else {
+        let read = views_read_in(&gpu, pass);
+        let [GpuObject::TextureView {
+            texture,
+            base_mip_level,
+            mip_level_count,
+            ..
+        }] = read.as_slice()
+        else {
             panic!("pass {level} reads one view: {read:?}");
         };
         assert_eq!(
-            (
-                source.texture,
-                source.base_mip_level,
-                source.mip_level_count
-            ),
+            (*texture, *base_mip_level, *mip_level_count),
             (copy.texture, level - 1, Some(1)),
             "pass {level} reads level {} of the texture alone",
             level - 1
         );
+        let draws: Vec<_> = (pass.draws.iter())
+            .map(|draw| (draw.vertices.clone(), draw.instances.clone()))
+            .collect();
         assert_eq!(
-            pass.draws,
+            draws,
             vec![(0..3, 0..1)],
             "pass {level} draws one full-screen triangle"
         );
     }
     let layouts = pipelines.inline_layouts();
-    let [(_, entries)] = layouts.as_slice() else {
+    let [InlineLayout { entries, .. }] = layouts.as_slice() else {
         panic!("the chain binds its source on one layout: {layouts:?}");
     };
     let [entry] = entries.as_slice() else {
@@ -260,9 +264,18 @@ fn a_texture_copy_holds_its_full_mip_chain() {
             ),
         "the source is one unfiltered 2D float texture at 0, read by the fragment stage: {entry:?}"
     );
-    let whole = device.view(copy.view).expect("the copy's view was made");
+    let whole = gpu.find(GpuKind::TextureView, copy.view.0);
+    let Some(GpuObject::TextureView {
+        texture,
+        base_mip_level,
+        mip_level_count,
+        ..
+    }) = whole.map(|made| made.object)
+    else {
+        panic!("the copy's view was made");
+    };
     assert_eq!(
-        (whole.texture, whole.base_mip_level, whole.mip_level_count),
+        (texture, base_mip_level, mip_level_count),
         (copy.texture, 0, None),
         "the copy's view covers every level"
     );
@@ -274,19 +287,14 @@ fn a_texture_copy_holds_its_full_mip_chain() {
 /// or submitted.
 #[test]
 fn a_one_pixel_texture_has_one_level() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
-    let copy = made(
-        &device,
-        &pipelines,
-        &rgba8_texture(1, 1),
-        TextureForm::Linear,
-    );
+    let copy = made(&gpu, &pipelines, &rgba8_texture(1, 1), TextureForm::Linear);
 
-    assert_eq!(texture_of(&device, &copy).mip_level_count, 1);
-    assert!(device.passes().is_empty(), "no pass: {:?}", device.passes());
-    assert_eq!(device.encoders(), 0, "no encoder is made");
-    assert!(device.submitted().is_empty(), "nothing is submitted");
+    assert_eq!(levels_of(&gpu, &copy), 1);
+    assert!(gpu.passes().is_empty(), "no pass: {:?}", gpu.passes());
+    assert!(gpu.opened().is_empty(), "no encoder is made");
+    assert!(gpu.submitted().is_empty(), "nothing is submitted");
 }
 
 /// **A non-square texture halves down to one pixel.**
@@ -295,17 +303,17 @@ fn a_one_pixel_texture_has_one_level() {
 /// pixel while the long one goes on halving, and the last pass writes level 8.
 #[test]
 fn a_non_square_texture_halves_down_to_one_pixel() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
     let copy = made(
-        &device,
+        &gpu,
         &pipelines,
         &rgba8_texture(300, 20),
         TextureForm::Linear,
     );
 
-    assert_eq!(texture_of(&device, &copy).mip_level_count, 9);
-    let passes = chain_of(&device, &copy);
+    assert_eq!(levels_of(&gpu, &copy), 9);
+    let passes = chain_of(&gpu, &copy);
     assert_eq!(passes.len(), 8, "one pass per level after the first");
     assert_eq!(
         passes.last().map(level_written),
@@ -321,75 +329,61 @@ fn a_non_square_texture_halves_down_to_one_pixel() {
 /// after that submission; the copy's own view and its texture stay.
 #[test]
 fn the_mip_passes_are_submitted_once_before_the_make_returns() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
-    let copy = made(
-        &device,
-        &pipelines,
-        &rgba8_texture(8, 8),
-        TextureForm::Linear,
-    );
+    let copy = made(&gpu, &pipelines, &rgba8_texture(8, 8), TextureForm::Linear);
 
-    assert_eq!(device.encoders(), 1, "one encoder for every level");
-    let passes = chain_of(&device, &copy);
+    let opened = gpu.opened();
+    let [buffer] = opened.as_slice() else {
+        panic!("one encoder for every level: {opened:?}");
+    };
+    let passes = chain_of(&gpu, &copy);
     assert_eq!(passes.len(), 3, "the premise: 8 × 8 has 4 levels");
     assert!(
-        passes.iter().all(|pass| pass.encoder == 0),
+        passes.iter().all(|pass| pass.buffer == *buffer),
         "every level is recorded on the one encoder"
     );
-    let finished = device.finished();
-    let [(0, buffer)] = finished.as_slice() else {
-        panic!("the encoder is finished once: {finished:?}");
-    };
     assert_eq!(
-        device.submitted(),
+        gpu.finished(),
+        vec![*buffer],
+        "the encoder is finished once"
+    );
+    assert_eq!(
+        gpu.submitted(),
         vec![*buffer],
         "its command buffer is submitted once, by the time the make returns"
     );
-    let calls = device.calls();
-    let submitted_at = calls
-        .iter()
-        .position(|call| *call == Call::Submit(*buffer))
+    let events = gpu.events();
+    let submitted_at = (events.iter())
+        .position(|event| matches!(event, Event::Submitted(submitted) if submitted == buffer))
         .expect("the submission is recorded");
-    let given_back_after_the_submission = |what: Destroyed| {
-        calls
-            .iter()
-            .position(|call| *call == Call::Destroy(what))
+    let given_back_after_the_submission = |kind: GpuKind, id: usize| {
+        (events.iter())
+            .position(|event| matches!(event, Event::Destroyed(k, i) if (*k, *i) == (kind, id)))
             .is_some_and(|at| at > submitted_at)
     };
-    let level_views: Vec<CreatedView> = device
-        .views()
-        .into_iter()
-        .filter(|view| view.view != copy.view)
-        .collect();
+    let mut level_views = gpu.made_of(GpuKind::TextureView);
+    level_views.retain(|view| view.id != copy.view.0);
     assert!(
         !level_views.is_empty(),
         "the premise: the passes read views of single levels"
     );
-    for view in &level_views {
-        assert!(
-            given_back_after_the_submission(Destroyed::View(view.view)),
-            "the view of level {} is given back after the submission: {calls:?}",
-            view.base_mip_level
-        );
-    }
-    let groups = device.created_bind_groups();
+    let groups = gpu.made_of(GpuKind::BindGroup);
     assert!(
         !groups.is_empty(),
         "the premise: the passes bind their source"
     );
-    for group in &groups {
+    for made in level_views.iter().chain(&groups) {
         assert!(
-            given_back_after_the_submission(Destroyed::BindGroup(group.id)),
-            "the bind group {:?} is given back after the submission: {calls:?}",
-            group.id
+            given_back_after_the_submission(made.kind(), made.id),
+            "{made:?} is given back after the submission: {events:?}"
         );
     }
-    let destroyed = device.destroyed();
     assert!(
-        !destroyed.contains(&Destroyed::View(copy.view))
-            && !destroyed.contains(&Destroyed::Texture(copy.texture)),
-        "the copy's view and texture stay: {destroyed:?}"
+        !gpu.is_destroyed(GpuKind::TextureView, copy.view.0)
+            && !gpu.is_destroyed(GpuKind::Texture, copy.texture.0),
+        "the copy's view and texture stay: {:?}",
+        gpu.destroyed()
     );
 }
 
@@ -414,13 +408,10 @@ fn each_form_of_a_texture_is_a_copy_of_its_own() {
     assert_eq!(TextureForm::Normal.label(), "normal");
     for (runtime, case) in [
         (
-            runtime_on(RecordingDevice::default()),
+            runtime_on(&with_view_formats()),
             "a device with view formats",
         ),
-        (
-            runtime_on(RecordingDevice::without_view_formats()),
-            "a device without view formats",
-        ),
+        (runtime_on(&FakeGpu::new()), "a device without view formats"),
         (Runtime::default(), "no device"),
     ] {
         for &form in TextureForm::ALL {
@@ -432,14 +423,11 @@ fn each_form_of_a_texture_is_a_copy_of_its_own() {
         }
     }
 
-    for (device, case) in [
-        (RecordingDevice::default(), "a device with view formats"),
-        (
-            RecordingDevice::without_view_formats(),
-            "a device without view formats",
-        ),
+    for (gpu, case) in [
+        (with_view_formats(), "a device with view formats"),
+        (FakeGpu::new(), "a device without view formats"),
     ] {
-        let pipelines = RecordingPipelines::default();
+        let pipelines = FakePipelines::default();
         let source = rgba8_texture(4, 4);
         let expected = [
             (TextureForm::Linear, TextureFormat::Rgba8Unorm),
@@ -447,36 +435,41 @@ fn each_form_of_a_texture_is_a_copy_of_its_own() {
             (TextureForm::Normal, TextureFormat::Rgba8Unorm),
         ];
 
-        let copies = expected.map(|(form, _)| made(&device, &pipelines, &source, form));
+        let copies = expected.map(|(form, _)| made(&gpu, &pipelines, &source, form));
 
+        let textures = gpu.made_of(GpuKind::Texture);
         assert_eq!(
-            device.textures().len(),
+            textures.len(),
             3,
-            "{case}: an upload per form: {:?}",
-            device.textures()
+            "{case}: an upload per form: {textures:?}"
         );
-        for ((form, format), copy) in expected.iter().zip(&copies) {
-            let texture = texture_of(&device, copy);
+        for ((form, wanted), copy) in expected.iter().zip(&copies) {
+            let made = gpu.find(GpuKind::Texture, copy.texture.0);
+            let Some(GpuObject::Texture {
+                format,
+                mip_level_count,
+                view_formats,
+                ..
+            }) = made.map(|made| made.object)
+            else {
+                panic!("{case}: the device made the {form:?} copy's texture");
+            };
+            assert_eq!(format, *wanted, "{case}: the {form:?} form's upload");
             assert_eq!(
-                texture.format, *format,
-                "{case}: the {form:?} form's upload"
-            );
-            assert_eq!(
-                copy.format, *format,
+                copy.format, *wanted,
                 "{case}: the {form:?} copy records its upload's format"
             );
             assert!(
-                texture.view_formats.is_empty(),
-                "{case}: the {form:?} upload asks for no view format: {:?}",
-                texture.view_formats
+                view_formats.is_empty(),
+                "{case}: the {form:?} upload asks for no view format: {view_formats:?}"
             );
             assert_eq!(
-                device.texture_of_view(copy.view),
+                texture_of_view(&gpu, copy.view),
                 Some(copy.texture),
                 "{case}: the {form:?} copy's view is of its own upload"
             );
             assert_eq!(
-                (texture.mip_level_count, chain_of(&device, copy).len()),
+                (mip_level_count, chain_of(&gpu, copy).len()),
                 (3, 2),
                 "{case}: the {form:?} copy holds its own chain"
             );
@@ -490,13 +483,13 @@ fn each_form_of_a_texture_is_a_copy_of_its_own() {
 /// target, so the hardware decodes, filters in linear light and encodes.
 #[test]
 fn a_colour_texture_is_downsampled_by_the_colour_entry_in_its_own_format() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
-    let copy = made(&device, &pipelines, &rgba8_texture(4, 4), TextureForm::Srgb);
+    let copy = made(&gpu, &pipelines, &rgba8_texture(4, 4), TextureForm::Srgb);
 
     let given = pipelines.pipelines();
     assert!(!given.is_empty(), "the chain asks for its pipeline");
-    for (spec, _) in &given {
+    for (_, spec) in &given {
         assert_eq!(spec.shader, MIP_DOWNSAMPLE);
         assert_eq!(spec.fs_entry, Some("fs_mip"), "the colour entry");
         assert_eq!(
@@ -505,8 +498,8 @@ fn a_colour_texture_is_downsampled_by_the_colour_entry_in_its_own_format() {
             "drawn into the sRGB form's own format"
         );
     }
-    let ids: Vec<_> = given.iter().map(|(_, id)| *id).collect();
-    for pass in chain_of(&device, &copy) {
+    let ids: Vec<_> = given.iter().map(|(id, _)| *id).collect();
+    for pass in chain_of(&gpu, &copy) {
         assert!(
             !pass.pipelines.is_empty() && pass.pipelines.iter().all(|id| ids.contains(id)),
             "each pass draws with the colour pipeline: {pass:?}"
@@ -521,18 +514,13 @@ fn a_colour_texture_is_downsampled_by_the_colour_entry_in_its_own_format() {
 /// by the plain `fs_mip`.
 #[test]
 fn a_normal_map_is_downsampled_by_the_normal_entry() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
-    let copy = made(
-        &device,
-        &pipelines,
-        &rgba8_texture(4, 4),
-        TextureForm::Normal,
-    );
+    let copy = made(&gpu, &pipelines, &rgba8_texture(4, 4), TextureForm::Normal);
 
     let given = pipelines.pipelines();
     assert!(!given.is_empty(), "the chain asks for its pipeline");
-    for (spec, _) in &given {
+    for (_, spec) in &given {
         assert_eq!(spec.shader, MIP_DOWNSAMPLE);
         assert_eq!(spec.fs_entry, Some("fs_mip_normal"), "the normal entry");
         assert_eq!(
@@ -541,21 +529,21 @@ fn a_normal_map_is_downsampled_by_the_normal_entry() {
             "drawn into the normal form's own format"
         );
     }
-    let ids: Vec<_> = given.iter().map(|(_, id)| *id).collect();
-    for pass in chain_of(&device, &copy) {
+    let ids: Vec<_> = given.iter().map(|(id, _)| *id).collect();
+    for pass in chain_of(&gpu, &copy) {
         assert!(
             !pass.pipelines.is_empty() && pass.pipelines.iter().all(|id| ids.contains(id)),
             "each pass draws with the normal pipeline: {pass:?}"
         );
     }
 
-    let linear = RecordingPipelines::default();
-    made(&device, &linear, &rgba8_texture(4, 4), TextureForm::Linear);
+    let linear = FakePipelines::default();
+    made(&gpu, &linear, &rgba8_texture(4, 4), TextureForm::Linear);
     assert!(
         linear
             .pipelines()
             .iter()
-            .all(|(spec, _)| spec.fs_entry == Some("fs_mip")),
+            .all(|(_, spec)| spec.fs_entry == Some("fs_mip")),
         "the linear form is drawn by the plain entry: {:?}",
         linear.pipelines()
     );
@@ -567,17 +555,21 @@ fn a_normal_map_is_downsampled_by_the_normal_entry() {
 /// source's own format.
 #[test]
 fn an_srgb_copy_keeps_a_format_with_no_srgb_twin() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
 
     let srgb = made(
-        &device,
+        &gpu,
         &pipelines,
         &texture_sized(TextureFormat::Rgba16Float, 2, 1),
         TextureForm::Srgb,
     );
 
+    let made = gpu.find(GpuKind::Texture, srgb.texture.0);
+    let Some(GpuObject::Texture { format, .. }) = made.map(|made| made.object) else {
+        panic!("the device made the copy's texture");
+    };
     assert_eq!(
-        texture_of(&device, &srgb).format,
+        format,
         TextureFormat::Rgba16Float,
         "uploaded in the source's format"
     );
@@ -597,19 +589,22 @@ fn an_srgb_copy_keeps_a_format_with_no_srgb_twin() {
 #[test]
 fn releasing_each_form_gives_back_its_view_and_its_texture() {
     for &form in TextureForm::ALL {
-        let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
-        let copy = made(&device, &pipelines, &rgba8_texture(4, 4), form);
-        let before = device.destroyed().len();
+        let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
+        let copy = made(&gpu, &pipelines, &rgba8_texture(4, 4), form);
+        let before = gpu.destroyed().len();
 
         let mut reach = TextureReach {
-            device: &device,
+            device: &gpu,
             pipelines: &pipelines,
         };
         TextureOnGpu::release(&copy, &mut reach);
 
         assert_eq!(
-            device.destroyed().split_off(before),
-            vec![Destroyed::View(copy.view), Destroyed::Texture(copy.texture)],
+            gpu.destroyed().split_off(before),
+            vec![
+                (GpuKind::TextureView, copy.view.0),
+                (GpuKind::Texture, copy.texture.0)
+            ],
             "the {form:?} copy gives back its view and its texture"
         );
     }
@@ -623,45 +618,35 @@ fn releasing_each_form_gives_back_its_view_and_its_texture() {
 /// run, and an upload kept on each refusal would pile up on the device.
 #[test]
 fn a_texture_whose_pixels_are_refused_gives_its_upload_back() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
-    device.refuse_texture_writes(true);
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
+    gpu.refuse_when(|ask| matches!(ask, Ask::WriteTexture(_)));
 
-    let made = make_on(
-        &device,
-        &pipelines,
-        &rgba8_texture(2, 1),
-        TextureForm::Linear,
-    );
+    let made = make_on(&gpu, &pipelines, &rgba8_texture(2, 1), TextureForm::Linear);
 
     assert!(made.is_err(), "the refused write refuses the copy");
     assert_eq!(
-        device.textures().len(),
+        gpu.made_of(GpuKind::Texture).len(),
         1,
         "the premise: the texture was made"
     );
-    assert_nothing_left(&device, "a refused write");
+    assert_nothing_left(&gpu, "a refused write");
 }
 
 /// **A texture whose views are refused gives its upload back.**
 #[test]
 fn a_texture_whose_view_is_refused_gives_its_upload_back() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
-    device.refuse_views(true);
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
+    gpu.refuse_when(|ask| ask.makes(&[GpuKind::TextureView]));
 
-    let made = make_on(
-        &device,
-        &pipelines,
-        &rgba8_texture(2, 1),
-        TextureForm::Linear,
-    );
+    let made = make_on(&gpu, &pipelines, &rgba8_texture(2, 1), TextureForm::Linear);
 
     assert!(made.is_err(), "the refused view refuses the copy");
     assert_eq!(
-        device.textures().len(),
+        gpu.made_of(GpuKind::Texture).len(),
         1,
         "the premise: the texture was made"
     );
-    assert_nothing_left(&device, "a refused view");
+    assert_nothing_left(&gpu, "a refused view");
 }
 
 /// **A refused mip pass refuses the copy and frees what it made.**
@@ -671,11 +656,13 @@ fn a_texture_whose_view_is_refused_gives_its_upload_back() {
 /// made are given back, and nothing is submitted.
 #[test]
 fn a_refused_mip_pass_refuses_the_copy_and_frees_what_it_made() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
-    device.refuse_pass_writing(3);
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
+    gpu.refuse_when(
+        |ask| matches!(ask, Ask::Pass(pass) if pass.colors.iter().any(|color| color.mip_level == 3)),
+    );
 
     let made = make_on(
-        &device,
+        &gpu,
         &pipelines,
         &rgba8_texture(256, 256),
         TextureForm::Linear,
@@ -683,15 +670,15 @@ fn a_refused_mip_pass_refuses_the_copy_and_frees_what_it_made() {
 
     assert!(made.is_err(), "the refused pass refuses the copy");
     assert_eq!(
-        device.textures().len(),
+        gpu.made_of(GpuKind::Texture).len(),
         1,
         "the premise: the texture was made"
     );
     assert!(
-        device.passes().iter().any(|pass| level_written(pass) == 2),
+        gpu.passes().iter().any(|pass| level_written(pass) == 2),
         "the premise: the levels before the refused one were recorded"
     );
-    assert_nothing_left(&device, "a refused mip pass");
+    assert_nothing_left(&gpu, "a refused mip pass");
 }
 
 /// **A refused mip pipeline refuses the copy and frees the texture.**
@@ -700,21 +687,16 @@ fn a_refused_mip_pass_refuses_the_copy_and_frees_what_it_made() {
 /// and whatever it made is given back, the texture first of all.
 #[test]
 fn a_refused_mip_pipeline_refuses_the_copy_and_frees_the_texture() {
-    let (device, pipelines) = (RecordingDevice::default(), RecordingPipelines::default());
-    pipelines.refuse_pipelines(true);
+    let (gpu, pipelines) = (FakeGpu::new(), FakePipelines::default());
+    pipelines.refuse(MIP_DOWNSAMPLE);
 
-    let made = make_on(
-        &device,
-        &pipelines,
-        &rgba8_texture(4, 4),
-        TextureForm::Linear,
-    );
+    let made = make_on(&gpu, &pipelines, &rgba8_texture(4, 4), TextureForm::Linear);
 
     assert!(made.is_err(), "the refused pipeline refuses the copy");
     assert_eq!(
-        device.textures().len(),
+        gpu.made_of(GpuKind::Texture).len(),
         1,
         "the premise: the texture was made"
     );
-    assert_nothing_left(&device, "a refused mip pipeline");
+    assert_nothing_left(&gpu, "a refused mip pipeline");
 }

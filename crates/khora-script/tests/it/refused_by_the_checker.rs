@@ -21,62 +21,9 @@
 //! - `new T(…)`, which the language does not have yet.
 //! - A struct field default of the wrong type.
 
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Diagnostic, Host};
-
-/// What the checker says about `source`, which must lex and parse.
-fn diagnostics(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module).diagnostics
-}
-
-/// The errors among `source`'s diagnostics.
-fn errors(source: &str) -> Vec<Diagnostic> {
-    diagnostics(source)
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// Asserts the checker rejects `source` with an error containing `fragment`.
-fn assert_rejected(source: &str, fragment: &str) {
-    let found = errors(source);
-    assert!(
-        found.iter().any(|d| d.message.contains(fragment)),
-        "expected an error containing {fragment:?} for\n{source}\ngot {found:?}"
-    );
-}
-
-/// Asserts the checker accepts `source`.
-fn assert_accepted(source: &str) {
-    let found = errors(source);
-    assert!(
-        found.is_empty(),
-        "expected\n{source}\nto check, got {found:?}"
-    );
-}
-
-/// Compiles `source`, which must check and compile without an error.
-fn build(source: &str) -> Program {
-    assert_accepted(source);
-    let parsed = parse(lex(source).tokens);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs the free function `function` of `program` to completion.
-fn run(program: &Program, function: &str, args: &[Value]) -> Value {
-    let mut machine = Machine::new(program, function, args)
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    match machine.run(program, &mut Host::new(), u64::MAX) {
-        Run::Completed => machine.result(),
-        other => panic!("`{function}` did not complete: {other:?}"),
-    }
-}
+use crate::support::{assert_all_refused_saying, build, check_errors, checked, run};
+use khora_script::vm::Value;
+use khora_script::Diagnostic;
 
 // ─── Every path returns ─────────────────────────────────────────────────────
 
@@ -114,22 +61,22 @@ fn a_function_must_return_on_every_path() {
         ),
     ];
     for (source, name) in refused {
-        assert_rejected(
+        assert_all_refused_saying(&[(
             source,
-            &format!("`{name}` does not return a value on every path"),
-        );
+            &[&format!("`{name}` does not return a value on every path")],
+        )]);
     }
 
     // An operator is held to the same rule.
-    assert_rejected(
+    assert_all_refused_saying(&[(
         "struct Health {
              int current;
              static Health operator -(Health h, int damage) {
                  if (damage > 0) { return h; }
              }
          }",
-        "does not return a value on every path",
-    );
+        &["does not return a value on every path"],
+    )]);
 
     // What returns on every path is accepted, and returns what it says.
     let program = build(
@@ -151,7 +98,7 @@ fn a_function_must_return_on_every_path() {
     assert_eq!(run(&program, "Nested", &[]), Value::Int(4));
     assert_eq!(run(&program, "Looped", &[Value::Int(3)]), Value::Int(0));
 
-    assert_accepted(
+    build(
         "struct Health {
              int current;
              static Health operator -(Health h, int damage) {
@@ -185,7 +132,7 @@ fn a_void_function_may_end_anywhere() {
          event Hit(int n);",
     ];
     for source in sources {
-        let found = diagnostics(source);
+        let found = checked(source);
         assert!(
             !found
                 .iter()
@@ -207,7 +154,7 @@ fn a_component_read_through_a_field_is_reported() {
         "behavior Guard { void Update(float dt) { float h = this.Health.value; } }",
         "fn float F(Entity e) { return e.Health.value; }",
     ] {
-        let found = errors(source);
+        let found = check_errors(source);
         let reported: Vec<&Diagnostic> = found
             .iter()
             .filter(|d| d.message.contains("an entity has no field `Health`"))
@@ -230,13 +177,13 @@ fn a_component_read_through_a_field_is_reported() {
         assert_eq!(found.len(), 1, "one mistake, one message: {found:?}");
     }
 
-    assert_rejected(
+    assert_all_refused_saying(&[(
         "behavior Guard {
              int health = 100;
              int Probe() { return this.health; }
          }",
-        "`health` is a field of `Guard`: name it directly",
-    );
+        &["`health` is a field of `Guard`: name it directly"],
+    )]);
 }
 
 // ─── `new` ──────────────────────────────────────────────────────────────────
@@ -246,7 +193,7 @@ fn a_component_read_through_a_field_is_reported() {
 /// mistakes.
 #[test]
 fn new_is_rejected_until_it_exists() {
-    let found = errors("fn void F() { var v = new Vec3(1.0, 2.0, 3.0); }");
+    let found = check_errors("fn void F() { var v = new Vec3(1.0, 2.0, 3.0); }");
     assert!(
         found
             .iter()
@@ -255,15 +202,15 @@ fn new_is_rejected_until_it_exists() {
     );
     assert_eq!(found.len(), 1, "one mistake, one message: {found:?}");
 
-    assert_rejected(
+    assert_all_refused_saying(&[(
         "struct Loot { int value; }
          fn void F() { var l = new Loot(); }",
-        "`new` is not supported yet",
-    );
+        &["`new` is not supported yet"],
+    )]);
 
     let with_a_bad_argument = "fn void F() { var v = new Vec3(missing, 1.0, 2.0); }";
-    assert_rejected(with_a_bad_argument, "`new` is not supported yet");
-    assert_rejected(with_a_bad_argument, "`missing` is not declared");
+    assert_all_refused_saying(&[(with_a_bad_argument, &["`new` is not supported yet"])]);
+    assert_all_refused_saying(&[(with_a_bad_argument, &["`missing` is not declared"])]);
 }
 
 // ─── Struct field defaults ──────────────────────────────────────────────────
@@ -273,24 +220,24 @@ fn new_is_rejected_until_it_exists() {
 /// instance yet, so it may read nothing: neither another field nor `this`.
 #[test]
 fn a_struct_field_default_is_type_checked() {
-    assert_rejected(
+    assert_all_refused_saying(&[(
         r#"struct S { int a = "text"; }
            fn int F() { return 1; }"#,
-        "expected `int`, found `string`",
-    );
-    assert_rejected(
+        &["expected `int`, found `string`"],
+    )]);
+    assert_all_refused_saying(&[(
         "struct S { Duration pause = 2.0; }",
-        "expected `Duration`, found `float`",
-    );
+        &["expected `Duration`, found `float`"],
+    )]);
 
     let both = r#"struct S { int a = "x"; bool b = 3; }"#;
-    assert_rejected(both, "expected `int`, found `string`");
-    assert_rejected(both, "expected `bool`, found `int`");
+    assert_all_refused_saying(&[(both, &["expected `int`, found `string`"])]);
+    assert_all_refused_saying(&[(both, &["expected `bool`, found `int`"])]);
 
     // A default is a constant, so one that reads a name is refused — for
     // naming what it cannot read, or for not being a constant.
     let reads_a_field = "struct S { int a = 1; int b = a; }";
-    let found = errors(reads_a_field);
+    let found = check_errors(reads_a_field);
     assert!(
         found
             .iter()
@@ -299,7 +246,7 @@ fn a_struct_field_default_is_type_checked() {
     );
 
     let reads_this = "struct S { Entity owner = this; }";
-    let found = errors(reads_this);
+    let found = check_errors(reads_this);
     assert!(
         found.iter().any(|d| {
             d.message
@@ -309,7 +256,7 @@ fn a_struct_field_default_is_type_checked() {
         "a default reading `this` is refused: got {found:?}"
     );
 
-    assert_accepted(
+    build(
         r#"struct S {
                int a = 5;
                float b = 0.5;

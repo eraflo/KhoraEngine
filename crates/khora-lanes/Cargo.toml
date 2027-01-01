@@ -30,6 +30,7 @@ ron = "0.12.0"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
 # A suspended sequence is saved with the scene, so its round trip is tested.
 serde_json = { workspace = true }
 

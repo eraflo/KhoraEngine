@@ -23,16 +23,16 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
+use crate::families::{agent_of, run_once};
 use khora_agents::lane_agent::LaneAgent;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::event::Channel;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::platform::{input_channel, InputBinding, InputEvent, InputMap, KeyCode};
 use khora_core::script::WorldCommand;
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::ecs::{TickPhase, World};
 use khora_data::flow::{ScriptFlow, ScriptInstance, ScriptProgram, ScriptView};
 use khora_script::reload::ScriptReload;
@@ -126,17 +126,7 @@ fn run_one_frame(
     let mut deck = OutputDeck::new();
     // What the engine handed over is taken in first, as the boundary does.
     crate::families::script::script_intake::run_intake(runtime);
-    let permit = agent.contention();
-    {
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(agent, &mut ctx);
-    }
+    run_once(agent, runtime, &bus, &mut deck);
     deck.take::<khora_core::script::CommandBuffer>()
         .as_slice()
         .to_vec()
@@ -156,22 +146,14 @@ fn wired() -> (Arc<Runtime>, Channel<InputEvent>, LaneAgent) {
         },
     );
 
-    let mut runtime = Runtime::default();
     // The scripting world, as `EngineBuilder` registers it. The agent
     // holds a handle to it, not the thing.
-    runtime
-        .services
-        .insert(std::sync::Arc::new(std::sync::Mutex::new(
-            khora_lanes::script::ScriptRuntime::new(),
-        ))
-            as std::sync::Arc<
-                std::sync::Mutex<khora_lanes::script::ScriptRuntime>,
-            >);
+    let mut runtime = runtime_with(&Arc::default());
     runtime.resources.insert(events.clone());
     runtime.resources.insert(Arc::new(Mutex::new(map)));
     runtime.resources.insert(reloads);
 
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     crate::protocol::pin_with(
         &mut agent,
         StrategyId::Balanced,

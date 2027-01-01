@@ -22,10 +22,12 @@ use std::sync::Arc;
 use khora_core::lane::erased::RunOutcome;
 use khora_core::math::{Vec2, Vec4};
 
+use khora_testkit::{GpuKind, LANE_OWNED};
+
 use super::fixtures::{
-    assert_everything_released, glyph_text, Glyphs, GpuKind, Ledger, Scene, Ui, OLD_CAPACITY,
-    RESIDENT_GLYPHS, UI_SHADER, UI_TEXT_SHADER,
+    glyph_text, Glyphs, Scene, Ui, OLD_CAPACITY, RESIDENT_GLYPHS, UI_SHADER, UI_TEXT_SHADER,
 };
+use crate::gpu_checks::{assert_everything_released, bytes_held};
 
 /// How many objects a whole build of the lane asks the device for, over a
 /// node and a resident text: the atlas bind group, the glyphs' storage and
@@ -33,7 +35,7 @@ use super::fixtures::{
 fn objects_of_a_build() -> usize {
     let mut ui = Ui::new();
     ui.record(&Scene::new().with_resident_text()).recorded();
-    ui.device.asked()
+    ui.device.asked(&LANE_OWNED)
 }
 
 /// **A refusal halfway through the UI's build leaks nothing.** For every
@@ -47,7 +49,8 @@ fn a_refusal_halfway_through_the_ui_build_leaks_nothing() {
     assert!(steps > 1, "a build makes several objects: {steps}");
 
     for refused in 1..=steps {
-        let mut ui = Ui::on(Ledger::refusing_the(refused));
+        let mut ui = Ui::new();
+        ui.device.refuse_the(refused, &LANE_OWNED);
         let scene = Scene::new().with_resident_text();
 
         let failed = ui.record(&scene);
@@ -58,7 +61,7 @@ fn a_refusal_halfway_through_the_ui_build_leaks_nothing() {
         );
         assert!(failed.pass.is_none(), "a failed frame commits no pass");
 
-        ui.device.stop_refusing();
+        ui.device.refuse_nothing();
         ui.record(&scene).recorded();
         assert!(
             !ui.device.passes().is_empty(),
@@ -91,7 +94,7 @@ fn a_refused_ui_pipeline_keeps_the_buffers_for_the_retry() {
 
     ui.record(&scene).failed();
     ui.record(&scene).failed();
-    ui.pipelines.stop_refusing();
+    ui.pipelines.refuse_nothing();
     ui.record(&scene).recorded();
 
     let made = ui.device.made_of(GpuKind::Buffer);
@@ -102,7 +105,7 @@ fn a_refused_ui_pipeline_keeps_the_buffers_for_the_retry() {
     );
     let built = ui.pipelines.of(UI_SHADER);
     assert_eq!(built.len(), 1, "built once it is allowed");
-    assert_eq!(ui.quad_pass(0).pipelines, [built[0].id]);
+    assert_eq!(ui.quad_pass(0).pipelines, [built[0].0]);
     ui.shut_down();
     assert_everything_released(&ui.device);
 }
@@ -135,25 +138,26 @@ fn a_refused_glyph_storage_growth_fails_the_frame_and_the_next_draws_every_glyph
     let build = {
         let mut ui = Ui::new();
         ui.record(&few).recorded();
-        ui.device.asked()
+        ui.device.asked(&LANE_OWNED)
     };
     let many = many_resident_glyphs(MANY);
-    let mut ui = Ui::on(Ledger::refusing_the(build + 1));
+    let mut ui = Ui::new();
+    ui.device.refuse_the(build + 1, &LANE_OWNED);
     ui.record(&few).recorded();
 
     ui.record(&many).failed();
     assert_eq!(
         ui.quoted_memory(),
-        ui.device.live_bytes(),
+        bytes_held(&ui.device),
         "the level quotes what the lane holds after the refusal: {:?}",
-        ui.device.live_buffers()
+        ui.device.alive_of(GpuKind::Buffer)
     );
 
     ui.record(&many).recorded();
     assert_eq!(ui.last_glyphs().len(), MANY, "every glyph is drawn");
     assert_eq!(
         ui.quoted_memory(),
-        ui.device.live_bytes(),
+        bytes_held(&ui.device),
         "the level quotes the grown glyph storage"
     );
     ui.shut_down();
@@ -171,10 +175,11 @@ fn a_refused_glyph_bind_group_fails_the_frame_and_the_next_binds_the_new_view() 
     let build = {
         let mut ui = Ui::new();
         ui.record(&first).recorded();
-        ui.device.asked()
+        ui.device.asked(&LANE_OWNED)
     };
     let moved = Scene::new().with_resident_text();
-    let mut ui = Ui::on(Ledger::refusing_the(build + 1));
+    let mut ui = Ui::new();
+    ui.device.refuse_the(build + 1, &LANE_OWNED);
     ui.record(&first).recorded();
 
     ui.record(&moved).failed();
@@ -208,7 +213,7 @@ fn a_refused_glyph_pipeline_fails_the_frame_and_keeps_the_buffers_for_the_retry(
 
     ui.record(&scene).failed();
     ui.record(&scene).failed();
-    ui.pipelines.stop_refusing();
+    ui.pipelines.refuse_nothing();
     ui.record(&scene).recorded();
 
     assert_eq!(
@@ -220,7 +225,7 @@ fn a_refused_glyph_pipeline_fails_the_frame_and_keeps_the_buffers_for_the_retry(
     assert_eq!(built.len(), 1, "built once it is allowed: {built:?}");
     let draws = ui.glyph_draws();
     assert!(
-        !draws.is_empty() && draws.iter().all(|draw| draw.pipeline == Some(built[0].id)),
+        !draws.is_empty() && draws.iter().all(|draw| draw.pipeline == Some(built[0].0)),
         "the glyphs are drawn with it: {draws:?}"
     );
     ui.shut_down();

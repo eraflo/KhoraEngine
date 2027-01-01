@@ -14,16 +14,14 @@
 
 //! What a stamp spawn costs, and what its fingerprint names.
 
+use crate::support::{build_with_engine, function};
 use khora_script::vm::instruction::Instruction;
 
 use super::*;
 
 /// The fingerprint of function `name` of `main`, compiled.
 fn fingerprint(main: &str, name: &str) -> u64 {
-    build(main)
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .fingerprint
+    function(&build_with_engine(ENGINE, main), name).fingerprint
 }
 
 /// **A stamp spawn costs one and the fields its patches name**, as a plain

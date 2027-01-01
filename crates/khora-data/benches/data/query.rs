@@ -16,7 +16,7 @@ fn bench_queries(c: &mut Criterion) {
     world.register_component::<RenderTag>(SemanticDomain::Render);
 
     // Setup 10,000 entities
-    for i in 0..10_000 {
+    for i in 0..super::sized(10_000) as u32 {
         if i % 2 == 0 {
             // Native-ish (both in same page if we used a single domain,
             // but here transversal because they are in different domains)

@@ -24,44 +24,20 @@
 //!   runs; an `int` reaches a `float` parameter as a float.
 //! - `Touched` / `Separated` still carry `Entity other`.
 
+use crate::support::{build, field, instance, int_field, SUBJECT};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{ScriptEvent, ScriptValue, WorldCommand};
 use khora_script::arena::Persisted;
 use khora_script::dispatch::{deliver, handles, NotDelivered};
 use khora_script::native::Host;
 use khora_script::vm::Value;
-use khora_script::{compile_module, Diagnostic, MemoryLoader, Program};
-
-const MODULE: &str = "main.erg";
-
-/// `source` compiled the way a project compiles it — through the module
-/// pipeline, so the engine's events are in scope.
-fn build(source: &str) -> Program {
-    let result = compile_module(&MemoryLoader::new().with(MODULE, source), MODULE);
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{source}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn subject() -> EntityId {
-    EntityId {
-        index: 1,
-        generation: 1,
-    }
-}
-
-/// A fresh instance of `behavior`, running for the subject.
-fn host_of(program: &Program, behavior: &str) -> Host {
-    Host::new()
-        .with_fields(super::support::fresh_store(program, behavior))
-        .for_entity(subject())
-}
+use khora_script::Program;
 
 /// `name` raised at the subject, carrying `args`.
 fn event(name: &str, args: &[ScriptValue]) -> ScriptEvent {
     args.iter()
         .cloned()
-        .fold(ScriptEvent::new(subject(), name), ScriptEvent::with)
+        .fold(ScriptEvent::new(SUBJECT, name), ScriptEvent::with)
 }
 
 /// Delivers `event` to `behavior`, the subject being alive.
@@ -72,22 +48,6 @@ fn hand(
     event: &ScriptEvent,
 ) -> Result<khora_script::dispatch::Delivered, NotDelivered> {
     deliver(program, behavior, event, host, u64::MAX, |_| true)
-}
-
-/// Field `name` of `behavior`, as the store holds it.
-fn field(program: &Program, behavior: &str, host: &Host, name: &str) -> Option<Value> {
-    let slot = program
-        .layout(behavior)
-        .and_then(|layout| layout.slot_of(name))
-        .unwrap_or_else(|| panic!("`{name}` is a field of `{behavior}`"));
-    match host.fields.get(slot)? {
-        Persisted::Scalar(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn int(program: &Program, behavior: &str, host: &Host, name: &str) -> Option<i64> {
-    field(program, behavior, host, name).and_then(|value| value.as_int())
 }
 
 // ─── The handler that runs ──────────────────────────────────────────────────
@@ -119,7 +79,7 @@ behavior Guard {
 #[test]
 fn a_behaviors_own_handler_runs_in_a_state_that_declares_none() {
     let program = build(STATEFUL);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     hand(
         &program,
@@ -129,8 +89,8 @@ fn a_behaviors_own_handler_runs_in_a_state_that_declares_none() {
     )
     .expect("delivered in Patrol");
 
-    assert_eq!(int(&program, "Guard", &host, "health"), Some(90));
-    assert_eq!(int(&program, "Guard", &host, "fury"), Some(0));
+    assert_eq!(int_field(&program, "Guard", "health", &host), Some(90));
+    assert_eq!(int_field(&program, "Guard", "fury", &host), Some(0));
 }
 
 /// **The current state's handler runs instead of the behavior's own** for the
@@ -138,7 +98,7 @@ fn a_behaviors_own_handler_runs_in_a_state_that_declares_none() {
 #[test]
 fn a_states_handler_runs_instead_of_the_behaviors_own_for_the_same_event() {
     let program = build(STATEFUL);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
     hand(&program, "Guard", &mut host, &event("Alarm", &[])).expect("delivered");
     assert_eq!(
         khora_script::dispatch::current_state(&program, "Guard", &host),
@@ -155,12 +115,12 @@ fn a_states_handler_runs_instead_of_the_behaviors_own_for_the_same_event() {
     .expect("delivered in Chase");
 
     assert_eq!(
-        int(&program, "Guard", &host, "fury"),
+        int_field(&program, "Guard", "fury", &host),
         Some(5),
         "Chase's ran"
     );
     assert_eq!(
-        int(&program, "Guard", &host, "health"),
+        int_field(&program, "Guard", "health", &host),
         Some(100),
         "and the behavior's did not"
     );
@@ -174,7 +134,7 @@ fn a_program_read_back_from_its_serialized_form_delivers_the_same() {
     let written = build(STATEFUL);
     let text = serde_json::to_string(&written).expect("a program serializes");
     let program: Program = serde_json::from_str(&text).expect("and reads back");
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     hand(
         &program,
@@ -192,8 +152,8 @@ fn a_program_read_back_from_its_serialized_form_delivers_the_same() {
     )
     .expect("delivered in Chase");
 
-    assert_eq!(int(&program, "Guard", &host, "health"), Some(90));
-    assert_eq!(int(&program, "Guard", &host, "fury"), Some(5));
+    assert_eq!(int_field(&program, "Guard", "health", &host), Some(90));
+    assert_eq!(int_field(&program, "Guard", "fury", &host), Some(5));
 }
 
 // ─── Only events are delivered ──────────────────────────────────────────────
@@ -223,7 +183,7 @@ behavior Guard {
 fn counters(program: &Program, host: &Host) -> Vec<Option<i64>> {
     ["hurt", "spawned", "ticks", "farewells"]
         .iter()
-        .map(|name| int(program, "Guard", host, name))
+        .map(|name| int_field(program, "Guard", name, host))
         .collect()
 }
 
@@ -232,7 +192,7 @@ fn counters(program: &Program, host: &Host) -> Vec<Option<i64>> {
 #[test]
 fn an_event_named_like_a_method_does_not_run_the_method() {
     let program = build(MEMBERS);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
     let before = counters(&program, &host);
 
     let refused = hand(
@@ -255,7 +215,7 @@ fn an_event_named_like_a_method_does_not_run_the_method() {
 #[test]
 fn an_event_named_like_a_lifecycle_hook_does_not_run_the_hook() {
     let program = build(MEMBERS);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
     let before = counters(&program, &host);
 
     for raised in [
@@ -289,7 +249,7 @@ fn a_states_method_is_not_reached_by_an_event() {
         }
         "#,
     );
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     let refused = hand(
         &program,
@@ -303,7 +263,7 @@ fn a_states_method_is_not_reached_by_an_event() {
         matches!(refused, NotDelivered::NoHandler { .. }),
         "{refused:?}"
     );
-    assert_eq!(int(&program, "Guard", &host, "ticks"), Some(0));
+    assert_eq!(int_field(&program, "Guard", "ticks", &host), Some(0));
 }
 
 /// **A behavior does not handle its methods.** Asked what it handles, a guard
@@ -333,10 +293,10 @@ fn a_payload_of_the_wrong_kind_is_refused_as_a_mismatch() {
     for wrong in [
         ScriptValue::Float(2.5),
         ScriptValue::Str("ten".to_owned()),
-        ScriptValue::Entity(subject()),
+        ScriptValue::Entity(SUBJECT),
         ScriptValue::Bool(true),
     ] {
-        let mut host = host_of(&program, "Guard");
+        let mut host = instance(&program, "Guard");
         let kind = wrong.type_name();
         let refused = hand(&program, "Guard", &mut host, &event("Damaged", &[wrong]))
             .expect_err("`Damaged` declares an `int`");
@@ -351,7 +311,7 @@ fn a_payload_of_the_wrong_kind_is_refused_as_a_mismatch() {
             "the refusal names the event, its signature and what came: {said}"
         );
         assert_eq!(
-            int(&program, "Guard", &host, "health"),
+            int_field(&program, "Guard", "health", &host),
             Some(100),
             "the handler did not run for a {kind}"
         );
@@ -362,7 +322,7 @@ fn a_payload_of_the_wrong_kind_is_refused_as_a_mismatch() {
 #[test]
 fn a_payload_longer_than_the_declaration_is_refused_as_a_mismatch() {
     let program = build(MEMBERS);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     let refused = hand(
         &program,
@@ -376,7 +336,7 @@ fn a_payload_longer_than_the_declaration_is_refused_as_a_mismatch() {
         matches!(refused, NotDelivered::Mismatch { .. }),
         "{refused:?}"
     );
-    assert_eq!(int(&program, "Guard", &host, "health"), Some(100));
+    assert_eq!(int_field(&program, "Guard", "health", &host), Some(100));
 }
 
 /// **An `int` reaches a `float` parameter as a float** — widened at
@@ -393,7 +353,7 @@ fn an_int_reaches_a_float_parameter_as_a_float() {
         }
         "#,
     );
-    let mut host = host_of(&program, "Crate");
+    let mut host = instance(&program, "Crate");
 
     hand(
         &program,
@@ -404,8 +364,8 @@ fn an_int_reaches_a_float_parameter_as_a_float() {
     .expect("an int widens into a float");
 
     assert_eq!(
-        field(&program, "Crate", &host, "last"),
-        Some(Value::Float(3.0)),
+        field(&program, "Crate", "last", &host),
+        Some(&Persisted::Scalar(Value::Float(3.0))),
         "stored as the float the parameter declares"
     );
 }
@@ -424,7 +384,7 @@ fn a_float_reaches_a_duration_parameter() {
         }
         "#,
     );
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     hand(
         &program,
@@ -434,7 +394,7 @@ fn a_float_reaches_a_duration_parameter() {
     )
     .expect("a float is what a duration travels as");
 
-    assert_eq!(int(&program, "Guard", &host, "stuns"), Some(1));
+    assert_eq!(int_field(&program, "Guard", "stuns", &host), Some(1));
 }
 
 /// **A handler with no parameter list receives a payload that fits its
@@ -451,7 +411,7 @@ fn a_handler_without_parameters_receives_a_payload_that_fits() {
         }
         "#,
     );
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     hand(
         &program,
@@ -461,7 +421,7 @@ fn a_handler_without_parameters_receives_a_payload_that_fits() {
     )
     .expect("delivered");
 
-    assert_eq!(int(&program, "Guard", &host, "hits"), Some(1));
+    assert_eq!(int_field(&program, "Guard", "hits", &host), Some(1));
 }
 
 // ─── The engine's events ────────────────────────────────────────────────────
@@ -489,7 +449,7 @@ fn scaled(host: &Host, target: EntityId, value: f32) -> bool {
 #[test]
 fn separated_reaches_its_handler_with_the_other_entity() {
     let program = build(CONTACTS);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
     let other = EntityId {
         index: 7,
         generation: 1,
@@ -515,7 +475,7 @@ fn separated_reaches_its_handler_with_the_other_entity() {
 #[test]
 fn a_touched_event_carrying_no_entity_is_refused_as_a_mismatch() {
     let program = build(CONTACTS);
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     let refused = hand(
         &program,
@@ -553,7 +513,7 @@ fn a_payload_that_does_not_fit_is_refused_by_a_parameterless_handler_too() {
         }
         "#,
     );
-    let mut host = host_of(&program, "Guard");
+    let mut host = instance(&program, "Guard");
 
     let delivered = hand(
         &program,
@@ -566,5 +526,5 @@ fn a_payload_that_does_not_fit_is_refused_by_a_parameterless_handler_too() {
         matches!(delivered, Err(NotDelivered::Mismatch { .. })),
         "a string for `Damaged(int)` ran the parameterless handler: {delivered:?}"
     );
-    assert_eq!(int(&program, "Guard", &host, "hits"), Some(0));
+    assert_eq!(int_field(&program, "Guard", "hits", &host), Some(0));
 }

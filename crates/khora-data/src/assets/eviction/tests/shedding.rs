@@ -17,11 +17,8 @@
 //! again on demand.
 
 use khora_core::asset::{StandardMaterial, Stored};
-use khora_core::math::Extent3D;
 use khora_core::renderer::api::gpu_scene::create_cube;
-use khora_core::renderer::api::resource::{
-    CpuTexture, SampleCount, TextureDimension, TextureUsage,
-};
+use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::residency::Form;
 use khora_core::sync::RwLockExt;
 use khora_core::time::SharedTime;
@@ -30,8 +27,7 @@ use super::*;
 use crate::assets::{
     ArrivalKind, ArrivalsRead, AssetReferenceRegistration, CpuReaderRegistration, Rereadable,
 };
-use crate::gpu::tests::device::RecordingDevice;
-use crate::residency::{GpuTexture, TextureForm, TextureOnGpu, Wanted};
+use crate::residency::{TextureForm, TextureOnGpu, Wanted};
 
 /// The holder name of [`Picked`], the meshes the test picker reads on the CPU.
 const PICKED: &str = "EvictionTestsPicked";
@@ -53,7 +49,7 @@ inventory::submit!(CpuReaderRegistration::of::<Mesh>(
 ///
 /// A copy nothing names is freed by the first maintenance that sees it unnamed.
 fn runtime_on_a_device(store: &AssetStore) -> Runtime {
-    runtime_with(store, Arc::new(RecordingDevice::default()))
+    runtime_with(store, &FakeGpu::new())
 }
 
 /// Runs `count` frames of the residencies, in their order: meshes, textures, then materials.

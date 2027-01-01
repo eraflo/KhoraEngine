@@ -84,5 +84,8 @@ glow = "0.17"
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
 
+[dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
+
 [lints]
 workspace = true

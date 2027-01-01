@@ -19,11 +19,13 @@
 use khora_core::lane::erased::RunOutcome;
 use khora_core::lane::guard::{OutputRefusal, Reason, SinkKind};
 use khora_core::math::{Mat4, Vec3};
-use khora_core::renderer::api::resource::TextureViewDimension;
+use khora_core::renderer::api::resource::{BufferId, TextureViewDimension};
 use khora_data::render::ResourceId;
+use khora_testkit::{FakeGpu, GpuKind, RecordedPass, SetBindGroup};
 
 use super::fixtures::{
-    faces, view_proj, Scene, ShadowLedger, Shadows, ATLAS_LIGHTS, HIGH, LOW, MEDIUM,
+    faces, refuse_a_cube_atlas, view_proj, views_of, Scene, Shadows, ATLAS_LIGHTS, HIGH, LOW,
+    MEDIUM,
 };
 
 /// **The shadow pass reaches the slot the engine submits.** One frame with a
@@ -55,7 +57,7 @@ fn the_shadow_passes_close_into_the_shadow_pass_slot() {
     assert_eq!(passes.len(), 1, "one depth pass for one sun: {passes:?}");
     assert_eq!(passes[0].buffer, opened[0], "recorded through that encoder");
     assert!(passes[0].depth.is_some(), "a depth-only pass");
-    assert_eq!(passes[0].draws, 1, "the scene's one mesh is drawn");
+    assert_eq!(passes[0].draws.len(), 1, "the scene's one mesh is drawn");
     assert!(
         shadows.device.submitted().is_empty(),
         "the lane submits nothing: {:?}",
@@ -77,22 +79,22 @@ fn a_point_light_records_six_face_passes() {
 
     let passes = shadows.device.passes();
     assert_eq!(passes.len(), 6, "six faces: {passes:?}");
-    let atlas_2d = shadows.device.views_of(TextureViewDimension::D2Array);
+    let atlas_2d = views_of(&shadows.device, TextureViewDimension::D2Array);
     assert!(
         passes
             .iter()
-            .all(|pass| pass.depth.is_some_and(|view| !atlas_2d.contains(&view))),
+            .all(|pass| pass.depth_view().is_some_and(|view| !atlas_2d.contains(&view))),
         "a point light draws into the cube atlas's faces, not the 2D atlas {atlas_2d:?}: {passes:?}"
     );
     let mut targets: Vec<_> = passes
         .iter()
-        .map(|pass| (pass.depth.map(|view| view.0), pass.layer))
+        .map(|pass| pass.depth.map(|depth| (depth.view.0, depth.layer)))
         .collect();
     targets.sort_unstable();
     targets.dedup();
     assert_eq!(targets.len(), 6, "six different faces: {passes:?}");
     assert!(
-        passes.iter().all(|pass| pass.draws == 1),
+        passes.iter().all(|pass| pass.draws.len() == 1),
         "each face draws the mesh"
     );
 }
@@ -114,7 +116,7 @@ fn two_suns_draw_into_two_layers_of_the_2d_atlas() {
         .device
         .passes()
         .iter()
-        .map(|pass| pass.layer)
+        .filter_map(|pass| pass.depth.map(|depth| depth.layer))
         .collect();
     layers.sort_unstable();
     assert_eq!(layers, [0, 1], "one layer each");
@@ -166,7 +168,8 @@ fn a_frame_without_casters_closes_an_empty_pass() {
 /// of an atlas no pass filled.
 #[test]
 fn an_encoder_that_does_not_finish_commits_no_shadows() {
-    let mut shadows = Shadows::on(ShadowLedger::unfinishable());
+    let mut shadows = Shadows::new();
+    shadows.device = FakeGpu::unfinishable();
 
     let recorded = shadows.record(HIGH, &Scene::new().with_sun(view_proj(1.0)));
 
@@ -193,7 +196,8 @@ fn an_encoder_that_does_not_finish_commits_no_shadows() {
 /// slot holds anything.
 #[test]
 fn a_refused_atlas_leaves_no_half_pass() {
-    let mut shadows = Shadows::on(ShadowLedger::refusing_once_a_texture_of(24));
+    let mut shadows = Shadows::new();
+    refuse_a_cube_atlas(&shadows.device);
 
     let recorded = shadows.record(HIGH, &Scene::new().with_sun(view_proj(1.0)));
 
@@ -218,6 +222,23 @@ fn a_refused_atlas_leaves_no_half_pass() {
 /// The label of the ring the lane uploads each mesh's model into.
 const MODEL_RING: &str = "Shadow Model Ring";
 
+/// Returns how many models the lane uploaded on `gpu`.
+fn models_uploaded(gpu: &FakeGpu) -> usize {
+    gpu.made_of(GpuKind::Buffer)
+        .iter()
+        .filter(|made| made.label.starts_with(MODEL_RING))
+        .map(|ring| gpu.writes_to(BufferId(ring.id)).len())
+        .sum()
+}
+
+/// Returns the models `pass` bound for its draws, in order.
+fn models(pass: &RecordedPass) -> Vec<&SetBindGroup> {
+    pass.bind_groups
+        .iter()
+        .filter(|set| set.group == 1)
+        .collect()
+}
+
 /// **Each caster's model is uploaded once a frame**, however many passes draw
 /// it: a sun and a point light are seven passes over the same three meshes,
 /// and every pass binds each mesh to the one upload.
@@ -235,16 +256,16 @@ fn each_mesh_is_uploaded_once_for_every_pass() {
     let passes = shadows.device.passes();
     assert_eq!(passes.len(), 7, "one sun pass, six faces: {passes:?}");
     assert!(
-        passes.iter().all(|pass| pass.draws == 3),
+        passes.iter().all(|pass| pass.draws.len() == 3),
         "every pass draws the three meshes: {passes:?}"
     );
     assert_eq!(
-        shadows.device.writes_into(MODEL_RING),
+        models_uploaded(&shadows.device),
         3,
         "one model upload per mesh"
     );
     assert!(
-        passes.iter().all(|pass| pass.models == passes[0].models),
+        passes.iter().all(|pass| models(pass) == models(&passes[0])),
         "every pass binds the same uploads: {passes:?}"
     );
 }
@@ -258,7 +279,7 @@ fn a_frame_without_casters_uploads_no_model() {
         .record(HIGH, &Scene::new().with_unshadowed_sun())
         .recorded();
 
-    assert_eq!(shadows.device.writes_into(MODEL_RING), 0);
+    assert_eq!(models_uploaded(&shadows.device), 0);
 }
 
 /// **A mesh whose transform has no inverse casts no shadow**, in any pass,
@@ -275,7 +296,7 @@ fn a_mesh_without_an_inverse_casts_no_shadow() {
     let passes = shadows.device.passes();
     assert_eq!(passes.len(), 6);
     assert!(
-        passes.iter().all(|pass| pass.draws == 1),
+        passes.iter().all(|pass| pass.draws.len() == 1),
         "only the invertible mesh: {passes:?}"
     );
 }
@@ -296,18 +317,21 @@ fn two_point_lights_draw_into_their_own_cube_layers_with_the_frames_draws() {
 
     let passes = shadows.device.passes();
     assert_eq!(passes.len(), 13, "one sun pass, twelve faces: {passes:?}");
-    let atlas_2d = shadows.device.views_of(TextureViewDimension::D2Array);
+    let atlas_2d = views_of(&shadows.device, TextureViewDimension::D2Array);
     let mut cube_layers: Vec<u32> = (passes.iter())
-        .filter(|pass| pass.depth.is_some_and(|view| !atlas_2d.contains(&view)))
-        .map(|pass| pass.layer)
+        .filter(|pass| {
+            pass.depth_view()
+                .is_some_and(|view| !atlas_2d.contains(&view))
+        })
+        .filter_map(|pass| pass.depth.map(|depth| depth.layer))
         .collect();
     cube_layers.sort_unstable();
     assert_eq!(cube_layers, (0..12).collect::<Vec<u32>>(), "{passes:?}");
     assert!(
         passes
             .iter()
-            .all(|pass| pass.draws == 2 && pass.models == passes[0].models),
+            .all(|pass| pass.draws.len() == 2 && models(pass) == models(&passes[0])),
         "every pass draws both meshes through the one upload each: {passes:?}"
     );
-    assert_eq!(shadows.device.writes_into(MODEL_RING), 2);
+    assert_eq!(models_uploaded(&shadows.device), 2);
 }

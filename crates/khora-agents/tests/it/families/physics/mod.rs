@@ -12,12 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The physics family, registered and booted as the engine boots it: one
-//! `LaneAgent` built from the registration the family submitted, checked
-//! against the runtime before the first frame.
-//!
-//! These replace the physics agent's own tests: what it declared, and the
-//! step it ran at — which is a game setting now, never a GORNA strategy.
+//! The physics family's agent over a world: what reaches the simulation, what
+//! comes back from it, and the step it runs at — a game setting, never a
+//! GORNA strategy.
 
 mod authored_physics;
 mod authored_physics_edges;
@@ -28,7 +25,6 @@ mod bodies_replaced_between_frames;
 pub mod fixtures;
 mod physics_agent_tests;
 mod physics_lane_contacts_test;
-mod registration;
 mod replaced_bodies;
 mod rig;
 mod saved_simulation;

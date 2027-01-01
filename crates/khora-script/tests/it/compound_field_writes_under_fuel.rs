@@ -19,65 +19,8 @@
 //! the element, and the write then puts back a value computed from the old
 //! one.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Runs to the end with all the fuel it wants, a fresh frame per suspension.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
-
-fn machine_for(program: &Program, member: &str, args: &[Value], host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, args).expect("the member exists")
-}
+use crate::support::{build, finish, instance, ints, start_member};
+use khora_script::vm::{Run, Value};
 
 /// **A compound write to a field's element does not erase a write made while
 /// it waited for fuel.** `Bump` is `xs[0] += 1` on a fifty-element field — no
@@ -100,8 +43,8 @@ fn a_compound_write_to_a_field_element_keeps_a_write_made_while_it_waited() {
     ));
     let mut wrong = Vec::new();
     for slice in 1..=200u64 {
-        let mut host = instance(&program);
-        let mut bump = machine_for(&program, "Bump", &[], &host);
+        let mut host = instance(&program, "Guard");
+        let mut bump = start_member(&program, "Guard", "Bump", &[], &host);
         let mut poked = false;
         loop {
             match bump.run(&program, &mut host, slice) {
@@ -110,7 +53,7 @@ fn a_compound_write_to_a_field_element_keeps_a_write_made_while_it_waited() {
                     host.end_frame();
                     if !poked {
                         poked = true;
-                        let mut poke = machine_for(&program, "Poke", &[], &host);
+                        let mut poke = start_member(&program, "Guard", "Poke", &[], &host);
                         finish(&mut poke, &program, &mut host).expect("the other write runs");
                         host.end_frame();
                     }
@@ -122,7 +65,7 @@ fn a_compound_write_to_a_field_element_keeps_a_write_made_while_it_waited() {
             continue;
         }
         host.end_frame();
-        let mut at = machine_for(&program, "At", &[Value::Int(0)], &host);
+        let mut at = start_member(&program, "Guard", "At", &[Value::Int(0)], &host);
         let read = finish(&mut at, &program, &mut host);
         if read != Ok(Value::Int(6)) {
             wrong.push(format!("slice {slice}: xs[0] = {read:?}"));

@@ -19,48 +19,20 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::rig::{boot, problems, resource, App, Scratch};
 use khora_io::trust::{Refusals, SecurityReason, SecurityRefusal, Trust, TrustLayer};
-use khora_sdk::khora_core::problems::{ProblemSeverity, ProblemSource, Problems};
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-/// An application that does nothing and keeps no file of the user's: the
-/// bootstrap alone is under test, and no folder of the user's is touched.
-struct Idle;
-
-impl PhaseProvider for Idle {}
-impl EngineApp for Idle {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Idle
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use khora_sdk::khora_core::problems::{ProblemSeverity, ProblemSource};
+use khora_sdk::Runtime;
 
 /// **The engine puts the refusals in the runtime.** After the bootstrap, the
 /// runtime's resources hold the `Refusals`, and a refusal reported through
 /// them shows in the runtime's `Problems` under `Security`, as an error.
 #[test]
 fn the_engine_puts_the_refusals_in_the_runtime() {
-    let mut engine = EngineCore::<Idle>::new();
-    engine.bootstrap(Idle, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
-    let refusals = engine
-        .runtime()
-        .resources
-        .get::<Arc<Refusals>>()
-        .cloned()
-        .expect("the bootstrap puts the refusals in the runtime");
-    let problems = engine
-        .runtime()
-        .resources
-        .get::<Arc<Problems>>()
-        .cloned()
-        .expect("the bootstrap puts the problems in the runtime");
+    let refusals = resource::<Arc<Refusals>>(engine.runtime());
+    let problems = problems(engine.runtime());
     assert!(problems.of_source(&ProblemSource::Security).is_empty());
 
     refusals.refuse(
@@ -92,10 +64,10 @@ fn the_engines_index_hub_reads_through_the_runs_refusals() {
     use khora_sdk::khora_core::event::Channel;
     use khora_sdk::IndexHub;
 
-    let project = Scratch::new("index-hub");
-    let big = project.0.join("assets").join("materials").join("big.kmat");
-    std::fs::create_dir_all(big.parent().expect("a folder")).expect("the materials folder");
-    std::fs::File::create(&big)
+    let project = Scratch::new("refusals");
+    let material = "materials/big.kmat";
+    project.write(material, "");
+    std::fs::File::create(project.assets().join(material))
         .and_then(|file| file.set_len((16 << 20) + 1))
         .expect("the oversized material is made");
 
@@ -103,27 +75,14 @@ fn the_engines_index_hub_reads_through_the_runs_refusals() {
     runtime
         .resources
         .insert(Arc::new(ProjectTrustState::new(ProjectTrust::Restricted)));
-    let mut engine = EngineCore::<Idle>::new();
-    engine.bootstrap(Idle, runtime);
-    let resources = &engine.runtime().resources;
-    let refusals = resources
-        .get::<Arc<Refusals>>()
-        .cloned()
-        .expect("the bootstrap puts the refusals in the runtime");
-    let hub = resources
-        .get::<Arc<IndexHub>>()
-        .cloned()
-        .expect("the bootstrap installs the index hub");
-    let requests = resources
-        .get::<Channel<IndexRequest>>()
-        .cloned()
-        .expect("the bootstrap installs the index request channel");
-    let indexing = resources
-        .get::<Arc<dyn AssetIndexing>>()
-        .cloned()
-        .expect("the bootstrap installs the `AssetIndexing`");
+    let engine = boot(App::idle(), runtime);
+    let runtime = engine.runtime();
+    let refusals = resource::<Arc<Refusals>>(runtime);
+    let hub = resource::<Arc<IndexHub>>(runtime);
+    let requests = resource::<Channel<IndexRequest>>(runtime);
+    let indexing = resource::<Arc<dyn AssetIndexing>>(runtime);
 
-    let ticket = hub.file(&project.0, IndexKind::Open);
+    let ticket = hub.file(project.root(), IndexKind::Open);
     let request = requests
         .drain()
         .into_iter()
@@ -144,28 +103,4 @@ fn the_engines_index_hub_reads_through_the_runs_refusals() {
         "the material is refused in the run's refusals: {:?}",
         refusals.quarantined()
     );
-}
-
-/// A folder of its own under the system's temporary folder, removed when
-/// dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-refusals-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-        ));
-        std::fs::create_dir_all(&root).expect("a scratch folder");
-        Scratch(root)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }

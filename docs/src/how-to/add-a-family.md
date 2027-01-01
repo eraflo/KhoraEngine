@@ -280,51 +280,42 @@ in `EngineApp::before_frame` to have it hold for the whole frame.
 
 The lanes' unit tests go beside them; their integration tests in
 `crates/khora-lanes/tests/it/<family>/`. The family end to end goes in
-`crates/khora-agents/tests/it/families/<family>/`: find its registration in
-`registered_agents()` by `TypeId::of::<YourFamily>()`, build its agent with
-`lane_agent`, and run a frame with `run_frame`, without the scheduler. From
+`crates/khora-agents/tests/it/families/<family>/`. What those tests share is in
+`families/mod.rs`: `agent_of` builds a family's agent from its registration, and
+`run_once` runs a frame of it without the scheduler. Add your family's line to
+`every_registration()` there, the table of what each registration says. From
 `crates/khora-agents/tests/it/families/audio/mod.rs`, simplified:
 
 ```rust
 use std::sync::Arc;
 
-use khora_agents::lane_agent::{lane_agent, run_frame};
-use khora_core::agent::Agent;
-use khora_core::gpu::DeviceCaps;
 use khora_core::lane::io::FrameId;
 use khora_core::lane::{LaneBus, OutputDeck};
-use khora_core::EngineContext;
 use khora_data::flow::AudioPlaybackWriteback;
 
-// `counting_mix`, `runtime_with`, `audio_registration` and `view_of_sources`
-// are helpers of that test file: a mix bus that counts its blocks, a runtime
-// holding it, the family's registration found by its `TypeId`, and an
+use crate::families::{agent_of, run_once};
+
+// `counting_mix`, `runtime_with` and `view_of_sources` are helpers of that test
+// file: a mix bus that counts its blocks, a runtime holding it, and an
 // `AudioView` of three sources.
 let mix = counting_mix();
 let runtime = Arc::new(runtime_with(&mix));
-let mut agent = lane_agent(audio_registration(), &DeviceCaps::default());
+let mut agent = agent_of("audio");
 let mut bus = LaneBus::new();
 bus.set_frame(FrameId(1));
 bus.publish(view_of_sources(3)); // the View the lane reads
 let mut deck = OutputDeck::new();
-let permit = agent.contention();
-let id = agent.id();
-{
-    let mut context =
-        EngineContext::for_agent(Arc::clone(&runtime), &bus, &mut deck, &permit, Some(id));
-    run_frame(&mut agent, &mut context);
-}
+run_once(&mut agent, &runtime, &bus, &mut deck);
 let playback = deck.get::<AudioPlaybackWriteback>().expect("the lane wrote its slot");
 ```
 
-`run_frame` answers the first-frame wake, installs the default row and runs it, so
+`run_once` answers the first-frame wake, installs the default row and runs it, so
 the family's outputs are in the deck after one call. Then:
 
 ```bash
-cargo xtask lint-file <every .rs touched>
 cargo t -p khora-lanes
 cargo t -p khora-agents
-cargo t -p xtask      # the family folder, registration and test-layout checks
+cargo xtask check     # conventions, clippy, docs, and the tests of what changed
 cargo gate
 cargo run -p sandbox  # a render family: a clean frame, no wgpu/Vulkan validation error
 ```

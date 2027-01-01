@@ -20,7 +20,7 @@
 //! The probe shader (`shaders/tests/spot_attenuation_probe.wgsl`) is composed
 //! by the engine's own `WgpuPipelineSystem` — the same composer, lib modules
 //! and shader defs every lit pipeline goes through — and the WGSL it hands the
-//! device is caught by a recording `GraphicsDevice`, then built as a compute
+//! device is read back from a `FakeGpu`, then built as a compute
 //! pipeline on a real wgpu device (any adapter, the software fallback
 //! included, as the light-culling tests get theirs). Each test feeds a
 //! buffer of `(light_dir, spot_direction, inner_cos, outer_cos)` samples and
@@ -28,27 +28,14 @@
 //! early.
 
 use std::sync::mpsc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use khora_core::math::{Vec3, FRAC_PI_2, PI};
-use khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId, CommandBufferId,
-};
-use khora_core::renderer::api::device::GraphicsAdapterInfo;
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, PipelineLayoutDescriptor,
-    PipelineLayoutId, RenderPipelineDescriptor, RenderPipelineId,
-};
-use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, SamplerDescriptor, SamplerId, TextureDescriptor, TextureFormat,
-    TextureId, TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::shader::{
-    ShaderModuleDescriptor, ShaderModuleId, ShaderSourceData, ShaderVariantKey,
-};
-use khora_core::renderer::error::ResourceError;
-use khora_core::renderer::traits::{CommandEncoder, GraphicsDevice, PipelineSystem};
+use khora_core::renderer::api::pipeline::ComputePipelineSpec;
+use khora_core::renderer::api::shader::ShaderVariantKey;
+use khora_core::renderer::traits::PipelineSystem;
 use khora_infra::graphics::WgpuPipelineSystem;
+use khora_testkit::{FakeGpu, GpuKind, GpuObject};
 
 /// The probe's logical name: the pipeline it is overlaid as and built under.
 /// No module the pipeline system registers, so the shader hot reload never
@@ -143,164 +130,16 @@ fn degrees(start: f32, end: f32, step: f32) -> Vec<f32> {
 
 // ─── The probe, on the GPU ──────────────────────────────────────────────────
 
-/// A `GraphicsDevice` that keeps the WGSL the `PipelineSystem` composes and
-/// builds nothing: the module is compiled on the real device afterwards.
-#[derive(Debug, Default)]
-struct ComposedWgsl {
-    source: Mutex<Option<String>>,
-}
-
-impl GraphicsDevice for ComposedWgsl {
-    fn create_shader_module(
-        &self,
-        d: &ShaderModuleDescriptor,
-    ) -> Result<ShaderModuleId, ResourceError> {
-        let ShaderSourceData::Wgsl(source) = &d.source;
-        *self.source.lock().expect("the composed-source lock") = Some(source.to_string());
-        Ok(ShaderModuleId(0))
-    }
-    fn destroy_shader_module(&self, _id: ShaderModuleId) -> Result<(), ResourceError> {
-        unreachable!("the probe is composed, never destroyed")
-    }
-    fn create_render_pipeline(
-        &self,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<RenderPipelineId, ResourceError> {
-        unreachable!("the probe is a compute shader")
-    }
-    fn replace_render_pipeline(
-        &self,
-        _id: RenderPipelineId,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        unreachable!("the probe is a compute shader")
-    }
-    fn create_pipeline_layout(
-        &self,
-        _d: &PipelineLayoutDescriptor,
-    ) -> Result<PipelineLayoutId, ResourceError> {
-        Ok(PipelineLayoutId(0))
-    }
-    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn create_compute_pipeline(
-        &self,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<ComputePipelineId, ResourceError> {
-        Ok(ComputePipelineId(0))
-    }
-    fn replace_compute_pipeline(
-        &self,
-        _id: ComputePipelineId,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn create_bind_group_layout(
-        &self,
-        _d: &BindGroupLayoutDescriptor,
-    ) -> Result<BindGroupLayoutId, ResourceError> {
-        unreachable!("the probe's spec names no layout")
-    }
-    fn create_bind_group(&self, _d: &BindGroupDescriptor) -> Result<BindGroupId, ResourceError> {
-        unreachable!()
-    }
-    fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn destroy_bind_group(&self, _id: BindGroupId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn create_buffer(&self, _d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-        unreachable!()
-    }
-    fn create_buffer_with_data(
-        &self,
-        _d: &BufferDescriptor,
-        _data: &[u8],
-    ) -> Result<BufferId, ResourceError> {
-        unreachable!()
-    }
-    fn destroy_buffer(&self, _id: BufferId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn write_buffer(&self, _id: BufferId, _offset: u64, _data: &[u8]) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn write_buffer_async<'a>(
-        &'a self,
-        _id: BufferId,
-        _offset: u64,
-        _data: &'a [u8],
-    ) -> Box<dyn std::future::Future<Output = Result<(), ResourceError>> + Send + 'static> {
-        unreachable!()
-    }
-    fn create_texture(&self, _d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-        unreachable!()
-    }
-    fn destroy_texture(&self, _id: TextureId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn write_texture(
-        &self,
-        _id: TextureId,
-        _data: &[u8],
-        _bytes_per_row: Option<u32>,
-        _offset: khora_core::math::dimension::Origin3D,
-        _size: khora_core::math::dimension::Extent3D,
-    ) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn create_texture_view(
-        &self,
-        _id: TextureId,
-        _d: &TextureViewDescriptor,
-    ) -> Result<TextureViewId, ResourceError> {
-        unreachable!()
-    }
-    fn destroy_texture_view(&self, _id: TextureViewId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-        unreachable!()
-    }
-    fn destroy_sampler(&self, _id: SamplerId) -> Result<(), ResourceError> {
-        unreachable!()
-    }
-    fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        unreachable!()
-    }
-    fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {
-        unreachable!()
-    }
-    fn get_surface_format(&self) -> Option<TextureFormat> {
-        unreachable!()
-    }
-    fn get_surface_size(&self) -> (u32, u32) {
-        unreachable!()
-    }
-    fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-        unreachable!()
-    }
-    fn supports_feature(&self, _feature_name: &str) -> bool {
-        unreachable!()
-    }
-}
-
 /// The probe as the engine composes it: overlaid under its logical name and
 /// built through `PipelineSystem::compute_pipeline`, which composes it against
 /// the registered lib modules.
 fn composed_probe() -> String {
     let system = WgpuPipelineSystem::new().expect("the pipeline system registers its libs");
     system.set_overlay_source(PROBE, PROBE_WGSL.to_owned());
-    let capture = ComposedWgsl::default();
+    let device = FakeGpu::new();
     system
         .compute_pipeline(
-            &capture,
+            &device,
             &ComputePipelineSpec {
                 label: "spot attenuation probe",
                 shader: PROBE,
@@ -310,12 +149,11 @@ fn composed_probe() -> String {
             },
         )
         .unwrap_or_else(|e| panic!("the spot attenuation probe does not compose: {e:?}"));
-    let source = capture
-        .source
-        .lock()
-        .expect("the composed-source lock")
-        .take();
-    source.expect("composing the probe hands its WGSL to the device")
+    let module = device.made_of(GpuKind::ShaderModule).pop();
+    match module.map(|made| made.object) {
+        Some(GpuObject::ShaderModule { source }) => source,
+        _ => panic!("composing the probe hands its WGSL to the device"),
+    }
 }
 
 struct Probe {

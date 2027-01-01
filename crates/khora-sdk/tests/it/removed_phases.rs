@@ -22,11 +22,12 @@ use khora_sdk::khora_core::agent::gorna::AgentId;
 use khora_sdk::khora_core::agent::{Contention, ExecutionPhase};
 use khora_sdk::khora_core::EngineContext;
 use khora_sdk::{
-    AgentRegistry, EngineApp, EngineCore, ExecutionTiming, GameWorld, InputEvent, PhaseProvider,
-    Runtime, WindowConfig,
+    AgentRegistry, EngineApp, ExecutionTiming, GameWorld, InputEvent, PhaseProvider, Runtime,
+    WindowConfig,
 };
 
 use crate::protocol::{Hand, Work};
+use crate::rig::boot;
 
 /// A game that removes the phase the shadows family runs in.
 struct NoObserve;
@@ -54,8 +55,7 @@ impl EngineApp for NoObserve {
 #[test]
 #[should_panic(expected = "the family `shadows`")]
 fn removing_the_only_phase_of_an_agent_refuses_the_boot() {
-    let mut engine = EngineCore::<NoObserve>::new();
-    engine.bootstrap(NoObserve, Runtime::new());
+    boot(NoObserve, Runtime::new());
 }
 
 /// A game that removes `MUTATE`, a phase no family runs in, and whose
@@ -104,6 +104,5 @@ impl EngineApp for StrandedInMutate {
 #[test]
 #[should_panic(expected = "which the app removed")]
 fn an_app_agent_in_a_removed_phase_refuses_to_boot() {
-    let mut engine = EngineCore::<StrandedInMutate>::new();
-    engine.bootstrap(StrandedInMutate, Runtime::new());
+    boot(StrandedInMutate, Runtime::new());
 }

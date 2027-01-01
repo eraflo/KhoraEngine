@@ -19,11 +19,12 @@
 //! with, the row a declared component starts with — not run as code. Read as
 //! data, a constructor's arguments are still placed by their names.
 
+use crate::support::build;
 use khora_core::math::Vec3;
 use khora_core::script::ScriptValue;
 use khora_script::vm::Value;
 
-use super::{build, Instance};
+use super::Instance;
 
 /// **A behavior field.** An instance starts with `aim = (1, 2, 3)`, whatever
 /// order the names are written in, and with a positional `x` before them.

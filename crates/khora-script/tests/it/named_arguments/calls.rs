@@ -16,10 +16,11 @@
 //! it means what the positional call means; an omitted parameter with a
 //! default takes the default; the arguments run in the order written.
 
+use crate::support::{build, run};
 use khora_core::script::ScriptValue;
 use khora_script::vm::Value;
 
-use super::{build, run_fn, Instance, SUBJECT};
+use super::{Instance, SUBJECT};
 
 // ─── A script `fn` ──────────────────────────────────────────────────────────
 
@@ -38,7 +39,7 @@ fn a_function_called_with_names_in_any_order_receives_what_a_positional_call_doe
 
     for caller in ["Positional", "Named", "Reversed", "Mixed"] {
         assert_eq!(
-            run_fn(&program, caller, &[]),
+            run(&program, caller, &[]),
             Value::Int(34),
             "`{caller}` gives `a` 3 and `b` 4"
         );
@@ -67,7 +68,7 @@ fn a_function_parameter_left_out_takes_its_default() {
         ("AllNamed", 249),
     ] {
         assert_eq!(
-            run_fn(&program, caller, &[]),
+            run(&program, caller, &[]),
             Value::Int(expected),
             "`{caller}`"
         );
@@ -84,8 +85,8 @@ fn a_named_int_argument_is_widened_to_a_float_parameter() {
          fn float Named() { return Scale(of: 1.5, by: 2); }",
     );
 
-    assert_eq!(run_fn(&program, "Positional", &[]), Value::Float(3.0));
-    assert_eq!(run_fn(&program, "Named", &[]), Value::Float(3.0));
+    assert_eq!(run(&program, "Positional", &[]), Value::Float(3.0));
+    assert_eq!(run(&program, "Named", &[]), Value::Float(3.0));
 }
 
 // ─── A behavior method, a state method ──────────────────────────────────────
@@ -159,7 +160,7 @@ fn an_engine_function_takes_its_rust_parameter_names_in_any_order() {
         ("ClampWidened", 10.0),
     ] {
         assert_eq!(
-            run_fn(&program, caller, &[]),
+            run(&program, caller, &[]),
             Value::Float(expected),
             "`{caller}`"
         );
@@ -188,7 +189,7 @@ fn an_engine_constructor_takes_its_field_names_in_any_order() {
         ("ColorNamed", 1234.0),
     ] {
         assert_eq!(
-            run_fn(&program, caller, &[]),
+            run(&program, caller, &[]),
             Value::Float(expected),
             "`{caller}`"
         );

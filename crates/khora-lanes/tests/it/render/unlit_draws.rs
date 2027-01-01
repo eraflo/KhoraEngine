@@ -19,8 +19,10 @@ use khora_core::asset::{AssetHandle, AssetUUID, Material, StandardMaterial};
 use khora_core::math::LinearRgba;
 use khora_core::sync::RwLockExt;
 use khora_data::AssetStore;
+use khora_testkit::GpuKind;
 
 use super::fixtures::{Renderer, Scene, Surface, Which};
+use crate::gpu_checks::floats;
 
 /// The label of the buffers the unlit lane writes its material uniforms into.
 const MATERIAL_RING: &str = "SimpleUnlit Material Ring";
@@ -37,17 +39,15 @@ fn store(scene: &Scene) -> AssetStore {
 
 /// The base colour at the head of each material uniform the lane wrote.
 fn base_colours_written(renderer: &Renderer) -> Vec<LinearRgba> {
-    renderer
-        .device
-        .written_into(MATERIAL_RING)
+    let mut rings = renderer.device.made_of(GpuKind::Buffer);
+    rings.retain(|made| made.label.contains(MATERIAL_RING));
+    let mut writes = renderer.device.writes();
+    writes.retain(|write| rings.iter().any(|ring| ring.id == write.buffer.0));
+    writes
         .iter()
-        .map(|bytes| {
-            let channel = |at: usize| {
-                let mut word = [0u8; 4];
-                word.copy_from_slice(&bytes[at * 4..at * 4 + 4]);
-                f32::from_le_bytes(word)
-            };
-            LinearRgba::new(channel(0), channel(1), channel(2), channel(3))
+        .map(|write| {
+            let channels = floats(&write.data);
+            LinearRgba::new(channels[0], channels[1], channels[2], channels[3])
         })
         .collect()
 }

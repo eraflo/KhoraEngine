@@ -10,6 +10,7 @@ description: Validates an engine change by compiling and running the workspace t
 | Need | Command |
 |---|---|
 | **After writing a file** — the per-file convention checks, no compile, under a second | `cargo xtask lint-file <files…>` (prints `path:line: check: message`; exit 1 on a finding) |
+| **Before a report** — what changed since the last commit: format, conventions, clippy, docs, tests; short output, logs in `target/check/` | `cargo xtask check` (`--no-tests` leaves the tests out) |
 | **While iterating** — the tests you are working on | `cargo t -p <crate> [filter]` (nextest, `--all-features`) |
 | **When the change is done** — what CI checks, stops at the first failure | `cargo gate` (fmt → feature unification → clippy → docs → nextest → doc tests) |
 | **After a gate that failed** | `cargo gate` again: it skips each step that passed on the same tree (`--fresh` runs everything) |
@@ -26,8 +27,7 @@ a workspace-wide run relinks agents, SDK, editor and hub too (about 6 min).
 ## Rhythm — where the time goes
 
 - After each file you write, the Claude Code hook runs `cargo xtask lint-file` on it and hands you its
-  findings (`.agent/engine/hooks/lint-file.md`); fix them before moving on. Before a report, run it on
-  every `.rs` file you touched.
+  findings (`.agent/engine/hooks/lint-file.md`); fix them before moving on.
 
 - While iterating, run **only** `cargo t -p <crate> [filter]`. No clippy, no full suite: clippy compiles
   in check mode and shares nothing with a test build, and the full suite is the gate's job.
@@ -35,8 +35,9 @@ a workspace-wide run relinks agents, SDK, editor and hub too (about 6 min).
   change low in the stack (a test build of the whole workspace, plus about 2 min of doc tests that
   rustdoc recompiles on every run). A failing gate means fixing, checking the fix with `cargo t -p …`,
   then one more gate.
-- The gate skips a step that already passed on the same tree, and says so. Any edit, a `.md` included, runs
-  every step again, and so does `git add` of a **new** file: finish the docs before the gate. How it decides: the book, *contributing/setup.md*, "The gate".
+- The gate skips a step whose files have not changed since it passed, and says so. A page edited after the
+  gate runs only `xtask`'s tests again; `git add` of a **new** file runs every step (`cargo xtask check` adds
+  them for you). How it decides: the book, *contributing/setup.md*, "The gate".
 - Never wrap a build in `timeout` or a tool time limit: a killed link throws the whole build away. Run a
   long build in the background instead.
 - Never build while a subagent builds: two cargo processes serialise on the lock.

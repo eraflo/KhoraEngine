@@ -28,6 +28,7 @@ use khora_data::scene::{
 use std::hint::black_box;
 
 use super::scene_load::{one_stamp, stamped_world, OneStamp};
+use super::sized;
 
 /// The level as its file holds it, and the world of a game played on it.
 struct Level {
@@ -42,7 +43,7 @@ impl Level {
     /// Builds the level, and plays on it.
     fn new() -> Self {
         let stamps = one_stamp(5);
-        let mut world = stamped_world(&stamps, 5_000);
+        let mut world = stamped_world(&stamps, sized(5_000));
         let whole = capture_world(&world).expect("captures");
         let linked = collapse(&whole, &stamps).expect("collapses");
         // Played: one entity in ten moved since.

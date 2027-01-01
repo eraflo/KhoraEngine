@@ -12,17 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The render family, registered and booted as the engine boots it: one
-//! `LaneAgent` built from the registration the family submitted, checked
-//! against the runtime before the first frame.
-//!
-//! These replace the hand-written render agent's tests: its id, its phase,
-//! its importance, the lanes it held, the strategies it offered and what it
-//! declared. A frame drawn through the agent into the frame's target needs a
-//! `FrameContext` among the runtime's resources (built with
-//! `FrameContext::new()`); the lanes' own frames are khora-lanes' tests
+//! The render family's registration and agent: its menu, its lanes' levels,
+//! and its place after the shadows. The lanes' frames are khora-lanes' tests
 //! (`tests/it/render/`).
 
-pub mod fixtures;
-mod frames;
 mod registration;

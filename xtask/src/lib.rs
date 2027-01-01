@@ -19,6 +19,7 @@
 
 pub mod accept_render;
 pub mod bench;
+pub mod check;
 pub mod gate;
 pub mod lint;
 pub mod smoke;

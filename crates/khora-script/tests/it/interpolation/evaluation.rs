@@ -15,12 +15,12 @@
 //! How `$"…"` runs: its holes evaluated left to right, its text built in one
 //! allocation of the frame arena, a full arena faulting as text `+` does.
 
+use crate::support::{build, compile_source, fresh_store, run_text, start};
 use khora_script::arena::Object;
-use khora_script::vm::{Fault, Machine, Run, Value};
+use khora_script::vm::{Fault, Run, Value};
 use khora_script::Host;
 
-use super::{build, shown, text_and_arena};
-use crate::support::fresh_store;
+use super::{shown, text_and_arena};
 
 /// **Left to right.** Each hole records its digit as it is evaluated; the
 /// record and the text agree, in the order the holes are written.
@@ -37,7 +37,7 @@ fn the_holes_side_effects_happen_left_to_right() {
            }"#,
     );
     let mut host = Host::new().with_fields(fresh_store(&program, "Recorder"));
-    let mut machine = Machine::new(&program, "Recorder.Probe", &[]).expect("Probe exists");
+    let mut machine = start(&program, "Recorder.Probe", &[]);
     assert_eq!(machine.run(&program, &mut host, u64::MAX), Run::Completed);
     assert_eq!(
         machine.resolve_str(machine.result(), &program, &host),
@@ -124,7 +124,7 @@ fn an_interpolation_into_a_full_arena_faults() {
     let program = build(r#"fn string F(int a) { return $"hp {a}"; }"#);
     let mut host = Host::new();
     while host.arena.alloc(Object::Str(String::new())).is_ok() {}
-    let mut machine = Machine::new(&program, "F", &[Value::Int(3)]).expect("F exists");
+    let mut machine = start(&program, "F", &[Value::Int(3)]);
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
         Run::Faulted(Fault::ArenaFull)
@@ -141,13 +141,13 @@ fn an_interpolation_filling_the_last_register_shows_every_hole() {
             "fn string F(int a) {{ return $\"{}\"; }}",
             "{a}".repeat(holes)
         );
-        let result = super::compile(&source);
+        let result = compile_source(&source);
         if !result.succeeded() {
             continue;
         }
         let program = result.program.expect("a program with no errors");
         assert_eq!(
-            super::text_of(&program, "F", &[Value::Int(1)]),
+            run_text(&program, "F", &[Value::Int(1)]),
             "1".repeat(holes),
             "{holes} holes"
         );
@@ -162,7 +162,7 @@ fn a_program_read_back_from_its_serialized_form_shows_the_same_text() {
     let text = serde_json::to_string(&written).expect("a program serializes");
     let program: khora_script::Program = serde_json::from_str(&text).expect("and reads back");
     assert_eq!(
-        super::text_of(&program, "F", &[Value::Int(3), Value::Float(2.5)]),
+        run_text(&program, "F", &[Value::Int(3), Value::Float(2.5)]),
         "3 took 2.5s!"
     );
 }

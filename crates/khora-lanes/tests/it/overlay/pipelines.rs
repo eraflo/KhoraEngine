@@ -24,10 +24,13 @@ use khora_core::renderer::api::resource::{SampleCount, TextureFormat};
 use khora_data::render::{GridPassSlot, WireframePassSlot};
 use khora_lanes::overlay::{GridLane, WireframeLane};
 
+use khora_testkit::GpuKind;
+
 use super::fixtures::{
-    sampled_target, target, Gizmos, GpuKind, Grid, Overlay, OverlaySlot, Scene, Wireframe,
-    GIZMO_SHADER, GRID_SHADER, SURFACE_FORMAT, WIREFRAME_SHADER,
+    sampled_target, target, Gizmos, Grid, Overlay, OverlaySlot, Scene, Wireframe, GIZMO_SHADER,
+    GRID_SHADER, WIREFRAME_SHADER,
 };
+use crate::gpu_checks::color_formats;
 
 /// A 16-bit float colour target with a 24-bit depth buffer: neither the
 /// surface's format nor the depth format the old lanes hard-coded.
@@ -64,28 +67,35 @@ fn overlay_pipelines_follow_the_target_format() {
         ),
     ] {
         assert_eq!(built.len(), 1, "{name}: one pipeline: {built:?}");
+        let (id, spec) = &built[0];
         assert_eq!(
-            built[0].colors,
+            color_formats(spec),
             [TextureFormat::Rgba16Float],
-            "{name}: the target's colour format, not the surface's {SURFACE_FORMAT:?}"
+            "{name}: the target's colour format, not the surface's"
         );
-        assert_eq!(built[0].depth, Some(TextureFormat::Depth24Plus), "{name}");
+        let depth = spec.depth_stencil.as_ref().expect("it tests the depth");
+        assert_eq!(depth.format, TextureFormat::Depth24Plus, "{name}");
         assert_eq!(
-            built[0].depth_compare,
-            Some(CompareFunction::LessEqual),
+            depth.depth_compare,
+            CompareFunction::LessEqual,
             "{name}: closer geometry hides it"
         );
-        assert!(!built[0].writes_depth, "{name}: the depth is read-only");
+        assert!(!depth.depth_write_enabled, "{name}: the depth is read-only");
         assert_eq!(passes.len(), 1, "{name}: one pass: {passes:?}");
-        assert_eq!(passes[0].pipelines, [built[0].id], "{name}");
+        assert_eq!(passes[0].pipelines, [*id], "{name}");
     }
 
     let built = gizmos.pipelines.of(GIZMO_SHADER);
     assert_eq!(built.len(), 1, "gizmo: one pipeline: {built:?}");
-    assert_eq!(built[0].colors, [TextureFormat::Rgba16Float]);
-    assert_eq!(built[0].depth, None, "the gizmos test no depth");
-    assert_eq!(built[0].topology, PrimitiveTopology::LineList, "lines");
-    assert_eq!(gizmos.device.passes()[0].pipelines, [built[0].id]);
+    let (id, spec) = &built[0];
+    assert_eq!(color_formats(spec), [TextureFormat::Rgba16Float]);
+    assert!(spec.depth_stencil.is_none(), "the gizmos test no depth");
+    assert_eq!(
+        spec.primitive.topology,
+        PrimitiveTopology::LineList,
+        "lines"
+    );
+    assert_eq!(gizmos.device.passes()[0].pipelines, [*id]);
 }
 
 /// Three frames: into the default target, then twice into a target of
@@ -107,7 +117,8 @@ fn assert_a_new_format_builds_a_new_pipeline<L: Lane + Default, S: OverlaySlot>(
     overlay.record(&scene).recorded();
 
     let built = overlay.pipelines.of(shader);
-    let formats: Vec<Vec<TextureFormat>> = built.iter().map(|b| b.colors.clone()).collect();
+    let formats: Vec<Vec<TextureFormat>> =
+        built.iter().map(|(_, spec)| color_formats(spec)).collect();
     assert_eq!(
         formats,
         [
@@ -118,10 +129,10 @@ fn assert_a_new_format_builds_a_new_pipeline<L: Lane + Default, S: OverlaySlot>(
     );
     let passes = overlay.device.passes();
     assert_eq!(passes.len(), 3, "{shader}: one pass a frame: {passes:?}");
-    assert_eq!(passes[1].pipelines, [built[1].id], "{shader}: the new one");
+    assert_eq!(passes[1].pipelines, [built[1].0], "{shader}: the new one");
     assert_eq!(
         passes[2].pipelines,
-        [built[1].id],
+        [built[1].0],
         "{shader}: and it is kept"
     );
     assert_eq!(
@@ -164,7 +175,7 @@ fn a_new_depth_format_builds_a_new_grid_pipeline() {
         .pipelines
         .of(GRID_SHADER)
         .iter()
-        .map(|built| built.depth)
+        .map(|(_, spec)| spec.depth_stencil.as_ref().map(|depth| depth.format))
         .collect();
     assert_eq!(
         depths,
@@ -196,7 +207,7 @@ fn the_gizmo_pipeline_ignores_the_depth_format() {
     let passes = gizmos.device.passes();
     assert_eq!(passes.len(), 3, "the three frames draw: {passes:?}");
     for pass in &passes {
-        assert_eq!(pass.pipelines, [built[0].id]);
+        assert_eq!(pass.pipelines, [built[0].0]);
     }
 }
 
@@ -219,7 +230,7 @@ fn the_gizmo_pipeline_follows_the_colour_format_and_the_samples() {
         .pipelines
         .of(GIZMO_SHADER)
         .iter()
-        .map(|built| (built.colors.clone(), built.samples))
+        .map(|(_, spec)| (color_formats(spec), spec.multisample.count))
         .collect();
     assert_eq!(
         built,
@@ -240,8 +251,14 @@ fn the_wireframe_pipeline_reads_the_mesh_position_alone() {
 
     let built = wireframe.pipelines.of(WIREFRAME_SHADER);
     assert_eq!(built.len(), 1, "{built:?}");
+    let (_, spec) = &built[0];
+    let vertex_buffers: Vec<_> = spec
+        .vertex_buffers
+        .iter()
+        .map(|layout| (layout.array_stride, layout.attributes.to_vec()))
+        .collect();
     assert_eq!(
-        built[0].vertex_buffers,
+        vertex_buffers,
         [(
             Mesh::VERTEX_STRIDE,
             Mesh::position_layout().attributes.to_vec()
@@ -292,9 +309,16 @@ fn a_target_switching_depth_and_format_draws_the_grid_with_the_pipeline_of_its_f
         TextureFormat::Rgba8UnormSrgb,
     ];
     for (pass, format) in passes.iter().zip(expected) {
-        let spec = grid.pipelines.by_id(pass.pipelines[0]);
-        assert_eq!(spec.colors, [format], "built for the frame's colour");
-        assert_eq!(spec.depth, Some(TextureFormat::Depth32Float));
+        let spec = grid.pipelines.spec(pass.pipelines[0]);
+        assert_eq!(
+            color_formats(&spec),
+            [format],
+            "built for the frame's colour"
+        );
+        assert_eq!(
+            spec.depth_stencil.map(|depth| depth.format),
+            Some(TextureFormat::Depth32Float)
+        );
     }
 }
 
@@ -314,7 +338,7 @@ fn assert_a_refused_pipeline_never_draws_with_the_previous_one<
     let first = Scene::new().with_meshes(1);
     let second = Scene::new().with_meshes(1).into_target(hdr_target());
     overlay.record(&first).recorded();
-    let for_first = overlay.pipelines.of(shader)[0].id;
+    let for_first = overlay.pipelines.of(shader)[0].0;
 
     overlay.pipelines.refuse(shader);
     overlay.record(&second).failed();
@@ -331,12 +355,12 @@ fn assert_a_refused_pipeline_never_draws_with_the_previous_one<
         "{shader}: back on the first target, its own pipeline"
     );
 
-    overlay.pipelines.stop_refusing();
+    overlay.pipelines.refuse_nothing();
     overlay.record(&second).recorded();
     let last = overlay.device.passes()[2].pipelines.clone();
     assert_eq!(last.len(), 1, "{shader}: {last:?}");
     assert_eq!(
-        overlay.pipelines.by_id(last[0]).colors,
+        color_formats(&overlay.pipelines.spec(last[0])),
         [TextureFormat::Rgba16Float],
         "{shader}: the second target is drawn with a pipeline of its formats"
     );

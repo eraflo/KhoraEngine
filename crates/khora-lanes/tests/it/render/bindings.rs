@@ -20,11 +20,13 @@
 //! filtering sampler — and the group-3 bind group is kept while what it binds
 //! holds.
 
-use khora_core::renderer::api::command::BindGroupId;
+use khora_core::renderer::api::command::{BindGroupId, CommandBufferId};
 use khora_core::renderer::api::frame::MAX_FRAMES_IN_FLIGHT;
 use khora_core::renderer::api::shadow::bindings::binding;
 
-use super::fixtures::{Bound, GpuKind, RenderLedger, Renderer, Scene, LIT_LANES};
+use khora_testkit::{BoundResource, FakeGpu, GpuKind};
+
+use super::fixtures::{Renderer, Scene, LIT_LANES};
 
 /// The IBL bindings after the base: irradiance, prefiltered, BRDF lookup,
 /// sampler.
@@ -32,10 +34,7 @@ const IBL_VIEWS: [u32; 3] = [0, 1, 2];
 const IBL_SAMPLER: u32 = 3;
 
 /// The group-3 bind group the scene pass of `buffer` set last.
-fn group_3(
-    device: &RenderLedger,
-    buffer: khora_core::renderer::api::command::CommandBufferId,
-) -> BindGroupId {
+fn group_3(device: &FakeGpu, buffer: CommandBufferId) -> BindGroupId {
     device
         .passes_into(buffer)
         .iter()
@@ -45,12 +44,13 @@ fn group_3(
 }
 
 /// Whether `bound` is an object of `kind` the lane made itself.
-fn lane_made(device: &RenderLedger, bound: Option<Bound>, kind: GpuKind) -> bool {
-    match (bound, kind) {
-        (Some(Bound::View(view)), GpuKind::TextureView) => device.lane_made_it(kind, view.0),
-        (Some(Bound::Sampler(sampler)), GpuKind::Sampler) => device.lane_made_it(kind, sampler.0),
-        _ => false,
-    }
+fn lane_made(device: &FakeGpu, bound: Option<BoundResource>, kind: GpuKind) -> bool {
+    let id = match (bound, kind) {
+        (Some(BoundResource::View(view)), GpuKind::TextureView) => view.0,
+        (Some(BoundResource::Sampler(sampler)), GpuKind::Sampler) => sampler.0,
+        _ => return false,
+    };
+    device.made_of(kind).iter().any(|made| made.id == id)
 }
 
 /// **Without a shadow frame or an IBL bake, a lit lane still draws.** The old
@@ -87,7 +87,7 @@ fn without_shadows_or_ibl_a_lit_lane_binds_its_own_neutral_bindings() {
         let recorded = renderer.record(&Scene::new().with_meshes(1));
         let group = group_3(&renderer.device, recorded.recorded().0.command_buffer);
 
-        let device = renderer.device.as_ref();
+        let device = &renderer.device;
         for (at, kind, what) in [
             (binding::ATLAS_2D, GpuKind::TextureView, "the 2D atlas"),
             (binding::ATLAS_CUBE, GpuKind::TextureView, "the cube atlas"),
@@ -139,20 +139,20 @@ fn a_published_shadow_frame_and_bake_are_bound_instead() {
         let recorded = renderer.record(&scene);
         let group = group_3(&renderer.device, recorded.recorded().0.command_buffer);
 
-        let device = renderer.device.as_ref();
+        let device = &renderer.device;
         assert_eq!(
             device.bound_at(group, binding::ATLAS_2D),
-            Some(Bound::View(shadows.atlas_2d)),
+            Some(BoundResource::View(shadows.atlas_2d)),
             "{which:?}"
         );
         assert_eq!(
             device.bound_at(group, binding::ATLAS_CUBE),
-            Some(Bound::View(shadows.atlas_cube)),
+            Some(BoundResource::View(shadows.atlas_cube)),
             "{which:?}"
         );
         assert_eq!(
             device.bound_at(group, binding::SAMPLER),
-            Some(Bound::Sampler(shadows.sampler)),
+            Some(BoundResource::Sampler(shadows.sampler)),
             "{which:?}"
         );
         let base = which.ibl_base();
@@ -163,14 +163,14 @@ fn a_published_shadow_frame_and_bake_are_bound_instead() {
         {
             assert_eq!(
                 device.bound_at(group, base + offset),
-                Some(Bound::View(view)),
+                Some(BoundResource::View(view)),
                 "{which:?}: the bake's view at {}",
                 base + offset
             );
         }
         assert_eq!(
             device.bound_at(group, base + IBL_SAMPLER),
-            Some(Bound::Sampler(ibl.sampler)),
+            Some(BoundResource::Sampler(ibl.sampler)),
             "{which:?}"
         );
     }
@@ -216,7 +216,7 @@ fn the_group_3_bind_group_is_kept_while_what_it_binds_holds() {
         let group = group_3(&renderer.device, recorded.recorded().0.command_buffer);
         assert_eq!(
             renderer.device.bound_at(group, binding::ATLAS_2D),
-            Some(Bound::View(moved.shadow_bindings().atlas_2d)),
+            Some(BoundResource::View(moved.shadow_bindings().atlas_2d)),
             "{which:?}: the new shadow frame is bound"
         );
     }

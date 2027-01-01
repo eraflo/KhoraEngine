@@ -24,8 +24,10 @@ use khora_core::agent::Agent;
 use khora_core::lane::OutputDeck;
 use khora_core::renderer::api::shadow::{ShadowEntry, ShadowFrame};
 use khora_data::render::ShadowPassSlot;
+use khora_testkit::FakeGpu;
 
-use super::fixtures::{bus_with_a_sun, run_once, shadow_agent, shadows_runtime, SubmitLog};
+use super::fixtures::{atlas_sides, bus_with_a_sun};
+use crate::families::{agent_of, drawing_runtime, run_once};
 use crate::protocol::{pin_with, said};
 
 /// **A pin picks the level of the shadows lane.** Each of the three rows an
@@ -39,9 +41,9 @@ fn a_pin_picks_the_shadow_level() {
         (StrategyId::Balanced, [256, 1024]),
         (StrategyId::HighPerformance, [512, 2048]),
     ] {
-        let device = Arc::new(SubmitLog::new());
-        let runtime = Arc::new(shadows_runtime(&device));
-        let mut agent = shadow_agent();
+        let device = Arc::new(FakeGpu::new());
+        let runtime = Arc::new(drawing_runtime(&device));
+        let mut agent = agent_of("shadows");
         pin_with(&mut agent, strategy, Duration::from_millis(8));
         assert_eq!(
             agent.report().row,
@@ -53,7 +55,7 @@ fn a_pin_picks_the_shadow_level() {
         run_once(&mut agent, &runtime, &bus_with_a_sun(), &mut deck);
 
         assert_eq!(
-            device.atlas_sides(),
+            atlas_sides(&device),
             sides,
             "{strategy:?} fills its own atlases"
         );
@@ -66,9 +68,9 @@ fn a_pin_picks_the_shadow_level() {
 /// into.
 #[test]
 fn a_frame_through_the_agent_publishes_the_shadows_and_their_pass() {
-    let device = Arc::new(SubmitLog::new());
-    let runtime = Arc::new(shadows_runtime(&device));
-    let mut agent = shadow_agent();
+    let device = Arc::new(FakeGpu::new());
+    let runtime = Arc::new(drawing_runtime(&device));
+    let mut agent = agent_of("shadows");
     let mut deck = OutputDeck::new();
 
     run_once(&mut agent, &runtime, &bus_with_a_sun(), &mut deck);
@@ -104,9 +106,9 @@ fn a_frame_through_the_agent_publishes_the_shadows_and_their_pass() {
 /// rather than sampling an atlas no pass filled.
 #[test]
 fn a_frame_whose_pass_cannot_close_commits_nothing() {
-    let device = Arc::new(SubmitLog::unfinishable());
-    let runtime = Arc::new(shadows_runtime(&device));
-    let mut agent = shadow_agent();
+    let device = Arc::new(FakeGpu::unfinishable());
+    let runtime = Arc::new(drawing_runtime(&device));
+    let mut agent = agent_of("shadows");
     let mut deck = OutputDeck::new();
 
     run_once(&mut agent, &runtime, &bus_with_a_sun(), &mut deck);
@@ -132,7 +134,7 @@ fn a_headless_frame_commits_no_shadows_and_names_the_device() {
     let mut runtime = khora_core::Runtime::new();
     runtime.resources.insert(khora_data::AssetStore::new());
     let runtime = Arc::new(runtime);
-    let mut agent = shadow_agent();
+    let mut agent = agent_of("shadows");
 
     for _ in 0..3 {
         let mut deck = OutputDeck::new();
@@ -159,14 +161,14 @@ fn a_headless_frame_commits_no_shadows_and_names_the_device() {
 /// pipeline system.
 #[test]
 fn a_frame_without_a_pipeline_system_builds_nothing() {
-    let device = Arc::new(SubmitLog::new());
+    let device = Arc::new(FakeGpu::new());
     let mut runtime = khora_core::Runtime::new();
     runtime
         .backends
         .insert(Arc::clone(&device) as Arc<dyn khora_core::renderer::GraphicsDevice>);
     runtime.resources.insert(khora_data::AssetStore::new());
     let runtime = Arc::new(runtime);
-    let mut agent = shadow_agent();
+    let mut agent = agent_of("shadows");
 
     for _ in 0..3 {
         let mut deck = OutputDeck::new();
@@ -174,9 +176,9 @@ fn a_frame_without_a_pipeline_system_builds_nothing() {
         assert!(deck.is_empty(), "nothing committed: {deck:?}");
     }
     assert!(
-        device.atlas_sides().is_empty(),
+        atlas_sides(&device).is_empty(),
         "no atlas built: {:?}",
-        device.atlas_sides()
+        atlas_sides(&device)
     );
     assert!(device.opened().is_empty(), "no encoder opened");
     let message = said(&agent);

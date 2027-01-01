@@ -37,7 +37,7 @@ The **Implement** phase of [`../../workflow-rpi.md`](../../workflow-rpi.md). Goa
    `cargo gate`, once, when the phase is done; `cargo t -p <crate> [filter]` while iterating. For GPU work, one clean
    `cargo run -p sandbox`.
 8. **Compact** — update the plan's **Status** checklist in place: mark the phase done, record any
-   deviation from the plan and why, note the live test count. Then drop the phase's working detail from
+   deviation from the plan and why. Then drop the phase's working detail from
    context.
 9. **Stop and report** — the step ends here. Tell the owner what was done, what the breaker found, which
    existing tests changed and why, the gate's result and what is left open, and wait for them to check it

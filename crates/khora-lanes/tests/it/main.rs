@@ -19,9 +19,10 @@
 //! binary as a module instead of adding a file at the root of `tests/`.
 
 mod audio;
+mod gpu_checks;
 mod loading;
+mod lock_or_log;
 mod overlay;
-mod public_paths;
 mod render;
 mod script;
 mod shadows;

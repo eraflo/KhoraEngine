@@ -19,11 +19,9 @@
 //! unclosed hole is one unclosed string: reported once, as an unclosed plain
 //! string is, its text never read again as code.
 
-use super::{compile, listed};
-
 /// Every error of `source`, with what it underlines.
 fn errors_of(source: &str) -> Vec<String> {
-    listed(source, &compile(source))
+    listed(source, errors(&compile_source(source)))
 }
 
 // ─── Nested holes ───────────────────────────────────────────────────────────
@@ -82,3 +80,4 @@ fn a_hole_left_open_at_the_end_of_the_line_is_reported_once() {
         "interpolated: {interpolated:#?}\nplain: {plain:#?}"
     );
 }
+use crate::support::{compile_source, errors, listed};

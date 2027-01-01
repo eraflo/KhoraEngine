@@ -16,85 +16,22 @@
 //! reach: a call stack several frames deep, a temporary waiting on a call, a
 //! body resumed more than once in one frame, a full arena, a save of a save.
 
+use crate::support::{build, finish_shown, next_frame, occupy, shown, start};
 use khora_core::script::PendingBody;
 use khora_script::arena::Object;
 use khora_script::vm::{resume, Fault, ResumeTier};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host, Machine, Program, Run, Suspension};
-
-/// Text no literal below spells, so a string holding it was built running.
-#[ergon_fn(name = "HeldTextPart")]
-fn held_text_part() -> String {
-    "bcd".to_owned()
-}
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// Puts other text at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for text in [
-        "other", "frame's", "text", "zz", "not", "yours", "at", "all",
-    ] {
-        host.arena
-            .alloc(Object::Str(text.to_owned()))
-            .expect("the arena has room");
-    }
-}
-
-/// Ends the frame as the lane does and fills the next one with other text.
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-    occupy(host);
-}
-
-fn result_text(machine: &Machine, program: &Program, host: &Host) -> Result<String, String> {
-    machine
-        .resolve_str(machine.result(), program, host)
-        .map(str::to_owned)
-        .map_err(|fault| format!("{fault:?}"))
-}
-
-/// Runs to the end, a frame per suspension; the text it returned.
-fn finish(
-    machine: &mut Machine,
-    program: &Program,
-    host: &mut Host,
-    fuel: u64,
-) -> Result<String, String> {
-    for _ in 0..100_000 {
-        match machine.run(program, host, fuel) {
-            Run::Suspended(_) => next_frame(host),
-            Run::Completed => return result_text(machine, program, host),
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("never finished".to_owned())
-}
+use khora_script::{Host, Machine, Run, Suspension};
 
 /// Text in the caller and in a callee, both alive across the callee's `await`.
 const NESTED: &str = r#"behavior Guard {
                             async string Inner(string p) {
                                 string q = p + "x";
                                 await 1.0s;
-                                string noise = "zz" + HeldTextPart();
+                                string noise = "zz" + TextTail();
                                 return q + p;
                             }
                             async string Outer() {
-                                string a = "a" + HeldTextPart();
+                                string a = "a" + TextTail();
                                 string b = Inner(a);
                                 return a + b;
                             }
@@ -103,7 +40,7 @@ const NESTED: &str = r#"behavior Guard {
 #[test]
 fn text_in_every_frame_of_a_nested_call_survives_its_await() {
     let program = build(NESTED);
-    let mut machine = Machine::new(&program, "Guard.Outer", &[]).expect("the member exists");
+    let mut machine = start(&program, "Guard.Outer", &[]);
     let mut host = Host::new();
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
@@ -112,7 +49,7 @@ fn text_in_every_frame_of_a_nested_call_survives_its_await() {
     assert_eq!(machine.depth(), 2, "the premise: stopped inside the callee");
     next_frame(&mut host);
     assert_eq!(
-        finish(&mut machine, &program, &mut host, u64::MAX),
+        finish_shown(&mut machine, &program, &mut host, u64::MAX),
         Ok("abcdabcdxabcd".to_owned())
     );
 }
@@ -122,9 +59,9 @@ fn text_in_a_nested_call_survives_every_fuel_slice() {
     let program = build(NESTED);
     let mut wrong = Vec::new();
     for slice in 1..=80u64 {
-        let mut machine = Machine::new(&program, "Guard.Outer", &[]).expect("the member exists");
+        let mut machine = start(&program, "Guard.Outer", &[]);
         let mut host = Host::new();
-        let got = finish(&mut machine, &program, &mut host, slice);
+        let got = finish_shown(&mut machine, &program, &mut host, slice);
         if got.as_deref() != Ok("abcdabcdxabcd") {
             wrong.push(format!("slice {slice}: {got:?}"));
         }
@@ -137,7 +74,7 @@ fn text_in_a_nested_call_survives_every_fuel_slice() {
 #[test]
 fn a_thawed_machine_saved_again_before_running_keeps_its_text() {
     let program = build(NESTED);
-    let mut machine = Machine::new(&program, "Guard.Outer", &[]).expect("the member exists");
+    let mut machine = start(&program, "Guard.Outer", &[]);
     let mut host = Host::new();
     let _ = machine.run(&program, &mut host, u64::MAX);
     let first = machine
@@ -162,7 +99,7 @@ fn a_temporary_holding_text_is_kept_by_a_rebuilt_caller() {
                        return "!";
                    }}
                    async string Outer() {{
-                       string r = ("a" + HeldTextPart()) + Wait();
+                       string r = ("a" + TextTail()) + Wait();
                        return r{tail};
                    }}
                }}"#
@@ -170,7 +107,7 @@ fn a_temporary_holding_text_is_kept_by_a_rebuilt_caller() {
     };
     let original = build(&source(""));
     let edited = build(&source(r#" + "?""#));
-    let mut machine = Machine::new(&original, "Guard.Outer", &[]).expect("the member exists");
+    let mut machine = start(&original, "Guard.Outer", &[]);
     let mut host = Host::new();
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
@@ -185,7 +122,7 @@ fn a_temporary_holding_text_is_kept_by_a_rebuilt_caller() {
     let mut later = Host::new();
     occupy(&mut later);
     assert_eq!(
-        finish(&mut resumed, &edited, &mut later, u64::MAX),
+        finish_shown(&mut resumed, &edited, &mut later, u64::MAX),
         Ok("abcd!?".to_owned())
     );
 }
@@ -197,13 +134,13 @@ fn resuming_into_a_full_arena_faults() {
     let program = build(
         r#"behavior Guard {
                async string Greet() {
-                   string s = "a" + HeldTextPart();
+                   string s = "a" + TextTail();
                    await 1.0s;
                    return s;
                }
            }"#,
     );
-    let mut machine = Machine::new(&program, "Guard.Greet", &[]).expect("the member exists");
+    let mut machine = start(&program, "Guard.Greet", &[]);
     let mut host = Host::new();
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
@@ -227,7 +164,7 @@ fn resuming_in_the_same_frame_does_not_fill_the_arena() {
     let program = build(
         r#"behavior Guard {
                string Count() {
-                   string s = "a" + HeldTextPart();
+                   string s = "a" + TextTail();
                    int n = 0;
                    while (n < 40000) {
                        n += 1;
@@ -236,12 +173,12 @@ fn resuming_in_the_same_frame_does_not_fill_the_arena() {
                }
            }"#,
     );
-    let mut whole = Machine::new(&program, "Guard.Count", &[]).expect("the member exists");
+    let mut whole = start(&program, "Guard.Count", &[]);
     let mut host = Host::new();
     assert_eq!(whole.run(&program, &mut host, u64::MAX), Run::Completed);
-    assert_eq!(result_text(&whole, &program, &host), Ok("abcd".to_owned()));
+    assert_eq!(shown(&whole, &program, &host), Ok("abcd".to_owned()));
 
-    let mut sliced = Machine::new(&program, "Guard.Count", &[]).expect("the member exists");
+    let mut sliced = start(&program, "Guard.Count", &[]);
     let mut host = Host::new();
     let mut outcome = Run::Suspended(Suspension::OutOfFuel);
     let mut runs = 0u32;
@@ -255,7 +192,7 @@ fn resuming_in_the_same_frame_does_not_fill_the_arena() {
         "after {runs} runs, arena at {}",
         host.arena.len()
     );
-    assert_eq!(result_text(&sliced, &program, &host), Ok("abcd".to_owned()));
+    assert_eq!(shown(&sliced, &program, &host), Ok("abcd".to_owned()));
 }
 
 /// A serialised machine naming held text it does not hold — a damaged save —
@@ -263,7 +200,7 @@ fn resuming_in_the_same_frame_does_not_fill_the_arena() {
 #[test]
 fn a_held_reference_past_the_held_text_faults() {
     let program = build(NESTED);
-    let mut machine = Machine::new(&program, "Guard.Outer", &[]).expect("the member exists");
+    let mut machine = start(&program, "Guard.Outer", &[]);
     let mut host = Host::new();
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
@@ -276,7 +213,7 @@ fn a_held_reference_past_the_held_text_faults() {
     let mut later = Host::new();
     occupy(&mut later);
     assert_eq!(
-        finish(&mut loaded, &program, &mut later, u64::MAX),
+        finish_shown(&mut loaded, &program, &mut later, u64::MAX),
         Err("BadString".to_owned())
     );
 }

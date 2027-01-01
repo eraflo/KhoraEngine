@@ -25,53 +25,29 @@ mod refused_declarations;
 mod scopes_between_declarations;
 mod subject_calls;
 
-use super::check;
-use crate::lexer::lex;
-use crate::parser::parse;
-
-/// Type-checks a source string, returning the error messages.
-fn errors(source: &str) -> Vec<String> {
-    let lexed = lex(source);
-    assert!(!lexed.has_errors(), "lex errors: {:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(
-        !parsed.has_errors(),
-        "parse errors: {:?}",
-        parsed
-            .diagnostics
-            .iter()
-            .map(|d| &d.message)
-            .collect::<Vec<_>>()
-    );
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .map(|d| d.message)
-        .collect()
-}
+use crate::tests::rig::{check_errors, checked};
 
 /// Asserts the source type-checks cleanly.
 fn accepts(source: &str) {
-    let found = errors(source);
+    let found = check_errors(source);
     assert!(found.is_empty(), "expected no errors, got {found:?}");
 }
 
 /// Asserts the source is rejected, with a message containing `fragment`.
 fn rejects(source: &str, fragment: &str) {
-    let found = errors(source);
+    let found = check_errors(source);
     assert!(
         found.iter().any(|message| message.contains(fragment)),
         "expected an error containing {fragment:?}, got {found:?}"
     );
 }
 
+/// Returns the note of the error of `source` whose message holds `fragment`.
+///
 /// The note is where the reasoning lives; a rule stated without it leaves the
 /// reader guessing.
 fn note_for(source: &str, fragment: &str) -> String {
-    let lexed = lex(source);
-    let parsed = parse(lexed.tokens);
-    check(&parsed.module)
-        .diagnostics
+    checked(source)
         .into_iter()
         .find(|d| d.message.contains(fragment))
         .and_then(|d| d.note)
@@ -491,7 +467,7 @@ fn foreach_binds_the_element_type() {
 /// undeclared name does not produce a cascade about everything it touches.
 #[test]
 fn a_single_mistake_does_not_cascade() {
-    let found = errors("fn void F() { var x = missing + 1 + 2 + 3; }");
+    let found = check_errors("fn void F() { var x = missing + 1 + 2 + 3; }");
     assert_eq!(
         found.len(),
         1,

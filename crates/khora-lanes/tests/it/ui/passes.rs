@@ -27,10 +27,13 @@ use khora_core::math::{Vec2, Vec4};
 use khora_data::render::ResourceId;
 use khora_data::residency::UiImageRect;
 
+use khora_testkit::{GpuKind, Start, LANE_OWNED};
+
 use super::fixtures::{
-    assert_empty_pass, floats, image_node, nth_node, rect, sized, styled_node, GpuKind, Ledger,
-    Scene, Ui, COLOR_VIEW, INSTANCE_BYTES, OLD_CAPACITY,
+    assert_empty_pass, image_node, nth_node, rect, sized, styled_node, Scene, Ui, COLOR_VIEW,
+    INSTANCE_BYTES, OLD_CAPACITY,
 };
+use crate::gpu_checks::{floats, ranges_drawn};
 
 /// **The UI is drawn into the frame's colour, over what it holds.** One
 /// frame of two nodes: the slot holds the `UiPass`, reading and writing the
@@ -54,9 +57,13 @@ fn the_ui_is_drawn_into_the_frames_colour_over_what_it_holds() {
 
     let quads = ui.quad_pass(0);
     assert_eq!(quads.buffer, pass.command_buffer, "recorded through it");
-    assert_eq!(quads.colors, [COLOR_VIEW], "into the frame's colour");
-    assert_eq!(quads.depth, None, "no depth: the UI is on top");
-    assert!(quads.loads_color, "what was drawn before stays");
+    assert_eq!(quads.color_views(), [COLOR_VIEW], "into the frame's colour");
+    assert_eq!(quads.depth_view(), None, "no depth: the UI is on top");
+    assert_eq!(
+        quads.colors[0].start,
+        Start::Load,
+        "what was drawn before stays"
+    );
     assert_eq!(quads.pipelines.len(), 1, "one pipeline: {quads:?}");
     for group in 0..3 {
         assert!(
@@ -77,7 +84,7 @@ fn each_node_is_one_instance_of_a_four_vertex_strip() {
     ui.record(&Scene::new().with_node_count(3)).recorded();
 
     assert_eq!(
-        ui.quad_pass(0).draws,
+        ranges_drawn(&ui.quad_pass(0), false),
         [(0..4, 0..3)],
         "one instanced draw: four strip vertices, one instance per node"
     );
@@ -316,13 +323,17 @@ fn more_nodes_than_the_storage_holds_grow_it() {
     ui.record(&Scene::new().with_node_count(MANY)).recorded();
 
     let drawn = ui.quad_pass(1);
-    assert_eq!(drawn.draws, [(0..4, 0..MANY as u32)], "every node is drawn");
+    assert_eq!(
+        ranges_drawn(&drawn, false),
+        [(0..4, 0..MANY as u32)],
+        "every node is drawn"
+    );
     let grown = ui.buffer_at(1, 1);
     let size = ui
         .device
         .find(GpuKind::Buffer, grown.0)
-        .and_then(|made| made.size)
-        .expect("the lane made the storage buffer");
+        .expect("the lane made the storage buffer")
+        .size();
     assert!(
         size >= MANY as u64 * INSTANCE_BYTES,
         "the storage holds {MANY} nodes: {size} bytes"
@@ -367,9 +378,10 @@ fn a_refused_storage_growth_keeps_the_old_storage() {
     let build = {
         let mut ui = Ui::new();
         ui.record(&Scene::new()).recorded();
-        ui.device.asked()
+        ui.device.asked(&LANE_OWNED)
     };
-    let mut ui = Ui::on(Ledger::refusing_the(build + 1));
+    let mut ui = Ui::new();
+    ui.device.refuse_the(build + 1, &LANE_OWNED);
     ui.record(&Scene::new()).recorded();
     let first_storage = ui.buffer_at(0, 1);
     let first_group = ui.quad_pass(0).bind_group(1).expect("the instances");

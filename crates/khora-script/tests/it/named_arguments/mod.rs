@@ -39,142 +39,12 @@ mod refusals;
 mod resume;
 mod unchanged;
 
-use khora_core::ecs::entity::EntityId;
+use crate::support::{call, field, finish, function, instance, SUBJECT};
 use khora_core::script::ScriptEvent;
 use khora_script::arena::Persisted;
-use khora_script::dispatch::{deliver, resolve_member};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, Function, Host, MemoryLoader};
-
-use crate::support::fresh_store;
-
-/// The entity a behavior instance runs as.
-const SUBJECT: EntityId = EntityId {
-    index: 3,
-    generation: 1,
-};
-
-fn compile(source: &str) -> CompileOutcome {
-    compile_module(&MemoryLoader::new().with("main.erg", source), "main.erg")
-}
-
-fn errors(result: &CompileOutcome) -> Vec<&Diagnostic> {
-    result.diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-/// What a diagnostic tells the author: its line and its note.
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-/// `source`, compiled; panics naming every error when it does not compile.
-fn build(source: &str) -> Program {
-    let result = compile(source);
-    let found: Vec<String> = errors(&result)
-        .into_iter()
-        .map(|d| format!("{} @ {:?}", said(d), underlined(source, d)))
-        .collect();
-    assert!(found.is_empty(), "should compile:\n{source}\n{found:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// Whether `text` holds `fragment`; a fragment may list `|`-separated
-/// alternatives, one of which must be there.
-fn holds(text: &str, fragment: &str) -> bool {
-    fragment
-        .split('|')
-        .any(|alternative| text.contains(alternative))
-}
-
-/// What `diagnostic` underlines in `source`.
-fn underlined<'s>(source: &'s str, diagnostic: &Diagnostic) -> &'s str {
-    source
-        .get(diagnostic.span.start as usize..diagnostic.span.end as usize)
-        .unwrap_or("<out of the file>")
-}
-
-/// The refusal of `source` whose line and note say every one of `fragments`;
-/// panics when it compiles or when no error says them all.
-fn refused_saying(source: &str, fragments: &[&str]) -> Diagnostic {
-    let result = compile(source);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{source}"
-    );
-    errors(&result)
-        .into_iter()
-        .find(|d| {
-            let text = said(d);
-            fragments.iter().all(|fragment| holds(&text, fragment))
-        })
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal of\n{source}\nsaying {fragments:?}; got {:?}",
-                errors(&result)
-                    .into_iter()
-                    .map(|d| format!("{} @ {:?}", said(d), underlined(source, d)))
-                    .collect::<Vec<_>>()
-            )
-        })
-}
-
-/// The refusal of `source` saying every one of `fragments` and underlining
-/// something inside the first `place` written in it; panics when it compiles
-/// or when no error does both.
-fn refused_at(source: &str, place: &str, fragments: &[&str]) -> Diagnostic {
-    let result = compile(source);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{source}"
-    );
-    let start = source
-        .find(place)
-        .unwrap_or_else(|| panic!("{place:?} is written in\n{source}"));
-    let end = start + place.len();
-    errors(&result)
-        .into_iter()
-        .find(|d| {
-            let text = said(d);
-            fragments.iter().all(|fragment| holds(&text, fragment))
-                && d.span.start as usize >= start
-                && d.span.end as usize <= end
-                && d.span.start < d.span.end
-        })
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal of\n{source}\nsaying {fragments:?} at `{place}`; got {:?}",
-                errors(&result)
-                    .into_iter()
-                    .map(|d| format!("{} @ {:?}", said(d), underlined(source, d)))
-                    .collect::<Vec<_>>()
-            )
-        })
-}
-
-/// Runs `machine` to its end, an `await` treated as elapsed at once.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Value {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return machine.result(),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
-/// What the free function `name` returns, called with `args`.
-fn run_fn(program: &Program, name: &str, args: &[Value]) -> Value {
-    let machine = Machine::new(program, name, args)
-        .unwrap_or_else(|| panic!("`{name}` is a function taking {} argument(s)", args.len()));
-    finish(machine, program, &mut Host::new())
-}
+use khora_script::dispatch::deliver;
+use khora_script::vm::{Program, Run, Value};
+use khora_script::Host;
 
 /// One instance of a behavior, as the engine creates one: its store at its
 /// defaults, its first state entered, an entity to be `this`.
@@ -189,20 +59,14 @@ impl<'p> Instance<'p> {
         Self {
             program,
             behavior,
-            host: Host::new()
-                .with_fields(fresh_store(program, behavior))
-                .for_entity(SUBJECT),
+            host: instance(program, behavior),
         }
     }
 
     /// Calls `member` with no argument, resolved as the engine resolves it —
     /// the current state's first, the behavior's own otherwise.
     fn call(&mut self, member: &str) -> Value {
-        let function = resolve_member(self.program, self.behavior, member, &self.host)
-            .unwrap_or_else(|| panic!("`{}` has a member `{member}`", self.behavior));
-        let machine = Machine::new(self.program, &function, &[])
-            .unwrap_or_else(|| panic!("`{function}` takes no argument"));
-        finish(machine, self.program, &mut self.host)
+        call(self.program, self.behavior, member, &[], &mut self.host).expect("runs to its end")
     }
 
     /// What the instance has raised since the last look.
@@ -224,9 +88,9 @@ impl<'p> Instance<'p> {
             .unwrap_or_else(|why| panic!("`{}` was not delivered: {why}", event.name));
             match (delivered.outcome, delivered.suspended) {
                 (Run::Faulted(fault), _) => panic!("`{}` faulted: {fault:?}", event.name),
-                (_, Some(machine)) => {
+                (_, Some(mut machine)) => {
                     self.host.awaiting = None;
-                    finish(machine, self.program, &mut self.host);
+                    finish(&mut machine, self.program, &mut self.host).expect("runs to its end");
                 }
                 _ => {}
             }
@@ -235,22 +99,11 @@ impl<'p> Instance<'p> {
 
     /// The behavior field `name` as it stands.
     fn field(&self, name: &str) -> Value {
-        let slot = self
-            .program
-            .layout(self.behavior)
-            .and_then(|layout| layout.slot_of(name))
-            .unwrap_or_else(|| panic!("`{}` has a field `{name}`", self.behavior));
-        match self.host.fields.get(slot) {
+        match field(self.program, self.behavior, name, &self.host) {
             Some(Persisted::Scalar(value)) => *value,
             other => panic!("`{name}` holds a scalar, found {other:?}"),
         }
     }
-}
-
-fn function<'p>(program: &'p Program, name: &str) -> &'p Function {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
 }
 
 /// Every site name of the function `name`, in program-counter order: the

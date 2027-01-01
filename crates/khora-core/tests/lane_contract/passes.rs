@@ -32,9 +32,9 @@ use khora_core::lane::{LaneBus, LaneError, OutputDeck};
 use khora_core::renderer::api::command::{CommandBufferId, RenderPassDescriptor};
 use khora_core::Runtime;
 use khora_macros::{LaneInputs, LaneOutputs};
+use khora_testkit::FakeGpu;
 
 use crate::fixtures::{level, Echoes};
-use crate::pass_device::EncoderLedger;
 
 // ─── A pass slot, and a family recording into it ────────────────────────────
 
@@ -132,14 +132,14 @@ impl Lane for DrawLane {
     }
 }
 
-/// Runs `lane` once into `deck`, its passes opening on `device`.
-fn run_on(device: &EncoderLedger, lane: DrawLane, deck: &mut OutputDeck) -> LaneRun {
+/// Runs `lane` once into `deck`, its passes opening on `gpu`.
+fn run_on(gpu: &FakeGpu, lane: DrawLane, deck: &mut OutputDeck) -> LaneRun {
     let bus = LaneBus::new();
     let runtime = Runtime::new();
     let mut inputs = InputSource::new(FrameId(0), &bus, &runtime);
-    let mut outputs = OutputSink::new(deck).with_device(device);
-    let mut gpu = GpuSetup::new(device);
-    Erased::new(lane).run(0, &mut inputs, &mut outputs, &mut gpu)
+    let mut outputs = OutputSink::new(deck).with_device(gpu);
+    let mut setup = GpuSetup::new(gpu);
+    Erased::new(lane).run(0, &mut inputs, &mut outputs, &mut setup)
 }
 
 // ─── Closing a pass ─────────────────────────────────────────────────────────
@@ -151,25 +151,29 @@ fn run_on(device: &EncoderLedger, lane: DrawLane, deck: &mut OutputDeck) -> Lane
 /// engine submits passes, in the frame graph's order.
 #[test]
 fn a_pass_output_closes_into_its_slot_with_the_buffer_its_encoder_finished() {
-    let device = EncoderLedger::new();
+    let gpu = FakeGpu::new();
     let mut deck = OutputDeck::new();
 
-    let run = run_on(&device, DrawLane::default(), &mut deck);
+    let run = run_on(&gpu, DrawLane::default(), &mut deck);
 
     assert!(
         matches!(run.outcome, RunOutcome::Recorded(_)),
         "the lane recorded: {:?}",
         run.outcome
     );
-    let opened = device.opened();
+    let opened = gpu.opened();
     assert_eq!(opened.len(), 1, "one encoder for the one pass: {opened:?}");
+    let passes = gpu.passes();
+    let drawn: Vec<_> = (passes.iter())
+        .map(|pass| (pass.buffer, pass.draws.len()))
+        .collect();
     assert_eq!(
-        device.draws(),
-        vec![opened[0]],
+        drawn,
+        vec![(opened[0], 1)],
         "the lane drew through the pass's encoder"
     );
     assert_eq!(
-        device.finished(),
+        gpu.finished(),
         vec![opened[0]],
         "the commit finished the encoder"
     );
@@ -184,9 +188,9 @@ fn a_pass_output_closes_into_its_slot_with_the_buffer_its_encoder_finished() {
         "the deck slot beside"
     );
     assert!(
-        device.submitted().is_empty(),
+        gpu.submitted().is_empty(),
         "a lane submits nothing: {:?}",
-        device.submitted()
+        gpu.submitted()
     );
 }
 
@@ -196,10 +200,10 @@ fn a_pass_output_closes_into_its_slot_with_the_buffer_its_encoder_finished() {
 /// pass the engine could not submit.
 #[test]
 fn a_pass_whose_encoder_does_not_finish_is_refused_as_not_closed() {
-    let device = EncoderLedger::unfinishable();
+    let gpu = FakeGpu::unfinishable();
     let mut deck = OutputDeck::new();
 
-    let run = run_on(&device, DrawLane::default(), &mut deck);
+    let run = run_on(&gpu, DrawLane::default(), &mut deck);
 
     match run.outcome {
         RunOutcome::OutputRefused(refusal) => assert_eq!(
@@ -224,21 +228,21 @@ fn a_pass_whose_encoder_does_not_finish_is_refused_as_not_closed() {
 /// the deck slot it wrote holds anything.
 #[test]
 fn a_lane_error_leaves_no_half_pass() {
-    let device = EncoderLedger::new();
+    let gpu = FakeGpu::new();
     let mut deck = OutputDeck::new();
 
-    let run = run_on(&device, DrawLane { fails: true }, &mut deck);
+    let run = run_on(&gpu, DrawLane { fails: true }, &mut deck);
 
     assert!(
         matches!(run.outcome, RunOutcome::Failed(_)),
         "the lane failed: {:?}",
         run.outcome
     );
-    assert_eq!(device.opened().len(), 1, "the pass was opened");
+    assert_eq!(gpu.opened().len(), 1, "the pass was opened");
     assert!(
-        device.finished().is_empty(),
+        gpu.finished().is_empty(),
         "a failed record finishes no encoder: {:?}",
-        device.finished()
+        gpu.finished()
     );
     assert!(
         !deck.contains::<DrawnPass>(),
@@ -297,10 +301,10 @@ pub struct TwoPasses<'f> {
 /// stays.
 #[test]
 fn a_pass_slot_closed_twice_is_refused() {
-    let device = EncoderLedger::new();
+    let gpu = FakeGpu::new();
     let mut deck = OutputDeck::new();
     let committed = {
-        let mut sink = OutputSink::new(&mut deck).with_device(&device);
+        let mut sink = OutputSink::new(&mut deck).with_device(&gpu);
         let outputs = TwoPasses::open(&mut sink).expect("both passes open on the device");
         outputs.commit(&mut sink)
     };
@@ -313,7 +317,7 @@ fn a_pass_slot_closed_twice_is_refused() {
             reason: Reason::WrittenTwice,
         })
     );
-    let opened = device.opened();
+    let opened = gpu.opened();
     assert_eq!(opened.len(), 2, "each pass opened its encoder: {opened:?}");
     assert_eq!(
         deck.get::<DrawnPass>(),

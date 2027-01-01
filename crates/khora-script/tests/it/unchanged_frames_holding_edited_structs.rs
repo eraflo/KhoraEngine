@@ -23,37 +23,10 @@
 //! still resume — the retyped field at its default, or the frame restarted —
 //! and never fault as though the arena were full.
 
+use crate::support::{build, finish, start};
 use khora_core::script::PendingBody;
-use khora_script::vm::{resume, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs to the end, a fresh frame per suspension.
-fn finish(machine: &mut Machine, program: &Program) -> Result<Value, String> {
-    let mut host = Host::new();
-    for _ in 0..10_000 {
-        match machine.run(program, &mut host, u64::MAX) {
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Completed => return Ok(machine.result()),
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("never finished".to_owned())
-}
+use khora_script::vm::{resume, Run, Value};
+use khora_script::Host;
 
 const HOLDER: &str = "struct Pair { int a; int b; }
                       fn Pair Make() { return Pair { a: 3, b: 4 }; }
@@ -78,7 +51,7 @@ fn a_frame_holding_a_struct_whose_unread_field_was_retyped_resumes() {
             .replace("Pair { a: 3, b: 4 }", "Pair { a: \"abc\", b: 4 }"),
     );
 
-    let mut machine = Machine::new(&original, "Guard.Hold", &[]).expect("`Hold` exists");
+    let mut machine = start(&original, "Guard.Hold", &[]);
     let mut host = Host::new();
     assert!(
         matches!(
@@ -92,6 +65,6 @@ fn a_frame_holding_a_struct_whose_unread_field_was_retyped_resumes() {
         .expect("the machine freezes");
     let (mut resumed, tier) =
         resume(&frozen, original.fingerprint(), &edited).expect("`Hold` still exists");
-    let result = finish(&mut resumed, &edited);
+    let result = finish(&mut resumed, &edited, &mut Host::new());
     assert_eq!(result, Ok(Value::Int(4)), "resumed at tier {tier:?}");
 }

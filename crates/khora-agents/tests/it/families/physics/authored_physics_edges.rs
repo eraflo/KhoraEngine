@@ -16,133 +16,23 @@
 //! tick on a real Rapier provider: releases under scaled parents, mirrored
 //! bodies, and a character that loses its collider.
 
-use khora_agents::lane_agent::LaneAgent;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
-use khora_core::engine_context::EngineContext;
 use khora_core::math::{Mat4, Quat, Vec3};
-use khora_core::physics::PhysicsProvider;
-use khora_core::Runtime;
 use khora_data::ecs::{
     BodyMotion, Collider, GlobalTransform, KinematicCharacterController, Parent, RigidBody,
-    SimulatedTransform, Teleported, Transform, World,
+    SimulatedTransform, Teleported, Transform,
 };
-use khora_infra::physics::rapier::RapierPhysicsWorld;
-use std::sync::{Arc, Mutex};
 
-use crate::families::physics::fixtures::{physics_agent, physics_runtime};
+use super::rig::{matrix_gap, Rig, HALF};
 
-type SharedProvider = Arc<Mutex<Box<dyn PhysicsProvider>>>;
+/// Half the ground box: 200 × 1 × 200 m.
+const GROUND: Vec3 = Vec3::new(100.0, 0.5, 100.0);
 
-/// Half a 0.6 m crate edge.
-const HALF: f32 = 0.3;
-
-/// A world, a Rapier provider and the physics agent.
-struct Rig {
-    world: World,
-    runtime: Arc<Runtime>,
-    agent: LaneAgent,
-}
-
-impl Rig {
-    fn new() -> Self {
-        let world = World::new();
-        let provider: SharedProvider =
-            Arc::new(Mutex::new(Box::new(RapierPhysicsWorld::default())));
-        let runtime = Arc::new(physics_runtime(&provider));
-        let agent = physics_agent();
-        Self {
-            world,
-            runtime,
-            agent,
-        }
-    }
-
-    /// One full frame, in the order `EngineCore::run_app_update` runs it.
-    fn frame(&mut self) {
-        use khora_control::substrate;
-        use khora_core::lane::LaneBus;
-
-        let mut bus = LaneBus::new();
-        let mut deck = khora_core::lane::OutputDeck::new();
-        for phase in [
-            khora_data::ecs::TickPhase::PreSimulation,
-            khora_data::ecs::TickPhase::PostSimulation,
-            khora_data::ecs::TickPhase::PreExtract,
-        ] {
-            substrate::run_data_systems(&mut self.world, &self.runtime, &mut deck, phase);
-        }
-        substrate::run_flows(&mut self.world, &mut bus, &self.runtime);
-
-        let permit = self.agent.contention();
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(&self.runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(self.agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(&mut self.agent, &mut ctx);
-
-        substrate::run_data_systems(
-            &mut self.world,
-            &self.runtime,
-            &mut deck,
-            khora_data::ecs::TickPhase::Maintenance,
-        );
-    }
-
-    fn frames(&mut self, n: usize) {
-        for _ in 0..n {
-            self.frame();
-        }
-    }
-
-    fn spawn_body(
-        &mut self,
-        transform: Transform,
-        body: RigidBody,
-        collider: Collider,
-    ) -> EntityId {
-        let global = GlobalTransform::new(transform.to_mat4());
-        self.world.spawn((transform, global, body, collider))
-    }
-
-    /// The static ground box: 200 × 1 × 200 m, top face at y = 0.
-    fn spawn_ground(&mut self) -> EntityId {
-        self.spawn_body(
-            Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)),
-            RigidBody::new_static(),
-            Collider::new_box(Vec3::new(100.0, 0.5, 100.0)),
-        )
-    }
-
-    fn drawn(&self, entity: EntityId) -> Mat4 {
-        Mat4::from(
-            self.world
-                .get::<GlobalTransform>(entity)
-                .expect("the entity has a world pose")
-                .0,
-        )
-    }
-
-    fn transform(&self, entity: EntityId) -> Transform {
-        *self
-            .world
-            .get::<Transform>(entity)
-            .expect("the entity has a Transform")
-    }
-}
-
-/// The largest element-wise difference between two matrices.
-fn matrix_gap(a: Mat4, b: Mat4) -> f32 {
-    let mut gap = 0.0f32;
-    for i in 0..4 {
-        for j in 0..4 {
-            gap = gap.max((a.cols[i][j] - b.cols[i][j]).abs());
-        }
-    }
-    gap
+/// The `Transform` of `entity`.
+fn transform_of(rig: &Rig, entity: EntityId) -> Transform {
+    *rig.world
+        .get::<Transform>(entity)
+        .expect("the entity has a Transform")
 }
 
 // ─── Release ────────────────────────────────────────────────────────────────
@@ -155,7 +45,7 @@ fn matrix_gap(a: Mat4, b: Mat4) -> f32 {
 #[test]
 fn a_body_released_under_a_centimetre_parent_stays_drawn_where_it_was() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let root = Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::new(0.01, 0.01, 0.01));
     let parent = rig
         .world
@@ -191,7 +81,7 @@ fn a_body_released_under_a_centimetre_parent_stays_drawn_where_it_was() {
         "the released crate is drawn where it last was; its world matrix moved by {gap} (drawn \
          at {:?}, its Transform says {:?})",
         rig.drawn(child).cols[3],
-        rig.transform(child)
+        transform_of(&rig, child)
     );
 }
 
@@ -204,7 +94,7 @@ fn a_body_released_under_a_centimetre_parent_stays_drawn_where_it_was() {
 #[test]
 fn a_released_mirrored_body_keeps_its_authored_scale_and_turn() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let turn = Quat::from_axis_angle(Vec3::Y, 30f32.to_radians());
     let authored = Vec3::new(1.0, 1.0, -1.0);
     let crate_id = rig.spawn_body(
@@ -224,7 +114,7 @@ fn a_released_mirrored_body_keeps_its_authored_scale_and_turn() {
         gap < 1e-3,
         "the released mirrored crate is drawn where it last was; moved by {gap}"
     );
-    let placed = rig.transform(crate_id);
+    let placed = transform_of(&rig, crate_id);
     assert!(
         (placed.scale - authored).length() < 1e-3,
         "the released crate keeps its authored scale {authored:?}; its Transform says {:?} \
@@ -244,7 +134,7 @@ fn a_released_mirrored_body_keeps_its_authored_scale_and_turn() {
 #[test]
 fn a_body_released_under_a_stretched_parent_stays_where_it_was() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let stretched = Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::new(2.0, 1.0, 1.0));
     let parent = rig
         .world
@@ -320,7 +210,7 @@ fn a_character_whose_collider_is_removed_is_released_where_it_walked_to() {
         gap < 1e-3,
         "the released character is drawn where it walked to; it moved by {gap}"
     );
-    let now = rig.transform(character).translation;
+    let now = transform_of(&rig, character).translation;
     assert!(
         (now - walked.cols[3].truncate()).length() < 1e-3,
         "its Transform says where it walked to; it says {now:?}"
@@ -336,7 +226,7 @@ fn a_character_whose_collider_is_removed_is_released_where_it_walked_to() {
 #[test]
 fn a_crate_resting_on_the_ground_falls_asleep() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let crate_id = rig.spawn_body(
         Transform::from_translation(Vec3::new(0.0, HALF + 0.05, 0.0)),
         RigidBody::new_dynamic(8.0),
@@ -424,7 +314,7 @@ fn a_crate_asleep_on_a_slope_slides_once_the_slope_is_made_frictionless() {
 #[test]
 fn a_crate_asleep_on_a_platform_made_a_sensor_falls_through_it() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let platform = rig.world.spawn((
         Transform::from_translation(Vec3::new(0.0, 1.0, 0.0)),
         GlobalTransform::new(Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))),
@@ -463,7 +353,7 @@ fn a_crate_asleep_on_a_platform_made_a_sensor_falls_through_it() {
 #[test]
 fn a_crate_rescaled_where_it_rests_rises_to_its_new_height() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let crate_id = rig.spawn_body(
         Transform::from_translation(Vec3::new(0.0, HALF + 0.01, 0.0)),
         RigidBody::new_dynamic(8.0),
@@ -488,7 +378,7 @@ fn a_crate_rescaled_where_it_rests_rises_to_its_new_height() {
 #[test]
 fn a_crate_asleep_on_a_static_platform_moved_away_falls() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let placed = Transform::from_translation(Vec3::new(0.0, 1.0, 0.0));
     let platform = rig.spawn_body(
         placed,
@@ -529,7 +419,7 @@ fn a_crate_asleep_on_a_static_platform_moved_away_falls() {
 #[test]
 fn a_body_released_under_a_turned_mirrored_parent_stays_drawn_and_keeps_its_scale() {
     let mut rig = Rig::new();
-    rig.spawn_ground();
+    rig.spawn_ground_with(Collider::new_box(GROUND));
     let mirror = Transform::new(
         Vec3::new(2.0, 0.0, 0.0),
         Quat::from_axis_angle(Vec3::Y, 40f32.to_radians()),
@@ -563,7 +453,7 @@ fn a_body_released_under_a_turned_mirrored_parent_stays_drawn_and_keeps_its_scal
         gap < 1e-3,
         "the released child is drawn where it last was; its world matrix moved by {gap}"
     );
-    let placed = rig.transform(child);
+    let placed = transform_of(&rig, child);
     assert!(
         (placed.scale - authored).length() < 1e-3,
         "the released child keeps its authored scale {authored:?}; its Transform says {:?}",

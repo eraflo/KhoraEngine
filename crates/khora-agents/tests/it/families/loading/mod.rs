@@ -31,12 +31,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use khora_agents::lane_agent::{choose, lane_agent, Choice};
-use khora_agents::registered_agent::{lane_agents, registered_agents};
+use crate::families::{agent_of, registration_of};
+use khora_agents::lane_agent::{choose, Choice, LaneAgent};
+use khora_agents::registered_agent::lane_agents;
 use khora_control::{AgentRegistry, ExecutionScheduler};
 use khora_core::agent::gorna::protocol::Envelope;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::registration::{check_registrations, AgentRegistration};
+use khora_core::agent::registration::check_registrations;
 use khora_core::agent::{Activation, Agent, AgentImportance, ExecutionPhase};
 use khora_core::asset::{
     AssetDecoding, AssetIndexing, AssetUUID, DecodeRequest, Decoded, IndexRequest, IndexedAssets,
@@ -78,21 +79,6 @@ use khora_script::vm::Program;
 const SETTLE: Duration = Duration::from_secs(5);
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
-
-/// The `loading` family's registration, as the engine collects it.
-fn loading_registration() -> &'static AgentRegistration {
-    let found: Vec<&'static AgentRegistration> = registered_agents()
-        .into_iter()
-        .filter(|registration| registration.family == TypeId::of::<LoadingFamily>())
-        .collect();
-    match found.as_slice() {
-        [one] => one,
-        [] => panic!(
-            "the loading family is not registered: no registration of `LoadingFamily` was submitted"
-        ),
-        many => panic!("the loading family is registered {} times", many.len()),
-    }
-}
 
 /// The threads a loader ran on.
 #[derive(Default)]
@@ -333,15 +319,11 @@ fn asset(path: &str) -> DecodeRequest {
     }
 }
 
-/// The `loading` family's agent under the real scheduler.
-fn scheduler_of(registration: &'static AgentRegistration) -> ExecutionScheduler {
-    let agent: Arc<Mutex<dyn Agent>> =
-        Arc::new(Mutex::new(lane_agent(registration, &DeviceCaps::default())));
+/// `agent` under the real scheduler.
+fn scheduler_of(agent: LaneAgent) -> ExecutionScheduler {
+    let agent: Arc<Mutex<dyn Agent>> = Arc::new(Mutex::new(agent));
     let registry = Arc::new(Mutex::new(AgentRegistry::new()));
-    registry
-        .lock()
-        .expect("the registry lock")
-        .register(agent, 1.0);
+    registry.lock_recovered().register(agent, 1.0);
     ExecutionScheduler::from_registry(registry)
 }
 
@@ -382,7 +364,7 @@ fn frames_until_landed<T: Staged>(
 /// it is back on, never lost.
 #[test]
 fn the_loading_family_registers_two_lanes_in_the_background() {
-    let registration = loading_registration();
+    let registration = registration_of("loading");
 
     assert_eq!(registration.family_name, "loading");
     assert_eq!(registration.agent, LOADING);
@@ -461,7 +443,7 @@ fn the_loading_family_registers_two_lanes_in_the_background() {
 /// requests.
 #[test]
 fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stage() {
-    for make in loading_registration().lanes {
+    for make in registration_of("loading").lanes {
         let lane = make();
         let declaration = lane.declaration();
         let name = lane.name();
@@ -534,7 +516,7 @@ fn the_loading_lanes_read_their_requests_their_loaders_and_their_budget_and_stag
 /// built once it is back on.
 #[test]
 fn the_loading_lanes_read_the_indexer() {
-    for make in loading_registration().lanes {
+    for make in registration_of("loading").lanes {
         let lane = make();
         let declaration = lane.declaration();
         let name = lane.name();
@@ -605,7 +587,7 @@ fn the_loading_family_reads_the_pipeline_system_through_the_gpu_copies_kind() {
         TypeId::of::<Arc<dyn PipelineSystem>>(),
         TypeId::of::<SharedSamplers>(),
     ]);
-    for make in loading_registration().lanes {
+    for make in registration_of("loading").lanes {
         let lane = make();
         let name = lane.name();
         let contention = lane.declaration().contention();
@@ -663,7 +645,7 @@ fn a_filed_index_is_built_off_the_frame_into_the_reserve() {
         .resources
         .insert(Arc::new(EchoDecoding::default()) as Arc<dyn AssetDecoding>);
     let runtime = Arc::new(runtime);
-    let mut scheduler = scheduler_of(loading_registration());
+    let mut scheduler = scheduler_of(agent_of("loading"));
     let mut world = World::new();
     indexes.send(IndexRequest {
         ticket: khora_core::asset::IndexTicket(3),
@@ -693,7 +675,7 @@ fn a_filed_index_is_built_off_the_frame_into_the_reserve() {
 #[test]
 fn boot_accepts_the_loading_family() {
     let wired = wired(None);
-    let registration = loading_registration();
+    let registration = registration_of("loading");
 
     assert_eq!(
         check_registrations(&[registration], &wired.runtime, &DeviceCaps::default()),
@@ -712,7 +694,7 @@ fn boot_accepts_the_loading_family() {
 #[test]
 fn the_loading_family_boots_without_a_device() {
     let wired = wired(None);
-    let registration = loading_registration();
+    let registration = registration_of("loading");
     for make in registration.lanes {
         let lane = make();
         let declaration = lane.declaration();
@@ -763,7 +745,7 @@ fn the_loading_family_boots_without_a_device() {
 #[test]
 fn a_filed_asset_is_decoded_off_the_frame_into_the_reserve() {
     let wired = wired(None);
-    let mut scheduler = scheduler_of(loading_registration());
+    let mut scheduler = scheduler_of(agent_of("loading"));
     let mut world = World::new();
     wired.assets.send(asset("meshes/hero.obj"));
 
@@ -795,7 +777,7 @@ fn a_filed_asset_is_decoded_off_the_frame_into_the_reserve() {
 #[test]
 fn a_filed_script_is_compiled_off_the_frame_into_the_reserve() {
     let wired = wired(None);
-    let mut scheduler = scheduler_of(loading_registration());
+    let mut scheduler = scheduler_of(agent_of("loading"));
     let mut world = World::new();
     wired.scripts.send(script("assets", &["ai/guard.erg"]));
 
@@ -833,7 +815,7 @@ fn a_filed_script_is_compiled_off_the_frame_into_the_reserve() {
 #[test]
 fn a_scene_load_is_prepared_off_the_frame_thread() {
     let wired = wired(None);
-    let mut scheduler = scheduler_of(loading_registration());
+    let mut scheduler = scheduler_of(agent_of("loading"));
     let mut world = World::new();
     wired.scenes.send(scene(1));
 
@@ -862,7 +844,7 @@ fn loading_runs_while_the_scripting_family_is_off() {
         .expect("a known family");
     activation.settle();
     let wired = wired(Some(Arc::clone(&activation)));
-    let mut scheduler = scheduler_of(loading_registration());
+    let mut scheduler = scheduler_of(agent_of("loading"));
     let mut world = World::new();
     wired.scenes.send(scene(2));
     wired.scripts.send(script("assets", &["ai/guard.erg"]));
@@ -963,7 +945,7 @@ fn a_load_in_flight_at_shutdown_gives_its_ids_back() {
         .get::<Arc<SceneLoadHub>>()
         .cloned()
         .expect("the runtime holds the scene load hub");
-    let mut scheduler = scheduler_of(loading_registration());
+    let mut scheduler = scheduler_of(agent_of("loading"));
     let mut world = World::new();
     let spawned: Vec<_> = (0..8).map(|_| world.spawn(Transform::identity())).collect();
     for entity in &spawned {
@@ -1106,7 +1088,7 @@ fn the_agent_runs_paced_when_its_envelope_does_not_cover_the_work() {
 /// what its place gathered, the preparation it left run and handed back, then
 /// one run of the installed layer, checked out and in. The row that ran.
 fn background_frame(
-    agent: &mut khora_agents::lane_agent::LaneAgent,
+    agent: &mut LaneAgent,
     frame: u64,
     runtime: &Arc<Runtime>,
 ) -> Option<StrategyId> {
@@ -1175,7 +1157,7 @@ fn the_agent_moves_to_paced_when_the_work_filed_outgrows_its_envelope() {
     use khora_core::agent::gorna::protocol::Epoch;
 
     let wired = wired(None);
-    let mut agent = lane_agent(loading_registration(), &DeviceCaps::default());
+    let mut agent = agent_of("loading");
     agent.apply(
         Epoch(1),
         Some(&host_envelope(Duration::from_millis(25))),
@@ -1212,7 +1194,7 @@ fn the_agent_settles_on_rush_under_loads_its_envelope_covers() {
     use khora_core::agent::gorna::protocol::Epoch;
 
     let wired = wired(None);
-    let mut agent = lane_agent(loading_registration(), &DeviceCaps::default());
+    let mut agent = agent_of("loading");
     agent.apply(
         Epoch(1),
         Some(&host_envelope(Duration::from_millis(25))),

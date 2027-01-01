@@ -19,57 +19,8 @@
 //! null is refused; and a `match` whose every arm returns is a path that
 //! returns.
 
-use khora_script::{check, compile, lex, parse, Diagnostic, Host, Machine, Run, Severity, Value};
-
-/// What the checker reports for `source`, which must lex and parse.
-fn checked(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module).diagnostics
-}
-
-fn errors(diagnostics: &[Diagnostic]) -> Vec<&Diagnostic> {
-    diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-fn warnings(diagnostics: &[Diagnostic]) -> Vec<&Diagnostic> {
-    diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Warning)
-        .collect()
-}
-
-/// Whether some error's message holds `fragment`.
-fn rejected_with(diagnostics: &[Diagnostic], fragment: &str) -> bool {
-    errors(diagnostics)
-        .iter()
-        .any(|d| d.message.contains(fragment))
-}
-
-/// Builds `source` (no diagnostics at all) and runs `F(args)` to its end.
-fn runs(source: &str, args: &[Value]) -> Value {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let diagnostics = check(&parsed.module).diagnostics;
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    let program = compiled.program;
-    let mut machine = Machine::new(&program, "F", args).expect("F exists");
-    assert_eq!(
-        machine.run(&program, &mut Host::new(), 1_000_000),
-        Run::Completed
-    );
-    machine.result()
-}
+use crate::support::{build, check_errors, checked, refused_saying, run, says};
+use khora_script::Value;
 
 const COUNTER: &str = "int left = 3;
                        int? Next() {
@@ -100,7 +51,7 @@ fn while_var_narrows_the_body_only() {
         "the body reads the narrowed value: {inside:?}"
     );
 
-    let after = checked(&format!(
+    let after = check_errors(&format!(
         "behavior Counter {{
              {COUNTER}
              int Drain() {{
@@ -111,7 +62,7 @@ fn while_var_narrows_the_body_only() {
          }}"
     ));
     assert!(
-        rejected_with(&after, "`x` is not declared"),
+        after.iter().any(|d| says(d, &["`x` is not declared"])),
         "the bound name is out of scope after the loop: {after:?}"
     );
     assert!(
@@ -124,16 +75,13 @@ fn while_var_narrows_the_body_only() {
 /// refused with the wording `if (var …)` uses.
 #[test]
 fn a_while_var_on_a_value_that_is_never_null_is_rejected() {
-    let diagnostics = checked(
+    refused_saying(
         "fn int F() {
              int n = 3;
              while (var x = n) { return x; }
              return 0;
          }",
-    );
-    assert!(
-        rejected_with(&diagnostics, "`int` is never null"),
-        "{diagnostics:?}"
+        &["`int` is never null"],
     );
 }
 
@@ -153,12 +101,11 @@ fn an_unreachable_match_arm_warns() {
                       }
                       return got;
                   }";
-    let diagnostics = checked(source);
+    let warned = checked(source);
     let wildcard = source.find("_ =>").expect("the `_` arm") as u32;
 
-    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
-    let warned = warnings(&diagnostics);
-    assert_eq!(warned.len(), 1, "{diagnostics:?}");
+    assert!(warned.iter().all(|d| !d.is_error()), "{warned:?}");
+    assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(
         warned[0].message.contains("unreachable"),
         "the warning says why: {:?}",
@@ -200,16 +147,15 @@ fn an_arm_after_a_wildcard_warns() {
                       }
                       return got;
                   }";
-    let diagnostics = checked(source);
+    let warned = checked(source);
     let null_arm = source.find("null =>").expect("the `null` arm") as u32;
 
-    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
-    let warned = warnings(&diagnostics);
+    assert!(warned.iter().all(|d| !d.is_error()), "{warned:?}");
     assert!(
         warned
             .iter()
             .any(|d| d.message.contains("unreachable") && d.span.start == null_arm),
-        "the `null` arm after `_` is unreachable: {diagnostics:?}"
+        "the `null` arm after `_` is unreachable: {warned:?}"
     );
 }
 
@@ -219,8 +165,9 @@ fn an_arm_after_a_wildcard_warns() {
 fn a_null_arm_on_a_present_subject_is_rejected() {
     for subject in [("Entity", "target"), ("int", "n")] {
         let (ty, expr) = subject;
-        let diagnostics = checked(&format!(
-            "behavior Guard {{
+        refused_saying(
+            &format!(
+                "behavior Guard {{
                  int Pick(Entity target, int n) {{
                      int got = 0;
                      match ({expr}) {{
@@ -230,10 +177,8 @@ fn a_null_arm_on_a_present_subject_is_rejected() {
                      return got;
                  }}
              }}"
-        ));
-        assert!(
-            rejected_with(&diagnostics, &format!("`{ty}` is never null")),
-            "a `null` arm on `{ty}`: {diagnostics:?}"
+            ),
+            &[&format!("`{ty}` is never null")],
         );
     }
 }
@@ -251,8 +196,8 @@ fn match_returns_when_every_arm_does() {
                         null => { return -1; }
                     }
                 }";
-    assert_eq!(runs(both, &[Value::Int(4)]), Value::Int(4));
-    assert_eq!(runs(both, &[Value::Null]), Value::Int(-1));
+    assert_eq!(run(&build(both), "F", &[Value::Int(4)]), Value::Int(4));
+    assert_eq!(run(&build(both), "F", &[Value::Null]), Value::Int(-1));
 
     let wildcard = "fn int F(int? o) {
                         match (o) {
@@ -260,15 +205,15 @@ fn match_returns_when_every_arm_does() {
                             _ => return 0;
                         }
                     }";
-    assert_eq!(runs(wildcard, &[Value::Int(4)]), Value::Int(5));
-    assert_eq!(runs(wildcard, &[Value::Null]), Value::Int(0));
+    assert_eq!(run(&build(wildcard), "F", &[Value::Int(4)]), Value::Int(5));
+    assert_eq!(run(&build(wildcard), "F", &[Value::Null]), Value::Int(0));
 
     let present = "fn int F(int n) {
                        match (n) {
                            int x => { return x * 2; }
                        }
                    }";
-    assert_eq!(runs(present, &[Value::Int(4)]), Value::Int(8));
+    assert_eq!(run(&build(present), "F", &[Value::Int(4)]), Value::Int(8));
 }
 
 /// **A `match` with an arm that falls through does not return.** One arm
@@ -276,7 +221,7 @@ fn match_returns_when_every_arm_does() {
 /// leaves a path off the end of the function — refused, as any other.
 #[test]
 fn a_match_with_an_arm_that_falls_through_does_not_return() {
-    for (what, arms) in [
+    for (_what, arms) in [
         (
             "the `null` arm falls through",
             "int x => { return x; } null => { }",
@@ -286,14 +231,13 @@ fn a_match_with_an_arm_that_falls_through_does_not_return() {
             "int x => { int y = x; } _ => { return 0; }",
         ),
     ] {
-        let diagnostics = checked(&format!(
-            "fn int F(int? o) {{
+        refused_saying(
+            &format!(
+                "fn int F(int? o) {{
                  match (o) {{ {arms} }}
              }}"
-        ));
-        assert!(
-            rejected_with(&diagnostics, "does not return a value on every path"),
-            "{what}: {diagnostics:?}"
+            ),
+            &["does not return a value on every path"],
         );
     }
 }
@@ -305,16 +249,13 @@ fn narrowing_statements_follow_the_return_path_rules() {
     let both = "fn int F(int? o) {
                     if (var x = o) { return x; } else { return 0; }
                 }";
-    assert_eq!(runs(both, &[Value::Int(9)]), Value::Int(9));
-    assert_eq!(runs(both, &[Value::Null]), Value::Int(0));
+    assert_eq!(run(&build(both), "F", &[Value::Int(9)]), Value::Int(9));
+    assert_eq!(run(&build(both), "F", &[Value::Null]), Value::Int(0));
 
-    let looping = checked(
+    refused_saying(
         "fn int F(int? o) {
              while (var x = o) { return x; }
          }",
-    );
-    assert!(
-        rejected_with(&looping, "does not return a value on every path"),
-        "{looping:?}"
+        &["does not return a value on every path"],
     );
 }

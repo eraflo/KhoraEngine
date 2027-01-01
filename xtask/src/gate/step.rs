@@ -14,6 +14,48 @@
 
 //! The commands the gate runs, in order.
 
+/// The options that make nextest write its report and run a failed test once.
+const GATE_PROFILE: [&str; 4] = ["--profile", "gate", "--retries", "0"];
+
+/// Which of the tree's files a step's result depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// Every file: the book, the agents' pages and the code.
+    Everything,
+    /// What cargo builds and its configuration, without the pages.
+    Code,
+    /// The engine's code, without the pages nor the build tool.
+    Engine,
+}
+
+impl Reads {
+    /// The folders of pages and records, which no build reads.
+    const PAGES: [&'static str; 6] = [
+        "docs/",
+        ".agent/",
+        ".github/",
+        ".vscode/",
+        "benchmarks/",
+        "design-reference/",
+    ];
+
+    /// The build tool's folder, which the engine never reads.
+    const BUILD_TOOL: &'static str = "xtask/";
+
+    /// Tells whether the file at `path`, relative to the tree's root, counts.
+    ///
+    /// A file of no known sort counts.
+    pub fn covers(self, path: &str) -> bool {
+        let page = Self::PAGES.iter().any(|folder| path.starts_with(folder))
+            || (path.ends_with(".md") && !path.contains('/'));
+        match self {
+            Self::Everything => true,
+            Self::Code => !page,
+            Self::Engine => !page && !path.starts_with(Self::BUILD_TOOL),
+        }
+    }
+}
+
 /// One command of the gate, run as `cargo <args>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
@@ -25,25 +67,35 @@ pub struct Step {
     pub args: Vec<String>,
     /// The variables set in the command's environment.
     pub envs: Vec<(String, String)>,
+    /// The files its result depends on.
+    pub reads: Reads,
     /// Whether its failed tests are run again alone before it fails.
     pub reruns_failed_tests: bool,
 }
 
-/// Returns the commands CI checks the tree with, the fastest failure first.
+/// Returns the gate's steps, the fastest failure first: the commands CI checks the tree with.
 ///
 /// They select the same packages, targets and features: Cargo keeps one build
-/// per combination, so mixing flag sets recompiles the crates they touch.
-pub fn ci_steps() -> Vec<Step> {
+/// per combination, so mixing flag sets recompiles the crates they touch. The
+/// tests run with nextest's `gate` profile, which writes the report their
+/// failures are read from, and are never retried in place.
+pub fn gate_steps() -> Vec<Step> {
     let plain = |id, name, args: &[&str]| Step {
         id,
         name,
         args: args.iter().map(|&arg| arg.to_owned()).collect(),
         envs: Vec::new(),
+        reads: Reads::Code,
         reruns_failed_tests: false,
     };
     let nextest = |id, name, args: &[&str]| Step {
+        reads: Reads::Engine,
         reruns_failed_tests: true,
-        ..plain(id, name, &[&["nextest", "run"], args].concat())
+        ..plain(
+            id,
+            name,
+            &[&["nextest", "run"], args, &GATE_PROFILE].concat(),
+        )
     };
     vec![
         // Checks only: a gate never rewrites files.
@@ -73,10 +125,6 @@ pub fn ci_steps() -> Vec<Step> {
                 "warnings",
             ],
         ),
-        // After each crate rustdoc rewrites the files all crates share (the search
-        // index, the implementors), and they grow at every run: left to pile up,
-        // they made the docs twelve times slower.
-        plain("docs-clean", "Docs (clean)", &["clean", "--doc"]),
         Step {
             envs: vec![("RUSTDOCFLAGS".to_owned(), "-D warnings".to_owned())],
             ..plain(
@@ -122,30 +170,20 @@ pub fn ci_steps() -> Vec<Step> {
                 "--locked",
             ],
         ),
-        nextest(
-            "xtask-tests",
-            "xtask tests",
-            &["-p", "xtask", "--all-features", "--locked"],
-        ),
+        Step {
+            reads: Reads::Everything,
+            ..nextest(
+                "xtask-tests",
+                "xtask tests",
+                &["-p", "xtask", "--all-features", "--locked"],
+            )
+        },
         plain(
             "doc-tests",
             "Doc tests",
             &["test", "--workspace", "--doc", "--all-features", "--locked"],
         ),
     ]
-}
-
-/// Returns the gate's steps, in the order they run.
-///
-/// They are [`ci_steps`], the tests run with nextest's `gate` profile, which
-/// writes the report their failures are read from, and never retried in place.
-pub fn gate_steps() -> Vec<Step> {
-    let mut steps = ci_steps();
-    for step in steps.iter_mut().filter(|step| step.reruns_failed_tests) {
-        let options = ["--profile", "gate", "--retries", "0"];
-        step.args.extend(options.map(str::to_owned));
-    }
-    steps
 }
 
 #[cfg(test)]
@@ -173,7 +211,6 @@ mod tests {
                 "hakari-contents",
                 "hakari-dependencies",
                 "clippy",
-                "docs-clean",
                 "docs",
                 "tests",
                 "bench-smoke-tests",
@@ -207,7 +244,7 @@ mod tests {
 
     #[test]
     fn each_step_runs_the_command_ci_checks() {
-        let expected: [(&str, &str); 10] = [
+        let expected: [(&str, &str); 9] = [
             ("format", "fmt --all -- --check"),
             ("hakari-contents", "hakari generate --diff"),
             ("hakari-dependencies", "hakari manage-deps --dry-run"),
@@ -215,7 +252,6 @@ mod tests {
                 "clippy",
                 "clippy --workspace --all-targets --all-features -- -D warnings",
             ),
-            ("docs-clean", "clean --doc"),
             (
                 "docs",
                 "doc --workspace --no-deps --document-private-items --all-features --locked",
@@ -256,15 +292,46 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_of_ci_are_those_of_the_gate_without_its_options() {
-        let gate = gate_steps();
-        let ci = ci_steps();
+    fn a_page_counts_for_the_build_tools_tests_alone() {
+        for page in ["docs/src/index.md", ".agent/engine/RULES.md", "README.md"] {
+            let readers: Vec<&str> = gate_steps()
+                .iter()
+                .filter(|step| step.reads.covers(page))
+                .map(|step| step.id)
+                .collect();
 
-        assert_eq!(ci.len(), gate.len());
-        for (ci, gate) in ci.iter().zip(&gate) {
-            assert_eq!(ci.id, gate.id);
-            assert_eq!(ci.args, gate.args[..ci.args.len()]);
-            assert!(!ci.args.contains(&"--profile".to_owned()), "{}", ci.id);
+            assert_eq!(readers, ["xtask-tests"], "{page}");
+        }
+    }
+
+    #[test]
+    fn the_engines_tests_do_not_depend_on_the_build_tool() {
+        let skipped: Vec<&str> = gate_steps()
+            .iter()
+            .filter(|step| !step.reads.covers("xtask/src/main.rs"))
+            .map(|step| step.id)
+            .collect();
+
+        assert_eq!(skipped, ["tests", "bench-smoke-tests"]);
+    }
+
+    #[test]
+    fn code_configuration_and_files_of_no_known_sort_count_for_every_step() {
+        for file in [
+            "crates/khora-core/src/lib.rs",
+            "crates/khora-infra/README.md",
+            "examples/sandbox/assets/scripts/door.ergon",
+            "workspace-hack/Cargo.toml",
+            ".config/nextest.toml",
+            ".cargo/config.toml",
+            "Cargo.lock",
+            "clippy.toml",
+            "something-new/file",
+        ] {
+            assert!(
+                gate_steps().iter().all(|step| step.reads.covers(file)),
+                "{file}"
+            );
         }
     }
 

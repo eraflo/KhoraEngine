@@ -16,67 +16,24 @@
 //! a game reads it, by running the behavior's code against the store its
 //! layout builds — and what entering a state costs.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{
+    build, compile_source, declared, declared_field, field, instance, start_member, SUBJECT,
+};
 use khora_core::script::{ScriptValue, WorldCommand};
 use khora_script::arena::Persisted;
-use khora_script::dispatch::resolve_member;
 use khora_script::vm::Value;
-use khora_script::{compile_module, Diagnostic, Host, Machine, MemoryLoader, Program, Run};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn outcome(main: &str) -> (Option<Program>, Vec<Diagnostic>) {
-    let result = compile_module(&MemoryLoader::new().with("main.erg", main), "main.erg");
-    let errors = result
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect();
-    (result.program, errors)
-}
-
-fn build(main: &str) -> Program {
-    let (program, errors) = outcome(main);
-    assert!(
-        errors.is_empty(),
-        "should compile:\n{main}\n{:?}",
-        errors.iter().map(|d| &d.message).collect::<Vec<_>>()
-    );
-    program.expect("a program with no errors")
-}
+use khora_script::{Host, Program, Run};
 
 /// Runs `members` of `Guard` in turn on one fresh instance: what each run
 /// ended with and the fuel it spent, and the host afterwards.
 fn run_members(program: &Program, members: &[&str]) -> (Vec<(Run, u64)>, Host) {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
+    let mut host = instance(program, "Guard");
     let mut runs = Vec::new();
     for member in members {
-        let resolved = resolve_member(program, "Guard", member, &host).expect("the member");
-        let mut machine = Machine::new(program, &resolved, &[]).expect("a machine");
+        let mut machine = start_member(program, "Guard", member, &[], &host);
         runs.push(machine.run_counting(program, &mut host, u64::MAX));
     }
     (runs, host)
-}
-
-fn slot(program: &Program, host: &Host, name: &str) -> Option<Persisted> {
-    let at = program.layout("Guard")?.slot_of(name)?;
-    host.fields.get(at).cloned()
-}
-
-fn registered(program: &Program, field: &str) -> ScriptValue {
-    program
-        .declared
-        .iter()
-        .find(|declared| declared.name == "Guard")
-        .and_then(|declared| declared.fields.iter().find(|known| known.name == field))
-        .map(|known| known.default.clone())
-        .expect("the field is declared")
 }
 
 /// **A field of struct type written with no default starts at a struct its
@@ -98,19 +55,19 @@ fn a_struct_field_with_no_default_starts_at_a_struct_its_code_can_read() {
         "struct Inner { Entity e; int n = 2; }
          behavior Guard { Inner inner; int got = 0; void Read() { got = inner.n; } }",
     ] {
-        let (program, errors) = outcome(source);
-        let Some(program) = program.filter(|_| errors.is_empty()) else {
+        let outcome = compile_source(source);
+        let Some(program) = outcome.program else {
             continue;
         };
         assert_ne!(
-            registered(&program, "inner"),
+            declared_field(declared(&program, "Guard"), "inner").default,
             ScriptValue::Null,
             "a non-optional struct field registers `null`:\n{source}"
         );
         let (runs, host) = run_members(&program, &["Read"]);
         assert_eq!(runs[0].0, Run::Completed, "{source}");
         assert_eq!(
-            slot(&program, &host, "got"),
+            field(&program, "Guard", "got", &host).cloned(),
             Some(Persisted::Scalar(Value::Int(2))),
             "{source}"
         );
@@ -134,13 +91,13 @@ fn a_default_engine_value_is_kept_beside_a_method_of_its_name() {
 
     assert_eq!(runs[0].0, Run::Completed);
     assert_eq!(
-        slot(&program, &host, "at"),
+        field(&program, "Guard", "at", &host).cloned(),
         Some(Persisted::Scalar(Value::Vec3(khora_core::math::Vec3::new(
             1.0, 2.0, 3.0
         ))))
     );
     assert_eq!(
-        slot(&program, &host, "got"),
+        field(&program, "Guard", "got", &host).cloned(),
         Some(Persisted::Scalar(Value::Int(5)))
     );
 }
@@ -158,14 +115,14 @@ fn a_struct_state_datum_with_no_default_holds_a_struct_its_code_can_read() {
              int got = 0;
              state Idle { Inner seen; void Read() { got = seen.n; } }
          }";
-    let (program, errors) = outcome(source);
-    let Some(program) = program.filter(|_| errors.is_empty()) else {
+    let outcome = compile_source(source);
+    let Some(program) = outcome.program else {
         return;
     };
     let (runs, host) = run_members(&program, &["Read"]);
     assert_eq!(runs[0].0, Run::Completed);
     assert_eq!(
-        slot(&program, &host, "got"),
+        field(&program, "Guard", "got", &host).cloned(),
         Some(Persisted::Scalar(Value::Int(2)))
     );
 }
@@ -180,7 +137,10 @@ fn an_int_written_float_field_default_is_the_float_its_component_registers() {
     let program = build("behavior Guard { float speed = 3; float[] marks = [1, 2]; }");
     let layout = program.layout("Guard").expect("`Guard`");
     let store = layout.fresh_store();
-    assert_eq!(registered(&program, "speed"), ScriptValue::Float(3.0));
+    assert_eq!(
+        declared_field(declared(&program, "Guard"), "speed").default,
+        ScriptValue::Float(3.0)
+    );
     assert_eq!(
         store.get(layout.slot_of("speed").expect("`speed`")),
         Some(&Persisted::Scalar(Value::Float(3.0))),

@@ -17,7 +17,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use khora_sdk::prelude::ecs::{EntityId, ZoneId};
 use khora_sdk::prelude::AssetUUID;
@@ -27,12 +26,10 @@ use khora_sdk::{
 };
 
 use super::zones::{
-    alone, level, level_file, open, stages, stand, the, wait_for, world, x, zone, Game, Project,
-    TOWN, WOOD,
+    alone, level, level_file, open, project_with_the_wood, stages, stand, wait_for, x, zone, TOWN,
+    WOOD,
 };
-
-/// The most frames a save may take to be written: seconds, since frames are ~10 ms apart.
-const MAX_FRAMES: usize = 500;
+use crate::rig::{boot, named, the, until_some, world, App};
 
 const GOAL: SerializationGoal = SerializationGoal::EditorInterchange;
 
@@ -45,11 +42,8 @@ fn house() -> (AssetUUID, SceneFile) {
 /// Returns the entity called `name` of `zone`.
 #[track_caller]
 fn the_one_of(world: &GameWorld, zone: Option<ZoneId>, name: &str) -> EntityId {
-    let is_it = |one: &EntityId| {
-        let known = world.get_component::<khora_sdk::prelude::ecs::Name>(*one);
-        known.is_some_and(|known| known.as_str() == name) && world.zone_of(*one) == zone
-    };
-    let found: Vec<EntityId> = world.iter_entities().filter(is_it).collect();
+    let mut found = named(world, name);
+    found.retain(|one| world.zone_of(*one) == zone);
     let [one] = found[..] else {
         panic!("{} `{name}` in {zone:?}, not one", found.len());
     };
@@ -189,16 +183,9 @@ fn a_game_in_its_level_holds_its_zones() {
     }
 }
 
-/// Returns an engine running a game over `project`, whose levels are the project's.
-fn running(project: &Project) -> EngineCore<Game> {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, project.runtime());
-    engine
-}
-
 /// Opens the wood as `zone` in the game `engine` runs, and waits for it.
 #[track_caller]
-fn arrive(engine: &mut EngineCore<Game>, zone: ZoneId) {
+fn arrive(engine: &mut EngineCore<App>, zone: ZoneId) {
     let ticket = world(engine).open_zone_as(zone, level(WOOD));
     wait_for(engine, ticket.expect("it is not open"));
 }
@@ -210,7 +197,7 @@ fn places() -> [ZoneId; 2] {
 
 /// Plays in the far place, left, then in the near one, of the game `engine` runs.
 #[track_caller]
-fn play_in(engine: &mut EngineCore<Game>) {
+fn play_in(engine: &mut EngineCore<App>) {
     let [near, far] = places();
     arrive(engine, far);
     move_the_tree(world(engine), Some(far), 20.0);
@@ -221,7 +208,7 @@ fn play_in(engine: &mut EngineCore<Game>) {
 
 /// Fails unless the game `engine` runs is as [`play_in`] left it, the far place found again.
 #[track_caller]
-fn assert_played(engine: &mut EngineCore<Game>) {
+fn assert_played(engine: &mut EngineCore<App>) {
     let [near, far] = places();
     let game = world(engine);
     let mut expected = [
@@ -242,8 +229,8 @@ fn assert_played(engine: &mut EngineCore<Game>) {
 /// loaded off the frame by another run, with nothing to wire.
 #[test]
 fn a_game_the_engine_runs_is_saved_and_loaded_with_its_zones() {
-    let project = Project::new();
-    let mut engine = running(&project);
+    let project = project_with_the_wood();
+    let mut engine = boot(App::idle(), project.runtime());
     play_in(&mut engine);
     let save = to_a_file("engine");
     let path = save.path.clone();
@@ -251,19 +238,13 @@ fn a_game_the_engine_runs_is_saved_and_loaded_with_its_zones() {
 
     let ticket = world(&mut engine).file_save_game(save);
     move_the_tree(world(&mut engine), Some(near), 99.0);
-    let mut outcome = None;
-    for _ in 0..MAX_FRAMES {
-        engine.tick();
-        outcome = world(&mut engine).take_save_outcome(ticket);
-        if outcome.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_written(outcome);
+    let outcome = until_some(&mut engine, "the save to be written", |engine| {
+        world(engine).take_save_outcome(ticket)
+    });
+    assert_written(Some(outcome));
     let file = take_file(&path);
 
-    let mut again = running(&project);
+    let mut again = boot(App::idle(), project.runtime());
     let ticket = world(&mut again).file_load_game(&file, None);
     wait_for(&mut again, ticket);
     assert_played(&mut again);
@@ -277,13 +258,13 @@ fn a_game_the_engine_runs_is_saved_and_loaded_with_its_zones() {
 /// the engine's frames after.
 #[test]
 fn a_game_the_engine_runs_is_loaded_at_the_call() {
-    let project = Project::new();
-    let mut engine = running(&project);
+    let project = project_with_the_wood();
+    let mut engine = boot(App::idle(), project.runtime());
     let (id, file) = house();
     play_in(&mut engine);
     let save = world(&mut engine).save_game(id, &file, GOAL);
     let save = save.expect("the game saves");
-    let mut again = running(&project);
+    let mut again = boot(App::idle(), project.runtime());
     let [near, _] = places();
     arrive(&mut again, near);
 

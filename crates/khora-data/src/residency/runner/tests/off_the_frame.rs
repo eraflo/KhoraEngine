@@ -36,12 +36,12 @@ use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::sync::LockExt;
 use khora_core::Runtime;
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind};
 
 use super::{assert_uses_agree, system};
 use crate::assets::AssetEviction;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
-use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::SharedSamplers;
 use crate::gpu::{Gpu, GpuReach};
@@ -278,8 +278,8 @@ crate::register_residency!(Hearth, wanted = Named);
 /// samplers; the GPU's kind of work played by hand, on that reach.
 pub(super) struct Workshop {
     store: AssetStore,
-    device: Arc<RecordingDevice>,
-    pipelines: LayoutOnlyPipelines,
+    device: FakeGpu,
+    pipelines: FakePipelines,
     samplers: SharedSamplers,
     reserve: Reserve,
     pub(super) runtime: Runtime,
@@ -306,7 +306,7 @@ impl Workshop {
     /// A workshop whose shelf names `named`, with no copy channel: copies are made on the frame.
     fn without_channel(named: &[AssetUUID]) -> Self {
         let store = AssetStore::new();
-        let device = Arc::new(RecordingDevice::default());
+        let device = FakeGpu::new();
         let reserve = Reserve::new();
         let samplers = SharedSamplers {
             linear_repeat: SamplerId(7),
@@ -314,7 +314,7 @@ impl Workshop {
         let mut runtime = Runtime::default();
         runtime
             .resources
-            .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+            .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
         runtime.resources.insert(samplers);
         runtime.resources.insert(store.clone());
         runtime.resources.insert(reserve.clone());
@@ -323,12 +323,12 @@ impl Workshop {
         ));
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         free_unnamed_at_once(&mut runtime);
         Self {
             store,
             device,
-            pipelines: LayoutOnlyPipelines,
+            pipelines: FakePipelines::default(),
             samplers,
             reserve,
             runtime,
@@ -412,7 +412,7 @@ impl Workshop {
     /// What the GPU's kind of work reaches: the recording device, the pipelines and the samplers.
     fn reach(&self) -> GpuReach<'_> {
         GpuReach {
-            device: &*self.device,
+            device: &self.device,
             pipelines: &self.pipelines,
             samplers: &self.samplers,
         }
@@ -482,20 +482,22 @@ impl Workshop {
 
     /// How many buffers were uploaded holding `label`.
     fn uploads_of(&self, label: &str) -> usize {
-        self.device.uploads_of(label.as_bytes())
+        let writes = self.device.writes();
+        (writes.iter())
+            .filter(|write| write.data == label.as_bytes())
+            .count()
     }
 
     /// Whether the buffer of `copy` was given back to the device.
     fn released(&self, copy: Fired) -> bool {
-        self.device.destroyed_buffers().contains(&copy.buffer)
+        self.device.is_destroyed(GpuKind::Buffer, copy.buffer.0)
     }
 
     /// Whether a buffer uploaded holding `label` was given back to the device.
     pub(super) fn released_made_of(&self, label: &str) -> bool {
-        self.device
-            .destroyed_buffers()
-            .iter()
-            .any(|buffer| self.device.data_of(*buffer).as_deref() == Some(label.as_bytes()))
+        let released = self.device.destroyed_of(GpuKind::Buffer);
+        (released.into_iter())
+            .any(|buffer| self.device.contents(BufferId(buffer)) == label.as_bytes())
     }
 
     /// The end-of-frame maintenance.

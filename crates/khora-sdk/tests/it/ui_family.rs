@@ -21,6 +21,7 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::agent::gorna::AgentId;
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::lane::io::PassSlot;
@@ -36,29 +37,13 @@ use khora_sdk::khora_data::render::{
 use khora_sdk::khora_data::ui::GlyphAtlas;
 use khora_sdk::ExecutionPhase;
 
-/// A game registering no agent of its own.
-struct Game;
-
-impl khora_sdk::PhaseProvider for Game {}
-impl khora_sdk::EngineApp for Game {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
-
 /// **The engine boots the UI family as one lane agent**, in `OUTPUT`, in
 /// play and in a tool's mode alike: one `Ui` agent, the `LaneAgent` built
 /// from the family's registration, and no other `Ui` agent beside it. It
 /// boots on an application's empty runtime, as every other family does.
 #[test]
 fn the_engine_boots_the_ui_family_as_one_lane_agent() {
-    let mut engine = khora_sdk::EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock().expect("the registry lock");
@@ -148,13 +133,6 @@ impl GlyphRasterizer for AppRasterizer {
     }
 }
 
-/// The engine booted over `runtime`, as an application hands it over.
-fn booted(runtime: Runtime) -> khora_sdk::EngineCore<Game> {
-    let mut engine = khora_sdk::EngineCore::<Game>::new();
-    engine.bootstrap(Game, runtime);
-    engine
-}
-
 /// **The default install provides the shaper, the rasteriser and the glyph
 /// atlas.** Booted over an application's empty runtime, the engine's runtime
 /// holds a `TextShaper` and a `GlyphRasterizer` among its backends — what
@@ -162,7 +140,7 @@ fn booted(runtime: Runtime) -> khora_sdk::EngineCore<Game> {
 /// lane draws from among its resources.
 #[test]
 fn the_default_install_provides_the_shaper_the_rasteriser_and_the_glyph_atlas() {
-    let engine = booted(Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
     let runtime = engine.runtime();
 
     assert!(
@@ -189,7 +167,7 @@ fn an_applications_own_shaper_is_kept_and_the_rasteriser_installed_beside_it() {
     let mut runtime = Runtime::new();
     runtime.backends.insert(Arc::clone(&own));
 
-    let engine = booted(runtime);
+    let engine = boot(App::idle(), runtime);
 
     let installed = engine
         .runtime()
@@ -218,7 +196,7 @@ fn an_applications_own_rasteriser_is_kept_and_the_shaper_installed_beside_it() {
     let mut runtime = Runtime::new();
     runtime.backends.insert(Arc::clone(&own));
 
-    let engine = booted(runtime);
+    let engine = boot(App::idle(), runtime);
 
     let installed = engine
         .runtime()

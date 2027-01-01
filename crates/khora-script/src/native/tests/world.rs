@@ -19,11 +19,8 @@
 //! resolving to an entity, `Vec3` surviving a register, the checker agreeing
 //! that a native takes one — has to hold for that to happen at all.
 
-use crate::bytecode::compile_with;
-use crate::lexer::lex;
 use crate::native::{Host, NativeRegistry};
-use crate::parser::parse;
-use crate::types::check_with;
+use crate::tests::rig::{build, check_errors};
 use crate::vm::{Fault, Machine, Run, Value};
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::Vec3;
@@ -36,26 +33,11 @@ fn subject() -> EntityId {
     }
 }
 
-/// Compiles a behavior and runs one of its members, returning the host so a test
-/// can look at what it queued.
+/// Runs `member` of `source` on `host`, which then holds what it queued.
 fn run_member(source: &str, member: &str, host: &mut Host) -> Run {
-    let natives = NativeRegistry::discovered();
-
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens.clone());
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check_with(&parsed.module, &natives);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile_with(&parsed.module, &natives);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-
-    let mut machine = Machine::new(&compiled.program, member, &[]).expect("the member exists");
-    machine.run(&compiled.program, host, u64::MAX)
+    let program = build(source);
+    let mut machine = Machine::new(&program, member, &[]).expect("the member exists");
+    machine.run(&program, host, u64::MAX)
 }
 
 /// A host standing where the lane would put one: a subject, and a place.
@@ -114,13 +96,7 @@ fn this_resolves_to_the_running_entity() {
 /// than by faulting at run time.
 #[test]
 fn this_is_refused_in_a_free_function() {
-    let natives = NativeRegistry::discovered();
-    let parsed = parse(lex("fn void Go() { this.Despawn(); }").tokens);
-    let found: Vec<String> = check_with(&parsed.module, &natives)
-        .diagnostics
-        .into_iter()
-        .map(|d| d.message)
-        .collect();
+    let found = check_errors("fn void Go() { this.Despawn(); }");
 
     assert!(
         found.iter().any(|m| m.contains("`this`")),

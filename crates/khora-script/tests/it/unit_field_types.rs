@@ -16,34 +16,8 @@
 //! declaration the engine registers types the field `Duration` or `Angle`,
 //! not `float`, so the editor can show it in `s` or `deg`.
 
+use crate::support::{build, declared, declared_field};
 use khora_core::script::ErgonType;
-use khora_script::vm::{DeclaredComponent, DeclaredField, Program};
-use khora_script::{compile_module, Diagnostic, MemoryLoader};
-
-const MODULE: &str = "game/timer.erg";
-
-fn build(source: &str) -> Program {
-    let result = compile_module(&MemoryLoader::new().with(MODULE, source), MODULE);
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{source}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn declared<'p>(program: &'p Program, name: &str) -> &'p DeclaredComponent {
-    program
-        .declared
-        .iter()
-        .find(|declared| declared.name == name)
-        .unwrap_or_else(|| panic!("`{name}` is declared"))
-}
-
-fn field<'d>(declared: &'d DeclaredComponent, name: &str) -> &'d DeclaredField {
-    declared
-        .fields
-        .iter()
-        .find(|field| field.name == name)
-        .unwrap_or_else(|| panic!("`{}` declares `{name}`", declared.name))
-}
 
 /// **A component's `Duration` and `Angle` fields declare their unit** — and
 /// so do an optional duration and an array of angles — while a `float`
@@ -61,17 +35,17 @@ fn a_components_duration_and_angle_fields_declare_their_unit() {
     );
     let cooldown = declared(&program, "Cooldown");
 
-    assert_eq!(field(cooldown, "wait").ty, ErgonType::Duration);
-    assert_eq!(field(cooldown, "turn").ty, ErgonType::Angle);
+    assert_eq!(declared_field(cooldown, "wait").ty, ErgonType::Duration);
+    assert_eq!(declared_field(cooldown, "turn").ty, ErgonType::Angle);
     assert_eq!(
-        field(cooldown, "grace").ty,
+        declared_field(cooldown, "grace").ty,
         ErgonType::Optional(Box::new(ErgonType::Duration))
     );
     assert_eq!(
-        field(cooldown, "sweep").ty,
+        declared_field(cooldown, "sweep").ty,
         ErgonType::Array(Box::new(ErgonType::Angle))
     );
-    assert_eq!(field(cooldown, "plain").ty, ErgonType::Float);
+    assert_eq!(declared_field(cooldown, "plain").ty, ErgonType::Float);
 }
 
 /// **A behavior's `Duration` and `Angle` fields declare their unit** as a
@@ -87,6 +61,6 @@ fn a_behaviors_duration_and_angle_fields_declare_their_unit() {
     );
     let sentry = declared(&program, "Sentry");
 
-    assert_eq!(field(sentry, "pause").ty, ErgonType::Duration);
-    assert_eq!(field(sentry, "arc").ty, ErgonType::Angle);
+    assert_eq!(declared_field(sentry, "pause").ty, ErgonType::Duration);
+    assert_eq!(declared_field(sentry, "arc").ty, ErgonType::Angle);
 }

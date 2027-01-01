@@ -45,9 +45,9 @@ mod tests {
     use khora_core::renderer::traits::PipelineSystem;
     use khora_core::renderer::GraphicsDevice;
     use khora_core::Runtime;
+    use khora_testkit::{FakeGpu, FakePipelines};
 
     use super::Gpu;
-    use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
     use crate::gpu::SharedSamplers;
     use crate::residency::CopyDevice;
 
@@ -56,7 +56,7 @@ mod tests {
         let mut runtime = Runtime::new();
         assert!(!Gpu::ready(&runtime), "ready with nothing installed");
 
-        let device = Arc::new(RecordingDevice::default());
+        let device = Arc::new(FakeGpu::new());
         let samplers = SharedSamplers::make(&*device).expect("the device makes samplers");
         runtime.backends.insert(device as Arc<dyn GraphicsDevice>);
         assert!(!Gpu::ready(&runtime), "ready with a device alone");
@@ -66,7 +66,7 @@ mod tests {
 
         runtime
             .resources
-            .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+            .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
         assert!(Gpu::ready(&runtime), "not ready with the whole reach");
     }
 }

@@ -19,9 +19,8 @@
 //! ternary in a hole is written in parentheses. Text `+` a number stays
 //! refused, and says how to write it.
 
+use crate::support::{build, refused_at, run_text};
 use khora_script::vm::Value;
-
-use super::{build, refused_at, text_of};
 
 /// What every refusal of a hole's type says.
 const SHOWS: &str = "shows numbers, text, flags, engine values and entities";
@@ -80,8 +79,8 @@ fn an_unparenthesised_ternary_in_a_hole_is_refused() {
 fn a_parenthesised_ternary_in_a_hole_is_shown() {
     let program = build(r#"fn string F(bool a, int b, int c) { return $"{(a ? b : c)}"; }"#);
     let args = |a| [Value::Bool(a), Value::Int(1), Value::Int(2)];
-    assert_eq!(text_of(&program, "F", &args(true)), "1");
-    assert_eq!(text_of(&program, "F", &args(false)), "2");
+    assert_eq!(run_text(&program, "F", &args(true)), "1");
+    assert_eq!(run_text(&program, "F", &args(false)), "2");
 }
 
 /// `"hp " + 3` is not text: the language does not guess a format for the

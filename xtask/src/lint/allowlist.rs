@@ -46,7 +46,7 @@ pub const RATCHETED_CHECKS: &[&str] = &[
     "a_type_and_its_impls_are_contiguous",
     "comments_tell_no_history",
     "fn_summaries_start_with_a_verb",
-    "every_public_fn_is_named_by_a_test",
+    "every_public_item_is_used",
 ];
 
 /// Words one of which an allowlist reason must contain: the batch that removes the entry.
@@ -63,6 +63,7 @@ pub const BATCH_WORDS: &[&str] = &[
     "P7",
     "Ergon",
     "Deliberate",
+    "Unsorted",
 ];
 
 /// Repository-relative path of the ratchet allowlist.

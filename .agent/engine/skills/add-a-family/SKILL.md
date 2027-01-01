@@ -58,9 +58,9 @@ quality levels to negotiate is a service (`AssetService`, `EcsMaintenance`, …)
    an agent (`EngineApp::provide` installs runtime entries only).
 7. **Tests.** The lanes' unit tests beside them; the lanes' integration tests in
    `crates/khora-lanes/tests/it/<family>/`; the family end to end in
-   `crates/khora-agents/tests/it/families/<family>/` — find the registration in `registered_agents()` by
-   `TypeId::of::<MyFamily>()`, build the agent with `lane_agent(registration, &DeviceCaps::default())`
-   and drive frames with `khora_agents::lane_agent::run_frame` (model: `families/audio/mod.rs`).
+   `crates/khora-agents/tests/it/families/<family>/`, with `agent_of` and `run_once` of `families/mod.rs`
+   (model: `families/audio/mod.rs`). Add the family's line to `every_registration()` there, and to the
+   tables of `agent_negotiation_snapshot_test.rs` (offers) and `contention_test.rs` (declarations).
 
 ## Hard rules
 - Never write an `Agent` impl (xtask `only_lane_agent_implements_agent`), and never give an agent more than one family.

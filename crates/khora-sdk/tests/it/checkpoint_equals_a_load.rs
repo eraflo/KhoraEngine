@@ -16,9 +16,7 @@
 //! One game with scripts, physics and sounds running goes back; another loads
 //! the save. The first holds what the save does, and both end the same.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use khora_core::asset::AssetHandle;
 use khora_core::physics::PhysicsProvider;
@@ -36,9 +34,7 @@ use khora_sdk::{
 };
 
 use super::game_saves::game_sheet;
-
-/// The most frames anything here may take: frames are ~10 ms apart, so this is seconds.
-const MAX_FRAMES: usize = 600;
+use crate::rig::{boot, the, until, world, Scratch};
 
 /// How many frames of sound the one-shot holds.
 const SOUND_FRAMES: usize = 60_000;
@@ -52,28 +48,6 @@ const GUARD: &str = "behavior Guard {
     void OnLoad() { loaded += 1; }
     async void Attack() { await 0.8s; fired += 1; }
 }";
-
-/// The scripts of a project, removed when dropped.
-struct Scripts(PathBuf);
-
-impl Scripts {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-checkpoints-{}-{}",
-            std::process::id(),
-            AssetUUID::new()
-        ));
-        std::fs::create_dir_all(root.join("scripts")).expect("a scripts folder");
-        std::fs::write(root.join("scripts/guard.erg"), GUARD).expect("the script is written");
-        Self(root)
-    }
-}
-
-impl Drop for Scripts {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A game that saves in its update when asked, before anything of that frame moves.
 #[derive(Default)]
@@ -176,36 +150,9 @@ fn crate_collider() -> Collider {
     Collider::new_box(Vec3::new(0.3, 0.3, 0.3))
 }
 
-/// Boots an engine on the level, its scripts mounted from `scripts`.
-fn running(scripts: &Scripts) -> EngineCore<Game> {
-    let mut runtime = Runtime::new();
-    khora_sdk::scripts::install(&mut runtime);
-    khora_sdk::scripts::mount(&runtime, &scripts.0);
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game::default(), runtime);
-    engine
-}
-
-fn world(engine: &mut EngineCore<Game>) -> &mut GameWorld {
-    engine
-        .game_world_mut()
-        .expect("a booted engine runs a world")
-}
-
-/// Runs frames until `done` holds of the world, or panics naming `what`.
-fn frames_until(
-    engine: &mut EngineCore<Game>,
-    what: &str,
-    mut done: impl FnMut(&mut GameWorld) -> bool,
-) {
-    for _ in 0..MAX_FRAMES {
-        engine.tick();
-        std::thread::sleep(Duration::from_millis(10));
-        if done(world(engine)) {
-            return;
-        }
-    }
-    panic!("not within {MAX_FRAMES} frames: {what}");
+/// Boots an engine on the level, the scripts of `scripts` mounted.
+fn running(scripts: &Scratch) -> EngineCore<Game> {
+    boot(Game::default(), scripts.mounted())
 }
 
 /// Returns the save the game takes in the update of the next frame.
@@ -216,18 +163,9 @@ fn saved_in_the_next_update(engine: &mut EngineCore<Game>) -> SaveRecord {
     game_sheet(&saved.expect("the game saved"))
 }
 
-fn named(world: &GameWorld, name: &str) -> EntityId {
-    let is_named = |entity: &EntityId| {
-        let known = world.get_component::<Name>(*entity);
-        known.is_some_and(|known| known.as_str() == name)
-    };
-    let found = world.iter_entities().find(is_named);
-    found.unwrap_or_else(|| panic!("nothing is called {name}"))
-}
-
 /// Returns the field `name` of the guard.
 fn guard(world: &GameWorld, name: &str) -> Option<i64> {
-    let guard = named(world, "Guard");
+    let guard = the(world, "Guard");
     let world = world.inner_world();
     let row = world.declared_row(guard, world.components().key_named("Guard")?)?;
     row.into_iter()
@@ -235,12 +173,12 @@ fn guard(world: &GameWorld, name: &str) -> Option<i64> {
 }
 
 fn playback(world: &GameWorld) -> Option<PlaybackState> {
-    let speaker = named(world, "Speaker");
+    let speaker = the(world, "Speaker");
     world.get_component::<PlaybackState>(speaker).cloned()
 }
 
 fn crate_at(world: &GameWorld) -> Vec3 {
-    let drawn = world.get_component::<GlobalTransform>(named(world, "Crate"));
+    let drawn = world.get_component::<GlobalTransform>(the(world, "Crate"));
     drawn.expect("the crate is drawn").0.translation()
 }
 
@@ -259,7 +197,8 @@ struct End {
 /// what it came to, and where the crate lies.
 fn played_out(engine: &mut EngineCore<Game>) -> (End, Vec3) {
     let mut still = (Vec3::ZERO, 0);
-    frames_until(engine, "the game settles", |world| {
+    until(engine, "the game settles", |engine| {
+        let world = world(engine);
         let at = crate_at(world);
         let rests = (at - still.0).length() < 1e-4;
         still = (at, if rests { still.1 + 1 } else { 0 });
@@ -296,9 +235,9 @@ fn played_out(engine: &mut EngineCore<Game>) -> (End, Vec3) {
 /// Does to the world what a game may between a checkpoint and the return.
 fn play_havoc(engine: &mut EngineCore<Game>) {
     let world = world(engine);
-    let speaker = named(world, "Speaker");
+    let speaker = the(world, "Speaker");
     world.despawn(speaker);
-    let crate_id = named(world, "Crate");
+    let crate_id = the(world, "Crate");
     let thrown = RigidBody {
         initial_velocity: Vec3::new(0.0, 4.0, 9.0),
         ..RigidBody::new_dynamic(2.0)
@@ -324,9 +263,10 @@ fn play_havoc(engine: &mut EngineCore<Game>) {
 /// game loaded from a save of that moment.
 #[test]
 fn dropping_a_sheet_equals_loading_what_is_below() {
-    let scripts = Scripts::new();
+    let scripts = Scratch::with_scripts("checkpoints", &[("guard.erg", GUARD)]);
     let mut engine = running(&scripts);
-    frames_until(&mut engine, "all is under way", |world| {
+    until(&mut engine, "all is under way", |engine| {
+        let world = world(engine);
         let heard = playback(world).is_some_and(|state| state.cursor > 0.0);
         heard && guard(world, "spawned") == Some(1) && crate_at(world).y < 2.8
     });
@@ -338,7 +278,8 @@ fn dropping_a_sheet_equals_loading_what_is_below() {
     assert_eq!(guard(world(&mut engine), "fired"), Some(0), "premise");
 
     play_havoc(&mut engine);
-    frames_until(&mut engine, "the attack lands", |world| {
+    until(&mut engine, "the attack lands", |engine| {
+        let world = world(engine);
         guard(world, "fired") == Some(1)
     });
     assert!(world(&mut engine).return_to_checkpoint());

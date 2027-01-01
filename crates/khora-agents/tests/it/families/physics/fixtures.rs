@@ -12,59 +12,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The physics family's registration and agent as the engine boots them, the
-//! runtime they run against, and a provider whose every step is scripted.
+//! The runtime the physics agent runs against, and a provider whose every
+//! step is scripted.
 
-use std::any::TypeId;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use khora_agents::lane_agent::{lane_agent, LaneAgent};
-use khora_agents::registered_agent::registered_agents;
-use khora_core::agent::registration::AgentRegistration;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
-use khora_core::gpu::DeviceCaps;
-use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::math::{Quat, Ray, Vec3};
 use khora_core::physics::{
     collision_channel, CharacterControllerOptions, ColliderDesc, ColliderHandle, CollisionEvent,
     PhysicsProvider, PhysicsSettings, RaycastHit, RigidBodyDesc, RigidBodyHandle,
 };
 use khora_core::sync::LockExt;
-use khora_core::{EngineContext, Runtime};
-use khora_lanes::physics::PhysicsFamily;
+use khora_core::Runtime;
 
 /// The provider as the engine registers it.
 pub type SharedProvider = Arc<Mutex<Box<dyn PhysicsProvider>>>;
-
-/// The physics family's registration, as the engine collects it.
-pub fn physics_registration() -> &'static AgentRegistration {
-    let found: Vec<&'static AgentRegistration> = registered_agents()
-        .into_iter()
-        .filter(|registration| registration.family == TypeId::of::<PhysicsFamily>())
-        .collect();
-    match found.as_slice() {
-        [one] => one,
-        [] => panic!(
-            "the physics family is not registered: no registration of `PhysicsFamily` was submitted"
-        ),
-        many => panic!("the physics family is registered {} times", many.len()),
-    }
-}
-
-/// The step `agent`'s place holds: what the scheduler sub-steps the family
-/// by.
-pub fn place_step(agent: &LaneAgent) -> Option<std::time::Duration> {
-    let place = agent.place();
-    let step = place.lock_recovered().fixed_step();
-    step
-}
-
-/// The physics family's agent, as the engine builds it from its registration.
-pub fn physics_agent() -> LaneAgent {
-    lane_agent(physics_registration(), &DeviceCaps::default())
-}
 
 /// A runtime as the engine fills it for physics: `provider` among the
 /// backends, the collision channel `collision_dispatch` writes, and the
@@ -75,17 +39,6 @@ pub fn physics_runtime(provider: &SharedProvider) -> Runtime {
     runtime.resources.insert(collision_channel());
     runtime.resources.insert(PhysicsSettings::default());
     runtime
-}
-
-/// Runs `agent` once into `deck`, as the scheduler runs one sub-step: with
-/// the agent's own declaration and no world. Several runs into one deck are
-/// the sub-steps of one frame.
-pub fn run_once(agent: &mut LaneAgent, runtime: &Arc<Runtime>, deck: &mut OutputDeck) {
-    let bus = LaneBus::new();
-    let permit = agent.contention();
-    let id = agent.id();
-    let mut context = EngineContext::for_agent(Arc::clone(runtime), &bus, deck, &permit, Some(id));
-    khora_agents::lane_agent::run_frame(agent, &mut context);
 }
 
 /// An entity by index, generation 0.

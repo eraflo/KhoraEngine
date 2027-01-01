@@ -23,7 +23,7 @@ use khora_data::ui::components::{UiImage, UiTransform};
 use khora_data::EnvironmentMap;
 
 use super::ui_images::UiImages;
-use super::{SIDE, SMALL_ATLAS};
+use super::{uploads_of, SIDE, SMALL_ATLAS};
 
 /// The side of the atlas the default `UiImageAtlas` makes.
 const DEFAULT_ATLAS: u32 = 2048;
@@ -71,7 +71,7 @@ fn a_replaced_image_moves_to_its_new_rect() {
     let second = images.rect_of(badge).expect("the badge is still placed");
     assert_ne!(first, second, "the new pixels sit in a new rect");
     assert_eq!(
-        images.device.uploads_of(2, 2).len(),
+        uploads_of(&images.device, 2, 2).len(),
         2,
         "the replaced copy is uploaded once, not every frame"
     );
@@ -112,7 +112,7 @@ fn an_image_naming_no_texture_places_nothing() {
     ));
     images.frame();
     assert!(
-        images.device.uploads_of(SIDE, SIDE).is_empty(),
+        uploads_of(&images.device, SIDE, SIDE).is_empty(),
         "an image naming no texture uploads nothing"
     );
 
@@ -121,7 +121,7 @@ fn an_image_naming_no_texture_places_nothing() {
 
     images.assert_drawn(badge, 7, "the image naming a texture");
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         1,
         "one upload, the named image's"
     );
@@ -155,7 +155,7 @@ fn an_unchanged_image_set_reads_no_ui_image() {
         "no run read the unchanged `UiImage`s: the lost rect is not placed again"
     );
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         2,
         "nothing is uploaded while nothing changes"
     );
@@ -211,7 +211,7 @@ fn a_material_texture_never_lands_in_the_atlas() {
         "the environment map gets no rect"
     );
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         1,
         "the badge alone is uploaded to the atlas"
     );

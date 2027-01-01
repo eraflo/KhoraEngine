@@ -78,7 +78,7 @@ fn laid(edit: impl Fn(&mut World, EntityId)) -> Laid {
         revisions: Arc::clone(&revisions),
     };
     let (mut world, stamp) = (World::new(), AssetUUID::new());
-    for _ in 0..IMPRINTS {
+    for _ in 0..super::sized(IMPRINTS) {
         lay_stamp(&mut world, stamp, &stamps).expect("laid");
     }
     Laid {

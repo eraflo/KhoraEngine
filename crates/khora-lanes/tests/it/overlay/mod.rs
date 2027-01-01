@@ -15,7 +15,7 @@
 //! `GridLane`, `WireframeLane` and `GizmoLane`, the three overlay families'
 //! lanes, run on the typed contract: fetched from an `InputSource` holding
 //! the overlay Views and the frame's target, their pass committed through an
-//! `OutputSink`, on a ledger device.
+//! `OutputSink`, on a fake GPU.
 
 mod failures;
 mod fixtures;

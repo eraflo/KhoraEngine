@@ -40,9 +40,10 @@ use khora_sdk::khora_core::math::{Extent2D, LinearRgba};
 use khora_sdk::khora_core::renderer::api::frame::FrameContext;
 use khora_sdk::khora_core::renderer::api::resource::{TextureFormat, TextureViewId};
 use khora_sdk::khora_core::{EngineContext, Runtime};
-use khora_sdk::{EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, WindowConfig};
+use khora_sdk::EngineCore;
 
 use crate::render_doubles::{insert_frame_context, install_renderer, RecordingRenderer};
+use crate::rig::{boot, App};
 
 // ─── The probe family ───────────────────────────────────────────────────────
 
@@ -235,28 +236,12 @@ fn run_once(agent: &mut LaneAgent, runtime: &Arc<Runtime>) -> OutputDeck {
 
 // ─── An engine with nothing of its own ──────────────────────────────────────
 
-struct Bare;
-
-impl PhaseProvider for Bare {}
-impl EngineApp for Bare {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Bare
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// An engine booted over `renderer`, its frame context among the resources.
-fn engine_over(renderer: RecordingRenderer) -> EngineCore<Bare> {
+fn engine_over(renderer: RecordingRenderer) -> EngineCore<App> {
     let mut runtime = Runtime::new();
     insert_frame_context(&mut runtime);
     install_renderer(&mut runtime, renderer);
-    let mut engine = EngineCore::<Bare>::new();
-    engine.bootstrap(Bare, runtime);
-    engine
+    boot(App::idle(), runtime)
 }
 
 /// The `Target` the frame context of `runtime` holds.
@@ -539,8 +524,7 @@ fn a_frame_whose_target_was_not_acquired_lends_no_target() {
             stats: Default::default(),
         })));
     runtime.backends.insert(renderer);
-    let mut engine = EngineCore::<Bare>::new();
-    engine.bootstrap(Bare, runtime);
+    let mut engine = boot(App::idle(), runtime);
     let runtime = Arc::clone(engine.runtime());
     let mut agent = lane_agent(&TARGET_PROBE, &DeviceCaps::default());
     assert!(

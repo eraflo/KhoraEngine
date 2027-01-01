@@ -34,27 +34,26 @@ use clap::{Parser, Subcommand};
     version,
     about = "Build and maintenance tasks for the Khora Engine workspace.",
     long_about = crate::term::BANNER,
-    disable_help_subcommand = true
+    disable_help_subcommand = true,
+    arg_required_else_help = true
 )]
 struct Cli {
     #[clap(subcommand)]
-    command: Option<Commands>,
+    command: Commands,
 }
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Build all crates in the workspace.
-    Build,
-    /// Run all tests in the workspace.
-    Test,
-    /// Run `cargo check` on all crates.
-    Check,
-    /// Check the formatting of all code in the workspace.
-    Format,
-    /// Run clippy on all crates with warnings as errors.
-    Clippy,
-    /// Run all CI tasks (build, test, check, format, clippy).
-    All,
+    /// Format, then check what changed since the last commit.
+    ///
+    /// The command to run while working: conventions of the changed files,
+    /// clippy on the workspace, docs and tests of the changed packages. Tells
+    /// git of the new files. Says little; whole outputs are in `target/check/`.
+    Check {
+        /// Leave the tests out.
+        #[clap(long)]
+        no_tests: bool,
+    },
     /// Run what CI checks and stop at the first failure.
     ///
     /// Format, feature unification, clippy, docs, tests and doc tests: the
@@ -157,38 +156,27 @@ pub enum AssetCommand {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    match Cli::parse().command {
+        Commands::Check { no_tests } => commands::check::run(no_tests)?,
+        Commands::Gate { fresh } => commands::gate::gate(fresh)?,
 
-    if let Some(command) = cli.command {
-        match command {
-            Commands::Build => commands::ci::build()?,
-            Commands::Test => commands::ci::test()?,
-            Commands::Check => commands::ci::check()?,
-            Commands::Format => commands::ci::format()?,
-            Commands::Clippy => commands::ci::clippy()?,
-            Commands::All => commands::ci::all()?,
-            Commands::Gate { fresh } => commands::gate::gate(fresh)?,
+        Commands::HubDev => commands::dev::hub_dev()?,
+        Commands::LintFile { paths } => std::process::exit(commands::lint_file::run(&paths)),
 
-            Commands::HubDev => commands::dev::hub_dev()?,
-            Commands::LintFile { paths } => std::process::exit(commands::lint_file::run(&paths)),
+        Commands::Smoke { only, secs } => commands::smoke::run(only, secs)?,
 
-            Commands::Smoke { only, secs } => commands::smoke::run(only, secs)?,
+        Commands::Bench {
+            filter,
+            against,
+            record,
+        } => commands::bench::run(filter.as_deref(), &against, record.as_deref())?,
 
-            Commands::Bench {
-                filter,
-                against,
-                record,
-            } => commands::bench::run(filter.as_deref(), &against, record.as_deref())?,
+        Commands::AcceptRender { scenes } => commands::accept_render::run(&scenes)?,
+        Commands::Assets(command) => match command {
+            AssetCommand::Pack => commands::assets::pack()?,
+        },
 
-            Commands::AcceptRender { scenes } => commands::accept_render::run(&scenes)?,
-            Commands::Assets(command) => match command {
-                AssetCommand::Pack => commands::assets::pack()?,
-            },
-
-            Commands::Ai { profile, args } => commands::ai::run(&profile, &args)?,
-        }
-    } else {
-        term::print_custom_help();
+        Commands::Ai { profile, args } => commands::ai::run(&profile, &args)?,
     }
 
     Ok(())

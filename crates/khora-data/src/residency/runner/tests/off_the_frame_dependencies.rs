@@ -31,12 +31,12 @@ use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{DeviceClass, Residency, ResidencyError};
 use khora_core::Runtime;
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind};
 
 use super::{assert_uses_agree, system};
 use crate::assets::AssetEviction;
 use crate::assets::{AssetReferenceRegistration, AssetStore, AssetValueRegistration};
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
-use crate::gpu::tests::device::{LayoutOnlyPipelines, RecordingDevice};
 use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::SharedSamplers;
 use crate::gpu::{Gpu, GpuReach};
@@ -250,8 +250,8 @@ crate::register_residency!(
 /// that reach.
 struct Studio {
     store: AssetStore,
-    device: Arc<RecordingDevice>,
-    pipelines: LayoutOnlyPipelines,
+    device: FakeGpu,
+    pipelines: FakePipelines,
     samplers: SharedSamplers,
     reserve: Reserve,
     runtime: Runtime,
@@ -262,7 +262,7 @@ impl Studio {
     /// A studio whose rack names `named`.
     fn new(named: &[AssetUUID]) -> Self {
         let store = AssetStore::new();
-        let device = Arc::new(RecordingDevice::default());
+        let device = FakeGpu::new();
         let reserve = Reserve::new();
         let mut runtime = Runtime::default();
         runtime.resources.insert(store.clone());
@@ -273,16 +273,16 @@ impl Studio {
         };
         runtime
             .resources
-            .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+            .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
         runtime.resources.insert(samplers);
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         free_unnamed_at_once(&mut runtime);
         let mut studio = Self {
             store,
             device,
-            pipelines: LayoutOnlyPipelines,
+            pipelines: FakePipelines::default(),
             samplers,
             reserve,
             runtime,
@@ -357,7 +357,7 @@ impl Studio {
     /// Makes each request off the frame by its own make, as the GPU's kind of work does, staged under its lease.
     fn make(&self, requests: Vec<CopyRequest<Gpu>>) -> Staging {
         let reach = GpuReach {
-            device: &*self.device,
+            device: &self.device,
             pipelines: &self.pipelines,
             samplers: &self.samplers,
         };
@@ -418,7 +418,10 @@ impl Studio {
 
     /// How many buffers were uploaded holding `label`.
     fn uploads_of(&self, label: &str) -> usize {
-        self.device.uploads_of(label.as_bytes())
+        let writes = self.device.writes();
+        (writes.iter())
+            .filter(|write| write.data == label.as_bytes())
+            .count()
     }
 
     /// Runs frames, each with its copies made and landed, until the glaze `uuid` has a copy; at most eight.
@@ -647,9 +650,13 @@ fn a_dependent_stays_in_the_store_while_its_remake_is_in_flight() {
         Some(old_slip),
         "the old slip stays while its new copy is in flight"
     );
-    let destroyed = studio.device.destroyed_buffers();
     assert!(
-        !destroyed.contains(&old_slip.buffer) && !destroyed.contains(&old_pot.buffer),
+        !studio
+            .device
+            .is_destroyed(GpuKind::Buffer, old_slip.buffer.0)
+            && !studio
+                .device
+                .is_destroyed(GpuKind::Buffer, old_pot.buffer.0),
         "neither the old pot nor its old slip is released while the new pot is in flight"
     );
 
@@ -664,16 +671,24 @@ fn a_dependent_stays_in_the_store_while_its_remake_is_in_flight() {
     };
     assert_ne!(new_pot.buffer, old_pot.buffer, "a new copy");
     studio.maintenance();
-    let destroyed = studio.device.destroyed_buffers();
     assert!(
-        destroyed.contains(&old_pot.buffer),
+        studio
+            .device
+            .is_destroyed(GpuKind::Buffer, old_pot.buffer.0),
         "the old pot is released at the maintenance after the new one landed"
     );
     assert!(
-        destroyed.contains(&old_slip.buffer),
+        studio
+            .device
+            .is_destroyed(GpuKind::Buffer, old_slip.buffer.0),
         "and so is the old slip nothing is made with any more"
     );
-    assert!(!destroyed.contains(&new_pot.buffer), "the new pot stays");
+    assert!(
+        !studio
+            .device
+            .is_destroyed(GpuKind::Buffer, new_pot.buffer.0),
+        "the new pot stays"
+    );
 }
 
 /// **A superseded copy an in-flight copy is made with is kept.**
@@ -713,14 +728,15 @@ fn a_superseded_copy_an_in_flight_copy_is_made_with_is_kept() {
     );
     studio.maintenance();
     assert!(
-        studio.device.destroyed_buffers().contains(&old_pot.buffer),
+        studio
+            .device
+            .is_destroyed(GpuKind::Buffer, old_pot.buffer.0),
         "the premise: the pot made on the first slip is released"
     );
     assert!(
         !studio
             .device
-            .destroyed_buffers()
-            .contains(&first_slip.buffer),
+            .is_destroyed(GpuKind::Buffer, first_slip.buffer.0),
         "the first slip is kept: the pot in flight is made with it"
     );
 
@@ -734,8 +750,7 @@ fn a_superseded_copy_an_in_flight_copy_is_made_with_is_kept() {
     assert!(
         studio
             .device
-            .destroyed_buffers()
-            .contains(&first_slip.buffer),
+            .is_destroyed(GpuKind::Buffer, first_slip.buffer.0),
         "the first slip is released once no copy in flight is made with it"
     );
 }
@@ -782,15 +797,13 @@ fn a_superseded_copy_is_kept_while_a_request_made_with_it_is_out_though_filed_ag
     assert!(
         studio
             .device
-            .destroyed_buffers()
-            .contains(&filed_again.buffer),
+            .is_destroyed(GpuKind::Buffer, filed_again.buffer.0),
         "the premise: the pot filed again on the first slip is released, made again on the second"
     );
     assert!(
         !studio
             .device
-            .destroyed_buffers()
-            .contains(&first_slip.buffer),
+            .is_destroyed(GpuKind::Buffer, first_slip.buffer.0),
         "the first slip is kept: the request taken out on it has not landed"
     );
 
@@ -799,8 +812,7 @@ fn a_superseded_copy_is_kept_while_a_request_made_with_it_is_out_though_filed_ag
     assert!(
         studio
             .device
-            .destroyed_buffers()
-            .contains(&first_slip.buffer),
+            .is_destroyed(GpuKind::Buffer, first_slip.buffer.0),
         "the first slip is released once that request has landed"
     );
 }
@@ -840,14 +852,15 @@ fn a_superseded_copy_is_kept_while_a_request_made_with_it_is_out_though_taken_of
     studio.run(Glazing::NAME);
     studio.maintenance();
     assert!(
-        studio.device.destroyed_buffers().contains(&old_pot.buffer),
+        studio
+            .device
+            .is_destroyed(GpuKind::Buffer, old_pot.buffer.0),
         "the premise: the pot made on the first slip is released"
     );
     assert!(
         !studio
             .device
-            .destroyed_buffers()
-            .contains(&first_slip.buffer),
+            .is_destroyed(GpuKind::Buffer, first_slip.buffer.0),
         "the first slip is kept: the request taken out on it has not landed"
     );
 
@@ -856,8 +869,7 @@ fn a_superseded_copy_is_kept_while_a_request_made_with_it_is_out_though_taken_of
     assert!(
         studio
             .device
-            .destroyed_buffers()
-            .contains(&first_slip.buffer),
+            .is_destroyed(GpuKind::Buffer, first_slip.buffer.0),
         "the first slip is released once that request has landed"
     );
 }

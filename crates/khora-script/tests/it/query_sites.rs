@@ -20,8 +20,9 @@
 //! array `foreach` keeps exactly the names it had before queries existed, so
 //! a frame frozen in one by an older build is still found.
 
+use crate::support::{build_with_engine, function};
 use khora_script::vm::SiteKind;
-use khora_script::{compile_module, Function, MemoryLoader, Program, ENGINE_COMPONENTS_MODULE};
+use khora_script::{Function, Program};
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -30,25 +31,6 @@ component Regen { float rate; }
 component Player { int team; }
 component Dead { float since; }
 ";
-
-fn build(main: &str) -> Program {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    let result = compile_module(&loader, "main.erg");
-    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn function<'a>(program: &'a Program, name: &str) -> &'a Function {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-}
 
 fn names(function: &Function) -> Vec<String> {
     function
@@ -69,14 +51,17 @@ fn loop_heads(function: &Function) -> Vec<String> {
 
 /// `Census.Tally` with `body` as its statements.
 fn census(body: &str) -> Program {
-    build(&format!(
-        "behavior Census {{
+    build_with_engine(
+        ENGINE,
+        &format!(
+            "behavior Census {{
              int total = 0;
              void Tally() {{
                  {body}
              }}
          }}"
-    ))
+        ),
+    )
 }
 
 /// **An array `foreach` keeps its names.** The site names of a body iterating

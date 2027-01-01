@@ -22,71 +22,9 @@
 //! Writing through a path (`r.points[1].x = 4.0`) changes the struct the path
 //! names, in place.
 
-use khora_script::arena::Object;
-use khora_script::vm::{Fault, Machine, Program, Run, Value};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host};
-
-/// Text no literal below spells, so a string holding it was built running.
-#[ergon_fn(name = "StructTextTail")]
-fn struct_text_tail() -> String {
-    "bcd".to_owned()
-}
-
-/// Compiles `source`, which must check and compile without an error.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs the free function `function` of `program` with `args` to completion.
-fn run(program: &Program, function: &str, args: &[Value]) -> Result<Value, Fault> {
-    let mut machine = Machine::new(program, function, args)
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    let mut host = Host::new();
-    for _ in 0..10_000 {
-        match machine.run(program, &mut host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("`{function}` never finished");
-}
-
-/// The text `function` returns.
-fn run_text(program: &Program, function: &str) -> Result<String, String> {
-    let mut machine = Machine::new(program, function, &[])
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    let mut host = Host::new();
-    match machine.run(program, &mut host, u64::MAX) {
-        Run::Completed => machine
-            .resolve_str(machine.result(), program, &host)
-            .map(str::to_owned)
-            .map_err(|fault| format!("{fault:?}")),
-        other => Err(format!("{other:?}")),
-    }
-}
-
-/// Runs every `(function, args, expected)` of `program`, naming each that
-/// differs.
-fn expect_all(program: &Program, cases: &[(&str, &[Value], Value)]) {
-    let wrong: Vec<String> = cases
-        .iter()
-        .filter_map(|(function, args, wanted)| {
-            let got = run(program, function, args);
-            (got.as_ref() != Ok(wanted))
-                .then(|| format!("`{function}({args:?})`: expected {wanted:?}, got {got:?}"))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
+use crate::support::{assert_outcomes, build, occupy, run_text, start};
+use khora_script::vm::{Run, Value};
+use khora_script::Host;
 
 /// The structs every test below shares.
 const TYPES: &str = "struct Inner { int value; }
@@ -131,34 +69,34 @@ fn a_struct_literal_reads_back_its_fields() {
            fn int Condition() { if (Read(Inner { value: 3 }) == 3) { return 1; } return 0; }
            fn int Inferred() { var i = Inner { value: 9 }; return i.value; }"#,
     ));
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Int", &[], Value::Int(3)),
-            ("Float", &[], Value::Float(0.5)),
-            ("Bool", &[], Value::Bool(true)),
-            ("AnyOrder", &[], Value::Int(7)),
-            ("Vector", &[], Value::Float(2.0)),
-            ("Nested", &[], Value::Int(42)),
-            ("Holds", &[], Value::Int(23)),
-            ("Made", &[], Value::Int(6)),
-            ("Passed", &[], Value::Int(5)),
-            ("Direct", &[], Value::Int(8)),
-            ("Elements", &[], Value::Int(12)),
-            ("Chosen", &[Value::Bool(true)], Value::Int(1)),
-            ("Chosen", &[Value::Bool(false)], Value::Int(2)),
-            ("Condition", &[], Value::Int(1)),
-            ("Inferred", &[], Value::Int(9)),
+            ("Int", &[], Ok(Value::Int(3))),
+            ("Float", &[], Ok(Value::Float(0.5))),
+            ("Bool", &[], Ok(Value::Bool(true))),
+            ("AnyOrder", &[], Ok(Value::Int(7))),
+            ("Vector", &[], Ok(Value::Float(2.0))),
+            ("Nested", &[], Ok(Value::Int(42))),
+            ("Holds", &[], Ok(Value::Int(23))),
+            ("Made", &[], Ok(Value::Int(6))),
+            ("Passed", &[], Ok(Value::Int(5))),
+            ("Direct", &[], Ok(Value::Int(8))),
+            ("Elements", &[], Ok(Value::Int(12))),
+            ("Chosen", &[Value::Bool(true)], Ok(Value::Int(1))),
+            ("Chosen", &[Value::Bool(false)], Ok(Value::Int(2))),
+            ("Condition", &[], Ok(Value::Int(1))),
+            ("Inferred", &[], Ok(Value::Int(9))),
         ],
     );
 
     let text = build(&with_types(
         r#"fn string Built() {
-               Loot l = Loot { value: 1, weight: 0.0, rare: false, label: "a" + StructTextTail() };
+               Loot l = Loot { value: 1, weight: 0.0, rare: false, label: "a" + TextTail() };
                return l.label;
            }"#,
     ));
-    assert_eq!(run_text(&text, "Built"), Ok("abcd".to_owned()));
+    assert_eq!(run_text(&text, "Built", &[]), "abcd");
 }
 
 // ─── Defaults and zeros ─────────────────────────────────────────────────────
@@ -207,25 +145,25 @@ fn a_struct_literal_takes_its_constant_defaults() {
                return b.xs[0] * 10 + b.inner.value;
            }"#,
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Weight", &[], Value::Int(5)),
-            ("Scale", &[], Value::Float(-1.5)),
-            ("Rare", &[], Value::Bool(true)),
-            ("Label", &[], Value::Int(5)),
-            ("Best", &[], Value::Int(-1)),
-            ("Pause", &[], Value::Float(2.0)),
-            ("Xs", &[], Value::Int(22)),
-            ("InnerValue", &[], Value::Int(7)),
-            ("Given", &[], Value::Int(9)),
-            ("ZeroInt", &[], Value::Int(0)),
-            ("ZeroFloat", &[], Value::Float(0.0)),
-            ("ZeroBool", &[], Value::Bool(false)),
-            ("ZeroText", &[], Value::Int(0)),
-            ("ZeroOptional", &[], Value::Int(-1)),
-            ("ZeroArray", &[], Value::Int(0)),
-            ("Separate", &[], Value::Int(17)),
+            ("Weight", &[], Ok(Value::Int(5))),
+            ("Scale", &[], Ok(Value::Float(-1.5))),
+            ("Rare", &[], Ok(Value::Bool(true))),
+            ("Label", &[], Ok(Value::Int(5))),
+            ("Best", &[], Ok(Value::Int(-1))),
+            ("Pause", &[], Ok(Value::Float(2.0))),
+            ("Xs", &[], Ok(Value::Int(22))),
+            ("InnerValue", &[], Ok(Value::Int(7))),
+            ("Given", &[], Ok(Value::Int(9))),
+            ("ZeroInt", &[], Ok(Value::Int(0))),
+            ("ZeroFloat", &[], Ok(Value::Float(0.0))),
+            ("ZeroBool", &[], Ok(Value::Bool(false))),
+            ("ZeroText", &[], Ok(Value::Int(0))),
+            ("ZeroOptional", &[], Ok(Value::Int(-1))),
+            ("ZeroArray", &[], Ok(Value::Int(0))),
+            ("Separate", &[], Ok(Value::Int(17))),
         ],
     );
 }
@@ -273,19 +211,19 @@ fn field_writes_land_in_place() {
              return w.at.x + w.wait;
          }",
     ));
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Local", &[], Value::Int(9)),
-            ("Compound", &[], Value::Int(7)),
-            ("Nested", &[], Value::Int(52)),
-            ("Path", &[], Value::Float(14.0)),
-            ("ElementField", &[], Value::Int(17)),
-            ("Indexed", &[Value::Int(1)], Value::Int(112)),
-            ("Indexed", &[Value::Int(0)], Value::Int(1102)),
-            ("FieldElement", &[], Value::Int(18)),
-            ("Whole", &[], Value::Int(63)),
-            ("Component", &[], Value::Float(4.5)),
+            ("Local", &[], Ok(Value::Int(9))),
+            ("Compound", &[], Ok(Value::Int(7))),
+            ("Nested", &[], Ok(Value::Int(52))),
+            ("Path", &[], Ok(Value::Float(14.0))),
+            ("ElementField", &[], Ok(Value::Int(17))),
+            ("Indexed", &[Value::Int(1)], Ok(Value::Int(112))),
+            ("Indexed", &[Value::Int(0)], Ok(Value::Int(1102))),
+            ("FieldElement", &[], Ok(Value::Int(18))),
+            ("Whole", &[], Ok(Value::Int(63))),
+            ("Component", &[], Ok(Value::Float(4.5))),
         ],
     );
 }
@@ -353,23 +291,23 @@ fn structs_have_value_semantics() {
          fn int Back() { Inner a = Inner { value: 1 }; Inner b = a; a.value = 5; return b.value; }
          fn int Deep() { Bag a = Bag { xs: [1] }; Bag b = a; b.xs[0] = 9; return a.xs[0]; }",
     ));
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Let", &[], Value::Int(19)),
-            ("Assign", &[], Value::Int(19)),
-            ("Argument", &[], Value::Int(19)),
-            ("Element", &[], Value::Int(1)),
-            ("Member", &[], Value::Int(1)),
-            ("Each", &[], Value::Int(12)),
-            ("Ternary", &[Value::Bool(true)], Value::Int(1)),
-            ("Fallback", &[], Value::Int(1)),
-            ("Narrowed", &[], Value::Int(1)),
-            ("Matched", &[], Value::Int(1)),
-            ("InLiteral", &[], Value::Int(19)),
-            ("InArray", &[], Value::Int(1)),
-            ("Back", &[], Value::Int(1)),
-            ("Deep", &[], Value::Int(1)),
+            ("Let", &[], Ok(Value::Int(19))),
+            ("Assign", &[], Ok(Value::Int(19))),
+            ("Argument", &[], Ok(Value::Int(19))),
+            ("Element", &[], Ok(Value::Int(1))),
+            ("Member", &[], Ok(Value::Int(1))),
+            ("Each", &[], Ok(Value::Int(12))),
+            ("Ternary", &[Value::Bool(true)], Ok(Value::Int(1))),
+            ("Fallback", &[], Ok(Value::Int(1))),
+            ("Narrowed", &[], Ok(Value::Int(1))),
+            ("Matched", &[], Ok(Value::Int(1))),
+            ("InLiteral", &[], Ok(Value::Int(19))),
+            ("InArray", &[], Ok(Value::Int(1))),
+            ("Back", &[], Ok(Value::Int(1))),
+            ("Deep", &[], Ok(Value::Int(1))),
         ],
     );
 }
@@ -401,36 +339,24 @@ fn optional_field_access_reads_or_gives_null() {
          fn Inner? Find(bool has) { if (has) { return Inner { value: 2 }; } return null; }
          fn int OnCall(bool has) { return Find(has)?.value ?? -1; }",
     ));
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Present", &[], Value::Int(3)),
-            ("Absent", &[], Value::Null),
-            ("Chain", &[Value::Int(0)], Value::Null),
-            ("Chain", &[Value::Int(1)], Value::Null),
-            ("Chain", &[Value::Int(2)], Value::Int(4)),
-            ("Best", &[Value::Int(0)], Value::Int(-1)),
-            ("Best", &[Value::Int(1)], Value::Int(-1)),
-            ("Best", &[Value::Int(2)], Value::Int(6)),
-            ("OnCall", &[Value::Bool(true)], Value::Int(2)),
-            ("OnCall", &[Value::Bool(false)], Value::Int(-1)),
+            ("Present", &[], Ok(Value::Int(3))),
+            ("Absent", &[], Ok(Value::Null)),
+            ("Chain", &[Value::Int(0)], Ok(Value::Null)),
+            ("Chain", &[Value::Int(1)], Ok(Value::Null)),
+            ("Chain", &[Value::Int(2)], Ok(Value::Int(4))),
+            ("Best", &[Value::Int(0)], Ok(Value::Int(-1))),
+            ("Best", &[Value::Int(1)], Ok(Value::Int(-1))),
+            ("Best", &[Value::Int(2)], Ok(Value::Int(6))),
+            ("OnCall", &[Value::Bool(true)], Ok(Value::Int(2))),
+            ("OnCall", &[Value::Bool(false)], Ok(Value::Int(-1))),
         ],
     );
 }
 
 // ─── Fuel ───────────────────────────────────────────────────────────────────
-
-/// Puts other objects at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for n in 0..4 {
-        host.arena
-            .alloc(Object::Array(vec![Value::Int(-1); n + 1]))
-            .expect("the arena has room");
-        host.arena
-            .alloc(Object::Str("other".to_owned()))
-            .expect("the arena has room");
-    }
-}
 
 /// **Every place a fuel cut can land, in a struct program.** At every slice
 /// from 1 to 60, each body returns what it returns run whole. Between slices
@@ -467,7 +393,7 @@ fn struct_programs_return_the_same_at_every_fuel_slice() {
     let mut wrong = Vec::new();
     for (function, wanted) in cases {
         for slice in 1..=60u64 {
-            let mut machine = Machine::new(&program, function, &[]).expect("the function exists");
+            let mut machine = start(&program, function, &[]);
             let mut host = Host::new();
             let mut got = Err("never finished".to_owned());
             for _ in 0..100_000 {

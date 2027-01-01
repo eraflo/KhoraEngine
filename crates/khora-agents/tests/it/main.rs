@@ -25,4 +25,3 @@ mod frame_e2e_test;
 mod garbage_collector_test;
 mod lane_agent;
 mod protocol;
-mod public_paths;

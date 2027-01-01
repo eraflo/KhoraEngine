@@ -89,6 +89,7 @@ fn step(id: &'static str, args: &[&str]) -> Step {
         name: id,
         args: args.iter().map(|&arg| arg.to_owned()).collect(),
         envs: Vec::new(),
+        reads: Reads::Everything,
         reruns_failed_tests: false,
     }
 }
@@ -1130,6 +1131,58 @@ mod gate_run {
     }
 
     #[test]
+    fn a_page_that_changed_runs_again_only_the_steps_that_read_it() {
+        let base = scratch("run-page");
+        let tree = Tree::at(base.join("tree"));
+        let receipts = Receipts::new(base.join("receipts"));
+        let mut steps = steps();
+        steps[1].reads = Reads::Code;
+        steps[2].reads = Reads::Engine;
+        let ran_on_the_tree = || {
+            let bench = Bench {
+                receipts: receipts.clone(),
+                a: tree.state(),
+                b: tree.state(),
+            };
+            let mut host = bench.host(Some(&bench.a));
+            assert!(run_gate(&mut host, &steps, &receipts, false).passed());
+            host.ran()
+        };
+        assert_eq!(ran_on_the_tree(), ALL);
+
+        tree.write("docs/src/page.md", "# A page\n");
+        assert_eq!(ran_on_the_tree(), ["format", "docs"], "a page");
+
+        tree.write("xtask/src/new.rs", "pub fn tool() {}\n");
+        assert_eq!(ran_on_the_tree(), ["format", "clippy", "docs"], "the tool");
+
+        tree.write("crates/a/src/lib.rs", "pub fn other() {}\n");
+        assert_eq!(ran_on_the_tree(), ALL, "the engine");
+    }
+
+    #[test]
+    fn a_page_written_while_a_step_that_does_not_read_it_runs_leaves_its_receipt() {
+        let base = scratch("run-page-meanwhile");
+        let tree = Tree::at(base.join("tree"));
+        let a = tree.state();
+        tree.write("docs/src/page.md", "# A page\n");
+        let bench = Bench {
+            receipts: Receipts::new(base.join("receipts")),
+            a,
+            b: tree.state(),
+        };
+        let mut steps = steps();
+        steps[1].reads = Reads::Code;
+        let mut host = bench
+            .host(Some(&bench.a))
+            .script("clippy", [Run::exits(0).leaving(Some(&bench.b))]);
+
+        run_gate(&mut host, &steps, &bench.receipts, false);
+
+        assert_eq!(bench.receipted(), ALL);
+    }
+
+    #[test]
     fn a_step_whose_command_changed_runs_alone() {
         let bench = Bench::new("run-args");
         assert_eq!(bench.ran_on(&bench.a), ALL);
@@ -1627,5 +1680,84 @@ mod gate_nextest_profile {
         assert_eq!(max_fail, i64::try_from(MAX_FAILURES).ok());
         let report = gate["junit"]["path"].as_str();
         assert!(report.is_some_and(|path| !path.is_empty()), "no report");
+    }
+}
+
+mod what_the_steps_read {
+    use super::*;
+    use xtask::lint::{has_extension, read_text, rel, repo_root, strip_rust_comments, walk_files};
+
+    /// Returns what `code` may read out of its package, and more.
+    ///
+    /// They are the pieces between quotes that climb folders, climbing left
+    /// out, and every piece of a file that climbs apart from them
+    /// (`join("../..")`). Code is read as strings are: a lone quote would
+    /// turn one into the other.
+    fn climbing_paths(code: &str) -> Vec<&str> {
+        let pieces = || code.split('"');
+        let climbs = code.contains(".ancestors()") || pieces().any(|piece| piece.ends_with(".."));
+        let paths = pieces().filter_map(|piece| match piece.rsplit_once("../") {
+            Some((_, path)) => Some(path),
+            None => climbs.then_some(piece),
+        });
+        paths.collect()
+    }
+
+    /// **The engine reads no page, nor the build tool**: an edit of one runs none of its tests.
+    #[test]
+    fn no_engine_code_reads_what_its_steps_do_not_cover() {
+        let root = repo_root();
+        let folders = ["crates", "examples"].map(|folder| root.join(folder));
+        let mut problems = Vec::new();
+        for file in folders.iter().flat_map(|folder| walk_files(folder)) {
+            if !has_extension(&file, "rs") {
+                continue;
+            }
+            let code = strip_rust_comments(&read_text(&file));
+            for path in climbing_paths(&code) {
+                if !Reads::Engine.covers(path) {
+                    problems.push(format!("{}: reads {path}", rel(&root, &file)));
+                }
+            }
+        }
+        assert!(
+            problems.is_empty(),
+            "a test of the build tool reads these, or `Reads::Engine` covers them:\n  {}",
+            problems.join("\n  ")
+        );
+    }
+
+    #[test]
+    fn a_path_that_climbs_to_a_page_is_found() {
+        let code = "include_str!(\"../../../docs/src/a.md\"); open(\"docs/b.md\"); f(\"../x.rs\");";
+
+        let paths = climbing_paths(code);
+
+        assert_eq!(paths, ["docs/src/a.md", "x.rs"]);
+        assert!(!Reads::Engine.covers(paths[0]) && Reads::Engine.covers(paths[1]));
+    }
+
+    #[test]
+    fn a_page_joined_to_the_root_is_found() {
+        let code = "let root = crate_folder.join(\"../..\"); read(root.join(\"docs/src/a.md\"));";
+
+        let paths = climbing_paths(code);
+
+        assert!(
+            paths.iter().any(|path| !Reads::Engine.covers(path)),
+            "the engine's tests reach the root this way, and this one reads a page: {paths:?}"
+        );
+    }
+
+    #[test]
+    fn a_page_read_after_a_lone_quote_is_found() {
+        let code = "let end = find('\"'); include_str!(\"../../../docs/src/a.md\");";
+
+        let paths = climbing_paths(code);
+
+        assert!(
+            paths.iter().any(|path| !Reads::Engine.covers(path)),
+            "{paths:?}"
+        );
     }
 }

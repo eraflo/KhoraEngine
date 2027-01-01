@@ -24,60 +24,7 @@
 //! - `Name {` after `every` or `after` opens the body, not a literal.
 //! - `new` stays refused, and points at the literal.
 
-use khora_script::{check, lex, parse, Diagnostic};
-
-/// The errors the checker reports for `source`, which must lex and parse.
-fn errors(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(
-        parsed.diagnostics.is_empty(),
-        "expected\n{source}\nto parse, got {:?}",
-        parsed.diagnostics
-    );
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// Whether `diagnostic`'s message or its note contains `fragment`.
-fn says(diagnostic: &Diagnostic, fragment: &str) -> bool {
-    diagnostic.message.contains(fragment)
-        || diagnostic
-            .note
-            .as_deref()
-            .is_some_and(|note| note.contains(fragment))
-}
-
-/// Asserts every source is accepted, naming each that is not.
-fn assert_all_accepted(sources: &[&str]) {
-    let wrong: Vec<String> = sources
-        .iter()
-        .filter_map(|source| {
-            let found = errors(source);
-            (!found.is_empty()).then(|| format!("expected\n{source}\nto check, got {found:?}"))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
-
-/// Asserts each source is refused with an error saying `fragment`, naming
-/// each that is not.
-fn assert_all_refused_saying(cases: &[(&str, &str)]) {
-    let wrong: Vec<String> = cases
-        .iter()
-        .filter_map(|(source, fragment)| {
-            let found = errors(source);
-            (!found.iter().any(|d| says(d, fragment))).then(|| {
-                format!("expected\n{source}\nto be refused saying {fragment:?}, got {found:?}")
-            })
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
+use crate::support::{assert_all_accepted, assert_all_refused_saying, check_errors, says};
 
 const LOOT: &str = "struct Loot { int value; int weight = 5; }
                     struct Waypoint { Vec3 at; float wait = 0.5; }
@@ -99,12 +46,12 @@ fn a_struct_literal_names_its_fields_once_and_only_declared_ones() {
     let missing_struct = source("Tagged t = Tagged { owner: e };");
     let wrong_type = source(r#"Loot l = Loot { value: "x" };"#);
     assert_all_refused_saying(&[
-        (&unknown, "`valu`"),
-        (&duplicate, "`value`"),
-        (&missing_engine, "`at`"),
-        (&missing_entity, "`owner`"),
-        (&missing_struct, "`loot`"),
-        (&wrong_type, "expected `int`, found `string`"),
+        (&unknown, &["`valu`"]),
+        (&duplicate, &["`value`"]),
+        (&missing_engine, &["`at`"]),
+        (&missing_entity, &["`owner`"]),
+        (&missing_struct, &["`loot`"]),
+        (&wrong_type, &["expected `int`, found `string`"]),
     ]);
 
     assert_all_accepted(&[
@@ -121,12 +68,12 @@ fn a_struct_literal_names_its_fields_once_and_only_declared_ones() {
 /// there, and not an engine type, which is built with its function.
 #[test]
 fn a_struct_literal_names_a_declared_struct() {
-    let unknown = errors("fn void F() { var x = Nope { value: 1 }; }");
+    let unknown = check_errors("fn void F() { var x = Nope { value: 1 }; }");
     assert!(
-        unknown.iter().any(|d| says(d, "`Nope`")),
+        unknown.iter().any(|d| says(d, &["`Nope`"])),
         "an unknown struct is named: {unknown:?}"
     );
-    let engine = errors("fn void F() { var v = Vec3 { x: 1.0 }; }");
+    let engine = check_errors("fn void F() { var v = Vec3 { x: 1.0 }; }");
     assert!(
         !engine.is_empty(),
         "an engine type has no literal: it is built with `Vec3(…)`"
@@ -162,20 +109,20 @@ fn a_struct_field_default_must_be_a_constant() {
         (
             "fn int G() { return 1; }
              struct S { int a = G(); }",
-            "constant",
+            &["constant"],
         ),
-        ("struct S { Vec3 at = Vec3(0.0, 1.0, 0.0); }", "constant"),
-        ("struct S { int a = 1 + 2; }", "constant"),
+        ("struct S { Vec3 at = Vec3(0.0, 1.0, 0.0); }", &["constant"]),
+        ("struct S { int a = 1 + 2; }", &["constant"]),
         (
             "fn int G() { return 1; }
              struct S { int[] xs = [1, G()]; }",
-            "constant",
+            &["constant"],
         ),
         (
             "fn int G() { return 1; }
              struct Inner { int value; }
              struct S { Inner inner = Inner { value: G() }; }",
-            "constant",
+            &["constant"],
         ),
     ]);
 }
@@ -189,13 +136,13 @@ fn a_behavior_field_default_that_runs_code_is_refused() {
         (
             "fn int G() { return 1; }
              behavior Guard { int a = G(); }",
-            "a behavior field's default must be a constant",
+            &["a behavior field's default must be a constant"],
         ),
         (
             "fn int G() { return 1; }
              struct Inner { int value; }
              behavior Guard { Inner inner = Inner { value: G() }; }",
-            "a behavior field's default must be a constant",
+            &["a behavior field's default must be a constant"],
         ),
     ]);
 }
@@ -222,7 +169,7 @@ fn optional_access_to_an_optional_field_collapses() {
         &source("int? v = h?.inner?.value;"),
         &source("int v = h?.inner?.value ?? 0;"),
     ]);
-    assert_all_refused_saying(&[(&source("int b = s?.best;"), "int")]);
+    assert_all_refused_saying(&[(&source("int b = s?.best;"), &["int"])]);
 }
 
 // ─── Equality ───────────────────────────────────────────────────────────────
@@ -238,7 +185,7 @@ fn comparing_two_structs_is_refused() {
              fn bool F() {{ Loot a = Loot {{ value: 1 }}; Loot b = Loot {{ value: 1 }}; return a {op} b; }}"
         )
     };
-    assert_all_refused_saying(&[(&source("=="), "`==`"), (&source("!="), "`!=`")]);
+    assert_all_refused_saying(&[(&source("=="), &["`==`"]), (&source("!="), &["`!=`"])]);
     assert_all_accepted(&[
         "struct Loot { int value; }
          fn bool F() { Loot a = Loot { value: 1 }; Loot b = Loot { value: 1 }; return a.value == b.value; }",
@@ -259,7 +206,8 @@ fn comparing_two_structs_is_refused() {
 /// `field:` is a literal, a parenthesised condition included.
 #[test]
 fn a_name_before_a_block_after_every_or_after_is_not_a_literal() {
-    assert_all_accepted(&["struct Loot { int value; }
+    let found = check_errors(
+        "struct Loot { int value; }
          behavior Guard {
              Duration period = 1s;
              Loot loot = Loot { value: 1 };
@@ -267,7 +215,9 @@ fn a_name_before_a_block_after_every_or_after_is_not_a_literal() {
              after period { }
              every period { loot = Loot { value: 2 }; }
              void F() { if (loot.value == Loot { }.value) { loot = Loot { value: 3 }; } }
-         }"]);
+         }",
+    );
+    assert!(found.is_empty(), "should check, got {found:?}");
 }
 
 // ─── `new` ──────────────────────────────────────────────────────────────────
@@ -276,7 +226,7 @@ fn a_name_before_a_block_after_every_or_after_is_not_a_literal() {
 /// literal.
 #[test]
 fn new_points_at_the_struct_literal() {
-    let found = errors(
+    let found = check_errors(
         "struct Loot { int value; }
          fn void F() { var l = new Loot(); }",
     );

@@ -19,52 +19,10 @@
 //! holds must read back as itself after an `await`, a fuel cut or a save —
 //! including a hole already evaluated while a later hole waits.
 
+use crate::support::{build, finish_shown, next_frame, occupy, start, stopped};
 use khora_core::script::{FrozenMachine, FrozenValue, PendingBody};
-use khora_script::arena::Object;
 use khora_script::vm::{resume, Suspension};
 use khora_script::{Host, Machine, Program, Run};
-
-use super::build;
-
-/// Puts other text at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for text in ["other", "frame's", "x9", "hp 9", "not", "yours"] {
-        host.arena
-            .alloc(Object::Str(text.to_owned()))
-            .expect("the arena has room");
-    }
-}
-
-/// Ends the frame as the lane does and fills the next one with other text.
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-    occupy(host);
-}
-
-fn result_text(machine: &Machine, program: &Program, host: &Host) -> Result<String, String> {
-    machine
-        .resolve_str(machine.result(), program, host)
-        .map(str::to_owned)
-        .map_err(|fault| format!("{fault:?}"))
-}
-
-/// Runs to the end, a frame per suspension; the text it returned.
-fn finish(
-    machine: &mut Machine,
-    program: &Program,
-    host: &mut Host,
-    fuel: u64,
-) -> Result<String, String> {
-    for _ in 0..100_000 {
-        match machine.run(program, host, fuel) {
-            Run::Suspended(_) => next_frame(host),
-            Run::Completed => return result_text(machine, program, host),
-            Run::Faulted(fault) => return Err(format!("{fault:?}")),
-        }
-    }
-    Err("never finished".to_owned())
-}
 
 // ─── Text held across a suspension ──────────────────────────────────────────
 
@@ -80,24 +38,14 @@ const GREET: &str = r#"behavior Guard {
                            }
                        }"#;
 
-fn greet_stopped(program: &Program, host: &mut Host) -> Machine {
-    let mut machine = Machine::new(program, "Guard.Greet", &[]).expect("the member exists");
-    assert_eq!(
-        machine.run(program, host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    machine
-}
-
 #[test]
 fn interpolated_text_survives_an_await() {
     let program = build(GREET);
     let mut host = Host::new();
-    let mut machine = greet_stopped(&program, &mut host);
+    let mut machine = stopped(&program, "Guard.Greet", &[], &mut host);
     next_frame(&mut host);
     assert_eq!(
-        finish(&mut machine, &program, &mut host, u64::MAX),
+        finish_shown(&mut machine, &program, &mut host, u64::MAX),
         Ok("hp 3".to_owned())
     );
 }
@@ -108,7 +56,7 @@ fn interpolated_text_survives_an_await() {
 fn interpolated_text_survives_a_save() {
     let program = build(GREET);
     let mut host = Host::new();
-    let machine = greet_stopped(&program, &mut host);
+    let machine = stopped(&program, "Guard.Greet", &[], &mut host);
     let frozen = machine
         .freeze(&program, PendingBody::Sequence)
         .expect("a machine of this program freezes");
@@ -126,7 +74,7 @@ fn interpolated_text_survives_a_save() {
     let mut later = Host::new();
     occupy(&mut later);
     assert_eq!(
-        finish(&mut thawed, &program, &mut later, u64::MAX),
+        finish_shown(&mut thawed, &program, &mut later, u64::MAX),
         Ok("hp 3".to_owned())
     );
 }
@@ -155,7 +103,7 @@ fn waiting_in_a_hole(tail: &str) -> Program {
 fn a_body_waiting_in_a_hole_resumes_with_the_holes_before_it() {
     let program = waiting_in_a_hole("");
     let mut host = Host::new();
-    let mut machine = Machine::new(&program, "Guard.Greet", &[]).expect("Greet");
+    let mut machine = start(&program, "Guard.Greet", &[]);
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
@@ -173,14 +121,14 @@ fn a_body_waiting_in_a_hole_resumes_with_the_holes_before_it() {
     let mut later = Host::new();
     occupy(&mut later);
     assert_eq!(
-        finish(&mut thawed, &program, &mut later, u64::MAX),
+        finish_shown(&mut thawed, &program, &mut later, u64::MAX),
         Ok("x3-7-4".to_owned()),
         "from a save"
     );
 
     next_frame(&mut host);
     assert_eq!(
-        finish(&mut machine, &program, &mut host, u64::MAX),
+        finish_shown(&mut machine, &program, &mut host, u64::MAX),
         Ok("x3-7-4".to_owned()),
         "in a later frame"
     );
@@ -193,9 +141,9 @@ fn a_body_cut_by_fuel_anywhere_in_its_holes_returns_the_same_text() {
     let program = waiting_in_a_hole("");
     let mut wrong = Vec::new();
     for slice in 1..=60u64 {
-        let mut machine = Machine::new(&program, "Guard.Greet", &[]).expect("Greet");
+        let mut machine = start(&program, "Guard.Greet", &[]);
         let mut host = Host::new();
-        let got = finish(&mut machine, &program, &mut host, slice);
+        let got = finish_shown(&mut machine, &program, &mut host, slice);
         if got.as_deref() != Ok("x3-7-4") {
             wrong.push(format!("slice {slice}: {got:?}"));
         }
@@ -212,7 +160,7 @@ fn a_body_frozen_in_its_holes_resumes_into_an_edited_program() {
     let edited = waiting_in_a_hole(r#" + "!""#);
 
     // What the whole body costs, its `await` included.
-    let mut whole = Machine::new(&original, "Guard.Greet", &[]).expect("Greet");
+    let mut whole = start(&original, "Guard.Greet", &[]);
     let mut host = Host::new();
     let mut cost = 0;
     for _ in 0..100 {
@@ -228,7 +176,7 @@ fn a_body_frozen_in_its_holes_resumes_into_an_edited_program() {
     let mut wrong = Vec::new();
     let mut cuts = 0;
     for slice in 1..=cost.max(1) {
-        let mut machine = Machine::new(&original, "Guard.Greet", &[]).expect("Greet");
+        let mut machine = start(&original, "Guard.Greet", &[]);
         let mut host = Host::new();
         for _ in 0..10_000 {
             match machine.run(&original, &mut host, slice) {
@@ -248,7 +196,7 @@ fn a_body_frozen_in_its_holes_resumes_into_an_edited_program() {
                         Ok((mut resumed, tier)) => {
                             let mut later = Host::new();
                             occupy(&mut later);
-                            finish(&mut resumed, &edited, &mut later, u64::MAX)
+                            finish_shown(&mut resumed, &edited, &mut later, u64::MAX)
                                 .map_err(|why| format!("{why} ({tier:?})"))
                         }
                         Err(abandoned) => Err(format!("abandoned {abandoned:?}")),

@@ -15,37 +15,9 @@
 //! What a script can do with an engine type: the shape a script author
 //! expects is the specification.
 
-use crate::bytecode::compile_with;
-use crate::lexer::lex;
-use crate::native::{Host, NativeRegistry};
-use crate::parser::parse;
-use crate::types::check_with;
-use crate::vm::{Machine, Run, Value};
-
-/// Runs `fn <T> Main()` and returns what it produced.
-fn result_of(source: &str) -> Value {
-    let natives = NativeRegistry::discovered();
-
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens.clone());
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check_with(&parsed.module, &natives);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile_with(&parsed.module, &natives);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-
-    let mut machine = Machine::new(&compiled.program, "Main", &[]).expect("Main exists");
-    assert_eq!(
-        machine.run(&compiled.program, &mut Host::new(), u64::MAX),
-        Run::Completed
-    );
-    machine.result()
-}
+use crate::native::NativeRegistry;
+use crate::tests::rig::{check_errors, result_of};
+use crate::vm::Value;
 
 // ─── Building one ───────────────────────────────────────────────────────────
 
@@ -54,23 +26,32 @@ fn result_of(source: &str) -> Value {
 #[test]
 fn every_engine_type_is_constructible_from_a_script() {
     assert_eq!(
-        result_of("fn Vec2 Main() { return Vec2(1.0, 2.0); }"),
+        result_of("fn Vec2 Main() { return Vec2(1.0, 2.0); }", "Main"),
         Value::Vec2(khora_core::math::Vec2::new(1.0, 2.0))
     );
     assert_eq!(
-        result_of("fn Vec3 Main() { return Vec3(1.0, 2.0, 3.0); }"),
+        result_of("fn Vec3 Main() { return Vec3(1.0, 2.0, 3.0); }", "Main"),
         Value::Vec3(khora_core::math::Vec3::new(1.0, 2.0, 3.0))
     );
     assert_eq!(
-        result_of("fn Vec4 Main() { return Vec4(1.0, 2.0, 3.0, 4.0); }"),
+        result_of(
+            "fn Vec4 Main() { return Vec4(1.0, 2.0, 3.0, 4.0); }",
+            "Main"
+        ),
         Value::Vec4(khora_core::math::Vec4::new(1.0, 2.0, 3.0, 4.0))
     );
     assert_eq!(
-        result_of("fn Quat Main() { return Quat(0.0, 0.0, 0.0, 1.0); }"),
+        result_of(
+            "fn Quat Main() { return Quat(0.0, 0.0, 0.0, 1.0); }",
+            "Main"
+        ),
         Value::Quat(khora_core::math::Quaternion::new(0.0, 0.0, 0.0, 1.0))
     );
     assert_eq!(
-        result_of("fn Color Main() { return Color(0.5, 0.25, 0.125, 1.0); }"),
+        result_of(
+            "fn Color Main() { return Color(0.5, 0.25, 0.125, 1.0); }",
+            "Main"
+        ),
         Value::Color(khora_core::math::LinearRgba::new(0.5, 0.25, 0.125, 1.0))
     );
 }
@@ -84,7 +65,8 @@ fn a_component_can_be_computed() {
             "fn Vec3 Main() {
                  float speed = 3.0;
                  return Vec3(speed * 2.0, 0.0, 0.0 - speed);
-             }"
+             }",
+            "Main"
         ),
         Value::Vec3(khora_core::math::Vec3::new(6.0, 0.0, -3.0))
     );
@@ -102,19 +84,28 @@ fn a_component_can_be_computed() {
 #[test]
 fn every_component_is_readable() {
     assert_eq!(
-        result_of("fn float Main() { return Vec3(1.0, 2.0, 3.0).y; }"),
+        result_of("fn float Main() { return Vec3(1.0, 2.0, 3.0).y; }", "Main"),
         Value::Float(2.0)
     );
     assert_eq!(
-        result_of("fn float Main() { return Vec4(1.0, 2.0, 3.0, 4.0).w; }"),
+        result_of(
+            "fn float Main() { return Vec4(1.0, 2.0, 3.0, 4.0).w; }",
+            "Main"
+        ),
         Value::Float(4.0)
     );
     assert_eq!(
-        result_of("fn float Main() { return Quat(0.0, 0.0, 0.0, 1.0).w; }"),
+        result_of(
+            "fn float Main() { return Quat(0.0, 0.0, 0.0, 1.0).w; }",
+            "Main"
+        ),
         Value::Float(1.0)
     );
     assert_eq!(
-        result_of("fn float Main() { return Color(0.0, 0.0, 0.0, 0.5).a; }"),
+        result_of(
+            "fn float Main() { return Color(0.0, 0.0, 0.0, 0.5).a; }",
+            "Main"
+        ),
         Value::Float(0.5)
     );
 }
@@ -127,7 +118,8 @@ fn a_component_feeds_arithmetic() {
             "fn float Main() {
                  Vec3 v = Vec3(3.0, 4.0, 0.0);
                  return Sqrt(v.x * v.x + v.y * v.y);
-             }"
+             }",
+            "Main"
         ),
         Value::Float(5.0)
     );
@@ -168,13 +160,7 @@ fn an_accessor_is_reachable_only_by_lowering() {
 /// it is written, not at run time.
 #[test]
 fn a_component_belongs_to_its_type() {
-    let natives = NativeRegistry::discovered();
-    let parsed = parse(lex("fn float Main() { return Vec2(1.0, 2.0).z; }").tokens);
-    let found: Vec<String> = check_with(&parsed.module, &natives)
-        .diagnostics
-        .into_iter()
-        .map(|d| d.message)
-        .collect();
+    let found = check_errors("fn float Main() { return Vec2(1.0, 2.0).z; }");
 
     assert!(
         found.iter().any(|m| m.contains("Vec2") && m.contains("z")),

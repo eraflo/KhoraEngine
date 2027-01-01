@@ -116,7 +116,8 @@ included. The site is published from `main` at
 
 - **`cargo xtask`** — the workspace build-automation entry point. `cargo gate`
   (`cargo xtask gate`) runs the full local gate ([The gate](#the-gate)) — run it
-  before opening a pull request; `cargo t -p <crate> [filter]`
+  before opening a pull request; `cargo xtask check` checks only what you
+  changed since the last commit, in a minute or two; `cargo t -p <crate> [filter]`
   runs a subset of the tests while you iterate. Other subcommands cover assets (`cargo xtask assets pack`)
   and regenerating the AI doc wrappers.
 - **`cargo hub-dev`** — the contributor dev loop described above (build editor +
@@ -126,18 +127,18 @@ included. The site is published from `main` at
 
 ## The gate
 
-`cargo gate` runs ten commands, the fastest failure first, and stops at the
+`cargo gate` runs nine commands, the fastest failure first, and stops at the
 first that fails: format, the feature unification (two commands), clippy, the
-docs (two commands), the tests, the benches as smoke tests, `xtask`'s own tests,
+docs, the tests, the benches as smoke tests, `xtask`'s own tests,
 the doc tests. It ends with the time of each.
 
-The docs are built from an empty `target/doc`, which `cargo clean --doc` clears
-first. The files all crates share there, such as the search index, grow each time
+The docs are built in an empty `target/doc`: the gate moves the last one aside
+and deletes it while it works. The files all crates share there, such as the search index, grow each time
 a crate is documented again, and rustdoc rewrites them after every crate: in a
 folder left to grow the docs took 648 s, from an empty one 52 s. If your own
 `cargo doc` becomes slow, run `cargo clean --doc`.
 
-**A command that passed is not run again on the same tree.** When a command
+**A command that passed is not run again on the same files.** When a command
 passes, the gate leaves a receipt in `target/gate/`: a digest of everything the
 result depends on. The next gate skips a command whose digest is unchanged, and
 says so. The digest covers:
@@ -152,10 +153,12 @@ says so. The digest covers:
 - the environment variables a build or a test reads (`CARGO*`, `RUST*`,
   `CLIPPY*`, `NEXTEST*`, `KHORA*`, `WGPU*`, `VK_*`, the C compiler's).
 
-Any edit runs every command again, one in the docs too: some tests read them. So
-does `git add` of a new file: stage it before the gate. Committing what is staged
-changes nothing. A tree that changes while a command runs leaves no receipt for
-it. What the digest cannot see is the rest of the machine: after a graphics driver
+Each command's digest covers only the files it reads. After an edit of a page
+(`docs/`, `.agent/`, `benchmarks/`, `README.md`), only `xtask`'s own tests run
+again, as they check the pages; after an edit of `xtask`, the engine's tests
+do not. Any other edit runs every command again. So does `git add` of a new
+file: stage it before the gate. Committing what is staged changes nothing. A
+command whose files change while it runs leaves no receipt. What the digest cannot see is the rest of the machine: after a graphics driver
 or system update, run `cargo gate --fresh`, which runs everything. So does a gate
 where the `CI` variable is set.
 

@@ -21,64 +21,12 @@
 //! the lowering picks the wrong operation, and the program computes a value
 //! nobody wrote or faults on one it should have accepted.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{build, call, finish, instance, start, SUBJECT};
 use khora_core::math::Vec3;
 use khora_core::script::{FrozenMachine, PendingBody};
 use khora_script::arena::Persisted;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{resume, Fault, ResumeTier, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-/// The entity a behavior's instance belongs to.
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// Runs `machine` to the end, every `await` treated as elapsed.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
-/// A fresh instance of `behavior`: its store built from the layout.
-fn instance(program: &Program, behavior: &str) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, behavior))
-        .for_entity(SUBJECT)
-}
-
-/// Runs `member` on a fresh instance of `behavior`.
-fn run_member(program: &Program, behavior: &str, member: &str) -> Result<Value, Fault> {
-    let mut host = instance(program, behavior);
-    let function = resolve_member(program, behavior, member, &host)
-        .unwrap_or_else(|| panic!("`{behavior}` has a member `{member}`"));
-    let machine = Machine::new(program, &function, &[]).expect("the member exists");
-    finish(machine, program, &mut host)
-}
+use khora_script::vm::{resume, ResumeTier, Suspension};
+use khora_script::{Host, Program, Run, Value};
 
 // ─── A member's result, called by its bare name ─────────────────────────────
 
@@ -102,9 +50,27 @@ fn an_operator_on_a_sibling_members_vector_result_is_the_vector_operation() {
     );
 
     let got = [
-        run_member(&program, "Probe", "Sum"),
-        run_member(&program, "Probe", "Negated"),
-        run_member(&program, "Probe", "Scaled"),
+        call(
+            &program,
+            "Probe",
+            "Sum",
+            &[],
+            &mut instance(&program, "Probe"),
+        ),
+        call(
+            &program,
+            "Probe",
+            "Negated",
+            &[],
+            &mut instance(&program, "Probe"),
+        ),
+        call(
+            &program,
+            "Probe",
+            "Scaled",
+            &[],
+            &mut instance(&program, "Probe"),
+        ),
     ];
     assert_eq!(
         got,
@@ -137,9 +103,27 @@ fn a_cast_or_coalesce_of_a_sibling_members_result_converts() {
     );
 
     let got = [
-        run_member(&program, "Probe", "Truncated"),
-        run_member(&program, "Probe", "TruncatedPlusOne"),
-        run_member(&program, "Probe", "Halved"),
+        call(
+            &program,
+            "Probe",
+            "Truncated",
+            &[],
+            &mut instance(&program, "Probe"),
+        ),
+        call(
+            &program,
+            "Probe",
+            "TruncatedPlusOne",
+            &[],
+            &mut instance(&program, "Probe"),
+        ),
+        call(
+            &program,
+            "Probe",
+            "Halved",
+            &[],
+            &mut instance(&program, "Probe"),
+        ),
     ];
     assert_eq!(
         got,
@@ -189,7 +173,7 @@ fn a_var_holding_an_optional_is_not_carried_into_a_non_optional_local() {
     );
 
     let mut host = instance(&original, "Guard");
-    let mut machine = Machine::new(&original, "Guard.Attack", &[]).expect("the member exists");
+    let mut machine = start(&original, "Guard.Attack", &[]);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting),
@@ -200,12 +184,12 @@ fn a_var_holding_an_optional_is_not_carried_into_a_non_optional_local() {
         .freeze(&original, PendingBody::Sequence)
         .expect("a machine of this program freezes");
 
-    let (resumed, tier) = resume(&frozen, original.fingerprint(), &edited)
+    let (mut resumed, tier) = resume(&frozen, original.fingerprint(), &edited)
         .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
     let mut host = Host::new()
         .with_fields(host.fields.clone())
         .for_entity(SUBJECT);
-    let outcome = finish(resumed, &edited, &mut host);
+    let outcome = finish(&mut resumed, &edited, &mut host);
     let slot = edited
         .layout("Guard")
         .and_then(|layout| layout.slot_of("landed"))

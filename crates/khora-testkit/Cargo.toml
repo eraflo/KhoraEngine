@@ -1,0 +1,14 @@
+[package]
+name = "khora-testkit"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Doubles the engine's tests share: a GPU and a pipeline system that record what they are asked"
+
+[dependencies]
+khora-core = { path = "../khora-core" }
+
+[lints]
+workspace = true

@@ -25,31 +25,24 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::event::Channel;
 use khora_core::lane::{OutputDeck, Reserve, Staging};
 use khora_core::math::Extent3D;
-use khora_core::renderer::api::command::{BindGroupLayoutEntry, BindGroupLayoutId};
+use khora_core::renderer::api::command::BindGroupId;
 use khora_core::renderer::api::material::bindings::flag;
 use khora_core::renderer::api::material::GpuMaterial;
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineId, ComputePipelineSpec, LayoutKey, PipelineSpec, RenderPipelineId,
-};
 use khora_core::renderer::api::resource::{
     CpuTexture, SampleCount, SamplerId, TextureDimension, TextureFormat, TextureId, TextureUsage,
-    TextureViewId,
 };
 use khora_core::renderer::api::shader::ShaderVariantKey;
-use khora_core::renderer::error::RenderError;
 use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 use khora_core::residency::{Form, Needed, Residency};
 use khora_core::sync::RwLockExt;
 use khora_core::Runtime;
+use khora_testkit::{BoundResource, FakeGpu, FakePipelines, GpuKind, GpuObject, Made};
 
 use crate::assets::AssetEviction;
 use crate::assets::{AssetStore, ARRIVALS_KEPT};
 use crate::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
-use crate::gpu::tests::device::{
-    BoundEntry, Destroyed, LayoutOnlyPipelines, RecordingDevice, MATERIAL_LAYOUT,
-};
-use crate::gpu::tests::free_unnamed_at_once;
+use crate::gpu::tests::{free_unnamed_at_once, texture_of_view};
 use crate::gpu::{Gpu, GpuReach, SharedSamplers};
 use crate::residency::{
     take_in_copies, CopyRequest, GpuTexture, MaterialOnGpu, ResidencyLedger, TextureForm,
@@ -95,81 +88,11 @@ fn rgba8_texture(width: u32) -> AssetHandle<CpuTexture> {
     })
 }
 
-/// A pipeline system that refuses every material layout; the textures' mip
-/// chains get theirs.
-struct RefusingLayouts;
-
-impl PipelineSystem for RefusingLayouts {
-    fn layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _key: LayoutKey,
-        _variant: &ShaderVariantKey,
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        Err(RenderError::Internal("no material layout".into()))
-    }
-    fn inline_layout(
-        &self,
-        device: &dyn GraphicsDevice,
-        label: &'static str,
-        entries: &[BindGroupLayoutEntry],
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        LayoutOnlyPipelines.inline_layout(device, label, entries)
-    }
-    fn pipeline(
-        &self,
-        device: &dyn GraphicsDevice,
-        spec: &PipelineSpec,
-    ) -> Result<RenderPipelineId, RenderError> {
-        LayoutOnlyPipelines.pipeline(device, spec)
-    }
-    fn compute_pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &ComputePipelineSpec,
-    ) -> Result<ComputePipelineId, RenderError> {
-        unreachable!("the material residency builds no pipeline")
-    }
-}
-
-/// A pipeline system that refuses the layout of a material with a normal map;
-/// the textures' mip chains get theirs.
-struct RefusingNormalMaps;
-
-impl PipelineSystem for RefusingNormalMaps {
-    fn layout(
-        &self,
-        device: &dyn GraphicsDevice,
-        key: LayoutKey,
-        variant: &ShaderVariantKey,
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        if variant.has_flag(flag::HAS_NORMAL_MAP) {
-            return Err(RenderError::Internal("no normal-mapped layout".into()));
-        }
-        LayoutOnlyPipelines.layout(device, key, variant)
-    }
-    fn inline_layout(
-        &self,
-        device: &dyn GraphicsDevice,
-        label: &'static str,
-        entries: &[BindGroupLayoutEntry],
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        LayoutOnlyPipelines.inline_layout(device, label, entries)
-    }
-    fn pipeline(
-        &self,
-        device: &dyn GraphicsDevice,
-        spec: &PipelineSpec,
-    ) -> Result<RenderPipelineId, RenderError> {
-        LayoutOnlyPipelines.pipeline(device, spec)
-    }
-    fn compute_pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &ComputePipelineSpec,
-    ) -> Result<ComputePipelineId, RenderError> {
-        unreachable!("the material residency builds no pipeline")
-    }
+/// Returns a pipeline system refusing the layout of each variant `refuses` holds of.
+fn refusing_layouts(refuses: fn(&ShaderVariantKey) -> bool) -> Arc<dyn PipelineSystem> {
+    let pipelines = FakePipelines::default();
+    pipelines.refuse_layouts(refuses);
+    Arc::new(pipelines)
 }
 
 /// A material whose copies alive are counted by the marker each holds.
@@ -195,7 +118,7 @@ impl Material for Counted {
 /// filed, and the maintenance ends the frame.
 struct Studio {
     store: AssetStore,
-    device: Arc<RecordingDevice>,
+    device: FakeGpu,
     pipelines: Arc<dyn PipelineSystem>,
     samplers: SharedSamplers,
     reserve: Reserve,
@@ -207,21 +130,23 @@ struct Studio {
 impl Studio {
     /// A studio whose copies are made off the frame, on layouts that accept every material.
     fn new() -> Self {
-        Self::with_pipelines(Arc::new(LayoutOnlyPipelines))
+        Self::with_pipelines(Arc::new(FakePipelines::default()))
     }
 
     /// A studio whose copies are made off the frame, on the layouts of `pipelines`.
     fn with_pipelines(pipelines: Arc<dyn PipelineSystem>) -> Self {
-        Self::off_the_frame_on(pipelines, RecordingDevice::default())
+        let mut device = FakeGpu::new();
+        device.caps.view_formats = true;
+        Self::off_the_frame_on(pipelines, device)
     }
 
     /// A studio whose copies are made off the frame, on `device`, on layouts that accept every material.
-    fn on_device(device: RecordingDevice) -> Self {
-        Self::off_the_frame_on(Arc::new(LayoutOnlyPipelines), device)
+    fn on_device(device: FakeGpu) -> Self {
+        Self::off_the_frame_on(Arc::new(FakePipelines::default()), device)
     }
 
     /// A studio whose copies are made off the frame, on `device` and the layouts of `pipelines`.
-    fn off_the_frame_on(pipelines: Arc<dyn PipelineSystem>, device: RecordingDevice) -> Self {
+    fn off_the_frame_on(pipelines: Arc<dyn PipelineSystem>, device: FakeGpu) -> Self {
         let mut studio = Self::on_the_frame_on(pipelines, device);
         studio
             .runtime
@@ -231,9 +156,8 @@ impl Studio {
     }
 
     /// A studio with no copy channel, on `device`: its copies are made on the frame.
-    fn on_the_frame_on(pipelines: Arc<dyn PipelineSystem>, device: RecordingDevice) -> Self {
+    fn on_the_frame_on(pipelines: Arc<dyn PipelineSystem>, device: FakeGpu) -> Self {
         let store = AssetStore::new();
-        let device = Arc::new(device);
         let reserve = Reserve::new();
         let samplers = SharedSamplers {
             linear_repeat: SamplerId(7),
@@ -245,7 +169,7 @@ impl Studio {
         runtime.resources.insert(reserve.clone());
         runtime
             .backends
-            .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(device.clone()) as Arc<dyn GraphicsDevice>);
         free_unnamed_at_once(&mut runtime);
         Self {
             store,
@@ -303,7 +227,7 @@ impl Studio {
             return (staging, residencies);
         };
         let reach = GpuReach {
-            device: &*self.device,
+            device: &self.device,
             pipelines: &*self.pipelines,
             samplers: &self.samplers,
         };
@@ -406,31 +330,32 @@ impl Studio {
         self.store.ledger::<ResidencyLedger<R>>().retired_count()
     }
 
-    /// The texture the device uploaded `width` texels wide; the test uploads one of that width.
-    fn uploaded_of_width(&self, width: u32) -> TextureId {
-        let uploads: Vec<TextureId> = self
-            .device
-            .textures()
-            .iter()
-            .filter(|texture| texture.size.width == width)
-            .map(|texture| texture.id)
-            .collect();
-        match uploads.as_slice() {
-            [upload] => *upload,
-            _ => panic!("one texture {width} wide is uploaded, not {uploads:?}"),
-        }
+    /// Each texture the device made, in order: its id, its width and its format.
+    fn textures(&self) -> Vec<(TextureId, u32, TextureFormat)> {
+        let made = self.device.made_of(GpuKind::Texture);
+        (made.into_iter())
+            .filter_map(|made| match made.object {
+                GpuObject::Texture { size, format, .. } => {
+                    Some((TextureId(made.id), size.width, format))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
-    /// The entries of every material bind group made, in creation order.
-    ///
-    /// The textures' mip chains make bind groups of their own, on another layout.
-    fn material_bind_groups(&self) -> Vec<Vec<BoundEntry>> {
-        self.device.bind_groups_on(MATERIAL_LAYOUT)
+    /// The textures the device made `width` texels wide, in order.
+    fn uploads_of_width(&self, width: u32) -> Vec<TextureId> {
+        (self.textures().into_iter())
+            .filter(|(_, wide, _)| *wide == width)
+            .map(|(texture, ..)| texture)
+            .collect()
     }
 
-    /// Returns whether the device was asked to destroy `what`.
-    fn destroyed(&self, what: Destroyed) -> bool {
-        self.device.destroyed().contains(&what)
+    /// The bind group of every material made, in order; the textures' mip chains make their own.
+    fn material_bind_groups(&self) -> Vec<Made> {
+        let mut groups = self.device.made_of(GpuKind::BindGroup);
+        groups.retain(|group| group.label == "Material Bind Group");
+        groups
     }
 
     /// Asserts the stored copy of the material `uuid` is whole: its bind
@@ -441,8 +366,12 @@ impl Studio {
             panic!("{when}: the material {uuid:?} has no GPU copy to draw");
         };
         assert!(
-            !self.destroyed(Destroyed::BindGroup(material.bind_group))
-                && !self.destroyed(Destroyed::Buffer(material.uniform_buffer)),
+            !self
+                .device
+                .is_destroyed(GpuKind::BindGroup, material.bind_group.0)
+                && !self
+                    .device
+                    .is_destroyed(GpuKind::Buffer, material.uniform_buffer.0),
             "{when}: the material {uuid:?} drawn was given back"
         );
         let bindings = material.bindings();
@@ -459,15 +388,13 @@ impl Studio {
         .flatten()
         {
             assert!(
-                !self.destroyed(Destroyed::View(view)),
+                !self.device.is_destroyed(GpuKind::TextureView, view.0),
                 "{when}: the material {uuid:?} binds a view given back"
             );
-            let texture = self
-                .device
-                .texture_of_view(view)
-                .expect("the view was made on this device");
+            let texture =
+                texture_of_view(&self.device, view).expect("the view was made on this device");
             assert!(
-                !self.destroyed(Destroyed::Texture(texture)),
+                !self.device.is_destroyed(GpuKind::Texture, texture.0),
                 "{when}: the material {uuid:?} binds a texture given back"
             );
         }
@@ -599,7 +526,7 @@ fn a_texture_two_materials_name_is_uploaded_once() {
 
     studio.settle();
 
-    assert_eq!(studio.device.textures().len(), 1, "one upload for both");
+    assert_eq!(studio.textures().len(), 1, "one upload for both");
     let srgb = studio
         .gpu_texture(paint, TextureForm::Srgb)
         .expect("the texture's sRGB copy is stored");
@@ -634,11 +561,7 @@ fn a_texture_one_material_names_in_two_slots_is_uploaded_once() {
 
     studio.settle();
 
-    assert_eq!(
-        studio.device.textures().len(),
-        1,
-        "one upload for both slots"
-    );
+    assert_eq!(studio.textures().len(), 1, "one upload for both slots");
     let made = studio.gpu_material(material).expect("the material is made");
     assert!(made.base_color_view.is_some());
     assert_eq!(
@@ -671,7 +594,7 @@ fn a_texture_read_as_colour_and_as_data_is_a_copy_per_form() {
 
     studio.settle();
 
-    let textures = studio.device.textures();
+    let textures = studio.textures();
     assert_eq!(textures.len(), 2, "an upload per form: {textures:?}");
     let made = studio.gpu_material(material).expect("the material is made");
     let srgb = studio
@@ -694,21 +617,13 @@ fn a_texture_read_as_colour_and_as_data_is_a_copy_per_form() {
         Some(normal.view),
         "the normal slot binds the normal copy"
     );
-    let format_of = |copy: GpuTexture| {
-        textures
-            .iter()
-            .find(|texture| texture.id == copy.texture)
-            .map(|texture| texture.format)
-    };
-    assert_eq!(
-        format_of(srgb),
-        Some(TextureFormat::Rgba8UnormSrgb),
-        "the colour form is uploaded as sRGB"
+    assert!(
+        textures.contains(&(srgb.texture, 2, TextureFormat::Rgba8UnormSrgb)),
+        "the colour form is uploaded as sRGB: {textures:?}"
     );
-    assert_eq!(
-        format_of(normal),
-        Some(TextureFormat::Rgba8Unorm),
-        "the normal form is uploaded linear"
+    assert!(
+        textures.contains(&(normal.texture, 2, TextureFormat::Rgba8Unorm)),
+        "the normal form is uploaded linear: {textures:?}"
     );
     studio.assert_drawable(material, "settled");
 }
@@ -719,7 +634,7 @@ fn a_texture_read_as_colour_and_as_data_is_a_copy_per_form() {
 /// upload of its own, and the material binds its view, as on any device.
 #[test]
 fn on_a_device_without_view_formats_a_colour_slot_binds_the_srgb_copys_own_upload() {
-    let mut studio = Studio::on_device(RecordingDevice::without_view_formats());
+    let mut studio = Studio::on_device(FakeGpu::new());
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/both.kmat");
     studio.land_texture(paint, 2);
@@ -756,25 +671,23 @@ fn on_a_device_without_view_formats_a_colour_slot_binds_the_srgb_copys_own_uploa
         srgb.texture, normal.texture,
         "the sRGB copy is an upload of its own"
     );
-    let textures = studio.device.textures();
+    let textures = studio.device.made_of(GpuKind::Texture);
     assert_eq!(textures.len(), 2, "one upload per form: {textures:?}");
     assert!(
-        textures
-            .iter()
-            .all(|texture| texture.view_formats.is_empty()),
+        textures.iter().all(|texture| matches!(
+            &texture.object,
+            GpuObject::Texture { view_formats, .. } if view_formats.is_empty()
+        )),
         "no view format is asked of the device: {textures:?}"
     );
     assert_eq!(
-        studio.device.texture_of_view(srgb.view),
+        texture_of_view(&studio.device, srgb.view),
         Some(srgb.texture),
         "the sRGB view is of its own upload"
     );
-    assert_eq!(
-        textures
-            .iter()
-            .find(|texture| texture.id == srgb.texture)
-            .map(|texture| texture.format),
-        Some(TextureFormat::Rgba8UnormSrgb),
+    let uploaded = (srgb.texture, 2, TextureFormat::Rgba8UnormSrgb);
+    assert!(
+        studio.textures().contains(&uploaded),
         "the sRGB copy is uploaded in the sRGB format"
     );
     studio.assert_drawable(material, "settled");
@@ -786,7 +699,7 @@ fn on_a_device_without_view_formats_a_colour_slot_binds_the_srgb_copys_own_uploa
 /// copy is made for it, nor kept.
 #[test]
 fn on_a_device_without_view_formats_a_texture_read_only_as_colour_keeps_one_upload() {
-    let mut studio = Studio::on_device(RecordingDevice::without_view_formats());
+    let mut studio = Studio::on_device(FakeGpu::new());
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/painted.kmat");
     studio.land_texture(paint, 2);
@@ -803,10 +716,11 @@ fn on_a_device_without_view_formats_a_texture_read_only_as_colour_keeps_one_uplo
         None,
         "no linear copy is resident"
     );
-    let textures = studio.device.textures();
-    assert_eq!(textures.len(), 1, "one upload: {textures:?}");
-    assert_eq!(textures[0].id, srgb.texture, "the sRGB copy's own");
-    assert_eq!(textures[0].format, TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(
+        studio.textures(),
+        vec![(srgb.texture, 2, TextureFormat::Rgba8UnormSrgb)],
+        "one upload, the sRGB copy's own"
+    );
     assert_eq!(
         studio
             .gpu_material(material)
@@ -824,7 +738,7 @@ fn on_a_device_without_view_formats_a_texture_read_only_as_colour_keeps_one_uplo
 /// landing gives the other nothing to upload again.
 #[test]
 fn on_a_device_without_view_formats_a_repainted_texture_is_uploaded_once_per_form() {
-    let mut studio = Studio::on_device(RecordingDevice::without_view_formats());
+    let mut studio = Studio::on_device(FakeGpu::new());
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/painted.kmat");
     studio.land_texture(paint, 2);
@@ -842,12 +756,9 @@ fn on_a_device_without_view_formats_a_repainted_texture_is_uploaded_once_per_for
     studio.land_texture(paint, 4);
     studio.settle();
 
-    let repainted: Vec<TextureFormat> = studio
-        .device
-        .textures()
-        .iter()
-        .filter(|texture| texture.size.width == 4)
-        .map(|texture| texture.format)
+    let repainted: Vec<TextureFormat> = (studio.textures().into_iter())
+        .filter(|(_, width, _)| *width == 4)
+        .map(|(.., format)| format)
         .collect();
     assert_eq!(
         repainted.len(),
@@ -868,14 +779,14 @@ fn on_a_device_without_view_formats_a_repainted_texture_is_uploaded_once_per_for
 /// format, even while the linear copy it is filed with is still the old one.
 #[test]
 fn on_a_device_without_view_formats_a_texture_repainted_in_another_format_is_uploaded_in_it() {
-    let mut studio = Studio::on_device(RecordingDevice::without_view_formats());
+    let mut studio = Studio::on_device(FakeGpu::new());
     let paint = AssetUUID::new_v5("textures/paint.tif");
     let material = AssetUUID::new_v5("materials/painted.kmat");
     studio.land_texture(paint, 2);
     studio.land_material(material, coloured_with(paint));
     studio.name(material);
     studio.settle();
-    let before = studio.device.textures().len();
+    let before = studio.textures().len();
 
     studio.store.store::<CpuTexture>().write_recovered().insert(
         paint,
@@ -895,12 +806,12 @@ fn on_a_device_without_view_formats_a_texture_repainted_in_another_format_is_upl
     );
     studio.settle();
 
-    let uploads = studio.device.textures().split_off(before);
+    let uploads = studio.textures().split_off(before);
     assert!(!uploads.is_empty(), "the premise: the repaint is uploaded");
     assert!(
         uploads
             .iter()
-            .all(|upload| upload.format == TextureFormat::Rgba16Float),
+            .all(|(.., format)| *format == TextureFormat::Rgba16Float),
         "an upload of the float pixels in another format: {uploads:?}"
     );
 }
@@ -914,10 +825,10 @@ fn made_off_the_frame(studio: &mut Studio, uuid: AssetUUID) -> Vec<&'static str>
     let mut filed = Vec::new();
     for _ in 0..MOST_TICKS {
         studio.intake();
-        let before = studio.device.created_count();
+        let before = studio.device.made().len();
         studio.frame();
         assert_eq!(
-            studio.device.created_count(),
+            studio.device.made().len(),
             before,
             "a frame makes nothing on the device"
         );
@@ -998,13 +909,7 @@ fn a_repainted_texture_is_uploaded_once_per_form_and_remakes_every_material_bind
     studio.land_texture(paint, 4);
     studio.settle();
 
-    let repainted: Vec<TextureId> = studio
-        .device
-        .textures()
-        .iter()
-        .filter(|texture| texture.size.width == 4)
-        .map(|texture| texture.id)
-        .collect();
+    let repainted = studio.uploads_of_width(4);
     assert_eq!(
         repainted.len(),
         2,
@@ -1070,13 +975,7 @@ fn a_repainted_texture_never_leaves_a_frame_without_its_materials() {
             studio
                 .gpu_texture(paint, form)
                 .map(|copy| copy.texture)
-                .filter(|texture| {
-                    studio
-                        .device
-                        .textures()
-                        .iter()
-                        .any(|made| made.id == *texture && made.size.width == 4)
-                })
+                .filter(|texture| studio.uploads_of_width(4).contains(texture))
         };
         let bound = [
             (
@@ -1094,7 +993,7 @@ fn a_repainted_texture_never_leaves_a_frame_without_its_materials() {
         ];
         remade = bound.into_iter().all(|(view, texture)| {
             texture.is_some()
-                && view.and_then(|view| studio.device.texture_of_view(view)) == texture
+                && view.and_then(|view| texture_of_view(&studio.device, view)) == texture
         });
         if remade && filed.is_empty() {
             break;
@@ -1102,11 +1001,7 @@ fn a_repainted_texture_never_leaves_a_frame_without_its_materials() {
     }
     assert!(remade, "the materials are made on the repainted texture");
     assert!(
-        studio
-            .device
-            .textures()
-            .iter()
-            .any(|texture| texture.size.width == 4),
+        !studio.uploads_of_width(4).is_empty(),
         "the premise: the repaint was uploaded"
     );
 }
@@ -1148,11 +1043,11 @@ fn the_srgb_copy_of_a_repainted_texture_stays_until_its_material_is_remade_on_th
             break;
         }
         assert!(
-            !studio.destroyed(Destroyed::View(old.view)),
+            !studio.device.is_destroyed(GpuKind::TextureView, old.view.0),
             "frame {frame}: the old sRGB view is given back while the material binds it"
         );
         assert!(
-            !studio.destroyed(Destroyed::Texture(old.texture)),
+            !studio.device.is_destroyed(GpuKind::Texture, old.texture.0),
             "frame {frame}: the old texture is given back while its view is bound"
         );
     }
@@ -1160,11 +1055,11 @@ fn the_srgb_copy_of_a_repainted_texture_stays_until_its_material_is_remade_on_th
 
     studio.maintenance();
     assert!(
-        studio.destroyed(Destroyed::View(old.view)),
+        studio.device.is_destroyed(GpuKind::TextureView, old.view.0),
         "the old sRGB view goes once nothing is made with it"
     );
     assert!(
-        studio.destroyed(Destroyed::Texture(old.texture)),
+        studio.device.is_destroyed(GpuKind::Texture, old.texture.0),
         "the old texture goes with its view"
     );
 }
@@ -1200,8 +1095,8 @@ fn a_material_release_frees_its_bind_group_and_buffer_not_its_textures() {
     assert_eq!(
         studio.device.destroyed().split_off(before),
         vec![
-            Destroyed::BindGroup(made.bind_group),
-            Destroyed::Buffer(made.uniform_buffer)
+            (GpuKind::BindGroup, made.bind_group.0),
+            (GpuKind::Buffer, made.uniform_buffer.0)
         ],
         "the release gives back the bind group and the buffer alone: the views are the textures' copies"
     );
@@ -1239,19 +1134,18 @@ fn a_texture_no_material_names_any_more_is_evicted_after_its_materials() {
         "the texture's copies are evicted"
     );
     let destroyed = studio.device.destroyed();
-    let at = |what: Destroyed| {
-        destroyed
-            .iter()
-            .position(|done| *done == what)
-            .unwrap_or_else(|| panic!("{what:?} is given back: {destroyed:?}"))
+    let at = |kind: GpuKind, id: usize| {
+        (destroyed.iter())
+            .position(|done| *done == (kind, id))
+            .unwrap_or_else(|| panic!("{kind:?} {id} is given back: {destroyed:?}"))
     };
-    let material_at = at(Destroyed::BindGroup(made.bind_group));
+    let material_at = at(GpuKind::BindGroup, made.bind_group.0);
     assert!(
-        material_at < at(Destroyed::View(srgb.view)),
+        material_at < at(GpuKind::TextureView, srgb.view.0),
         "the material goes before the view it binds"
     );
     assert!(
-        material_at < at(Destroyed::Texture(srgb.texture)),
+        material_at < at(GpuKind::Texture, srgb.texture.0),
         "the material goes before the texture it binds"
     );
 }
@@ -1285,7 +1179,9 @@ fn a_texture_gone_takes_its_materials_off_until_it_lands_again() {
         "the texture's copies are taken off"
     );
     assert!(
-        studio.destroyed(Destroyed::Texture(first.texture)),
+        studio
+            .device
+            .is_destroyed(GpuKind::Texture, first.texture.0),
         "the copy taken off gives its texture back"
     );
 
@@ -1305,7 +1201,7 @@ fn a_texture_gone_takes_its_materials_off_until_it_lands_again() {
 /// while the texture's copy, uploaded once, stays for the next try.
 #[test]
 fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
-    let mut studio = Studio::with_pipelines(Arc::new(RefusingLayouts));
+    let mut studio = Studio::with_pipelines(refusing_layouts(|_| true));
     let paint = AssetUUID::new_v5("textures/paint.png");
     let material = AssetUUID::new_v5("materials/painted.kmat");
     studio.land_texture(paint, 2);
@@ -1322,18 +1218,20 @@ fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
         .gpu_texture(paint, TextureForm::Srgb)
         .expect("the texture's copy stays for the next try");
     assert_eq!(
-        studio.device.textures().len(),
+        studio.textures().len(),
         1,
         "the texture is uploaded once, whatever the tries"
     );
     assert_eq!(
-        studio.device.destroyed_buffers().len(),
-        studio.device.buffers_with_data().len(),
+        studio.device.destroyed_of(GpuKind::Buffer).len(),
+        studio.device.made_of(GpuKind::Buffer).len(),
         "every uniform buffer a refused build made is given back"
     );
     assert!(
-        !studio.destroyed(Destroyed::View(srgb.view))
-            && studio.device.destroyed_textures().is_empty(),
+        !studio
+            .device
+            .is_destroyed(GpuKind::TextureView, srgb.view.0)
+            && studio.device.destroyed_of(GpuKind::Texture).is_empty(),
         "a refused build gives back none of its textures' copies"
     );
 }
@@ -1345,7 +1243,9 @@ fn a_refused_material_build_gives_back_its_buffer_and_keeps_the_textures() {
 /// given back.
 #[test]
 fn a_refused_build_leaves_alone_the_textures_another_material_binds() {
-    let mut studio = Studio::with_pipelines(Arc::new(RefusingNormalMaps));
+    let mut studio = Studio::with_pipelines(refusing_layouts(|variant| {
+        variant.has_flag(flag::HAS_NORMAL_MAP)
+    }));
     let paint = AssetUUID::new_v5("textures/paint.png");
     let bumps = AssetUUID::new_v5("textures/bumps.png");
     let (plain, bumpy) = (
@@ -1381,8 +1281,10 @@ fn a_refused_build_leaves_alone_the_textures_another_material_binds() {
         "it binds the shared copy's view"
     );
     assert!(
-        !studio.destroyed(Destroyed::View(srgb.view))
-            && studio.device.destroyed_textures().is_empty(),
+        !studio
+            .device
+            .is_destroyed(GpuKind::TextureView, srgb.view.0)
+            && studio.device.destroyed_of(GpuKind::Texture).is_empty(),
         "the refused build gives back none of the textures' copies"
     );
 }
@@ -1408,7 +1310,8 @@ fn a_material_is_made_once_the_shared_samplers_are_installed() {
         "a material with no sampler has no GPU copy"
     );
     assert!(
-        studio.device.bind_groups().is_empty() && studio.device.buffers_with_data().is_empty(),
+        studio.device.made_of(GpuKind::BindGroup).is_empty()
+            && studio.device.made_of(GpuKind::Buffer).is_empty(),
         "nothing is made without the sampler"
     );
 
@@ -1452,7 +1355,9 @@ fn a_replaced_material_releases_its_old_copy_once_the_new_one_lands() {
             break;
         }
         assert!(
-            !studio.destroyed(Destroyed::BindGroup(first.bind_group)),
+            !studio
+                .device
+                .is_destroyed(GpuKind::BindGroup, first.bind_group.0),
             "frame {frame}: the copy held is given back"
         );
     }
@@ -1461,8 +1366,12 @@ fn a_replaced_material_releases_its_old_copy_once_the_new_one_lands() {
     let second = studio.gpu_material(material).expect("the new copy is held");
     assert_ne!(second.bind_group, first.bind_group, "made again");
     assert!(
-        studio.destroyed(Destroyed::BindGroup(first.bind_group))
-            && studio.destroyed(Destroyed::Buffer(first.uniform_buffer)),
+        studio
+            .device
+            .is_destroyed(GpuKind::BindGroup, first.bind_group.0)
+            && studio
+                .device
+                .is_destroyed(GpuKind::Buffer, first.uniform_buffer.0),
         "the old copy is given back once the new one is held"
     );
 }
@@ -1544,7 +1453,7 @@ fn a_material_the_eviction_freed_holds_no_texture_copy() {
             && studio.gpu_texture(paint, TextureForm::Linear).is_none(),
         "no GPU copy of its texture is kept for it"
     );
-    assert!(studio.destroyed(Destroyed::Texture(srgb.texture)));
+    assert!(studio.device.is_destroyed(GpuKind::Texture, srgb.texture.0));
 }
 
 // --- Chained in their texture's pass ----------------------------------------
@@ -1763,30 +1672,29 @@ fn a_chained_dependent_made_on_a_ticket_reads_the_pending_copy() {
         Some(old),
         "the premise: before the boundary, the store holds the old upload"
     );
-    let repainted = studio.uploaded_of_width(4);
-    let new_views: Vec<TextureViewId> = studio
-        .device
-        .views()
-        .iter()
-        .filter(|view| view.texture == repainted)
-        .map(|view| view.view)
-        .collect();
+    let repainted = studio.uploads_of_width(4);
+    assert_eq!(repainted.len(), 1, "one upload of the repaint");
     let made_in_pass = studio.material_bind_groups().split_off(before);
     assert_eq!(
         made_in_pass.len(),
         1,
         "the material is made in the repaint's pass"
     );
+    let GpuObject::BindGroup { entries, .. } = &made_in_pass[0].object else {
+        panic!("a bind group is made: {made_in_pass:?}");
+    };
+    let views: Vec<_> = (entries.iter())
+        .filter_map(|(_, bound)| match bound {
+            BoundResource::View(view) => Some(*view),
+            _ => None,
+        })
+        .collect();
     assert!(
-        made_in_pass[0]
-            .iter()
-            .any(|entry| entry.view.is_some_and(|view| new_views.contains(&view))),
+        (views.iter()).any(|view| texture_of_view(&studio.device, *view) == Some(repainted[0])),
         "the material made in the pass binds the upload made in it: {made_in_pass:?}"
     );
     assert!(
-        made_in_pass[0]
-            .iter()
-            .all(|entry| entry.view != Some(old.view)),
+        !views.contains(&old.view),
         "the material made in the pass binds none of the old upload"
     );
 
@@ -1847,13 +1755,7 @@ fn a_repainted_texture_and_its_materials_swap_at_one_boundary() {
     }
 
     studio.intake();
-    let repainted: Vec<TextureId> = studio
-        .device
-        .textures()
-        .iter()
-        .filter(|texture| texture.size.width == 4)
-        .map(|texture| texture.id)
-        .collect();
+    let repainted = studio.uploads_of_width(4);
     let (srgb, normal) = (
         studio
             .gpu_texture(paint, TextureForm::Srgb)
@@ -1936,10 +1838,11 @@ fn a_pass_whose_lease_breaks_retires_its_chain() {
     let made = studio
         .gpu_material(material)
         .expect("the material is asked again, and made");
+    let bound = made.base_color_view.expect("the base colour binds a view");
+    let bound = texture_of_view(&studio.device, bound).expect("the view was made on this device");
     assert_eq!(
-        made.base_color_view
-            .and_then(|view| studio.device.texture_of_view(view)),
-        Some(studio.uploaded_of_width(4)),
+        studio.uploads_of_width(4),
+        vec![bound],
         "the material is made on the newest texture"
     );
 }
@@ -2014,13 +1917,9 @@ fn a_material_changed_while_its_texture_is_repainted_lands_once_on_the_new_textu
     studio.settle();
     studio.maintenance();
     let made = studio.gpu_material(material).expect("the material stays");
-    let destroyed = studio.device.destroyed_bind_groups();
-    let live: Vec<_> = studio
-        .device
-        .created_bind_groups()
-        .into_iter()
-        .filter(|group| group.layout == MATERIAL_LAYOUT && !destroyed.contains(&group.id))
-        .map(|group| group.id)
+    let live: Vec<_> = (studio.material_bind_groups().iter())
+        .map(|group| BindGroupId(group.id))
+        .filter(|group| !studio.device.is_destroyed(GpuKind::BindGroup, group.0))
         .collect();
     assert_eq!(
         live,

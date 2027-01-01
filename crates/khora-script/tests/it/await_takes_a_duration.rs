@@ -18,32 +18,11 @@
 //! saying that awaiting an event is not supported yet, instead of compiling
 //! into a fault when the body runs.
 
-use khora_script::{compile_module, CompileOutcome, Diagnostic, MemoryLoader};
+use crate::support::{build, refused_saying};
 
-fn compile(body: &str) -> CompileOutcome {
-    let source = format!(
-        "behavior Waiter {{
-             async void Wait() {{ {body} }}
-         }}"
-    );
-    compile_module(&MemoryLoader::new().with("main.erg", source), "main.erg")
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn errors(result: &CompileOutcome) -> Vec<String> {
-    result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect()
+/// Returns a behavior whose body is `body`.
+fn waiter(body: &str) -> String {
+    format!("behavior Waiter {{ async void Wait() {{ {body} }} }}")
 }
 
 /// **A duration or a float waits; anything else is refused**, saying what
@@ -55,12 +34,7 @@ fn await_of_anything_but_a_duration_is_refused() {
         "Duration d = 1s; await d;",
         "float seconds = 0.25; await seconds;",
     ] {
-        let result = compile(waits);
-        assert!(
-            result.succeeded(),
-            "`{waits}` should compile: {:?}",
-            errors(&result)
-        );
+        build(&waiter(waits));
     }
 
     for refused in [
@@ -70,15 +44,12 @@ fn await_of_anything_but_a_duration_is_refused() {
         "await Vec3(0.0, 0.0, 0.0);",
         "await 90deg;",
     ] {
-        let result = compile(refused);
-        assert!(!result.succeeded(), "`{refused}` should be refused");
-        let found = errors(&result);
-        assert!(
-            found
-                .iter()
-                .any(|text| text.contains("`await` takes a duration")
-                    && text.contains("awaiting an event is not supported yet")),
-            "`{refused}`: expected the refusal to say what `await` takes; got {found:?}"
+        refused_saying(
+            &waiter(refused),
+            &[
+                "`await` takes a duration",
+                "awaiting an event is not supported yet",
+            ],
         );
     }
 }

@@ -15,23 +15,18 @@
 //! A game opening, leaving and coming back to levels: through the engine's frames, and in a
 //! world no engine runs, where all is done at the call.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
+use crate::rig::{boot, frames, the, until, until_some, world, App, Scratch};
 use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::khora_data::scene::loading::LoadTicket;
 use khora_sdk::prelude::ecs::{EntityId, Name, Transform, Traveller, ZoneId};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{
-    AssetIdRegistry, AssetService, EngineApp, EngineCore, GameWorld, InputEvent, LevelSource,
-    MetricsRegistry, PhaseProvider, Runtime, SerializationGoal, SerializationService, WindowConfig,
-    ZoneRefused, ZoneStage,
+    EngineCore, GameWorld, LevelSource, SerializationGoal, SerializationService, ZoneRefused,
+    ZoneStage,
 };
-
-/// The most frames an opening may take to land, about 10 ms apart: a bound, never reached.
-const MAX_FRAMES: usize = 500;
 
 pub(super) const WOOD: &str = "levels/wood.kscene";
 pub(super) const TOWN: &str = "levels/town.kscene";
@@ -78,20 +73,6 @@ pub(super) fn level(path: &str) -> AssetUUID {
 
 pub(super) fn zone(path: &str) -> ZoneId {
     ZoneId::of_level(level(path))
-}
-
-/// Returns the one entity of `world` called `name`.
-#[track_caller]
-pub(super) fn the(world: &GameWorld, name: &str) -> EntityId {
-    let is_named = |entity: &EntityId| {
-        let known = world.get_component::<Name>(*entity);
-        known.is_some_and(|known| known.as_str() == name)
-    };
-    let found: Vec<EntityId> = world.iter_entities().filter(is_named).collect();
-    let [one] = found[..] else {
-        panic!("{} entities are called `{name}`, not one", found.len());
-    };
-    one
 }
 
 pub(super) fn x(world: &GameWorld, entity: EntityId) -> f32 {
@@ -267,89 +248,26 @@ fn an_entity_of_a_zone_left_is_asleep_until_it_is_opened_again() {
     assert!(!world.is_asleep(tree));
 }
 
-/// A game that does nothing by itself.
-pub(super) struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
-/// A project on disk holding the wood, removed when dropped.
-pub(super) struct Project(PathBuf);
-
-impl Project {
-    pub(super) fn new() -> Self {
-        let name = format!("khora-sdk-zones-{}", std::process::id());
-        let root = std::env::temp_dir().join(name);
-        let file = root.join("assets").join(WOOD);
-        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
-        std::fs::write(file, level_file()).expect("the level is written");
-        Self(root)
-    }
-
-    /// Writes `text` as what this project's studio says of old saves.
-    pub(super) fn say_of_old_saves(&self, text: &str) {
-        std::fs::write(self.0.join("saves.ron"), text).expect("the file is written");
-    }
-
-    /// Returns a runtime reading this project's assets.
-    pub(super) fn runtime(&self) -> Runtime {
-        let guard = khora_sdk::trust::FileGuard::new(
-            &self.0,
-            khora_sdk::trust::Trust::Project,
-            khora_sdk::trust::Refusals::detached(),
-        );
-        let ids = AssetIdRegistry::load_or_unread(&guard);
-        let metrics = Arc::new(MetricsRegistry::new());
-        let assets = AssetService::open_loose_files(&self.0, &ids, metrics);
-        let mut runtime = Runtime::new();
-        let assets = Arc::new(Mutex::new(assets.expect("the project opens")));
-        runtime.services.insert(assets);
-        runtime
-    }
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-pub(super) fn world(engine: &mut EngineCore<Game>) -> &mut GameWorld {
-    engine
-        .game_world_mut()
-        .expect("a booted engine runs a world")
+/// Makes a project holding the wood.
+pub(super) fn project_with_the_wood() -> Scratch {
+    Scratch::with("zones", &[(WOOD, level_file())])
 }
 
 /// Plays frames until `ticket` landed.
 #[track_caller]
-pub(super) fn wait_for(engine: &mut EngineCore<Game>, ticket: LoadTicket) {
-    for _ in 0..MAX_FRAMES {
-        engine.tick();
-        if let Some(outcome) = world(engine).take_load_outcome(ticket) {
-            outcome.expect("the level reads");
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("nothing landed within {MAX_FRAMES} frames");
+pub(super) fn wait_for(engine: &mut EngineCore<App>, ticket: LoadTicket) {
+    let outcome = until_some(engine, "the level to land", |engine| {
+        world(engine).take_load_outcome(ticket)
+    });
+    outcome.expect("the level reads");
 }
 
 /// **A game the engine runs opens the levels of its project**, leaves them and finds them as
 /// it left them, with nothing to wire.
 #[test]
 fn a_game_the_engine_runs_opens_the_levels_of_its_project() {
-    let project = Project::new();
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, project.runtime());
+    let project = project_with_the_wood();
+    let mut engine = boot(App::idle(), project.runtime());
     let ticket = world(&mut engine).open_zone(level(WOOD));
     let ticket = ticket.expect("it is not open");
     assert_eq!(
@@ -365,10 +283,7 @@ fn a_game_the_engine_runs_opens_the_levels_of_its_project() {
     assert!(game.close_zone(zone(WOOD)));
 
     // Long enough for the sheet to be written off the frame.
-    for _ in 0..20 {
-        engine.tick();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    frames(&mut engine, 20);
     let game = world(&mut engine);
     assert_eq!(game.iter_entities().count(), 2);
     let left = ZoneStage::Closed { problem: None };
@@ -383,9 +298,8 @@ fn a_game_the_engine_runs_opens_the_levels_of_its_project() {
 /// **The engine gives back the ids no one names, by itself**, once many sleep.
 #[test]
 fn a_game_the_engine_runs_gives_back_the_ids_no_one_names() {
-    let project = Project::new();
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, project.runtime());
+    let project = project_with_the_wood();
+    let mut engine = boot(App::idle(), project.runtime());
     let ticket = world(&mut engine).open_zone(level(WOOD));
     wait_for(&mut engine, ticket.expect("it is not open"));
     let game = world(&mut engine);
@@ -394,13 +308,8 @@ fn a_game_the_engine_runs_gives_back_the_ids_no_one_names() {
     assert!(game.close_zone(zone(WOOD)));
     assert!(crowd.iter().all(|one| game.is_asleep(*one)));
 
-    for _ in 0..MAX_FRAMES {
-        engine.tick();
-        let game = world(&mut engine);
-        if crowd.iter().all(|one| !game.is_asleep(*one)) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("they sleep still after {MAX_FRAMES} frames");
+    until(&mut engine, "the ids to be given back", |engine| {
+        let game = world(engine);
+        crowd.iter().all(|one| !game.is_asleep(*one))
+    });
 }

@@ -23,15 +23,15 @@ use std::time::Duration;
 
 use khora_agents::lane_agent::LaneAgent;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{LaneBus, OutputDeck};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 
 use super::behavior_session::{compile, Project};
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
+use crate::families::{agent_of, run_once};
 
 /// `Spin`: an `Update` that never finishes, so every frame spends all the
 /// fuel it is handed.
@@ -77,9 +77,7 @@ fn wired() -> (Arc<Runtime>, Arc<Mutex<ScriptRuntime>>) {
     let (module, _) = SPIN[0];
     scripts.add_program(module, compile(SPIN, module));
     let shared = Arc::new(Mutex::new(scripts));
-    let mut runtime = Runtime::default();
-    runtime.services.insert(Arc::clone(&shared));
-    (Arc::new(runtime), shared)
+    (Arc::new(runtime_with(&shared)), shared)
 }
 
 /// One frame of the agent over the scene.
@@ -87,15 +85,7 @@ fn run_one_frame(agent: &mut LaneAgent, runtime: &Arc<Runtime>) {
     let mut bus = LaneBus::new();
     publish_script_views(&mut bus, scene());
     let mut deck = OutputDeck::new();
-    let permit = agent.contention();
-    let mut ctx = EngineContext::for_agent(
-        Arc::clone(runtime),
-        &bus,
-        &mut deck,
-        &permit,
-        Some(agent.id()),
-    );
-    khora_agents::lane_agent::run_frame(agent, &mut ctx);
+    run_once(agent, runtime, &bus, &mut deck);
 }
 
 /// Has the lane measure `rate` instructions per millisecond and no
@@ -125,7 +115,7 @@ fn spent(shared: &Arc<Mutex<ScriptRuntime>>) -> u64 {
 #[test]
 fn a_rate_measured_between_two_frames_changes_the_fuel_of_the_second() {
     let (runtime, shared) = wired();
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     crate::protocol::pin_with(&mut agent, StrategyId::Balanced, Duration::from_millis(1));
 
     measure(&shared, 200);

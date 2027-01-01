@@ -12,13 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The script family, registered and booted as the engine boots it: one
-//! `LaneAgent` built from the registration the family submitted, checked
-//! against the runtime before the first frame.
-//!
-//! These replace the hand-written script agent's own tests: what it declared,
-//! that it ran from the first frame its family was on, that a deferral kept
-//! the mail, and what it reported.
+//! The script family's agent and lane over a world: behaviors and systems
+//! running, saved, reloaded and brought back, their budget, and what the agent
+//! reports.
 
 mod behavior_budget;
 mod behavior_game_saves;
@@ -33,9 +29,9 @@ mod collision_to_behavior_test;
 mod epochs;
 mod faulted_turns_in_play;
 pub mod fixtures;
+mod guard_session;
 mod imported_systems;
 mod input_from_script_test;
-mod registration;
 mod runs;
 mod save_mid_attack_test;
 mod scene_edit_after_save;

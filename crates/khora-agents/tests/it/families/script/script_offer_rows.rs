@@ -36,9 +36,9 @@ use khora_core::sync::LockExt;
 use khora_data::ecs::{Transform, World};
 
 use super::behavior_session::{attach, Project, Session};
-use crate::families::script::fixtures::{
-    bus_with, grant_row, price_of, run_script_agent, runtime_with, script_agent,
-};
+use crate::families::script::fixtures::{bus_with, price_of, runtime_with};
+use crate::families::{agent_of, run_once};
+use crate::protocol::pin_with;
 
 /// The frame offered for: 1/60 s.
 const TARGET: Duration = Duration::from_micros(16_667);
@@ -210,9 +210,9 @@ fn with_free_frame_time_gorna_lends_the_script_family_its_whole_level() {
     let view = session.last_view();
     let shared = Arc::new(Mutex::new(std::mem::take(&mut session.scripts)));
     let runtime = Arc::new(runtime_with(&shared));
-    let mut agent = script_agent();
-    grant_row(&mut agent, StrategyId::LowPower, TARGET);
-    run_script_agent(
+    let mut agent = agent_of("script");
+    pin_with(&mut agent, StrategyId::LowPower, TARGET);
+    run_once(
         &mut agent,
         &runtime,
         &bus_with(view.clone()),
@@ -269,7 +269,7 @@ fn with_free_frame_time_gorna_lends_the_script_family_its_whole_level() {
         allocation.lend_to(&mut agent),
         "the allocation names the agent"
     );
-    run_script_agent(
+    run_once(
         &mut agent,
         &runtime,
         &bus_with(view),

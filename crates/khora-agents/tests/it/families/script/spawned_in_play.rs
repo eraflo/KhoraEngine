@@ -27,6 +27,8 @@ use khora_core::script::ScriptValue;
 use khora_data::ecs::{Transform, World};
 
 use super::behavior_session::{attach, field, int, key, Project, Session};
+use crate::families::script::fixtures::runtime_with;
+use crate::families::{agent_of, run_once};
 
 /// A subject running `behavior`, holding a `Health` of 50 so the flow
 /// projects `Health` for the scripts that read it.
@@ -250,11 +252,8 @@ fn a_refused_spawn_leaves_a_handle_that_names_nothing() {
 fn a_spawn_through_the_scripting_agent_takes_its_id_from_the_worlds_reserver() {
     use std::sync::Arc;
 
-    use crate::families::script::fixtures::script_agent;
-    use khora_core::agent::Agent;
     use khora_core::lane::{LaneBus, OutputDeck};
     use khora_core::script::{CommandBuffer, WorldCommand};
-    use khora_core::{EngineContext, Runtime};
     use khora_data::flow::{ReservationView, ScriptInstance, ScriptProgram, ScriptView};
     use khora_script::reload::ScriptReload;
 
@@ -275,17 +274,13 @@ fn a_spawn_through_the_scripting_agent_takes_its_id_from_the_worlds_reserver() {
             program: Some(khora_script::compile(&parsed.module).program),
         },
     );
-    let mut runtime = Runtime::default();
-    runtime.services.insert(Arc::new(std::sync::Mutex::new(
-        khora_lanes::script::ScriptRuntime::new(),
-    ))
-        as Arc<std::sync::Mutex<khora_lanes::script::ScriptRuntime>>);
+    let mut runtime = runtime_with(&Arc::default());
     runtime.resources.insert(reloads);
     let runtime = Arc::new(runtime);
 
     let mut world = World::new();
     let maker = world.spawn(Transform::identity());
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     crate::protocol::pin_with(
         &mut agent,
         khora_core::agent::gorna::StrategyId::Balanced,
@@ -327,17 +322,7 @@ fn a_spawn_through_the_scripting_agent_takes_its_id_from_the_worlds_reserver() {
         let mut deck = OutputDeck::new();
         // What the engine handed over is taken in first, as the boundary does.
         crate::families::script::script_intake::run_intake(&runtime);
-        let permit = agent.contention();
-        {
-            let mut ctx = EngineContext::for_agent(
-                Arc::clone(&runtime),
-                &bus,
-                &mut deck,
-                &permit,
-                Some(agent.id()),
-            );
-            khora_agents::lane_agent::run_frame(&mut agent, &mut ctx);
-        }
+        run_once(&mut agent, &runtime, &bus, &mut deck);
         spawned =
             deck.take::<CommandBuffer>()
                 .as_slice()

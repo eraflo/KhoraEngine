@@ -17,6 +17,7 @@
 //! the world has a camera and the target has depth; an empty pass otherwise.
 //! And what it quotes: a time per mesh drawn.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use khora_core::lane::cost::Cost;
@@ -26,10 +27,20 @@ use khora_core::math::{LinearRgba, Mat4, Vec3};
 use khora_core::renderer::api::resource::TextureFormat;
 use khora_data::render::ResourceId;
 
+use khora_testkit::{RecordedPass, SetBindGroup, Start};
+
 use super::fixtures::{
-    assert_empty_pass, camera_block, floats, target, view_proj, Scene, Wireframe, COLOR_VIEW,
-    DEPTH_VIEW, WIREFRAME_SHADER,
+    assert_empty_pass, camera_block, target, view_proj, Scene, Wireframe, COLOR_VIEW, DEPTH_VIEW,
+    WIREFRAME_SHADER,
 };
+use crate::gpu_checks::{bytes_held, floats, ranges_drawn};
+
+/// The model blocks `pass` binds, at group 1, in order.
+fn models_bound(pass: &RecordedPass) -> Vec<SetBindGroup> {
+    let mut models = pass.bind_groups.clone();
+    models.retain(|set| set.group == 1);
+    models
+}
 
 /// **The wireframe is drawn into the frame's target.** One frame over one
 /// uploaded mesh: the slot holds the `WireframePass`, writing the colour and
@@ -62,14 +73,23 @@ fn the_wireframe_is_drawn_into_the_frames_target() {
     assert_eq!(drawn.len(), 1, "one wireframe pass: {drawn:?}");
     let drawn = &drawn[0];
     assert_eq!(drawn.buffer, pass.command_buffer, "recorded through it");
-    assert_eq!(drawn.colors, [COLOR_VIEW], "into the frame's colour");
-    assert_eq!(drawn.depth, Some(DEPTH_VIEW), "against the frame's depth");
-    assert!(drawn.loads_color, "the scene's colour is kept");
-    assert!(
-        !drawn.clears_depth,
+    assert_eq!(drawn.color_views(), [COLOR_VIEW], "into the frame's colour");
+    assert_eq!(
+        drawn.depth_view(),
+        Some(DEPTH_VIEW),
+        "against the frame's depth"
+    );
+    assert_eq!(
+        drawn.colors[0].start,
+        Start::Load,
+        "the scene's colour is kept"
+    );
+    assert_eq!(
+        drawn.depth.map(|depth| depth.start),
+        Some(Start::Load),
         "the scene's depth is tested, not cleared"
     );
-    assert_eq!(drawn.indexed_draws, [(0..36, 0..1)], "the mesh, once");
+    assert_eq!(ranges_drawn(drawn, true), [(0..36, 0..1)], "the mesh, once");
     assert_eq!(drawn.vertex_buffers, [mesh.vertex]);
     assert_eq!(drawn.index_buffers, [mesh.index]);
     for group in [0, 1, 2] {
@@ -101,7 +121,7 @@ fn the_wireframe_draws_each_uploaded_mesh_and_skips_the_others() {
 
     let drawn = &wireframe.device.passes()[0];
     assert_eq!(
-        drawn.indexed_draws,
+        ranges_drawn(drawn, true),
         [(0..6, 0..1), (0..12, 0..1)],
         "the two uploaded meshes, in order"
     );
@@ -124,7 +144,7 @@ fn each_wireframe_draw_carries_its_meshs_transform() {
     wireframe.record(&scene).recorded();
 
     let drawn = &wireframe.device.passes()[0];
-    let models = drawn.sets_at(1);
+    let models = models_bound(drawn);
     assert_eq!(models.len(), 2, "group 1 is set once per draw: {models:?}");
     for (set, position) in models.iter().zip(at) {
         assert_eq!(set.offsets.len(), 1, "one dynamic offset: {set:?}");
@@ -328,23 +348,22 @@ fn a_model_ring_grown_mid_frame_binds_each_draw_to_its_own_chunk() {
         wireframe.record(&scene).recorded();
 
         let drawn = &wireframe.device.passes()[frame];
-        let models = drawn.sets_at(1);
+        let models = models_bound(drawn);
         assert_eq!(models.len(), MANY, "frame {frame}: one model a draw");
-        let mut chunks = std::collections::HashSet::new();
+        // What each chunk holds once the frame is recorded.
+        let mut chunks = HashMap::new();
         for (k, set) in models.iter().enumerate() {
             let buffer = wireframe.device.buffer_of(set.bind_group);
-            chunks.insert(buffer);
-            let size = wireframe
-                .device
-                .find(super::fixtures::GpuKind::Buffer, buffer.0)
-                .and_then(|made| made.size)
-                .expect("the lane made the ring's buffer");
-            let offset = u64::from(set.offsets[0]);
+            let chunk = chunks
+                .entry(buffer)
+                .or_insert_with(|| wireframe.device.contents(buffer));
+            let offset = set.offsets[0] as usize;
             assert!(
-                offset + model_size as u64 <= size,
-                "frame {frame}, draw {k}: offset {offset} lies past its {size}-byte chunk"
+                offset + model_size <= chunk.len(),
+                "frame {frame}, draw {k}: offset {offset} lies past its {}-byte chunk",
+                chunk.len()
             );
-            let block = floats(&wireframe.device.last_write_at(buffer, offset));
+            let block = floats(&chunk[offset..offset + model_size]);
             let expected: Vec<f32> = Mat4::from_translation(Vec3::new(k as f32 + 1.0, 0.0, 0.0))
                 .to_cols_array_2d()
                 .iter()
@@ -359,15 +378,11 @@ fn a_model_ring_grown_mid_frame_binds_each_draw_to_its_own_chunk() {
         }
         assert!(
             chunks.len() >= 2,
-            "frame {frame}: the ring grew: {chunks:?}"
+            "frame {frame}: the ring grew: {:?}",
+            chunks.keys()
         );
 
-        let held: u64 = wireframe
-            .device
-            .live_buffers()
-            .iter()
-            .map(|buffer| buffer.size.expect("a buffer has a size"))
-            .sum();
+        let held = bytes_held(&wireframe.device);
         assert_eq!(
             wireframe.lane().levels()[0].memory.gpu,
             held,

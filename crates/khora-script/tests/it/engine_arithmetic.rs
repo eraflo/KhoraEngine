@@ -20,59 +20,12 @@
 //! the operation, what is not declared. Expected values come from
 //! `khora_core::math`, which is what the natives compute with.
 
+use crate::support::{build, check_errors, run, run_sliced};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
 
 use khora_core::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host, NativeRegistry};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// What the checker says about `source`.
-fn rejections(source: &str) -> Vec<String> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .map(|diagnostic| diagnostic.message)
-        .collect()
-}
-
-/// Runs `function` to completion, `slice` fuel at a time.
-fn run_sliced(program: &Program, function: &str, slice: u64) -> Value {
-    let mut machine = Machine::new(program, function, &[])
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    let mut host = Host::new();
-    for _ in 0..100_000 {
-        match machine.run_counting(program, &mut host, slice).0 {
-            Run::Completed => return machine.result(),
-            Run::Suspended(_) => {}
-            Run::Faulted(fault) => panic!("`{function}` faulted at a slice of {slice}: {fault:?}"),
-        }
-    }
-    panic!("`{function}` did not end at a slice of {slice}");
-}
-
-fn run(program: &Program, function: &str) -> Value {
-    run_sliced(program, function, u64::MAX)
-}
+use khora_script::vm::Value;
+use khora_script::NativeRegistry;
 
 /// A float as an Ergon literal that reads back as the same `f32`.
 fn literal(value: f32) -> String {
@@ -138,17 +91,17 @@ fn vector_addition_subtraction_scaling() {
     let a = Vec3::new(1.0, 2.0, 3.0);
     let b = Vec3::new(0.5, 0.25, -1.0);
 
-    assert_eq!(run(&program, "Plus"), Value::Vec3(a + b));
-    assert_eq!(run(&program, "Sub"), Value::Vec3(a - b));
-    assert_eq!(run(&program, "Scale"), Value::Vec3(a * 2.5));
-    assert_eq!(run(&program, "ScaleLeft"), Value::Vec3(2.5 * a));
-    assert_eq!(run(&program, "Divide"), Value::Vec3(a / 4.0));
-    assert_eq!(run(&program, "Negate"), Value::Vec3(-a));
-    assert_eq!(run(&program, "IntScale"), Value::Vec3(a * 3.0));
-    assert_eq!(run(&program, "IntScaleLeft"), Value::Vec3(3.0 * a));
-    assert_eq!(run(&program, "IntDivide"), Value::Vec3(a / 2.0));
+    assert_eq!(run(&program, "Plus", &[]), Value::Vec3(a + b));
+    assert_eq!(run(&program, "Sub", &[]), Value::Vec3(a - b));
+    assert_eq!(run(&program, "Scale", &[]), Value::Vec3(a * 2.5));
+    assert_eq!(run(&program, "ScaleLeft", &[]), Value::Vec3(2.5 * a));
+    assert_eq!(run(&program, "Divide", &[]), Value::Vec3(a / 4.0));
+    assert_eq!(run(&program, "Negate", &[]), Value::Vec3(-a));
+    assert_eq!(run(&program, "IntScale", &[]), Value::Vec3(a * 3.0));
+    assert_eq!(run(&program, "IntScaleLeft", &[]), Value::Vec3(3.0 * a));
+    assert_eq!(run(&program, "IntDivide", &[]), Value::Vec3(a / 2.0));
     assert_eq!(
-        run(&program, "Typed"),
+        run(&program, "Typed", &[]),
         Value::Float((a + b).y),
         "the sum is a Vec3, so it has a `.y`"
     );
@@ -173,14 +126,14 @@ fn every_vector_type_has_the_same_operators() {
         Vec4::new(0.5, -1.0, 0.25, 0.0),
     );
 
-    assert_eq!(run(&program, "Add2"), Value::Vec2(a2 + b2));
-    assert_eq!(run(&program, "Sub2"), Value::Vec2(a2 - b2));
-    assert_eq!(run(&program, "Scale2"), Value::Vec2(2.0 * a2 / 4.0));
-    assert_eq!(run(&program, "Negate2"), Value::Vec2(-a2));
-    assert_eq!(run(&program, "Add4"), Value::Vec4(a4 + b4));
-    assert_eq!(run(&program, "Sub4"), Value::Vec4(a4 - b4));
-    assert_eq!(run(&program, "Scale4"), Value::Vec4(a4 * 2.0 / 8.0));
-    assert_eq!(run(&program, "Negate4"), Value::Vec4(-a4));
+    assert_eq!(run(&program, "Add2", &[]), Value::Vec2(a2 + b2));
+    assert_eq!(run(&program, "Sub2", &[]), Value::Vec2(a2 - b2));
+    assert_eq!(run(&program, "Scale2", &[]), Value::Vec2(2.0 * a2 / 4.0));
+    assert_eq!(run(&program, "Negate2", &[]), Value::Vec2(-a2));
+    assert_eq!(run(&program, "Add4", &[]), Value::Vec4(a4 + b4));
+    assert_eq!(run(&program, "Sub4", &[]), Value::Vec4(a4 - b4));
+    assert_eq!(run(&program, "Scale4", &[]), Value::Vec4(a4 * 2.0 / 8.0));
+    assert_eq!(run(&program, "Negate4", &[]), Value::Vec4(-a4));
 }
 
 /// `a += b` means `a = a + b`, through the same operator natives.
@@ -202,7 +155,7 @@ fn compound_assignment_on_a_vector_uses_the_same_operators() {
     v = v * 2.0;
     v = v / 4.0;
 
-    assert_eq!(run(&program, "F"), Value::Vec3(v));
+    assert_eq!(run(&program, "F", &[]), Value::Vec3(v));
 }
 
 // ─── Quaternions ────────────────────────────────────────────────────────────
@@ -225,10 +178,10 @@ fn quat_rotates_a_vec3_and_composes() {
         pitch = quat_literal(pitch),
     ));
 
-    assert_vec3_near(run(&program, "Rotated"), yaw * v, "Quat * Vec3");
-    assert_quat_near(run(&program, "Composed"), yaw * pitch, "Quat * Quat");
+    assert_vec3_near(run(&program, "Rotated", &[]), yaw * v, "Quat * Vec3");
+    assert_quat_near(run(&program, "Composed", &[]), yaw * pitch, "Quat * Quat");
     assert_vec3_near(
-        run(&program, "RotatedTwice"),
+        run(&program, "RotatedTwice", &[]),
         (yaw * pitch) * v,
         "(Quat * Quat) * Vec3",
     );
@@ -251,11 +204,11 @@ fn color_modulates_and_scales() {
     let a = LinearRgba::new(0.5, 0.25, 1.0, 1.0);
     let b = LinearRgba::new(0.5, 0.5, 0.25, 0.5);
 
-    assert_eq!(run(&program, "Plus"), Value::Color(a + b));
-    assert_eq!(run(&program, "Sub"), Value::Color(a - b));
-    assert_eq!(run(&program, "Modulate"), Value::Color(a * b));
-    assert_eq!(run(&program, "Scale"), Value::Color(a * 2.0));
-    assert_eq!(run(&program, "ScaleLeft"), Value::Color(2.0 * a));
+    assert_eq!(run(&program, "Plus", &[]), Value::Color(a + b));
+    assert_eq!(run(&program, "Sub", &[]), Value::Color(a - b));
+    assert_eq!(run(&program, "Modulate", &[]), Value::Color(a * b));
+    assert_eq!(run(&program, "Scale", &[]), Value::Color(a * 2.0));
+    assert_eq!(run(&program, "ScaleLeft", &[]), Value::Color(2.0 * a));
 }
 
 // ─── What is not declared ───────────────────────────────────────────────────
@@ -301,8 +254,8 @@ fn undefined_engine_arithmetic_is_refused_with_its_name() {
 
     let mut failures = Vec::new();
     for (source, operation) in cases {
-        let found = rejections(source);
-        if !found.iter().any(|message| message.contains(operation)) {
+        let found = check_errors(source);
+        if !found.iter().any(|d| d.message.contains(operation)) {
             failures.push(format!("`{operation}` not refused by name: {found:?}"));
         }
     }
@@ -327,10 +280,10 @@ fn engine_arithmetic_survives_every_fuel_slice() {
     let b = Vec3::new(0.5, 0.5, 0.5);
     let wanted = Value::Vec3((a + b) * 2.0 - (-a) / 4.0);
 
-    assert_eq!(run(&program, "F"), wanted);
+    assert_eq!(run(&program, "F", &[]), wanted);
     for slice in 1..=60 {
         assert_eq!(
-            run_sliced(&program, "F", slice),
+            run_sliced(&program, "F", &[], slice).0,
             wanted,
             "at a slice of {slice}"
         );
@@ -381,13 +334,17 @@ fn operator_natives_are_unreachable_by_name() {
     let b = Vec3::new(1.0, 1.0, 1.0);
 
     assert_eq!(
-        run(&program, "Called"),
+        run(&program, "Called", &[]),
         Value::Vec3(a),
         "the script's `Sub`"
     );
-    assert_eq!(run(&program, "Summed"), Value::Vec3(a + b), "the operator");
     assert_eq!(
-        run(&program, "Negated"),
+        run(&program, "Summed", &[]),
+        Value::Vec3(a + b),
+        "the operator"
+    );
+    assert_eq!(
+        run(&program, "Negated", &[]),
         Value::Vec3(-a),
         "the script's `Neg`, then the operator"
     );

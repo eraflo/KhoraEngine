@@ -75,7 +75,6 @@ mod operand_types;
 mod optional_array_methods;
 mod optional_array_receivers;
 mod overdraft_bound;
-mod public_paths;
 mod queries_across_an_edit;
 mod queries_in_behaviors;
 mod queries_under_fuel;

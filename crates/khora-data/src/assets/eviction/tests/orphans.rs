@@ -20,19 +20,17 @@ use super::*;
 #[test]
 fn keeps_referenced_material_evicts_orphan() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
 
     let live = AssetUUID::new();
     let orphan = AssetUUID::new();
-    cache_material(&store, live);
-    cache_material(&store, orphan);
+    cache(&store, live, made_material(&gpu));
+    cache(&store, orphan, made_material(&gpu));
     spawn_material_ref(&mut world, live);
     let mut eviction = AssetEviction::new();
 
-    eviction.tick(
-        &world,
-        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
-    );
+    eviction.tick(&world, &runtime_with(&store, &gpu));
 
     assert_eq!(
         eviction.last_evicted_count(),
@@ -49,19 +47,17 @@ fn keeps_referenced_material_evicts_orphan() {
 #[test]
 fn nothing_evicted_when_all_referenced() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let a = AssetUUID::new();
     let b = AssetUUID::new();
-    cache_material(&store, a);
-    cache_material(&store, b);
+    cache(&store, a, made_material(&gpu));
+    cache(&store, b, made_material(&gpu));
     spawn_material_ref(&mut world, a);
     spawn_material_ref(&mut world, b);
     let mut eviction = AssetEviction::new();
 
-    eviction.tick(
-        &world,
-        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
-    );
+    eviction.tick(&world, &runtime_with(&store, &gpu));
 
     assert_eq!(eviction.last_evicted_count(), 0);
     assert_eq!(material_count(&store), 2);
@@ -70,10 +66,11 @@ fn nothing_evicted_when_all_referenced() {
 #[test]
 fn despawn_makes_material_evictable() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    cache_material(&store, uuid);
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    cache(&store, uuid, made_material(&gpu));
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     // Spawn then despawn: the scan skips the orphaned row, so the UUID is
@@ -91,11 +88,12 @@ fn despawn_makes_material_evictable() {
 #[test]
 fn budget_bounds_evictions_per_call() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let world = World::new();
     for _ in 0..5 {
-        cache_material(&store, AssetUUID::new());
+        cache(&store, AssetUUID::new(), made_material(&gpu));
     }
-    let mut runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let mut runtime = runtime_with(&store, &gpu);
     runtime.resources.insert(LivenessConfig {
         min_dormant_runs: 0,
         max_dormant_seconds: 0.0,
@@ -118,18 +116,16 @@ fn budget_bounds_evictions_per_call() {
 #[test]
 fn evicts_orphaned_mesh_and_respects_liveness() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let live = AssetUUID::new();
     let orphan = AssetUUID::new();
-    cache_mesh(&store, live);
-    cache_mesh(&store, orphan);
+    cache(&store, live, made_mesh(&gpu));
+    cache(&store, orphan, made_mesh(&gpu));
     spawn_mesh_ref(&mut world, live);
     let mut eviction = AssetEviction::new();
 
-    eviction.tick(
-        &world,
-        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
-    );
+    eviction.tick(&world, &runtime_with(&store, &gpu));
 
     assert_eq!(
         eviction.last_evicted_count(),
@@ -146,33 +142,31 @@ fn evicts_orphaned_mesh_and_respects_liveness() {
 /// binds are its textures' shared copies, which it does not own.
 #[test]
 fn evicting_a_material_leaves_its_specular_maps_views_to_their_textures() {
-    use khora_core::renderer::api::resource::TextureViewId;
-
-    use crate::gpu::tests::device::RecordingDevice;
-
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let world = World::new();
-    store.store::<GpuMaterial>().write().unwrap().insert(
-        AssetUUID::new(),
-        AssetHandle::new(GpuMaterial {
-            uniform_buffer: BufferId(60),
-            bind_group: BindGroupId(61),
-            specular_view: Some(TextureViewId(71)),
-            specular_color_view: Some(TextureViewId(72)),
-            ..material_stub()
-        }),
-    );
-    let device = Arc::new(RecordingDevice::default());
+    let material = GpuMaterial {
+        specular_view: Some(made_texture(&gpu).view),
+        specular_color_view: Some(made_texture(&gpu).view),
+        ..made_material(&gpu)
+    };
+    cache(&store, AssetUUID::new(), material.clone());
 
-    AssetEviction::new().tick(&world, &runtime_with(&store, device.clone()));
+    AssetEviction::new().tick(&world, &runtime_with(&store, &gpu));
 
     assert_eq!(material_count(&store), 0, "the orphan is evicted");
-    assert_eq!(device.destroyed_bind_groups(), vec![BindGroupId(61)]);
-    assert_eq!(device.destroyed_buffers(), vec![BufferId(60)]);
-    assert!(
-        device.destroyed_views().is_empty(),
-        "the views are the textures' copies: {:?}",
-        device.destroyed_views()
+    assert_eq!(
+        gpu.destroyed_of(GpuKind::BindGroup),
+        vec![material.bind_group.0]
     );
-    assert!(device.destroyed_textures().is_empty());
+    assert_eq!(
+        gpu.destroyed_of(GpuKind::Buffer),
+        vec![material.uniform_buffer.0]
+    );
+    let views = gpu.destroyed_of(GpuKind::TextureView);
+    assert!(
+        views.is_empty(),
+        "the views are the textures' copies: {views:?}"
+    );
+    assert!(gpu.destroyed_of(GpuKind::Texture).is_empty());
 }

@@ -12,41 +12,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The device, scenes and frames the UI lane's tests share.
+//! The scenes and frames the UI lane's tests share, on a fake GPU.
 //!
-//! The device is a ledger: it hands out ids, and keeps every object it made
-//! (with a buffer's size), what each bind group binds, every object it was
-//! told to destroy, every buffer write with its offset, every encoder it
-//! opened and finished, every render pass recorded through one, and every
-//! buffer submitted. It can be told to refuse the n-th object it is asked to
-//! make, so a test can stop a build at each of its steps. The
-//! `PipelineSystem` hands out ids of its own, at or above
-//! [`PIPELINE_SYSTEM_IDS`], keeps every pipeline spec it was asked for, and
-//! can refuse every pipeline of one shader.
-//!
-//! The UI image atlas is made on a ledger of its own, counting from
-//! [`ATLAS_IDS`], so the lane's ledger holds the lane's objects alone and two
+//! Each UI image atlas is made on a GPU of its own, counting from
+//! [`ATLAS_IDS`], so the lane's GPU holds the lane's objects alone and two
 //! atlases never share a view.
 //!
 //! The glyph atlas is filled as the engine fills it: by the engine's own
 //! `glyphs_on_gpu` `DataSystem`, over a world of laid-out texts, rasterising
 //! through a fake rasteriser whose images have known sizes and offsets, on a
-//! ledger of its own counting from [`GLYPH_IDS`]. Every draw the lane records
-//! is kept with the pipeline and the bind groups bound when it was made, so a
-//! test tells the quads' draws from the glyphs' by the shader of their
-//! pipeline, wherever the lane records them.
+//! GPU of its own counting from [`GLYPH_IDS`]. A test tells the quads' draws
+//! from the glyphs' by the shader of their pipeline, wherever the lane
+//! records them.
 //!
 //! A frame is what the engine hands the UI lane: the `UiScene` on the bus,
 //! stamped for the frame, the frame's `Target`, a runtime holding the image
 //! atlas and the glyph atlas among its resources, and an `OutputSink` whose
-//! pass opens on the ledger.
+//! pass opens on the lane's GPU.
 
-use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::future::Future;
-use std::ops::Range;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::gpu::GpuSetup;
@@ -54,33 +40,14 @@ use khora_core::lane::erased::{AnyLane, Erased, LaneRun, RunOutcome};
 use khora_core::lane::guard::InputRefusal;
 use khora_core::lane::io::{FrameId, InputSource, OutputSink, Target, TargetKey};
 use khora_core::lane::{LaneBus, OutputDeck};
-use khora_core::math::dimension::{Extent3D, Origin3D};
 use khora_core::math::{Extent2D, Vec2, Vec4};
 use khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-    BindGroupLayoutId, BindingResource, BindingType, BufferBindingType, CommandBufferId,
-    ComputePassDescriptor, LoadOp, RenderPassDescriptor,
+    BindGroupId, BindingType, BufferBindingType, CommandBufferId,
 };
-use khora_core::renderer::api::device::GraphicsAdapterInfo;
-use khora_core::renderer::api::pipeline::enums::PrimitiveTopology;
-use khora_core::renderer::api::pipeline::state::BlendStateDescriptor;
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineDescriptor, ComputePipelineId, ComputePipelineSpec, LayoutKey, LayoutSpec,
-    PipelineLayoutDescriptor, PipelineLayoutId, PipelineSpec, RenderPipelineDescriptor,
-    RenderPipelineId,
-};
-use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, IndexFormat, SampleCount, SamplerDescriptor, SamplerId,
-    TextureDescriptor, TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey};
+use khora_core::renderer::api::pipeline::{LayoutSpec, PipelineSpec};
+use khora_core::renderer::api::resource::{BufferId, TextureFormat, TextureViewId};
 use khora_core::renderer::api::util::AtlasRect;
-use khora_core::renderer::error::{RenderError, ResourceError};
-use khora_core::renderer::traits::{
-    CommandEncoder, ComputePass, GpuProfiler, PipelineSystem, RenderPass, RenderPassError,
-};
 use khora_core::renderer::GraphicsDevice;
-use khora_core::sync::LockExt;
 use khora_core::ui::text::{
     FontError, GlyphImage, GlyphKey, GlyphKind, GlyphRasterizer, ShapedGlyph,
 };
@@ -95,6 +62,9 @@ use khora_data::ui::{
 };
 use khora_data::AssetStore;
 use khora_lanes::ui::UiLane;
+use khora_testkit::{BoundResource, Draw, FakeGpu, FakePipelines, RecordedPass};
+
+use crate::gpu_checks::floats;
 
 /// The UI lane's one level.
 pub const LEVEL: usize = 0;
@@ -105,24 +75,16 @@ pub const UI_SHADER: &str = "khora::pipelines::ui";
 /// The shader the UI's glyph pipeline is composed from.
 pub const UI_TEXT_SHADER: &str = "khora::pipelines::ui_text";
 
-/// The format the ledger says its surface has: never the format of a test's
-/// target, so a lane building for the surface instead of the target shows.
-pub const SURFACE_FORMAT: TextureFormat = TextureFormat::Bgra8UnormSrgb;
-
 /// The frame's colour attachment, made by the renderer, not the lane.
 pub const COLOR_VIEW: TextureViewId = TextureViewId(9_000_001);
 /// The frame's depth attachment, made by the renderer, not the lane.
 pub const DEPTH_VIEW: TextureViewId = TextureViewId(9_000_002);
 
-/// First id the [`LedgerPipelines`] hands out. The device counts from 1, so
-/// an id at or above this one belongs to the `PipelineSystem`.
-pub const PIPELINE_SYSTEM_IDS: usize = 1_000_000;
-
-/// First id of the image atlases' own ledgers: never an id the lane's
-/// ledger or the `PipelineSystem` hands out.
+/// First id of the image atlases' own GPUs: never an id the lane's GPU or the
+/// pipeline system hands out.
 pub const ATLAS_IDS: usize = 7_000_000;
 
-/// First id of the glyph atlases' own ledgers, above the image atlases'.
+/// First id of the glyph atlases' own GPUs, above the image atlases'.
 pub const GLYPH_IDS: usize = 8_000_000;
 
 /// The bytes one UI node takes in the instance storage: the shader's
@@ -152,741 +114,6 @@ pub const UI_TEXT_BINDINGS: [(u32, u32, Slot); 5] = [
     (2, 2, Slot::Sampler),
 ];
 
-// ─── The ledger ─────────────────────────────────────────────────────────────
-
-/// The kind of device object the ledger hands out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum GpuKind {
-    Buffer,
-    Texture,
-    TextureView,
-    Sampler,
-    BindGroup,
-    BindGroupLayout,
-    ShaderModule,
-    RenderPipeline,
-    PipelineLayout,
-    ComputePipeline,
-}
-
-/// One object the device made.
-#[derive(Debug, Clone)]
-pub struct Made {
-    pub kind: GpuKind,
-    pub id: usize,
-    pub label: String,
-    /// A buffer's size in bytes; `None` for any other object.
-    pub size: Option<u64>,
-}
-
-/// What one binding of a bind group binds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Bound {
-    Buffer(BufferId),
-    View(TextureViewId),
-    Sampler(SamplerId),
-}
-
-/// One `set_bind_group` call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SetBindGroup {
-    pub group: u32,
-    pub bind_group: BindGroupId,
-    pub offsets: Vec<u32>,
-}
-
-/// One render pass recorded through an encoder of the ledger.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordedPass {
-    /// The buffer of the encoder it was recorded through.
-    pub buffer: CommandBufferId,
-    /// Its colour attachments.
-    pub colors: Vec<TextureViewId>,
-    /// Whether every colour attachment loads what the target held.
-    pub loads_color: bool,
-    /// Its depth attachment, if it had one.
-    pub depth: Option<TextureViewId>,
-    /// The pipelines set, in order.
-    pub pipelines: Vec<RenderPipelineId>,
-    /// The bind groups set, in order.
-    pub bind_groups: Vec<SetBindGroup>,
-    /// The vertex buffers set, in order.
-    pub vertex_buffers: Vec<BufferId>,
-    /// The non-indexed draws, as `(vertices, instances)`.
-    pub draws: Vec<(Range<u32>, Range<u32>)>,
-    /// The indexed draws, as `(indices, instances)`.
-    pub indexed_draws: Vec<(Range<u32>, Range<u32>)>,
-    /// Every non-indexed draw, with what was bound when it was made.
-    pub drawn: Vec<Drawn>,
-}
-
-/// One non-indexed draw, with the pipeline and the bind groups bound when it
-/// was made.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Drawn {
-    /// Its place among every draw the ledger recorded, from 0.
-    pub seq: usize,
-    /// The buffer of the encoder it was recorded through.
-    pub buffer: CommandBufferId,
-    /// The pipeline set last before it.
-    pub pipeline: Option<RenderPipelineId>,
-    /// The bind group set last at each group before it.
-    pub groups: BTreeMap<u32, BindGroupId>,
-    pub vertices: Range<u32>,
-    pub instances: Range<u32>,
-}
-
-impl Drawn {
-    /// The bind group bound at `group`; panics when none was.
-    pub fn group(&self, group: u32) -> BindGroupId {
-        *self
-            .groups
-            .get(&group)
-            .unwrap_or_else(|| panic!("draw #{} binds no group {group}: {self:?}", self.seq))
-    }
-}
-
-impl RecordedPass {
-    /// The bind group set last at `group`.
-    pub fn bind_group(&self, group: u32) -> Option<BindGroupId> {
-        self.bind_groups
-            .iter()
-            .rev()
-            .find(|set| set.group == group)
-            .map(|set| set.bind_group)
-    }
-}
-
-/// One buffer write.
-#[derive(Debug, Clone)]
-pub struct Write {
-    pub buffer: BufferId,
-    pub offset: u64,
-    pub data: Vec<u8>,
-}
-
-#[derive(Debug, Default)]
-struct Log {
-    made: Vec<Made>,
-    bound: HashMap<usize, Vec<(u32, Bound)>>,
-    destroyed: Vec<(GpuKind, usize)>,
-    replaced: Vec<(GpuKind, usize)>,
-    writes: Vec<Write>,
-    opened: Vec<CommandBufferId>,
-    finished: Vec<CommandBufferId>,
-    passes: Vec<RecordedPass>,
-    submitted: Vec<CommandBufferId>,
-    /// How many draws were recorded, through every pass.
-    draws: usize,
-}
-
-/// A device keeping a ledger of what it made, bound, destroyed and recorded.
-#[derive(Debug, Default)]
-pub struct Ledger {
-    next_id: AtomicUsize,
-    /// How many objects it was asked to make, refused ones included.
-    asked: AtomicUsize,
-    log: Arc<Mutex<Log>>,
-    /// The object it refuses to make, counted from 1 in the order it is
-    /// asked; `None` makes everything.
-    refused: Mutex<Option<usize>>,
-}
-
-impl Ledger {
-    /// A device that makes whatever it is asked to.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// A device handing out ids from `first` on.
-    pub fn counting_from(first: usize) -> Self {
-        let ledger = Self::default();
-        ledger.next_id.store(first - 1, Ordering::Relaxed);
-        ledger
-    }
-
-    /// A device refusing the `n`-th object it is asked to make (from 1):
-    /// buffers, textures, views, samplers and bind groups count.
-    pub fn refusing_the(n: usize) -> Self {
-        let ledger = Self::default();
-        *ledger.refused.lock_recovered() = Some(n);
-        ledger
-    }
-
-    /// Makes everything from now on.
-    pub fn stop_refusing(&self) {
-        *self.refused.lock_recovered() = None;
-    }
-
-    fn refuses(&self) -> bool {
-        let asked = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
-        *self.refused.lock_recovered() == Some(asked)
-    }
-
-    fn make(&self, kind: GpuKind, label: Option<&str>, size: Option<u64>) -> usize {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        self.log.lock_recovered().made.push(Made {
-            kind,
-            id,
-            label: label.unwrap_or_default().to_owned(),
-            size,
-        });
-        id
-    }
-
-    fn refusal() -> ResourceError {
-        ResourceError::BackendError("refused by the ledger".into())
-    }
-
-    fn destroy(&self, kind: GpuKind, id: usize) -> Result<(), ResourceError> {
-        self.log.lock_recovered().destroyed.push((kind, id));
-        Ok(())
-    }
-
-    fn replace(&self, kind: GpuKind, id: usize) -> Result<(), ResourceError> {
-        self.log.lock_recovered().replaced.push((kind, id));
-        Ok(())
-    }
-
-    /// Every object the lane made, in order.
-    pub fn made(&self) -> Vec<Made> {
-        self.log.lock_recovered().made.clone()
-    }
-
-    /// The objects of `kind` the lane made.
-    pub fn made_of(&self, kind: GpuKind) -> Vec<Made> {
-        self.made()
-            .into_iter()
-            .filter(|made| made.kind == kind)
-            .collect()
-    }
-
-    /// The object `(kind, id)`, if the lane made it.
-    pub fn find(&self, kind: GpuKind, id: usize) -> Option<Made> {
-        self.made()
-            .into_iter()
-            .find(|made| made.kind == kind && made.id == id)
-    }
-
-    /// How many objects the device was asked to make so far, refused ones
-    /// included.
-    pub fn asked(&self) -> usize {
-        self.asked.load(Ordering::SeqCst)
-    }
-
-    /// Every destroy received so far.
-    pub fn destroyed(&self) -> Vec<(GpuKind, usize)> {
-        self.log.lock_recovered().destroyed.clone()
-    }
-
-    /// Whether the object `(kind, id)` was destroyed.
-    pub fn is_destroyed(&self, kind: GpuKind, id: usize) -> bool {
-        self.log.lock_recovered().destroyed.contains(&(kind, id))
-    }
-
-    /// The buffers the lane made and has not destroyed.
-    pub fn live_buffers(&self) -> Vec<Made> {
-        self.made_of(GpuKind::Buffer)
-            .into_iter()
-            .filter(|made| !self.is_destroyed(GpuKind::Buffer, made.id))
-            .collect()
-    }
-
-    /// The bytes the live buffers hold.
-    pub fn live_bytes(&self) -> u64 {
-        self.live_buffers()
-            .iter()
-            .map(|buffer| buffer.size.expect("a buffer has a size"))
-            .sum()
-    }
-
-    /// What `bind_group` binds at `binding`.
-    pub fn bound_at(&self, bind_group: BindGroupId, binding: u32) -> Option<Bound> {
-        self.log
-            .lock_recovered()
-            .bound
-            .get(&bind_group.0)
-            .and_then(|entries| entries.iter().find(|(at, _)| *at == binding))
-            .map(|(_, bound)| *bound)
-    }
-
-    /// The buffer `bind_group` binds at binding 0; panics when it binds none.
-    pub fn buffer_of(&self, bind_group: BindGroupId) -> BufferId {
-        match self.bound_at(bind_group, 0) {
-            Some(Bound::Buffer(buffer)) => buffer,
-            other => panic!("{bind_group:?} binds a buffer at 0, not {other:?}"),
-        }
-    }
-
-    /// Every write to `buffer`, in order.
-    pub fn writes_to(&self, buffer: BufferId) -> Vec<Write> {
-        self.log
-            .lock_recovered()
-            .writes
-            .iter()
-            .filter(|write| write.buffer == buffer)
-            .cloned()
-            .collect()
-    }
-
-    /// The bytes last written to `buffer` at `offset`; panics when none were.
-    pub fn last_write_at(&self, buffer: BufferId, offset: u64) -> Vec<u8> {
-        self.writes_to(buffer)
-            .into_iter()
-            .rev()
-            .find(|write| write.offset == offset)
-            .unwrap_or_else(|| panic!("nothing was written to {buffer:?} at {offset}"))
-            .data
-    }
-
-    /// Every write, in order.
-    pub fn writes(&self) -> Vec<Write> {
-        self.log.lock_recovered().writes.clone()
-    }
-
-    /// The buffers of every encoder opened.
-    pub fn opened(&self) -> Vec<CommandBufferId> {
-        self.log.lock_recovered().opened.clone()
-    }
-
-    /// The buffers of every encoder finished.
-    pub fn finished(&self) -> Vec<CommandBufferId> {
-        self.log.lock_recovered().finished.clone()
-    }
-
-    /// Every render pass recorded.
-    pub fn passes(&self) -> Vec<RecordedPass> {
-        self.log.lock_recovered().passes.clone()
-    }
-
-    /// The buffers submitted.
-    pub fn submitted(&self) -> Vec<CommandBufferId> {
-        self.log.lock_recovered().submitted.clone()
-    }
-
-    /// Every non-indexed draw recorded, in the order it was made.
-    pub fn drawn(&self) -> Vec<Drawn> {
-        let mut drawn: Vec<Drawn> = self
-            .passes()
-            .into_iter()
-            .flat_map(|pass| pass.drawn)
-            .collect();
-        drawn.sort_by_key(|draw| draw.seq);
-        drawn
-    }
-
-    /// The bytes `buffer` holds now: every write to it, in order, over a
-    /// buffer of its size.
-    pub fn contents(&self, buffer: BufferId) -> Vec<u8> {
-        let size = self
-            .find(GpuKind::Buffer, buffer.0)
-            .and_then(|made| made.size)
-            .unwrap_or_else(|| panic!("{buffer:?} is not a buffer the lane made"));
-        let mut bytes = vec![0; size as usize];
-        for write in self.writes_to(buffer) {
-            let start = write.offset as usize;
-            let end = start + write.data.len();
-            assert!(
-                end <= bytes.len(),
-                "a write past the end of {buffer:?}: {start}..{end} of {size}"
-            );
-            bytes[start..end].copy_from_slice(&write.data);
-        }
-        bytes
-    }
-}
-
-/// An encoder of the ledger. The command buffer it finishes into is known
-/// from the start, so a text renderer handed it can say which it was.
-pub struct LedgerEncoder {
-    buffer: CommandBufferId,
-    log: Arc<Mutex<Log>>,
-}
-
-struct LedgerRenderPass {
-    pass: RecordedPass,
-    log: Arc<Mutex<Log>>,
-    /// The pipeline set last.
-    pipeline: Option<RenderPipelineId>,
-    /// The bind group set last at each group.
-    groups: BTreeMap<u32, BindGroupId>,
-}
-
-impl Drop for LedgerRenderPass {
-    fn drop(&mut self) {
-        self.log.lock_recovered().passes.push(self.pass.clone());
-    }
-}
-
-impl RenderPass<'_> for LedgerRenderPass {
-    fn set_pipeline(&mut self, pipeline: &RenderPipelineId) {
-        self.pass.pipelines.push(*pipeline);
-        self.pipeline = Some(*pipeline);
-    }
-    fn set_bind_group(&mut self, index: u32, bind_group: &BindGroupId, offsets: &[u32]) {
-        self.groups.insert(index, *bind_group);
-        self.pass.bind_groups.push(SetBindGroup {
-            group: index,
-            bind_group: *bind_group,
-            offsets: offsets.to_vec(),
-        });
-    }
-    fn set_vertex_buffer(&mut self, _slot: u32, buffer: &BufferId, _offset: u64) {
-        self.pass.vertex_buffers.push(*buffer);
-    }
-    fn set_index_buffer(&mut self, _buffer: &BufferId, _offset: u64, _format: IndexFormat) {}
-    fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
-        let seq = {
-            let mut log = self.log.lock_recovered();
-            log.draws += 1;
-            log.draws - 1
-        };
-        self.pass.drawn.push(Drawn {
-            seq,
-            buffer: self.pass.buffer,
-            pipeline: self.pipeline,
-            groups: self.groups.clone(),
-            vertices: vertices.clone(),
-            instances: instances.clone(),
-        });
-        self.pass.draws.push((vertices, instances));
-    }
-    fn draw_indexed(&mut self, indices: Range<u32>, _base_vertex: i32, instances: Range<u32>) {
-        self.pass.indexed_draws.push((indices, instances));
-    }
-    fn set_viewport(&mut self, _x: f32, _y: f32, _w: f32, _h: f32, _min: f32, _max: f32) {}
-    fn set_scissor_rect(&mut self, _x: u32, _y: u32, _w: u32, _h: u32) {}
-}
-
-struct LedgerComputePass;
-
-impl ComputePass<'_> for LedgerComputePass {
-    fn set_pipeline(&mut self, _p: &ComputePipelineId) {}
-    fn set_bind_group(&mut self, _i: u32, _bg: &BindGroupId, _o: &[u32]) {}
-    fn dispatch_workgroups(&mut self, _x: u32, _y: u32, _z: u32) {}
-}
-
-impl CommandEncoder for LedgerEncoder {
-    fn begin_render_pass<'enc>(
-        &'enc mut self,
-        desc: &RenderPassDescriptor<'enc>,
-    ) -> Result<Box<dyn RenderPass<'enc> + 'enc>, RenderPassError> {
-        let colors = desc
-            .color_attachments
-            .iter()
-            .map(|attachment| *attachment.view)
-            .collect();
-        let loads_color = desc
-            .color_attachments
-            .iter()
-            .all(|attachment| matches!(attachment.ops.load, LoadOp::Load));
-        let depth = desc
-            .depth_stencil_attachment
-            .as_ref()
-            .map(|attachment| *attachment.view);
-        Ok(Box::new(LedgerRenderPass {
-            pass: RecordedPass {
-                buffer: self.buffer,
-                colors,
-                loads_color,
-                depth,
-                pipelines: Vec::new(),
-                bind_groups: Vec::new(),
-                vertex_buffers: Vec::new(),
-                draws: Vec::new(),
-                indexed_draws: Vec::new(),
-                drawn: Vec::new(),
-            },
-            log: Arc::clone(&self.log),
-            pipeline: None,
-            groups: BTreeMap::new(),
-        }))
-    }
-    fn begin_compute_pass<'enc>(
-        &'enc mut self,
-        _desc: &ComputePassDescriptor<'enc>,
-    ) -> Box<dyn ComputePass<'enc> + 'enc> {
-        Box::new(LedgerComputePass)
-    }
-    fn begin_profiler_compute_pass<'enc>(
-        &'enc mut self,
-        _label: Option<&str>,
-        _profiler: &'enc dyn GpuProfiler,
-        _pass_index: u32,
-    ) -> Box<dyn ComputePass<'enc> + 'enc> {
-        Box::new(LedgerComputePass)
-    }
-    fn copy_buffer_to_buffer(
-        &mut self,
-        _src: &BufferId,
-        _src_off: u64,
-        _dst: &BufferId,
-        _dst_off: u64,
-        _size: u64,
-    ) {
-    }
-    fn copy_texture_to_texture(
-        &mut self,
-        _source: khora_core::renderer::api::resource::TextureId,
-        _source_origin: khora_core::math::Origin3D,
-        _destination: khora_core::renderer::api::resource::TextureId,
-        _destination_origin: khora_core::math::Origin3D,
-        _size: khora_core::math::Extent3D,
-    ) {
-    }
-    fn finish(self: Box<Self>) -> Option<CommandBufferId> {
-        self.log.lock_recovered().finished.push(self.buffer);
-        Some(self.buffer)
-    }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-}
-
-impl GraphicsDevice for Ledger {
-    fn create_shader_module(
-        &self,
-        d: &ShaderModuleDescriptor,
-    ) -> Result<ShaderModuleId, ResourceError> {
-        Ok(ShaderModuleId(self.make(
-            GpuKind::ShaderModule,
-            d.label,
-            None,
-        )))
-    }
-    fn destroy_shader_module(&self, id: ShaderModuleId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::ShaderModule, id.0)
-    }
-    fn create_render_pipeline(
-        &self,
-        d: &RenderPipelineDescriptor,
-    ) -> Result<RenderPipelineId, ResourceError> {
-        Ok(RenderPipelineId(self.make(
-            GpuKind::RenderPipeline,
-            d.label.as_deref(),
-            None,
-        )))
-    }
-    fn replace_render_pipeline(
-        &self,
-        id: RenderPipelineId,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        self.replace(GpuKind::RenderPipeline, id.0)
-    }
-    fn create_pipeline_layout(
-        &self,
-        d: &PipelineLayoutDescriptor,
-    ) -> Result<PipelineLayoutId, ResourceError> {
-        Ok(PipelineLayoutId(self.make(
-            GpuKind::PipelineLayout,
-            d.label.as_deref(),
-            None,
-        )))
-    }
-    fn destroy_render_pipeline(&self, id: RenderPipelineId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::RenderPipeline, id.0)
-    }
-    fn create_compute_pipeline(
-        &self,
-        d: &ComputePipelineDescriptor,
-    ) -> Result<ComputePipelineId, ResourceError> {
-        Ok(ComputePipelineId(
-            self.make(GpuKind::ComputePipeline, d.label.as_deref(), None) as u64,
-        ))
-    }
-    fn replace_compute_pipeline(
-        &self,
-        id: ComputePipelineId,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        self.replace(GpuKind::ComputePipeline, id.0 as usize)
-    }
-    fn destroy_compute_pipeline(&self, id: ComputePipelineId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::ComputePipeline, id.0 as usize)
-    }
-    fn create_bind_group_layout(
-        &self,
-        d: &BindGroupLayoutDescriptor,
-    ) -> Result<BindGroupLayoutId, ResourceError> {
-        Ok(BindGroupLayoutId(self.make(
-            GpuKind::BindGroupLayout,
-            d.label,
-            None,
-        )))
-    }
-    fn create_bind_group(&self, d: &BindGroupDescriptor) -> Result<BindGroupId, ResourceError> {
-        if self.refuses() {
-            return Err(Self::refusal());
-        }
-        let id = self.make(GpuKind::BindGroup, d.label, None);
-        let entries = d
-            .entries
-            .iter()
-            .map(|entry| {
-                let bound = match &entry.resource {
-                    BindingResource::Buffer(binding) => Bound::Buffer(binding.buffer),
-                    BindingResource::TextureView(view) => Bound::View(*view),
-                    BindingResource::Sampler(sampler) => Bound::Sampler(*sampler),
-                };
-                (entry.binding, bound)
-            })
-            .collect();
-        self.log.lock_recovered().bound.insert(id, entries);
-        Ok(BindGroupId(id))
-    }
-    fn destroy_bind_group_layout(&self, id: BindGroupLayoutId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::BindGroupLayout, id.0)
-    }
-    fn destroy_bind_group(&self, id: BindGroupId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::BindGroup, id.0)
-    }
-    fn create_buffer(&self, d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-        if self.refuses() {
-            return Err(Self::refusal());
-        }
-        Ok(BufferId(self.make(
-            GpuKind::Buffer,
-            d.label.as_deref(),
-            Some(d.size),
-        )))
-    }
-    fn create_buffer_with_data(
-        &self,
-        d: &BufferDescriptor,
-        data: &[u8],
-    ) -> Result<BufferId, ResourceError> {
-        let buffer = self.create_buffer(d)?;
-        self.write_buffer(buffer, 0, data)?;
-        Ok(buffer)
-    }
-    fn destroy_buffer(&self, id: BufferId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::Buffer, id.0)
-    }
-    fn write_buffer(&self, id: BufferId, offset: u64, data: &[u8]) -> Result<(), ResourceError> {
-        self.log.lock_recovered().writes.push(Write {
-            buffer: id,
-            offset,
-            data: data.to_vec(),
-        });
-        Ok(())
-    }
-    fn write_buffer_async<'a>(
-        &'a self,
-        id: BufferId,
-        offset: u64,
-        data: &'a [u8],
-    ) -> Box<dyn Future<Output = Result<(), ResourceError>> + Send + 'static> {
-        let written = self.write_buffer(id, offset, data);
-        Box::new(async move { written })
-    }
-    fn create_texture(&self, d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-        if self.refuses() {
-            return Err(Self::refusal());
-        }
-        Ok(TextureId(self.make(
-            GpuKind::Texture,
-            d.label.as_deref(),
-            None,
-        )))
-    }
-    fn destroy_texture(&self, id: TextureId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::Texture, id.0)
-    }
-    fn write_texture(
-        &self,
-        _texture_id: TextureId,
-        _data: &[u8],
-        _bytes_per_row: Option<u32>,
-        _offset: Origin3D,
-        _size: Extent3D,
-    ) -> Result<(), ResourceError> {
-        Ok(())
-    }
-    fn create_texture_view(
-        &self,
-        _texture_id: TextureId,
-        d: &TextureViewDescriptor,
-    ) -> Result<TextureViewId, ResourceError> {
-        if self.refuses() {
-            return Err(Self::refusal());
-        }
-        Ok(TextureViewId(self.make(
-            GpuKind::TextureView,
-            d.label.as_deref(),
-            None,
-        )))
-    }
-    fn destroy_texture_view(&self, id: TextureViewId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::TextureView, id.0)
-    }
-    fn create_sampler(&self, d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-        if self.refuses() {
-            return Err(Self::refusal());
-        }
-        Ok(SamplerId(self.make(
-            GpuKind::Sampler,
-            d.label.as_deref(),
-            None,
-        )))
-    }
-    fn destroy_sampler(&self, id: SamplerId) -> Result<(), ResourceError> {
-        self.destroy(GpuKind::Sampler, id.0)
-    }
-    fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        let mut log = self.log.lock_recovered();
-        // Buffer ids start at 100, so a zeroed id is never mistaken for one.
-        let buffer = CommandBufferId(100 + log.opened.len() as u64);
-        log.opened.push(buffer);
-        Box::new(LedgerEncoder {
-            buffer,
-            log: Arc::clone(&self.log),
-        })
-    }
-    fn submit_command_buffer(&self, command_buffer: CommandBufferId) {
-        self.log.lock_recovered().submitted.push(command_buffer);
-    }
-    fn get_surface_format(&self) -> Option<TextureFormat> {
-        Some(SURFACE_FORMAT)
-    }
-    fn get_surface_size(&self) -> (u32, u32) {
-        // Deliberately unlike every target of the tests: the lane must not
-        // read it.
-        (3, 3)
-    }
-    fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-        GraphicsAdapterInfo::default()
-    }
-    fn supports_feature(&self, _feature_name: &str) -> bool {
-        true
-    }
-}
-
-/// One render pipeline the `PipelineSystem` was asked for.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Requested {
-    /// The id it answered with.
-    pub id: RenderPipelineId,
-    /// The shader the spec names.
-    pub shader: &'static str,
-    /// The spec's colour target formats.
-    pub colors: Vec<TextureFormat>,
-    /// The blend of each colour target.
-    pub blends: Vec<Option<BlendStateDescriptor>>,
-    /// The spec's depth format, if it tests depth.
-    pub depth: Option<TextureFormat>,
-    /// The spec's samples per pixel.
-    pub samples: SampleCount,
-    /// The spec's primitive topology.
-    pub topology: PrimitiveTopology,
-    /// How many bind group layouts the spec names.
-    pub layouts: usize,
-    /// How many vertex buffers the spec reads.
-    pub vertex_buffers: usize,
-    /// What its inline layouts bind, `(group, binding, slot)`.
-    pub bindings: BTreeSet<(u32, u32, Slot)>,
-}
-
 /// What one binding of a layout holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Slot {
@@ -897,7 +124,7 @@ pub enum Slot {
 }
 
 /// What `spec`'s inline layouts bind, `(group, binding, slot)`.
-fn bindings_of(spec: &PipelineSpec) -> BTreeSet<(u32, u32, Slot)> {
+pub fn bindings_of(spec: &PipelineSpec) -> BTreeSet<(u32, u32, Slot)> {
     spec.bind_group_layouts
         .iter()
         .enumerate()
@@ -920,110 +147,6 @@ fn bindings_of(spec: &PipelineSpec) -> BTreeSet<(u32, u32, Slot)> {
             LayoutSpec::Named(_) => Vec::new(),
         })
         .collect()
-}
-
-/// A `PipelineSystem` answering every request with a fresh id at or above
-/// [`PIPELINE_SYSTEM_IDS`], keeping every render pipeline spec it was asked
-/// for. It owns what it hands out.
-#[derive(Debug, Default)]
-pub struct LedgerPipelines {
-    next_id: AtomicUsize,
-    requested: Mutex<Vec<Requested>>,
-    /// The shaders whose pipelines it refuses.
-    refused: Mutex<Vec<&'static str>>,
-}
-
-impl LedgerPipelines {
-    fn next(&self) -> usize {
-        PIPELINE_SYSTEM_IDS + self.next_id.fetch_add(1, Ordering::Relaxed)
-    }
-
-    /// Refuses every pipeline of `shader` from now on.
-    pub fn refuse(&self, shader: &'static str) {
-        self.refused.lock_recovered().push(shader);
-    }
-
-    /// Builds every pipeline from now on.
-    pub fn stop_refusing(&self) {
-        self.refused.lock_recovered().clear();
-    }
-
-    /// Every pipeline of `shader` the lane asked for, in order.
-    pub fn of(&self, shader: &str) -> Vec<Requested> {
-        self.requested
-            .lock_recovered()
-            .iter()
-            .filter(|requested| requested.shader == shader)
-            .cloned()
-            .collect()
-    }
-
-    /// The pipeline answered with `id`; panics when none was.
-    pub fn by_id(&self, id: RenderPipelineId) -> Requested {
-        self.requested
-            .lock_recovered()
-            .iter()
-            .find(|requested| requested.id == id)
-            .cloned()
-            .unwrap_or_else(|| panic!("{id:?} is not a pipeline the lane asked for"))
-    }
-}
-
-impl PipelineSystem for LedgerPipelines {
-    fn layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _key: LayoutKey,
-        _variant: &ShaderVariantKey,
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        Ok(BindGroupLayoutId(self.next()))
-    }
-    fn inline_layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _label: &'static str,
-        _entries: &[BindGroupLayoutEntry],
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        Ok(BindGroupLayoutId(self.next()))
-    }
-    fn pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        spec: &PipelineSpec,
-    ) -> Result<RenderPipelineId, RenderError> {
-        if self.refused.lock_recovered().contains(&spec.shader) {
-            return Err(RenderError::Internal("pipeline refused".into()));
-        }
-        let id = RenderPipelineId(self.next());
-        self.requested.lock_recovered().push(Requested {
-            id,
-            shader: spec.shader,
-            colors: spec
-                .color_targets
-                .iter()
-                .map(|target| target.format)
-                .collect(),
-            blends: spec
-                .color_targets
-                .iter()
-                .map(|target| target.blend)
-                .collect(),
-            depth: spec.depth_stencil.as_ref().map(|depth| depth.format),
-            samples: spec.multisample.count,
-            topology: spec.primitive.topology,
-            layouts: spec.bind_group_layouts.len(),
-            vertex_buffers: spec.vertex_buffers.len(),
-            bindings: bindings_of(spec),
-        });
-        Ok(id)
-    }
-    fn compute_pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &ComputePipelineSpec,
-    ) -> Result<ComputePipelineId, RenderError> {
-        Ok(ComputePipelineId(self.next() as u64))
-    }
 }
 
 // ─── The glyphs ─────────────────────────────────────────────────────────────
@@ -1098,7 +221,7 @@ pub fn key(glyph: &ShapedGlyph) -> GlyphKey {
 }
 
 /// A glyph atlas, filled as the engine fills it: `glyphs_on_gpu` run over a
-/// world of laid-out texts, with the fake rasteriser, on a ledger of its own.
+/// world of laid-out texts, with the fake rasteriser, on a GPU of its own.
 pub struct Glyphs {
     world: World,
     runtime: Runtime,
@@ -1116,7 +239,7 @@ impl Glyphs {
         let mut runtime = Runtime::new();
         runtime
             .backends
-            .insert(Arc::new(Ledger::counting_from(first)) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(FakeGpu::counting_from(first)) as Arc<dyn GraphicsDevice>);
         runtime
             .backends
             .insert(Arc::new(FakeRasterizer) as Arc<dyn GlyphRasterizer>);
@@ -1353,14 +476,14 @@ pub const RESIDENT_GLYPHS: usize = 2;
 
 /// A UI image atlas whose GPU texture exists, as the `image_on_gpu`
 /// residency leaves it once a UI image is wanted. Its texture and view come
-/// from a ledger of its own, so no two atlases share a view.
+/// from a GPU of its own, so no two atlases share a view.
 pub fn gpu_atlas() -> Arc<UiImageAtlas> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let first = ATLAS_IDS + 100 * NEXT.fetch_add(1, Ordering::Relaxed);
     let atlas = UiImageAtlas::new();
     assert!(
-        atlas.ensure_atlas(&Ledger::counting_from(first)),
-        "the atlas is made on its own ledger"
+        atlas.ensure_atlas(&FakeGpu::counting_from(first)),
+        "the atlas is made on its own GPU"
     );
     Arc::new(atlas)
 }
@@ -1540,27 +663,20 @@ impl Recorded {
     }
 }
 
-/// The UI lane, kept across frames, on a ledger device.
+/// The UI lane, kept across frames, on a fake GPU.
 pub struct Ui {
     lane: Erased<UiLane>,
-    pub device: Arc<Ledger>,
-    pub pipelines: Arc<LedgerPipelines>,
+    pub device: FakeGpu,
+    pub pipelines: FakePipelines,
     frame: u64,
 }
 
 impl Ui {
-    /// A lane on a device that makes whatever it is asked to.
     pub fn new() -> Self {
-        Self::on(Ledger::new())
-    }
-
-    /// A lane on `device`.
-    pub fn on(device: Ledger) -> Self {
-        let device = Arc::new(device);
         Self {
             lane: Erased::new(UiLane::default()),
-            device,
-            pipelines: Arc::new(LedgerPipelines::default()),
+            device: FakeGpu::new(),
+            pipelines: FakePipelines::default(),
             frame: 0,
         }
     }
@@ -1587,9 +703,8 @@ impl Ui {
             if let Some(target) = scene.target {
                 inputs = inputs.with_target(target);
             }
-            let mut outputs = OutputSink::new(&mut deck).with_device(self.device.as_ref());
-            let mut gpu =
-                GpuSetup::new(self.device.as_ref()).with_pipelines(self.pipelines.as_ref());
+            let mut outputs = OutputSink::new(&mut deck).with_device(&self.device);
+            let mut gpu = GpuSetup::new(&self.device).with_pipelines(&self.pipelines);
             self.lane.run(LEVEL, &mut inputs, &mut outputs, &mut gpu)
         };
         Recorded {
@@ -1616,7 +731,7 @@ impl Ui {
 
     /// Shuts the lane down on its device.
     pub fn shut_down(&mut self) {
-        let mut gpu = GpuSetup::new(self.device.as_ref()).with_pipelines(self.pipelines.as_ref());
+        let mut gpu = GpuSetup::new(&self.device).with_pipelines(&self.pipelines);
         self.lane.shutdown(&mut gpu);
     }
 
@@ -1625,51 +740,39 @@ impl Ui {
         self.lane().levels()[LEVEL].memory.gpu
     }
 
-    /// The `n`-th render pass the lane recorded that draws quads.
+    /// The `n`-th render pass the lane recorded that draws something.
     pub fn quad_pass(&self, n: usize) -> RecordedPass {
-        let drawn: Vec<RecordedPass> = self
-            .device
-            .passes()
-            .into_iter()
-            .filter(|pass| !pass.draws.is_empty())
-            .collect();
+        let mut drawn = self.device.passes();
+        drawn.retain(|pass| !pass.draws.is_empty());
         drawn
             .get(n)
             .cloned()
             .unwrap_or_else(|| panic!("no quad pass #{n}: {drawn:?}"))
     }
 
-    /// Every draw made with a pipeline of `shader`, in the order made.
-    pub fn draws_with(&self, shader: &str) -> Vec<Drawn> {
-        let pipelines: Vec<RenderPipelineId> = self
-            .pipelines
-            .of(shader)
+    /// The draws of `passes` made with a pipeline of `shader`, in the order made.
+    fn draws_with(&self, shader: &str, passes: Vec<RecordedPass>) -> Vec<Draw> {
+        let built = self.pipelines.of(shader);
+        passes
             .into_iter()
-            .map(|requested| requested.id)
-            .collect();
-        self.device
-            .drawn()
-            .into_iter()
-            .filter(|draw| draw.pipeline.is_some_and(|id| pipelines.contains(&id)))
+            .flat_map(|pass| pass.draws)
+            .filter(|draw| built.iter().any(|(id, _)| draw.pipeline == Some(*id)))
             .collect()
     }
 
     /// Every draw of the UI's quads, in the order made.
-    pub fn quad_draws(&self) -> Vec<Drawn> {
-        self.draws_with(UI_SHADER)
+    pub fn quad_draws(&self) -> Vec<Draw> {
+        self.draws_with(UI_SHADER, self.device.passes())
     }
 
     /// Every draw of glyphs, in the order made.
-    pub fn glyph_draws(&self) -> Vec<Drawn> {
-        self.draws_with(UI_TEXT_SHADER)
+    pub fn glyph_draws(&self) -> Vec<Draw> {
+        self.draws_with(UI_TEXT_SHADER, self.device.passes())
     }
 
     /// The glyph draws recorded through the encoder of `buffer`, in order.
-    pub fn glyph_draws_in(&self, buffer: CommandBufferId) -> Vec<Drawn> {
-        self.glyph_draws()
-            .into_iter()
-            .filter(|draw| draw.buffer == buffer)
-            .collect()
+    pub fn glyph_draws_in(&self, buffer: CommandBufferId) -> Vec<Draw> {
+        self.draws_with(UI_TEXT_SHADER, self.device.passes_into(buffer))
     }
 
     /// The glyph instances drawn through the encoder of `buffer`, in draw
@@ -1726,7 +829,7 @@ impl Ui {
     /// The view `bind_group` binds at `binding`; panics when it binds none.
     pub fn view_at(&self, bind_group: BindGroupId, binding: u32) -> TextureViewId {
         match self.device.bound_at(bind_group, binding) {
-            Some(Bound::View(view)) => view,
+            Some(BoundResource::View(view)) => view,
             other => panic!("{bind_group:?} binds a view at {binding}, not {other:?}"),
         }
     }
@@ -1745,7 +848,7 @@ impl Ui {
 
 /// Asserts that `recorded` is a recorded frame whose slot holds the frame's
 /// one encoder, finished, with no quad drawn through it.
-pub fn assert_empty_pass(device: &Ledger, recorded: &Recorded) {
+pub fn assert_empty_pass(device: &FakeGpu, recorded: &Recorded) {
     let pass = recorded.recorded();
     assert_eq!(pass.name, "UiPass");
     assert_eq!(
@@ -1758,71 +861,9 @@ pub fn assert_empty_pass(device: &Ledger, recorded: &Recorded) {
         Some(&pass.command_buffer),
         "the commit finished it"
     );
-    let drawn: Vec<RecordedPass> = device
-        .passes()
-        .into_iter()
-        .filter(|recorded| {
-            recorded.buffer == pass.command_buffer
-                && (!recorded.draws.is_empty() || !recorded.indexed_draws.is_empty())
-        })
-        .collect();
+    let mut drawn = device.passes_into(pass.command_buffer);
+    drawn.retain(|pass| !pass.draws.is_empty());
     assert!(drawn.is_empty(), "nothing is drawn: {drawn:?}");
-}
-
-/// Asserts that every object the lane made on `device` was destroyed, exactly
-/// once, and that nothing else was: not the `PipelineSystem`'s layouts and
-/// pipelines, not the atlas's texture and view.
-pub fn assert_everything_released(device: &Ledger) {
-    let made = device.made();
-    let destroyed = device.destroyed();
-
-    let leaked: Vec<String> = made
-        .iter()
-        .filter(|made| !destroyed.contains(&(made.kind, made.id)))
-        .map(|made| format!("{:?} #{} {:?}", made.kind, made.id, made.label))
-        .collect();
-    assert!(
-        leaked.is_empty(),
-        "{} objects are left alive:\n  {}",
-        leaked.len(),
-        leaked.join("\n  ")
-    );
-
-    let foreign: Vec<String> = destroyed
-        .iter()
-        .filter(|(kind, id)| !made.iter().any(|made| made.kind == *kind && made.id == *id))
-        .map(|(kind, id)| {
-            let owner = if *id >= ATLAS_IDS {
-                "the atlas's"
-            } else if *id >= PIPELINE_SYSTEM_IDS {
-                "the PipelineSystem's"
-            } else {
-                "never made"
-            };
-            format!("{kind:?} #{id} ({owner})")
-        })
-        .collect();
-    assert!(
-        foreign.is_empty(),
-        "the lane destroys what it does not own:\n  {}",
-        foreign.join("\n  ")
-    );
-
-    let mut seen = std::collections::HashSet::new();
-    let twice: Vec<String> = destroyed
-        .iter()
-        .filter(|entry| !seen.insert(**entry))
-        .map(|(kind, id)| format!("{kind:?} #{id}"))
-        .collect();
-    assert!(twice.is_empty(), "destroyed twice: {twice:?}");
-}
-
-/// The little-endian `f32`s of `bytes`.
-pub fn floats(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect()
 }
 
 /// Where the column-major 4×4 `projection` sends the pixel `(x, y)`, in

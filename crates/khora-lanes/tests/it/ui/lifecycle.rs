@@ -18,7 +18,10 @@
 //! shutdown, never one the `PipelineSystem` or the atlas owns, never one
 //! twice.
 
-use super::fixtures::{assert_everything_released, gpu_atlas, GpuKind, Scene, Ui, OLD_CAPACITY};
+use khora_testkit::GpuKind;
+
+use super::fixtures::{gpu_atlas, Scene, Ui, OLD_CAPACITY};
+use crate::gpu_checks::assert_everything_released;
 
 /// **The UI builds its buffers once.** Three frames into one target over one
 /// atlas: the first builds, the later two build nothing at all.

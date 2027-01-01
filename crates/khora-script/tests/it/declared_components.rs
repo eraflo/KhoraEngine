@@ -17,25 +17,16 @@
 //! engine's module — its module, its domain, and each field's type and
 //! default — sorted by name. This is what the engine registers.
 
+use crate::support::{build_with_engine, compile_with_engine, program_of, start, SUBJECT};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::SemanticDomain;
 use khora_core::script::{
     ComponentName, ComponentProjection, ErgonType, FrameComponents, ProjectedComponent, ScriptValue,
 };
-use khora_script::vm::{
-    DeclaredComponent, DeclaredField, DeclaredKind, Machine, Program, Run, Value,
-};
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE,
-};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use khora_script::vm::{DeclaredComponent, DeclaredField, DeclaredKind, Run, Value};
+use khora_script::Host;
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -47,31 +38,6 @@ component Collider {
     float friction;
 }
 ";
-
-/// `main.erg` importing the engine module, beside `others`.
-fn compile_with(main: &str, others: &[(&str, &str)]) -> CompileOutcome {
-    let mut loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    for &(path, source) in others {
-        loader = loader.with(path, source);
-    }
-    compile_module(&loader, "main.erg")
-}
-
-fn build_with(main: &str, others: &[(&str, &str)]) -> Program {
-    let result = compile_with(main, others);
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn build(main: &str) -> Program {
-    build_with(main, &[])
-}
 
 fn field(name: &str, ty: ErgonType, default: ScriptValue) -> DeclaredField {
     DeclaredField {
@@ -90,15 +56,21 @@ fn field(name: &str, ty: ErgonType, default: ScriptValue) -> DeclaredField {
 /// components are not in the list: the engine registers those itself.
 #[test]
 fn a_program_lists_the_components_it_declares() {
-    let program = build_with(
+    let program = program_of(
         "import \"gear/shield.erg\";
          component Loot { string item = \"\"; int value = 30; int[] tags; }
          fn void F(Entity e) { e.Set(RigidBody { mass: 1.0 }); e.Add(Shield { }); }",
-        &[(
-            "gear/shield.erg",
-            "[Domain(Physics)]
+        compile_with_engine(
+            ENGINE,
+            "import \"gear/shield.erg\";
+         component Loot { string item = \"\"; int value = 30; int[] tags; }
+         fn void F(Entity e) { e.Set(RigidBody { mass: 1.0 }); e.Add(Shield { }); }",
+            &[(
+                "gear/shield.erg",
+                "[Domain(Physics)]
              component Shield { int charge = 3; float? decay; bool raised = true; }",
-        )],
+            )],
+        ),
     );
 
     assert_eq!(
@@ -140,9 +112,12 @@ fn a_program_lists_the_components_it_declares() {
     );
 
     assert!(
-        build("fn void F(Entity e) { e.Set(RigidBody { mass: 1.0 }); }")
-            .declared
-            .is_empty(),
+        build_with_engine(
+            ENGINE,
+            "fn void F(Entity e) { e.Set(RigidBody { mass: 1.0 }); }"
+        )
+        .declared
+        .is_empty(),
         "a program declaring nothing lists nothing — not the engine's components"
     );
 }
@@ -159,10 +134,13 @@ fn each_domain_name_reaches_the_declaration() {
         SemanticDomain::Ui,
         SemanticDomain::Script,
     ] {
-        let program = build(&format!(
-            "[Domain({})]\ncomponent Health {{ int current = 100; }}",
-            domain.name()
-        ));
+        let program = build_with_engine(
+            ENGINE,
+            &format!(
+                "[Domain({})]\ncomponent Health {{ int current = 100; }}",
+                domain.name()
+            ),
+        );
         assert_eq!(
             program
                 .declared
@@ -180,7 +158,8 @@ fn each_domain_name_reaches_the_declaration() {
 /// row starts with.
 #[test]
 fn a_field_without_a_default_declares_its_zero() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "component Tally {
              int n;
              float f;
@@ -217,11 +196,17 @@ fn a_field_without_a_default_declares_its_zero() {
 /// modules, they were written in.
 #[test]
 fn the_declarations_are_sorted_by_name() {
-    let program = build_with(
+    let program = program_of(
         "import \"b.erg\";
          component Zebra { int n = 0; }
          component Apple { int n = 0; }",
-        &[("b.erg", "component Mango { int n = 0; }")],
+        compile_with_engine(
+            ENGINE,
+            "import \"b.erg\";
+         component Zebra { int n = 0; }
+         component Apple { int n = 0; }",
+            &[("b.erg", "component Mango { int n = 0; }")],
+        ),
     );
 
     assert_eq!(
@@ -239,7 +224,8 @@ fn the_declarations_are_sorted_by_name() {
 /// declaration, so the copy a script reads after its own `Add` holds them.
 #[test]
 fn add_then_get_reads_the_declared_defaults() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "[Domain(Physics)]
          component Health { int current = 100; int max = 100; }
          fn int F(Entity e) {
@@ -269,8 +255,7 @@ fn add_then_get_reads_the_declared_defaults() {
     )]);
     let mut host = Host::new().for_entity(SUBJECT);
     host.components = FrameComponents::new(Arc::new(projection));
-    let mut machine =
-        Machine::new(&program, "F", &[Value::Entity(SUBJECT)]).expect("the function exists");
+    let mut machine = start(&program, "F", &[Value::Entity(SUBJECT)]);
 
     assert_eq!(machine.run(&program, &mut host, u64::MAX), Run::Completed);
     assert_eq!(machine.result(), Value::Int(100_100));
@@ -292,7 +277,8 @@ fn a_field_of_a_struct_named_value_is_typed_as_that_struct() {
         "the type a file keeps of the field reads back"
     );
 
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "struct Value { int n = 0; }
          component Holder { Value held = Value { n: 1 }; }",
     );

@@ -25,40 +25,21 @@
 //! `before_frame` (here, the request), `run_app_update`, the render frame,
 //! the scheduler, `run_maintenance`.
 
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::rig::{
+    boot, frame, frames, int, mount_landed, registered, resource, spawn_with, switch_scripts,
+    until, App, Scratch,
+};
 use khora_lanes::script::ScriptRuntime;
 use khora_sdk::khora_core::agent::gorna::AgentId;
 use khora_sdk::khora_core::ecs::entity::EntityId;
 use khora_sdk::khora_core::event::Channel;
 use khora_sdk::khora_core::script::{ScriptEvent, ScriptValue};
-use khora_sdk::prelude::ecs::Transform;
-use khora_sdk::{
-    Activation, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
+use khora_sdk::{Activation, EngineCore, Runtime};
 
 const SCRIPT: AgentId = khora_sdk::khora_core::script::SCRIPT;
-
-/// A tool built on the engine: its scripts are off until it plays.
-struct Tool;
-
-impl PhaseProvider for Tool {}
-impl EngineApp for Tool {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Tool
-    }
-    fn setup(&mut self, _world: &mut GameWorld, runtime: &Runtime) {
-        activation(runtime)
-            .deactivate(SCRIPT)
-            .expect("the scripting family is known at setup");
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
 
 /// Counts the hits it hears.
 const HEARING: &str = "event Damaged(int amount);
@@ -88,60 +69,9 @@ const COUNTS_NEW: &str = "behavior Counter {
     void Update(float dt) { newer += 1; }
 }";
 
-/// A fresh assets root holding `scripts/<module>`, removed when dropped.
-struct Assets(PathBuf);
-
-impl Assets {
-    fn with(name: &str, module: &str, source: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-before-frame-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-        ));
-        let scripts = root.join("scripts");
-        std::fs::create_dir_all(&scripts).expect("a scratch script directory");
-        std::fs::write(scripts.join(module), source).expect("the script is written");
-        Assets(root)
-    }
-
-    fn rewrite(&self, module: &str, source: &str) {
-        std::fs::write(self.0.join("scripts").join(module), source)
-            .expect("the script is rewritten");
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Assets {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The engine's activation.
-fn activation(runtime: &Runtime) -> Arc<Activation> {
-    runtime
-        .resources
-        .get::<Arc<Activation>>()
-        .cloned()
-        .expect("the bootstrap publishes the engine's activation")
-}
-
-fn tool_engine() -> EngineCore<Tool> {
-    let mut engine = EngineCore::<Tool>::new();
-    engine.bootstrap(Tool, Runtime::new());
-    engine
-}
-
 /// What the tool asks of its scripts on a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ask {
-    /// Nothing: they stay as they are.
-    Nothing,
     /// Play: switched on, in `before_frame`.
     Play,
     /// Stop: switched off, in `before_frame`.
@@ -150,32 +80,22 @@ enum Ask {
     PlayLate,
 }
 
-fn request(engine: &EngineCore<Tool>, on: bool) {
-    let activation = activation(engine.runtime());
-    if on {
-        activation.activate(SCRIPT)
-    } else {
-        activation.deactivate(SCRIPT)
-    }
-    .expect("a known family");
-}
-
 /// One frame in the editor's order, the tool asking `ask` of its scripts
 /// where the editor would.
-fn frame(engine: &mut EngineCore<Tool>, ask: Ask) {
+fn frame_asking(engine: &mut EngineCore<App>, ask: Ask) {
     let runtime = Arc::clone(engine.runtime());
     let inputs = engine.drain_inputs();
     // The app's `before_frame`.
     match ask {
-        Ask::Play => request(engine, true),
-        Ask::Stop => request(engine, false),
-        Ask::Nothing | Ask::PlayLate => {}
+        Ask::Play => switch_scripts(&runtime, true),
+        Ask::Stop => switch_scripts(&runtime, false),
+        Ask::PlayLate => {}
     }
     engine.run_app_update(&inputs);
     let presents = engine.begin_render_frame(&runtime);
     // The app's `before_agents`.
     if ask == Ask::PlayLate {
-        request(engine, true);
+        switch_scripts(&runtime, true);
     }
     engine.run_scheduler(&runtime);
     engine.end_render_frame(presents);
@@ -184,63 +104,8 @@ fn frame(engine: &mut EngineCore<Tool>, ask: Ask) {
     std::thread::sleep(Duration::from_millis(10));
 }
 
-fn frames(engine: &mut EngineCore<Tool>, count: usize) {
-    for _ in 0..count {
-        frame(engine, Ask::Nothing);
-    }
-}
-
-fn frames_until(
-    engine: &mut EngineCore<Tool>,
-    what: &str,
-    mut done: impl FnMut(&mut EngineCore<Tool>) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        frame(engine, Ask::Nothing);
-        if done(engine) {
-            return;
-        }
-    }
-    panic!("timed out waiting for {what}");
-}
-
-fn registered(engine: &mut EngineCore<Tool>, name: &str) -> bool {
-    engine
-        .game_world_mut()
-        .is_some_and(|world| world.inner_world().components().key_named(name).is_some())
-}
-
-/// Spawns an entity running `behavior`, attached while the scripts are off.
-fn spawn_with(engine: &mut EngineCore<Tool>, behavior: &str) -> EntityId {
-    let world = engine.game_world_mut().expect("bootstrapped");
-    let entity = world.spawn(Transform::identity());
-    world
-        .add_declared_component(entity, behavior, &[])
-        .expect("the behavior is registered while the scripts are off");
-    entity
-}
-
-/// Field `field` of `entity`'s `behavior` row, as the World holds it.
-fn int(
-    engine: &mut EngineCore<Tool>,
-    entity: EntityId,
-    behavior: &str,
-    field: &str,
-) -> Option<i64> {
-    let world = engine.game_world_mut()?.inner_world();
-    let key = world.components().key_named(behavior)?;
-    world
-        .declared_row(entity, key)?
-        .into_iter()
-        .find_map(|(name, value)| match (name.as_str(), value) {
-            (name, ScriptValue::Int(value)) if name == field => Some(value),
-            _ => None,
-        })
-}
-
 /// Event `name`, raised by the engine for `target` on its event channel.
-fn engine_raises(engine: &EngineCore<Tool>, target: EntityId, name: &str) {
+fn engine_raises(engine: &EngineCore<App>, target: EntityId, name: &str) {
     engine
         .runtime()
         .resources
@@ -251,7 +116,7 @@ fn engine_raises(engine: &EngineCore<Tool>, target: EntityId, name: &str) {
 
 /// What waits for the guards: the scripting world's mail and what the
 /// engine's channel still holds.
-fn waiting(engine: &EngineCore<Tool>) -> usize {
+fn waiting(engine: &EngineCore<App>) -> usize {
     let runtime = engine.runtime();
     let mail = runtime
         .services
@@ -274,10 +139,10 @@ fn waiting(engine: &EngineCore<Tool>) -> usize {
 /// once and its count is written back.
 #[test]
 fn play_asked_in_before_frame_plays_the_whole_frame() {
-    let assets = Assets::with("whole-frame", "counter.erg", COUNTS_OLD);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Counter` to register", |engine| {
+    let project = Scratch::with_scripts("whole-frame", &[("counter.erg", COUNTS_OLD)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Counter` to register", |engine| {
         registered(engine, "Counter")
     });
     let counter = spawn_with(&mut engine, "Counter");
@@ -288,7 +153,7 @@ fn play_asked_in_before_frame_plays_the_whole_frame() {
         "the premise: nothing ran while the scripts were off"
     );
 
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
 
     assert_eq!(
         int(&mut engine, counter, "Counter", "older"),
@@ -303,27 +168,27 @@ fn play_asked_in_before_frame_plays_the_whole_frame() {
 /// and the next frame plays whole.
 #[test]
 fn play_asked_after_the_boundary_counts_from_the_next_frame() {
-    let assets = Assets::with("late-ask", "counter.erg", COUNTS_OLD);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Counter` to register", |engine| {
+    let project = Scratch::with_scripts("late-ask", &[("counter.erg", COUNTS_OLD)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Counter` to register", |engine| {
         registered(engine, "Counter")
     });
     let counter = spawn_with(&mut engine, "Counter");
     frames(&mut engine, 3);
 
-    frame(&mut engine, Ask::PlayLate);
+    frame_asking(&mut engine, Ask::PlayLate);
     assert_eq!(
         int(&mut engine, counter, "Counter", "older"),
         Some(0),
         "the frame the request came late on stays off"
     );
     assert!(
-        !activation(engine.runtime()).is_active(SCRIPT),
+        !resource::<Arc<Activation>>(engine.runtime()).is_active(SCRIPT),
         "the request is not in force before the next boundary"
     );
 
-    frame(&mut engine, Ask::Nothing);
+    frame(&mut engine);
     assert_eq!(
         int(&mut engine, counter, "Counter", "older"),
         Some(1),
@@ -337,25 +202,25 @@ fn play_asked_after_the_boundary_counts_from_the_next_frame() {
 /// runs, and the old hit does not reach it.
 #[test]
 fn the_last_sessions_mail_does_not_reach_the_first_frame_of_the_next() {
-    let assets = Assets::with("old-mail", "guard.erg", HEARING);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Guard` to register", |engine| {
+    let project = Scratch::with_scripts("old-mail", &[("guard.erg", HEARING)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Guard` to register", |engine| {
         registered(engine, "Guard")
     });
     let guard = spawn_with(&mut engine, "Guard");
 
     // A first session, until the guard has heard one hit.
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     frames(&mut engine, 2);
     engine_raises(&engine, guard, "Damaged");
-    frames_until(&mut engine, "the guard to hear a hit", |engine| {
+    until(&mut engine, "the guard to hear a hit", |engine| {
         int(engine, guard, "Guard", "hits") == Some(1)
     });
 
     // A hit raised after the last played frame; Stop.
     engine_raises(&engine, guard, "Damaged");
-    frame(&mut engine, Ask::Stop);
+    frame_asking(&mut engine, Ask::Stop);
     frames(&mut engine, 2);
     assert_eq!(
         waiting(&engine),
@@ -364,7 +229,7 @@ fn the_last_sessions_mail_does_not_reach_the_first_frame_of_the_next() {
     );
 
     // Play again.
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     frames(&mut engine, 9);
 
     assert_eq!(
@@ -380,29 +245,29 @@ fn the_last_sessions_mail_does_not_reach_the_first_frame_of_the_next() {
 /// its end — must be heard.
 #[test]
 fn an_engine_event_of_the_first_frame_of_a_second_session_is_delivered() {
-    let assets = Assets::with("first-frame-event", "sentry.erg", SENTRY);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Sentry` to register", |engine| {
+    let project = Scratch::with_scripts("first-frame-event", &[("sentry.erg", SENTRY)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Sentry` to register", |engine| {
         registered(engine, "Sentry")
     });
     let sentry = spawn_with(&mut engine, "Sentry");
 
     // A first session, until the sentry has heard one alarm; then Stop.
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     frames(&mut engine, 2);
     engine_raises(&engine, sentry, "Alarmed");
-    frames_until(&mut engine, "the sentry to hear an alarm", |engine| {
+    until(&mut engine, "the sentry to hear an alarm", |engine| {
         int(engine, sentry, "Sentry", "hits") == Some(1)
     });
-    frame(&mut engine, Ask::Stop);
+    frame_asking(&mut engine, Ask::Stop);
     frames(&mut engine, 2);
 
     // Play: the first frame of the new session raises an alarm.
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     engine_raises(&engine, sentry, "Alarmed");
 
-    frames_until(
+    until(
         &mut engine,
         "the sentry to hear the alarm of the session's first frame",
         |engine| int(engine, sentry, "Sentry", "hits") == Some(2),
@@ -413,42 +278,39 @@ fn an_engine_event_of_the_first_frame_of_a_second_session_is_delivered() {
 /// frame of Play runs** — never the version the author replaced.
 #[test]
 fn a_module_recompiled_while_editing_runs_from_the_first_frame_of_play() {
-    let assets = Assets::with("edited-while-off", "counter.erg", COUNTS_OLD);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Counter` to register", |engine| {
+    let project = Scratch::with_scripts("edited-while-off", &[("counter.erg", COUNTS_OLD)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Counter` to register", |engine| {
         registered(engine, "Counter")
     });
     let counter = spawn_with(&mut engine, "Counter");
 
     // A first session, until the old version has counted.
-    frame(&mut engine, Ask::Play);
-    frames_until(&mut engine, "the old version to count", |engine| {
+    frame_asking(&mut engine, Ask::Play);
+    until(&mut engine, "the old version to count", |engine| {
         int(engine, counter, "Counter", "older").is_some_and(|old| old >= 2)
     });
-    frame(&mut engine, Ask::Stop);
+    frame_asking(&mut engine, Ask::Stop);
     frames(&mut engine, 2);
     let old_at_stop = int(&mut engine, counter, "Counter", "older");
 
     // Edited while the scripts are off: recompiled and handed over, as a
     // save is — the mount lands a few frames later.
-    assets.rewrite("counter.erg", COUNTS_NEW);
-    let ticket = khora_sdk::scripts::mount(engine.runtime(), assets.path())
-        .expect("the root files a compile");
-    let mut landed = None;
-    frames_until(&mut engine, "the mount to land", |engine| {
-        landed = khora_sdk::scripts::outcome(engine.runtime(), ticket);
-        landed.is_some()
-    });
-    assert_eq!(landed, Some(Ok(1)), "the edited module compiled");
+    project.write_script("counter.erg", COUNTS_NEW);
+    assert_eq!(
+        mount_landed(&mut engine, &project.assets()),
+        1,
+        "the edited module compiled"
+    );
 
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     assert_eq!(
         int(&mut engine, counter, "Counter", "newer"),
         Some(1),
         "the first frame of Play ran the new version"
     );
-    frames_until(&mut engine, "the new version to count", |engine| {
+    until(&mut engine, "the new version to count", |engine| {
         int(engine, counter, "Counter", "newer").is_some_and(|new| new >= 2)
     });
 
@@ -465,10 +327,10 @@ fn a_module_recompiled_while_editing_runs_from_the_first_frame_of_play() {
 /// hears it.
 #[test]
 fn mail_sent_to_a_family_while_it_is_off_is_not_delivered() {
-    let assets = Assets::with("mail-while-off", "guard.erg", HEARING);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Guard` to register", |engine| {
+    let project = Scratch::with_scripts("mail-while-off", &[("guard.erg", HEARING)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Guard` to register", |engine| {
         registered(engine, "Guard")
     });
     let guard = spawn_with(&mut engine, "Guard");
@@ -477,7 +339,7 @@ fn mail_sent_to_a_family_while_it_is_off_is_not_delivered() {
     frames(&mut engine, 2);
     assert_eq!(waiting(&engine), 0, "dropped while the scripts are off");
 
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     frames(&mut engine, 9);
 
     assert_eq!(
@@ -495,10 +357,10 @@ fn mail_sent_to_a_family_while_it_is_off_is_not_delivered() {
 /// earlier.
 #[test]
 fn mail_sent_in_the_last_frame_before_play_is_not_delivered() {
-    let assets = Assets::with("mail-before-play", "guard.erg", HEARING);
-    let mut engine = tool_engine();
-    khora_sdk::scripts::mount(engine.runtime(), assets.path());
-    frames_until(&mut engine, "`Guard` to register", |engine| {
+    let project = Scratch::with_scripts("mail-before-play", &[("guard.erg", HEARING)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    khora_sdk::scripts::mount(engine.runtime(), &project.assets());
+    until(&mut engine, "`Guard` to register", |engine| {
         registered(engine, "Guard")
     });
     let guard = spawn_with(&mut engine, "Guard");
@@ -506,7 +368,7 @@ fn mail_sent_in_the_last_frame_before_play_is_not_delivered() {
 
     // Raised while the scripts are off, in the frame before Play.
     engine_raises(&engine, guard, "Damaged");
-    frame(&mut engine, Ask::Play);
+    frame_asking(&mut engine, Ask::Play);
     frames(&mut engine, 9);
 
     assert_eq!(

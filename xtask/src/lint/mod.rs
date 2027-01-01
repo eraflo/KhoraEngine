@@ -34,6 +34,7 @@ pub mod scope;
 pub mod structs;
 pub mod summaries;
 pub mod tree;
+pub mod unused;
 
 pub use allowlist::*;
 pub use boundaries::*;
@@ -53,3 +54,4 @@ pub use scope::*;
 pub use structs::*;
 pub use summaries::*;
 pub use tree::*;
+pub use unused::*;

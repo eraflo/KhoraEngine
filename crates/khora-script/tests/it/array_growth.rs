@@ -22,124 +22,11 @@
 //! semantics); `RemoveAt` shifts the elements after the index down by one,
 //! and an index outside the array faults, naming the index and the length.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::arena::Object;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Suspension, Value};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host};
-
-/// Text no literal below spells, so a string holding it was built running.
-#[ergon_fn(name = "ArrayGrowthTail")]
-fn array_growth_tail() -> String {
-    "bcd".to_owned()
-}
-
-/// The entity a behavior's instance belongs to.
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
+use crate::support::{
+    assert_outcomes, build, call, finish, instance, next_frame, run_text, start_member,
 };
-
-/// Compiles `source`, which must check and compile without an error.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Puts other objects at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for n in 0..4 {
-        host.arena
-            .alloc(Object::Array(vec![Value::Int(-1); n + 1]))
-            .expect("the arena has room");
-        host.arena
-            .alloc(Object::Str("other".to_owned()))
-            .expect("the arena has room");
-    }
-}
-
-/// Ends the frame as the lane does and fills the next one with other objects.
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-    occupy(host);
-}
-
-/// Runs `machine` to completion on `host`, a frame per suspension.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => next_frame(host),
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-/// Runs the free function `function` of `program` with `args`.
-fn run(program: &Program, function: &str, args: &[Value]) -> Result<Value, Fault> {
-    let machine = Machine::new(program, function, args)
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    finish(machine, program, &mut Host::new())
-}
-
-/// The text `function` returns.
-fn run_text(program: &Program, function: &str) -> Result<String, String> {
-    let mut machine = Machine::new(program, function, &[])
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    let mut host = Host::new();
-    match machine.run(program, &mut host, u64::MAX) {
-        Run::Completed => machine
-            .resolve_str(machine.result(), program, &host)
-            .map(str::to_owned)
-            .map_err(|fault| format!("{fault:?}")),
-        other => Err(format!("{other:?}")),
-    }
-}
-
-/// A fresh instance of `Guard`, created as the engine creates one.
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
-
-fn machine_for(program: &Program, member: &str, args: &[Value], host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, args).expect("the member exists")
-}
-
-/// Runs `member` with `args` on the guard `host` holds, then ends the frame.
-fn call(program: &Program, member: &str, args: &[Value], host: &mut Host) -> Result<Value, Fault> {
-    let machine = machine_for(program, member, args, host);
-    let result = finish(machine, program, host);
-    next_frame(host);
-    result
-}
-
-/// Runs every `(function, expected)` of `program`, naming each that differs.
-fn expect_all(program: &Program, cases: &[(&str, Result<Value, Fault>)]) {
-    let wrong: Vec<String> = cases
-        .iter()
-        .filter_map(|(function, wanted)| {
-            let got = run(program, function, &[]);
-            (got != *wanted).then(|| format!("`{function}`: expected {wanted:?}, got {got:?}"))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
+use khora_script::vm::{Fault, Program, Run, Suspension, Value};
+use khora_script::Host;
 
 // ─── On a local and through a path ──────────────────────────────────────────
 
@@ -211,21 +98,21 @@ fn push_appends_and_remove_at_shifts() {
              return seen[0] + seen[1] + seen[2] + seen.Length;
          }",
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Local", Ok(Value::Int(3245))),
-            ("FromEmpty", Ok(Value::Int(17))),
-            ("ToEmpty", Ok(Value::Int(0))),
-            ("Last", Ok(Value::Int(22))),
-            ("Element", Ok(Value::Int(230))),
-            ("Indexed", Ok(Value::Int(51))),
-            ("StructField", Ok(Value::Int(15))),
-            ("Nested", Ok(Value::Int(2629))),
-            ("Structs", Ok(Value::Int(14))),
-            ("Argument", Ok(Value::Int(12))),
-            ("InLoop", Ok(Value::Int(416))),
-            ("InForeach", Ok(Value::Int(63))),
+            ("Local", &[], Ok(Value::Int(3245))),
+            ("FromEmpty", &[], Ok(Value::Int(17))),
+            ("ToEmpty", &[], Ok(Value::Int(0))),
+            ("Last", &[], Ok(Value::Int(22))),
+            ("Element", &[], Ok(Value::Int(230))),
+            ("Indexed", &[], Ok(Value::Int(51))),
+            ("StructField", &[], Ok(Value::Int(15))),
+            ("Nested", &[], Ok(Value::Int(2629))),
+            ("Structs", &[], Ok(Value::Int(14))),
+            ("Argument", &[], Ok(Value::Int(12))),
+            ("InLoop", &[], Ok(Value::Int(416))),
+            ("InForeach", &[], Ok(Value::Int(63))),
         ],
     );
 
@@ -233,13 +120,13 @@ fn push_appends_and_remove_at_shifts() {
         r#"fn string Names() {
                string[] names = [];
                names.Push("a");
-               names.Push("b" + ArrayGrowthTail());
+               names.Push("b" + TextTail());
                names.Push("c");
                names.RemoveAt(0);
                return names[0] + names[1];
            }"#,
     );
-    assert_eq!(run_text(&text, "Names"), Ok("bbcdc".to_owned()));
+    assert_eq!(run_text(&text, "Names", &[]), "bbcdc");
 }
 
 // ─── On a behavior field ────────────────────────────────────────────────────
@@ -261,7 +148,7 @@ const GUARD: &str = r#"struct Loot { int value; }
                            void Grow(int v) { grid[1].Push(v); }
                            void Pack(int v) { bag.items.Push(Loot { value: v }); bag.count += 1; }
                            void Unpack() { bag.items.RemoveAt(0); }
-                           void Name() { names.Push("b" + ArrayGrowthTail()); }
+                           void Name() { names.Push("b" + TextTail()); }
                            int Ids() { return ids.Length * 1000 + ids[0] * 100 + ids[1] * 10 + ids[ids.Length - 1]; }
                            int Grid() { return grid[1].Length * 100 + grid[1][1] * 10 + grid[0].Length; }
                            int Bagged() { return bag.items.Length * 100 + bag.items[0].value * 10 + bag.count; }
@@ -276,7 +163,7 @@ const GUARD: &str = r#"struct Loot { int value; }
 #[test]
 fn a_field_grown_and_shrunk_keeps_what_was_done_to_it() {
     let program = build(GUARD);
-    let mut host = instance(&program);
+    let mut host = instance(&program, "Guard");
     let steps: [(&str, &[Value]); 9] = [
         ("Append", &[Value::Int(3)]),
         ("Append", &[Value::Int(4)]),
@@ -289,10 +176,10 @@ fn a_field_grown_and_shrunk_keeps_what_was_done_to_it() {
         ("Walk", &[Value::Int(8)]),
     ];
     for (member, args) in steps {
-        call(&program, member, args, &mut host)
+        call(&program, "Guard", member, args, &mut host)
             .unwrap_or_else(|fault| panic!("`{member}{args:?}` faulted: {fault:?}"));
     }
-    call(&program, "Name", &[], &mut host).expect("`Name` runs");
+    call(&program, "Guard", "Name", &[], &mut host).expect("`Name` runs");
 
     let reads = [
         ("Ids", Value::Int(3234)),
@@ -304,7 +191,7 @@ fn a_field_grown_and_shrunk_keeps_what_was_done_to_it() {
     let wrong: Vec<String> = reads
         .iter()
         .filter_map(|(member, wanted)| {
-            let got = call(&program, member, &[], &mut host);
+            let got = call(&program, "Guard", member, &[], &mut host);
             (got.as_ref() != Ok(wanted))
                 .then(|| format!("`{member}`: expected {wanted:?}, got {got:?}"))
         })
@@ -330,15 +217,15 @@ fn push_copies_an_object_it_is_given() {
          fn int Struct() { Loot[] items = []; Loot l = Loot { value: 1 }; items.Push(l); l.value = 9; return items[0].value; }
          fn int StructBack() { Loot[] items = []; Loot l = Loot { value: 1 }; items.Push(l); items[0].value = 9; return l.value; }",
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Row", Ok(Value::Int(19))),
-            ("Back", Ok(Value::Int(1))),
-            ("Twice", Ok(Value::Int(1))),
-            ("Itself", Ok(Value::Int(12))),
-            ("Struct", Ok(Value::Int(1))),
-            ("StructBack", Ok(Value::Int(1))),
+            ("Row", &[], Ok(Value::Int(19))),
+            ("Back", &[], Ok(Value::Int(1))),
+            ("Twice", &[], Ok(Value::Int(1))),
+            ("Itself", &[], Ok(Value::Int(12))),
+            ("Struct", &[], Ok(Value::Int(1))),
+            ("StructBack", &[], Ok(Value::Int(1))),
         ],
     );
 
@@ -351,15 +238,15 @@ fn push_copies_an_object_it_is_given() {
              int First() { return rows[0][0] * 10 + route[0]; }
          }",
     );
-    let mut host = instance(&program);
+    let mut host = instance(&program, "Guard");
     assert_eq!(
-        call(&program, "Probe", &[], &mut host),
+        call(&program, "Guard", "Probe", &[], &mut host),
         Ok(Value::Int(1)),
         "a field pushed onto a local is a copy of the field"
     );
-    call(&program, "Keep", &[], &mut host).expect("`Keep` runs");
+    call(&program, "Guard", "Keep", &[], &mut host).expect("`Keep` runs");
     assert_eq!(
-        call(&program, "First", &[], &mut host),
+        call(&program, "Guard", "First", &[], &mut host),
         Ok(Value::Int(51)),
         "the field keeps the row as it was pushed, and `route` as it was"
     );
@@ -381,32 +268,50 @@ fn remove_at_out_of_range_faults() {
          fn int Element() { int[][] grid = [[1]]; grid[0].RemoveAt(1); return 0; }
          fn int PushThrough() { int[][] grid = [[1]]; grid[3].Push(1); return 0; }",
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Past", Err(Fault::IndexOutOfRange { index: 5, len: 1 })),
-            ("AtLength", Err(Fault::IndexOutOfRange { index: 2, len: 2 })),
+            (
+                "Past",
+                &[],
+                Err(Fault::IndexOutOfRange { index: 5, len: 1 }),
+            ),
+            (
+                "AtLength",
+                &[],
+                Err(Fault::IndexOutOfRange { index: 2, len: 2 }),
+            ),
             (
                 "Negative",
+                &[],
                 Err(Fault::IndexOutOfRange { index: -1, len: 1 }),
             ),
-            ("Empty", Err(Fault::IndexOutOfRange { index: 0, len: 0 })),
-            ("Element", Err(Fault::IndexOutOfRange { index: 1, len: 1 })),
+            (
+                "Empty",
+                &[],
+                Err(Fault::IndexOutOfRange { index: 0, len: 0 }),
+            ),
+            (
+                "Element",
+                &[],
+                Err(Fault::IndexOutOfRange { index: 1, len: 1 }),
+            ),
             (
                 "PushThrough",
+                &[],
                 Err(Fault::IndexOutOfRange { index: 3, len: 1 }),
             ),
         ],
     );
 
     let program = build(GUARD);
-    let mut host = instance(&program);
+    let mut host = instance(&program, "Guard");
     assert_eq!(
-        call(&program, "Drop", &[Value::Int(5)], &mut host),
+        call(&program, "Guard", "Drop", &[Value::Int(5)], &mut host),
         Err(Fault::IndexOutOfRange { index: 5, len: 2 })
     );
     assert_eq!(
-        call(&program, "Ids", &[], &mut host),
+        call(&program, "Guard", "Ids", &[], &mut host),
         Ok(Value::Int(2122)),
         "the faulted removal left the field as it was"
     );
@@ -433,12 +338,12 @@ const WAITER: &str = r#"behavior Guard {
 
 /// The guard's `ids`, element by element.
 fn ids(program: &Program, host: &mut Host) -> Vec<Result<Value, Fault>> {
-    let count = match call(program, "Count", &[], host) {
+    let count = match call(program, "Guard", "Count", &[], host) {
         Ok(Value::Int(n)) => n,
         other => panic!("`Count` returned {other:?}"),
     };
     (0..count)
-        .map(|i| call(program, "At", &[Value::Int(i)], host))
+        .map(|i| call(program, "Guard", "At", &[Value::Int(i)], host))
         .collect()
 }
 
@@ -454,16 +359,16 @@ fn an_argument_that_waits_keeps_a_write_made_meanwhile() {
     let cases: [(&str, &[i64]); 2] = [("Grow", &[5, 2, 3, 7]), ("Shrink", &[5, 3])];
     let mut wrong = Vec::new();
     for (member, wanted) in cases {
-        let mut host = instance(&program);
-        let mut machine = machine_for(&program, member, &[], &host);
+        let mut host = instance(&program, "Guard");
+        let mut machine = start_member(&program, "Guard", member, &[], &host);
         assert_eq!(
             machine.run(&program, &mut host, u64::MAX),
             Run::Suspended(Suspension::Awaiting),
             "`{member}` stops at the await in its argument"
         );
         next_frame(&mut host);
-        call(&program, "Poke", &[], &mut host).expect("the other write runs");
-        finish(machine, &program, &mut host).expect("the body finishes");
+        call(&program, "Guard", "Poke", &[], &mut host).expect("the other write runs");
+        finish(&mut machine, &program, &mut host).expect("the body finishes");
         next_frame(&mut host);
 
         let want: Vec<Result<Value, Fault>> = wanted.iter().map(|n| Ok(Value::Int(*n))).collect();
@@ -474,10 +379,10 @@ fn an_argument_that_waits_keeps_a_write_made_meanwhile() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 
-    let mut host = instance(&program);
-    let local = machine_for(&program, "Local", &[], &host);
+    let mut host = instance(&program, "Guard");
+    let mut local = start_member(&program, "Guard", "Local", &[], &host);
     assert_eq!(
-        finish(local, &program, &mut host),
+        finish(&mut local, &program, &mut host),
         Ok(Value::Int(217)),
         "[1, 2] pushed 7 is [1, 2, 7]; removing index 1 leaves [1, 7]"
     );

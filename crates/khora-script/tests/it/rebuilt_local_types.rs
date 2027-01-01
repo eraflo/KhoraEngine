@@ -19,33 +19,9 @@
 //! again. A value the new local cannot hold must not be carried — and a value
 //! it *can* hold must not force a restart, which runs those statements twice.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::PendingBody;
-use khora_script::arena::Persisted;
-use khora_script::vm::{resume, Fault, ResumeTier, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use crate::support::{build, int_fields, resumed};
+use khora_script::vm::ResumeTier;
+use khora_script::Program;
 
 /// `Guard` with `attack` as its member `Attack`.
 fn guard(attack: &str) -> Program {
@@ -59,64 +35,15 @@ fn guard(attack: &str) -> Program {
     ))
 }
 
-/// Runs `machine` to the end, every `await` treated as elapsed.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
-/// What a resume did: its tier, how the body ended, and `(starts, landed,
-/// extra)` afterwards.
-#[derive(Debug)]
-struct Resumed {
-    tier: ResumeTier,
-    outcome: Result<Value, Fault>,
-    fields: [Option<i64>; 3],
-}
-
 /// Runs `Attack` of `original` to its `await`, freezes it, and resumes it into
-/// `edited` on the same instance.
-fn resumed(original: &str, edited: &str) -> Resumed {
-    let original = guard(original);
+/// `edited` on the same instance: the tier, and `(starts, landed, extra)` once
+/// it finished.
+fn attack_resumed(original: &str, edited: &str) -> (ResumeTier, [Option<i64>; 3]) {
     let edited = guard(edited);
-
-    let mut host = Host::new()
-        .with_fields(fresh_store(&original, "Guard"))
-        .for_entity(SUBJECT);
-
-    let mut machine = Machine::new(&original, "Guard.Attack", &[]).expect("the member");
-    assert_eq!(
-        machine.run(&original, &mut host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    let frozen = machine
-        .freeze(&original, PendingBody::Sequence)
-        .expect("a machine of this program freezes");
-
-    let (machine, tier) = resume(&frozen, original.fingerprint(), &edited)
-        .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
-    let mut host = Host::new()
-        .with_fields(host.fields.clone())
-        .for_entity(SUBJECT);
-    let outcome = finish(machine, &edited, &mut host);
-
-    let layout = edited.layout("Guard").expect("a layout");
-    let field = |name: &str| match host.fields.get(layout.slot_of(name)?) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    };
-    Resumed {
-        tier,
-        outcome,
-        fields: [field("starts"), field("landed"), field("extra")],
-    }
+    let attack = resumed(&guard(original), &edited, "Guard.Attack", &[]);
+    let names = ["starts", "landed", "extra"];
+    let fields = int_fields(&edited, "Guard", names, &attack.host);
+    (attack.tier, fields)
 }
 
 /// `var b = maybe` holds the `null` of an `int?` — a value it can hold. An
@@ -127,7 +54,7 @@ fn resumed(original: &str, edited: &str) -> Resumed {
 /// `null`, so the body restarts — `Restarted`, `starts == 2`.
 #[test]
 fn a_var_holding_null_is_carried_into_the_same_var() {
-    let resumed = resumed(
+    let (tier, fields) = attack_resumed(
         "async void Attack() {
              starts += 1;
              int? maybe = null;
@@ -145,11 +72,11 @@ fn a_var_holding_null_is_carried_into_the_same_var() {
          }",
     );
 
-    assert_eq!(resumed.tier, ResumeTier::Rebuilt, "{resumed:?}");
+    assert_eq!(tier, ResumeTier::Rebuilt, "{fields:?}");
     assert_eq!(
-        resumed.fields,
+        fields,
         [Some(1), Some(41), Some(1)],
-        "(starts, landed, extra): {resumed:?}"
+        "(starts, landed, extra)"
     );
 }
 
@@ -161,7 +88,7 @@ fn a_var_holding_null_is_carried_into_the_same_var() {
 /// `int`, and the body restarts — `Restarted`, `starts == 2`.
 #[test]
 fn a_local_declared_without_a_value_does_not_force_a_restart() {
-    let resumed = resumed(
+    let (tier, fields) = attack_resumed(
         "async void Attack() {
              starts += 1;
              int count;
@@ -179,11 +106,11 @@ fn a_local_declared_without_a_value_does_not_force_a_restart() {
          }",
     );
 
-    assert_eq!(resumed.tier, ResumeTier::Rebuilt, "{resumed:?}");
+    assert_eq!(tier, ResumeTier::Rebuilt, "{fields:?}");
     assert_eq!(
-        resumed.fields,
+        fields,
         [Some(1), Some(3), Some(1)],
-        "(starts, landed, extra): {resumed:?}"
+        "(starts, landed, extra)"
     );
 }
 
@@ -196,7 +123,7 @@ fn a_local_declared_without_a_value_does_not_force_a_restart() {
 /// "bool", found: "Entity" }`.
 #[test]
 fn a_var_whose_type_changed_is_not_carried() {
-    let resumed = resumed(
+    let (tier, fields) = attack_resumed(
         "async void Attack() {
              starts += 1;
              var hit = this;
@@ -211,6 +138,5 @@ fn a_var_whose_type_changed_is_not_carried() {
          }",
     );
 
-    assert!(resumed.outcome.is_ok(), "{resumed:?}");
-    assert_eq!(resumed.fields[1], Some(2), "landed: {resumed:?}");
+    assert_eq!(fields[1], Some(2), "landed, resumed {tier:?}");
 }

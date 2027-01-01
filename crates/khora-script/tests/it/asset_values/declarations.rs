@@ -16,13 +16,15 @@
 //! struct's, a local, a parameter, a return — and the two refusals, a bare
 //! asset field and a struct named like a kind.
 
+use crate::support::{
+    build, compile_modules, compile_source, errors, fresh_store, listed, refused_at, run,
+};
 use khora_core::asset::AssetKind;
 use khora_core::script::{ErgonType, ScriptValue};
 use khora_script::arena::Persisted;
 use khora_script::vm::{DeclaredComponent, Program, Value};
 
-use super::{build, refused_at, run_fn, KINDS};
-use crate::support::fresh_store;
+use super::KINDS;
 
 fn kind_of(spelling: &str) -> AssetKind {
     AssetKind::from_ergon_name(spelling).unwrap_or_else(|| panic!("`{spelling}` is no asset kind"))
@@ -163,11 +165,7 @@ fn a_struct_field_and_an_array_field_of_assets_are_accepted() {
 fn an_asset_local_starts_null_and_a_bare_one_needs_a_value() {
     for kind in KINDS {
         let program = build(&format!("fn bool F() {{ {kind}? a; return a == null; }}"));
-        assert_eq!(
-            run_fn(&program, "F", &[]),
-            Value::Bool(true),
-            "`{kind}? a;`"
-        );
+        assert_eq!(run(&program, "F", &[]), Value::Bool(true), "`{kind}? a;`");
 
         refused_at(
             &format!("fn void F() {{ {kind} a; }}"),
@@ -243,26 +241,18 @@ fn a_component_refused_for_an_asset_name_leaves_asset_types_alone() {
         ("behavior Sound { int n; }", "struct Loot { Sound? s; }"),
     ] {
         let source = format!("{declaration}\n{user}");
-        let result = super::compile(&source);
-        let found = super::listed(&source, &result);
+        let result = compile_source(&source);
+        let found = listed(&source, errors(&result));
         assert_eq!(
             found.len(),
             1,
             "one error, the refusal:\n{source}\n{found:?}"
         );
 
-        let imported = khora_script::compile_module(
-            &khora_script::MemoryLoader::new()
-                .with("lib.erg", declaration)
-                .with("main.erg", format!("import \"lib.erg\";\n{user}")),
-            "main.erg",
-        );
-        let errors: Vec<&str> = imported
-            .diagnostics
-            .iter()
-            .filter(|d| d.is_error())
-            .map(|d| d.message.as_str())
-            .collect();
+        let main = format!("import \"lib.erg\";\n{user}");
+        let imported =
+            compile_modules(&[("lib.erg", declaration), ("main.erg", &main)], "main.erg");
+        let errors = errors(&imported);
         assert_eq!(
             errors.len(),
             1,

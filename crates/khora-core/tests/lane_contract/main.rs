@@ -31,7 +31,6 @@ mod give_back;
 mod guards;
 mod inputs;
 mod outputs;
-mod pass_device;
 mod pass_pipelines;
 mod passes;
 mod phases;

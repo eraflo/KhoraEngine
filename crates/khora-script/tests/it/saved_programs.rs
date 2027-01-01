@@ -15,10 +15,10 @@
 //! A compiled program's saved form: it reads back equal, and one missing a
 //! field is refused by name instead of read with a value nobody wrote.
 
+use crate::support::build_with_engine;
 use std::collections::BTreeSet;
 
 use khora_script::vm::Program;
-use khora_script::{compile_module, Diagnostic, MemoryLoader, ENGINE_COMPONENTS_MODULE};
 use serde_json::Value as Json;
 
 /// The engine module, as the mirror would serve it.
@@ -92,19 +92,6 @@ const RECORDS: &[&str] = &[
     "events.params",
 ];
 
-fn build() -> Program {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{SOURCE}"),
-        );
-    let result = compile_module(&loader, "main.erg");
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile: {errors:?}");
-    result.program.expect("a program with no errors")
-}
-
 /// Whether `key` names an enum's variant, not a field: `LoadConst`, `Scalar`.
 fn is_variant(key: &str) -> bool {
     key.starts_with(char::is_uppercase)
@@ -154,7 +141,7 @@ fn without(json: &Json, pointer: &str) -> (Json, String) {
 /// made of is taken out in turn, one at a time; only an `Option` may be absent.
 #[test]
 fn a_program_missing_a_field_is_refused() {
-    let written = build();
+    let written = build_with_engine(ENGINE, SOURCE);
     let whole = serde_json::to_value(&written).expect("a program serializes");
     let read: Program = serde_json::from_value(whole.clone()).expect("and reads back");
     assert_eq!(read, written);

@@ -31,6 +31,8 @@ use khora_data::scene::{
     NoLevels, NoStamps, OpenZone, SceneRecord, SleepSweep, ZoneOpening, ZoneSheet,
 };
 
+use super::sized;
+
 /// How many entities each world here holds.
 const ENTITIES: usize = 100_000;
 
@@ -38,7 +40,7 @@ const ENTITIES: usize = 100_000;
 fn world_of(count: usize) -> World {
     let zones: Vec<ZoneId> = (0..count).map(zone).collect();
     let mut world = World::new();
-    for index in 0..ENTITIES {
+    for index in 0..sized(ENTITIES) {
         world.set_active_zone(Some(zones[index % count]));
         let place = (Transform::identity(), GlobalTransform::identity());
         match index / count % 4 {
@@ -120,6 +122,7 @@ fn landing(c: &mut Criterion) {
     group.measurement_time(Duration::from_millis(200));
     for count in [1_000, 10_000] {
         group.bench_function(format!("{count} entities land"), |b| {
+            let count = sized(count);
             let level = level_of(count);
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
@@ -160,7 +163,7 @@ struct Trips {
 
 impl Trips {
     fn new() -> Self {
-        let file = write_scene_file(&level_of(10_000), &CompactEncoding).expect("writes");
+        let file = write_scene_file(&level_of(sized(10_000)), &CompactEncoding).expect("writes");
         Self {
             world: world_of(10),
             file: Arc::new(file),
@@ -215,7 +218,7 @@ impl Trips {
         let sweep = SleepSweep::of(world, vec![Arc::clone(&sheet)]);
         sweep.run();
         let start = Instant::now();
-        assert_eq!(sweep.give_back(world), 10_000);
+        assert_eq!(sweep.give_back(world), sized(10_000));
         spent.given_back += start.elapsed();
         self.sheet = Some(sheet);
         spent
@@ -254,7 +257,7 @@ fn sleeping(c: &mut Criterion) {
 
 /// Returns a game of 10,000 entities as saved, `zones` of them open sharing them out.
 fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
-    let file = write_scene_file(&level_of(10_000 / zones.max(1)), &CompactEncoding);
+    let file = write_scene_file(&level_of(sized(10_000) / zones.max(1)), &CompactEncoding);
     let file = Arc::new(file.expect("writes"));
     let level = AssetUUID::new_v5("levels/wood.kscene");
     let mut world = World::new();
@@ -285,7 +288,7 @@ fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
     }
     let own = (zones == 0).then_some((level, &*file));
     if own.is_some() {
-        let prepared = prepare(&mut world, level_of(10_000)).expect("prepares");
+        let prepared = prepare(&mut world, level_of(sized(10_000))).expect("prepares");
         prepared.commit(&mut world, Identity::Keep);
     }
     let zones = GameZones {
@@ -336,7 +339,7 @@ fn games(c: &mut Criterion) {
                     let start = Instant::now();
                     let applied = prepared.commit(&mut world, Identity::Keep);
                     spent += start.elapsed();
-                    assert!(applied.entities.len() > 9_000);
+                    assert!(applied.entities.len() > sized(9_000));
                 }
                 spent
             })

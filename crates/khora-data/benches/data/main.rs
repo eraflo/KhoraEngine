@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! The data layer's benchmarks, in one binary: queries, scene loads, game
-//! saves, the script commands' writes, the imprints of an edited stamp, and zones. One binary links the crate and criterion once,
-//! where one per benchmark linked them each time.
+//! saves, the script commands' writes, the imprints of an edited stamp, and
+//! zones. One binary links the crate and criterion once.
 
 mod crpecs;
 mod game_save;
@@ -25,6 +25,18 @@ mod scene_load;
 mod script_commands;
 mod stamp_follow;
 mod zones;
+
+/// Returns how many of `full` things a bench builds: all to measure, one in fifty to be tried.
+///
+/// Criterion runs a bench once, as a test, unless `cargo bench` starts it.
+fn sized(full: usize) -> usize {
+    let measured = std::env::args().any(|arg| arg == "--bench");
+    if measured {
+        full
+    } else {
+        full.div_ceil(50)
+    }
+}
 
 criterion::criterion_main!(
     crpecs::benches,

@@ -15,7 +15,7 @@
 //! The wait `FixedUpdate` is refused for: the `async` member it reaches first,
 //! level by level, each member's calls in the order written.
 
-use super::errors;
+use super::check_errors;
 
 /// How often each script is checked, for an answer that depends on chance.
 const TIMES: usize = 20;
@@ -28,7 +28,7 @@ fn always_waits_through(source: &str, members: &[&str]) {
         .map(|member| format!("`FixedUpdate` may not wait: it calls `{member}`, which is `async`"))
         .collect();
     for _ in 0..TIMES {
-        assert_eq!(errors(source), expected);
+        assert_eq!(check_errors(source), expected);
     }
 }
 

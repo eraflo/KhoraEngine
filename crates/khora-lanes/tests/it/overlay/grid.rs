@@ -25,10 +25,13 @@ use khora_core::math::Vec3;
 use khora_core::renderer::api::resource::TextureFormat;
 use khora_data::render::ResourceId;
 
+use khora_testkit::{FakeGpu, Start};
+
 use super::fixtures::{
-    assert_empty_pass, camera_block, floats, target, view_proj, Grid, Ledger, Scene, COLOR_VIEW,
-    DEPTH_VIEW, GRID_SHADER,
+    assert_empty_pass, camera_block, target, view_proj, Grid, Scene, COLOR_VIEW, DEPTH_VIEW,
+    GRID_SHADER,
 };
+use crate::gpu_checks::{floats, ranges_drawn};
 
 /// **The grid is drawn into the frame's target.** One frame: the slot holds
 /// the `GridPass`, writing the colour and reading the depth, closed from the
@@ -55,15 +58,24 @@ fn the_grid_is_drawn_into_the_frames_target() {
     assert_eq!(drawn.len(), 1, "one grid pass: {drawn:?}");
     let drawn = &drawn[0];
     assert_eq!(drawn.buffer, pass.command_buffer, "recorded through it");
-    assert_eq!(drawn.colors, [COLOR_VIEW], "into the frame's colour");
-    assert_eq!(drawn.depth, Some(DEPTH_VIEW), "against the frame's depth");
-    assert!(drawn.loads_color, "the scene's colour is kept");
-    assert!(
-        !drawn.clears_depth,
+    assert_eq!(drawn.color_views(), [COLOR_VIEW], "into the frame's colour");
+    assert_eq!(
+        drawn.depth_view(),
+        Some(DEPTH_VIEW),
+        "against the frame's depth"
+    );
+    assert_eq!(
+        drawn.colors[0].start,
+        Start::Load,
+        "the scene's colour is kept"
+    );
+    assert_eq!(
+        drawn.depth.map(|depth| depth.start),
+        Some(Start::Load),
         "the scene's depth is tested, not cleared"
     );
     assert_eq!(
-        drawn.draws,
+        ranges_drawn(drawn, false),
         [(0..6, 0..1)],
         "two triangles, no vertex buffer"
     );
@@ -167,7 +179,8 @@ fn a_frame_without_a_target_refuses_the_grid() {
 /// **A grid pass that cannot be closed is refused, and commits nothing.**
 #[test]
 fn an_encoder_that_does_not_finish_commits_no_grid() {
-    let mut grid = Grid::on(Ledger::unfinishable());
+    let mut grid = Grid::new();
+    grid.device = FakeGpu::unfinishable();
 
     let recorded = grid.record(&Scene::new());
 

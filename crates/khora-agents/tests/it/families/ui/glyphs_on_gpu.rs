@@ -30,8 +30,7 @@ use khora_data::ecs::{TickPhase, World};
 use khora_data::flow::{Flow, Selection, UiFlow};
 use khora_data::ui::{GlyphAtlas, UiText, UiTextLayout, UiTransform};
 use khora_infra::{ParleyShaper, SwashRasterizer};
-
-use crate::families::shadows::fixtures::SubmitLog;
+use khora_testkit::FakeGpu;
 
 /// **"Hello" in the built-in font is four mask glyphs in the R8 atlas.** One
 /// `PreExtract`, with Parley shaping, swash rasterising and a device that
@@ -56,7 +55,7 @@ fn hello_in_the_built_in_font_is_four_mask_glyphs_in_the_r8_atlas() {
     runtime.backends.insert(shaper);
     let rasterizer: Arc<dyn GlyphRasterizer> = Arc::new(SwashRasterizer::new());
     runtime.backends.insert(rasterizer);
-    let device: Arc<dyn GraphicsDevice> = Arc::new(SubmitLog::new());
+    let device: Arc<dyn GraphicsDevice> = Arc::new(FakeGpu::new());
     runtime.backends.insert(device);
     runtime.resources.insert(Arc::clone(&atlas));
 
@@ -124,7 +123,7 @@ fn hi_through_pre_extract_and_the_ui_flow_is_two_resident_glyphs() {
     runtime.backends.insert(shaper);
     let rasterizer: Arc<dyn GlyphRasterizer> = Arc::new(SwashRasterizer::new());
     runtime.backends.insert(rasterizer);
-    let device: Arc<dyn GraphicsDevice> = Arc::new(SubmitLog::new());
+    let device: Arc<dyn GraphicsDevice> = Arc::new(FakeGpu::new());
     runtime.backends.insert(device);
     runtime.resources.insert(Arc::clone(&atlas));
 

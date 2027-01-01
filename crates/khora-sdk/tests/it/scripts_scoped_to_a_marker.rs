@@ -16,21 +16,13 @@
 //! marked entity's behavior runs, and the DCC counts the scoped family as on.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use khora_sdk::khora_core::ecs::entity::EntityId;
-use khora_sdk::khora_core::script::ScriptValue;
+use crate::rig::{boot, boot_setting_up, frames, int, resource, until, App, Scratch};
 use khora_sdk::prelude::ecs::Transform;
-use khora_sdk::{
-    Activation, AgentId, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime,
-    WindowConfig,
-};
+use khora_sdk::{Activation, AgentId, EngineCore, Runtime};
 
 const SCRIPT: AgentId = khora_sdk::khora_core::script::SCRIPT;
-
-const MODULE: &str = "preview.erg";
 
 /// A marker, and a behavior counting its announcements in a field.
 const PREVIEW: &str = "component Preview {}
@@ -39,188 +31,69 @@ const PREVIEW: &str = "component Preview {}
                            void OnSpawn() { greeted += 1; }
                        }";
 
-/// What the tool's setup does with its scripts.
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Setup {
-    /// Scopes them to `Preview` and spawns two greeters, the first marked.
-    #[default]
-    ScopedGreeters,
-    /// Switches them off, as an editor does.
-    Off,
-}
-
-/// A tool built on the engine.
-#[derive(Default)]
-struct Tool {
-    setup: Setup,
-    /// The marked greeter and the unmarked one, once setup spawned them.
-    greeters: Option<(EntityId, EntityId)>,
-}
-
-impl PhaseProvider for Tool {}
-impl EngineApp for Tool {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Tool::default()
-    }
-    fn setup(&mut self, world: &mut GameWorld, runtime: &Runtime) {
-        let activation = activation_of(runtime);
-        match self.setup {
-            Setup::Off => activation
-                .deactivate(SCRIPT)
-                .expect("the scripting family is known at setup"),
-            Setup::ScopedGreeters => {
-                activation
-                    .scope(SCRIPT, "Preview")
-                    .expect("the scripting family is known at setup");
-                let marked = world.spawn(Transform::identity());
-                world
-                    .add_declared_component(marked, "Greeter", &[])
-                    .expect("the mounted scripts declare Greeter");
-                world
-                    .add_declared_component(marked, "Preview", &[])
-                    .expect("the mounted scripts declare Preview");
-                let outside = world.spawn(Transform::identity());
-                world
-                    .add_declared_component(outside, "Greeter", &[])
-                    .expect("the mounted scripts declare Greeter");
-                self.greeters = Some((marked, outside));
-            }
-        }
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
-/// The engine's `Activation`, as the bootstrap publishes it.
-fn activation_of(runtime: &Runtime) -> Arc<Activation> {
-    runtime
-        .resources
-        .get::<Arc<Activation>>()
-        .cloned()
-        .expect("the bootstrap publishes the engine's activation")
-}
-
-/// A headless engine running a tool set up as `setup`, its scripts mounted
-/// from `root`.
-fn tool_engine(setup: Setup, root: Option<&PathBuf>) -> EngineCore<Tool> {
-    let mut runtime = Runtime::new();
-    khora_sdk::scripts::install(&mut runtime);
-    if let Some(root) = root {
-        khora_sdk::scripts::mount(&runtime, root);
-    }
-    let mut engine = EngineCore::<Tool>::new();
-    engine.bootstrap(
-        Tool {
-            setup,
-            greeters: None,
-        },
-        runtime,
-    );
-    engine
-}
-
-/// Ticks until `done` holds, or panics after a few seconds with `what`.
-fn tick_until(
-    engine: &mut EngineCore<Tool>,
-    what: &str,
-    mut done: impl FnMut(&mut EngineCore<Tool>) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        engine.tick();
-        if done(engine) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("timed out waiting for {what}");
-}
-
-/// A fresh directory holding `assets/scripts/preview.erg`.
-fn assets_with_preview() -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "khora-sdk-scoped-scripts-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos())
-    ));
-    let scripts = root.join("scripts");
-    std::fs::create_dir_all(&scripts).expect("a scratch script directory");
-    std::fs::write(scripts.join(MODULE), PREVIEW).expect("the script is written");
-    root
-}
-
-/// The `greeted` field of `entity`'s `Greeter` row, if it holds one.
-fn greeted(engine: &mut EngineCore<Tool>, entity: EntityId) -> Option<ScriptValue> {
-    let world = engine.game_world_mut()?.inner_world();
-    let key = world.components().key_named("Greeter")?;
-    world
-        .declared_row(entity, key)?
-        .into_iter()
-        .find_map(|(name, value)| (name == "greeted").then_some(value))
-}
-
 /// **Scripts scoped to a declared marker run only the marked behavior.** The
 /// marked greeter announces itself; the unmarked one, ticked as long and
 /// more, never does.
 #[test]
 fn scripts_scoped_to_a_declared_marker_run_only_the_marked_behaviour() {
-    let root = assets_with_preview();
-    let mut engine = tool_engine(Setup::ScopedGreeters, Some(&root));
-    let (marked, outside) = engine
-        .app_mut()
-        .and_then(|tool| tool.greeters)
-        .expect("setup spawned the greeters");
+    let project = Scratch::with_scripts("scoped-scripts", &[("preview.erg", PREVIEW)]);
+    let (mut engine, (marked, outside)) =
+        boot_setting_up(App::idle(), project.mounted(), |world, runtime| {
+            let scoped = resource::<Arc<Activation>>(runtime).scope(SCRIPT, "Preview");
+            scoped.expect("the scripting family is known at setup");
+            let [marked, outside] = [(); 2].map(|()| world.spawn(Transform::identity()));
+            for (entity, name) in [
+                (marked, "Greeter"),
+                (marked, "Preview"),
+                (outside, "Greeter"),
+            ] {
+                let attached = world.add_declared_component(entity, name, &[]);
+                attached.expect("the mounted scripts declare it");
+            }
+            (marked, outside)
+        });
 
-    tick_until(
+    until(
         &mut engine,
         "the marked greeter to announce itself",
-        |engine| greeted(engine, marked) == Some(ScriptValue::Int(1)),
+        |engine| int(engine, marked, "Greeter", "greeted") == Some(1),
     );
-    for _ in 0..10 {
-        engine.tick();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    frames(&mut engine, 10);
 
     assert_eq!(
-        greeted(&mut engine, outside),
-        Some(ScriptValue::Int(0)),
+        int(&mut engine, outside, "Greeter", "greeted"),
+        Some(0),
         "outside the scope, nothing ran"
     );
     assert_eq!(
-        greeted(&mut engine, marked),
-        Some(ScriptValue::Int(1)),
+        int(&mut engine, marked, "Greeter", "greeted"),
+        Some(1),
         "and the marked one announced itself once"
     );
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// **A scoped family is on for the DCC.** Off from setup, the scripts reach
 /// the DCC's families off; scoped, they leave them.
 #[test]
 fn a_scoped_family_is_on_for_the_dcc() {
-    let mut engine = tool_engine(Setup::Off, None);
-    let inactive = |engine: &mut EngineCore<Tool>| {
+    let mut engine = boot(App::editing(), Runtime::new());
+    let inactive = |engine: &mut EngineCore<App>| {
         engine
             .dcc()
             .map(|dcc| dcc.get_context().inactive)
             .expect("bootstrapped")
     };
 
-    tick_until(
+    until(
         &mut engine,
         "the DCC to learn the scripts are off",
         |engine| inactive(engine) == BTreeSet::from([SCRIPT]),
     );
 
-    activation_of(engine.runtime())
+    resource::<Arc<Activation>>(engine.runtime())
         .scope(SCRIPT, "Preview")
         .expect("a known family");
-    tick_until(
+    until(
         &mut engine,
         "the DCC to learn the scoped scripts are on",
         |engine| inactive(engine).is_empty(),

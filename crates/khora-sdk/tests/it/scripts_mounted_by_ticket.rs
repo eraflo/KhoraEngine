@@ -22,42 +22,18 @@
 //! boot, before the game's `setup`. An unmount answers the root's mounts in
 //! flight.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::rig::{
+    boot, boot_setting_up, landed, problems, reads, registered, resource, switch_scripts, until,
+    App, Scratch,
+};
 use khora_io::script::project_compiler::ScriptReload;
 use khora_sdk::khora_core::lane::{Reserve, Staging};
-use khora_sdk::khora_core::problems::Problems;
-use khora_sdk::khora_core::projection::Interest;
-use khora_sdk::khora_core::script::{ComponentName, ScriptReads};
+use khora_sdk::khora_core::script::ComponentName;
 use khora_sdk::prelude::ecs::Transform;
-use khora_sdk::scripts::{CompileTicket, CompileTicketOutcome};
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
-
-/// A tool built on the engine, editing: its scripts are off.
-struct Tool;
-
-impl PhaseProvider for Tool {}
-impl EngineApp for Tool {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Tool
-    }
-    fn setup(&mut self, _world: &mut GameWorld, runtime: &Runtime) {
-        runtime
-            .resources
-            .get::<Arc<khora_sdk::Activation>>()
-            .expect("the bootstrap publishes the engine's activation")
-            .deactivate(khora_sdk::khora_core::script::SCRIPT)
-            .expect("the scripting family is known at setup");
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use khora_sdk::{EngineApp, EngineCore, Runtime};
 
 /// Reads the collider it sits beside.
 const GUARD: &str = "import \"engine/components.erg\";
@@ -72,68 +48,6 @@ const GUARD: &str = "import \"engine/components.erg\";
 const BROKEN: &str = "fn float Bad() {\n    return Abs(true);\n}\n";
 
 const LANTERN: &str = "component Lantern { int lit = 0; }";
-
-/// A fresh assets root holding `scripts/<module>` for each of `modules`,
-/// removed when dropped.
-struct Assets(PathBuf);
-
-impl Assets {
-    fn with(name: &str, modules: &[(&str, &str)]) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-mounted-by-ticket-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-        ));
-        let scripts = root.join("scripts");
-        std::fs::create_dir_all(&scripts).expect("a scratch script directory");
-        for (module, source) in modules {
-            std::fs::write(scripts.join(module), source).expect("the script is written");
-        }
-        Assets(root)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Assets {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn tool_engine() -> EngineCore<Tool> {
-    let mut engine = EngineCore::<Tool>::new();
-    engine.bootstrap(Tool, Runtime::new());
-    engine
-}
-
-fn registered<A: EngineApp>(engine: &mut EngineCore<A>, name: &str) -> bool {
-    engine
-        .game_world_mut()
-        .is_some_and(|world| world.inner_world().components().key_named(name).is_some())
-}
-
-fn reads<A: EngineApp>(engine: &EngineCore<A>) -> Vec<ComponentName> {
-    engine
-        .runtime()
-        .resources
-        .get::<Arc<Interest<ScriptReads>>>()
-        .expect("the engine holds the demand on the script flow")
-        .wanted()
-}
-
-fn problems<A: EngineApp>(engine: &EngineCore<A>) -> Arc<Problems> {
-    engine
-        .runtime()
-        .resources
-        .get::<Arc<Problems>>()
-        .cloned()
-        .expect("the engine holds the Problems")
-}
 
 /// The modules whose program waits in the engine's reserve, left waiting.
 fn queued<A: EngineApp>(engine: &EngineCore<A>) -> Vec<String> {
@@ -154,23 +68,6 @@ fn queued<A: EngineApp>(engine: &EngineCore<A>) -> Vec<String> {
     modules
 }
 
-/// Ticks until the mount filed as `ticket` lands, or panics after a few
-/// seconds: its outcome, taken.
-fn tick_until_landed<A: EngineApp>(
-    engine: &mut EngineCore<A>,
-    ticket: CompileTicket,
-) -> CompileTicketOutcome {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        engine.tick();
-        if let Some(outcome) = khora_sdk::scripts::outcome(engine.runtime(), ticket) {
-            return outcome;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("the mount {ticket:?} did not land");
-}
-
 /// **A mount lands its ticket off the frame.** `mount` returns a ticket and
 /// compiles nothing in the call: no outcome yet, the broken module's error
 /// not reported, the guard's reads not announced, `Guard` not registered.
@@ -179,10 +76,10 @@ fn tick_until_landed<A: EngineApp>(
 /// its reads announced and the broken module's error reported.
 #[test]
 fn a_mount_lands_its_ticket_off_the_frame() {
-    let assets = Assets::with("lands", &[("guard.erg", GUARD), ("broken.erg", BROKEN)]);
-    let mut engine = tool_engine();
+    let project = Scratch::with_scripts("lands", &[("guard.erg", GUARD), ("broken.erg", BROKEN)]);
+    let mut engine = boot(App::editing(), Runtime::new());
 
-    let ticket = khora_sdk::scripts::mount(engine.runtime(), assets.path())
+    let ticket = khora_sdk::scripts::mount(engine.runtime(), &project.assets())
         .expect("a root with scripts files a compile");
 
     assert_eq!(
@@ -191,21 +88,21 @@ fn a_mount_lands_its_ticket_off_the_frame() {
         "nothing landed in the call"
     );
     assert_eq!(
-        problems(&engine).of_module("broken.erg"),
+        problems(engine.runtime()).of_module("broken.erg"),
         (0, 0),
         "the call compiled the broken module"
     );
     assert!(
-        reads(&engine).is_empty(),
+        reads(engine.runtime()).is_empty(),
         "the call announced reads: {:?}",
-        reads(&engine)
+        reads(engine.runtime())
     );
     assert!(
         !registered(&mut engine, "Guard"),
         "the call registered `Guard`"
     );
 
-    let outcome = tick_until_landed(&mut engine, ticket);
+    let outcome = landed(&mut engine, ticket);
 
     assert_eq!(outcome, Ok(1), "the guard compiled, the broken module not");
     assert!(
@@ -218,11 +115,11 @@ fn a_mount_lands_its_ticket_off_the_frame() {
         queued(&engine)
     );
     assert!(
-        reads(&engine).contains(&ComponentName::new("Collider")),
+        reads(engine.runtime()).contains(&ComponentName::new("Collider")),
         "the guard's reads are announced: {:?}",
-        reads(&engine)
+        reads(engine.runtime())
     );
-    assert_eq!(problems(&engine).of_module("broken.erg"), (1, 0));
+    assert_eq!(problems(engine.runtime()).of_module("broken.erg"), (1, 0));
     assert_eq!(
         khora_sdk::scripts::outcome(engine.runtime(), ticket),
         None,
@@ -234,31 +131,19 @@ fn a_mount_lands_its_ticket_off_the_frame() {
 /// root while the first is in flight: each ticket lands its own outcome.
 #[test]
 fn two_mounts_in_flight_each_land_their_own_ticket() {
-    let first = Assets::with("first", &[("guard.erg", GUARD)]);
-    let second = Assets::with(
+    let first = Scratch::with_scripts("first", &[("guard.erg", GUARD)]);
+    let second = Scratch::with_scripts(
         "second",
         &[("lantern.erg", LANTERN), ("broken.erg", BROKEN)],
     );
-    let mut engine = tool_engine();
+    let mut engine = boot(App::editing(), Runtime::new());
 
-    let one = khora_sdk::scripts::mount(engine.runtime(), first.path()).expect("a ticket");
-    let two = khora_sdk::scripts::mount(engine.runtime(), second.path()).expect("a ticket");
+    let one = khora_sdk::scripts::mount(engine.runtime(), &first.assets()).expect("a ticket");
+    let two = khora_sdk::scripts::mount(engine.runtime(), &second.assets()).expect("a ticket");
     assert_ne!(one, two);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let (mut landed_one, mut landed_two) = (None, None);
-    while Instant::now() < deadline && (landed_one.is_none() || landed_two.is_none()) {
-        engine.tick();
-        if landed_one.is_none() {
-            landed_one = khora_sdk::scripts::outcome(engine.runtime(), one);
-        }
-        if landed_two.is_none() {
-            landed_two = khora_sdk::scripts::outcome(engine.runtime(), two);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(landed_one, Some(Ok(1)));
-    assert_eq!(landed_two, Some(Ok(1)));
+    assert_eq!(landed(&mut engine, one), Ok(1));
+    assert_eq!(landed(&mut engine, two), Ok(1));
     assert!(registered(&mut engine, "Guard") && registered(&mut engine, "Lantern"));
 }
 
@@ -268,14 +153,14 @@ fn two_mounts_in_flight_each_land_their_own_ticket() {
 /// guard's reads are never announced.
 #[test]
 fn an_unmount_withdraws_the_mounts_in_flight() {
-    let assets = Assets::with(
+    let project = Scratch::with_scripts(
         "withdrawn",
         &[("lantern.erg", LANTERN), ("guard.erg", GUARD)],
     );
-    let mut engine = tool_engine();
-    let ticket = khora_sdk::scripts::mount(engine.runtime(), assets.path()).expect("a ticket");
+    let mut engine = boot(App::editing(), Runtime::new());
+    let ticket = khora_sdk::scripts::mount(engine.runtime(), &project.assets()).expect("a ticket");
 
-    khora_sdk::scripts::unmount(engine.runtime(), assets.path());
+    khora_sdk::scripts::unmount(engine.runtime(), &project.assets());
 
     assert_eq!(
         khora_sdk::scripts::outcome(engine.runtime(), ticket),
@@ -289,7 +174,7 @@ fn an_unmount_withdraws_the_mounts_in_flight() {
             "frame {frame}: the withdrawn mount's declaration landed"
         );
         assert!(
-            !reads(&engine).contains(&ComponentName::new("Collider")),
+            !reads(engine.runtime()).contains(&ComponentName::new("Collider")),
             "frame {frame}: the withdrawn mount's reads were announced"
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -305,17 +190,16 @@ fn an_unmount_withdraws_the_mounts_in_flight() {
 /// not exist, or one with no script folder, gets no ticket.
 #[test]
 fn a_root_with_nothing_to_compile_gets_no_ticket() {
-    let assets = Assets::with("nothing", &[]);
-    std::fs::remove_dir_all(assets.path().join("scripts")).expect("no script folder");
-    let engine = tool_engine();
+    let project = Scratch::new("nothing");
+    let engine = boot(App::editing(), Runtime::new());
 
     assert_eq!(
-        khora_sdk::scripts::mount(engine.runtime(), &assets.path().join("missing")),
+        khora_sdk::scripts::mount(engine.runtime(), &project.assets().join("missing")),
         None,
         "a missing directory"
     );
     assert_eq!(
-        khora_sdk::scripts::mount(engine.runtime(), assets.path()),
+        khora_sdk::scripts::mount(engine.runtime(), &project.assets()),
         None,
         "a root with no script folder"
     );
@@ -323,61 +207,30 @@ fn a_root_with_nothing_to_compile_gets_no_ticket() {
 
 // ─── Before the boot ────────────────────────────────────────────────────────
 
-/// A game whose `setup` reads its mount's outcome, then spawns an entity
-/// and attaches `Lantern` — a component its scripts declare — to it.
-#[derive(Default)]
-struct Lit {
-    ticket: Option<CompileTicket>,
-    /// What `setup` read of the mount.
-    landed: Option<CompileTicketOutcome>,
-    /// Whether `setup` attached `Lantern`.
-    attached: Option<bool>,
-}
-
-impl PhaseProvider for Lit {}
-impl EngineApp for Lit {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Lit::default()
-    }
-    fn setup(&mut self, world: &mut GameWorld, runtime: &Runtime) {
-        self.landed = self
-            .ticket
-            .and_then(|ticket| khora_sdk::scripts::outcome(runtime, ticket));
-        let entity = world.spawn(Transform::identity());
-        self.attached = Some(world.add_declared_component(entity, "Lantern", &[]).is_ok());
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// **A mount filed before the boot is compiled before `setup`.** A game
 /// mounts its scripts into the runtime it boots with: the boot compiles them
 /// inline, so its `setup` reads the ticket landed — `Ok(1)` — and attaches
 /// the component they declare.
 #[test]
 fn a_mount_filed_before_the_boot_is_compiled_before_setup() {
-    let assets = Assets::with("before-boot", &[("lantern.erg", LANTERN)]);
+    let project = Scratch::with_scripts("before-boot", &[("lantern.erg", LANTERN)]);
     let mut runtime = Runtime::new();
     khora_sdk::scripts::install(&mut runtime);
-    let ticket = khora_sdk::scripts::mount(&runtime, assets.path());
+    let ticket = khora_sdk::scripts::mount(&runtime, &project.assets());
     assert!(ticket.is_some(), "the mount files a compile");
 
-    let mut engine = EngineCore::<Lit>::new();
-    engine.bootstrap(
-        Lit {
-            ticket,
-            ..Lit::default()
-        },
-        runtime,
-    );
+    let (_engine, (landed, attached)) =
+        boot_setting_up(App::idle(), runtime, move |world, runtime| {
+            let landed = ticket.and_then(|ticket| khora_sdk::scripts::outcome(runtime, ticket));
+            let entity = world.spawn(Transform::identity());
+            let attached = world.add_declared_component(entity, "Lantern", &[]);
+            (landed, attached)
+        });
 
-    let app = engine.app_mut().expect("bootstrapped");
-    assert_eq!(app.landed, Some(Ok(1)), "setup reads the mount landed");
+    assert_eq!(landed, Some(Ok(1)), "setup reads the mount landed");
     assert_eq!(
-        app.attached,
-        Some(true),
+        attached,
+        Ok(()),
         "setup attaches what the mounted scripts declare"
     );
 }
@@ -390,12 +243,12 @@ fn a_mount_filed_before_the_boot_is_compiled_before_setup() {
 /// once, as any other root's does.
 #[test]
 fn an_unmount_withdraws_the_mount_of_an_empty_script_folder() {
-    let assets = Assets::with("empty-folder", &[]);
-    let engine = tool_engine();
-    let ticket = khora_sdk::scripts::mount(engine.runtime(), assets.path())
+    let project = Scratch::with_scripts("empty-folder", &[]);
+    let engine = boot(App::editing(), Runtime::new());
+    let ticket = khora_sdk::scripts::mount(engine.runtime(), &project.assets())
         .expect("a root with a script folder files a compile");
 
-    khora_sdk::scripts::unmount(engine.runtime(), assets.path());
+    khora_sdk::scripts::unmount(engine.runtime(), &project.assets());
 
     assert_eq!(
         khora_sdk::scripts::outcome(engine.runtime(), ticket),
@@ -411,14 +264,14 @@ fn an_unmount_withdraws_the_mount_of_an_empty_script_folder() {
 /// other root's file.
 #[test]
 fn an_unmount_withdraws_a_mount_whose_modules_another_root_brings_in() {
-    let kept = Assets::with("shared-kept", &[("lantern.erg", LANTERN)]);
-    let closed = Assets::with("shared-closed", &[("lantern.erg", LANTERN)]);
-    let mut engine = tool_engine();
-    let first = khora_sdk::scripts::mount(engine.runtime(), kept.path()).expect("a ticket");
-    assert_eq!(tick_until_landed(&mut engine, first), Ok(1));
+    let kept = Scratch::with_scripts("shared-kept", &[("lantern.erg", LANTERN)]);
+    let closed = Scratch::with_scripts("shared-closed", &[("lantern.erg", LANTERN)]);
+    let mut engine = boot(App::editing(), Runtime::new());
+    let first = khora_sdk::scripts::mount(engine.runtime(), &kept.assets()).expect("a ticket");
+    assert_eq!(landed(&mut engine, first), Ok(1));
 
-    let second = khora_sdk::scripts::mount(engine.runtime(), closed.path()).expect("a ticket");
-    khora_sdk::scripts::unmount(engine.runtime(), closed.path());
+    let second = khora_sdk::scripts::mount(engine.runtime(), &closed.assets()).expect("a ticket");
+    khora_sdk::scripts::unmount(engine.runtime(), &closed.assets());
 
     assert_eq!(
         khora_sdk::scripts::outcome(engine.runtime(), second),
@@ -430,6 +283,7 @@ fn an_unmount_withdraws_a_mount_whose_modules_another_root_brings_in() {
 /// The engine's compiler, holding each result it made until the test lets it
 /// go: the compile stays out, its lease held, for as long as the test needs,
 /// whatever the machine's load.
+#[derive(Default)]
 struct HeldCompiler {
     /// The engine's own compiler, made once the engine booted.
     inner: std::sync::OnceLock<Arc<dyn khora_io::script::project_compiler::ScriptCompiler>>,
@@ -495,40 +349,6 @@ impl khora_io::script::project_compiler::ScriptCompiler for HeldCompiler {
     }
 }
 
-/// A tool, editing, whose `loading` family compiles through a
-/// [`HeldCompiler`].
-struct HeldTool {
-    held: Arc<HeldCompiler>,
-}
-
-impl PhaseProvider for HeldTool {}
-impl EngineApp for HeldTool {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        HeldTool {
-            held: Arc::new(HeldCompiler {
-                inner: std::sync::OnceLock::new(),
-                state: std::sync::Mutex::new(Held::default()),
-                changed: std::sync::Condvar::new(),
-            }),
-        }
-    }
-    fn provide(&self, runtime: &mut Runtime) {
-        let compiler: Arc<dyn khora_io::script::project_compiler::ScriptCompiler> =
-            self.held.clone();
-        runtime.resources.insert(compiler);
-    }
-    fn setup(&mut self, world: &mut GameWorld, runtime: &Runtime) {
-        let _ = self.held.inner.set(Arc::new(
-            khora_io::script::project_compiler::ProjectCompiler::from_runtime(runtime),
-        ));
-        Tool.setup(world, runtime);
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// **A mount whose compile is out when its root is unmounted still lands.**
 /// The compile of a root with an empty script folder is taken by the
 /// `loading` family and held out, its lease held; the root is unmounted
@@ -537,42 +357,35 @@ impl EngineApp for HeldTool {
 /// rather than wait forever.
 #[test]
 fn a_mount_whose_compile_is_out_when_unmounted_still_lands() {
-    let assets = Assets::with("out-when-unmounted", &[]);
-    let app = HeldTool::new();
-    let held = Arc::clone(&app.held);
-    let mut engine = EngineCore::<HeldTool>::new();
-    engine.bootstrap(app, Runtime::new());
-    let ticket = khora_sdk::scripts::mount(engine.runtime(), assets.path()).expect("a ticket");
+    let project = Scratch::with_scripts("out-when-unmounted", &[]);
+    let held = Arc::new(HeldCompiler::default());
+    let (provided, made) = (Arc::clone(&held), Arc::clone(&held));
+    let app = App::idle().providing(move |runtime| {
+        let compiler: Arc<dyn khora_io::script::project_compiler::ScriptCompiler> =
+            provided.clone();
+        runtime.resources.insert(compiler);
+    });
+    let app = app.setting_up(move |_, runtime| {
+        let _ = made.inner.set(Arc::new(
+            khora_io::script::project_compiler::ProjectCompiler::from_runtime(runtime),
+        ));
+        switch_scripts(runtime, false);
+    });
+    let mut engine = boot(app, Runtime::new());
+    let ticket = khora_sdk::scripts::mount(engine.runtime(), &project.assets()).expect("a ticket");
 
-    // Until the family compiled the request: its result is held out.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !held.wait_compiled(0) {
-        assert!(
-            Instant::now() < deadline,
-            "the family never compiled the request"
-        );
-        engine.tick();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // Its result is held out.
+    until(&mut engine, "the family to compile the request", |_| {
+        held.wait_compiled(0)
+    });
     assert!(
-        engine
-            .runtime()
-            .resources
-            .get::<Arc<khora_sdk::scripts::CompileHub>>()
-            .expect("the engine holds the compile hub")
-            .is_pending(ticket),
+        resource::<Arc<khora_sdk::scripts::CompileHub>>(engine.runtime()).is_pending(ticket),
         "the ticket landed before its compile was out"
     );
 
-    khora_sdk::scripts::unmount(engine.runtime(), assets.path());
+    khora_sdk::scripts::unmount(engine.runtime(), &project.assets());
     held.release();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut landed = khora_sdk::scripts::outcome(engine.runtime(), ticket);
-    while landed.is_none() && Instant::now() < deadline {
-        engine.tick();
-        landed = khora_sdk::scripts::outcome(engine.runtime(), ticket);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(landed.is_some(), "the ticket never landed");
+    // It fails when nothing lands.
+    let _ = landed(&mut engine, ticket);
 }

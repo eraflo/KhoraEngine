@@ -18,32 +18,9 @@
 //! function compiled beside its members, so an event raised under the name the
 //! state entry once had (`__enter`) reaches nothing.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{build, instance, SUBJECT};
 use khora_core::script::{ScriptEvent, ScriptValue};
 use khora_script::dispatch::{current_state, deliver, handles};
-use khora_script::{check, compile, lex, parse, Host, Program};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
 
 /// A `Patrol` guard is handed an event named `"__enter"` carrying `1` — as
 /// the engine channel would hand it one; a script cannot name it. Nothing
@@ -61,9 +38,7 @@ fn an_event_named_like_the_state_entry_is_not_delivered_to_it() {
                state Chase { }
            }"#,
     );
-    let mut host = Host::new()
-        .with_fields(fresh_store(&program, "Guard"))
-        .for_entity(SUBJECT);
+    let mut host = instance(&program, "Guard");
 
     let raised = ScriptEvent::new(SUBJECT, "__enter").with(ScriptValue::Int(1));
     let delivered = deliver(&program, "Guard", &raised, &mut host, u64::MAX, |id| {

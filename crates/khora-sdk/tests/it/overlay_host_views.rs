@@ -18,24 +18,10 @@
 
 use std::sync::Arc;
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::lane::{HostViews, LaneBus};
 use khora_sdk::khora_core::Runtime;
 use khora_sdk::khora_data::render::{GizmoView, GridView, WireframeView};
-
-/// An application that sets no overlay.
-struct Bare;
-
-impl khora_sdk::PhaseProvider for Bare {}
-impl khora_sdk::EngineApp for Bare {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        Bare
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
 
 /// **The engine publishes empty overlay Views.** After boot the runtime holds
 /// the `HostViews` the host writes the overlays through; a frame's bus
@@ -43,8 +29,7 @@ impl khora_sdk::EngineApp for Bare {
 /// wireframe from it.
 #[test]
 fn the_engine_publishes_empty_overlay_views() {
-    let mut engine = khora_sdk::EngineCore::<Bare>::new();
-    engine.bootstrap(Bare, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let host_views = engine
         .runtime()

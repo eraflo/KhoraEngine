@@ -28,9 +28,12 @@ use khora_core::renderer::api::resource::{BufferId, TextureFormat};
 use khora_core::ui::editor::GizmoLineInstance;
 use khora_data::render::ResourceId;
 
+use khora_testkit::{GpuKind, Start, LANE_OWNED};
+
 use super::fixtures::{
-    assert_empty_pass, camera_block, line, target, view_proj, Gizmos, GpuKind, Scene, COLOR_VIEW,
+    assert_empty_pass, camera_block, line, target, view_proj, Gizmos, Scene, COLOR_VIEW,
 };
+use crate::gpu_checks::{floats, ranges_drawn};
 
 /// **The gizmos are drawn into the frame's colour, on top of everything.**
 /// One frame of three lines: the slot holds the `GizmoPass`, writing the
@@ -56,10 +59,22 @@ fn the_gizmos_are_drawn_into_the_frames_colour_on_top() {
     assert_eq!(drawn.len(), 1, "one gizmo pass: {drawn:?}");
     let drawn = &drawn[0];
     assert_eq!(drawn.buffer, pass.command_buffer, "recorded through it");
-    assert_eq!(drawn.colors, [COLOR_VIEW], "into the frame's colour");
-    assert_eq!(drawn.depth, None, "no depth: gizmos are always on top");
-    assert!(drawn.loads_color, "what was drawn before stays");
-    assert_eq!(drawn.draws, [(0..6, 0..1)], "two vertices per line");
+    assert_eq!(drawn.color_views(), [COLOR_VIEW], "into the frame's colour");
+    assert_eq!(
+        drawn.depth_view(),
+        None,
+        "no depth: gizmos are always on top"
+    );
+    assert_eq!(
+        drawn.colors[0].start,
+        Start::Load,
+        "what was drawn before stays"
+    );
+    assert_eq!(
+        ranges_drawn(drawn, false),
+        [(0..6, 0..1)],
+        "two vertices per line"
+    );
     assert!(drawn.bind_group(0).is_some(), "the camera at group 0");
     assert!(drawn.bind_group(1).is_some(), "the lines at group 1");
     assert!(
@@ -110,7 +125,7 @@ fn the_gizmos_are_seen_from_the_first_view() {
         .expect("the camera is bound");
     let buffer = gizmos.device.buffer_of(camera);
     assert_eq!(
-        super::fixtures::floats(&gizmos.device.last_write_at(buffer, 0)),
+        floats(&gizmos.device.last_write_at(buffer, 0)),
         camera_block(first, position)
     );
 }
@@ -147,7 +162,7 @@ fn the_gizmos_draw_into_a_target_without_depth() {
 
     let drawn = gizmos.device.passes();
     assert_eq!(drawn.len(), 1, "the lines are drawn: {drawn:?}");
-    assert_eq!(drawn[0].draws, [(0..2, 0..1)]);
+    assert_eq!(ranges_drawn(&drawn[0], false), [(0..2, 0..1)]);
 }
 
 /// A frame handed no target refuses the gizmos' `target` input.
@@ -193,7 +208,7 @@ fn more_lines_than_the_storage_holds_grow_it() {
 
     let drawn = &gizmos.device.passes()[1];
     assert_eq!(
-        drawn.draws,
+        ranges_drawn(drawn, false),
         [(0..2 * MANY as u32, 0..1)],
         "every line is drawn"
     );
@@ -201,8 +216,8 @@ fn more_lines_than_the_storage_holds_grow_it() {
     let size = gizmos
         .device
         .find(GpuKind::Buffer, grown.0)
-        .and_then(|made| made.size)
-        .expect("the lane made the storage buffer");
+        .expect("the lane made the storage buffer")
+        .size();
     assert!(
         size >= MANY as u64 * line_size,
         "the storage holds {MANY} lines: {size} bytes"
@@ -283,9 +298,10 @@ fn a_refused_storage_growth_keeps_the_old_storage() {
     let build = {
         let mut gizmos = Gizmos::new();
         gizmos.record(&Scene::new()).recorded();
-        gizmos.device.asked()
+        gizmos.device.asked(&LANE_OWNED)
     };
-    let mut gizmos = Gizmos::on(super::fixtures::Ledger::refusing_the(build + 1));
+    let mut gizmos = Gizmos::new();
+    gizmos.device.refuse_the(build + 1, &LANE_OWNED);
     gizmos.record(&Scene::new()).recorded();
     let first_storage = storage_of(&gizmos, 0);
     let first_group = gizmos.device.passes()[0]

@@ -23,9 +23,8 @@ use khora_core::renderer::api::pipeline::enums::CullMode;
 use khora_core::renderer::api::resource::TextureFormat;
 use khora_lanes::render::util::sample_count;
 
-use super::fixtures::{
-    default_target, target, Renderer, Scene, Surface, EVERY_LANE, LIT_LANES, SURFACE_FORMAT,
-};
+use super::fixtures::{default_target, target, Renderer, Scene, Surface, EVERY_LANE, LIT_LANES};
+use crate::gpu_checks::color_formats;
 
 /// A scene of one opaque and one blended mesh, seen from the camera.
 fn opaque_and_blended() -> Scene {
@@ -54,38 +53,36 @@ fn every_render_pipeline_follows_the_target_key() {
 
         renderer.record(&scene).recorded();
 
-        let built = renderer.pipelines.lane_pipelines();
+        let built = renderer.pipelines.pipelines();
         assert!(!built.is_empty(), "{which:?} asks for its pipelines");
-        for pipeline in &built {
+        for (_, spec) in &built {
+            let shader = spec.shader;
             assert_eq!(
-                pipeline.colors,
+                color_formats(spec),
                 [TextureFormat::Rgba16Float],
-                "{which:?} `{}`: the target's colour, not the surface's {SURFACE_FORMAT:?}",
-                pipeline.shader
+                "{which:?} `{shader}`: the target's colour, not the surface's"
             );
             assert_eq!(
-                pipeline.depth,
+                spec.depth_stencil.as_ref().map(|depth| depth.format),
                 Some(TextureFormat::Depth24Plus),
-                "{which:?} `{}`: the target's depth format",
-                pipeline.shader
+                "{which:?} `{shader}`: the target's depth format"
             );
             assert_eq!(
-                pipeline.samples,
+                spec.multisample.count,
                 sample_count(4),
-                "{which:?} `{}`: the target's samples",
-                pipeline.shader
+                "{which:?} `{shader}`: the target's samples"
             );
         }
         let drawn_with: Vec<_> = renderer
             .device
-            .lane_passes()
+            .passes()
             .iter()
             .flat_map(|pass| pass.pipelines.clone())
             .collect();
         assert!(!drawn_with.is_empty(), "{which:?} draws");
         for id in drawn_with {
             assert!(
-                built.iter().any(|pipeline| pipeline.id == id),
+                built.iter().any(|(built, _)| *built == id),
                 "{which:?} draws with a pipeline built for its target: {id:?}"
             );
         }
@@ -101,7 +98,7 @@ fn a_new_target_key_builds_new_pipelines_and_the_same_key_none() {
     for which in EVERY_LANE {
         let mut renderer = Renderer::new(which);
         renderer.record(&opaque_and_blended()).recorded();
-        let first = renderer.pipelines.lane_pipelines().len();
+        let first = renderer.pipelines.pipelines().len();
 
         let float = target(
             800,
@@ -113,7 +110,7 @@ fn a_new_target_key_builds_new_pipelines_and_the_same_key_none() {
         renderer
             .record(&opaque_and_blended().into_target(float))
             .recorded();
-        let built = renderer.pipelines.lane_pipelines();
+        let built = renderer.pipelines.pipelines();
         assert!(
             built.len() > first,
             "{which:?}: the new target asks for pipelines"
@@ -121,7 +118,7 @@ fn a_new_target_key_builds_new_pipelines_and_the_same_key_none() {
         assert!(
             built[first..]
                 .iter()
-                .all(|pipeline| pipeline.colors == [TextureFormat::Rgba16Float]),
+                .all(|(_, spec)| color_formats(spec) == [TextureFormat::Rgba16Float]),
             "{which:?}: built for the new target: {:?}",
             &built[first..]
         );
@@ -133,7 +130,7 @@ fn a_new_target_key_builds_new_pipelines_and_the_same_key_none() {
                 .recorded();
         }
         assert_eq!(
-            renderer.pipelines.lane_pipelines().len(),
+            renderer.pipelines.pipelines().len(),
             after_the_change,
             "{which:?}: frames that keep the key ask for no pipeline"
         );
@@ -156,16 +153,18 @@ fn the_depth_format_and_the_samples_are_part_of_the_key() {
             Some(TextureFormat::Depth24Plus),
             1,
         );
-        let before = renderer.pipelines.lane_pipelines().len();
+        let before = renderer.pipelines.pipelines().len();
         renderer
             .record(&opaque_and_blended().into_target(depth24))
             .recorded();
-        let built = renderer.pipelines.lane_pipelines();
+        let built = renderer.pipelines.pipelines();
         assert!(
             built.len() > before
-                && built[before..]
-                    .iter()
-                    .all(|pipeline| pipeline.depth == Some(TextureFormat::Depth24Plus)),
+                && built[before..].iter().all(|(_, spec)| spec
+                    .depth_stencil
+                    .as_ref()
+                    .map(|depth| depth.format)
+                    == Some(TextureFormat::Depth24Plus)),
             "{which:?}: another depth format, other pipelines: {:?}",
             &built[before..]
         );
@@ -181,12 +180,12 @@ fn the_depth_format_and_the_samples_are_part_of_the_key() {
         renderer
             .record(&opaque_and_blended().into_target(four_samples))
             .recorded();
-        let built = renderer.pipelines.lane_pipelines();
+        let built = renderer.pipelines.pipelines();
         assert!(
             built.len() > before
                 && built[before..]
                     .iter()
-                    .all(|pipeline| pipeline.samples == sample_count(4)),
+                    .all(|(_, spec)| spec.multisample.count == sample_count(4)),
             "{which:?}: another sample count, other pipelines: {:?}",
             &built[before..]
         );
@@ -222,19 +221,20 @@ fn the_lit_lanes_blend_without_writing_depth() {
             .collect();
         assert!(!opaque.is_empty(), "{which:?} draws the opaque mesh");
         assert!(!blended.is_empty(), "{which:?} draws the blended mesh");
-        for id in opaque {
-            let pipeline = renderer.pipelines.requested(id);
-            assert!(
-                pipeline.writes_depth && !pipeline.blends,
-                "{which:?}: an opaque pipeline writes depth: {pipeline:?}"
-            );
-        }
-        for id in blended {
-            let pipeline = renderer.pipelines.requested(id);
-            assert!(
-                !pipeline.writes_depth && pipeline.blends,
-                "{which:?}: a blended pipeline writes no depth: {pipeline:?}"
-            );
+        for (ids, blends) in [(opaque, false), (blended, true)] {
+            for id in ids {
+                let spec = renderer.pipelines.spec(id);
+                let depth = spec.depth_stencil.as_ref().expect("it tests the depth");
+                assert_eq!(
+                    spec.color_targets[0].blend.is_some(),
+                    blends,
+                    "{which:?}: {spec:?}"
+                );
+                assert_eq!(
+                    depth.depth_write_enabled, !blends,
+                    "{which:?}: only an opaque pipeline writes depth: {spec:?}"
+                );
+            }
         }
     }
 }
@@ -281,10 +281,15 @@ fn the_lit_lanes_cull_by_sidedness_and_mirroring() {
                 .flat_map(|pass| pass.pipelines.clone())
                 .collect();
             assert_eq!(used.len(), 1, "{which:?} {surface:?}: one pipeline set");
-            let pipeline = renderer.pipelines.requested(used[0]);
-            assert_eq!(pipeline.cull_mode, culls, "{which:?} {surface:?}");
+            let spec = renderer.pipelines.spec(used[0]);
+            assert_eq!(spec.primitive.cull_mode, culls, "{which:?} {surface:?}");
+            let strides: Vec<u64> = spec
+                .vertex_buffers
+                .iter()
+                .map(|layout| layout.array_stride)
+                .collect();
             assert_eq!(
-                pipeline.vertex_strides,
+                strides,
                 [Mesh::VERTEX_STRIDE],
                 "{which:?} {surface:?}: one buffer of mesh vertices"
             );

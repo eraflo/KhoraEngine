@@ -16,7 +16,7 @@
 //! fields, states and calls are its own, a state's are the state's, and a
 //! system's having no subject ends with it.
 
-use super::{accepts, errors, note_for};
+use super::{accepts, check_errors, note_for};
 
 /// What reading the entity says in a system.
 const NO_SUBJECT: &str = "`this` names the entity a behavior is attached to, and a system has none";
@@ -32,7 +32,7 @@ fn a_behaviors_method_is_unknown_in_the_declarations_after_it() {
         "fn void F() { Act(); }",
     ] {
         assert_eq!(
-            errors(&format!("{first} {next}")),
+            check_errors(&format!("{first} {next}")),
             ["`Act` is not declared"],
             "in {next}"
         );
@@ -48,7 +48,7 @@ fn a_systems_method_is_unknown_in_the_declarations_after_it() {
         "fn void F() { Act(); }",
     ] {
         assert_eq!(
-            errors(&format!("{first} {next}")),
+            check_errors(&format!("{first} {next}")),
             ["`Act` is not declared"],
             "in {next}"
         );
@@ -60,7 +60,7 @@ fn a_systems_method_is_unknown_in_the_declarations_after_it() {
 #[test]
 fn a_method_called_on_this_is_named_as_one_in_its_behavior_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A { void Act() { } void Go() { this.Act(); } }
              behavior B { void Go() { this.Act(); } }"
         ),
@@ -74,7 +74,7 @@ fn a_method_called_on_this_is_named_as_one_in_its_behavior_only() {
 #[test]
 fn a_states_method_called_on_this_is_named_as_one_inside_the_state_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  state Idle { void Act() { } void Go() { this.Act(); } }
                  void Below() { this.Act(); }
@@ -92,7 +92,7 @@ fn a_states_method_called_on_this_is_named_as_one_inside_the_state_only() {
 #[test]
 fn a_method_shadows_the_free_function_of_its_name_in_its_behavior_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior Before { void Go() { Act(1); Act(\"text\"); } }
              behavior A {
                  void Act(string s) { }
@@ -114,7 +114,7 @@ fn a_method_shadows_the_free_function_of_its_name_in_its_behavior_only() {
 #[test]
 fn a_states_method_shadows_the_behaviors_and_the_free_function_in_that_state_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "fn void Act(int n) { }
              behavior A {
                  void Act(string s) { }
@@ -144,7 +144,7 @@ fn a_states_method_shadows_the_behaviors_and_the_free_function_in_that_state_onl
 #[test]
 fn a_states_method_shadows_the_free_function_where_the_behavior_has_none() {
     assert_eq!(
-        errors(
+        check_errors(
             "fn void Act(int n) { }
              behavior A {
                  state Idle { void Act(bool b) { } void Go() { Act(1); } }
@@ -161,7 +161,7 @@ fn a_states_method_shadows_the_free_function_where_the_behavior_has_none() {
 #[test]
 fn a_method_declared_twice_is_checked_by_its_last_signature() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  void Act(int n) { }
                  void Act(string s) { }
@@ -177,7 +177,7 @@ fn a_method_declared_twice_is_checked_by_its_last_signature() {
 #[test]
 fn a_method_comes_before_the_native_of_its_name_in_its_declaration_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "system S {
                  int Position() { return 1; }
                  void Update(float dt) { int n = Position(); }
@@ -201,7 +201,7 @@ fn a_method_comes_before_the_native_of_its_name_in_its_declaration_only() {
 #[test]
 fn a_method_comes_before_the_operation_of_its_name_in_its_behavior_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  void Raise(int n) { }
                  void Despawn(int n) { }
@@ -221,7 +221,7 @@ fn a_method_comes_before_the_operation_of_its_name_in_its_behavior_only() {
 #[test]
 fn a_free_function_comes_before_the_operation_of_its_name() {
     assert_eq!(
-        errors(
+        check_errors(
             "fn void Raise(int n) { }
              behavior A { void Go() { Raise(1); Raise(\"text\"); } }"
         ),
@@ -233,7 +233,7 @@ fn a_free_function_comes_before_the_operation_of_its_name() {
 #[test]
 fn a_method_of_a_reserved_name_is_refused_once_and_called_as_declared() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  void Spawn(int n) { }
                  void Go() { Spawn(1); Spawn(\"text\"); }
@@ -246,7 +246,7 @@ fn a_method_of_a_reserved_name_is_refused_once_and_called_as_declared() {
 #[test]
 fn a_method_named_without_calling_it_is_a_function_in_its_behavior_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A { int Act() { return 1; } void Go() { int n = Act; } }
              behavior B { void Go() { int n = Act; } }"
         ),
@@ -277,7 +277,7 @@ fn a_handler_named_like_a_method_is_told_what_the_name_is_in_its_behavior_only()
 #[test]
 fn a_field_of_the_previous_behavior_is_not_one_of_the_next() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  int health;
                  void Go() { int h = this.health; }
@@ -298,7 +298,7 @@ fn a_field_of_the_previous_behavior_is_not_one_of_the_next() {
 #[test]
 fn a_states_field_is_one_of_its_behavior_inside_the_state_only() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  state Idle { int current; void Go() { int c = this.current; } }
                  state Chase(int prey) {
@@ -328,13 +328,13 @@ fn a_state_of_the_previous_behavior_is_not_one_of_the_next() {
                  }";
     accepts(first);
     assert_eq!(
-        errors(&format!(
+        check_errors(&format!(
             "{first} behavior B {{ state Rest {{ void Go() {{ become Chase(\"text\"); }} }} }}"
         )),
         ["no state named `Chase`"]
     );
     assert_eq!(
-        errors(&format!(
+        check_errors(&format!(
             "{first} behavior B {{ void Go() {{ become Chase(\"text\"); }} }}"
         )),
         ["`become` is only valid inside a behavior with states"]
@@ -345,7 +345,7 @@ fn a_state_of_the_previous_behavior_is_not_one_of_the_next() {
 #[test]
 fn a_states_refused_default_is_reported_before_a_methods_above_it() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  void Act(int n = \"text\") { }
                  state Idle { }
@@ -362,7 +362,7 @@ fn a_states_refused_default_is_reported_before_a_methods_above_it() {
 #[test]
 fn a_state_method_of_the_previous_behavior_is_unknown_in_the_next() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  state Run { void Act() { } }
                  state Idle { void Act() { } }
@@ -382,7 +382,7 @@ fn a_state_method_of_the_previous_behavior_is_unknown_in_the_next() {
 #[test]
 fn a_nested_state_is_refused_and_still_checked_in_its_own_scope() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  void Act(int n) { }
                  state Outer {
@@ -417,7 +417,7 @@ fn a_nested_state_is_refused_and_still_checked_in_its_own_scope() {
 #[test]
 fn a_nested_state_is_known_from_its_outer_state_on_and_never_to_become() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  void Above() { Look(); }
                  state Outer {
@@ -440,7 +440,7 @@ fn a_nested_state_is_known_from_its_outer_state_on_and_never_to_become() {
 #[test]
 fn a_state_declaring_a_method_twice_is_named_twice() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A {
                  state Idle { void Act() { } void Act() { } }
                  void Go() { Act(); }
@@ -462,7 +462,7 @@ fn a_call_of_the_previous_behaviors_member_is_not_one_of_the_next() {
          behavior B {{ void FixedUpdate(float dt) {{ }} async void Step() {{ await 1s; }} }}"
     ));
     assert_eq!(
-        errors(&format!(
+        check_errors(&format!(
             "behavior A {{ {calling} void Step() {{ }} }}
              behavior B {{ {calling} async void Step() {{ await 1s; }} }}"
         )),
@@ -475,7 +475,7 @@ fn a_call_of_the_previous_behaviors_member_is_not_one_of_the_next() {
 #[test]
 fn a_system_after_a_behavior_refuses_this() {
     assert_eq!(
-        errors(
+        check_errors(
             "behavior A { void Go() { Entity me = this; } }
              system S { void Update(float dt) { Entity me = this; } }"
         ),
@@ -496,7 +496,7 @@ fn a_behavior_after_a_system_has_its_subject() {
 #[test]
 fn a_free_function_after_a_system_is_not_told_it_is_one() {
     assert_eq!(
-        errors(
+        check_errors(
             "system S { void Update(float dt) { } }
              fn void F() { Entity me = this; }"
         ),
@@ -508,16 +508,14 @@ fn a_free_function_after_a_system_is_not_told_it_is_one() {
 #[test]
 fn a_systems_method_shadows_a_function_reading_the_subject_in_that_system_only() {
     assert_eq!(
-        errors(
-            "system S {
+        check_errors("system S {
                  void Where() { }
                  void Update(float dt) { Where(); Near(); }
              }
              system T { void Update(float dt) { Where(); Entity me = this; } }
              behavior A { void Go() { Where(); Near(); } }
              fn void Near() { Where(); }
-             fn void Where() { var at = Position(); }"
-        ),
+             fn void Where() { var at = Position(); }"),
         [
             NO_SUBJECT,
             "`Near` reads the entity a behavior is attached to through `Position()`, and a system has none",
@@ -531,10 +529,8 @@ fn a_systems_method_shadows_a_function_reading_the_subject_in_that_system_only()
 #[test]
 fn a_function_refused_for_its_name_is_refused_to_a_system_for_what_it_reads() {
     assert_eq!(
-        errors(
-            "fn float Abs(float x) { var at = Position(); return x; }
-             system S { void Update(float dt) { float a = Abs(dt); } }"
-        ),
+        check_errors("fn float Abs(float x) { var at = Position(); return x; }
+             system S { void Update(float dt) { float a = Abs(dt); } }"),
         [
             "`Abs` is already an engine function",
             "`Abs` reads the entity a behavior is attached to through `Position()`, and a system has none",

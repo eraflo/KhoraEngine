@@ -16,18 +16,18 @@
 
 use std::sync::{Arc, Mutex};
 
-use khora_agents::lane_agent::{lane_agent, LaneAgent};
+use khora_agents::lane_agent::LaneAgent;
 use khora_core::asset::{AssetHandle, AssetUUID};
 use khora_core::audio::{AudioMixBus, StreamInfo};
 use khora_core::ecs::entity::EntityId;
-use khora_core::gpu::DeviceCaps;
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 use khora_data::assets::SoundData;
 use khora_data::ecs::{AssetRef, AudioSource, GlobalTransform, PlaybackState, World};
 use khora_data::AssetStore;
 
-use super::{audio_registration, run_audio_frame};
+use super::{run_audio_frame, runtime_with};
+use crate::families::agent_of;
 
 /// A mix bus keeping every block it is given.
 #[derive(Default)]
@@ -64,15 +64,13 @@ impl Stage {
     fn new() -> Self {
         let mix = Arc::new(RecordingMix::default());
         let store = AssetStore::new();
-        let mut runtime = Runtime::new();
-        let bus: Arc<dyn AudioMixBus> = Arc::clone(&mix) as _;
-        runtime.resources.insert(bus);
+        let mut runtime = runtime_with(mix.clone());
         runtime.resources.insert(store.clone());
         Self {
             world: World::new(),
             mix,
             runtime: Arc::new(runtime),
-            agent: lane_agent(audio_registration(), &DeviceCaps::default()),
+            agent: agent_of("audio"),
             store,
             frame: 0,
         }

@@ -18,9 +18,7 @@
 use std::sync::{Arc, Mutex};
 
 use khora_agents::lane_agent::LaneAgent;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
-use khora_core::engine_context::EngineContext;
 use khora_core::event::Channel;
 use khora_core::math::{Mat4, Quat, Vec3};
 use khora_core::physics::{Collision, CollisionKind};
@@ -31,7 +29,8 @@ use khora_data::ecs::{
 };
 use khora_infra::physics::rapier::RapierPhysicsWorld;
 
-use super::fixtures::{physics_agent, physics_runtime, SharedProvider};
+use super::fixtures::{physics_runtime, SharedProvider};
+use crate::families::{agent_of, run_once};
 
 /// Crate edge, in metres.
 pub const SIZE: f32 = 0.6;
@@ -69,7 +68,7 @@ impl Rig {
             runtime.resources.insert(collisions.clone());
             Arc::new(runtime)
         };
-        let agent = physics_agent();
+        let agent = agent_of("physics");
         Self {
             world,
             provider,
@@ -100,15 +99,7 @@ impl Rig {
         }
         substrate::run_flows(&mut self.world, &mut bus, &self.runtime);
 
-        let permit = self.agent.contention();
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(&self.runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(self.agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(&mut self.agent, &mut ctx);
+        run_once(&mut self.agent, &self.runtime, &bus, &mut deck);
 
         substrate::run_data_systems(
             &mut self.world,
@@ -287,6 +278,27 @@ impl Rig {
         self.hit(Vec3::new(x, y, 20.0), Vec3::new(0.0, 0.0, -1.0))
             .map(|p| p.z)
     }
+}
+
+/// How far, in degrees, a body's up axis leans from world up.
+pub fn tilt_degrees(rotation: Quat) -> f32 {
+    let up = rotation.normalize() * Vec3::Y;
+    up.normalize()
+        .dot(Vec3::Y)
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
+}
+
+/// The largest element-wise difference between two matrices.
+pub fn matrix_gap(a: Mat4, b: Mat4) -> f32 {
+    let mut gap = 0.0f32;
+    for i in 0..4 {
+        for j in 0..4 {
+            gap = gap.max((a.cols[i][j] - b.cols[i][j]).abs());
+        }
+    }
+    gap
 }
 
 /// The angle, in degrees, of the rotation taking `a` to `b`.

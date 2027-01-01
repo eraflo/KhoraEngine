@@ -18,10 +18,8 @@
 use std::process::Command;
 use std::sync::{Arc, RwLock};
 
-use khora_sdk::{
-    register_save_section, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime,
-    SaveSection, WindowConfig,
-};
+use crate::rig::{boot, world, App};
+use khora_sdk::{register_save_section, EngineCore, Runtime, SaveSection};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Set in the process whose [`Oath`] is one no trace reads.
@@ -43,35 +41,16 @@ fn unless_broken<'de, D: Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
     }
 }
 
-/// A game that lays a checkpoint as it is set up, and provides its own [`Oath`] after.
-#[derive(Default)]
-struct Sworn {
-    oath: Arc<RwLock<Oath>>,
-}
-
-impl PhaseProvider for Sworn {}
-impl EngineApp for Sworn {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Self::default()
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        world.lay_checkpoint().expect("none is laid");
-    }
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(Arc::clone(&self.oath));
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
-/// Returns an engine running a game whose oath is `oath`.
-fn running(oath: &Arc<RwLock<Oath>>) -> EngineCore<Sworn> {
+/// Returns an engine running a game that lays a checkpoint as it is set up, and whose oath is the
+/// `oath` the app provides after.
+fn running(oath: &Arc<RwLock<Oath>>) -> EngineCore<App> {
     let oath = Arc::clone(oath);
-    let mut engine = EngineCore::<Sworn>::new();
-    engine.bootstrap(Sworn { oath }, Runtime::new());
-    engine
+    let game = App::idle()
+        .setting_up(|world, _| world.lay_checkpoint().expect("none is laid"))
+        .providing(move |runtime| {
+            runtime.resources.insert(Arc::clone(&oath));
+        });
+    boot(game, Runtime::new())
 }
 
 /// **An engine does not start with a section it could not save**: it names it.
@@ -107,12 +86,10 @@ fn a_checkpoint_laid_at_setup_puts_back_the_section_the_app_provides() {
     engine.tick();
     oath.write().expect("sound").words = 9;
 
-    let world = engine.game_world_mut().expect("the engine runs");
-    assert!(world.return_to_checkpoint(), "one is laid");
+    assert!(world(&mut engine).return_to_checkpoint(), "one is laid");
     engine.tick();
 
-    let world = engine.game_world_mut().expect("the engine runs");
-    assert!(!world.is_returning(), "it is done");
+    assert!(!world(&mut engine).is_returning(), "it is done");
     let words = oath.read().expect("sound").words;
     assert_ne!(words, 9, "what was sworn since is still there");
 }

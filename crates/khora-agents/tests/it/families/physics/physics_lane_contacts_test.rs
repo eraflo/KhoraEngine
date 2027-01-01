@@ -25,7 +25,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use khora_core::lane::OutputDeck;
+use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::math::{Quat, Vec3};
 use khora_core::physics::{
     BodyType, ColliderDesc, ColliderHandle, ColliderShape, Collision, CollisionEvent,
@@ -34,8 +34,9 @@ use khora_core::physics::{
 use khora_infra::physics::rapier::RapierPhysicsWorld;
 
 use crate::families::physics::fixtures::{
-    entity, physics_agent, physics_runtime, run_once, ScriptedProvider, SharedProvider,
+    entity, physics_runtime, ScriptedProvider, SharedProvider,
 };
+use crate::families::{agent_of, run_once};
 
 fn a_collider(owner: khora_core::ecs::entity::EntityId, shape: ColliderShape) -> ColliderDesc {
     ColliderDesc {
@@ -110,10 +111,10 @@ fn between(kind: CollisionKind, a: u32, b: u32) -> Collision {
 #[test]
 fn a_contact_lands_on_the_deck_naming_both_entities() {
     let runtime = Arc::new(physics_runtime(&a_ball_in_a_floor(true)));
-    let mut agent = physics_agent();
+    let mut agent = agent_of("physics");
     let mut deck = OutputDeck::new();
 
-    run_once(&mut agent, &runtime, &mut deck);
+    run_once(&mut agent, &runtime, &LaneBus::new(), &mut deck);
 
     let contacts = contacts_on(&deck);
     let started = contacts
@@ -143,11 +144,11 @@ fn contacts_from_every_sub_step_of_a_frame_reach_the_deck() {
         2,
     );
     let runtime = Arc::new(physics_runtime(&provider.shared()));
-    let mut agent = physics_agent();
+    let mut agent = agent_of("physics");
     let mut deck = OutputDeck::new();
 
     for _ in 0..3 {
-        run_once(&mut agent, &runtime, &mut deck);
+        run_once(&mut agent, &runtime, &LaneBus::new(), &mut deck);
     }
 
     assert_eq!(
@@ -167,12 +168,12 @@ fn contacts_from_every_sub_step_of_a_frame_reach_the_deck() {
 #[test]
 fn a_quiet_sub_step_keeps_the_contacts_of_the_earlier_ones() {
     let runtime = Arc::new(physics_runtime(&a_ball_in_a_floor(true)));
-    let mut agent = physics_agent();
+    let mut agent = agent_of("physics");
     let mut deck = OutputDeck::new();
 
-    run_once(&mut agent, &runtime, &mut deck);
+    run_once(&mut agent, &runtime, &LaneBus::new(), &mut deck);
     let after_one = contacts_on(&deck);
-    run_once(&mut agent, &runtime, &mut deck);
+    run_once(&mut agent, &runtime, &LaneBus::new(), &mut deck);
     let after_two = contacts_on(&deck);
 
     assert!(
@@ -192,10 +193,10 @@ fn a_quiet_sub_step_keeps_the_contacts_of_the_earlier_ones() {
 #[test]
 fn a_contact_with_an_unowned_collider_is_not_reported() {
     let runtime = Arc::new(physics_runtime(&a_ball_in_a_floor(false)));
-    let mut agent = physics_agent();
+    let mut agent = agent_of("physics");
     let mut deck = OutputDeck::new();
 
-    run_once(&mut agent, &runtime, &mut deck);
+    run_once(&mut agent, &runtime, &LaneBus::new(), &mut deck);
 
     assert!(
         deck.contains::<khora_data::flow::PhysicsStepResult>(),

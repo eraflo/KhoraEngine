@@ -19,26 +19,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::telemetry::monitoring::{ResourceMonitor, ResourceUsageReport};
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, HostMonitors, InputEvent, MonitorRegistry,
-    MonitoredResourceType, PhaseProvider, Runtime, WindowConfig,
-};
-
-/// An application that does nothing: the bootstrap alone is under test.
-struct Idle;
-
-impl PhaseProvider for Idle {}
-impl EngineApp for Idle {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Idle
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
+use khora_sdk::{EngineCore, HostMonitors, MonitorRegistry, MonitoredResourceType, Runtime};
 
 /// A VRAM monitor a host built, as a renderer's `init` returns it.
 #[derive(Debug)]
@@ -60,7 +43,7 @@ impl ResourceMonitor for HostVram {
 }
 
 /// The monitors the telemetry service of a bootstrapped `engine` holds.
-fn registered(engine: &EngineCore<Idle>) -> Vec<Arc<dyn ResourceMonitor>> {
+fn registered(engine: &EngineCore<App>) -> Vec<Arc<dyn ResourceMonitor>> {
     engine
         .runtime()
         .resources
@@ -78,8 +61,7 @@ fn a_hosts_monitors_reach_the_monitor_registry() {
     runtime
         .resources
         .insert(HostMonitors(vec![Arc::new(HostVram)]));
-    let mut engine = EngineCore::<Idle>::new();
-    engine.bootstrap(Idle, runtime);
+    let engine = boot(App::idle(), runtime);
 
     let monitors = registered(&engine);
     assert!(
@@ -100,8 +82,7 @@ fn the_host_monitors_resource_is_gone_after_the_bootstrap() {
     runtime
         .resources
         .insert(HostMonitors(vec![Arc::new(HostVram)]));
-    let mut engine = EngineCore::<Idle>::new();
-    engine.bootstrap(Idle, runtime);
+    let engine = boot(App::idle(), runtime);
 
     assert!(
         !engine.runtime().resources.contains::<HostMonitors>(),
@@ -115,8 +96,7 @@ fn the_host_monitors_resource_is_gone_after_the_bootstrap() {
 /// holds no `Hardware` monitor (the system-RAM one is still there).
 #[test]
 fn the_bootstrap_gives_the_dcc_a_hardware_monitor_and_the_telemetry_none() {
-    let mut engine = EngineCore::<Idle>::new();
-    engine.bootstrap(Idle, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
 
     let dcc = engine.dcc().expect("the bootstrap starts the DCC");
     assert!(

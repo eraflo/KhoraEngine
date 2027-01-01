@@ -20,10 +20,11 @@
 //! the labels it writes, in the order written; a default it leaves out is not
 //! part of its key, but is part of its code.
 
+use crate::support::{build, function, run};
 use khora_script::vm::{SiteKind, Value};
 use khora_script::Program;
 
-use super::{build, function, run_fn, site_names, Instance};
+use super::{site_names, Instance};
 
 // ─── A module without names ─────────────────────────────────────────────────
 
@@ -240,8 +241,8 @@ fn a_defaulted_parameter_left_out_is_in_the_callers_code_not_its_key() {
         "fn int G(int x, int s = 2) {{ return x + s; }}\n{caller}"
     ));
 
-    assert_eq!(run_fn(&one, "F", &[]), Value::Int(4));
-    assert_eq!(run_fn(&two, "F", &[]), Value::Int(5));
+    assert_eq!(run(&one, "F", &[]), Value::Int(4));
+    assert_eq!(run(&two, "F", &[]), Value::Int(5));
     assert_eq!(
         site_names(&without, "F"),
         site_names(&one, "F"),

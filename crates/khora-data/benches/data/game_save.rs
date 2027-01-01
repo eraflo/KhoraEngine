@@ -26,6 +26,8 @@ use khora_data::scene::capture_world;
 use khora_data::scene::save::capture_save;
 use khora_data::scene::NoStamps;
 
+use super::sized;
+
 /// Returns a level of `count` rocks, one in ten without a name.
 fn level(count: usize) -> (World, Vec<EntityId>) {
     let mut world = World::new();
@@ -67,7 +69,7 @@ fn on_the_frame(c: &mut Criterion) {
     for count in [10_000, 100_000] {
         let mut world = None;
         group.bench_function(format!("photo of {count}, all moved since the last"), |b| {
-            let world = world.get_or_insert_with(|| level(count).0);
+            let world = world.get_or_insert_with(|| level(sized(count)).0);
             b.iter_custom(|runs| {
                 let mut spent = Duration::ZERO;
                 for _ in 0..runs {
@@ -83,7 +85,7 @@ fn on_the_frame(c: &mut Criterion) {
         for held in [false, true] {
             let title = format!("move {count}, a photo held: {held}");
             group.bench_function(title, |b| {
-                let world = world.get_or_insert_with(|| level(count).0);
+                let world = world.get_or_insert_with(|| level(sized(count)).0);
                 let world = std::cell::RefCell::new(world);
                 b.iter_custom(|runs| {
                     let photo = || held.then(|| world.borrow_mut().photo());
@@ -100,9 +102,9 @@ fn off_the_frame(c: &mut Criterion) {
     group.sample_size(10);
     for moved in [0, 100, 10_000] {
         group.bench_function(format!("10000 entities, {moved} moved"), |b| {
-            let (mut world, rocks) = level(10_000);
+            let (mut world, rocks) = level(sized(10_000));
             let below = capture_world(&world).expect("captures");
-            for rock in &rocks[..moved] {
+            for rock in &rocks[..sized(moved)] {
                 if let Some(mut place) = world.get_mut::<Transform>(*rock) {
                     place.translation.z += 1.0;
                 }

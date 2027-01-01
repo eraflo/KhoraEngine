@@ -12,15 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The shadows family, registered and booted as the engine boots it: one
-//! `LaneAgent` built from the registration the family submitted, checked
-//! against the runtime before the first frame.
-//!
-//! These replace the shadow agent's own tests: what it declared, the lanes it
-//! held, and the strategy each budget selected — which is a level of the one
-//! shadows lane now.
+//! The shadows family's agent over frames: the level each pin picks, and
+//! what it commits.
 
 pub mod fixtures;
 mod frames;
-mod registration;
 mod shadows_through_the_frame_graph;

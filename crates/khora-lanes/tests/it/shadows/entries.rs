@@ -23,7 +23,9 @@ use khora_core::math::Vec3;
 use khora_core::renderer::api::resource::TextureViewDimension;
 use khora_core::renderer::api::shadow::{ShadowEntry, ShadowFrame};
 
-use super::fixtures::{faces, view_proj, Scene, Shadows, HIGH, LOW};
+use khora_testkit::GpuKind;
+
+use super::fixtures::{faces, view_proj, views_of, Scene, Shadows, HIGH, LOW};
 
 /// **A shadowed sun gets a layer of the 2D atlas**, its entry carrying the
 /// view-projection the `ShadowView` gave it.
@@ -106,20 +108,18 @@ fn the_frame_names_the_atlases_the_lane_drew_into() {
 
     let bindings = frame.bindings().expect("a prepared lane names its atlases");
     assert_eq!(
-        shadows.device.views_of(TextureViewDimension::D2Array),
+        views_of(&shadows.device, TextureViewDimension::D2Array),
         vec![bindings.atlas_2d],
         "the one live 2D-array view"
     );
     assert_eq!(
-        shadows.device.views_of(TextureViewDimension::CubeArray),
+        views_of(&shadows.device, TextureViewDimension::CubeArray),
         vec![bindings.atlas_cube],
         "the one live cube-array view"
     );
-    assert_eq!(
-        shadows.device.samplers(),
-        vec![bindings.sampler],
-        "the one live sampler"
-    );
+    let samplers = shadows.device.alive_of(GpuKind::Sampler);
+    assert_eq!(samplers.len(), 1, "one live sampler: {samplers:?}");
+    assert_eq!(samplers[0].id, bindings.sampler.0);
 }
 
 /// **A frame's shadows replace what the slot held.** The deck output opens

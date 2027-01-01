@@ -2688,16 +2688,16 @@ const FAMILY_TEST_TREES: &[FamilyTestTree] = &[
             "lane_agent/",
             // Driving any agent through GORNA's protocol (shared helper).
             "protocol.rs",
-            // The crate's public surface.
-            "public_paths.rs",
         ],
     },
     FamilyTestTree {
         it: "crates/khora-lanes/tests/it",
         families: "",
         no_family: &[
-            // The crate's public surface.
-            "public_paths.rs",
+            // What any lane's tests read of the fake GPU (shared helper).
+            "gpu_checks.rs",
+            // A macro any lane uses.
+            "lock_or_log.rs",
         ],
     },
 ];
@@ -2850,7 +2850,7 @@ fn family_test_check_names_what_sits_outside_a_family_folder() {
         Ok(())
     };
     let agents_no_family: &[&str] = &["lane_agent/", "protocol.rs"];
-    let lanes_no_family: &[&str] = &["public_paths.rs"];
+    let lanes_no_family: &[&str] = &["lock_or_log.rs"];
     let setup = || -> std::io::Result<()> {
         write_tree(
             &dir.join("agents_good"),
@@ -2885,7 +2885,7 @@ fn family_test_check_names_what_sits_outside_a_family_folder() {
             &dir.join("lanes_good"),
             &[
                 "main.rs",
-                "public_paths.rs",
+                "lock_or_log.rs",
                 "audio/mod.rs",
                 "loading/mod.rs",
                 "script/watchdog.rs",
@@ -2895,7 +2895,7 @@ fn family_test_check_names_what_sits_outside_a_family_folder() {
             &dir.join("lanes_bad"),
             &[
                 "main.rs",
-                "public_paths.rs",
+                "lock_or_log.rs",
                 "loading_lane.rs",
                 "overlays/mod.rs",
                 "spatial_mixing/mod.rs",
@@ -2996,7 +2996,7 @@ fn family_names_are_read_by_their_whole_first_word() {
         "spatial_mixing/",
         "authored_physics.rs",
         "lane_agent/",
-        "public_paths.rs",
+        "lock_or_log.rs",
         "frame_e2e_test.rs",
     ] {
         assert_eq!(family_named_by(entry), None, "{entry}");
@@ -3027,7 +3027,7 @@ fn the_overlay_families_are_read_by_their_own_names() {
         fs::create_dir_all(dir.join("overlay"))?;
         for file in [
             "main.rs",
-            "public_paths.rs",
+            "lock_or_log.rs",
             "grid_lane.rs",
             "overlay/mod.rs",
         ] {
@@ -3035,7 +3035,7 @@ fn the_overlay_families_are_read_by_their_own_names() {
         }
         Ok(())
     })();
-    let problems = family_test_problems(&dir, "l", "", &["public_paths.rs", "grid_lane.rs"]);
+    let problems = family_test_problems(&dir, "l", "", &["lock_or_log.rs", "grid_lane.rs"]);
     let _ = fs::remove_dir_all(&dir);
     setup.expect("create temp tree");
     assert!(
@@ -4253,167 +4253,100 @@ fn fn_summaries_start_with_a_verb() {
     );
 }
 
-/// **Every public function is named by a test of its crate** (RULES §1): a
-/// heuristic reading whether each `pub fn` of a crate's non-test `src` code
-/// appears as a word in its tests. Keyed by `<file>::<function>`.
+/// **Every public item is used outside the tests** (RULES §1), or listed
+/// with the use it is kept for. Keyed by `<file>::<item>`.
 #[test]
-fn every_public_fn_is_named_by_a_test() {
+fn every_public_item_is_used() {
     ratchet(
-        "every_public_fn_is_named_by_a_test",
-        "public functions no test of their crate names (add a unit test, RULES §1)",
-        &untested_public_fn_violations(&repo_root()),
+        "every_public_item_is_used",
+        "public items only tests name (use them, delete them, or list what they are kept for)",
+        &unused_public_violations(&repo_root()),
     );
 }
 
-/// Collects, per crate of `root`'s `crates/`, each `pub fn` of its non-test
-/// `src` code that no test source of the crate names, keyed `<path>::<name>`.
-///
-/// A test source is a `#[cfg(test)]` item, a test file of `src` (a
-/// `tests.rs`, a file under `tests/`, a `#![cfg(test)]` file or one declared
-/// by `#[cfg(test)] mod`) or a file under the crate's `tests/`. Not read: a
-/// `pub fn` under `#[cfg(test)]`, `fn main`, a proc-macro entry point and a
-/// name a macro builds.
-fn untested_public_fn_violations(root: &Path) -> Violations {
-    let mut violations = Violations::new();
-    for member in child_dirs(&root.join("crates")) {
-        let src = member.join("src");
-        if !src.is_dir() {
-            continue;
-        }
-        let code = non_test_rust_files(&src);
-        let named = test_identifiers(&member, &code);
-        for (path, text) in &code {
-            for (line, name) in public_fns(text) {
-                if !named.contains(&name) {
-                    add(
-                        &mut violations,
-                        format!("{}::{name}", rel(root, path)),
-                        format!("line {line}: `pub fn {name}` is named by no test of its crate"),
-                    );
-                }
-            }
-        }
-    }
-    violations
-}
-
-/// The identifiers the test sources of the crate at `member` hold, comments
-/// and literal contents aside; `code` is its non-test `src` files.
-fn test_identifiers(member: &Path, code: &[(PathBuf, String)]) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let mut read = |text: &str| {
-        names.extend(
-            text.split(|ch: char| !is_ident_char(ch))
-                .filter(|word| !word.is_empty())
-                .map(str::to_owned),
-        );
-    };
-    let non_test: BTreeSet<&PathBuf> = code.iter().map(|(path, _)| path).collect();
-    for path in walk_files(&member.join("src")) {
-        if has_extension(&path, "rs") && !non_test.contains(&normalize(&path)) {
-            read(&blank_literals(&strip_rust_comments(&read_text(&path))));
-        }
-    }
-    for (_, text) in code {
-        let chars: Vec<char> = blank_literals(&strip_rust_comments(text)).chars().collect();
-        for range in cfg_test_item_ranges(&chars) {
-            read(&chars[range].iter().collect::<String>());
-        }
-    }
-    for path in walk_files(&member.join("tests")) {
-        if has_extension(&path, "rs") {
-            read(&blank_literals(&strip_rust_comments(&read_text(&path))));
-        }
-    }
-    names
-}
-
-/// Each `pub fn` of `text` outside `#[cfg(test)]` items, as its 1-based line
-/// and its name; `fn main`, proc-macro entry points and `$name` left out.
-fn public_fns(text: &str) -> Vec<(usize, String)> {
-    let chars: Vec<char> = blank_literals(&strip_rust_comments(text)).chars().collect();
-    let tests = cfg_test_item_ranges(&chars);
-    let word_at = |at: usize| -> String {
-        chars[at..]
-            .iter()
-            .take_while(|&&ch| is_ident_char(ch))
-            .collect()
-    };
-    let skip_space = |mut at: usize| {
-        while chars.get(at).is_some_and(|ch| ch.is_whitespace()) {
-            at += 1;
-        }
-        at
-    };
-    let mut found = Vec::new();
-    for at in 0..chars.len() {
-        let starts_word = at == 0 || !is_ident_char(chars[at - 1]);
-        if !starts_word || word_at(at) != "pub" || tests.iter().any(|range| range.contains(&at)) {
-            continue;
-        }
-        let mut next = skip_space(at + 3);
-        loop {
-            let word = word_at(next);
-            if !matches!(word.as_str(), "const" | "async" | "unsafe" | "extern") {
-                break;
-            }
-            next = skip_space(next + word.len());
-            if chars.get(next) == Some(&'"') {
-                let close = chars[next + 1..].iter().position(|&ch| ch == '"');
-                next = skip_space(next + 2 + close.unwrap_or(0));
-            }
-        }
-        if word_at(next) != "fn" {
-            continue;
-        }
-        let name = word_at(skip_space(next + 2));
-        let item_start = chars[..at]
-            .iter()
-            .rposition(|&ch| matches!(ch, ';' | '{' | '}'))
-            .map_or(0, |end| end + 1);
-        let header: String = chars[item_start..at].iter().collect();
-        let macro_entry = header.contains("proc_macro");
-        if name.is_empty() || name == "main" || macro_entry {
-            continue;
-        }
-        let line = chars[..at].iter().filter(|&&ch| ch == '\n').count() + 1;
-        found.push((line, name));
-    }
-    found
-}
-
-/// The untested-function check names a `pub fn` no test of its crate names,
-/// and passes one named by an inline test, one named by a file of the crate's
-/// `tests/`, a `pub(crate) fn`, a test-only `pub fn`, a proc-macro entry
-/// point and `fn main`.
+/// The unused-item check names a `pub` item only its tests name, and passes
+/// one another crate or an example names.
 #[test]
-fn untested_function_check_names_a_public_fn_no_test_names() {
-    let dir = order_temp_dir("untested-fn");
-    let files: Vec<(&str, &str)> = vec![
-        (
-            "crates/alpha/src/lib.rs",
-            "pub fn lonely() {}\npub fn unit_tested() {}\npub fn it_tested() {}\n\
-             pub(crate) fn inner() {}\n#[proc_macro_derive(X)]\npub fn derive_x() {}\n\
-             pub fn main() {}\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n    \
-             #[test]\n    fn pins() {\n        super::unit_tested();\n    }\n}\n",
-        ),
-        (
-            "crates/alpha/tests/it/main.rs",
-            "#[test]\nfn pins() {\n    // lonely() is not called here.\n    alpha::it_tested();\n}\n",
-        ),
-    ];
-    let setup = write_order_tree(&dir, &files);
-    let violations = untested_public_fn_violations(&dir);
+fn unused_item_check_names_a_public_item_only_tests_use() {
+    let dir = order_temp_dir("unused-item");
+    let setup = write_order_tree(
+        &dir,
+        &[
+            (
+                "crates/alpha/src/lib.rs",
+                "pub fn lonely() {}\npub fn called() {}\npub fn shown() {}\n\
+                 pub const KEPT: u8 = 1;\npub use inner::lonely as other;\n",
+            ),
+            (
+                "crates/alpha/tests/it/main.rs",
+                "#[test]\nfn pins() {\n    alpha::lonely();\n}\n",
+            ),
+            ("crates/beta/src/lib.rs", "fn f() { alpha::called(); }\n"),
+            (
+                "examples/game/src/main.rs",
+                "fn main() { alpha::shown(); }\n",
+            ),
+        ],
+    );
+    let violations = unused_public_violations(&dir);
     let _ = fs::remove_dir_all(&dir);
     setup.expect("create temp tree");
 
     assert_eq!(
         violation_list(violations),
-        vec![(
-            "crates/alpha/src/lib.rs::lonely".to_owned(),
-            vec!["line 1: `pub fn lonely` is named by no test of its crate".to_owned()]
-        )]
+        [
+            (
+                "crates/alpha/src/lib.rs::KEPT".to_owned(),
+                vec!["line 4: only tests use `KEPT`, if anything does".to_owned()]
+            ),
+            (
+                "crates/alpha/src/lib.rs::lonely".to_owned(),
+                vec!["line 1: only tests use `lonely`, if anything does".to_owned()]
+            )
+        ]
     );
+}
+
+/// The unused-item check does not take a type's own `impl` for a use of it.
+#[test]
+fn unused_item_check_names_a_public_type_only_its_own_impl_names() {
+    let dir = order_temp_dir("unused-type");
+    let setup = write_order_tree(
+        &dir,
+        &[(
+            "crates/alpha/src/lib.rs",
+            "pub struct Lonely;\n\nimpl Lonely {\n    fn inner(&self) {}\n}\n",
+        )],
+    );
+    let violations = unused_public_violations(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    setup.expect("create temp tree");
+
+    let named: Vec<&String> = violations.keys().collect();
+    assert_eq!(named, ["crates/alpha/src/lib.rs::Lonely"]);
+}
+
+/// The unused-item check counts the tests' doubles as tests: what they make
+/// public is for tests, and what only they name is unused.
+#[test]
+fn unused_item_check_reads_the_shared_doubles_as_tests() {
+    let dir = order_temp_dir("unused-double");
+    let setup = write_order_tree(
+        &dir,
+        &[
+            ("crates/alpha/src/lib.rs", "pub fn lonely() {}\n"),
+            (
+                "crates/khora-testkit/src/lib.rs",
+                "pub fn double() {\n    alpha::lonely();\n}\n",
+            ),
+        ],
+    );
+    let violations = unused_public_violations(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    setup.expect("create temp tree");
+
+    let named: Vec<&String> = violations.keys().collect();
+    assert_eq!(named, ["crates/alpha/src/lib.rs::lonely"]);
 }
 
 /// Writes `files` (paths relative to `base`) under `base`.

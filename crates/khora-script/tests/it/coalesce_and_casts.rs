@@ -19,83 +19,8 @@
 //! truncated toward zero, and a float no `int` holds faults rather than
 //! saturating into a number nobody wrote.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-/// The entity a behavior's instance belongs to.
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// Runs `machine` to completion on `host`, `slice` fuel at a time; returns its
-/// value and the fuel it reported, or the fault that stopped it.
-fn finish(
-    mut machine: Machine,
-    program: &Program,
-    host: &mut Host,
-    slice: u64,
-) -> Result<(Value, u64), Fault> {
-    let mut spent = 0;
-    for _ in 0..100_000 {
-        let (run, cost) = machine.run_counting(program, host, slice);
-        spent += cost;
-        match run {
-            Run::Completed => return Ok((machine.result(), spent)),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end at a slice of {slice}");
-}
-
-/// Runs the free function `function` of `program`.
-fn run(program: &Program, function: &str, args: &[Value]) -> Result<Value, Fault> {
-    let machine = Machine::new(program, function, args)
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    finish(machine, program, &mut Host::new(), u64::MAX).map(|(value, _)| value)
-}
-
-/// The fuel one complete run of `function` costs.
-fn cost_of(program: &Program, function: &str, args: &[Value]) -> u64 {
-    let machine = Machine::new(program, function, args)
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    finish(machine, program, &mut Host::new(), u64::MAX)
-        .unwrap_or_else(|fault| panic!("`{function}` faulted: {fault:?}"))
-        .1
-}
-
-/// Runs `member` on a fresh instance of `behavior`, created as the engine
-/// creates one: its store built from the layout, every field at its default.
-fn run_member(program: &Program, behavior: &str, member: &str) -> Result<Value, Fault> {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, behavior))
-        .for_entity(SUBJECT);
-
-    let function = resolve_member(program, behavior, member, &host)
-        .unwrap_or_else(|| panic!("`{behavior}` has a member `{member}`"));
-    let machine = Machine::new(program, &function, &[]).expect("the member exists");
-    finish(machine, program, &mut host, u64::MAX).map(|(value, _)| value)
-}
+use crate::support::{build, call, cost_of, instance, try_run};
+use khora_script::vm::{Fault, Program, Value};
 
 // ─── `??` ───────────────────────────────────────────────────────────────────
 
@@ -108,8 +33,8 @@ fn coalesce_keeps_a_present_value() {
          fn int Guarded() { int? s = 3; int zero = 0; return s ?? 1 / zero; }",
     );
 
-    assert_eq!(run(&program, "Plain", &[]), Ok(Value::Int(3)));
-    assert_eq!(run(&program, "Guarded", &[]), Ok(Value::Int(3)));
+    assert_eq!(try_run(&program, "Plain", &[]), Ok(Value::Int(3)));
+    assert_eq!(try_run(&program, "Guarded", &[]), Ok(Value::Int(3)));
 }
 
 /// **Lazy, like `&&`.** The fallback writes a field each time it runs: with a
@@ -134,12 +59,24 @@ fn coalesce_does_not_evaluate_the_right_side_when_the_left_is_present() {
     );
 
     assert_eq!(
-        run_member(&program, "Probe", "Present"),
+        call(
+            &program,
+            "Probe",
+            "Present",
+            &[],
+            &mut instance(&program, "Probe")
+        ),
         Ok(Value::Int(3)),
         "the fallback ran although the left side was present"
     );
     assert_eq!(
-        run_member(&program, "Probe", "Absent"),
+        call(
+            &program,
+            "Probe",
+            "Absent",
+            &[],
+            &mut instance(&program, "Probe")
+        ),
         Ok(Value::Int(107)),
         "the fallback runs exactly once when the left side is null"
     );
@@ -155,8 +92,8 @@ fn coalesce_takes_the_type_of_its_optional() {
          fn float Absent() { float? s = null; return (s ?? 1) / 2; }",
     );
 
-    assert_eq!(run(&program, "Present", &[]), Ok(Value::Float(1.25)));
-    assert_eq!(run(&program, "Absent", &[]), Ok(Value::Float(0.5)));
+    assert_eq!(try_run(&program, "Present", &[]), Ok(Value::Float(1.25)));
+    assert_eq!(try_run(&program, "Absent", &[]), Ok(Value::Float(0.5)));
 }
 
 // ─── `(int)` ────────────────────────────────────────────────────────────────
@@ -171,11 +108,11 @@ fn cast_truncates_toward_zero() {
          fn int Param(float x) { return (int)x; }",
     );
 
-    assert_eq!(run(&program, "Negative", &[]), Ok(Value::Int(-2)));
-    assert_eq!(run(&program, "Positive", &[]), Ok(Value::Int(2)));
-    assert_eq!(run(&program, "SmallNegative", &[]), Ok(Value::Int(0)));
+    assert_eq!(try_run(&program, "Negative", &[]), Ok(Value::Int(-2)));
+    assert_eq!(try_run(&program, "Positive", &[]), Ok(Value::Int(2)));
+    assert_eq!(try_run(&program, "SmallNegative", &[]), Ok(Value::Int(0)));
     assert_eq!(
-        run(&program, "Param", &[Value::Float(-7.9)]),
+        try_run(&program, "Param", &[Value::Float(-7.9)]),
         Ok(Value::Int(-7))
     );
 }
@@ -192,7 +129,7 @@ fn cast_of_a_non_finite_float_faults() {
     );
 
     for function in ["Infinite", "NegativeInfinite", "NotANumber", "TooLarge"] {
-        let got = run(&program, function, &[]);
+        let got = try_run(&program, function, &[]);
         assert!(
             matches!(got, Err(Fault::InvalidCast { .. })),
             "`{function}`: expected an InvalidCast fault, got {got:?}"
@@ -210,8 +147,8 @@ fn cast_accepts_the_whole_int_range_and_nothing_past_it() {
          fn int PastHighest() { return (int)9223372036854775808.0; }",
     );
 
-    assert_eq!(run(&program, "Lowest", &[]), Ok(Value::Int(i64::MIN)));
-    let got = run(&program, "PastHighest", &[]);
+    assert_eq!(try_run(&program, "Lowest", &[]), Ok(Value::Int(i64::MIN)));
+    let got = try_run(&program, "PastHighest", &[]);
     assert!(
         matches!(got, Err(Fault::InvalidCast { .. })),
         "2^63 is outside `i64`: expected an InvalidCast fault, got {got:?}"
@@ -227,8 +164,8 @@ fn cast_then_int_arithmetic_works() {
          fn int Remainder() { return (int)7.5 % 4; }",
     );
 
-    assert_eq!(run(&program, "Sum", &[]), Ok(Value::Int(3)));
-    assert_eq!(run(&program, "Remainder", &[]), Ok(Value::Int(3)));
+    assert_eq!(try_run(&program, "Sum", &[]), Ok(Value::Int(3)));
+    assert_eq!(try_run(&program, "Remainder", &[]), Ok(Value::Int(3)));
 }
 
 // ─── `(float)` ──────────────────────────────────────────────────────────────
@@ -241,8 +178,8 @@ fn cast_of_an_int_to_float_is_a_float() {
          fn float Negative() { return (float)-4; }",
     );
 
-    assert_eq!(run(&program, "Local", &[]), Ok(Value::Float(3.0)));
-    assert_eq!(run(&program, "Negative", &[]), Ok(Value::Float(-4.0)));
+    assert_eq!(try_run(&program, "Local", &[]), Ok(Value::Float(3.0)));
+    assert_eq!(try_run(&program, "Negative", &[]), Ok(Value::Float(-4.0)));
 }
 
 // ─── What a cast costs and is ───────────────────────────────────────────────

@@ -34,8 +34,7 @@ export const GRAPHIFY_RULE =
   'question, query it before your first grep, search or source-file read — the `graphify` MCP tools ' +
   '(`query_graph`, `get_node`, `get_neighbors`, `shortest_path`, `affected`), or from a shell ' +
   '`graphify query "<question>"`, `graphify path "<A>" "<B>"`, `graphify explain "<X>"` — and read raw ' +
-  'files only for the lines it located. Put this rule in every subagent prompt that explores code. After ' +
-  'changing code outside a commit, `graphify update .` refreshes it (AST only, no API cost).';
+  'files only for the lines it located. Put this rule in every subagent prompt that explores code.';
 
 /** Returns the absolute path of the executable `name`, or `null` when it is not on PATH. */
 export function which(name) {

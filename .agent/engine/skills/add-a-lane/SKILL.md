@@ -35,7 +35,7 @@ installed **layer**, every frame, without the agent. Trait: `crates/khora-core/s
    (`crates/khora-lanes/src/<family>/registration.rs`).
 6. **Tests:** a `#[cfg(test)]` unit test per public fn; the lane's integration tests in
    `crates/khora-lanes/tests/it/<family>/`; the family end to end in
-   `crates/khora-agents/tests/it/families/<family>/` through `khora_agents::lane_agent::run_frame`.
+   `crates/khora-agents/tests/it/families/<family>/` through `agent_of` and `run_once` of `families/mod.rs`.
 
 ## Rules
 - Never bypass the `Lane` abstraction for hot-path work. Never expose raw GPU handles. No `unwrap()` on GPU/IO.

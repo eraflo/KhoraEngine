@@ -29,11 +29,13 @@ use khora_data::scene::{
 use std::hint::black_box;
 use std::sync::Arc;
 
+use super::sized;
+
 /// 10 000 entities, each a transform and a name — the shape most of a scene
 /// is made of.
 pub(super) fn scene() -> World {
     let mut world = World::new();
-    for i in 0..10_000 {
+    for i in 0..sized(10_000) {
         let at = i as f32;
         world.spawn((
             Transform::from_translation(Vec3::new(at, at * 0.5, -at)),
@@ -73,7 +75,7 @@ pub(super) fn stamped_world(stamps: &OneStamp, others: usize) -> World {
         world.mark_authored(entity);
     }
     let stamp = AssetUUID::new_v5("stamps/one.kstamp");
-    for i in 0..1_000 {
+    for i in 0..sized(1_000) {
         let root = lay_stamp(&mut world, stamp, stamps).expect("lays");
         if let Some(mut placed) = world.get_mut::<Transform>(root) {
             placed.translation = Vec3::new(i as f32, 1.0, 0.0);

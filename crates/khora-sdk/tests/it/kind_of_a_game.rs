@@ -21,10 +21,9 @@
 //! names it, as it does for its own kinds.
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
+use crate::rig::{boot, frame, until, world, App, Scratch};
 use khora_sdk::khora_core::asset::{kinds, Asset, AssetKind, NamedAsset, NoLocalSource, Stored};
 use khora_sdk::khora_core::renderer::api::resource::CpuTexture;
 use khora_sdk::khora_core::sync::{LockExt, RwLockExt};
@@ -32,11 +31,10 @@ use khora_sdk::khora_data::assets::AssetValueRegistration;
 use khora_sdk::khora_data::ecs::AssetRef;
 use khora_sdk::prelude::ecs::{EntityId, Transform};
 use khora_sdk::prelude::AssetUUID;
-use khora_sdk::trust::{FileGuard, FileKind, Limits, Refusals, Trust};
+use khora_sdk::trust::{FileKind, Limits, Trust};
 use khora_sdk::{
-    AssetDecoder, AssetIdRegistry, AssetService, DecoderRegistration, EngineApp, EngineCore,
-    GameWorld, InputEvent, LivenessConfig, MetricsRegistry, PhaseProvider, Runtime,
-    SerializationGoal, SerializationService, WindowConfig,
+    AssetDecoder, AssetService, DecoderRegistration, EngineCore, GameWorld, Runtime,
+    SerializationGoal, SerializationService,
 };
 
 // ─── The kind, as a game declares it ────────────────────────────────────────
@@ -145,9 +143,6 @@ const HILLS: &str = "terrain/hills.heightmap";
 /// The texture [`HILLS`] is painted with.
 const GRASS: &str = "textures/grass.png";
 
-/// The most frames an asset may take to land or to be freed, ~10 ms apart.
-const MAX_FRAMES: usize = 500;
-
 /// How many frames an asset is watched staying as it is.
 const FRAMES_WATCHED: usize = 10;
 
@@ -156,120 +151,26 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00
 \x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9ccHpP\x00\x00\x01\xc4\x00\xc1\xa9\x91\xbf\x02\x00\
 \x00\x00\x00IEND\xaeB`\x82";
 
-/// A game under which an asset nothing names is freed at once, not after thirty seconds.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(LivenessConfig {
-            min_dormant_runs: 0,
-            max_dormant_seconds: 0.0,
-            ..LivenessConfig::default()
-        });
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
+/// Boots a game reading `assets`, under which an asset nothing names is freed at once, not after
+/// thirty seconds.
+fn game_over(assets: &Arc<Mutex<AssetService>>) -> EngineCore<App> {
+    let mut runtime = Runtime::new();
+    runtime.services.insert(Arc::clone(assets));
+    boot(App::freeing_at_once(), runtime)
 }
 
-/// A project folder of its own, removed when dropped.
-struct Project(PathBuf);
-
-impl Project {
-    /// Makes the project `name` holding `files`, by path under `assets/`.
-    fn new(name: &str, files: &[(&str, &[u8])]) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-kind-of-a-game-{name}-{}-{}",
-            std::process::id(),
-            AssetUUID::new()
-        ));
-        for (path, bytes) in files {
-            let file = root.join("assets").join(path);
-            std::fs::create_dir_all(file.parent().expect("a folder")).expect("the asset's folder");
-            std::fs::write(file, bytes).expect("the asset's file");
-        }
-        Project(root)
-    }
-
-    fn root(&self) -> &Path {
-        &self.0
-    }
+/// Returns the value of the heightmap `uuid` in the engine's asset store, if it is there.
+fn heightmap(engine: &mut EngineCore<App>, uuid: AssetUUID) -> Option<Heightmap> {
+    let heightmaps = world(engine).assets().store::<Heightmap>();
+    let held = heightmaps.read_recovered();
+    held.get(&uuid).map(|heightmap| (**heightmap).clone())
 }
 
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The engine running [`Game`] over a project's files.
-struct Running {
-    engine: EngineCore<Game>,
-    assets: Arc<Mutex<AssetService>>,
-}
-
-impl Running {
-    /// Boots the engine over `project`, its asset service in the runtime as a launcher puts it.
-    fn over(project: &Project) -> Self {
-        let registry = AssetIdRegistry::load_or_unread(&FileGuard::new(
-            project.root(),
-            Trust::Project,
-            Refusals::detached(),
-        ));
-        let service = AssetService::open_loose_files(
-            project.root(),
-            &registry,
-            Arc::new(MetricsRegistry::new()),
-        )
-        .expect("the project's files are indexed");
-        let assets = Arc::new(Mutex::new(service));
-
-        let mut runtime = Runtime::new();
-        runtime.services.insert(Arc::clone(&assets));
-        let mut engine = EngineCore::<Game>::new();
-        engine.bootstrap(Game, runtime);
-        Self { engine, assets }
-    }
-
-    fn world(&mut self) -> &mut GameWorld {
-        self.engine.game_world_mut().expect("the game's world")
-    }
-
-    fn frame(&mut self) {
-        self.engine.tick();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    /// Runs frames until `done` holds; panics naming `what` when it never does.
-    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
-        for _ in 0..MAX_FRAMES {
-            self.frame();
-            if done(self) {
-                return;
-            }
-        }
-        panic!("{what} did not happen within {MAX_FRAMES} frames");
-    }
-
-    /// Returns the value of the heightmap `uuid` in the engine's asset store, if it is there.
-    fn heightmap(&mut self, uuid: AssetUUID) -> Option<Heightmap> {
-        let heightmaps = self.world().assets().store::<Heightmap>();
-        let held = heightmaps.read_recovered();
-        held.get(&uuid).map(|heightmap| (**heightmap).clone())
-    }
-
-    /// Tells whether the engine's asset store holds the texture `uuid`.
-    fn has_texture(&mut self, uuid: AssetUUID) -> bool {
-        let textures = self.world().assets().store::<CpuTexture>();
-        let held = textures.read_recovered();
-        held.contains(&uuid)
-    }
+/// Tells whether the engine's asset store holds the texture `uuid`.
+fn has_texture(engine: &mut EngineCore<App>, uuid: AssetUUID) -> bool {
+    let textures = world(engine).assets().store::<CpuTexture>();
+    let held = textures.read_recovered();
+    held.contains(&uuid)
 }
 
 /// The text of a 2 x 2 heightmap painted with [`GRASS`].
@@ -295,46 +196,48 @@ fn referenced(world: &GameWorld, entity: EntityId) -> Option<AssetUUID> {
 /// back, and is freed, its texture with it, once nothing names it.
 #[test]
 fn a_kind_declared_with_the_sdk_alone_lives_like_the_engines_own() {
-    let project = Project::new("life", &[(HILLS, hills().as_bytes()), (GRASS, PNG)]);
-    let mut game = Running::over(&project);
+    let project = Scratch::with("heightmaps", &[(HILLS, hills().as_bytes()), (GRASS, PNG)]);
+    let assets = project.service();
+    let mut engine = game_over(&assets);
     let (hills, grass) = (AssetUUID::new_v5(HILLS), AssetUUID::new_v5(GRASS));
     {
-        let assets = game.assets.lock_recovered();
+        let assets = assets.lock_recovered();
         let indexed = assets.index().get_metadata(&hills).expect("it is indexed");
         assert_eq!(indexed.kind, HEIGHTMAP, "its extension is its kind's name");
         assert_eq!(indexed.dependencies, vec![grass]);
     }
 
     // An entity names it: its value lands, and the texture it names.
-    let ground = game
-        .world()
-        .spawn((Transform::identity(), AssetRef::<Heightmap>::Asset(hills)));
-    game.until("the heightmap landing", |game| {
-        game.heightmap(hills).is_some()
+    let ground =
+        world(&mut engine).spawn((Transform::identity(), AssetRef::<Heightmap>::Asset(hills)));
+    until(&mut engine, "the heightmap landing", |engine| {
+        heightmap(engine, hills).is_some()
     });
     assert_eq!(
-        game.heightmap(hills),
+        heightmap(&mut engine, hills),
         Some(Heightmap {
             columns: 2,
             heights: vec![0.0, 1.5, 2.0, 0.5],
             ground: grass,
         })
     );
-    game.until("its ground texture landing", |game| game.has_texture(grass));
-    for frame in 0..FRAMES_WATCHED {
-        game.frame();
+    until(&mut engine, "its ground texture landing", |engine| {
+        has_texture(engine, grass)
+    });
+    for watched in 0..FRAMES_WATCHED {
+        frame(&mut engine);
         assert!(
-            game.heightmap(hills).is_some() && game.has_texture(grass),
-            "frame {frame}: named by the entity, both stay"
+            heightmap(&mut engine, hills).is_some() && has_texture(&mut engine, grass),
+            "frame {watched}: named by the entity, both stay"
         );
     }
 
     // The scene keeps the reference.
     let scenes = SerializationService::new();
-    let world = game.world().inner_world_mut();
-    let id = world.persistent_id(ground).expect("the entity's identity");
+    let live = world(&mut engine).inner_world_mut();
+    let id = live.persistent_id(ground).expect("the entity's identity");
     let (scene, left_out) = scenes
-        .save_world_reporting(world, SerializationGoal::EditorInterchange)
+        .save_world_reporting(live, SerializationGoal::EditorInterchange)
         .expect("the scene saves");
     assert!(left_out.is_empty(), "{left_out:?}");
     let mut loaded = GameWorld::new();
@@ -349,10 +252,12 @@ fn a_kind_declared_with_the_sdk_alone_lives_like_the_engines_own() {
     assert_eq!(referenced(&loaded, ground_loaded), Some(hills));
 
     // Nothing names it any more: it is freed, then the texture it named.
-    assert!(game.world().despawn(ground));
-    game.until("the heightmap and its texture being freed", |game| {
-        game.heightmap(hills).is_none() && !game.has_texture(grass)
-    });
+    assert!(world(&mut engine).despawn(ground));
+    until(
+        &mut engine,
+        "the heightmap and its texture being freed",
+        |engine| heightmap(engine, hills).is_none() && !has_texture(engine, grass),
+    );
 }
 
 /// **A file the decoder refuses leaves the store empty.**
@@ -366,8 +271,8 @@ fn a_file_the_decoder_refuses_leaves_the_store_empty() {
     const SHORT: &str = "terrain/short.heightmap";
     let hills_text = hills();
     let one_height_short = hills_text.trim_end().trim_end_matches("0.5");
-    let project = Project::new(
-        "refused",
+    let project = Scratch::with(
+        "heightmaps-refused",
         &[
             (RENAMED, PNG),
             (SHORT, one_height_short.as_bytes()),
@@ -375,23 +280,24 @@ fn a_file_the_decoder_refuses_leaves_the_store_empty() {
             (GRASS, PNG),
         ],
     );
-    let mut game = Running::over(&project);
+    let assets = project.service();
+    let mut engine = game_over(&assets);
 
     let refused = [RENAMED, SHORT].map(AssetUUID::new_v5);
     for uuid in refused {
-        game.world().spawn(AssetRef::<Heightmap>::Asset(uuid));
+        world(&mut engine).spawn(AssetRef::<Heightmap>::Asset(uuid));
     }
-    game.until("both files being refused", |game| {
-        let assets = game.assets.lock_recovered();
+    until(&mut engine, "both files being refused", |_| {
+        let assets = assets.lock_recovered();
         refused.iter().all(|uuid| assets.has_failed(uuid))
     });
 
     let hills = AssetUUID::new_v5(HILLS);
-    game.world().spawn(AssetRef::<Heightmap>::Asset(hills));
-    game.until("the good heightmap landing", |game| {
-        game.heightmap(hills).is_some()
+    world(&mut engine).spawn(AssetRef::<Heightmap>::Asset(hills));
+    until(&mut engine, "the good heightmap landing", |engine| {
+        heightmap(engine, hills).is_some()
     });
     for uuid in refused {
-        assert_eq!(game.heightmap(uuid), None);
+        assert_eq!(heightmap(&mut engine, uuid), None);
     }
 }

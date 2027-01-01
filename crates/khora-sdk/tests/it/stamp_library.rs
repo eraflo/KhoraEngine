@@ -15,66 +15,32 @@
 //! What a running game spawns stamps from: the library and catalog the SDK
 //! installs over an asset service.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use crate::rig::Scratch;
 use khora_core::Runtime;
 use khora_data::ecs::{Name, Transform, World};
 use khora_data::scene::{
     capture_subtree, write_scene_file, CompactEncoding, StampCatalog, StampLibrary,
 };
-use khora_io::asset::{AssetIdRegistry, AssetService};
-use khora_telemetry::MetricsRegistry;
 
-/// A project folder of its own under the system's temporary folder, holding
-/// one stamp — removed when dropped.
-struct Project(PathBuf);
-
-impl Project {
-    fn with_stamp(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-stamp-library-{name}-{}",
-            std::process::id()
-        ));
-        let assets = root.join("assets");
-        std::fs::create_dir_all(&assets).expect("the asset folder");
-        let mut world = World::new();
-        let entity = world.spawn((Transform::identity(), Name::new(name)));
-        world.mark_authored(entity).expect("authored");
-        let record = capture_subtree(&world, entity).expect("the stamp captures");
-        let file = write_scene_file(&record, &CompactEncoding).expect("the record writes");
-        std::fs::write(assets.join(format!("{name}.kstamp")), file.to_bytes())
-            .expect("the stamp is written");
-        Self(root)
-    }
-
-    fn assets(&self) -> Arc<Mutex<AssetService>> {
-        let service = AssetService::open_loose_files(
-            &self.0,
-            &AssetIdRegistry::load_or_unread(&khora_sdk::trust::FileGuard::new(
-                &self.0,
-                khora_sdk::trust::Trust::Project,
-                khora_sdk::trust::Refusals::detached(),
-            )),
-            Arc::new(MetricsRegistry::new()),
-        )
-        .expect("the project opens");
-        Arc::new(Mutex::new(service))
-    }
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Makes a project holding one stamp, called `name`.
+fn with_stamp(name: &str) -> Scratch {
+    let mut world = World::new();
+    let entity = world.spawn((Transform::identity(), Name::new(name)));
+    world.mark_authored(entity).expect("authored");
+    let record = capture_subtree(&world, entity).expect("the stamp captures");
+    let file = write_scene_file(&record, &CompactEncoding).expect("the record writes");
+    let path = format!("{name}.kstamp");
+    Scratch::with("stamp-library", &[(path.as_str(), file.to_bytes())])
 }
 
 /// **The installed catalog holds the project's stamps**, and the library
 /// reads them.
 #[test]
 fn installing_over_an_asset_service_publishes_its_stamps() {
-    let project = Project::with_stamp("Crate");
-    let assets = project.assets();
+    let project = with_stamp("Crate");
+    let assets = project.service();
     let stamp = *khora_io::serialization::stamp_catalog(&assets.lock().expect("unpoisoned"))
         .iter()
         .next()
@@ -97,8 +63,8 @@ fn installing_over_an_asset_service_publishes_its_stamps() {
 /// application installed itself is not replaced.
 #[test]
 fn installing_keeps_a_catalog_already_there() {
-    let project = Project::with_stamp("Barrel");
-    let assets = project.assets();
+    let project = with_stamp("Barrel");
+    let assets = project.service();
     let mut runtime = Runtime::default();
     runtime.services.insert(Arc::clone(&assets));
     let own = StampCatalog::new();
@@ -131,8 +97,8 @@ fn refreshing_without_an_asset_service_changes_nothing() {
 /// service's stamps.
 #[test]
 fn installing_fills_the_catalog_from_the_given_asset_service() {
-    let project = Project::with_stamp("Lamp");
-    let assets = project.assets();
+    let project = with_stamp("Lamp");
+    let assets = project.service();
     let stamp = *khora_io::serialization::stamp_catalog(&assets.lock().expect("unpoisoned"))
         .iter()
         .next()

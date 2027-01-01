@@ -14,7 +14,7 @@
 
 //! `ShadowsLane`, the shadows family's lane, run on the typed contract:
 //! fetched from an `InputSource`, its pass and its frame committed through an
-//! `OutputSink`, on a ledger device.
+//! `OutputSink`, on a fake GPU.
 
 mod cost;
 mod entries;

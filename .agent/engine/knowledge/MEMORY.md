@@ -5,8 +5,13 @@ Deep history lives in git and `docs/plans/`.
 
 ## Current state
 - **Branch**: `dev`.
-- **Build**: `cargo gate` green (11172 tests, 12 doc, xtask 411). Treat the live count as truth. The gate skips what
-  passed on the same tree and runs its failed tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate").
+- **Build**: `cargo gate` green. It skips each step whose files have not changed since it passed, and runs its failed
+  tests again alone (`xtask/src/gate/`; the book, *setup*, "The gate"). `cargo xtask check` checks what differs
+  from the last commit (`xtask/src/check/`), then `xtask`'s own tests, which read every crate.
+- **Tests**: the GPU and the pipeline system are faked once, in `khora-testkit`; scripts are compiled and run by
+  `khora-script/tests/it/support/`, its unit tests by `src/tests/rig.rs`; the SDK's tests boot an `App` of
+  `khora-sdk/tests/it/rig/`, the families' share `khora-agents/tests/it/families/mod.rs` and its tables. A public item only tests use is refused
+  (`xtask/src/lint/unused.rs`), the ones still to sort listed in `xtask/tests/layout_allow.txt`.
 - **Benches**: `cargo xtask bench` runs each on the last commit and on the working tree, seconds apart, and says what
   moved; `--record <step>` keeps both in `benchmarks/measures.jsonl` (`xtask/src/bench/`; skill *build-and-test*, "Benches").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an

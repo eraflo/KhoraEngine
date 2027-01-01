@@ -22,9 +22,7 @@
 //! beside — entities, optionals, `null`, equality, interpolation, behavior
 //! fields — are pinned at the values they had before assets existed.
 
-use khora_script::vm::Program;
-
-use super::build;
+use crate::support::{build, function};
 
 /// Each program, and the fingerprint of each of its functions, as computed
 /// before the asset kind existed.
@@ -68,13 +66,6 @@ const PINNED_PROGRAMS: [u64; 4] = [
     0x80ef_4c74_24df_2ccb,
 ];
 
-fn fingerprint_of(program: &Program, name: &str) -> u64 {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .fingerprint
-}
-
 /// **The functions of a program holding no asset fingerprint as they did
 /// before assets existed.**
 #[test]
@@ -83,7 +74,7 @@ fn a_program_without_assets_keeps_its_function_fingerprints() {
     for (source, functions) in PINNED {
         let program = build(source);
         for (name, pinned) in *functions {
-            let now = fingerprint_of(&program, name);
+            let now = function(&program, name).fingerprint;
             if now != *pinned {
                 moved.push(format!("`{name}`: pinned {pinned:#018x}, now {now:#018x}"));
             }

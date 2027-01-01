@@ -43,6 +43,12 @@ const TEST_REPORT: &str = "target/nextest/gate/junit.xml";
 /// Where the gate keeps its receipts, under the repository.
 const RECEIPTS: &str = "target/gate";
 
+/// Where cargo writes the docs, under the repository.
+const DOCS: &str = "target/doc";
+
+/// Where the docs of former runs wait to be deleted, under the repository.
+const OLD_DOCS: &str = "target/old-docs";
+
 /// Where the gate writes the issue drafts, under the repository.
 const DRAFTS: &str = "target/gate/unstable";
 
@@ -130,6 +136,9 @@ impl Host for Machine {
             }
             _ => {}
         }
+        if step.id == "docs" {
+            set_docs_aside(&self.root)?;
+        }
         let status = Command::new("cargo")
             .args(args)
             .envs(step.envs.iter().map(|(name, value)| (name, value)))
@@ -144,6 +153,30 @@ impl Host for Machine {
     fn take_test_report(&mut self) -> Option<String> {
         fs::read_to_string(self.root.join(TEST_REPORT)).ok()
     }
+}
+
+/// Empties the docs' folder: moves it aside, and deletes it while the gate goes on.
+///
+/// After each crate rustdoc rewrites the files all crates share (the search
+/// index, the implementors), and they grow at every run: left to pile up, they
+/// made the docs twelve times slower.
+fn set_docs_aside(root: &Path) -> Result<()> {
+    let old = root.join(OLD_DOCS);
+    fs::create_dir_all(&old)?;
+    let moved = old.join(std::process::id().to_string());
+    match fs::rename(root.join(DOCS), moved) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            return Err(error).context("cannot move the former docs, is one of them open?");
+        }
+        _ => {}
+    }
+    // What a gate that ended first left there goes with the next one.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the build tool runs no engine, and nothing waits for this"
+    )]
+    std::thread::spawn(move || fs::remove_dir_all(old));
+    Ok(())
 }
 
 /// Writes the issue draft of each unstable test, and prints how to publish it.

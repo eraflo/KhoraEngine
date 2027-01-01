@@ -23,7 +23,10 @@ use khora_core::lane::Lane;
 use khora_data::render::{GizmoPassSlot, GridPassSlot, WireframePassSlot};
 use khora_lanes::overlay::{GizmoLane, GridLane, WireframeLane};
 
+use khora_testkit::{GpuKind, LANE_OWNED};
+
 use super::fixtures::{Gizmos, Grid, Overlay, OverlaySlot, Scene, Wireframe};
+use crate::gpu_checks::bytes_held;
 
 /// Asserts `levels` is one `Balanced` level, the reference result.
 fn assert_one_balanced_level(lane: &str, levels: &[Level]) {
@@ -68,19 +71,14 @@ fn assert_level_memory_is_its_buffers<L: Lane + Default, S: OverlaySlot>(
     let mut overlay = Overlay::<L, S>::new();
     overlay.record(scene).recorded();
 
-    let held: u64 = overlay
-        .device
-        .live_buffers()
-        .iter()
-        .map(|buffer| buffer.size.expect("a buffer has a size"))
-        .sum();
+    let held = bytes_held(&overlay.device);
     assert!(held > 0, "{lane}: the lane holds buffers");
     let level = overlay.lane().levels()[0];
     assert_eq!(
         level.memory.gpu,
         held,
         "{lane}: the level quotes the {held} bytes its buffers hold: {:?}",
-        overlay.device.live_buffers()
+        overlay.device.alive_of(GpuKind::Buffer)
     );
 }
 
@@ -119,12 +117,7 @@ fn assert_level_quotes_its_first_build<L: Lane + Default, S: OverlaySlot>(
 
     overlay.record(scene).recorded();
 
-    let held: u64 = overlay
-        .device
-        .live_buffers()
-        .iter()
-        .map(|buffer| buffer.size.expect("a buffer has a size"))
-        .sum();
+    let held = bytes_held(&overlay.device);
     assert_eq!(
         before, held,
         "{lane}: before its first frame the level quotes {before} bytes, and that frame builds {held}"
@@ -153,26 +146,20 @@ fn a_refused_ring_growth_leaves_the_level_quoting_what_it_holds() {
     let build = {
         let mut overlay = Overlay::<WireframeLane, WireframePassSlot>::new();
         overlay.record(&Scene::new().with_meshes(1)).recorded();
-        overlay.device.asked()
+        overlay.device.asked(&LANE_OWNED)
     };
     // A growth asks for a buffer, then a bind group: refuse the second
     // growth's buffer.
-    let mut overlay = Overlay::<WireframeLane, WireframePassSlot>::on(
-        super::fixtures::Ledger::refusing_the(build + 3),
-    );
+    let mut overlay = Overlay::<WireframeLane, WireframePassSlot>::new();
+    overlay.device.refuse_the(build + 3, &LANE_OWNED);
 
     overlay.record(&Scene::new().with_meshes(3001)).failed();
 
-    let held: u64 = overlay
-        .device
-        .live_buffers()
-        .iter()
-        .map(|buffer| buffer.size.expect("a buffer has a size"))
-        .sum();
+    let held = bytes_held(&overlay.device);
     assert_eq!(
         overlay.lane().levels()[0].memory.gpu,
         held,
         "the level quotes the {held} bytes the lane holds after the refusal: {:?}",
-        overlay.device.live_buffers()
+        overlay.device.alive_of(GpuKind::Buffer)
     );
 }

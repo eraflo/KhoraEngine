@@ -20,6 +20,9 @@ members = [
     # First-party tool design system (brand + widgets). Not an engine crate:
     # khora-sdk does not depend on it, so games never compile Khora's brand.
     "crates/khora-tool-ui",
+    # The doubles the tests share (a fake GPU, a fake pipeline system): a
+    # dev-dependency of the crates it tests, in nothing the engine ships.
+    "crates/khora-testkit",
     # Examples and tools
     "examples/sandbox",
     "workspace-hack",

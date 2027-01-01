@@ -17,7 +17,7 @@
 //! saves leave it out, and it is freed once nothing names it. A value of a kind
 //! with no value registered is refused, and nothing is stored.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use khora_sdk::khora_core::asset::font::Font;
 use khora_sdk::khora_core::asset::{
@@ -47,14 +47,14 @@ use khora_sdk::khora_data::AssetStore;
 use khora_sdk::prelude::ecs::{AudioSource, GlobalTransform, Transform};
 use khora_sdk::prelude::materials::StandardMaterial;
 use khora_sdk::{
-    EngineCore, GameWorld, LivenessConfig, SerializationGoal, SerializationService, SoundData,
-    UnregisteredAsset, UnregisteredReason,
+    EngineCore, GameWorld, SerializationGoal, SerializationService, SoundData, UnregisteredAsset,
+    UnregisteredReason,
 };
+use khora_testkit::{FakeGpu, FakePipelines};
 
 use crate::game_saves::game_sheet;
-use crate::render_doubles::{
-    insert_frame_context, install_renderer, NoPipelines, QueueLog, RecordingRenderer,
-};
+use crate::render_doubles::{insert_frame_context, install_renderer, RecordingRenderer};
+use crate::rig::{boot, boot_setting_up, resource, until, world, App};
 
 /// One indexed triangle in the XY plane.
 fn triangle() -> Mesh {
@@ -72,40 +72,45 @@ fn triangle() -> Mesh {
     }
 }
 
-/// The entity an application's setup drew with a mesh made in code, and the
-/// reference `add_asset` gave it.
-type MadeInSetup = Arc<Mutex<Option<(EntityId, AssetRef<Mesh>)>>>;
-
-/// How many frames a GPU copy made off the frame may take to land.
-const MAX_FRAMES: usize = 500;
-
-/// An application whose setup spawns one entity drawn with a mesh made in code.
-struct MadeInCode {
-    made: MadeInSetup,
+/// Spawns an entity drawn with a mesh made in code, and returns both.
+fn draw_a_triangle(world: &mut GameWorld) -> (EntityId, AssetRef<Mesh>) {
+    let mesh = world
+        .add_asset(triangle())
+        .expect("a mesh is a registered kind");
+    let entity = world.spawn((
+        Transform::identity(),
+        GlobalTransform::identity(),
+        mesh.clone(),
+    ));
+    (entity, mesh)
 }
 
-impl khora_sdk::PhaseProvider for MadeInCode {}
-impl khora_sdk::EngineApp for MadeInCode {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        MadeInCode {
-            made: Arc::default(),
-        }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let mesh = world
-            .add_asset(triangle())
-            .expect("a mesh is a registered kind");
-        let entity = world.spawn((
-            Transform::identity(),
-            GlobalTransform::identity(),
-            mesh.clone(),
-        ));
-        *self.made.lock().expect("the mesh made in setup") = Some((entity, mesh));
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
+/// Returns the runtime of an engine that draws on a device, pipelines aside.
+fn drawing() -> Runtime {
+    let mut runtime = Runtime::new();
+    insert_frame_context(&mut runtime);
+    let renderer = RecordingRenderer::into_target(800, 600);
+    install_renderer(&mut runtime, renderer);
+    let device: Arc<dyn GraphicsDevice> = Arc::new(FakeGpu::new());
+    runtime.backends.insert(device);
+    runtime
+}
+
+/// Returns the runtime of an engine that draws, its GPU copies made off the frame.
+fn drawing_with_pipelines() -> Runtime {
+    let mut runtime = drawing();
+    let pipelines: Arc<dyn PipelineSystem> = Arc::new(FakePipelines::default());
+    runtime.backends.insert(pipelines);
+    runtime
+}
+
+/// Runs frames until `store` holds the GPU copy of `mesh`: made off the frame, it lands at the
+/// boundary of a frame after the `loading` family's run ended.
+#[track_caller]
+fn wait_for_the_copy(engine: &mut EngineCore<App>, store: &AssetStore, mesh: AssetUUID) {
+    until(engine, "the mesh made in code to be resident", |_| {
+        store.store::<GpuMesh>().read_recovered().contains(&mesh)
+    });
 }
 
 /// **A mesh made in code draws, and a scene save leaves it out, said so.**
@@ -115,61 +120,23 @@ impl khora_sdk::EngineApp for MadeInCode {
 /// and the file holds the entity without it.
 #[test]
 fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
-    let made: MadeInSetup = Arc::default();
-    let mut runtime = Runtime::new();
-    insert_frame_context(&mut runtime);
-    let renderer = RecordingRenderer::into_target(800, 600);
-    install_renderer(&mut runtime, renderer);
-    runtime
-        .backends
-        .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
-    runtime
-        .backends
-        .insert(Arc::new(NoPipelines) as Arc<dyn PipelineSystem>);
-    let mut engine = khora_sdk::EngineCore::<MadeInCode>::new();
-    engine.bootstrap(
-        MadeInCode {
-            made: Arc::clone(&made),
-        },
-        runtime,
-    );
+    let (mut engine, (entity, mesh)) =
+        boot_setting_up(App::idle(), drawing_with_pipelines(), |world, _| {
+            draw_a_triangle(world)
+        });
     let frame_runtime = Arc::clone(engine.runtime());
-    engine.tick_with_runtime(Arc::clone(&frame_runtime));
+    engine.tick();
 
-    let (entity, mesh) = made
-        .lock()
-        .expect("the mesh made in setup")
-        .clone()
-        .expect("setup made a mesh");
     let AssetRef::<Mesh>::Made(uuid) = mesh else {
         panic!("`add_asset` gives a reference to a mesh made in code, got {mesh:?}");
     };
-    let store = frame_runtime
-        .resources
-        .get::<AssetStore>()
-        .expect("the engine's asset store");
+    let store = resource::<AssetStore>(&frame_runtime);
     assert!(
         store.store::<Mesh>().read_recovered().contains(&uuid),
         "the mesh made in code is not in the engine's asset store"
     );
-    // The copy is made off the frame: it lands at the boundary of a frame
-    // after the `loading` family's run ended.
-    let resident = (0..MAX_FRAMES).any(|_| {
-        if store.store::<GpuMesh>().read_recovered().contains(&uuid) {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        engine.tick_with_runtime(Arc::clone(&frame_runtime));
-        false
-    }) || store.store::<GpuMesh>().read_recovered().contains(&uuid);
-    assert!(
-        resident,
-        "the mesh made in code was not made resident within {MAX_FRAMES} frames"
-    );
-    let world = engine
-        .game_world_mut()
-        .expect("a game world")
-        .inner_world_mut();
+    wait_for_the_copy(&mut engine, &store, uuid);
+    let world = world(&mut engine).inner_world_mut();
     let view = RenderFlow.project(world, &Selection::new(), &frame_runtime);
     assert!(
         view.meshes.iter().any(|drawn| drawn.mesh == uuid),
@@ -200,96 +167,27 @@ fn a_mesh_made_in_code_draws_and_is_reported_not_saved() {
     );
 }
 
-/// An application that, on its first update, spawns one entity drawn with a
-/// mesh made in code.
-struct MadeInPlay {
-    made: MadeInSetup,
-}
-
-impl khora_sdk::PhaseProvider for MadeInPlay {}
-impl khora_sdk::EngineApp for MadeInPlay {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        MadeInPlay {
-            made: Arc::default(),
-        }
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, world: &mut GameWorld, _inputs: &[khora_sdk::InputEvent]) {
-        let mut made = self.made.lock().expect("the mesh made in play");
-        if made.is_some() {
-            return;
-        }
-        let mesh = world
-            .add_asset(triangle())
-            .expect("a mesh is a registered kind");
-        let entity = world.spawn((
-            Transform::identity(),
-            GlobalTransform::identity(),
-            mesh.clone(),
-        ));
-        *made = Some((entity, mesh));
-    }
-}
-
 /// **A mesh made in code during play is drawn once its GPU copy lands.** The
 /// residency files its copy, the `loading` family makes it off the frame, and a
 /// later frame's boundary lands it: within a bounded number of frames it is
 /// resident and its entity is in the render view, naming it.
 #[test]
 fn a_mesh_made_in_code_during_play_is_drawn_once_its_copy_lands() {
-    let made: MadeInSetup = Arc::default();
-    let mut runtime = Runtime::new();
-    insert_frame_context(&mut runtime);
-    let renderer = RecordingRenderer::into_target(800, 600);
-    install_renderer(&mut runtime, renderer);
-    runtime
-        .backends
-        .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
-    runtime
-        .backends
-        .insert(Arc::new(NoPipelines) as Arc<dyn PipelineSystem>);
-    let mut engine = khora_sdk::EngineCore::<MadeInPlay>::new();
-    engine.bootstrap(
-        MadeInPlay {
-            made: Arc::clone(&made),
-        },
-        runtime,
-    );
+    let made = Arc::new(OnceLock::new());
+    let by_the_game = Arc::clone(&made);
+    let game = App::idle().updating(move |world| {
+        by_the_game.get_or_init(|| draw_a_triangle(world));
+    });
+    let mut engine = boot(game, drawing_with_pipelines());
     let frame_runtime = Arc::clone(engine.runtime());
 
-    engine.tick_with_runtime(Arc::clone(&frame_runtime));
+    engine.tick();
 
-    let (_, mesh) = made
-        .lock()
-        .expect("the mesh made in play")
-        .clone()
-        .expect("the first update made a mesh");
+    let (_, mesh) = made.get().expect("the first update made a mesh");
     let uuid = mesh.uuid();
-    let store = frame_runtime
-        .resources
-        .get::<AssetStore>()
-        .expect("the engine's asset store");
-    // The copy is made off the frame: it lands at the boundary of a frame
-    // after the `loading` family's run ended.
-    let resident = (0..MAX_FRAMES).any(|_| {
-        if store.store::<GpuMesh>().read_recovered().contains(&uuid) {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        engine.tick_with_runtime(Arc::clone(&frame_runtime));
-        false
-    }) || store.store::<GpuMesh>().read_recovered().contains(&uuid);
-    assert!(
-        resident,
-        "the mesh made in play is not resident within {MAX_FRAMES} frames"
-    );
-    let world = engine
-        .game_world_mut()
-        .expect("a game world")
-        .inner_world_mut();
+    let store = resource::<AssetStore>(&frame_runtime);
+    wait_for_the_copy(&mut engine, &store, uuid);
+    let world = world(&mut engine).inner_world_mut();
     let view = RenderFlow.project(world, &Selection::new(), &frame_runtime);
     assert!(
         view.meshes.iter().any(|drawn| drawn.mesh == uuid),
@@ -353,23 +251,10 @@ fn a_mesh_made_in_code_is_left_out_of_a_game_save() {
 /// after the first frame, made on it, and the GPU copy channel stays empty.
 #[test]
 fn without_a_pipeline_system_a_mesh_is_made_on_the_frame() {
-    let made: MadeInSetup = Arc::default();
-    let mut runtime = Runtime::new();
-    insert_frame_context(&mut runtime);
-    let renderer = RecordingRenderer::into_target(800, 600);
-    install_renderer(&mut runtime, renderer);
-    runtime
-        .backends
-        .insert(Arc::new(QueueLog::default()) as Arc<dyn GraphicsDevice>);
-    let mut engine = khora_sdk::EngineCore::<MadeInCode>::new();
-    engine.bootstrap(
-        MadeInCode {
-            made: Arc::clone(&made),
-        },
-        runtime,
-    );
+    let (mut engine, (_, mesh)) =
+        boot_setting_up(App::idle(), drawing(), |world, _| draw_a_triangle(world));
     let frame_runtime = Arc::clone(engine.runtime());
-    engine.tick_with_runtime(Arc::clone(&frame_runtime));
+    engine.tick();
     assert!(
         frame_runtime
             .look_up::<Channel<CopyRequest<Gpu>>>()
@@ -377,18 +262,10 @@ fn without_a_pipeline_system_a_mesh_is_made_on_the_frame() {
         "a runtime with no pipeline system filed GPU copies nothing makes"
     );
 
-    let (_, mesh) = made
-        .lock()
-        .expect("the mesh made in setup")
-        .clone()
-        .expect("setup made a mesh");
     let AssetRef::<Mesh>::Made(uuid) = mesh else {
         panic!("`add_asset` gives a reference to a mesh made in code, got {mesh:?}");
     };
-    let store = frame_runtime
-        .resources
-        .get::<AssetStore>()
-        .expect("the engine's asset store");
+    let store = resource::<AssetStore>(&frame_runtime);
     assert!(
         store.store::<GpuMesh>().read_recovered().contains(&uuid),
         "the mesh made in code was not made on the first frame"
@@ -657,68 +534,17 @@ const FRAMES_TO_FREE: usize = 10;
 /// How many frames a test runs while it expects the store to keep a named value.
 const FRAMES_KEPT: usize = 5;
 
-/// An app whose setup draws one entity with a mesh it adds, and whose
-/// `provide` installs a liveness under which what nothing names is freed at once.
-struct AddsThenForgets {
-    made: MadeInSetup,
-}
-
-impl khora_sdk::PhaseProvider for AddsThenForgets {}
-impl khora_sdk::EngineApp for AddsThenForgets {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        AddsThenForgets {
-            made: Arc::default(),
-        }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let mesh = world
-            .add_asset(triangle())
-            .expect("a mesh is a registered kind");
-        let entity = world.spawn((
-            Transform::identity(),
-            GlobalTransform::identity(),
-            mesh.clone(),
-        ));
-        *self.made.lock().expect("the mesh made in setup") = Some((entity, mesh));
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(LivenessConfig {
-            min_dormant_runs: 0,
-            max_dormant_seconds: 0.0,
-            ..LivenessConfig::default()
-        });
-    }
-}
-
 /// **A value added stays while named, and sleeps once nothing names it.** The
 /// mesh an app adds is kept frame after frame while its entity names it; once
 /// the entity is despawned, the engine frees it within a few frames under the
 /// zero sleep the app provides.
 #[test]
 fn an_added_value_sleeps_once_nothing_names_it() {
-    let made: MadeInSetup = Arc::default();
-    let mut engine = EngineCore::<AddsThenForgets>::new();
-    engine.bootstrap(
-        AddsThenForgets {
-            made: Arc::clone(&made),
-        },
-        Runtime::new(),
-    );
-    let store = engine
-        .runtime()
-        .resources
-        .get::<AssetStore>()
-        .expect("the engine's asset store")
-        .clone();
-    let (entity, mesh) = made
-        .lock()
-        .expect("the mesh made in setup")
-        .clone()
-        .expect("setup made a mesh");
+    let (mut engine, (entity, mesh)) =
+        boot_setting_up(App::freeing_at_once(), Runtime::new(), |world, _| {
+            draw_a_triangle(world)
+        });
+    let store = resource::<AssetStore>(engine.runtime());
     let stored = |store: &AssetStore| {
         store
             .store::<Mesh>()
@@ -733,10 +559,7 @@ fn an_added_value_sleeps_once_nothing_names_it() {
         );
     }
 
-    assert!(engine
-        .game_world_mut()
-        .expect("a game world")
-        .despawn(entity));
+    assert!(world(&mut engine).despawn(entity));
     let freed = (0..FRAMES_TO_FREE).any(|_| {
         engine.tick();
         !stored(&store)
@@ -782,81 +605,56 @@ fn holds(store: &AssetStore, (kind, uuid): (AssetKind, AssetUUID)) -> bool {
     (binding.holds)(store, uuid)
 }
 
-/// What an app's setup made: each value it added, by kind and uuid, and the entities naming them.
-#[derive(Debug, Clone, Default)]
+/// What [`add_one_of_each_kind`] made: each value, by kind and uuid, and the entities naming them.
 struct MadeOfEachKind {
     values: Vec<(AssetKind, AssetUUID)>,
     entities: Vec<EntityId>,
 }
 
-/// An app whose setup adds a value of each built-in kind and names each one,
-/// under a liveness that frees at once what nothing names.
+/// Adds to `world` a value of each built-in kind, and names each one.
 ///
 /// A mesh and a material naming a texture are on one entity, a sound on a
 /// source, a font on a text, another texture on an image, and a stamp, which
 /// no component names, is pinned.
-struct AddsOfEachKind {
-    made: Arc<Mutex<Option<MadeOfEachKind>>>,
-}
-
-impl khora_sdk::PhaseProvider for AddsOfEachKind {}
-impl khora_sdk::EngineApp for AddsOfEachKind {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        AddsOfEachKind {
-            made: Arc::default(),
-        }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let added = "a built-in kind is registered";
-        let texture = world.add_asset(pixel()).expect(added);
-        let material = world.add_asset(textured(texture.uuid())).expect(added);
-        let mesh = world.add_asset(triangle()).expect(added);
-        let sound = world.add_asset(silence()).expect(added);
-        let font = world.add_asset(made_font()).expect(added);
-        let image = world.add_asset(pixel()).expect(added);
-        let stamp = world.add_asset(empty_stamp()).expect(added);
-        world.pin(KEPT_SCOPE, &stamp);
-        let drawn = world.spawn((
-            Transform::identity(),
-            GlobalTransform::identity(),
-            mesh.clone(),
-            material.clone(),
-        ));
-        let heard = world.spawn((Transform::identity(), AudioSource::new(sound.clone())));
-        let shown = world.spawn((
-            UiText {
-                content: "made".to_owned(),
-                font: Some(font.clone()),
-                size: 12.0,
-                color: Vec4::ONE,
-            },
-            UiImage {
-                texture: Some(image.clone()),
-            },
-        ));
-        *self.made.lock().expect("what setup made") = Some(MadeOfEachKind {
-            values: vec![
-                (kinds::TEXTURE, texture.uuid()),
-                (kinds::MATERIAL, material.uuid()),
-                (kinds::MESH, mesh.uuid()),
-                (kinds::SOUND, sound.uuid()),
-                (kinds::FONT, font.uuid()),
-                (kinds::TEXTURE, image.uuid()),
-                (kinds::STAMP, stamp.uuid()),
-            ],
-            entities: vec![drawn, heard, shown],
-        });
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(LivenessConfig {
-            min_dormant_runs: 0,
-            max_dormant_seconds: 0.0,
-            ..LivenessConfig::default()
-        });
+fn add_one_of_each_kind(world: &mut GameWorld) -> MadeOfEachKind {
+    let added = "a built-in kind is registered";
+    let texture = world.add_asset(pixel()).expect(added);
+    let material = world.add_asset(textured(texture.uuid())).expect(added);
+    let mesh = world.add_asset(triangle()).expect(added);
+    let sound = world.add_asset(silence()).expect(added);
+    let font = world.add_asset(made_font()).expect(added);
+    let image = world.add_asset(pixel()).expect(added);
+    let stamp = world.add_asset(empty_stamp()).expect(added);
+    world.pin(KEPT_SCOPE, &stamp);
+    let drawn = world.spawn((
+        Transform::identity(),
+        GlobalTransform::identity(),
+        mesh.clone(),
+        material.clone(),
+    ));
+    let heard = world.spawn((Transform::identity(), AudioSource::new(sound.clone())));
+    let shown = world.spawn((
+        UiText {
+            content: "made".to_owned(),
+            font: Some(font.clone()),
+            size: 12.0,
+            color: Vec4::ONE,
+        },
+        UiImage {
+            texture: Some(image.clone()),
+        },
+    ));
+    MadeOfEachKind {
+        values: vec![
+            (kinds::TEXTURE, texture.uuid()),
+            (kinds::MATERIAL, material.uuid()),
+            (kinds::MESH, mesh.uuid()),
+            (kinds::SOUND, sound.uuid()),
+            (kinds::FONT, font.uuid()),
+            (kinds::TEXTURE, image.uuid()),
+            (kinds::STAMP, stamp.uuid()),
+        ],
+        entities: vec![drawn, heard, shown],
     }
 }
 
@@ -867,25 +665,10 @@ impl khora_sdk::EngineApp for AddsOfEachKind {
 /// is freed under the app's zero sleep.
 #[test]
 fn a_value_of_each_kind_made_in_code_is_kept_while_named_and_freed_after() {
-    let made: Arc<Mutex<Option<MadeOfEachKind>>> = Arc::default();
-    let mut engine = EngineCore::<AddsOfEachKind>::new();
-    engine.bootstrap(
-        AddsOfEachKind {
-            made: Arc::clone(&made),
-        },
-        Runtime::new(),
-    );
-    let store = engine
-        .runtime()
-        .resources
-        .get::<AssetStore>()
-        .expect("the engine's asset store")
-        .clone();
-    let made = made
-        .lock()
-        .expect("what setup made")
-        .clone()
-        .expect("setup made a value of each kind");
+    let (mut engine, made) = boot_setting_up(App::freeing_at_once(), Runtime::new(), |world, _| {
+        add_one_of_each_kind(world)
+    });
+    let store = resource::<AssetStore>(engine.runtime());
     for frame in 0..FRAMES_KEPT {
         engine.tick();
         for value in &made.values {

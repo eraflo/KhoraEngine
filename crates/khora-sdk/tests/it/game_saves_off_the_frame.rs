@@ -18,9 +18,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
-use khora_sdk::prelude::ecs::{EntityId, Name, Transform};
+use crate::rig::{boot, frame, frames, named, resource, the, until_some, world, Scratch};
+use khora_sdk::prelude::ecs::{Name, Transform};
 use khora_sdk::prelude::math::Vec3;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{
@@ -29,36 +29,8 @@ use khora_sdk::{
     SerializationGoal, SerializationService, SerializationServiceError, WindowConfig,
 };
 
-/// The most frames a save may take to be written: seconds, since frames are ~10 ms apart.
-const MAX_FRAMES: usize = 500;
-
 /// The family that writes the saves.
 const LOADING: AgentId = AgentId::new("loading");
-
-/// A folder of its own for the saves of one test, removed when dropped.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-game-saves-{}-{}",
-            std::process::id(),
-            AssetUUID::new()
-        ));
-        std::fs::create_dir_all(&root).expect("a temporary folder");
-        Self(root)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A level of one hero standing at zero: its scene file, and the name it is known by.
 #[derive(Clone)]
@@ -184,26 +156,14 @@ impl EngineApp for Walker {
 /// Moves the hero of `world` to `step`, and drops a crumb there.
 fn walk(world: &mut GameWorld, step: u32) {
     let at = Vec3::new(step as f32, 0.0, 0.0);
-    let hero = named(world, "Hero")[0];
+    let hero = the(world, "Hero");
     world.update_transform(hero, |t| t.translation = at);
     world.spawn((Transform::from_translation(at), Name::new("Crumb")));
 }
 
-/// Returns the entities of `world` called `name`.
-fn named(world: &GameWorld, name: &str) -> Vec<EntityId> {
-    world
-        .iter_entities()
-        .filter(|entity| {
-            world
-                .get_component::<Name>(*entity)
-                .is_some_and(|n| n.as_str() == name)
-        })
-        .collect()
-}
-
 /// Returns where the hero of `world` stands, and how many crumbs lie there.
 fn walked(world: &GameWorld) -> (f32, usize) {
-    let hero = named(world, "Hero")[0];
+    let hero = the(world, "Hero");
     let at = world.get_transform(hero).expect("placed").translation.x;
     (at, named(world, "Crumb").len())
 }
@@ -222,48 +182,12 @@ fn assert_written(outcome: Option<GameSaveOutcome>) {
     }
 }
 
-/// Boots an engine running `game`.
-fn running(game: Walker) -> EngineCore<Walker> {
-    let mut engine = EngineCore::<Walker>::new();
-    engine.bootstrap(game, Runtime::new());
-    engine
-}
-
-/// Runs one frame in the order a game's loop runs it.
-fn frame(engine: &mut EngineCore<Walker>) {
-    let runtime = Arc::clone(engine.runtime());
-    let inputs = engine.drain_inputs();
-    engine.run_app_update(&inputs);
-    let presents = engine.begin_render_frame(&runtime);
-    engine.run_scheduler(&runtime);
-    engine.end_render_frame(presents);
-    engine.run_maintenance();
-    engine.close_frame();
-    std::thread::sleep(Duration::from_millis(10));
-}
-
-/// Returns the engine's own world.
-fn world(engine: &mut EngineCore<Walker>) -> &mut GameWorld {
-    engine
-        .game_world_mut()
-        .expect("a booted engine runs a world")
-}
-
 /// Runs frames until the save filed as `ticket` has an outcome, and returns it.
-fn frames_until_written(engine: &mut EngineCore<Walker>, ticket: SaveTicket) -> GameSaveOutcome {
-    for _ in 0..MAX_FRAMES {
-        frame(engine);
-        if let Some(outcome) = world(engine).take_save_outcome(ticket) {
-            return outcome;
-        }
-    }
-    panic!("the save has no outcome within {MAX_FRAMES} frames");
-}
-
-/// Returns the engine's game save hub.
-fn hub(engine: &EngineCore<Walker>) -> Arc<GameSaveHub> {
-    let hub = engine.runtime().resources.get::<Arc<GameSaveHub>>();
-    hub.cloned().expect("the engine installs the hub at boot")
+#[track_caller]
+fn written(engine: &mut EngineCore<Walker>, ticket: SaveTicket) -> GameSaveOutcome {
+    until_some(engine, "the save to be written", |engine| {
+        world(engine).take_save_outcome(ticket)
+    })
 }
 
 /// Returns the ticket of the save the app filed.
@@ -275,16 +199,16 @@ fn filed_by_the_app(engine: &mut EngineCore<Walker>) -> SaveTicket {
 /// The engine's world files its saves with the engine's hub.
 #[test]
 fn the_engine_sets_its_game_save_hub_on_its_world() {
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let mut engine = running(Walker::on(&level));
-    let hub = hub(&engine);
+    let mut engine = boot(Walker::on(&level), Runtime::new());
+    let hub = resource::<Arc<GameSaveHub>>(engine.runtime());
 
-    let ticket = world(&mut engine).file_save_game(level.save_to(folder.path("slot.sav")));
+    let ticket = world(&mut engine).file_save_game(level.save_to(folder.root().join("slot.sav")));
 
     assert!(hub.is_pending(ticket), "it is filed with another hub");
     assert!(world(&mut engine).take_save_outcome(ticket).is_none());
-    assert_written(Some(frames_until_written(&mut engine, ticket)));
+    assert_written(Some(written(&mut engine, ticket)));
     assert!(!hub.is_pending(ticket));
 }
 
@@ -293,21 +217,19 @@ fn the_engine_sets_its_game_save_hub_on_its_world() {
 #[test]
 fn a_save_filed_while_the_game_runs_holds_that_frame() {
     const SAVED_AT: u32 = 5;
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let path = folder.path("slot.sav");
+    let path = folder.root().join("slot.sav");
     let mut game = Walker::on(&level);
     game.save_at = Some((SAVED_AT, path.clone()));
-    let mut engine = running(game);
-    for _ in 0..SAVED_AT {
-        frame(&mut engine);
-    }
+    let mut engine = boot(game, Runtime::new());
+    frames(&mut engine, SAVED_AT as usize);
     let ticket = filed_by_the_app(&mut engine);
 
     // It may already be written at the end of the frame that filed it.
     let outcome = world(&mut engine)
         .take_save_outcome(ticket)
-        .unwrap_or_else(|| frames_until_written(&mut engine, ticket));
+        .unwrap_or_else(|| written(&mut engine, ticket));
     assert_written(Some(outcome));
     frame(&mut engine);
 
@@ -329,17 +251,15 @@ fn a_save_filed_while_the_game_runs_holds_that_frame() {
 /// loads through `load_game` and `file_load_game` alike.
 #[test]
 fn a_save_filed_between_frames_is_the_file_save_game_gives() {
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let path = folder.path("slot.sav");
-    let mut engine = running(Walker::on(&level));
-    for _ in 0..3 {
-        frame(&mut engine);
-    }
+    let path = folder.root().join("slot.sav");
+    let mut engine = boot(Walker::on(&level), Runtime::new());
+    frames(&mut engine, 3);
     let expected = level.saved_at_once(world(&mut engine));
 
     let ticket = world(&mut engine).file_save_game(level.save_to(path.clone()));
-    assert_written(Some(frames_until_written(&mut engine, ticket)));
+    assert_written(Some(written(&mut engine, ticket)));
 
     let bytes = std::fs::read(&path).expect("the save is written");
     assert!(bytes == expected, "another file than `save_game` gives");
@@ -354,13 +274,16 @@ fn a_save_filed_between_frames_is_the_file_save_game_gives() {
 /// A save filed in the last frame's update, or after it, is written before the engine is stopped.
 #[test]
 fn a_save_filed_before_quitting_is_written() {
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let (in_update, after) = (folder.path("update.sav"), folder.path("after.sav"));
+    let (in_update, after) = (
+        folder.root().join("update.sav"),
+        folder.root().join("after.sav"),
+    );
     let mut game = Walker::on(&level);
     game.save_at = Some((2, in_update.clone()));
-    let mut engine = running(game);
-    let hub = hub(&engine);
+    let mut engine = boot(game, Runtime::new());
+    let hub = resource::<Arc<GameSaveHub>>(engine.runtime());
     frame(&mut engine);
     frame(&mut engine);
     let tickets = [
@@ -381,13 +304,12 @@ fn a_save_filed_before_quitting_is_written() {
 /// its own moment, when it stops.
 #[test]
 fn a_save_filed_while_the_loading_is_off_is_written_when_the_engine_stops() {
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let paths = [folder.path("one.sav"), folder.path("two.sav")];
-    let mut engine = running(Walker::on(&level));
-    let hub = hub(&engine);
-    let activation = engine.runtime().resources.get::<Arc<Activation>>();
-    let activation = Arc::clone(activation.expect("the engine installs it at boot"));
+    let paths = [folder.root().join("one.sav"), folder.root().join("two.sav")];
+    let mut engine = boot(Walker::on(&level), Runtime::new());
+    let hub = resource::<Arc<GameSaveHub>>(engine.runtime());
+    let activation = resource::<Arc<Activation>>(engine.runtime());
     activation.deactivate(LOADING).expect("a known family");
     frame(&mut engine);
     let mut tickets = Vec::new();
@@ -395,9 +317,7 @@ fn a_save_filed_while_the_loading_is_off_is_written_when_the_engine_stops() {
         tickets.push(world(&mut engine).file_save_game(level.save_to(path.clone())));
         frame(&mut engine);
     }
-    for _ in 0..5 {
-        frame(&mut engine);
-    }
+    frames(&mut engine, 5);
     assert!(tickets.iter().all(|ticket| hub.is_pending(*ticket)));
 
     engine.shutdown();
@@ -411,11 +331,11 @@ fn a_save_filed_while_the_loading_is_off_is_written_when_the_engine_stops() {
 /// A save the app files in its `on_shutdown` is written too: the engine writes what waits after it.
 #[test]
 fn a_save_filed_in_on_shutdown_is_written() {
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let path = folder.path("last.sav");
-    let mut engine = running(Walker::on(&level));
-    let hub = hub(&engine);
+    let path = folder.root().join("last.sav");
+    let mut engine = boot(Walker::on(&level), Runtime::new());
+    let hub = resource::<Arc<GameSaveHub>>(engine.runtime());
     frame(&mut engine);
     let app = engine.app_mut().expect("bootstrapped");
     app.last_words = Some((Arc::clone(&hub), path.clone()));
@@ -431,9 +351,9 @@ fn a_save_filed_in_on_shutdown_is_written() {
 /// A world no engine runs writes each save before it returns, its outcome kept for its ticket.
 #[test]
 fn a_world_no_engine_runs_saves_at_once() {
-    let folder = Folder::new();
+    let folder = Scratch::new("game-saves");
     let level = Level::new();
-    let path = folder.path("slot.sav");
+    let path = folder.root().join("slot.sav");
     let mut world = GameWorld::new();
     level.open_in(&mut world);
     let mut tickets = Vec::new();

@@ -25,42 +25,9 @@ mod named_arguments;
 mod world;
 
 use super::{builtins, Host, NativeContext, NativeError, NativeFn, NativeRegistry, NativeTy};
-use crate::bytecode::compile_with;
-use crate::lexer::lex;
-use crate::parser::parse;
-use crate::types::{check_with, Ty};
+use crate::tests::rig::{build_with, check_errors_with};
+use crate::types::Ty;
 use crate::vm::{Fault, Machine, Run, Value};
-
-/// Compiles a program against `natives`, insisting it is well-formed first.
-fn build(source: &str, natives: &NativeRegistry) -> crate::vm::Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-
-    let parsed = parse(lexed.tokens.clone());
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-
-    let checked = check_with(&parsed.module, natives);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-
-    let compiled = compile_with(&parsed.module, natives);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// The errors a program produces, whichever stage found them.
-fn errors(source: &str, natives: &NativeRegistry) -> Vec<String> {
-    let lexed = lex(source);
-    let parsed = parse(lexed.tokens.clone());
-    check_with(&parsed.module, natives)
-        .diagnostics
-        .into_iter()
-        .map(|d| d.message)
-        .collect()
-}
 
 /// Runs `Main` to completion and hands back the host, so a test can look at
 /// what the program left behind.
@@ -71,7 +38,7 @@ fn run(program: &crate::vm::Program, host: &mut Host) -> Run {
 
 fn float_result(source: &str) -> f32 {
     let natives = NativeRegistry::with_builtins();
-    let program = build(&format!("fn float Main() {{ return {source}; }}"), &natives);
+    let program = build_with(&format!("fn float Main() {{ return {source}; }}"), &natives);
 
     let mut host = Host::new();
     let mut machine = Machine::new(&program, "Main", &[]).expect("Main exists");
@@ -121,7 +88,7 @@ fn an_integer_literal_reaches_a_float_native() {
 #[test]
 fn calling_a_native_with_the_wrong_arity_is_refused() {
     let natives = NativeRegistry::with_builtins();
-    let found = errors("fn float Main() { return Abs(1.0, 2.0); }", &natives);
+    let found = check_errors_with("fn float Main() { return Abs(1.0, 2.0); }", &natives);
     assert!(
         found.iter().any(|m| m.contains("Abs") && m.contains("1")),
         "got {found:?}"
@@ -131,7 +98,7 @@ fn calling_a_native_with_the_wrong_arity_is_refused() {
 #[test]
 fn calling_a_native_with_the_wrong_type_is_refused() {
     let natives = NativeRegistry::with_builtins();
-    let found = errors("fn float Main() { return Abs(true); }", &natives);
+    let found = check_errors_with("fn float Main() { return Abs(true); }", &natives);
     assert!(!found.is_empty(), "a bool is not a float");
 }
 
@@ -139,7 +106,7 @@ fn calling_a_native_with_the_wrong_type_is_refused() {
 #[test]
 fn a_name_the_host_does_not_expose_is_not_callable() {
     let bare = NativeRegistry::new();
-    let found = errors("fn float Main() { return Abs(-3.0); }", &bare);
+    let found = check_errors_with("fn float Main() { return Abs(-3.0); }", &bare);
     assert!(!found.is_empty(), "the bare host exposes nothing");
 }
 
@@ -149,7 +116,7 @@ fn a_name_the_host_does_not_expose_is_not_callable() {
 #[test]
 fn a_script_cannot_redefine_an_engine_function() {
     let natives = NativeRegistry::with_builtins();
-    let found = errors(
+    let found = check_errors_with(
         "fn float Abs(float x) { return 0.0; }
          fn float Main() { return Abs(-3.0); }",
         &natives,
@@ -165,7 +132,7 @@ fn a_script_cannot_redefine_an_engine_function() {
 #[test]
 fn a_script_may_declare_a_name_the_host_does_not_expose() {
     let natives = NativeRegistry::with_builtins();
-    let program = build(
+    let program = build_with(
         "fn float Scale(float x) { return x * 2.0; }
          fn float Main() { return Scale(Abs(-3.0)); }",
         &natives,
@@ -184,7 +151,7 @@ fn a_script_may_declare_a_name_the_host_does_not_expose() {
 #[test]
 fn a_native_that_refuses_faults_the_program() {
     let natives = NativeRegistry::with_builtins();
-    let program = build("fn float Main() { return Sqrt(-1.0); }", &natives);
+    let program = build_with("fn float Main() { return Sqrt(-1.0); }", &natives);
 
     let mut host = Host::new();
     let mut machine = Machine::new(&program, "Main", &[]).expect("Main exists");
@@ -200,7 +167,7 @@ fn a_native_that_refuses_faults_the_program() {
 #[test]
 fn an_empty_range_is_refused_rather_than_guessed_at() {
     let natives = NativeRegistry::with_builtins();
-    let program = build("fn float Main() { return Clamp(1.0, 5.0, 0.0); }", &natives);
+    let program = build_with("fn float Main() { return Clamp(1.0, 5.0, 0.0); }", &natives);
 
     let mut host = Host::new();
     let mut machine = Machine::new(&program, "Main", &[]).expect("Main exists");
@@ -216,7 +183,7 @@ fn an_empty_range_is_refused_rather_than_guessed_at() {
 #[test]
 fn a_program_run_against_the_wrong_registry_faults() {
     let natives = NativeRegistry::with_builtins();
-    let program = build("fn float Main() { return Abs(-3.0); }", &natives);
+    let program = build_with("fn float Main() { return Abs(-3.0); }", &natives);
 
     let mut host = Host::bare();
     let mut machine = Machine::new(&program, "Main", &[]).expect("Main exists");
@@ -255,7 +222,7 @@ fn a_native_is_charged_its_own_cost() {
     // The local comes first, so the call is not the first instruction the
     // machine meets; a statement follows it, so the run stops at a safepoint
     // after it rather than finishing.
-    let program = build(
+    let program = build_with(
         "fn float Main() { float a = 1.0; float b = a + Expensive(); return b; }",
         &natives,
     );
@@ -389,7 +356,7 @@ fn a_native_can_queue_an_effect() {
 
     let mut natives = NativeRegistry::new();
     natives.register(&NUDGE);
-    let program = build("fn void Main() { Nudge(); }", &natives);
+    let program = build_with("fn void Main() { Nudge(); }", &natives);
 
     let entity = EntityId {
         index: 4,
@@ -426,7 +393,7 @@ fn a_native_needing_an_entity_says_so_when_there_is_none() {
 
     let mut natives = NativeRegistry::new();
     natives.register(&NEEDS_SUBJECT);
-    let program = build("fn void Main() { Nudge(); }", &natives);
+    let program = build_with("fn void Main() { Nudge(); }", &natives);
 
     let mut host = Host {
         natives,
@@ -465,14 +432,14 @@ fn ending_a_frame_releases_the_arena_and_yields_the_commands() {
 // ─── Strings ────────────────────────────────────────────────────────────────
 
 mod strings {
-    use super::{build, Host, NativeRegistry};
+    use super::{build_with, check_errors_with, Host, NativeRegistry};
     use crate::vm::{Fault, Machine, Program, Run, StrRef, Value};
 
     /// Runs `Main` and hands back both the machine and the host, so a test can
     /// resolve the string it produced.
     fn run(source: &str) -> (Program, Machine, Host) {
         let natives = NativeRegistry::with_builtins();
-        let program = build(source, &natives);
+        let program = build_with(source, &natives);
 
         let mut host = Host::new();
         let mut machine = Machine::new(&program, "Main", &[]).expect("Main exists");
@@ -610,14 +577,14 @@ mod strings {
     #[test]
     fn arithmetic_on_a_string_is_refused_at_compile_time() {
         let natives = NativeRegistry::with_builtins();
-        let found = super::errors(r#"fn string Main() { return "a" - "b"; }"#, &natives);
+        let found = check_errors_with(r#"fn string Main() { return "a" - "b"; }"#, &natives);
         assert!(!found.is_empty(), "subtraction is not defined on text");
     }
 
     #[test]
     fn a_string_where_a_number_belongs_is_refused() {
         let natives = NativeRegistry::with_builtins();
-        let found = super::errors(r#"fn float Main() { return Abs("a"); }"#, &natives);
+        let found = check_errors_with(r#"fn float Main() { return Abs("a"); }"#, &natives);
         assert!(!found.is_empty());
     }
 
@@ -637,7 +604,7 @@ mod strings {
 // ─── The macro ──────────────────────────────────────────────────────────────
 
 mod macro_tests {
-    use super::{build, Host, NativeRegistry};
+    use super::{build_with, Host, NativeRegistry};
     use crate::vm::{Machine, Run, Value};
     use khora_core::ecs::entity::EntityId;
     use khora_core::math::Vec3;
@@ -703,7 +670,7 @@ mod macro_tests {
     #[test]
     fn an_annotated_function_is_callable_from_a_script() {
         let natives = registry();
-        let program = build("fn float Main() { return ProbeDouble(21.0); }", &natives);
+        let program = build_with("fn float Main() { return ProbeDouble(21.0); }", &natives);
 
         let mut host = Host {
             natives,
@@ -732,7 +699,7 @@ mod macro_tests {
     #[test]
     fn a_two_argument_function_gets_them_in_order() {
         let natives = registry();
-        let program = build("fn float Main() { return Hypot(3.0, 4.0); }", &natives);
+        let program = build_with("fn float Main() { return Hypot(3.0, 4.0); }", &natives);
 
         let mut host = Host {
             natives,
@@ -764,7 +731,7 @@ mod macro_tests {
     #[test]
     fn a_context_parameter_is_not_an_argument_the_script_supplies() {
         let natives = registry();
-        let program = build(
+        let program = build_with(
             "fn void Main(Entity e) { e.Shove(2.0); }
              fn void Unused() { }",
             &natives,

@@ -21,109 +21,23 @@
 //! Every place a state's code is compiled resolves the same way: its methods,
 //! its handlers and its `every` / `after` bodies.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::{check, compile, lex, parse, Diagnostic, Host, Machine, Program, Run};
-use khora_script::{Suspension, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
+use crate::support::{
+    build, call, check_errors, finish, finish_sliced, instance, said, start, start_member,
 };
-
-/// Lexes, parses, checks and compiles `source`, asserting each stage is clean.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(
-        !checked.has_errors(),
-        "the checker rejected it: {:?}",
-        checked.diagnostics
-    );
-    let compiled = compile(&parsed.module);
-    assert!(
-        !compiled.has_errors(),
-        "the compiler refused it: {:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// The checker's errors for `source`, which must lex and parse.
-fn checker_errors(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// The message and note of a diagnostic, as one text to search.
-fn text(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} — {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or("")
-    )
-}
+use khora_script::Value;
 
 /// Asserts the checker refuses `source` with an error whose message or note
 /// says `fragment`.
 fn refused_with(source: &str, fragment: &str) {
-    let errors = checker_errors(source);
+    let errors = check_errors(source);
     assert!(
         errors
             .iter()
             .any(|d| d.message.contains(fragment)
                 || d.note.as_deref().unwrap_or("").contains(fragment)),
         "expected a checker error saying {fragment:?}, got: {:?}",
-        errors.iter().map(text).collect::<Vec<_>>()
+        errors.iter().map(said).collect::<Vec<_>>()
     );
-}
-
-/// Runs `machine` to completion, `slice` fuel at a time; an `await` counts as
-/// having elapsed at once.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host, slice: u64) -> Value {
-    for _ in 0..1_000_000 {
-        match machine.run(program, host, slice) {
-            Run::Completed => return machine.result(),
-            Run::Suspended(Suspension::Awaiting) => host.awaiting = None,
-            Run::Suspended(Suspension::OutOfFuel) => {}
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("never completed at a slice of {slice}");
-}
-
-/// A fresh instance of `behavior`, as the engine creates one: its store built
-/// from the layout, in the first state.
-fn instance(program: &Program, behavior: &str) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, behavior))
-        .for_entity(SUBJECT)
-}
-
-/// Calls `member` of the instance, resolved the way the engine resolves it.
-fn call(
-    program: &Program,
-    behavior: &str,
-    member: &str,
-    args: &[Value],
-    host: &mut Host,
-    slice: u64,
-) -> Value {
-    let function = resolve_member(program, behavior, member, host)
-        .unwrap_or_else(|| panic!("`{behavior}` has no member `{member}`"));
-    let machine = Machine::new(program, &function, args).expect("the member");
-    finish(machine, program, host, slice)
 }
 
 // ─── Siblings of the same state ─────────────────────────────────────────────
@@ -142,7 +56,7 @@ fn a_state_member_calls_its_sibling() {
     let mut host = instance(&program, "Timer");
 
     assert_eq!(
-        call(&program, "Timer", "T", &[], &mut host, u64::MAX),
+        call(&program, "Timer", "T", &[], &mut host).unwrap(),
         Value::Int(3)
     );
 }
@@ -162,7 +76,14 @@ fn a_state_sibling_call_survives_interruption_anywhere() {
     for slice in 1..=60u64 {
         let mut host = instance(&program, "Timer");
         assert_eq!(
-            call(&program, "Timer", "T", &[], &mut host, slice),
+            finish_sliced(
+                &mut start_member(&program, "Timer", "T", &[], &host),
+                &program,
+                &mut host,
+                slice
+            )
+            .unwrap()
+            .0,
             Value::Int(17),
             "at a slice of {slice}"
         );
@@ -182,14 +103,7 @@ fn a_state_method_calls_itself() {
     let mut host = instance(&program, "Maths");
 
     assert_eq!(
-        call(
-            &program,
-            "Maths",
-            "Fact",
-            &[Value::Int(5)],
-            &mut host,
-            u64::MAX
-        ),
+        call(&program, "Maths", "Fact", &[Value::Int(5)], &mut host).unwrap(),
         Value::Int(120)
     );
 }
@@ -213,12 +127,12 @@ fn a_state_member_prefers_its_states_method() {
     let mut host = instance(&program, "Runner");
 
     assert_eq!(
-        call(&program, "Runner", "Inner", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Inner", &[], &mut host).unwrap(),
         Value::Int(2),
         "inside the state, the state's `Speed`"
     );
     assert_eq!(
-        call(&program, "Runner", "Outer", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Outer", &[], &mut host).unwrap(),
         Value::Int(1),
         "outside it, the behavior's `Speed`"
     );
@@ -241,12 +155,12 @@ fn a_state_method_shadows_a_free_function_inside_its_state() {
     let mut host = instance(&program, "Runner");
 
     assert_eq!(
-        call(&program, "Runner", "Inner", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Inner", &[], &mut host).unwrap(),
         Value::Int(2),
         "inside the state, the state's `Speed`"
     );
     assert_eq!(
-        call(&program, "Runner", "Outer", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Outer", &[], &mut host).unwrap(),
         Value::Int(9),
         "outside it, the free function"
     );
@@ -269,11 +183,11 @@ fn a_states_namesake_does_not_change_the_type_a_behavior_member_sees() {
     let mut host = instance(&program, "Runner");
 
     assert_eq!(
-        call(&program, "Runner", "Outer", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Outer", &[], &mut host).unwrap(),
         Value::Int(1)
     );
     assert_eq!(
-        call(&program, "Runner", "Inner", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Inner", &[], &mut host).unwrap(),
         Value::Float(2.5)
     );
 }
@@ -294,7 +208,7 @@ fn a_state_member_is_typed_by_its_states_method_not_the_behaviors() {
     let mut host = instance(&program, "Runner");
 
     assert_eq!(
-        call(&program, "Runner", "Inner", &[], &mut host, u64::MAX),
+        call(&program, "Runner", "Inner", &[], &mut host).unwrap(),
         Value::Bool(true)
     );
 }
@@ -353,7 +267,7 @@ fn a_behavior_handler_calling_a_states_method_is_refused_by_name() {
 /// "not a compiled function", which says nothing about why.
 #[test]
 fn another_states_method_is_not_refused_as_an_unknown_function() {
-    let errors = checker_errors(
+    let errors = check_errors(
         "behavior Timer {
              state Idle { float Half() { return 0.5; } }
              state Run { int T() { return (int)Half(); } }
@@ -363,12 +277,12 @@ fn another_states_method_is_not_refused_as_an_unknown_function() {
         errors.len(),
         1,
         "exactly one checker error, for the out-of-scope call: {:?}",
-        errors.iter().map(text).collect::<Vec<_>>()
+        errors.iter().map(said).collect::<Vec<_>>()
     );
     assert!(
-        text(&errors[0]).contains("`Idle`"),
+        said(&errors[0]).contains("`Idle`"),
         "the error names the state: {:?}",
-        text(&errors[0])
+        said(&errors[0])
     );
 }
 
@@ -393,11 +307,11 @@ fn a_state_timer_calls_its_states_method() {
         .and_then(|layout| layout.timers.first())
         .map(|timer| timer.member.clone())
         .expect("the patrol's schedule");
-    let fired = Machine::new(&program, &timer, &[]).expect("the schedule's body");
-    finish(fired, &program, &mut host, u64::MAX);
+    let mut fired = start(&program, &timer, &[]);
+    finish(&mut fired, &program, &mut host).unwrap();
 
     assert_eq!(
-        call(&program, "Ticker", "Laps", &[], &mut host, u64::MAX),
+        call(&program, "Ticker", "Laps", &[], &mut host).unwrap(),
         Value::Int(2)
     );
 }
@@ -417,17 +331,10 @@ fn a_state_handler_calls_its_states_method() {
          event Hit(int by);",
     );
     let mut host = instance(&program, "Guard");
-    call(
-        &program,
-        "Guard",
-        "Hit",
-        &[Value::Int(3)],
-        &mut host,
-        u64::MAX,
-    );
+    call(&program, "Guard", "Hit", &[Value::Int(3)], &mut host).unwrap();
 
     assert_eq!(
-        call(&program, "Guard", "Hits", &[], &mut host, u64::MAX),
+        call(&program, "Guard", "Hits", &[], &mut host).unwrap(),
         Value::Int(13)
     );
 }
@@ -448,7 +355,7 @@ fn a_state_member_calls_its_states_and_the_behaviors_methods() {
     let mut host = instance(&program, "Guard");
 
     assert_eq!(
-        call(&program, "Guard", "Total", &[], &mut host, u64::MAX),
+        call(&program, "Guard", "Total", &[], &mut host).unwrap(),
         Value::Int(5)
     );
 }

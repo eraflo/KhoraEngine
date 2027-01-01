@@ -28,14 +28,14 @@ use std::sync::{Arc, Mutex};
 
 use khora_control::substrate::run_data_systems;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::{Activation, Agent};
+use khora_core::agent::Activation;
 use khora_core::event::{discard_mail_of_inactive, Channel};
 use khora_core::lane::{LaneBus, OutputDeck, Reserve, Staging};
 use khora_core::projection::Interest;
 use khora_core::script::{
     engine_event_channel, ComponentName, ScriptCatalog, ScriptEvent, ScriptReads, ScriptValue,
 };
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::ecs::{
     DataSystemRegistration, RigidBody, SystemContext, Tick, TickPhase, Transform, World,
 };
@@ -48,7 +48,8 @@ use khora_script::reload::ScriptReload;
 use khora_script::vm::Value;
 
 use super::behavior_session::attach;
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
+use crate::families::{agent_of, run_once};
 
 /// The registered `script_intake` data system.
 fn intake() -> &'static DataSystemRegistration {
@@ -134,8 +135,7 @@ impl Wiring {
         let reserve = Reserve::new();
         let events = engine_event_channel();
         let demand = Arc::new(Interest::<ScriptReads>::new());
-        let mut runtime = Runtime::default();
-        runtime.services.insert(Arc::clone(&scripts));
+        let mut runtime = runtime_with(&scripts);
         runtime.resources.insert(reserve.clone());
         runtime
             .resources
@@ -314,24 +314,14 @@ fn a_reload_the_compile_handed_over_is_installed_before_the_flow_and_reads_its_c
     view.delta_seconds = 0.016;
     let mut bus = LaneBus::new();
     publish_script_views(&mut bus, view);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     crate::protocol::pin_with(
         &mut agent,
         StrategyId::Balanced,
         std::time::Duration::from_millis(50),
     );
     let mut deck = OutputDeck::new();
-    let permit = agent.contention();
-    {
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(&runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(&mut agent, &mut ctx);
-    }
+    run_once(&mut agent, &runtime, &bus, &mut deck);
 
     let scripts = wiring.scripts.lock().expect("the scripting world");
     let slot = scripts

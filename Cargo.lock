@@ -2692,6 +2692,7 @@ dependencies = [
  "khora-lanes",
  "khora-script",
  "khora-telemetry",
+ "khora-testkit",
  "log",
  "tempfile",
  "workspace-hack",
@@ -2719,6 +2720,7 @@ dependencies = [
  "criterion",
  "inventory",
  "khora-macros",
+ "khora-testkit",
  "log",
  "raw-window-handle",
  "serde",
@@ -2738,6 +2740,7 @@ dependencies = [
  "inventory",
  "khora-core",
  "khora-macros",
+ "khora-testkit",
  "log",
  "rmp-serde",
  "ron",
@@ -2755,6 +2758,7 @@ dependencies = [
  "inventory",
  "khora-script",
  "khora-sdk",
+ "khora-testkit",
  "khora-tool-ui",
  "log",
  "open",
@@ -2806,6 +2810,7 @@ dependencies = [
  "env_logger",
  "glow",
  "khora-core",
+ "khora-testkit",
  "log",
  "naga",
  "naga_oil",
@@ -2844,6 +2849,7 @@ dependencies = [
  "khora-data",
  "khora-script",
  "khora-telemetry",
+ "khora-testkit",
  "log",
  "lz4_flex",
  "notify",
@@ -2870,6 +2876,7 @@ dependencies = [
  "khora-data",
  "khora-macros",
  "khora-script",
+ "khora-testkit",
  "log",
  "ron",
  "serde",
@@ -2926,6 +2933,7 @@ dependencies = [
  "khora-io",
  "khora-lanes",
  "khora-telemetry",
+ "khora-testkit",
  "log",
  "naga",
  "serde",
@@ -2946,6 +2954,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+]
+
+[[package]]
+name = "khora-testkit"
+version = "0.1.0"
+dependencies = [
+ "khora-core",
 ]
 
 [[package]]

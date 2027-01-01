@@ -23,186 +23,51 @@
 //! tests pin what a resting stack, a resting box, and a scaled body look like
 //! from the ECS side.
 
-use khora_agents::lane_agent::LaneAgent;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
-use khora_core::engine_context::EngineContext;
 use khora_core::math::{Quat, Vec3};
-use khora_core::physics::{ColliderHandle, PhysicsProvider, RigidBodyHandle};
-use khora_core::Runtime;
-use khora_data::ecs::{Collider, GlobalTransform, RigidBody, SimulatedTransform, Transform, World};
-use khora_infra::physics::rapier::RapierPhysicsWorld;
-use std::sync::{Arc, Mutex};
+use khora_core::physics::{ColliderHandle, RigidBodyHandle};
+use khora_data::ecs::{Collider, GlobalTransform, RigidBody, SimulatedTransform, Transform};
 
-use crate::families::physics::fixtures::{physics_agent, physics_runtime};
+use super::rig::{angle_between_degrees, tilt_degrees, Rig, SIZE};
 
-type SharedProvider = Arc<Mutex<Box<dyn PhysicsProvider>>>;
-
-/// Crate edge, in metres.
-const SIZE: f32 = 0.6;
 /// Top face of the ground box: centre −0.5, half-height 0.5.
 const GROUND_TOP: f32 = 0.0;
 
-fn make_runtime(provider: &SharedProvider) -> Arc<Runtime> {
-    Arc::new(physics_runtime(provider))
-}
-
-/// A world, a Rapier provider, and the physics agent.
-struct Rig {
-    world: World,
-    provider: SharedProvider,
-    runtime: Arc<Runtime>,
-    agent: LaneAgent,
-}
-
-impl Rig {
-    fn new() -> Self {
-        let world = World::new();
-        let provider: SharedProvider =
-            Arc::new(Mutex::new(Box::new(RapierPhysicsWorld::default())));
-        let runtime = make_runtime(&provider);
-        let agent = physics_agent();
-        Self {
-            world,
-            provider,
-            runtime,
-            agent,
-        }
-    }
-
-    /// One full frame, in the order `EngineCore::run_app_update` runs it:
-    /// `PreSimulation`, `PostSimulation` (transform propagation), `PreExtract`
-    /// (provider sync) data systems → Substrate-Pass flows → the agent with its
-    /// own contention (provider step) → Maintenance (write-back).
-    fn frame(&mut self) {
-        use khora_control::substrate;
-        use khora_core::lane::LaneBus;
-
-        let mut bus = LaneBus::new();
-        let mut deck = khora_core::lane::OutputDeck::new();
-        for phase in [
-            khora_data::ecs::TickPhase::PreSimulation,
-            khora_data::ecs::TickPhase::PostSimulation,
-            khora_data::ecs::TickPhase::PreExtract,
-        ] {
-            substrate::run_data_systems(&mut self.world, &self.runtime, &mut deck, phase);
-        }
-        substrate::run_flows(&mut self.world, &mut bus, &self.runtime);
-
-        let permit = self.agent.contention();
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(&self.runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(self.agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(&mut self.agent, &mut ctx);
-
-        substrate::run_data_systems(
-            &mut self.world,
-            &self.runtime,
-            &mut deck,
-            khora_data::ecs::TickPhase::Maintenance,
-        );
-    }
-
-    fn frames(&mut self, n: usize) {
-        for _ in 0..n {
-            self.frame();
-        }
-    }
-
-    /// Spawns an entity the way `Vessel::at` does: the authored `Transform`,
-    /// the `GlobalTransform` it composes to, a body and a collider.
-    fn spawn_body(
-        &mut self,
-        transform: Transform,
-        body: RigidBody,
-        collider: Collider,
-    ) -> EntityId {
-        let global = GlobalTransform::new(transform.to_mat4());
-        self.world.spawn((transform, global, body, collider))
-    }
-
-    /// The static ground box: 80 × 1 × 80 m, top face at y = 0.
-    fn spawn_ground(&mut self) -> EntityId {
-        self.spawn_body(
-            Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)),
-            RigidBody::new_static(),
-            Collider::new_box(Vec3::new(40.0, 0.5, 40.0)),
-        )
-    }
-
-    /// A 0.6 m, 8 kg crate centred at `at`.
-    fn spawn_crate(&mut self, at: Vec3) -> EntityId {
-        let half = SIZE * 0.5;
-        self.spawn_body(
-            Transform::from_translation(at),
-            RigidBody::new_dynamic(8.0),
-            Collider::new_box(Vec3::new(half, half, half)),
-        )
-    }
-
-    /// A 3×3×5 tower centred on the origin, `gap` metres between crates and
-    /// between the bottom layer and the ground. Returns each crate with its
-    /// spawn position.
-    fn spawn_tower(&mut self, gap: f32) -> Vec<(EntityId, Vec3)> {
-        let step = SIZE + gap;
-        let mut crates = Vec::new();
-        for level in 0..5 {
-            for i in 0..3 {
-                for j in 0..3 {
-                    let at = Vec3::new(
-                        (i as f32 - 1.0) * step,
-                        SIZE * 0.5 + gap + level as f32 * step,
-                        (j as f32 - 1.0) * step,
-                    );
-                    crates.push((self.spawn_crate(at), at));
-                }
+/// Spawns a 3×3×5 tower centred on the origin, `gap` metres between crates and
+/// between the bottom layer and the ground. Returns each crate with its
+/// spawn position.
+fn spawn_tower(rig: &mut Rig, gap: f32) -> Vec<(EntityId, Vec3)> {
+    let step = SIZE + gap;
+    let mut crates = Vec::new();
+    for level in 0..5 {
+        for i in 0..3 {
+            for j in 0..3 {
+                let at = Vec3::new(
+                    (i as f32 - 1.0) * step,
+                    SIZE * 0.5 + gap + level as f32 * step,
+                    (j as f32 - 1.0) * step,
+                );
+                crates.push((rig.spawn_crate(at), at));
             }
         }
-        crates
     }
-
-    /// Where the simulation put an entity this frame.
-    fn pose(&self, entity: EntityId) -> (Vec3, Quat) {
-        let pose = self
-            .world
-            .get::<SimulatedTransform>(entity)
-            .expect("a dynamic body is simulated, so it has a simulated pose");
-        (pose.translation(), pose.rotation())
-    }
-
-    fn handles(&self, entity: EntityId) -> (Option<RigidBodyHandle>, Option<ColliderHandle>) {
-        let body = self.world.get::<RigidBody>(entity).and_then(|rb| rb.handle);
-        let collider = self.world.get::<Collider>(entity).and_then(|c| c.handle);
-        (body, collider)
-    }
-
-    fn provider_counts(&self) -> (usize, usize) {
-        let provider = self.provider.lock().expect("provider mutex");
-        (
-            provider.get_all_bodies().len(),
-            provider.get_all_colliders().len(),
-        )
-    }
+    crates
 }
 
-/// The angle, in degrees, of the rotation taking `a` to `b`.
-fn angle_between_degrees(a: Quat, b: Quat) -> f32 {
-    let dot = a.normalize().dot(b.normalize()).abs().min(1.0);
-    (2.0 * dot.acos()).to_degrees()
+/// Returns the handles the provider gave `entity`'s body and collider.
+fn handles(rig: &Rig, entity: EntityId) -> (Option<RigidBodyHandle>, Option<ColliderHandle>) {
+    let body = rig.world.get::<RigidBody>(entity).and_then(|rb| rb.handle);
+    let collider = rig.world.get::<Collider>(entity).and_then(|c| c.handle);
+    (body, collider)
 }
 
-/// How far, in degrees, a body's up axis leans from world up.
-fn tilt_degrees(rotation: Quat) -> f32 {
-    let up = rotation.normalize() * Vec3::Y;
-    up.normalize()
-        .dot(Vec3::Y)
-        .clamp(-1.0, 1.0)
-        .acos()
-        .to_degrees()
+/// Returns how many bodies and colliders the provider holds.
+fn provider_counts(rig: &Rig) -> (usize, usize) {
+    let provider = rig.provider.lock().expect("provider mutex");
+    (
+        provider.get_all_bodies().len(),
+        provider.get_all_colliders().len(),
+    )
 }
 
 /// Runs a tower for 240 frames (4 s at 1/60) and checks, every frame after the
@@ -214,7 +79,7 @@ fn assert_the_tower_stands(gap: f32) {
 
     let mut rig = Rig::new();
     rig.spawn_ground();
-    let crates = rig.spawn_tower(gap);
+    let crates = spawn_tower(&mut rig, gap);
 
     rig.frames(SETTLE);
     let settled: Vec<Vec3> = crates.iter().map(|(e, _)| rig.pose(*e).0).collect();
@@ -322,11 +187,14 @@ fn a_box_dropped_away_from_the_origin_comes_to_rest_below_where_it_fell() {
 fn every_body_keeps_its_handles_and_the_provider_holds_one_per_entity() {
     let mut rig = Rig::new();
     let ground = rig.spawn_ground();
-    let mut entities: Vec<EntityId> = rig.spawn_tower(0.0).into_iter().map(|(e, _)| e).collect();
+    let mut entities: Vec<EntityId> = spawn_tower(&mut rig, 0.0)
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
     entities.push(ground);
 
     rig.frame();
-    let first: Vec<_> = entities.iter().map(|e| rig.handles(*e)).collect();
+    let first: Vec<_> = entities.iter().map(|e| handles(&rig, *e)).collect();
     for (entity, (body, collider)) in entities.iter().zip(&first) {
         assert!(
             body.is_some() && collider.is_some(),
@@ -338,7 +206,7 @@ fn every_body_keeps_its_handles_and_the_provider_holds_one_per_entity() {
     for frame in 1..240 {
         rig.frame();
         for (entity, was) in entities.iter().zip(&first) {
-            let now = rig.handles(*entity);
+            let now = handles(&rig, *entity);
             assert_eq!(
                 now,
                 *was,
@@ -346,7 +214,7 @@ fn every_body_keeps_its_handles_and_the_provider_holds_one_per_entity() {
                 frame + 1
             );
         }
-        let (bodies, colliders) = rig.provider_counts();
+        let (bodies, colliders) = provider_counts(&rig);
         assert_eq!(
             (bodies, colliders),
             (entities.len(), entities.len()),
@@ -363,7 +231,7 @@ fn every_body_keeps_its_handles_and_the_provider_holds_one_per_entity() {
 fn every_crate_of_a_resting_tower_stays_in_its_own_column() {
     let mut rig = Rig::new();
     rig.spawn_ground();
-    let crates = rig.spawn_tower(0.0);
+    let crates = spawn_tower(&mut rig, 0.0);
 
     for frame in 0..240 {
         rig.frame();
@@ -395,8 +263,7 @@ fn a_scaled_body_starts_with_its_authored_rotation() {
 
     rig.frame();
 
-    let handle = rig
-        .handles(body)
+    let handle = handles(&rig, body)
         .0
         .expect("one frame registers the body with the provider");
     let (_, rotation) = rig
@@ -452,20 +319,6 @@ fn a_scaled_dynamic_body_keeps_its_scale_while_simulated() {
     );
 }
 
-/// The height at which a ray cast straight down through `(x, z)` first hits a
-/// collider, if it hits one — where the solver believes a surface is.
-fn top_under(rig: &Rig, x: f32, z: f32) -> Option<f32> {
-    let ray = khora_core::physics::Ray {
-        origin: Vec3::new(x, 20.0, z),
-        direction: Vec3::new(0.0, -1.0, 0.0),
-    };
-    rig.provider
-        .lock()
-        .expect("provider mutex")
-        .cast_ray(&ray, 40.0, true)
-        .map(|hit| hit.position.y)
-}
-
 /// A collider on a **child** entity of a body is described by its rigid offset
 /// in the body's frame: turned by the body's rotation, stretched by the
 /// hierarchy's scale (the offset is in world units), centred where the child
@@ -506,14 +359,14 @@ fn a_collider_on_a_child_of_a_turned_scaled_body_sits_where_the_child_is_drawn()
         (drawn - Vec3::new(2.0, 1.0, -2.0)).length() < 1e-3,
         "the child is drawn at (2, 1, −2); it is at {drawn:?}"
     );
-    let top = top_under(&rig, drawn.x, drawn.z);
+    let top = rig.top_under(drawn.x, drawn.z);
     assert!(
         top.is_some_and(|y| (y - 1.5).abs() < 0.01),
         "the child's box belongs where the child is drawn, at the size it is drawn — half-extent \
          0.25 × the parent's scale 2, top at 1.5; the ray there hit {top:?}"
     );
     for (x, z, what) in [(2.0, -1.0, "unscaled"), (4.0, 0.0, "unturned")] {
-        let stray = top_under(&rig, x, z);
+        let stray = rig.top_under(x, z);
         assert!(
             stray.is_none(),
             "nothing belongs at the {what} offset ({x}, ·, {z}); the ray there hit {stray:?}"
@@ -560,7 +413,7 @@ fn a_dynamic_body_with_a_child_collider_rests_where_both_boxes_are_drawn() {
         "the child box is drawn on top of the body's, centre at {}; it is at {drawn:?}",
         half + SIZE
     );
-    let top = top_under(&rig, drawn.x, drawn.z);
+    let top = rig.top_under(drawn.x, drawn.z);
     assert!(
         top.is_some_and(|y| (y - (drawn.y + half)).abs() < 0.02),
         "the solver's top surface is the drawn child's top, {}; the ray hit {top:?}",
@@ -588,7 +441,7 @@ fn a_collider_that_gets_a_body_later_stays_where_it_is_drawn() {
         Collider::new_box(Vec3::new(0.5, 0.5, 0.5)),
     ));
     rig.frame();
-    let before = top_under(&rig, at.x, at.z);
+    let before = rig.top_under(at.x, at.z);
     assert!(
         before.is_some_and(|y| (y - 1.5).abs() < 0.01),
         "a standalone box at (3, 1, 0) has its top at 1.5; the ray hit {before:?}"
@@ -599,7 +452,7 @@ fn a_collider_that_gets_a_body_later_stays_where_it_is_drawn() {
         .expect("a body can be added to an entity with a collider");
     rig.frames(3);
 
-    let after = top_under(&rig, at.x, at.z);
+    let after = rig.top_under(at.x, at.z);
     assert!(
         after.is_some_and(|y| (y - 1.5).abs() < 0.01),
         "adding a body does not move the box: its top stays at 1.5; the ray at (3, ·, 0) hit \
@@ -630,7 +483,7 @@ fn a_collider_whose_body_is_removed_stays_where_it_is_drawn() {
         .expect("the body can be removed");
     rig.frames(3);
 
-    let top = top_under(&rig, at.x, at.z);
+    let top = rig.top_under(at.x, at.z);
     assert!(
         top.is_some_and(|y| (y - 1.5).abs() < 0.01),
         "the entity still has a collider at (−3, 1, 0), top at 1.5; the ray hit {top:?}"

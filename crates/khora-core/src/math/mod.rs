@@ -159,3 +159,6 @@ pub fn approx_eq_eps(a: f32, b: f32, epsilon: f32) -> bool {
 pub fn approx_eq(a: f32, b: f32) -> bool {
     approx_eq_eps(a, b, EPSILON)
 }
+
+#[cfg(test)]
+mod tests;

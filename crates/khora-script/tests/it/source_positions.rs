@@ -18,16 +18,8 @@
 //! through the outcome's source map. Parse, resolve, check and compile
 //! diagnostics alike; locating them leaves their text as it is.
 
-use khora_script::{compile_module, CompileOutcome, Location, MemoryLoader, Severity, Span};
-
-/// `entry` compiled among `modules`.
-fn compile(modules: &[(&str, &str)], entry: &str) -> CompileOutcome {
-    let mut loader = MemoryLoader::new();
-    for &(path, source) in modules {
-        loader = loader.with(path, source);
-    }
-    compile_module(&loader, entry)
-}
+use crate::support::compile_modules;
+use khora_script::{CompileOutcome, Location, Severity, Span};
 
 /// Where each diagnostic whose message is `message` sits, in report order.
 fn located(outcome: &CompileOutcome, message: &str) -> Vec<Location> {
@@ -78,7 +70,7 @@ const UNREACHABLE_ARM: &str = "behavior Guard {\n    void Update(float dt) { mat
 /// checker underlines: line 2, column 16 of `main.erg`.
 #[test]
 fn a_type_error_in_the_entry_module_is_located_in_it() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[("main.erg", "fn float Main() {\n    return Abs(true);\n}\n")],
         "main.erg",
     );
@@ -94,7 +86,7 @@ fn a_type_error_in_the_entry_module_is_located_in_it() {
 /// merged tree, where a span alone names no file.
 #[test]
 fn a_type_error_in_an_imported_module_is_located_in_the_imported_module() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             (
                 "math.erg",
@@ -119,7 +111,7 @@ fn a_type_error_in_an_imported_module_is_located_in_the_imported_module() {
 /// a function name was expected, line 2, column 9 of `broken.erg`.
 #[test]
 fn a_parse_error_in_an_imported_module_is_located_in_the_imported_module() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("broken.erg", "// a broken helper\nfn void ( ) { }\n"),
             ("main.erg", "import \"broken.erg\";\nfn void Main() { }\n"),
@@ -137,7 +129,7 @@ fn a_parse_error_in_an_imported_module_is_located_in_the_imported_module() {
 /// module that wrote it — the message as it always read.
 #[test]
 fn an_import_of_a_missing_module_is_located_at_the_import() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[(
             "main.erg",
             "// the guard\nimport \"gone.erg\";\nfn void Main() { }\n",
@@ -156,7 +148,7 @@ fn an_import_of_a_missing_module_is_located_at_the_import() {
 /// entry importing it is still being walked.
 #[test]
 fn a_missing_import_of_an_imported_module_is_located_in_the_importing_module() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             (
                 "combat.erg",
@@ -178,7 +170,7 @@ fn a_missing_import_of_an_imported_module_is_located_in_the_importing_module() {
 /// counts — `true` is the 46th character of its line, the 47th byte.
 #[test]
 fn characters_of_several_bytes_before_an_error_count_one_column_each() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             (
                 "accents.erg",
@@ -200,7 +192,7 @@ fn characters_of_several_bytes_before_an_error_count_one_column_each() {
 /// own module, and their spans differ.
 #[test]
 fn the_same_parse_error_at_the_same_offset_of_two_modules_is_located_in_each() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("a.erg", "fn void ( ) { }\n"),
             ("b.erg", "fn void ( ) { }\n"),
@@ -225,7 +217,7 @@ fn the_same_parse_error_at_the_same_offset_of_two_modules_is_located_in_each() {
 /// error at the same offset of two modules is located in each.
 #[test]
 fn the_same_type_error_at_the_same_offset_of_two_modules_is_located_in_each() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("a.erg", "fn float A() {\n    return Abs(true);\n}\n"),
             ("b.erg", "fn float B() {\n    return Abs(true);\n}\n"),
@@ -246,7 +238,7 @@ fn the_same_type_error_at_the_same_offset_of_two_modules_is_located_in_each() {
 /// in the module that made it.
 #[test]
 fn a_name_clash_is_located_at_the_second_declaration() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("other.erg", "struct Health { int hp; }\n"),
             (
@@ -270,7 +262,7 @@ fn a_name_clash_is_located_at_the_second_declaration() {
 /// `_` arm, line 3, column 10.
 #[test]
 fn a_warning_of_a_successful_compile_is_located() {
-    let outcome = compile(&[("main.erg", UNREACHABLE_ARM)], "main.erg");
+    let outcome = compile_modules(&[("main.erg", UNREACHABLE_ARM)], "main.erg");
 
     assert!(outcome.succeeded(), "{:?}", outcome.diagnostics);
     assert_eq!(first_warning(&outcome), Some(at("main.erg", 3, 10)));
@@ -280,7 +272,7 @@ fn a_warning_of_a_successful_compile_is_located() {
 /// located in that module.
 #[test]
 fn a_warning_in_an_imported_module_is_located_in_it() {
-    let outcome = compile(
+    let outcome = compile_modules(
         &[
             ("guard.erg", UNREACHABLE_ARM),
             ("main.erg", "import \"guard.erg\";\nfn void Main() { }\n"),
@@ -295,7 +287,7 @@ fn a_warning_in_an_imported_module_is_located_in_it() {
 /// A span past the end of every module of the program falls in none.
 #[test]
 fn a_span_past_every_module_locates_nowhere() {
-    let outcome = compile(&[("main.erg", "fn void Main() { }\n")], "main.erg");
+    let outcome = compile_modules(&[("main.erg", "fn void Main() { }\n")], "main.erg");
 
     assert!(outcome.succeeded());
     assert_eq!(

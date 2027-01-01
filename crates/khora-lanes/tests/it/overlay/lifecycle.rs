@@ -21,7 +21,10 @@ use khora_core::lane::Lane;
 use khora_data::render::{GizmoPassSlot, GridPassSlot, WireframePassSlot};
 use khora_lanes::overlay::{GizmoLane, GridLane, WireframeLane};
 
-use super::fixtures::{assert_everything_released, GpuKind, Overlay, OverlaySlot, Scene};
+use khora_testkit::GpuKind;
+
+use super::fixtures::{Overlay, OverlaySlot, Scene};
+use crate::gpu_checks::assert_everything_released;
 
 /// The scene every lifecycle frame draws: one uploaded mesh, one line, every
 /// overlay on.

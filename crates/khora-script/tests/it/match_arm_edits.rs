@@ -20,40 +20,9 @@
 //! alone: a body suspended in the `int t` arm is rebuilt there after its
 //! sibling arms moved or changed.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::PendingBody;
-use khora_script::arena::Persisted;
-use khora_script::vm::{resume, ResumeTier, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(
-        checked
-            .diagnostics
-            .iter()
-            .all(|d| d.severity != khora_script::diagnostics::Severity::Error),
-        "{:?}",
-        checked.diagnostics
-    );
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use crate::support::{build, int_fields, resumed};
+use khora_script::vm::ResumeTier;
+use khora_script::{Program, Value};
 
 /// `Guard` with `Attack(int? target)` matching `target` with `arms`.
 fn guard(arms: &str) -> Program {
@@ -71,56 +40,17 @@ fn guard(arms: &str) -> Program {
     ))
 }
 
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return,
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
 /// `Guard.Attack(5)` of `original` stopped at its await, resumed into
 /// `edited`: the tier and `(starts, landed)` once it finished.
 fn attack_resumed(original: &Program, edited: &Program) -> (ResumeTier, [Option<i64>; 2]) {
-    let mut host = Host::new()
-        .with_fields(fresh_store(original, "Guard"))
-        .for_entity(SUBJECT);
-    let mut machine = Machine::new(original, "Guard.Attack", &[Value::Int(5)]).expect("Attack");
-    assert_eq!(
-        machine.run(original, &mut host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    host.awaiting = None;
-    let frozen = machine
-        .freeze(original, PendingBody::Sequence)
-        .expect("a machine of its program freezes");
-    let site = frozen
-        .frames
-        .last()
-        .map(|f| f.site.clone())
-        .unwrap_or_default();
+    let attack = resumed(original, edited, "Guard.Attack", &[Value::Int(5)]);
+    let site = &attack.frozen.frames.last().expect("a frame").site;
     assert!(
         site.contains("/arm"),
         "the premise: frozen in an arm, `{site}`"
     );
-
-    let (mut machine, tier) = resume(&frozen, original.fingerprint(), edited)
-        .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
-    let mut host = Host::new()
-        .with_fields(host.fields.clone())
-        .for_entity(SUBJECT);
-    finish(&mut machine, edited, &mut host);
-
-    let layout = edited.layout("Guard").expect("a layout");
-    let field = |name: &str| match host.fields.get(layout.slot_of(name)?) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    };
-    (tier, [field("starts"), field("landed")])
+    let fields = int_fields(edited, "Guard", ["starts", "landed"], &attack.host);
+    (attack.tier, fields)
 }
 
 const PRESENT_ARM: &str = "int t => { await 1.0s; landed = t; }";

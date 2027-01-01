@@ -350,8 +350,20 @@ fn destroy(device: &dyn GraphicsDevice, atlas: &TextureAtlas) {
 
 #[cfg(test)]
 mod tests {
+    use khora_testkit::{Ask, Event, FakeGpu, GpuKind, GpuObject, Made};
+
     use super::*;
-    use crate::gpu::tests::device::RecordingDevice;
+
+    /// The size of every texture `gpu` made, in order.
+    fn texture_sizes(gpu: &FakeGpu) -> Vec<(u32, u32)> {
+        gpu.pick(|event| match event {
+            Event::Made(Made {
+                object: GpuObject::Texture { size, .. },
+                ..
+            }) => Some((size.width, size.height)),
+            _ => None,
+        })
+    }
 
     #[test]
     fn empty_atlas_has_no_gpu_resource() {
@@ -362,55 +374,54 @@ mod tests {
     /// **The default atlas is 2048 px square.**
     #[test]
     fn the_default_atlas_is_2048_pixels_square() {
-        let device = RecordingDevice::default();
-        assert!(UiImageAtlas::new().ensure_atlas(&device));
-        let size = device.textures()[0].size;
-        assert_eq!((size.width, size.height), (2048, 2048));
+        let gpu = FakeGpu::new();
+        assert!(UiImageAtlas::new().ensure_atlas(&gpu));
+        assert_eq!(texture_sizes(&gpu), vec![(2048, 2048)]);
     }
 
     /// **An atlas made with a size is a square of that size**, made once.
     #[test]
     fn an_atlas_with_a_size_is_a_square_of_that_size() {
-        let device = RecordingDevice::default();
+        let gpu = FakeGpu::new();
         let atlas = UiImageAtlas::with_size(64);
-        assert!(atlas.ensure_atlas(&device));
-        assert!(atlas.ensure_atlas(&device), "idempotent");
-        let textures = device.textures();
-        assert_eq!(textures.len(), 1, "made once");
-        assert_eq!((textures[0].size.width, textures[0].size.height), (64, 64));
+        assert!(atlas.ensure_atlas(&gpu));
+        assert!(atlas.ensure_atlas(&gpu), "idempotent");
+        assert_eq!(texture_sizes(&gpu), vec![(64, 64)], "made once");
     }
 
     /// **A page the device refuses a view for leaves no texture behind.**
     #[test]
     fn a_page_whose_view_is_refused_gives_its_texture_back() {
-        let device = RecordingDevice::default();
-        device.refuse_views(true);
+        let gpu = FakeGpu::new();
+        gpu.refuse_when(|ask| ask.makes(&[GpuKind::TextureView]));
 
-        assert!(!UiImageAtlas::with_size(64).ensure_atlas(&device));
+        assert!(!UiImageAtlas::with_size(64).ensure_atlas(&gpu));
 
-        let made: Vec<_> = device.textures().iter().map(|page| page.id).collect();
+        let made = gpu.made_of(GpuKind::Texture);
+        let made: Vec<_> = made.iter().map(|page| page.id).collect();
         assert_eq!(made.len(), 1, "the premise: the texture was made");
-        assert_eq!(device.destroyed_textures(), made, "and given back");
+        assert_eq!(gpu.destroyed_of(GpuKind::Texture), made, "and given back");
     }
 
     /// **A page the device refuses to clear leaves neither its texture nor its view behind.**
     #[test]
     fn a_page_whose_clear_is_refused_gives_its_texture_and_view_back() {
-        let device = RecordingDevice::default();
-        device.refuse_texture_writes(true);
+        let gpu = FakeGpu::new();
+        gpu.refuse_when(|ask| matches!(ask, Ask::WriteTexture(_)));
 
-        assert!(!UiImageAtlas::with_size(64).ensure_atlas(&device));
+        assert!(!UiImageAtlas::with_size(64).ensure_atlas(&gpu));
 
-        let made: Vec<_> = device.textures().iter().map(|page| page.id).collect();
+        let made = gpu.made_of(GpuKind::Texture);
+        let made: Vec<_> = made.iter().map(|page| page.id).collect();
         assert_eq!(made.len(), 1, "the premise: the texture was made");
         assert_eq!(
-            device.destroyed_textures(),
+            gpu.destroyed_of(GpuKind::Texture),
             made,
             "the texture is given back"
         );
         assert_eq!(
-            device.destroyed_views().len(),
-            device.views().len(),
+            gpu.destroyed_of(GpuKind::TextureView).len(),
+            gpu.made_of(GpuKind::TextureView).len(),
             "and its view"
         );
     }
@@ -418,11 +429,11 @@ mod tests {
     /// **The live page is numbered from 0 once made**; none before.
     #[test]
     fn live_page_is_none_before_the_first_page_and_0_after() {
-        let device = RecordingDevice::default();
+        let gpu = FakeGpu::new();
         let atlas = UiImageAtlas::with_size(64);
         assert_eq!(atlas.live_page(), None);
 
-        assert!(atlas.ensure_atlas(&device));
+        assert!(atlas.ensure_atlas(&gpu));
 
         assert_eq!(atlas.live_page(), Some(0));
     }

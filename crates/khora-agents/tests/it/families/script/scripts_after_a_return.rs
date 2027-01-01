@@ -23,14 +23,14 @@ use std::time::Duration;
 use khora_agents::lane_agent::LaneAgent;
 use khora_control::substrate::{run_data_systems, run_flows};
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::{Activation, Agent};
+use khora_core::agent::Activation;
 use khora_core::ecs::entity::EntityId;
 use khora_core::event::Channel;
 use khora_core::lane::{LaneBus, OutputDeck, Reserve};
 use khora_core::script::{engine_event_channel, ScriptEvent, ScriptValue, SCRIPT};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::time::{SharedTime, Time};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::ecs::{TickPhase, Transform, World};
 use khora_io::checkpoints::{install_checkpoints, CheckpointHub};
 use khora_io::scene_loads::install_scene_loading;
@@ -38,7 +38,8 @@ use khora_io::script::declarations::{apply_declarations, DeclaredComponents};
 use khora_lanes::script::ScriptRuntime;
 
 use super::behavior_session::{attach, compile, declared_in, int, Project};
-use super::fixtures::script_agent;
+use crate::families::script::fixtures::runtime_with;
+use crate::families::{agent_of, run_once};
 
 const MODULE: &str = "ai/guard.erg";
 
@@ -124,8 +125,7 @@ impl Session {
         let events = engine_event_channel();
         let time: SharedTime = Arc::new(RwLock::new(Time::default()));
         let activation = Arc::new(Activation::new([SCRIPT]));
-        let mut runtime = Runtime::default();
-        runtime.services.insert(Arc::clone(&scripts));
+        let mut runtime = runtime_with(&scripts);
         runtime.resources.insert(events.clone());
         runtime.resources.insert(Arc::clone(&time));
         runtime.resources.insert(Arc::clone(&activation));
@@ -134,7 +134,7 @@ impl Session {
         install_checkpoints(&mut runtime);
         let checkpoints = runtime.resources.get::<Arc<CheckpointHub>>().cloned();
 
-        let mut agent = script_agent();
+        let mut agent = agent_of("script");
         crate::protocol::pin_with(&mut agent, StrategyId::Balanced, Duration::from_millis(50));
         Self {
             world,
@@ -175,11 +175,7 @@ impl Session {
         let mut bus = LaneBus::new();
         run_flows(&mut self.world, &mut bus, &self.runtime);
         if !self.activation.inactive().contains(&SCRIPT) {
-            let permit = self.agent.contention();
-            let id = Some(self.agent.id());
-            let runtime = Arc::clone(&self.runtime);
-            let mut ctx = EngineContext::for_agent(runtime, &bus, &mut deck, &permit, id);
-            khora_agents::lane_agent::run_frame(&mut self.agent, &mut ctx);
+            run_once(&mut self.agent, &self.runtime, &bus, &mut deck);
         }
         let phase = TickPhase::Maintenance;
         run_data_systems(&mut self.world, &self.runtime, &mut deck, phase);

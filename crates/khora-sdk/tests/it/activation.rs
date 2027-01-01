@@ -19,84 +19,19 @@
 //! switched on; and the switch reaches the DCC.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
+use crate::rig::{
+    boot, boot_setting_up, frames, int, resource, switch_scripts, until, App, Scratch,
+};
 use khora_sdk::khora_core::agent::UnknownFamily;
 use khora_sdk::khora_core::ecs::entity::EntityId;
-use khora_sdk::khora_core::script::ScriptValue;
 use khora_sdk::prelude::ecs::Transform;
-use khora_sdk::{
-    Activation, AgentId, DeclaredComponentError, EngineApp, EngineCore, GameWorld, InputEvent,
-    PhaseProvider, Runtime, WindowConfig,
-};
+use khora_sdk::{Activation, AgentId, EngineCore, Runtime};
 
 const SCRIPT: AgentId = khora_sdk::khora_core::script::SCRIPT;
 const PHYSICS: AgentId = khora_sdk::khora_core::physics::PHYSICS;
 const AUDIO: AgentId = khora_sdk::khora_core::audio::AUDIO;
-
-/// A game: every hook left to the engine's defaults.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
-/// The engine's `Activation`, as the bootstrap publishes it.
-fn activation_of(runtime: &Runtime) -> Arc<Activation> {
-    runtime
-        .resources
-        .get::<Arc<Activation>>()
-        .cloned()
-        .expect("the bootstrap publishes the engine's activation")
-}
-
-/// A tool built on the engine: its setup switches its scripts off, as an
-/// editor's does, and, when its scripts are mounted, spawns one entity and
-/// attaches `Greeter` — the behavior the mounted `greeter.erg` declares.
-#[derive(Default)]
-struct Tool {
-    /// Whether setup attaches `Greeter`: only a tool whose scripts are
-    /// mounted can.
-    greeter: bool,
-    /// What attaching `Greeter` in setup gave: the entity, or why not.
-    attached: Option<Result<EntityId, DeclaredComponentError>>,
-}
-
-impl PhaseProvider for Tool {}
-impl EngineApp for Tool {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Tool::default()
-    }
-    fn setup(&mut self, world: &mut GameWorld, runtime: &Runtime) {
-        activation_of(runtime)
-            .deactivate(SCRIPT)
-            .expect("the scripting family is known at setup");
-        if self.greeter {
-            let entity = world.spawn(Transform::identity());
-            self.attached = Some(
-                world
-                    .add_declared_component(entity, "Greeter", &[])
-                    .map(|()| entity),
-            );
-        }
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
-const MODULE: &str = "greeter.erg";
 
 /// Counts its announcements in a field.
 const GREETER: &str = "behavior Greeter {
@@ -104,50 +39,14 @@ const GREETER: &str = "behavior Greeter {
                            void OnSpawn() { greeted += 1; }
                        }";
 
-/// A headless engine running `Tool`, its scripts mounted from `root`.
-fn tool_engine(root: Option<&PathBuf>) -> EngineCore<Tool> {
-    let mut runtime = Runtime::new();
-    khora_sdk::scripts::install(&mut runtime);
-    if let Some(root) = root {
-        khora_sdk::scripts::mount(&runtime, root);
-    }
-    let mut engine = EngineCore::<Tool>::new();
-    engine.bootstrap(
-        Tool {
-            greeter: root.is_some(),
-            attached: None,
-        },
-        runtime,
-    );
-    engine
-}
-
-/// Ticks until `done` holds, or panics after a few seconds with `what`.
-fn tick_until<A: EngineApp>(
-    engine: &mut EngineCore<A>,
-    what: &str,
-    mut done: impl FnMut(&mut EngineCore<A>) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        engine.tick();
-        if done(engine) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("timed out waiting for {what}");
-}
-
 /// **Every family is on after the bootstrap**: a game that switches nothing
 /// runs everything.
 #[test]
 fn every_family_is_on_after_the_bootstrap() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let mut engine = boot(App::idle(), Runtime::new());
     engine.tick();
 
-    let activation = activation_of(engine.runtime());
+    let activation = resource::<Arc<Activation>>(engine.runtime());
     for family in [SCRIPT, PHYSICS, AUDIO, AgentId::new("renderer")] {
         assert!(activation.is_active(family), "{family}");
     }
@@ -159,9 +58,8 @@ fn every_family_is_on_after_the_bootstrap() {
 /// script agent — can be switched; a name no agent negotiates as is refused.
 #[test]
 fn the_engines_activation_knows_every_registered_family() {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
-    let activation = activation_of(engine.runtime());
+    let engine = boot(App::idle(), Runtime::new());
+    let activation = resource::<Arc<Activation>>(engine.runtime());
 
     for family in [
         SCRIPT,
@@ -187,17 +85,19 @@ fn the_engines_activation_knows_every_registered_family() {
 /// itself, in its `Greeter` row.
 #[test]
 fn scripts_switched_off_in_setup_run_only_once_switched_on() {
-    let root = assets_with_greeter();
-    let mut engine = tool_engine(Some(&root));
-    let entity = greeter(&mut engine);
+    let project = Scratch::with_scripts("activation", &[("greeter.erg", GREETER)]);
+    let (mut engine, entity) = boot_setting_up(App::idle(), project.mounted(), |world, runtime| {
+        switch_scripts(runtime, false);
+        let entity = world.spawn(Transform::identity());
+        let attached = world.add_declared_component(entity, "Greeter", &[]);
+        attached.expect("setup attaches the behavior its mounted scripts declare");
+        entity
+    });
 
-    for _ in 0..30 {
-        engine.tick();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    frames(&mut engine, 30);
     assert_eq!(
-        greeted(&mut engine, entity),
-        Some(ScriptValue::Int(0)),
+        int(&mut engine, entity, "Greeter", "greeted"),
+        Some(0),
         "scripts off: nothing ran"
     );
     assert!(
@@ -205,81 +105,42 @@ fn scripts_switched_off_in_setup_run_only_once_switched_on() {
         "scripts off: the engine wrote no state"
     );
 
-    activation_of(engine.runtime())
-        .activate(SCRIPT)
-        .expect("a known family");
-    tick_until(
+    switch_scripts(engine.runtime(), true);
+    until(
         &mut engine,
         "OnSpawn to run once the scripts are on",
-        |engine| greeted(engine, entity) == Some(ScriptValue::Int(1)),
+        |engine| int(engine, entity, "Greeter", "greeted") == Some(1),
     );
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// **GORNA agrees with the frame.** The families off reach the DCC's context
 /// once the boundary settles them, and so does switching them on again.
 #[test]
 fn a_switch_reaches_the_dcc() {
-    let mut engine = tool_engine(None);
-    let inactive = |engine: &mut EngineCore<Tool>| {
+    let mut engine = boot(App::editing(), Runtime::new());
+    let inactive = |engine: &mut EngineCore<App>| {
         engine
             .dcc()
             .map(|dcc| dcc.get_context().inactive)
             .expect("bootstrapped")
     };
 
-    tick_until(
+    until(
         &mut engine,
         "the DCC to learn the scripts are off",
         |engine| inactive(engine) == BTreeSet::from([SCRIPT]),
     );
 
-    activation_of(engine.runtime())
-        .activate(SCRIPT)
-        .expect("a known family");
-    tick_until(
+    switch_scripts(engine.runtime(), true);
+    until(
         &mut engine,
         "the DCC to learn the scripts are on",
         |engine| inactive(engine).is_empty(),
     );
 }
 
-/// A fresh directory holding `assets/scripts/greeter.erg`.
-fn assets_with_greeter() -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "khora-sdk-activation-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos())
-    ));
-    let scripts = root.join("scripts");
-    std::fs::create_dir_all(&scripts).expect("a scratch script directory");
-    std::fs::write(scripts.join(MODULE), GREETER).expect("the script is written");
-    root
-}
-
-/// The entity setup attached `Greeter` to.
-fn greeter(engine: &mut EngineCore<Tool>) -> EntityId {
-    match engine.app_mut().and_then(|tool| tool.attached.clone()) {
-        Some(Ok(entity)) => entity,
-        other => panic!("setup attaches the behavior its mounted scripts declare, got {other:?}"),
-    }
-}
-
-/// The `greeted` field of `entity`'s `Greeter` row, if it holds one.
-fn greeted(engine: &mut EngineCore<Tool>, entity: EntityId) -> Option<ScriptValue> {
-    let world = engine.game_world_mut()?.inner_world();
-    let key = world.components().key_named("Greeter")?;
-    world
-        .declared_row(entity, key)?
-        .into_iter()
-        .find_map(|(name, value)| (name == "greeted").then_some(value))
-}
-
 /// Whether `entity` holds the state the engine writes once `Greeter` ran.
-fn holds_greeter_state(engine: &mut EngineCore<Tool>, entity: EntityId) -> bool {
+fn holds_greeter_state(engine: &mut EngineCore<App>, entity: EntityId) -> bool {
     let Some(world) = engine.game_world_mut().map(|world| world.inner_world()) else {
         return false;
     };
@@ -295,8 +156,7 @@ fn holds_greeter_state(engine: &mut EngineCore<Tool>, entity: EntityId) -> bool 
 fn every_linked_role_serves_a_registered_family() {
     use khora_sdk::khora_data::ecs::{check_roles, registered_roles};
 
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, Runtime::new());
+    let engine = boot(App::idle(), Runtime::new());
     let families: BTreeSet<AgentId> = engine
         .dcc()
         .expect("bootstrapped")

@@ -15,15 +15,13 @@
 //! Declarations refused where they are written: a name given twice in one list
 //! of states or parameters, and a state declared inside another.
 
-use super::{accepts, errors};
-use crate::lexer::lex;
-use crate::parser::parse;
+use super::{accepts, check_errors};
+use crate::tests::rig::checked;
 
 /// Each diagnostic of `source`: its message, its note and the text it points at.
 fn reported(source: &str) -> Vec<(String, String, String)> {
-    let parsed = parse(lex(source).tokens);
-    assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
-    (super::check(&parsed.module).diagnostics.into_iter())
+    checked(source)
+        .into_iter()
         .map(|d| {
             let at = source[d.span.start as usize..d.span.end as usize].to_owned();
             (d.message, d.note.unwrap_or_default(), at)
@@ -42,7 +40,7 @@ fn a_state_declared_twice_is_refused_and_become_reads_the_first() {
      }";
 
     assert_eq!(
-        errors(source),
+        check_errors(source),
         [
             "state `Run` is declared twice",
             "expected `int`, found `string`",
@@ -60,7 +58,7 @@ fn a_state_declared_twice_is_refused_and_become_reads_the_first() {
 #[test]
 fn every_repeat_of_a_state_is_reported() {
     assert_eq!(
-        errors("behavior A { state Idle { } state Run { } state Idle { } state Idle { } }"),
+        check_errors("behavior A { state Idle { } state Run { } state Idle { } state Idle { } }"),
         [
             "state `Idle` is declared twice",
             "state `Idle` is declared twice",
@@ -99,7 +97,7 @@ fn a_state_inside_a_state_is_refused() {
 #[test]
 fn a_state_two_levels_deep_names_the_one_around_it() {
     assert_eq!(
-        errors("behavior A { state One { state Two { state Three { } } } }"),
+        check_errors("behavior A { state One { state Two { state Three { } } } }"),
         [
             "state `Two` is declared inside state `One`",
             "state `Three` is declared inside state `Two`",

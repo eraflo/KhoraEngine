@@ -28,64 +28,14 @@ use khora_core::lane::io::{FrameId, InputSource, OutputSink, Pass, PassSlot};
 use khora_core::lane::level::Level;
 use khora_core::lane::{Lane, LaneReport};
 use khora_core::lane::{LaneBus, LaneError, OutputDeck};
-use khora_core::renderer::api::command::{
-    BindGroupLayoutEntry, BindGroupLayoutId, CommandBufferId, RenderPassDescriptor,
-};
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineId, ComputePipelineSpec, LayoutKey, PipelineSpec, RenderPipelineId,
-};
-use khora_core::renderer::api::shader::ShaderVariantKey;
-use khora_core::renderer::error::RenderError;
+use khora_core::renderer::api::command::{CommandBufferId, RenderPassDescriptor};
 use khora_core::renderer::traits::PipelineSystem;
-use khora_core::renderer::GraphicsDevice;
 use khora_core::Runtime;
 use khora_macros::{LaneInputs, LaneOutputs};
+use khora_testkit::{FakeGpu, FakePipelines};
 
 use crate::fixtures::level;
-use crate::pass_device::EncoderLedger;
 use crate::passes::DrawnPass;
-
-// ─── A pipeline system to lend ──────────────────────────────────────────────
-
-/// A pipeline system no test asks anything of: it is lent, and recognised by
-/// its address.
-#[derive(Debug, Default)]
-pub struct LentPipelines;
-
-const LENT_ONLY: &str = "the pipeline system is only lent here, never asked";
-
-impl PipelineSystem for LentPipelines {
-    fn layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _key: LayoutKey,
-        _variant: &ShaderVariantKey,
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        unreachable!("{LENT_ONLY}")
-    }
-    fn inline_layout(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _label: &'static str,
-        _entries: &[BindGroupLayoutEntry],
-    ) -> Result<BindGroupLayoutId, RenderError> {
-        unreachable!("{LENT_ONLY}")
-    }
-    fn pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &PipelineSpec,
-    ) -> Result<RenderPipelineId, RenderError> {
-        unreachable!("{LENT_ONLY}")
-    }
-    fn compute_pipeline(
-        &self,
-        _device: &dyn GraphicsDevice,
-        _spec: &ComputePipelineSpec,
-    ) -> Result<ComputePipelineId, RenderError> {
-        unreachable!("{LENT_ONLY}")
-    }
-}
 
 /// The address a pipeline system is known by.
 fn address(pipelines: &dyn PipelineSystem) -> usize {
@@ -190,22 +140,22 @@ impl Lane for TwoPassLane {
     }
 }
 
-/// Runs the two-pass lane once into `deck`, its passes opening on `device`,
+/// Runs the two-pass lane once into `deck`, its passes opening on `gpu`,
 /// the sink lent `pipelines` when there are some.
 fn run_two_passes(
-    device: &EncoderLedger,
+    gpu: &FakeGpu,
     pipelines: Option<&dyn PipelineSystem>,
     deck: &mut OutputDeck,
 ) -> LaneRun {
     let bus = LaneBus::new();
     let runtime = Runtime::new();
     let mut inputs = InputSource::new(FrameId(0), &bus, &runtime);
-    let mut outputs = OutputSink::new(deck).with_device(device);
+    let mut outputs = OutputSink::new(deck).with_device(gpu);
     if let Some(pipelines) = pipelines {
         outputs = outputs.with_pipelines(pipelines);
     }
-    let mut gpu = GpuSetup::new(device);
-    Erased::new(TwoPassLane).run(0, &mut inputs, &mut outputs, &mut gpu)
+    let mut setup = GpuSetup::new(gpu);
+    Erased::new(TwoPassLane).run(0, &mut inputs, &mut outputs, &mut setup)
 }
 
 // ─── The pipelines a pass lends ─────────────────────────────────────────────
@@ -216,11 +166,11 @@ fn run_two_passes(
 /// copy — so a draw's pipeline is resolved while it is recorded.
 #[test]
 fn a_pass_lends_the_pipeline_system_its_sink_was_lent() {
-    let device = EncoderLedger::new();
-    let pipelines = LentPipelines;
+    let gpu = FakeGpu::new();
+    let pipelines = FakePipelines::default();
     let mut deck = OutputDeck::new();
 
-    let run = run_two_passes(&device, Some(&pipelines), &mut deck);
+    let run = run_two_passes(&gpu, Some(&pipelines), &mut deck);
 
     assert!(
         matches!(run.outcome, RunOutcome::Recorded(_)),
@@ -240,10 +190,10 @@ fn a_pass_lends_the_pipeline_system_its_sink_was_lent() {
 /// system rather than inventing one.
 #[test]
 fn a_pass_of_a_sink_lent_no_pipelines_lends_none() {
-    let device = EncoderLedger::new();
+    let gpu = FakeGpu::new();
     let mut deck = OutputDeck::new();
 
-    let run = run_two_passes(&device, None, &mut deck);
+    let run = run_two_passes(&gpu, None, &mut deck);
 
     assert!(
         matches!(run.outcome, RunOutcome::Recorded(_)),
@@ -323,15 +273,15 @@ impl Lane for TwoDrawsLane {
 /// command buffers the frame graph orders apart. Nothing is submitted.
 #[test]
 fn a_family_of_two_pass_slots_opens_and_closes_both() {
-    let device = EncoderLedger::new();
+    let gpu = FakeGpu::new();
     let mut deck = OutputDeck::new();
     let run = {
         let bus = LaneBus::new();
         let runtime = Runtime::new();
         let mut inputs = InputSource::new(FrameId(0), &bus, &runtime);
-        let mut outputs = OutputSink::new(&mut deck).with_device(&device);
-        let mut gpu = GpuSetup::new(&device);
-        Erased::new(TwoDrawsLane).run(0, &mut inputs, &mut outputs, &mut gpu)
+        let mut outputs = OutputSink::new(&mut deck).with_device(&gpu);
+        let mut setup = GpuSetup::new(&gpu);
+        Erased::new(TwoDrawsLane).run(0, &mut inputs, &mut outputs, &mut setup)
     };
 
     assert!(
@@ -339,14 +289,18 @@ fn a_family_of_two_pass_slots_opens_and_closes_both() {
         "the lane recorded: {:?}",
         run.outcome
     );
-    let opened = device.opened();
+    let opened = gpu.opened();
     assert_eq!(opened.len(), 2, "one encoder per pass: {opened:?}");
+    let passes = gpu.passes();
+    let drawn: Vec<_> = (passes.iter())
+        .map(|pass| (pass.buffer, pass.draws.len()))
+        .collect();
     assert_eq!(
-        device.draws(),
-        opened,
+        drawn,
+        vec![(opened[0], 1), (opened[1], 1)],
         "one draw through each pass's encoder"
     );
-    let mut finished = device.finished();
+    let mut finished = gpu.finished();
     finished.sort_by_key(|buffer| buffer.0);
     assert_eq!(finished, opened, "both encoders were finished");
     assert_eq!(
@@ -359,5 +313,5 @@ fn a_family_of_two_pass_slots_opens_and_closes_both() {
         Some(&OverPass(Some((vec!["over"], opened[1])))),
         "the second pass closed into its own slot"
     );
-    assert!(device.submitted().is_empty(), "a lane submits nothing");
+    assert!(gpu.submitted().is_empty(), "a lane submits nothing");
 }

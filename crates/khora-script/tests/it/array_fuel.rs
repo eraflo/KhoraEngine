@@ -21,49 +21,9 @@
 //! would be a fiction. A copy (or a field load) that the fuel left in a run
 //! cannot pay for waits for the next run, unless it is the run's first step.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
+use crate::support::{build, cost_of, instance, ints, start, start_member};
 use khora_script::vm::{Machine, Program, Run, Suspension, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// What one whole run of `machine` spends, and how it ended.
-fn spend_whole(machine: &mut Machine, program: &Program, host: &mut Host) -> (Run, u64) {
-    machine.run_counting(program, host, u64::MAX)
-}
-
-/// The fuel `function` spends, run whole.
-fn cost_of(program: &Program, function: &str) -> u64 {
-    let mut machine = Machine::new(program, function, &[]).expect("the function exists");
-    let (run, spent) = spend_whole(&mut machine, program, &mut Host::new());
-    assert_eq!(run, Run::Completed, "`{function}` completes");
-    spent
-}
+use khora_script::Host;
 
 /// Runs `machine` `slice` fuel at a time, a fresh frame between runs, until it
 /// completes; every run's spend, and the result.
@@ -112,7 +72,7 @@ fn big_literal() -> String {
 fn building_a_big_array_costs_fuel() {
     let program = build(&big_literal());
 
-    let mut machine = Machine::new(&program, "F", &[]).expect("the function exists");
+    let mut machine = start(&program, "F", &[]);
     let mut host = Host::new();
     let (run, spent) = machine.run_counting(&program, &mut host, 10);
     assert_eq!(
@@ -122,7 +82,7 @@ fn building_a_big_array_costs_fuel() {
     );
     assert!(spent >= 1000, "the run building it spent only {spent}");
 
-    let mut machine = Machine::new(&program, "F", &[]).expect("the function exists");
+    let mut machine = start(&program, "F", &[]);
     let (spends, result) = sliced(&mut machine, &program, &mut Host::new(), 10);
     assert_eq!(result, Value::Int(1999), "the last element and the length");
     assert!(
@@ -152,10 +112,10 @@ fn copy_cost_scales_with_size() {
         ))
     };
 
-    let big_one = cost_of(&program(1000, 1), "F");
-    let big_two = cost_of(&program(1000, 2), "F");
-    let small_one = cost_of(&program(2, 1), "F");
-    let small_two = cost_of(&program(2, 2), "F");
+    let big_one = cost_of(&program(1000, 1), "F", &[]);
+    let big_two = cost_of(&program(1000, 2), "F", &[]);
+    let small_one = cost_of(&program(2, 1), "F", &[]);
+    let small_two = cost_of(&program(2, 2), "F", &[]);
 
     assert!(
         big_two >= big_one + 1000,
@@ -186,7 +146,7 @@ fn a_copy_waits_for_fuel_it_can_pay_for() {
         ints(1000)
     ));
 
-    let mut machine = Machine::new(&program, "F", &[]).expect("the function exists");
+    let mut machine = start(&program, "F", &[]);
     let mut host = Host::new();
     let (first, _) = machine.run_counting(&program, &mut host, 5);
     assert_eq!(
@@ -224,13 +184,10 @@ fn loading_a_big_field_waits_for_fuel_it_can_pay_for() {
          }}",
         ints(1000)
     ));
-    let mut host = Host::new()
-        .with_fields(fresh_store(&program, "Guard"))
-        .for_entity(SUBJECT);
+    let mut host = instance(&program, "Guard");
     host.end_frame();
 
-    let count = resolve_member(&program, "Guard", "Count", &host).expect("`Count`");
-    let mut machine = Machine::new(&program, &count, &[]).expect("the member exists");
+    let mut machine = start_member(&program, "Guard", "Count", &[], &host);
     let (first, spent) = machine.run_counting(&program, &mut host, 5);
     assert_eq!(first, Run::Suspended(Suspension::OutOfFuel));
     assert!(

@@ -21,6 +21,7 @@ use khora_core::lane::guard::{Reason, SourceKind};
 use khora_core::lane::io::Target;
 use khora_core::renderer::api::resource::TextureFormat;
 use khora_data::render::ResourceId;
+use khora_testkit::Start;
 
 use super::fixtures::{
     target, Renderer, Scene, Surface, Which, CLEAR, COLOR_VIEW, DEPTH_VIEW, EVERY_LANE, LIT_LANES,
@@ -42,14 +43,18 @@ fn without_a_camera_every_lane_records_a_pass_that_only_clears() {
 
         let passes = renderer.device.passes_into(scene_pass.command_buffer);
         assert_eq!(passes.len(), 1, "{which:?}: one clearing pass: {passes:?}");
-        assert_eq!(passes[0].colors, [COLOR_VIEW], "{which:?}");
+        assert_eq!(passes[0].color_views(), [COLOR_VIEW], "{which:?}");
         assert_eq!(
-            passes[0].color_clear,
-            Some(CLEAR),
+            passes[0].colors[0].start,
+            Start::Clear(CLEAR),
             "{which:?}: the frame's clear colour"
         );
-        assert_eq!(passes[0].depth, Some(DEPTH_VIEW), "{which:?}");
-        assert_eq!(passes[0].depth_clear, Some(1.0), "{which:?}: the far plane");
+        assert_eq!(passes[0].depth_view(), Some(DEPTH_VIEW), "{which:?}");
+        assert_eq!(
+            passes[0].depth.map(|depth| depth.start),
+            Some(Start::Clear(1.0)),
+            "{which:?}: the far plane"
+        );
         assert!(passes[0].draws.is_empty(), "{which:?}: nothing drawn");
         assert!(
             renderer
@@ -76,10 +81,18 @@ fn with_a_camera_every_lane_draws_its_meshes_in_the_scene_pass() {
         let draws: usize = passes.iter().map(|pass| pass.draws.len()).sum();
         assert_eq!(draws, 3, "{which:?}: one draw per mesh: {passes:?}");
         let first = passes.first().expect("a scene pass is recorded");
-        assert_eq!(first.colors, [COLOR_VIEW], "{which:?}");
-        assert_eq!(first.color_clear, Some(CLEAR), "{which:?}: cleared first");
-        assert_eq!(first.depth, Some(DEPTH_VIEW), "{which:?}");
-        assert_eq!(first.depth_clear, Some(1.0), "{which:?}");
+        assert_eq!(first.color_views(), [COLOR_VIEW], "{which:?}");
+        assert_eq!(
+            first.colors[0].start,
+            Start::Clear(CLEAR),
+            "{which:?}: cleared first"
+        );
+        assert_eq!(first.depth_view(), Some(DEPTH_VIEW), "{which:?}");
+        assert_eq!(
+            first.depth.map(|depth| depth.start),
+            Some(Start::Clear(1.0)),
+            "{which:?}"
+        );
     }
 }
 
@@ -108,9 +121,17 @@ fn the_lit_lanes_draw_blended_meshes_in_the_transparent_pass() {
         let blended = renderer.device.passes_into(transparent.command_buffer);
         assert_eq!(blended.len(), 1, "{which:?}: one blended pass");
         assert_eq!(blended[0].draws.len(), 1, "{which:?}: the blended mesh");
-        assert_eq!(blended[0].color_clear, None, "{which:?}: loads the colour");
-        assert_eq!(blended[0].depth, Some(DEPTH_VIEW), "{which:?}");
-        assert_eq!(blended[0].depth_clear, None, "{which:?}: loads the depth");
+        assert_eq!(
+            blended[0].colors[0].start,
+            Start::Load,
+            "{which:?}: loads the colour"
+        );
+        assert_eq!(blended[0].depth_view(), Some(DEPTH_VIEW), "{which:?}");
+        assert_eq!(
+            blended[0].depth.map(|depth| depth.start),
+            Some(Start::Load),
+            "{which:?}: loads the depth"
+        );
     }
 }
 
@@ -128,7 +149,7 @@ fn the_unlit_lane_closes_an_empty_transparent_pass() {
     assert!(
         renderer
             .device
-            .lane_opened()
+            .opened()
             .contains(&transparent.command_buffer),
         "the transparent pass is an encoder the frame opened"
     );
@@ -170,7 +191,7 @@ fn every_lane_closes_both_slots_with_their_reads_and_writes() {
             "{which:?}: two command buffers"
         );
         assert!(
-            renderer.device.lane_submitted().is_empty(),
+            renderer.device.submitted().is_empty(),
             "{which:?}: a lane submits nothing"
         );
     }
@@ -190,8 +211,8 @@ fn a_target_without_depth_is_refused_as_a_bad_target() {
     for which in EVERY_LANE {
         let mut renderer = Renderer::new(which);
         renderer.record(&Scene::new().with_meshes(1)).recorded();
-        let opened = renderer.device.lane_opened().len();
-        let made = renderer.device.lane_made().len();
+        let opened = renderer.device.opened().len();
+        let made = renderer.device.made().len();
 
         let recorded = renderer.record(&Scene::new().with_meshes(1).into_target(depthless()));
 
@@ -204,12 +225,12 @@ fn a_target_without_depth_is_refused_as_a_bad_target() {
             "{which:?}: no transparent pass"
         );
         assert_eq!(
-            renderer.device.lane_opened().len(),
+            renderer.device.opened().len(),
             opened,
             "{which:?}: no encoder opened"
         );
         assert_eq!(
-            renderer.device.lane_made().len(),
+            renderer.device.made().len(),
             made,
             "{which:?}: nothing built"
         );

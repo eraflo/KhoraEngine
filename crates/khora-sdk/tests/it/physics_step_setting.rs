@@ -22,6 +22,7 @@ use khora_core::sync::LockExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::agent::gorna::{AgentId, StrategyId};
 use khora_sdk::khora_core::agent::Agent;
 use khora_sdk::khora_core::ecs::entity::EntityId;
@@ -33,9 +34,7 @@ use khora_sdk::khora_core::physics::{
     PhysicsSettings, RaycastHit, RigidBodyDesc, RigidBodyHandle,
 };
 use khora_sdk::khora_core::EngineContext;
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
+use khora_sdk::{EngineCore, Runtime};
 
 /// 1/128 s: exact in binary, and none of the steps the former agent picked.
 const A_128TH: Duration = Duration::from_nanos(7_812_500);
@@ -115,26 +114,9 @@ impl PhysicsProvider for RecordingProvider {
 
 // ─── The game ───────────────────────────────────────────────────────────────
 
-/// A game registering no agent of its own.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// The engine booted over `runtime`.
-fn booted(runtime: Runtime) -> EngineCore<Game> {
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, runtime);
-    engine
+fn booted(runtime: Runtime) -> EngineCore<App> {
+    boot(App::idle(), runtime)
 }
 
 /// A runtime holding the game's `provider`, and its `settings` when it has
@@ -149,7 +131,7 @@ fn game_runtime(provider: &SharedProvider, settings: Option<PhysicsSettings>) ->
 }
 
 /// The physics agent the engine registered with its DCC.
-fn physics_agent_of(engine: &EngineCore<Game>) -> Arc<Mutex<dyn Agent>> {
+fn physics_agent_of(engine: &EngineCore<App>) -> Arc<Mutex<dyn Agent>> {
     let dcc = engine.dcc().expect("bootstrapped");
     let registry = dcc.agent_registry().lock_recovered();
     let found = registry
@@ -201,7 +183,7 @@ fn apply(agent: &Arc<Mutex<dyn Agent>>, strategy_id: StrategyId) {
 /// runs one sub-step of a family: the agent woken for what its place holds
 /// (its first frame), the preparation it asked for run at once, the frame
 /// start, and one run of the installed layer.
-fn run_once(engine: &EngineCore<Game>, agent: &Arc<Mutex<dyn Agent>>) -> OutputDeck {
+fn run_once(engine: &EngineCore<App>, agent: &Arc<Mutex<dyn Agent>>) -> OutputDeck {
     let bus = LaneBus::new();
     let mut deck = OutputDeck::new();
     let mut agent = agent.lock_recovered();

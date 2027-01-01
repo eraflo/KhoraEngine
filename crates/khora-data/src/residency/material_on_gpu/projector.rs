@@ -249,14 +249,14 @@ mod tests {
     use khora_core::renderer::api::material::bindings::flag;
     use khora_core::renderer::api::material::{GpuMaterial, MaterialUniforms};
     use khora_core::renderer::api::resource::{
-        CpuTexture, SamplerId, TextureFormat, TextureId, TextureViewId,
+        BufferId, CpuTexture, SamplerId, TextureFormat, TextureId, TextureViewId,
     };
     use khora_core::residency::{Form, Needed, Residency};
     use khora_core::sync::RwLockExt;
+    use khora_testkit::{BoundResource, FakeGpu, FakePipelines, GpuKind, GpuObject};
 
     use super::{alpha_mask_cutoff, material_variant, MaterialProjector};
     use crate::assets::AssetStore;
-    use crate::gpu::tests::device::{BoundEntry, LayoutOnlyPipelines, RecordingDevice};
     use crate::residency::Copies;
     use crate::residency::{GpuTexture, MaterialOnGpu, TextureForm};
 
@@ -300,12 +300,8 @@ mod tests {
     }
 
     /// Makes `material` on a recording device, its textures' copies read in `store`.
-    fn project(
-        material: impl Material,
-        store: &AssetStore,
-        device: &RecordingDevice,
-    ) -> GpuMaterial {
-        let pipelines = LayoutOnlyPipelines;
+    fn project(material: impl Material, store: &AssetStore, device: &FakeGpu) -> GpuMaterial {
+        let pipelines = FakePipelines::default();
         let mut projector = MaterialProjector {
             device,
             pipelines: &pipelines,
@@ -317,16 +313,17 @@ mod tests {
             .expect("the material is made")
     }
 
-    /// The `MaterialUniforms` the projection uploaded (its one data buffer).
-    fn uploaded_uniforms(device: &RecordingDevice) -> MaterialUniforms {
-        let buffers = device.buffers_with_data();
+    /// The `MaterialUniforms` the projection uploaded, in its one buffer.
+    fn uploaded_uniforms(device: &FakeGpu) -> MaterialUniforms {
+        let buffers = device.made_of(GpuKind::Buffer);
         assert_eq!(buffers.len(), 1, "one uniform buffer per material");
+        let uniforms = device.contents(BufferId(buffers[0].id));
         assert_eq!(
-            buffers[0].len(),
+            uniforms.len(),
             std::mem::size_of::<MaterialUniforms>(),
             "the uniform buffer holds a whole MaterialUniforms"
         );
-        bytemuck::pod_read_unaligned(&buffers[0])
+        bytemuck::pod_read_unaligned(&uniforms)
     }
 
     #[test]
@@ -357,7 +354,7 @@ mod tests {
             specular_color: LinearRgba::new(0.5, 0.6, 0.7, 1.0),
             ..Default::default()
         };
-        let device = RecordingDevice::default();
+        let device = FakeGpu::new();
         project(material, &AssetStore::new(), &device);
 
         assert_eq!(
@@ -369,7 +366,7 @@ mod tests {
 
     #[test]
     fn the_projection_writes_specular_one_and_white_for_a_default_material() {
-        let device = RecordingDevice::default();
+        let device = FakeGpu::new();
         project(StandardMaterial::default(), &AssetStore::new(), &device);
 
         assert_eq!(uploaded_uniforms(&device).specular, [1.0, 1.0, 1.0, 1.0]);
@@ -436,7 +433,7 @@ mod tests {
             specular_color_texture: Some(colour),
             ..Default::default()
         };
-        let device = RecordingDevice::default();
+        let device = FakeGpu::new();
         let gpu = project(material, &store, &device);
 
         assert!(gpu.variant.has_flag(flag::HAS_SPECULAR_MAP));
@@ -452,31 +449,23 @@ mod tests {
             "the sRGB copy's view"
         );
         assert!(
-            device.textures().is_empty() && device.views().is_empty(),
+            device.made_of(GpuKind::Texture).is_empty()
+                && device.made_of(GpuKind::TextureView).is_empty(),
             "a material makes no texture nor view of its own"
         );
 
-        let bind_groups = device.bind_groups();
+        let bind_groups = device.made_of(GpuKind::BindGroup);
         assert_eq!(bind_groups.len(), 1, "one bind group per material");
+        let GpuObject::BindGroup { entries, .. } = &bind_groups[0].object else {
+            panic!("a bind group is made: {bind_groups:?}");
+        };
         assert_eq!(
-            bind_groups[0],
+            *entries,
             vec![
-                BoundEntry {
-                    binding: 0,
-                    view: None
-                },
-                BoundEntry {
-                    binding: 6,
-                    view: Some(strength_view)
-                },
-                BoundEntry {
-                    binding: 7,
-                    view: Some(colour_view)
-                },
-                BoundEntry {
-                    binding: 8,
-                    view: None
-                },
+                (0, BoundResource::Buffer(gpu.uniform_buffer)),
+                (6, BoundResource::View(strength_view)),
+                (7, BoundResource::View(colour_view)),
+                (8, BoundResource::Sampler(SamplerId(1000))),
             ],
             "uniform, specular at 6, specular colour at 7, sampler at 8"
         );

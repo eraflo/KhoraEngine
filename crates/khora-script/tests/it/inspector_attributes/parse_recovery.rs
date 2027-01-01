@@ -15,8 +15,6 @@
 //! A malformed or misplaced field attribute does not hide what follows it:
 //! the parser reports it and goes on to the next member.
 
-use super::{compile, errors, refused_saying, said};
-
 /// **A broken attribute is one error among the others**: an unclosed
 /// attribute on one field and another on a later field are both reported,
 /// in a component and in a behavior.
@@ -35,7 +33,7 @@ fn a_broken_attribute_does_not_hide_the_next_one() {
              void Update(float dt) { b += 1; }
          }",
     ] {
-        let result = compile(source);
+        let result = compile_source(source);
         let found: Vec<String> = errors(&result).into_iter().map(said).collect();
         assert!(
             found.len() >= 2,
@@ -59,3 +57,4 @@ fn an_attribute_before_a_state_method_is_a_parse_error() {
         &["attributes inside a behavior apply to its fields"],
     );
 }
+use crate::support::{compile_source, errors, refused_saying, said};

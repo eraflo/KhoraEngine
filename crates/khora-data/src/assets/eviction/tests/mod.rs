@@ -13,9 +13,8 @@
 // limitations under the License.
 
 //! Tests of the asset eviction, by behaviour; the helpers they share live
-//! here: GPU copy stubs, the store and reference helpers, the runs of the
-//! mesh and material residencies, and a device recording what it is asked to
-//! destroy.
+//! here: GPU copies made by hand, the store and reference helpers, and the
+//! runs of the mesh and material residencies.
 
 mod cpu_copies;
 mod laid_photos;
@@ -25,58 +24,51 @@ mod pins;
 mod retirement;
 mod shedding;
 
-use std::sync::Mutex;
-
-use khora_core::asset::InlineMaterial;
-use khora_core::lane::OutputDeck;
-use khora_core::renderer::api::command::{
-    BindGroupDescriptor, BindGroupId, BindGroupLayoutDescriptor, BindGroupLayoutId, CommandBufferId,
-};
-use khora_core::renderer::api::device::GraphicsAdapterInfo;
-use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
-use khora_core::renderer::api::pipeline::{
-    ComputePipelineDescriptor, ComputePipelineId, PipelineLayoutDescriptor, PipelineLayoutId,
-    PrimitiveTopology, RenderPipelineDescriptor, RenderPipelineId,
-};
-use khora_core::renderer::api::resource::{
-    BufferDescriptor, BufferId, IndexFormat, SamplerDescriptor, SamplerId, TextureDescriptor,
-    TextureFormat, TextureId, TextureViewDescriptor, TextureViewId,
-};
-use khora_core::renderer::api::shader::{ShaderModuleDescriptor, ShaderModuleId, ShaderVariantKey};
-use khora_core::renderer::error::ResourceError;
-use khora_core::renderer::traits::{CommandEncoder, PipelineSystem};
-use khora_core::residency::Residency;
-
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use khora_core::asset::{AssetHandle, AssetUUID, Material};
+use khora_core::asset::{AssetHandle, AssetUUID, InlineMaterial, Material};
+use khora_core::lane::OutputDeck;
+use khora_core::math::Extent3D;
+use khora_core::renderer::api::command::{BindGroupDescriptor, BindGroupLayoutId};
+use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh};
 use khora_core::renderer::api::material::GpuMaterial;
+use khora_core::renderer::api::pipeline::PrimitiveTopology;
+use khora_core::renderer::api::resource::{
+    BufferDescriptor, BufferId, BufferUsage, ImageAspect, IndexFormat, SampleCount, SamplerId,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsage, TextureViewDescriptor,
+};
+use khora_core::renderer::api::shader::ShaderVariantKey;
+use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
+use khora_core::residency::Residency;
 use khora_core::Runtime;
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind};
 
 use super::{AssetEviction, LivenessConfig};
 use crate::assets::AssetStore;
 use crate::ecs::{AssetRef, Observer, SystemContext, World};
-use crate::gpu::tests::device::LayoutOnlyPipelines;
 use crate::gpu::tests::free_unnamed_at_once;
 use crate::gpu::SharedSamplers;
-use crate::residency::{run_residency, MaterialOnGpu, MeshOnGpu, ResidencyLedger};
+use crate::residency::{run_residency, GpuTexture, MaterialOnGpu, MeshOnGpu, ResidencyLedger};
 
-/// A runtime holding `store`, `device`, a pipeline system, the shared
+/// A runtime holding `store`, `gpu`, a pipeline system, the shared
 /// samplers and a clock, where the eviction and the residencies reach them.
 ///
 /// A copy nothing names is freed by the first maintenance that sees it unnamed.
-fn runtime_with(store: &AssetStore, device: Arc<dyn GraphicsDevice>) -> Runtime {
+fn runtime_with(store: &AssetStore, gpu: &FakeGpu) -> Runtime {
     let mut runtime = Runtime::default();
     runtime.resources.insert(store.clone());
     runtime
         .resources
-        .insert(Arc::new(LayoutOnlyPipelines) as Arc<dyn PipelineSystem>);
+        .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
     runtime.resources.insert(SharedSamplers {
         linear_repeat: SamplerId(0),
     });
-    runtime.backends.insert(device);
+    runtime
+        .backends
+        .insert(Arc::new(gpu.clone()) as Arc<dyn GraphicsDevice>);
     free_unnamed_at_once(&mut runtime);
     runtime
 }
@@ -120,11 +112,66 @@ fn retired_materials(store: &AssetStore) -> usize {
         .retired_count()
 }
 
-/// A cache-only `GpuMaterial` stub (no real GPU resources) — enough to
-/// exercise the device-free selection/removal logic.
-fn material_stub() -> GpuMaterial {
+/// Makes an empty buffer on `gpu`.
+fn made_buffer(gpu: &FakeGpu) -> BufferId {
+    gpu.create_buffer(&BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: BufferUsage::COPY_DST,
+        mapped_at_creation: false,
+    })
+    .expect("a buffer")
+}
+
+/// Makes a texture's copy on `gpu`: a 1 × 1 texture and its view.
+fn made_texture(gpu: &FakeGpu) -> GpuTexture {
+    let format = TextureFormat::Rgba8Unorm;
+    let texture = gpu
+        .create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3D {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: SampleCount::X1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsage::TEXTURE_BINDING,
+            view_formats: Cow::Borrowed(&[]),
+        })
+        .expect("a texture");
+    let whole = TextureViewDescriptor {
+        label: None,
+        format: None,
+        dimension: None,
+        aspect: ImageAspect::All,
+        base_mip_level: 0,
+        mip_level_count: None,
+        base_array_layer: 0,
+        array_layer_count: None,
+    };
+    let view = gpu.create_texture_view(texture, &whole).expect("a view");
+    GpuTexture {
+        texture,
+        view,
+        format,
+    }
+}
+
+/// Makes a material's copy on `gpu`: a uniform buffer and a bind group of its own, no texture bound.
+fn made_material(gpu: &FakeGpu) -> GpuMaterial {
+    let uniform_buffer = made_buffer(gpu);
+    let bind_group = gpu
+        .create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: BindGroupLayoutId(0),
+            entries: &[],
+        })
+        .expect("a bind group");
     GpuMaterial {
-        uniform_buffer: BufferId(0),
+        uniform_buffer,
         base_color_view: None,
         metallic_roughness_view: None,
         normal_view: None,
@@ -133,39 +180,28 @@ fn material_stub() -> GpuMaterial {
         specular_view: None,
         specular_color_view: None,
         sampler: SamplerId(0),
-        bind_group: BindGroupId(0),
+        bind_group,
         variant: ShaderVariantKey::empty(),
         double_sided: false,
         blend: false,
     }
 }
 
-fn mesh_stub() -> GpuMesh {
+/// Makes a mesh's copy on `gpu`: two buffers of its own.
+fn made_mesh(gpu: &FakeGpu) -> GpuMesh {
     GpuMesh {
-        vertex_buffer: BufferId(0),
-        index_buffer: BufferId(0),
+        vertex_buffer: made_buffer(gpu),
+        index_buffer: made_buffer(gpu),
         index_count: 0,
         index_format: IndexFormat::Uint32,
         primitive_topology: PrimitiveTopology::TriangleList,
     }
 }
 
-/// Inserts a material into the store under `uuid` and returns nothing;
-/// the entity (if any) is spawned separately so we control liveness.
-fn cache_material(store: &AssetStore, uuid: AssetUUID) {
-    store
-        .store::<GpuMaterial>()
-        .write()
-        .unwrap()
-        .insert(uuid, AssetHandle::new(material_stub()));
-}
-
-fn cache_mesh(store: &AssetStore, uuid: AssetUUID) {
-    store
-        .store::<GpuMesh>()
-        .write()
-        .unwrap()
-        .insert(uuid, AssetHandle::new(mesh_stub()));
+/// Stores `copy` under `uuid`; the entity naming it, if any, is spawned apart.
+fn cache<A: khora_core::asset::Stored>(store: &AssetStore, uuid: AssetUUID, copy: A) {
+    let store = store.store::<A>();
+    store.write().unwrap().insert(uuid, AssetHandle::new(copy));
 }
 
 fn material_count(store: &AssetStore) -> usize {
@@ -184,193 +220,4 @@ fn spawn_material_ref(world: &mut World, uuid: AssetUUID) -> khora_core::ecs::en
 /// Spawns an entity whose `AssetRef<Mesh>` names `uuid`, making `uuid` live.
 fn spawn_mesh_ref(world: &mut World, uuid: AssetUUID) {
     world.spawn(AssetRef::<Mesh>::Asset(uuid));
-}
-
-/// A device that only records what it was asked to destroy.
-#[derive(Debug, Default)]
-struct DestroyRecorder {
-    buffers: Mutex<Vec<BufferId>>,
-    textures: Mutex<Vec<TextureId>>,
-    views: Mutex<Vec<TextureViewId>>,
-    bind_groups: Mutex<Vec<BindGroupId>>,
-}
-
-impl DestroyRecorder {
-    fn buffers(&self) -> HashSet<BufferId> {
-        self.buffers.lock().unwrap().iter().copied().collect()
-    }
-    fn buffer_destroys(&self) -> usize {
-        self.buffers.lock().unwrap().len()
-    }
-    fn textures(&self) -> Vec<TextureId> {
-        self.textures.lock().unwrap().clone()
-    }
-    fn views(&self) -> Vec<TextureViewId> {
-        self.views.lock().unwrap().clone()
-    }
-    fn bind_groups(&self) -> Vec<BindGroupId> {
-        self.bind_groups.lock().unwrap().clone()
-    }
-}
-
-impl GraphicsDevice for DestroyRecorder {
-    fn create_shader_module(
-        &self,
-        _d: &ShaderModuleDescriptor,
-    ) -> Result<ShaderModuleId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_shader_module(&self, _id: ShaderModuleId) -> Result<(), ResourceError> {
-        unreachable!("eviction frees no shader")
-    }
-    fn create_render_pipeline(
-        &self,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<RenderPipelineId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn replace_render_pipeline(
-        &self,
-        _id: RenderPipelineId,
-        _d: &RenderPipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn create_pipeline_layout(
-        &self,
-        _d: &PipelineLayoutDescriptor,
-    ) -> Result<PipelineLayoutId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_render_pipeline(&self, _id: RenderPipelineId) -> Result<(), ResourceError> {
-        unreachable!("eviction frees no pipeline")
-    }
-    fn create_compute_pipeline(
-        &self,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<ComputePipelineId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn replace_compute_pipeline(
-        &self,
-        _id: ComputePipelineId,
-        _d: &ComputePipelineDescriptor,
-    ) -> Result<(), ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_compute_pipeline(&self, _id: ComputePipelineId) -> Result<(), ResourceError> {
-        unreachable!("eviction frees no pipeline")
-    }
-    fn create_bind_group_layout(
-        &self,
-        _d: &BindGroupLayoutDescriptor,
-    ) -> Result<BindGroupLayoutId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn create_bind_group(&self, _d: &BindGroupDescriptor) -> Result<BindGroupId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_bind_group_layout(&self, _id: BindGroupLayoutId) -> Result<(), ResourceError> {
-        unreachable!("eviction frees no layout")
-    }
-    fn destroy_bind_group(&self, id: BindGroupId) -> Result<(), ResourceError> {
-        self.bind_groups.lock().unwrap().push(id);
-        Ok(())
-    }
-    fn create_buffer(&self, _d: &BufferDescriptor) -> Result<BufferId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn create_buffer_with_data(
-        &self,
-        _d: &BufferDescriptor,
-        _data: &[u8],
-    ) -> Result<BufferId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_buffer(&self, id: BufferId) -> Result<(), ResourceError> {
-        self.buffers.lock().unwrap().push(id);
-        Ok(())
-    }
-    fn write_buffer(&self, _id: BufferId, _offset: u64, _data: &[u8]) -> Result<(), ResourceError> {
-        unreachable!("eviction writes nothing")
-    }
-    fn write_buffer_async<'a>(
-        &'a self,
-        _id: BufferId,
-        _offset: u64,
-        _data: &'a [u8],
-    ) -> Box<dyn std::future::Future<Output = Result<(), ResourceError>> + Send + 'static> {
-        unreachable!("eviction writes nothing")
-    }
-    fn create_texture(&self, _d: &TextureDescriptor) -> Result<TextureId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_texture(&self, id: TextureId) -> Result<(), ResourceError> {
-        self.textures.lock().unwrap().push(id);
-        Ok(())
-    }
-    fn write_texture(
-        &self,
-        _id: TextureId,
-        _data: &[u8],
-        _bytes_per_row: Option<u32>,
-        _offset: khora_core::math::dimension::Origin3D,
-        _size: khora_core::math::dimension::Extent3D,
-    ) -> Result<(), ResourceError> {
-        unreachable!("eviction writes nothing")
-    }
-    fn create_texture_view(
-        &self,
-        _id: TextureId,
-        _d: &TextureViewDescriptor,
-    ) -> Result<TextureViewId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_texture_view(&self, id: TextureViewId) -> Result<(), ResourceError> {
-        self.views.lock().unwrap().push(id);
-        Ok(())
-    }
-    fn create_sampler(&self, _d: &SamplerDescriptor) -> Result<SamplerId, ResourceError> {
-        unreachable!("eviction creates nothing")
-    }
-    fn destroy_sampler(&self, _id: SamplerId) -> Result<(), ResourceError> {
-        unreachable!("the shared sampler is never freed by eviction")
-    }
-    fn create_command_encoder(&self, _label: Option<&str>) -> Box<dyn CommandEncoder> {
-        unreachable!("eviction records no commands")
-    }
-    fn submit_command_buffer(&self, _command_buffer: CommandBufferId) {
-        unreachable!("eviction submits nothing")
-    }
-    fn get_surface_format(&self) -> Option<TextureFormat> {
-        unreachable!("eviction reads no surface")
-    }
-    fn get_surface_size(&self) -> (u32, u32) {
-        unreachable!("eviction reads no surface")
-    }
-    fn get_adapter_info(&self) -> GraphicsAdapterInfo {
-        unreachable!("eviction reads no adapter")
-    }
-    fn supports_feature(&self, _feature_name: &str) -> bool {
-        unreachable!("eviction reads no feature")
-    }
-}
-
-/// A material owning a uniform buffer and a bind group, and binding the
-/// view of a texture's copy, each id distinct from every other stub's.
-fn textured_material(base: usize) -> GpuMaterial {
-    GpuMaterial {
-        uniform_buffer: BufferId(base),
-        bind_group: BindGroupId(base + 1),
-        base_color_view: Some(TextureViewId(base + 3)),
-        ..material_stub()
-    }
-}
-
-fn mesh_with_buffers(vertex: usize, index: usize) -> GpuMesh {
-    GpuMesh {
-        vertex_buffer: BufferId(vertex),
-        index_buffer: BufferId(index),
-        ..mesh_stub()
-    }
 }

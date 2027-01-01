@@ -21,13 +21,13 @@
 
 use std::sync::Arc;
 
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
+use crate::families::{agent_of, run_once};
 use khora_agents::lane_agent::LaneAgent;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::script::{engine_event_channel, ScriptEvent, ScriptValue, WorldCommand};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_script::reload::ScriptReload;
 
@@ -102,17 +102,7 @@ fn run_one_frame(agent: &mut LaneAgent, runtime: &Arc<Runtime>) -> Vec<WorldComm
     let mut deck = OutputDeck::new();
     // What the engine handed over is taken in first, as the boundary does.
     crate::families::script::script_intake::run_intake(runtime);
-    let permit = agent.contention();
-    {
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(agent, &mut ctx);
-    }
+    run_once(agent, runtime, &bus, &mut deck);
     deck.take::<khora_core::script::CommandBuffer>()
         .as_slice()
         .to_vec()
@@ -137,22 +127,14 @@ fn a_touched_event_reaches_the_behavior_that_declared_the_handler() {
             program: Some(compile(GUARD)),
         },
     );
-    let mut runtime_with_reload = Runtime::default();
     // The scripting world, as `EngineBuilder` registers it. The agent
     // holds a handle to it, not the thing.
-    runtime_with_reload
-        .services
-        .insert(std::sync::Arc::new(std::sync::Mutex::new(
-            khora_lanes::script::ScriptRuntime::new(),
-        ))
-            as std::sync::Arc<
-                std::sync::Mutex<khora_lanes::script::ScriptRuntime>,
-            >);
+    let mut runtime_with_reload = runtime_with(&Arc::default());
     runtime_with_reload.resources.insert(events.clone());
     runtime_with_reload.resources.insert(reloads);
     let runtime = Arc::new(runtime_with_reload);
 
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     // The DCC does this every frame; without it the agent has no fuel and
     // defers everything, which is a budget of nothing rather than a bug.
     crate::protocol::pin_with(

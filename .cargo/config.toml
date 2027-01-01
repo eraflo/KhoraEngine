@@ -22,3 +22,8 @@ hub-dev = "xtask hub-dev"
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
 
+# Where criterion keeps its results. Without it each bench program asks `cargo
+# metadata`, one at a time behind cargo's lock: most of the time the benches
+# took when run as tests.
+[env]
+CRITERION_HOME = { value = "target/criterion", relative = true }

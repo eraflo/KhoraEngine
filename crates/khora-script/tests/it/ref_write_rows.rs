@@ -23,25 +23,16 @@
 //! every run — completed or stopped for fuel — so none outlives the run that
 //! wrote it, and the run's writes keep the order they were made in.
 
+use crate::support::{
+    build_with_engine, fresh_store, instance, int_field, projected, record, run_on, seeing, start,
+};
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use crate::support::fresh_store;
 use khora_core::ecs::entity::EntityId;
-use khora_core::script::{
-    ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, PendingBody,
-    ProjectedComponent, ScriptValue, WorldCommand,
-};
-use khora_script::arena::Persisted;
+use khora_core::script::{PendingBody, ProjectedComponent, ScriptValue, WorldCommand};
 use khora_script::vm::instruction::Instruction;
-use khora_script::vm::{resume, Machine, Program, Run, Suspension, Value};
-use khora_script::{compile_module, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE};
-
-/// The system's singleton entity: it holds none of the queried components.
-const SINGLETON: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
+use khora_script::vm::{resume, Program, Run, Suspension, Value};
+use khora_script::Host;
 
 /// Entity `10 * n`, generation 1.
 const fn entity(n: u32) -> EntityId {
@@ -60,70 +51,16 @@ component Health { int current; int max; }
 component Regen { float rate; }
 ";
 
-fn build(main: &str) -> Program {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    let result = compile_module(&loader, "main.erg");
-    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// A column of rows already converted.
-struct Rows(Vec<ScriptValue>);
-
-impl ColumnSnapshot for Rows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn read(&self, row: usize) -> ScriptValue {
-        self.0[row].clone()
-    }
-}
-
-fn struct_of(pairs: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
 fn health(current: i64, max: i64) -> ScriptValue {
-    struct_of(&[
+    record(&[
         ("current", ScriptValue::Int(current)),
         ("max", ScriptValue::Int(max)),
     ])
 }
 
-/// Component `name` held by `holders`, one column listed out of entity order.
-fn projected(
-    name: &str,
-    holders: &[(EntityId, ScriptValue)],
-    default: ScriptValue,
-) -> ProjectedComponent {
-    let rows = holders.iter().map(|(_, row)| row.clone()).collect();
-    let index: HashMap<EntityId, (u32, u32)> = holders
-        .iter()
-        .enumerate()
-        .map(|(row, (entity, _))| (*entity, (0, row as u32)))
-        .collect();
-    ProjectedComponent::new(
-        ComponentName::new(name),
-        vec![Box::new(Rows(rows))],
-        index,
-        Some(default),
-    )
-}
-
 /// The frame's projection: `Health` on the six holders (stored in reverse),
 /// `Regen` on the even ones.
-fn projection() -> ComponentProjection {
+fn projection() -> Vec<ProjectedComponent> {
     let healths: Vec<(EntityId, ScriptValue)> = HOLDERS
         .iter()
         .rev()
@@ -132,36 +69,21 @@ fn projection() -> ComponentProjection {
     let regens: Vec<(EntityId, ScriptValue)> = HOLDERS
         .iter()
         .filter(|&&n| n % 2 == 0)
-        .map(|&n| (entity(n), struct_of(&[("rate", ScriptValue::Float(1.0))])))
+        .map(|&n| (entity(n), record(&[("rate", ScriptValue::Float(1.0))])))
         .collect();
-    ComponentProjection::new(vec![
+    vec![
         projected("Health", &healths, health(0, 0)),
         projected(
             "Regen",
             &regens,
-            struct_of(&[("rate", ScriptValue::Float(0.0))]),
+            record(&[("rate", ScriptValue::Float(0.0))]),
         ),
-    ])
+    ]
 }
 
 /// A host for `system`'s instance on its singleton, over a fresh working set.
 fn host_for(program: &Program, system: &str) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, system))
-        .for_entity(SINGLETON);
-    host.components = FrameComponents::new(Arc::new(projection()));
-    host
-}
-
-/// Runs `function` whole on `host`.
-fn run_whole(program: &Program, function: &str, host: &mut Host) {
-    let mut machine =
-        Machine::new(program, function, &[Value::Float(0.1)]).expect("the function exists");
-    assert_eq!(
-        machine.run(program, host, u64::MAX),
-        Run::Completed,
-        "`{function}` completes"
-    );
+    seeing(instance(program, system), projection())
 }
 
 /// One column write: its component, its fields, its rows.
@@ -201,18 +123,12 @@ fn working(host: &Host, entity: EntityId, field: &str) -> Option<i64> {
         .as_int()
 }
 
-/// Field `name` of `system`'s instance.
-fn field(program: &Program, host: &Host, system: &str, name: &str) -> Option<i64> {
-    let slot = program.layout(system)?.slot_of(name)?;
-    match host.fields.get(slot) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    }
-}
-
 /// `system Sweeper { <members> }`.
 fn sweeper(members: &str) -> Program {
-    build(&format!("system Sweeper {{ int seen = 0; {members} }}"))
+    build_with_engine(
+        ENGINE,
+        &format!("system Sweeper {{ int seen = 0; {members} }}"),
+    )
 }
 
 const INCREMENT: &str =
@@ -227,7 +143,7 @@ const INCREMENT: &str =
 fn ref_writes_leave_as_one_column_write_of_the_written_field() {
     let program = sweeper(INCREMENT);
     let mut host = host_for(&program, "Sweeper");
-    run_whole(&program, "Sweeper.Update", &mut host);
+    run_on(&mut host, &program, "Sweeper.Update", &[Value::Float(0.1)]);
 
     let commands = host.commands.as_slice().to_vec();
     assert_eq!(
@@ -259,7 +175,7 @@ fn only_the_rows_and_fields_a_sweep_changed_are_written() {
          }",
     );
     let mut host = host_for(&program, "Sweeper");
-    run_whole(&program, "Sweeper.Update", &mut host);
+    run_on(&mut host, &program, "Sweeper.Update", &[Value::Float(0.1)]);
 
     assert_eq!(
         column_writes(host.commands.as_slice()),
@@ -276,7 +192,12 @@ fn only_the_rows_and_fields_a_sweep_changed_are_written() {
 
     let unchanged = sweeper("void Update(float dt) { foreach (ref Health h) { h.max = 10; } }");
     let mut host = host_for(&unchanged, "Sweeper");
-    run_whole(&unchanged, "Sweeper.Update", &mut host);
+    run_on(
+        &mut host,
+        &unchanged,
+        "Sweeper.Update",
+        &[Value::Float(0.1)],
+    );
     assert!(
         host.commands.is_empty(),
         "nothing changed, nothing queued: {:?}",
@@ -294,7 +215,7 @@ fn rows_writing_other_fields_leave_in_a_batch_of_their_own() {
          }",
     );
     let mut host = host_for(&program, "Sweeper");
-    run_whole(&program, "Sweeper.Update", &mut host);
+    run_on(&mut host, &program, "Sweeper.Update", &[Value::Float(0.1)]);
 
     let mut writes = column_writes(host.commands.as_slice());
     for write in &mut writes {
@@ -331,7 +252,8 @@ fn rows_writing_other_fields_leave_in_a_batch_of_their_own() {
 /// row's body, read the written values.
 #[test]
 fn later_reads_in_the_same_run_see_a_rows_write() {
-    let program = build(
+    let program = build_with_engine(
+        ENGINE,
         "system Sweeper {
              int total = 0;
              int earlier = -1;
@@ -350,15 +272,15 @@ fn later_reads_in_the_same_run_see_a_rows_write() {
          }",
     );
     let mut host = host_for(&program, "Sweeper");
-    run_whole(&program, "Sweeper.Update", &mut host);
+    run_on(&mut host, &program, "Sweeper.Update", &[Value::Float(0.1)]);
 
     assert_eq!(
-        field(&program, &host, "Sweeper", "earlier"),
+        int_field(&program, "Sweeper", "earlier", &host),
         Some(101),
         "the second row read the first row's write"
     );
     assert_eq!(
-        field(&program, &host, "Sweeper", "total"),
+        int_field(&program, "Sweeper", "total", &host),
         Some((1..=6).map(|n| n + 100).sum()),
         "the second sweep read every write of the first"
     );
@@ -369,15 +291,18 @@ fn later_reads_in_the_same_run_see_a_rows_write() {
 /// reads it.
 #[test]
 fn the_scripts_running_after_a_system_see_its_writes() {
-    let program = build(&format!(
-        "system Sweeper {{ {INCREMENT} }}
+    let program = build_with_engine(
+        ENGINE,
+        &format!(
+            "system Sweeper {{ {INCREMENT} }}
          behavior Census {{
              int total = 0;
              void Update(float dt) {{ foreach (Health h) {{ total += h.current; }} }}
          }}"
-    ));
+        ),
+    );
     let mut host = host_for(&program, "Sweeper");
-    run_whole(&program, "Sweeper.Update", &mut host);
+    run_on(&mut host, &program, "Sweeper.Update", &[Value::Float(0.1)]);
 
     for n in HOLDERS {
         assert_eq!(
@@ -389,9 +314,9 @@ fn the_scripts_running_after_a_system_see_its_writes() {
 
     host.fields = fresh_store(&program, "Census");
     host.entity = Some(entity(99));
-    run_whole(&program, "Census.Update", &mut host);
+    run_on(&mut host, &program, "Census.Update", &[Value::Float(0.1)]);
     assert_eq!(
-        field(&program, &host, "Census", "total"),
+        int_field(&program, "Census", "total", &host),
         Some((1..=6).map(|n| n + 1).sum()),
         "the behavior read the system's writes"
     );
@@ -406,7 +331,7 @@ fn leaving_a_sweep_keeps_the_current_rows_write() {
     let breaking =
         sweeper("void Update(float dt) { foreach (ref Health h) { h.current = 50; break; } }");
     let mut host = host_for(&breaking, "Sweeper");
-    run_whole(&breaking, "Sweeper.Update", &mut host);
+    run_on(&mut host, &breaking, "Sweeper.Update", &[Value::Float(0.1)]);
     assert_eq!(
         column_writes(host.commands.as_slice())
             .into_iter()
@@ -422,7 +347,12 @@ fn leaving_a_sweep_keeps_the_current_rows_write() {
          int Stop() { foreach (ref Health h) { h.current = 60; return 1; } return 0; }",
     );
     let mut host = host_for(&returning, "Sweeper");
-    run_whole(&returning, "Sweeper.Update", &mut host);
+    run_on(
+        &mut host,
+        &returning,
+        "Sweeper.Update",
+        &[Value::Float(0.1)],
+    );
     assert_eq!(
         column_writes(host.commands.as_slice())
             .into_iter()
@@ -435,7 +365,12 @@ fn leaving_a_sweep_keeps_the_current_rows_write() {
     let continuing =
         sweeper("void Update(float dt) { foreach (ref Health h) { h.current = 70; continue; } }");
     let mut host = host_for(&continuing, "Sweeper");
-    run_whole(&continuing, "Sweeper.Update", &mut host);
+    run_on(
+        &mut host,
+        &continuing,
+        "Sweeper.Update",
+        &[Value::Float(0.1)],
+    );
     assert_eq!(
         column_writes(host.commands.as_slice())
             .into_iter()
@@ -467,7 +402,7 @@ fn a_batch_leaves_before_a_later_command_on_its_component() {
          }",
     );
     let mut host = host_for(&program, "Sweeper");
-    run_whole(&program, "Sweeper.Update", &mut host);
+    run_on(&mut host, &program, "Sweeper.Update", &[Value::Float(0.1)]);
 
     // The commands applied in order, as the frame boundary applies them.
     let mut current: HashMap<EntityId, i64> =
@@ -524,8 +459,7 @@ fn a_sweep_short_of_fuel_writes_each_row_once_and_leaves_no_batch_behind() {
     let mut split = 0;
     for slice in 1..=40 {
         let mut host = host_for(&program, "Sweeper");
-        let mut machine =
-            Machine::new(&program, "Sweeper.Update", &[Value::Float(0.1)]).expect("Update");
+        let mut machine = start(&program, "Sweeper.Update", &[Value::Float(0.1)]);
         let mut written: Vec<(EntityId, Vec<ScriptValue>)> = Vec::new();
         let mut runs_writing = 0;
         let mut runs = 0;
@@ -582,8 +516,7 @@ fn a_sweep_frozen_part_way_leaves_its_rows_written_once() {
     let mut stops = 0;
     for fuel in 1..=400 {
         let mut host = host_for(&program, "Sweeper");
-        let mut machine =
-            Machine::new(&program, "Sweeper.Update", &[Value::Float(0.1)]).expect("Update");
+        let mut machine = start(&program, "Sweeper.Update", &[Value::Float(0.1)]);
         match machine.run(&program, &mut host, fuel) {
             Run::Completed => break,
             Run::Suspended(Suspension::OutOfFuel) => {}
@@ -600,10 +533,7 @@ fn a_sweep_frozen_part_way_leaves_its_rows_written_once() {
 
         let (mut thawed, _) = resume(&frozen, program.fingerprint(), &program)
             .unwrap_or_else(|abandoned| panic!("fuel {fuel}: abandoned {abandoned:?}"));
-        let mut next = Host::new()
-            .with_fields(host.fields.clone())
-            .for_entity(SINGLETON);
-        next.components = FrameComponents::new(Arc::new(projection()));
+        let mut next = host_for(&program, "Sweeper").with_fields(host.fields.clone());
         assert_eq!(
             thawed.run(&program, &mut next, u64::MAX),
             Run::Completed,
@@ -691,10 +621,13 @@ fn a_row_write_costs_one_plus_its_fields() {
 #[test]
 fn a_row_writes_fingerprint_names_its_component_not_its_string_slot() {
     let plain = sweeper(INCREMENT);
-    let moved = build(&format!(
-        "fn string Noise() {{ return \"aaa\"; }}
+    let moved = build_with_engine(
+        ENGINE,
+        &format!(
+            "fn string Noise() {{ return \"aaa\"; }}
          system Sweeper {{ int seen = 0; {INCREMENT} }}"
-    ));
+        ),
+    );
     assert!(
         !row_writes(&plain, "Sweeper.Update").is_empty(),
         "the sweep writes its rows back"

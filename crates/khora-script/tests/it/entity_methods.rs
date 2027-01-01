@@ -19,17 +19,12 @@
 //! a free function. `Set`, `Add`, `Remove`, `Get` and `Has` are the language's
 //! own, and no script may declare them.
 
+use crate::support::{build, refused_saying, start, SUBJECT};
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::{Quaternion, Vec3};
 use khora_core::script::{ScriptValue, WorldCommand};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader};
-
-/// The entity a behavior runs as.
-const SUBJECT: EntityId = EntityId {
-    index: 7,
-    generation: 1,
-};
+use khora_script::vm::{Program, Run, Value};
+use khora_script::Host;
 
 /// Another entity, for a receiver that is not `this`.
 const OTHER: EntityId = EntityId {
@@ -37,54 +32,10 @@ const OTHER: EntityId = EntityId {
     generation: 2,
 };
 
-fn compile(source: &str) -> CompileOutcome {
-    compile_module(&MemoryLoader::new().with("main.erg", source), "main.erg")
-}
-
-fn build(source: &str) -> Program {
-    let result = compile(source);
-    let errors: Vec<&Diagnostic> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile: {errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// The errors `source` is refused with; it must be refused.
-fn refusals(source: &str) -> Vec<Diagnostic> {
-    let result = compile(source);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{source}"
-    );
-    result
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// What a diagnostic tells the author: its line and its note.
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-/// Whether some refusal of `source` says `fragment`.
-fn refused_saying(source: &str, fragment: &str) {
-    let found = refusals(source);
-    assert!(
-        found.iter().any(|d| said(d).contains(fragment)),
-        "expected a refusal saying {fragment:?}; got {:?}",
-        found.iter().map(said).collect::<Vec<_>>()
-    );
-}
-
 /// Runs `function` with `args` as the subject's behavior; the host afterwards.
 fn run(program: &Program, function: &str, args: &[Value]) -> Host {
     let mut host = Host::new().for_entity(SUBJECT);
-    let mut machine = Machine::new(program, function, args).expect("the function exists");
+    let mut machine = start(program, function, args);
     assert_eq!(machine.run(program, &mut host, u64::MAX), Run::Completed);
     host
 }
@@ -193,15 +144,15 @@ fn the_free_form_is_refused_with_its_rewrite() {
                  SetPosition(this, v);
              }
          }",
-        "Write `this.SetPosition(v)`",
+        &["Write `this.SetPosition(v)`"],
     );
     refused_saying(
         "fn void Main(Entity child, Entity parent) { SetParent(child, parent); }",
-        "Write `child.SetParent(parent)`",
+        &["Write `child.SetParent(parent)`"],
     );
     refused_saying(
         "fn void Main(Entity other) { Despawn(other); }",
-        "Write `other.Despawn()`",
+        &["Write `other.Despawn()`"],
     );
 }
 
@@ -234,7 +185,7 @@ fn raise_is_a_method() {
     refused_saying(
         r#"event Hit(int amount);
            behavior Guard { void Hurt() { Raise(this, Hit(3)); } }"#,
-        "Write `this.Raise(Hit(3))`",
+        &["Write `this.Raise(Hit(3))`"],
     );
 }
 
@@ -260,7 +211,7 @@ fn spawn_stays_a_free_function() {
 
     refused_saying(
         "behavior Spawner { void Go() { this.Spawn(Vec3(1.0, 2.0, 3.0)); } }",
-        "`Spawn`",
+        &["`Spawn`"],
     );
 }
 
@@ -273,14 +224,14 @@ fn spawn_stays_a_free_function() {
 fn the_reserved_names_cannot_be_declared() {
     for name in ["Set", "Get", "Has", "Add", "Remove"] {
         let quoted = format!("`{name}`");
-        refused_saying(&format!("fn void {name}() {{ }}"), &quoted);
+        refused_saying(&format!("fn void {name}() {{ }}"), &[&quoted]);
         refused_saying(
             &format!("behavior Guard {{ void {name}() {{ }} }}"),
-            &quoted,
+            &[&quoted],
         );
         refused_saying(
             &format!("behavior Guard {{ state Idle {{ void {name}() {{ }} }} }}"),
-            &quoted,
+            &[&quoted],
         );
     }
 }

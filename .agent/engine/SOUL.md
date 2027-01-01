@@ -52,7 +52,7 @@ Control ──► Agent ──► Lane ──► Data        (the per-frame desc
    envelope  chooses a row  reads bus / writes deck
 ```
 
-**17 workspace members** (14 `khora-*`, `sandbox`, `xtask` and the generated `workspace-hack`),
+**18 workspace members** (15 `khora-*`, `sandbox`, `xtask` and the generated `workspace-hack`),
 plus `khora-macros`, a path crate that is not a member. One line each. The last column
 points to the on-demand [`reference/`](./reference/) doc for that crate's domain:
 
@@ -72,6 +72,7 @@ points to the on-demand [`reference/`](./reference/) doc for that crate's domain
 | `khora-tool-ui` | First-party **tool** design system: brand palette + shared widgets. Not an engine crate — the SDK does *not* depend on it, so games never inherit Khora's brand. Used by `khora-editor` + `hub`. | editor-ui-ux |
 | `khora-editor` | Editor app on the SDK (panels, gizmos, dock). | editor-ui-ux |
 | `khora-runtime` | Generic player binary stamped with packed assets. | api-ux |
+| `khora-testkit` | Doubles the tests share: `FakeGpu`, `FakePipelines`. A dev-dependency only; nothing shipped holds it. | — |
 | `sandbox` | Example game using the SDK. | — |
 | `xtask` | Build automation (`cargo gate`, `cargo xtask …`). | — |
 | `khora-hub` | Project manager / engine launcher. | editor-ui-ux |

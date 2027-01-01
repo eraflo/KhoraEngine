@@ -15,15 +15,11 @@
 //! fall asleep until the sheet is pressed.
 
 use khora_core::asset::{kinds, Stored};
-use khora_core::math::Extent3D;
 use khora_core::renderer::api::gpu_scene::create_cube;
-use khora_core::renderer::api::resource::{
-    CpuTexture, SampleCount, TextureDimension, TextureUsage,
-};
+use khora_core::renderer::api::resource::CpuTexture;
 
 use super::*;
 use crate::assets::eviction::Holder;
-use crate::gpu::tests::device::RecordingDevice;
 use crate::residency::{ImageOnGpu, UiImageRect};
 use crate::ui::{UiImage, UiImageAtlas};
 
@@ -39,17 +35,18 @@ fn stored<A: Stored>(store: &AssetStore, uuid: AssetUUID) -> bool {
 #[test]
 fn a_mesh_only_a_photo_names_never_sleeps() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let (file, made) = (AssetUUID::new(), AssetUUID::new());
     for mesh in [file, made] {
         let cube = AssetHandle::new(create_cube(1.0));
         let meshes = store.store::<Mesh>();
         meshes.write().unwrap().insert(mesh, cube);
-        cache_mesh(&store, mesh);
+        cache(&store, mesh, made_mesh(&gpu));
     }
     let holders = [AssetRef::Asset(file), AssetRef::Made(made)];
     let holders = holders.map(|mesh: AssetRef<Mesh>| world.spawn(mesh));
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let runtime = runtime_with(&store, &gpu);
     world.lay_sheet();
     world.end_run();
     for holder in holders {
@@ -102,7 +99,7 @@ fn an_image_only_a_photo_shows_keeps_its_atlas_copy() {
     let textures = store.store::<CpuTexture>();
     let handle = AssetHandle::new(texture);
     textures.write().unwrap().insert(badge, handle);
-    let mut runtime = runtime_with(&store, Arc::new(RecordingDevice::default()));
+    let mut runtime = runtime_with(&store, &FakeGpu::new());
     let atlas = Arc::new(UiImageAtlas::with_size(64));
     runtime.resources.insert(atlas);
     let mut world = World::new();

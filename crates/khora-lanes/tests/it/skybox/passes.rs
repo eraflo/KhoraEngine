@@ -23,7 +23,10 @@ use khora_core::math::{Mat4, Vec3};
 use khora_data::render::ResourceId;
 use khora_data::IblBaker;
 
-use super::fixtures::{view_proj, Bound, Recorded, Scene, Sky, SkyLedger, COLOR_VIEW, DEPTH_VIEW};
+use khora_testkit::{FakeGpu, Start};
+
+use super::fixtures::{view_proj, Recorded, Scene, Sky, COLOR_VIEW, DEPTH_VIEW};
+use crate::gpu_checks::{floats, ranges_drawn};
 
 /// Asserts that `recorded` is a recorded frame whose slot holds the frame's
 /// one encoder, with nothing drawn through it.
@@ -35,19 +38,19 @@ fn assert_empty_pass(sky: &Sky, recorded: &Recorded) {
     );
     let pass = recorded.recorded();
     assert_eq!(
-        sky.device.lane_opened(),
+        sky.device.opened(),
         [pass.command_buffer],
         "the slot holds the frame's one encoder"
     );
     assert_eq!(
-        sky.device.lane_finished(),
+        sky.device.finished(),
         [pass.command_buffer],
         "the commit finished it"
     );
     assert!(
-        sky.device.lane_passes().is_empty(),
+        sky.device.passes().is_empty(),
         "nothing is drawn: {:?}",
-        sky.device.lane_passes()
+        sky.device.passes()
     );
 }
 
@@ -69,32 +72,41 @@ fn the_sky_is_drawn_into_the_frames_target() {
     assert_eq!(pass.name, "SkyboxPass");
     assert_eq!(pass.writes, [ResourceId::Color]);
     assert_eq!(pass.reads, [ResourceId::Depth]);
-    let opened = sky.device.lane_opened();
+    let opened = sky.device.opened();
     assert_eq!(opened, [pass.command_buffer], "one encoder a frame");
-    assert_eq!(sky.device.lane_finished(), opened, "the commit finished it");
+    assert_eq!(sky.device.finished(), opened, "the commit finished it");
 
-    let drawn = sky.device.lane_passes();
+    let drawn = sky.device.passes();
     assert_eq!(drawn.len(), 1, "one background pass: {drawn:?}");
     let drawn = &drawn[0];
     assert_eq!(drawn.buffer, pass.command_buffer, "recorded through it");
-    assert_eq!(drawn.colors, [COLOR_VIEW], "into the frame's colour");
-    assert_eq!(drawn.depth, Some(DEPTH_VIEW), "against the frame's depth");
-    assert!(drawn.loads_color, "the scene's colour is kept");
-    assert!(
-        drawn.loads_depth,
+    assert_eq!(drawn.color_views(), [COLOR_VIEW], "into the frame's colour");
+    assert_eq!(
+        drawn.depth_view(),
+        Some(DEPTH_VIEW),
+        "against the frame's depth"
+    );
+    assert_eq!(
+        drawn.colors[0].start,
+        Start::Load,
+        "the scene's colour is kept"
+    );
+    assert_eq!(
+        drawn.depth.map(|depth| depth.start),
+        Some(Start::Load),
         "the scene's depth is tested, not cleared"
     );
     assert_eq!(
-        drawn.draws,
+        ranges_drawn(drawn, false),
         [(0..3, 0..1)],
         "one fullscreen triangle, no vertex buffer"
     );
     assert!(drawn.bind_group(0).is_some(), "the uniforms at group 0");
     assert!(drawn.bind_group(1).is_some(), "the environment at group 1");
     assert!(
-        sky.device.lane_submitted().is_empty(),
+        sky.device.submitted().is_empty(),
         "the lane submits nothing: {:?}",
-        sky.device.lane_submitted()
+        sky.device.submitted()
     );
 }
 
@@ -114,26 +126,17 @@ fn the_sky_is_seen_from_the_first_view() {
 
     sky.record(&scene).recorded();
 
-    let drawn = sky.device.lane_passes();
+    let drawn = sky.device.passes();
     let uniforms = drawn[0].bind_group(0).expect("the uniforms are bound");
-    let Some(Bound::Buffer(buffer)) = sky.device.bound_at(uniforms, 0) else {
-        panic!(
-            "group 0 binds the uniform buffer at 0: {:?}",
-            sky.device.bound_at(uniforms, 0)
-        );
-    };
+    let buffer = sky.device.buffer_of(uniforms);
     let written = sky
         .device
         .writes_to(buffer)
         .pop()
         .expect("the uniforms were written");
-    let floats: Vec<f32> = written
-        .data
-        .chunks_exact(4)
-        .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-        .collect();
+    let uniforms = floats(&written.data);
     assert_eq!(
-        floats.len(),
+        uniforms.len(),
         20,
         "a mat4 and a vec4: {} bytes",
         written.data.len()
@@ -148,7 +151,7 @@ fn the_sky_is_seen_from_the_first_view() {
         .chain([position.x, position.y, position.z, 1.0])
         .collect();
     assert_eq!(
-        floats, expected,
+        uniforms, expected,
         "the first view's inverse view-projection, then its position"
     );
 }
@@ -197,8 +200,9 @@ fn a_camera_that_does_not_invert_records_an_empty_pass() {
 /// refused as not closed, and the slot stays empty.
 #[test]
 fn an_encoder_that_does_not_finish_commits_no_sky() {
-    let mut sky = Sky::on(SkyLedger::unfinishable());
-    let scene = sky.scene();
+    let scene = Sky::new().scene();
+    let mut sky = Sky::new();
+    sky.device = FakeGpu::unfinishable();
 
     let recorded = sky.record(&scene);
 
@@ -239,7 +243,7 @@ fn a_runtime_without_the_ibl_baker_refuses_the_lane() {
         ),
         other => panic!("expected the IBL bake to be missing, got {other:?}"),
     }
-    assert!(sky.device.lane_opened().is_empty(), "no encoder opened");
+    assert!(sky.device.opened().is_empty(), "no encoder opened");
     assert!(recorded.pass.is_none(), "nothing committed");
 }
 
@@ -263,5 +267,5 @@ fn a_frame_without_a_target_refuses_the_lane() {
         ),
         other => panic!("expected the target to be missing, got {other:?}"),
     }
-    assert!(sky.device.lane_opened().is_empty(), "no encoder opened");
+    assert!(sky.device.opened().is_empty(), "no encoder opened");
 }

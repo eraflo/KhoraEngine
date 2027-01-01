@@ -19,62 +19,10 @@
 //! from that point: the locals it reads are its own, and a value a call just
 //! returned is still there for the rest of the statement.
 
-use crate::support::fresh_store;
+use crate::support::{build, every_cut, finish, fresh_store, start};
 use khora_core::script::{FrozenMachine, PendingBody};
 use khora_script::vm::{resume, ResumeTier, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// Runs `machine` to its end in one go.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Value {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return machine.result(),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
-/// Every cut a run of `F` takes for each slice from one up, frozen.
-fn every_cut(program: &Program) -> Vec<(u64, FrozenMachine)> {
-    let mut whole = Machine::new(program, "F", &[]).expect("F exists");
-    let (_, cost) = whole.run_counting(program, &mut Host::new(), u64::MAX);
-    let mut cuts = Vec::new();
-    for slice in 1..=cost {
-        let mut machine = Machine::new(program, "F", &[]).expect("F exists");
-        let mut host = Host::new();
-        loop {
-            match machine.run(program, &mut host, slice) {
-                Run::Completed => break,
-                Run::Suspended(Suspension::OutOfFuel) => cuts.push((
-                    slice,
-                    machine
-                        .freeze(program, PendingBody::Update)
-                        .expect("a machine of its program freezes"),
-                )),
-                other => panic!("slice {slice}: {other:?}"),
-            }
-        }
-    }
-    cuts
-}
+use khora_script::{Host, Run, Value};
 
 /// **The value a call just returned survives a rebuild.** A run cut right
 /// after `Seven` returned stands at the call's return site, with the result
@@ -166,7 +114,7 @@ fn a_rebuilt_frame_pairs_a_shadowing_local_with_its_own_value() {
     );
 
     let mut host = Host::new().with_fields(fresh_store(&original, "Guard"));
-    let mut machine = Machine::new(&original, "Guard.Hit", &[]).expect("Hit");
+    let mut machine = start(&original, "Guard.Hit", &[]);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
@@ -181,7 +129,7 @@ fn a_rebuilt_frame_pairs_a_shadowing_local_with_its_own_value() {
     assert_eq!(tier, ResumeTier::Rebuilt);
     let edited_layout = edited.layout("Guard").expect("a layout");
     let mut host = Host::new().with_fields(fresh_store(&edited, "Guard"));
-    finish(&mut machine, &edited, &mut host);
+    finish(&mut machine, &edited, &mut host).unwrap();
 
     let slot = edited_layout.slot_of("landed").expect("landed");
     assert_eq!(
@@ -221,8 +169,8 @@ fn every_cut_resumed_into_edited_code_finishes_with_the_edited_result() {
     };
     let original = build(&source("return total;"));
     let edited = build(&source("int bonus = 1000;\n return total + bonus;"));
-    let mut whole = Machine::new(&edited, "F", &[]).expect("F");
-    let expected = finish(&mut whole, &edited, &mut Host::new());
+    let mut whole = start(&edited, "F", &[]);
+    let expected = finish(&mut whole, &edited, &mut Host::new()).unwrap();
 
     let mut rebuilt = 0;
     for (slice, frozen) in every_cut(&original) {
@@ -277,7 +225,7 @@ fn a_malformed_frozen_machine_resumes_or_is_refused_without_panicking() {
     };
     let original = build(&source("return r;"));
     let edited = build(&source("int z = 1;\n return r + z;"));
-    let mut machine = Machine::new(&original, "Guard.F", &[]).expect("F");
+    let mut machine = start(&original, "Guard.F", &[]);
     assert_eq!(
         machine.run(&original, &mut Host::new(), u64::MAX),
         Run::Suspended(Suspension::Awaiting)
@@ -383,7 +331,7 @@ fn an_unchanged_callee_does_not_force_its_edited_caller_to_restart() {
 
     let layout = original.layout("Guard").expect("a layout");
     let mut host = Host::new().with_fields(fresh_store(&original, "Guard"));
-    let mut machine = Machine::new(&original, "Guard.Strike", &[]).expect("Strike");
+    let mut machine = start(&original, "Guard.Strike", &[]);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
@@ -395,7 +343,7 @@ fn an_unchanged_callee_does_not_force_its_edited_caller_to_restart() {
 
     let (mut machine, tier) =
         resume(&frozen, original.fingerprint(), &edited).expect("Strike is still there");
-    finish(&mut machine, &edited, &mut host);
+    finish(&mut machine, &edited, &mut host).unwrap();
     let read = |name: &str| {
         host.fields
             .get(layout.slot_of(name).expect("a field"))
@@ -447,7 +395,7 @@ fn a_caller_waiting_on_its_call_is_rebuilt_whatever_its_result_register_held() {
 
     let layout = original.layout("Guard").expect("a layout");
     let mut host = Host::new().with_fields(fresh_store(&original, "Guard"));
-    let mut machine = Machine::new(&original, "Guard.Strike", &[]).expect("Strike");
+    let mut machine = start(&original, "Guard.Strike", &[]);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
@@ -460,7 +408,7 @@ fn a_caller_waiting_on_its_call_is_rebuilt_whatever_its_result_register_held() {
 
     let (mut machine, tier) =
         resume(&frozen, original.fingerprint(), &edited).expect("Strike is still there");
-    finish(&mut machine, &edited, &mut host);
+    finish(&mut machine, &edited, &mut host).unwrap();
     let read = |name: &str| {
         host.fields
             .get(layout.slot_of(name).expect("a field"))
@@ -507,7 +455,7 @@ fn an_outer_local_keeps_its_value_when_the_local_shadowing_it_is_removed() {
 
     let layout = original.layout("Guard").expect("a layout");
     let mut host = Host::new().with_fields(fresh_store(&original, "Guard"));
-    let mut machine = Machine::new(&original, "Guard.Hit", &[]).expect("Hit");
+    let mut machine = start(&original, "Guard.Hit", &[]);
     assert_eq!(
         machine.run(&original, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
@@ -519,7 +467,7 @@ fn an_outer_local_keeps_its_value_when_the_local_shadowing_it_is_removed() {
 
     let (mut machine, tier) =
         resume(&frozen, original.fingerprint(), &edited).expect("Hit is still there");
-    finish(&mut machine, &edited, &mut host);
+    finish(&mut machine, &edited, &mut host).unwrap();
 
     let slot = layout.slot_of("outer").expect("outer");
     assert_eq!(

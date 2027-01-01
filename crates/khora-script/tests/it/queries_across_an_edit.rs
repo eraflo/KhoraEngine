@@ -22,23 +22,12 @@
 //! names its queries by the components they match, never by where the
 //! program lists them.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use crate::support::{build_with_engine, crowd, fresh_store, int_field, seeing, start, SUBJECT};
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::{
-    ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, PendingBody,
-    ProjectedComponent, ScriptValue,
-};
-use khora_script::arena::Persisted;
-use khora_script::vm::{resume, Machine, Program, ResumeTier, Run, Suspension, Value};
-use khora_script::{compile_module, Host, MemoryLoader, ENGINE_COMPONENTS_MODULE};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
+use khora_core::script::PendingBody;
+use khora_script::arena::PersistentStore;
+use khora_script::vm::{resume, Program, ResumeTier, Run, Suspension, Value};
+use khora_script::Host;
 
 const ENGINE: &str = "
 component Health { int current; int max; }
@@ -46,114 +35,21 @@ component Regen { float rate; }
 component Dead { float since; }
 ";
 
-fn build(main: &str) -> Program {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with(
-            "main.erg",
-            format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-        );
-    let result = compile_module(&loader, "main.erg");
-    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// A column of rows already converted.
-struct Rows(Vec<ScriptValue>);
-
-impl ColumnSnapshot for Rows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn read(&self, row: usize) -> ScriptValue {
-        self.0[row].clone()
-    }
-}
-
-fn struct_of(pairs: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
-fn projected(
-    name: &str,
-    holders: &[(u32, ScriptValue)],
-    default: ScriptValue,
-) -> ProjectedComponent {
-    let rows = holders.iter().map(|(_, row)| row.clone()).collect();
-    let index: HashMap<EntityId, (u32, u32)> = holders
-        .iter()
-        .enumerate()
-        .map(|(row, (index, _))| {
-            (
-                EntityId {
-                    index: *index,
-                    generation: 1,
-                },
-                (0, row as u32),
-            )
-        })
-        .collect();
-    ProjectedComponent::new(
-        ComponentName::new(name),
-        vec![Box::new(Rows(rows))],
-        index,
-        Some(default),
-    )
-}
-
-/// Entities 10, 20, … 70 hold `Health` with `current` 1 … 7 and `Regen`;
-/// entity 40 is `Dead`.
-fn projection() -> ComponentProjection {
-    let health = |current: i64| {
-        struct_of(&[
-            ("current", ScriptValue::Int(current)),
-            ("max", ScriptValue::Int(10)),
-        ])
-    };
-    let regen = struct_of(&[("rate", ScriptValue::Float(1.0))]);
-    let dead = struct_of(&[("since", ScriptValue::Float(0.0))]);
-    let holders: Vec<(u32, ScriptValue)> = [7, 3, 1, 6, 4, 2, 5]
-        .into_iter()
-        .map(|n| (n * 10, health(i64::from(n))))
-        .collect();
-    let regens: Vec<(u32, ScriptValue)> = [5, 1, 7, 2, 6, 3, 4]
-        .into_iter()
-        .map(|n| (n * 10, regen.clone()))
-        .collect();
-    ComponentProjection::new(vec![
-        projected("Health", &holders, health(100)),
-        projected("Regen", &regens, regen.clone()),
-        projected("Dead", &[(40, dead.clone())], dead),
-    ])
-}
-
 /// The rows of `without Dead`, folded `total * 10 + current`.
 const VISITED: i64 = 123_567;
 
-fn host_over(fields: khora_script::arena::PersistentStore) -> Host {
-    let mut host = Host::new().with_fields(fields).for_entity(SUBJECT);
-    host.components = FrameComponents::new(Arc::new(projection()));
-    host
-}
-
-fn total(program: &Program, host: &Host) -> Option<i64> {
-    let slot = program.layout("Census")?.slot_of("total")?;
-    match host.fields.get(slot) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    }
+/// Returns a host for the census with `fields`, in the crowd.
+fn host_over(fields: PersistentStore) -> Host {
+    let host = Host::new().with_fields(fields).for_entity(SUBJECT);
+    seeing(host, crowd())
 }
 
 /// `Census.Update` with `sweep` as its query, and `after` once it is done.
 fn census(sweep: &str, after: &str) -> Program {
-    build(&format!(
-        "behavior Census {{
+    build_with_engine(
+        ENGINE,
+        &format!(
+            "behavior Census {{
              int total = 0;
              void Update(float dt) {{
                  total = 0;
@@ -161,7 +57,8 @@ fn census(sweep: &str, after: &str) -> Program {
                  {after}
              }}
          }}"
-    ))
+        ),
+    )
 }
 
 const FLAT: &str = "foreach (Entity e, Health h, Regen r) without Dead {
@@ -190,8 +87,7 @@ fn a_sweep_frozen_part_way_is_rebuilt_into_an_edited_body() {
         let mut stops = 0;
         for fuel in 1..=400 {
             let mut host = host_over(fresh_store(&original, "Census"));
-            let mut machine =
-                Machine::new(&original, "Census.Update", &[Value::Float(0.1)]).expect("Update");
+            let mut machine = start(&original, "Census.Update", &[Value::Float(0.1)]);
             match machine.run(&original, &mut host, fuel) {
                 Run::Completed => break,
                 Run::Suspended(Suspension::OutOfFuel) => {}
@@ -217,7 +113,7 @@ fn a_sweep_frozen_part_way_is_rebuilt_into_an_edited_body() {
                 "{label}, fuel {fuel}"
             );
             assert_eq!(
-                total(&edited, &next),
+                int_field(&edited, "Census", "total", &next),
                 Some(VISITED),
                 "{label}: every row once, in order, rebuilt after fuel {fuel}"
             );
@@ -233,8 +129,7 @@ fn a_nested_sweep_short_of_fuel_visits_each_pair_once() {
     let program = census(NESTED, "");
     for slice in 1..=20 {
         let mut host = host_over(fresh_store(&program, "Census"));
-        let mut machine =
-            Machine::new(&program, "Census.Update", &[Value::Float(0.1)]).expect("Update");
+        let mut machine = start(&program, "Census.Update", &[Value::Float(0.1)]);
         let mut runs = 0;
         loop {
             runs += 1;
@@ -254,7 +149,7 @@ fn a_nested_sweep_short_of_fuel_visits_each_pair_once() {
             }
         }
         assert_eq!(
-            total(&program, &host),
+            int_field(&program, "Census", "total", &host),
             Some(VISITED),
             "every outer row once, at slice {slice}"
         );
@@ -280,12 +175,15 @@ fn a_function_fingerprint_names_its_queries_not_their_index() {
              }}"
         )
     };
-    let base = build(&behavior("foreach (Health h) without Dead"));
+    let base = build_with_engine(ENGINE, &behavior("foreach (Health h) without Dead"));
 
-    let shifted = build(&format!(
-        "fn int Count() {{ int n = 0; foreach (Regen r) {{ n += 1; }} return n; }}\n{}",
-        behavior("foreach (Health h) without Dead")
-    ));
+    let shifted = build_with_engine(
+        ENGINE,
+        &format!(
+            "fn int Count() {{ int n = 0; foreach (Regen r) {{ n += 1; }} return n; }}\n{}",
+            behavior("foreach (Health h) without Dead")
+        ),
+    );
     assert_eq!(
         update(&base),
         update(&shifted),
@@ -300,7 +198,7 @@ fn a_function_fingerprint_names_its_queries_not_their_index() {
     ] {
         assert_ne!(
             update(&base),
-            update(&build(&behavior(header))),
+            update(&build_with_engine(ENGINE, &behavior(header))),
             "`{header}` matches other rows"
         );
     }

@@ -24,73 +24,7 @@
 //! - The fingerprint tells one from the other, so an edit swapping them is an
 //!   edit.
 
-use khora_script::{check, compile, lex, parse, Diagnostic};
-
-/// The errors `source` is refused with: the checker's, or — when it checks —
-/// the compiler's. `source` must lex and parse.
-fn refusals(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(
-        parsed.diagnostics.is_empty(),
-        "{source}\n{:?}",
-        parsed.diagnostics
-    );
-    let checked: Vec<Diagnostic> = check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect();
-    if !checked.is_empty() {
-        return checked;
-    }
-    compile(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// A diagnostic's message and note, as one text to search.
-fn text(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or("")
-    )
-}
-
-/// Asserts every source checks and compiles, naming each that does not.
-fn assert_all_accepted(sources: &[&str]) {
-    let wrong: Vec<String> = sources
-        .iter()
-        .filter_map(|source| {
-            let found = refusals(source);
-            (!found.is_empty()).then(|| format!("expected\n{source}\nto compile, got {found:?}"))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
-
-/// Asserts every `(source, fragments)` is refused by an error whose message or
-/// note holds every fragment, naming each that is not.
-fn assert_all_refused_with(cases: &[(&str, &[&str])]) {
-    let wrong: Vec<String> = cases
-        .iter()
-        .filter_map(|(source, fragments)| {
-            let found = refusals(source);
-            let named = found.iter().any(|diagnostic| {
-                let said = text(diagnostic);
-                fragments.iter().all(|fragment| said.contains(fragment))
-            });
-            (!named).then(|| {
-                format!("expected\n{source}\nto be refused with {fragments:?}, got {found:?}")
-            })
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
+use crate::support::{assert_all_accepted, assert_all_refused_saying, build, check_errors, said};
 
 /// **`Push` and `RemoveAt` work on every place**: a local, a parameter, a
 /// behavior field, a state's datum, an element by a literal and a computed
@@ -127,7 +61,7 @@ fn push_and_remove_at_check_on_every_place() {
 /// and what was found.
 #[test]
 fn push_and_remove_at_check_their_argument() {
-    assert_all_refused_with(&[
+    assert_all_refused_saying(&[
         (
             "fn void F() { int[] xs = []; xs.Push(\"a\"); }",
             &["expected `int`, found `string`"],
@@ -159,7 +93,7 @@ fn push_and_remove_at_check_their_argument() {
 /// and how many it takes.
 #[test]
 fn push_and_remove_at_take_one_argument() {
-    assert_all_refused_with(&[
+    assert_all_refused_saying(&[
         (
             "fn void F() { int[] xs = []; xs.Push(); }",
             &["`Push`", "argument"],
@@ -183,7 +117,7 @@ fn push_and_remove_at_take_one_argument() {
 /// with.
 #[test]
 fn push_and_remove_at_return_nothing() {
-    assert_all_refused_with(&[
+    assert_all_refused_saying(&[
         (
             "fn void F() { int[] xs = []; int n = xs.Push(1); }",
             &["expected `int`, found `void`"],
@@ -200,7 +134,7 @@ fn push_and_remove_at_return_nothing() {
 /// is refused naming it as a method — spelling included (`push`).
 #[test]
 fn any_other_method_on_an_array_is_refused_by_name() {
-    assert_all_refused_with(&[
+    assert_all_refused_saying(&[
         (
             "fn void F() { int[] xs = [1]; xs.Clear(); }",
             &["`Clear`", "method"],
@@ -240,7 +174,7 @@ fn push_and_remove_at_belong_to_arrays_only() {
     ];
     let wrong: Vec<String> = refused
         .iter()
-        .filter(|source| refusals(source).is_empty())
+        .filter(|source| check_errors(source).is_empty())
         .map(|source| format!("expected\n{source}\nto be refused, it compiled"))
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
@@ -282,9 +216,9 @@ fn growing_a_value_nothing_keeps_is_refused() {
     let wrong: Vec<String> = sources
         .iter()
         .filter_map(|(source, method)| {
-            let found = refusals(source);
+            let found = check_errors(source);
             let said = found.iter().any(|diagnostic| {
-                let said = text(diagnostic);
+                let said = said(diagnostic);
                 said.contains(&format!("`{method}`"))
                     && NOWHERE.iter().any(|word| said.contains(word))
                     && !said.contains("has no")
@@ -305,19 +239,10 @@ fn growing_a_value_nothing_keeps_is_refused() {
 #[test]
 fn the_fingerprint_tells_push_from_remove_at() {
     let fingerprint = |body: &str| {
-        let source = format!(
+        build(&format!(
             "behavior Guard {{ int[] a = [1, 2]; int[] b = [1, 2]; void F() {{ {body} }} }}"
-        );
-        let lexed = lex(&source);
-        let parsed = parse(lexed.tokens);
-        assert!(!check(&parsed.module).has_errors(), "`{body}` checks");
-        let compiled = compile(&parsed.module);
-        assert!(
-            !compiled.has_errors(),
-            "`{body}`: {:?}",
-            compiled.diagnostics
-        );
-        compiled.program.fingerprint()
+        ))
+        .fingerprint()
     };
     let push = fingerprint("a.Push(1);");
     let remove = fingerprint("a.RemoveAt(1);");

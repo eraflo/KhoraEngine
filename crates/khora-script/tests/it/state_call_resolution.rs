@@ -17,92 +17,15 @@
 //! functions and natives — in every construct a call can sit in, and with the
 //! result shaped by the function actually called.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::{check, compile, lex, parse, Diagnostic, Host, Machine, Program, Run};
-use khora_script::{Suspension, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-/// Lexes, parses, checks and compiles `source`, asserting each stage is clean.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(
-        !checked.has_errors(),
-        "the checker rejected it: {:?}",
-        checked.diagnostics
-    );
-    let compiled = compile(&parsed.module);
-    assert!(
-        !compiled.has_errors(),
-        "the compiler refused it: {:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// The checker's errors for `source`, which must lex and parse.
-fn checker_errors(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// Runs `machine` to completion, `slice` fuel at a time; an `await` counts as
-/// having elapsed at once.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host, slice: u64) -> Value {
-    for _ in 0..1_000_000 {
-        match machine.run(program, host, slice) {
-            Run::Completed => return machine.result(),
-            Run::Suspended(Suspension::Awaiting) => host.awaiting = None,
-            Run::Suspended(Suspension::OutOfFuel) => {}
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("never completed at a slice of {slice}");
-}
-
-/// A fresh instance of `behavior`, its store built from the layout.
-fn instance(program: &Program, behavior: &str) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, behavior))
-        .for_entity(SUBJECT)
-}
-
-/// Calls `member` of the instance, resolved the way the engine resolves it.
-fn call(
-    program: &Program,
-    behavior: &str,
-    member: &str,
-    args: &[Value],
-    host: &mut Host,
-    slice: u64,
-) -> Value {
-    let function = resolve_member(program, behavior, member, host)
-        .unwrap_or_else(|| panic!("`{behavior}` has no member `{member}`"));
-    let machine = Machine::new(program, &function, args).expect("the member");
-    finish(machine, program, host, slice)
-}
+use crate::support::{build, call, check_errors, instance};
+use khora_script::Program;
+use khora_script::Value;
 
 // ─── A handler has no callable namesake ─────────────────────────────────────
 
 /// Whether the checker refuses `source` with an error naming `` `Hit` ``.
 fn refused_naming_hit(source: &str) -> bool {
-    checker_errors(source).iter().any(|d| {
+    check_errors(source).iter().any(|d| {
         d.message.contains("`Hit`") || d.note.as_deref().is_some_and(|n| n.contains("`Hit`"))
     })
 }
@@ -141,11 +64,11 @@ fn a_free_function_named_like_an_event_is_refused() {
     let mut host = instance(&program, "Guard");
 
     assert_eq!(
-        call(&program, "Guard", "Outer", &[], &mut host, u64::MAX),
+        call(&program, "Guard", "Outer", &[], &mut host).unwrap(),
         Value::Int(4)
     );
     assert_eq!(
-        call(&program, "Guard", "Inner", &[], &mut host, u64::MAX),
+        call(&program, "Guard", "Inner", &[], &mut host).unwrap(),
         Value::Int(4)
     );
 }
@@ -198,7 +121,7 @@ fn a_method_named_like_an_event_is_refused() {
     );
     let mut host = instance(&method, "Guard");
     assert_eq!(
-        call(&method, "Guard", "Score", &[], &mut host, u64::MAX),
+        call(&method, "Guard", "Score", &[], &mut host).unwrap(),
         Value::Int(1),
         "the behavior's method"
     );
@@ -216,7 +139,7 @@ fn a_method_named_like_an_event_is_refused() {
     );
     let mut host = instance(&state_method, "Guard");
     assert_eq!(
-        call(&state_method, "Guard", "Score", &[], &mut host, u64::MAX),
+        call(&state_method, "Guard", "Score", &[], &mut host).unwrap(),
         Value::Int(2),
         "the state's method"
     );
@@ -240,7 +163,7 @@ fn a_state_siblings_vector_and_float_results_feed_arithmetic() {
     let mut host = instance(&program, "Mover");
 
     assert_eq!(
-        call(&program, "Mover", "Y", &[], &mut host, u64::MAX),
+        call(&program, "Mover", "Y", &[], &mut host).unwrap(),
         Value::Float(5.5)
     );
 }
@@ -266,10 +189,10 @@ fn a_become_argument_calls_the_callers_states_method() {
          }",
     );
     let mut host = instance(&program, "Guard");
-    call(&program, "Guard", "Spot", &[], &mut host, u64::MAX);
+    call(&program, "Guard", "Spot", &[], &mut host).unwrap();
 
     assert_eq!(
-        call(&program, "Guard", "Seen", &[], &mut host, u64::MAX),
+        call(&program, "Guard", "Seen", &[], &mut host).unwrap(),
         Value::Int(17)
     );
 }
@@ -280,7 +203,7 @@ fn a_become_argument_calls_the_callers_states_method() {
 /// not the behavior's namesake.
 #[test]
 fn a_state_call_is_held_to_its_states_signature() {
-    let errors = checker_errors(
+    let errors = check_errors(
         "behavior Runner {
              int Speed() { return 1; }
              state Run {

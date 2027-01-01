@@ -43,6 +43,7 @@ use khora_core::lane::{LaneBus, LaneError, OutputDeck};
 use khora_core::sync::LockExt;
 use khora_core::{EngineContext, Runtime};
 use khora_data::ecs::World;
+use khora_testkit::FakeGpu;
 
 use super::fixtures::{
     host_envelope, lend, level, offer_request, place_of, run, runtime, wakes_of, NoInputs, Plan,
@@ -543,9 +544,8 @@ fn under_the_scheduler_the_first_layer_is_prepared_in_place_and_a_switch_off_the
 #[test]
 fn a_switch_prepared_off_the_frame_builds_on_the_runtimes_device() {
     use super::fixtures::prepare_waiting;
-    use crate::families::shadows::fixtures::{
-        bus_with_a_sun, shadow_agent, shadows_runtime, SubmitLog,
-    };
+    use crate::families::shadows::fixtures::{atlas_sides, bus_with_a_sun};
+    use crate::families::{agent_of, drawing_runtime};
     use khora_core::renderer::api::shadow::ShadowFrame;
 
     /// One frame of the shadows agent as the scheduler runs it: the frame
@@ -583,9 +583,9 @@ fn a_switch_prepared_off_the_frame_builds_on_the_runtimes_device() {
         deck
     }
 
-    let device = Arc::new(SubmitLog::new());
-    let runtime = Arc::new(shadows_runtime(&device));
-    let mut agent = shadow_agent();
+    let device = Arc::new(FakeGpu::new());
+    let runtime = Arc::new(drawing_runtime(&device));
+    let mut agent = agent_of("shadows");
     let place = place_of(&agent);
     agent.apply(
         Epoch(1),
@@ -598,7 +598,7 @@ fn a_switch_prepared_off_the_frame_builds_on_the_runtimes_device() {
         place.lock_recovered().installed_row(),
         Some(StrategyId::Balanced)
     );
-    assert_eq!(device.atlas_sides(), vec![256, 1024]);
+    assert_eq!(atlas_sides(&device), vec![256, 1024]);
 
     agent.apply(
         Epoch(2),
@@ -614,7 +614,7 @@ fn a_switch_prepared_off_the_frame_builds_on_the_runtimes_device() {
         said(&agent)
     );
     assert_eq!(
-        device.atlas_sides(),
+        atlas_sides(&device),
         vec![256, 512, 1024, 2048],
         "the high level's atlases were built by the preparation, on the device"
     );

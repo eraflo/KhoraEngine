@@ -15,13 +15,14 @@
 //! What a game keeps outside its world: provided by the app or the engine, saved, loaded and
 //! started over through its `GameWorld`.
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
+use crate::rig::{boot, boot_setting_up, resource, world, App};
 use khora_sdk::khora_data::scene::SaveFile;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{
-    register_save_section, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime,
-    SaveSection, SceneFile, SerializationGoal, SerializationService, WindowConfig,
+    register_save_section, GameWorld, Runtime, SaveSection, SceneFile, SerializationGoal,
+    SerializationService,
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,63 +45,16 @@ struct Rumours {
 }
 register_save_section!(Rumours, "tests/sdk/rumours");
 
-/// A game that provides its renown, and leaves its rumours to the engine.
-#[derive(Default)]
-struct Game {
-    renown: Arc<RwLock<Renown>>,
-    /// The sections in the runtime as the game was set up.
-    at_setup: Arc<Mutex<Option<(Renown, Rumours)>>>,
-}
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Self::default()
-    }
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(Arc::clone(&self.renown));
-    }
-    fn setup(&mut self, _world: &mut GameWorld, runtime: &Runtime) {
-        let resources = &runtime.resources;
-        let renown = resources.get::<Arc<RwLock<Renown>>>();
-        let rumours = resources.get::<Arc<RwLock<Rumours>>>();
-        if let (Some(renown), Some(rumours)) = (renown, rumours) {
-            let renown = renown.read().expect("sound").clone();
-            let rumours = rumours.read().expect("sound").clone();
-            *self.at_setup.lock().expect("sound") = Some((renown, rumours));
-        }
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 fn renown_of(points: u32) -> Arc<RwLock<Renown>> {
     Arc::new(RwLock::new(Renown { points }))
 }
 
-/// Returns an engine running a game whose renown is `renown`.
-fn running(renown: &Arc<RwLock<Renown>>) -> EngineCore<Game> {
-    let game = Game {
-        renown: Arc::clone(renown),
-        ..Game::default()
-    };
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(game, Runtime::new());
-    engine
-}
-
-/// Returns the game `engine` runs.
-fn world(engine: &mut EngineCore<Game>) -> &mut GameWorld {
-    engine.game_world_mut().expect("the engine runs")
-}
-
-/// Returns the rumours the engine keeps for the game.
-#[track_caller]
-fn rumours_of(engine: &EngineCore<Game>) -> Arc<RwLock<Rumours>> {
-    let rumours = engine.runtime().resources.get::<Arc<RwLock<Rumours>>>();
-    rumours.expect("the engine provides it").clone()
+/// Returns a game that provides `renown`, and leaves its rumours to the engine.
+fn game(renown: &Arc<RwLock<Renown>>) -> App {
+    let renown = Arc::clone(renown);
+    App::idle().providing(move |runtime| {
+        runtime.resources.insert(Arc::clone(&renown));
+    })
 }
 
 /// Returns the level the games are in: nothing in it.
@@ -144,21 +98,22 @@ fn holds_a_mod(save: &SceneFile) -> bool {
 #[test]
 fn the_sections_are_there_as_the_game_is_set_up() {
     let renown = renown_of(5);
-    let game = Game {
-        renown: Arc::clone(&renown),
-        ..Game::default()
-    };
-    let at_setup = Arc::clone(&game.at_setup);
-    let mut engine = EngineCore::<Game>::new();
 
-    engine.bootstrap(game, Runtime::new());
+    let (engine, seen) = boot_setting_up(game(&renown), Runtime::new(), |_, runtime| {
+        let renown = resource::<Arc<RwLock<Renown>>>(runtime);
+        let rumours = resource::<Arc<RwLock<Rumours>>>(runtime);
+        let seen = (
+            renown.read().expect("sound").clone(),
+            rumours.read().expect("sound").clone(),
+        );
+        seen
+    });
 
-    let seen = at_setup.lock().expect("sound").take();
-    assert_eq!(seen, Some((Renown::default(), Rumours::default())));
-    let booted = engine.runtime().resources.get::<Arc<RwLock<Renown>>>();
-    assert!(Arc::ptr_eq(booted.expect("it is there"), &renown));
+    assert_eq!(seen, (Renown::default(), Rumours::default()));
+    let booted = resource::<Arc<RwLock<Renown>>>(engine.runtime());
+    assert!(Arc::ptr_eq(&booted, &renown));
     assert_eq!(renown.read().expect("sound").points, 5, "as provided");
-    let rumours = rumours_of(&engine);
+    let rumours = resource::<Arc<RwLock<Rumours>>>(engine.runtime());
     assert_eq!(*rumours.read().expect("sound"), Rumours::default());
 }
 
@@ -166,19 +121,28 @@ fn the_sections_are_there_as_the_game_is_set_up() {
 #[test]
 fn a_section_the_app_provides_is_the_one_saved() {
     let renown = renown_of(5);
-    let mut engine = running(&renown);
+    let mut engine = boot(game(&renown), Runtime::new());
     let heard = vec!["the well is dry".to_owned()];
-    rumours_of(&engine).write().expect("sound").heard = heard.clone();
+    resource::<Arc<RwLock<Rumours>>>(engine.runtime())
+        .write()
+        .expect("sound")
+        .heard = heard.clone();
 
     let save = saved(world(&mut engine));
 
     let sections = SaveFile::read(&save).expect("it reads").sections;
     assert!([Renown::NAME, Rumours::NAME].map(|name| sections.contains_key(name)) == [true; 2]);
     let other = renown_of(1);
-    let mut again = running(&other);
+    let mut again = boot(game(&other), Runtime::new());
     load(world(&mut again), &save);
     assert_eq!(other.read().expect("sound").points, 5);
-    assert_eq!(rumours_of(&again).read().expect("sound").heard, heard);
+    assert_eq!(
+        resource::<Arc<RwLock<Rumours>>>(again.runtime())
+            .read()
+            .expect("sound")
+            .heard,
+        heard
+    );
 }
 
 /// **A new game starts its sections over**, and forgets what a save held of a section no build
@@ -186,16 +150,19 @@ fn a_section_the_app_provides_is_the_one_saved() {
 #[test]
 fn a_new_game_starts_its_sections_over() {
     let renown = renown_of(5);
-    let mut engine = running(&renown);
+    let mut engine = boot(game(&renown), Runtime::new());
     let save = with_a_mod(&saved(world(&mut engine)));
     load(world(&mut engine), &save);
-    rumours_of(&engine).write().expect("sound").heard = vec!["a rumour".to_owned()];
+    resource::<Arc<RwLock<Rumours>>>(engine.runtime())
+        .write()
+        .expect("sound")
+        .heard = vec!["a rumour".to_owned()];
     assert!(holds_a_mod(&saved(world(&mut engine))), "it was kept");
 
     world(&mut engine).reset_sections();
 
     assert_eq!(*renown.read().expect("sound"), Renown::default());
-    let rumours = rumours_of(&engine);
+    let rumours = resource::<Arc<RwLock<Rumours>>>(engine.runtime());
     assert_eq!(*rumours.read().expect("sound"), Rumours::default());
     assert!(!holds_a_mod(&saved(world(&mut engine))));
 }
@@ -203,7 +170,7 @@ fn a_new_game_starts_its_sections_over() {
 /// **A world no engine runs keeps the sections of its save as they are**, until they start over.
 #[test]
 fn a_world_no_engine_runs_keeps_the_sections_of_its_save() {
-    let mut engine = running(&renown_of(5));
+    let mut engine = boot(game(&renown_of(5)), Runtime::new());
     let save = with_a_mod(&saved(world(&mut engine)));
     let mut alone = GameWorld::new();
     load(&mut alone, &save);

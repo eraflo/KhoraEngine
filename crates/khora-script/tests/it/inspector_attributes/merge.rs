@@ -17,7 +17,8 @@
 //! Written beside the attributes the inspector reads, on the same fields, and carried to the
 //! component as the field's `merge`.
 
-use super::{build, declared, field, refused_at, HOSTS};
+use super::HOSTS;
+use crate::support::{build, declared, declared_field, refused_at};
 use khora_core::merge::MergeRule;
 
 /// The types a rule that computes applies to.
@@ -49,8 +50,8 @@ fn a_rule_is_carried_to_the_declared_field() {
         for (_, host, component) in HOSTS {
             let program = build(&host(&format!("[Merge({rule:?})] {written}")));
             let stats = declared(&program, component);
-            assert_eq!(field(stats, "held").merge, Some(rule), "{written}");
-            assert_eq!(field(stats, "other").merge, None, "{written}");
+            assert_eq!(declared_field(stats, "held").merge, Some(rule), "{written}");
+            assert_eq!(declared_field(stats, "other").merge, None, "{written}");
         }
     }
     // Beside the others, and it is none of the inspector's.
@@ -58,7 +59,7 @@ fn a_rule_is_carried_to_the_declared_field() {
     let program = build(&host(
         "[Range(0, 9)] [Merge(Relative)] [Tooltip(\"Coins\")] int held = 1;",
     ));
-    let held = field(declared(&program, component), "held");
+    let held = declared_field(declared(&program, component), "held");
     assert_eq!(held.merge, Some(MergeRule::Relative));
     assert!(held.hints.range.is_some() && held.hints.tooltip.is_some());
 }

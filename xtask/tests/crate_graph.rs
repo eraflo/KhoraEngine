@@ -58,6 +58,9 @@ const CLAD_TIERS: &[(&str, &[&str])] = &[
     ("khora-telemetry", &["khora-core"]),
     ("khora-infra", &["khora-core"]),
     ("khora-tool-ui", &["khora-core"]),
+    // The doubles the tests share; no crate lists it, a dev-dependency being
+    // no edge.
+    ("khora-testkit", &["khora-core"]),
     // middle
     (
         "khora-io",

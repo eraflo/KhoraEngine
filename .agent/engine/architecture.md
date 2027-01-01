@@ -58,6 +58,7 @@ The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, 
 | `khora-telemetry` | `TelemetryService`, metrics, monitors. |
 | `khora-infra` | Default backends: wgpu (`WgpuRenderSystem`, `OffscreenRenderSystem`, `WgpuDevice`, `WgpuPipelineSystem` + the `.wgsl` tree), winit, Rapier, CPAL + `DefaultMixBus`, Taffy, text (Parley + swash), monitors. |
 | `khora-tool-ui` | The tools' design system (editor and hub); never reached by the SDK. |
+| `khora-testkit` | The doubles the tests share (`FakeGpu`, `FakePipelines`); a dev-dependency only. |
 | `khora-io` | `AssetService`, decoders, VFS, packs (signed), the trust boundary (`trust/`), `SerializationService`, `SceneLoadHub`, `GameSaveHub`, the project script compiler. |
 | `khora-lanes` | One folder per family: its `LaneFamily`, its lanes, its `registration.rs`. |
 | `khora-agents` | `LaneAgent` (`lane_agent/`) and the boot that builds one per registration (`registered_agent.rs`). |

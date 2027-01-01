@@ -21,128 +21,15 @@
 //! not grow for a jump out of a loop, and the overdraft bound still covers the
 //! branches the new tests make.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{assert_survives_every_cut, build, cost_of, function, host_for, run, start};
 use khora_core::script::PendingBody;
 use khora_script::arena::Persisted;
 use khora_script::vm::{resume, ResumeTier, Suspension};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host, Machine, Program, Run, Value};
-
-/// A call costing far more than an instruction, so the stretch holding it is
-/// the program's costliest.
-#[ergon_fn(name = "ControlFlowWall", cost = 40)]
-fn control_flow_wall() -> i64 {
-    1
-}
-
-const SUBJECT: EntityId = EntityId {
-    index: 3,
-    generation: 1,
-};
+use khora_script::{Host, Run, Value};
 
 /// More fuel than any program here needs; a construct compiled into an
 /// endless loop runs out of it instead of hanging the suite.
 const CEILING: u64 = 1_000_000;
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
-
-/// A host for `entry`: a fresh instance of its behavior at its defaults, or a
-/// bare host for a free function.
-fn host_for(program: &Program, entry: &str) -> Host {
-    match entry.split_once('.') {
-        Some((behavior, _)) if program.layout(behavior).is_some() => Host::new()
-            .with_fields(fresh_store(program, behavior))
-            .for_entity(SUBJECT),
-        _ => Host::new(),
-    }
-}
-
-/// Runs `entry(args)` in one go; an `await` counts as elapsed.
-fn run(program: &Program, entry: &str, args: &[Value]) -> Value {
-    let mut host = host_for(program, entry);
-    let mut machine = Machine::new(program, entry, args).expect("the entry exists");
-    let mut spent = 0;
-    loop {
-        let (outcome, cost) = machine.run_counting(program, &mut host, CEILING);
-        spent += cost;
-        match outcome {
-            Run::Completed => return machine.result(),
-            Run::Suspended(Suspension::Awaiting) => host.awaiting = None,
-            Run::Suspended(Suspension::OutOfFuel) => {
-                assert!(
-                    spent < CEILING,
-                    "`{entry}` did not finish within {CEILING} fuel"
-                )
-            }
-            Run::Faulted(fault) => panic!("`{entry}` faulted: {fault:?}"),
-        }
-    }
-}
-
-/// What a run of `entry(args)` costs, uninterrupted.
-fn cost_of(program: &Program, entry: &str, args: &[Value]) -> u64 {
-    let mut host = host_for(program, entry);
-    let mut machine = Machine::new(program, entry, args).expect("the entry exists");
-    let mut spent = 0;
-    loop {
-        let (outcome, cost) = machine.run_counting(program, &mut host, CEILING);
-        spent += cost;
-        match outcome {
-            Run::Completed => return spent,
-            Run::Suspended(Suspension::Awaiting) => host.awaiting = None,
-            other => panic!("`{entry}` did not run cleanly: {other:?}"),
-        }
-    }
-}
-
-/// **The invariant the VM rests on.** For every slice from one to the whole
-/// run's cost, `entry(args)` is cut, each cut frozen and resumed exactly into
-/// the same program, and the result is the uninterrupted one.
-fn survives_every_cut(program: &Program, entry: &str, args: &[Value], expected: &Value) {
-    let cost = cost_of(program, entry, args);
-    for slice in 1..=cost.max(60) {
-        let mut host = host_for(program, entry);
-        let mut machine = Machine::new(program, entry, args).expect("the entry exists");
-        let mut cuts = 0;
-        loop {
-            match machine.run(program, &mut host, slice) {
-                Run::Completed => break,
-                Run::Suspended(Suspension::Awaiting) => host.awaiting = None,
-                Run::Suspended(Suspension::OutOfFuel) => {
-                    cuts += 1;
-                    assert!(cuts < 100_000, "slice {slice}: no progress");
-                    let frozen = machine
-                        .freeze(program, PendingBody::Update)
-                        .unwrap_or_else(|| panic!("slice {slice}: cut {cuts} did not freeze"));
-                    let (resumed, tier) = resume(&frozen, program.fingerprint(), program)
-                        .unwrap_or_else(|why| panic!("slice {slice}: abandoned {why:?}"));
-                    assert_eq!(tier, ResumeTier::Exact, "slice {slice}, cut {cuts}");
-                    machine = resumed;
-                }
-                Run::Faulted(fault) => panic!("slice {slice}, cut {cuts}: faulted {fault:?}"),
-            }
-        }
-        assert_eq!(
-            &machine.result(),
-            expected,
-            "`{entry}` diverged at a slice of {slice}"
-        );
-    }
-}
 
 // ─── `break` and `continue` where they are nested ───────────────────────────
 
@@ -189,7 +76,7 @@ fn continue_in_a_while_var_takes_the_next_value() {
 
     // `Next` yields 2, 1, 0, then null; 1 is skipped.
     assert_eq!(run(&program, "Counter.Drain", &[]), Value::Int(22));
-    survives_every_cut(&program, "Counter.Drain", &[], &Value::Int(22));
+    assert_survives_every_cut(&program, "Counter.Drain", &[], &Value::Int(22));
 }
 
 /// `break` and `continue` from inside `match` arms leave or restart the loop
@@ -222,7 +109,7 @@ fn break_and_continue_inside_match_arms_act_on_the_enclosing_loop() {
     // i = 1..7, skipping 3 and 6: 1 + 2 + 4 + 5 + 7 = 19, five turns of +100;
     // i = 8 breaks.
     assert_eq!(run(&program, "F", &[]), Value::Int(519));
-    survives_every_cut(&program, "F", &[], &Value::Int(519));
+    assert_survives_every_cut(&program, "F", &[], &Value::Int(519));
 }
 
 /// `break` and `continue` in the branches of an `if (var …)` inside a `for`:
@@ -251,7 +138,7 @@ fn break_and_continue_inside_an_if_var_act_on_the_enclosing_loop() {
 
     // Odd i in 1..=9: 25, five of them; i = 11 breaks.
     assert_eq!(run(&program, "F", &[]), Value::Int(5025));
-    survives_every_cut(&program, "F", &[], &Value::Int(5025));
+    assert_survives_every_cut(&program, "F", &[], &Value::Int(5025));
 }
 
 /// **The innermost loop only.** A `break` in a `for` inside a `match` arm
@@ -290,7 +177,7 @@ fn a_break_leaves_only_the_innermost_loop_through_arms_and_narrowings() {
 
     // v = 3, 2, 1, 0: the for counts 3, skip, 1, 0; three turns of +100.
     assert_eq!(run(&program, "Counter.Drain", &[]), Value::Int(304));
-    survives_every_cut(&program, "Counter.Drain", &[], &Value::Int(304));
+    assert_survives_every_cut(&program, "Counter.Drain", &[], &Value::Int(304));
 }
 
 /// **A body suspended at an `await` still breaks out.** The loop awaits every
@@ -314,7 +201,7 @@ fn a_loop_suspended_at_an_await_breaks_after_it_resumes() {
     );
 
     let mut host = host_for(&program, "Guard.Attack");
-    let mut machine = Machine::new(&program, "Guard.Attack", &[]).expect("Attack");
+    let mut machine = start(&program, "Guard.Attack", &[]);
     let mut awaits = 0;
     loop {
         match machine.run(&program, &mut host, CEILING) {
@@ -391,7 +278,7 @@ fn an_if_var_chain_takes_the_first_present_value() {
     ];
     for (args, expected) in cases {
         assert_eq!(run(&program, "F", &args), Value::Int(expected), "{args:?}");
-        survives_every_cut(&program, "F", &args, &Value::Int(expected));
+        assert_survives_every_cut(&program, "F", &args, &Value::Int(expected));
     }
 }
 
@@ -470,18 +357,10 @@ fn a_match_in_a_loop_tests_each_turns_subject() {
 
     // Halves of 0, 2, 4, 6: 0 + 1 + 2 + 3 = 6; four misses.
     assert_eq!(run(&program, "F", &[]), Value::Int(64));
-    survives_every_cut(&program, "F", &[], &Value::Int(64));
+    assert_survives_every_cut(&program, "F", &[], &Value::Int(64));
 }
 
 // ─── Frames and stretches ───────────────────────────────────────────────────
-
-/// The frame size `F` compiled to.
-fn frame_of(program: &Program, name: &str) -> usize {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .registers
-}
 
 /// **A jump out of a loop holds nothing.** The same loops with a `break` or a
 /// `continue` where an empty block was — once, ten times, and from inside a
@@ -519,13 +398,13 @@ fn break_leaves_no_temporary_live() {
     let with_continue = build(&shape("continue;"));
 
     assert_eq!(
-        frame_of(&with_break, "F"),
-        frame_of(&without, "F"),
+        function(&with_break, "F").registers,
+        function(&without, "F").registers,
         "a `break` grew the frame"
     );
     assert_eq!(
-        frame_of(&with_continue, "F"),
-        frame_of(&without, "F"),
+        function(&with_continue, "F").registers,
+        function(&without, "F").registers,
         "a `continue` grew the frame"
     );
 }
@@ -549,8 +428,8 @@ fn the_overdraft_bound_covers_match_and_while_var() {
              int total = 0;
              for (int i = 0; i < 4; i = i + 1) {
                  match (Maybe(i)) {
-                     int x => { total = total + x * ControlFlowWall() + ControlFlowWall(); }
-                     null => { total = total + ControlFlowWall(); }
+                     int x => { total = total + x * Wall() + Wall(); }
+                     null => { total = total + Wall(); }
                  }
                  if (var y = Maybe(i + 1)) { total = total + y; } else { continue; }
                  if (total > 1000) { break; }
@@ -558,7 +437,7 @@ fn the_overdraft_bound_covers_match_and_while_var() {
              int k = 0;
              while (var z = Below(k)) {
                  k = k + 1;
-                 total = total + z + ControlFlowWall();
+                 total = total + z + Wall();
              }
              return total;
          }",
@@ -572,7 +451,7 @@ fn the_overdraft_bound_covers_match_and_while_var() {
     assert!(longest < cost, "a stretch is acyclic: {longest} of {cost}");
 
     for slice in 1..=cost {
-        let mut machine = Machine::new(&program, "F", &[]).expect("F exists");
+        let mut machine = start(&program, "F", &[]);
         let mut host = Host::new();
         let mut total = 0;
         loop {
@@ -594,13 +473,6 @@ fn the_overdraft_bound_covers_match_and_while_var() {
 }
 
 // ─── Fingerprints ───────────────────────────────────────────────────────────
-
-fn fingerprint_of(program: &Program, name: &str) -> u64 {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
-        .fingerprint
-}
 
 /// **What a presence test names, not where it sits.** A function testing
 /// optionals — `if (var …)`, `while (var …)`, `match` — keeps its fingerprint
@@ -629,8 +501,8 @@ fn jump_if_null_is_fingerprinted_by_what_it_names() {
     ));
     assert_ne!(original.index_of("G"), moved.index_of("G"), "the premise");
     assert_eq!(
-        fingerprint_of(&original, "F"),
-        fingerprint_of(&moved, "F"),
+        function(&original, "F").fingerprint,
+        function(&moved, "F").fingerprint,
         "the same tests, laid out elsewhere, are the same fingerprint"
     );
 
@@ -662,8 +534,8 @@ fn jump_if_null_is_fingerprinted_by_what_it_names() {
     ];
     for (what, edited) in pairs {
         assert_ne!(
-            fingerprint_of(&reference, "F"),
-            fingerprint_of(&edited, "F"),
+            function(&reference, "F").fingerprint,
+            function(&edited, "F").fingerprint,
             "{what} changed, and the fingerprint did not"
         );
     }

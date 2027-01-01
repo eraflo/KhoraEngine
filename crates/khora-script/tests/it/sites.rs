@@ -18,31 +18,14 @@
 //! so inserting, deleting or editing an unrelated statement leaves a site's
 //! name alone, and a frame frozen there can be found again in edited code.
 
+use crate::support::{build, function, start_member};
 use std::collections::BTreeSet;
 
 use khora_core::script::{FrozenValue, PendingBody};
 use khora_script::arena::PersistentStore;
 use khora_script::dispatch::handler_name;
 use khora_script::vm::{Site, SiteKind, Suspension};
-use khora_script::{
-    check, compile, lex, parse, Function, Host, Instruction, Machine, Program, Run, Value,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use khora_script::{Function, Host, Instruction, Machine, Program, Run, Value};
 
 /// A behavior `Guard` with one `int fired` and `member`.
 fn guard(member: &str) -> Program {
@@ -52,12 +35,6 @@ fn guard(member: &str) -> Program {
              {member}
          }}"
     ))
-}
-
-fn function<'a>(program: &'a Program, name: &str) -> &'a Function {
-    program
-        .function(name)
-        .unwrap_or_else(|| panic!("`{name}` is a function of the program"))
 }
 
 /// The sites of `kind`'s variant, in program-counter order.
@@ -587,9 +564,7 @@ fn aimer_stopped() -> (Program, Machine, khora_core::script::FrozenMachine) {
     let program = build(AIMER);
     let layout = program.layout("Guard").expect("the behavior has a layout");
     let mut host = Host::new().with_fields(PersistentStore::with_slots(layout.slot_count()));
-    let aim = khora_script::dispatch::resolve_member(&program, "Guard", "Aim", &host)
-        .expect("the member exists");
-    let mut machine = Machine::new(&program, &aim, &[Value::Int(7)]).expect("entry exists");
+    let mut machine = start_member(&program, "Guard", "Aim", &[Value::Int(7)], &host);
     assert_eq!(
         machine.run(&program, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)

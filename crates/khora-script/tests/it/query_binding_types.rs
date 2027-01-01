@@ -15,7 +15,7 @@
 //! A query binding's type is `Entity`, a component or a component made
 //! optional; any other is refused naming the type as written.
 
-use khora_script::{compile_module, MemoryLoader, ENGINE_COMPONENTS_MODULE};
+use crate::support::{compile_with_engine, errors, importing_engine, listed, refused_with_engine};
 
 const ENGINE: &str = "
 component Health { int current; int max; }
@@ -30,27 +30,12 @@ fn a_binding_of_an_array_type_is_refused_naming_its_type() {
         "behavior Census { void Update(float dt) { foreach (Health h, Health[] hs) { } } }",
         "system Sweep { void Update(float dt) { foreach (Health h, Health[] hs) { } } }",
     ] {
-        let loader = MemoryLoader::new()
-            .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-            .with(
-                "main.erg",
-                format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}"),
-            );
-        let result = compile_module(&loader, "main.erg");
-        assert!(!result.succeeded(), "refused:\n{main}");
-        let messages: Vec<&str> = result
-            .diagnostics
-            .iter()
-            .filter(|d| d.is_error())
-            .map(|d| d.message.as_str())
-            .collect();
+        refused_with_engine(ENGINE, main, &["Health[]"]);
+        let outcome = compile_with_engine(ENGINE, main, &[]);
+        let found = listed(&importing_engine(main), errors(&outcome));
         assert!(
-            messages.iter().any(|message| message.contains("Health[]")),
-            "the refusal names `Health[]`: {messages:?}"
-        );
-        assert!(
-            messages.iter().all(|message| !message.contains("`this`")),
-            "no refusal speaks of `this`, which was never written: {messages:?}"
+            found.iter().all(|error| !error.contains("`this`")),
+            "no refusal speaks of `this`, which was never written: {found:?}"
         );
     }
 }

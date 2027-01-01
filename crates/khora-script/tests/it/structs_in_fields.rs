@@ -21,91 +21,16 @@
 //! — after the right-hand side, so a write another body made to the field
 //! while this one waited survives.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::arena::Object;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Suspension, Value};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host};
-
-/// Text no literal below spells, so a string holding it was built running.
-#[ergon_fn(name = "StructFieldTail")]
-fn struct_field_tail() -> String {
-    "bcd".to_owned()
-}
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Puts other objects at the first indices of the arena.
-fn occupy(host: &mut Host) {
-    for n in 0..4 {
-        host.arena
-            .alloc(Object::Array(vec![Value::Int(-1); n + 1]))
-            .expect("the arena has room");
-        host.arena
-            .alloc(Object::Str("other".to_owned()))
-            .expect("the arena has room");
-    }
-}
-
-/// Ends the frame as the lane does and fills the next one with other objects.
-fn next_frame(host: &mut Host) {
-    host.awaiting = None;
-    host.end_frame();
-    occupy(host);
-}
-
-/// Runs to the end, a frame per suspension.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => next_frame(host),
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-/// A fresh guard, created as the engine creates one.
-fn instance(program: &Program) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT)
-}
-
-fn machine_for(program: &Program, member: &str, host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, &[]).expect("the member exists")
-}
-
-fn call(program: &Program, member: &str, host: &mut Host) -> Result<Value, Fault> {
-    let mut machine = machine_for(program, member, host);
-    finish(&mut machine, program, host)
-}
+use crate::support::{build, call, finish, instance, next_frame, start_member};
+use khora_script::vm::{Program, Run, Suspension, Value};
+use khora_script::Host;
 
 /// Calls each `(member, expected)` on the guard, naming each that differs.
 fn expect_calls(program: &Program, host: &mut Host, cases: &[(&str, Value)], when: &str) {
     let wrong: Vec<String> = cases
         .iter()
         .filter_map(|(member, wanted)| {
-            let got = call(program, member, host);
+            let got = call(program, "Guard", member, &[], host);
             (got.as_ref() != Ok(wanted))
                 .then(|| format!("{when}, `{member}`: expected {wanted:?}, got {got:?}"))
         })
@@ -136,7 +61,7 @@ fn a_struct_in_a_field_survives_frames() {
                Outer nest = Outer {{ inner: Inner {{ value: 1 }}, count: 2 }};
                Route route = Route {{ points: [Point {{ x: 1.0 }}, Point {{ x: 2.0 }}] }};
                Tagged tag = Tagged {{ label: "a", xs: [1, 2] }};
-               void Label() {{ tag.label = "a" + StructFieldTail(); }}
+               void Label() {{ tag.label = "a" + TextTail(); }}
                int Value() {{ return loot.value; }}
                int Nest() {{ return nest.inner.value * 10 + nest.count; }}
                float Second() {{ return route.points[1].x; }}
@@ -147,8 +72,8 @@ fn a_struct_in_a_field_survives_frames() {
                int Probe() {{ Inner mine = loot; mine.value = 99; return loot.value; }}
            }}"#
     ));
-    let mut host = instance(&program);
-    call(&program, "Label", &mut host).expect("the label is built");
+    let mut host = instance(&program, "Guard");
+    call(&program, "Guard", "Label", &[], &mut host).expect("the label is built");
     next_frame(&mut host);
     expect_calls(
         &program,
@@ -162,7 +87,7 @@ fn a_struct_in_a_field_survives_frames() {
         "as initialised",
     );
 
-    call(&program, "Write", &mut host).expect("the writes run");
+    call(&program, "Guard", "Write", &[], &mut host).expect("the writes run");
     next_frame(&mut host);
     expect_calls(
         &program,
@@ -177,7 +102,7 @@ fn a_struct_in_a_field_survives_frames() {
         "after writes through the fields",
     );
 
-    call(&program, "Replace", &mut host).expect("the assignment runs");
+    call(&program, "Guard", "Replace", &[], &mut host).expect("the assignment runs");
     next_frame(&mut host);
     expect_calls(
         &program,
@@ -222,11 +147,14 @@ fn a_state_entered_with_a_struct_holds_it() {
              }}
          }}"
     ));
-    let mut host = instance(&program);
-    assert_eq!(call(&program, "Spot", &mut host), Ok(Value::Int(9)));
+    let mut host = instance(&program, "Guard");
+    assert_eq!(
+        call(&program, "Guard", "Spot", &[], &mut host),
+        Ok(Value::Int(9))
+    );
     next_frame(&mut host);
     assert_eq!(
-        call(&program, "First", &mut host),
+        call(&program, "Guard", "First", &[], &mut host),
         Ok(Value::Int(4)),
         "the state's datum is the struct as it was entered with"
     );
@@ -266,15 +194,15 @@ fn a_struct_field_written_during_the_right_hand_side_keeps_that_write() {
         ),
     ];
     for (member, after) in cases {
-        let mut host = instance(&program);
-        let mut machine = machine_for(&program, member, &host);
+        let mut host = instance(&program, "Guard");
+        let mut machine = start_member(&program, "Guard", member, &[], &host);
         assert_eq!(
             machine.run(&program, &mut host, u64::MAX),
             Run::Suspended(Suspension::Awaiting),
             "`{member}`: the premise, stopped inside the right-hand side"
         );
         next_frame(&mut host);
-        call(&program, "Poke", &mut host).expect("the other write runs");
+        call(&program, "Guard", "Poke", &[], &mut host).expect("the other write runs");
         next_frame(&mut host);
 
         finish(&mut machine, &program, &mut host).expect("the write finishes");

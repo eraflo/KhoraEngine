@@ -23,21 +23,15 @@
 //! a value its field does not take. Its state companion stays unnameable
 //! (`behavior_components.rs`).
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use crate::support::{
+    build, compile_modules, compile_source, program_of, projected, queued, record, refusals,
+    refused_saying, run_on, said, seeing, underlined, SUBJECT,
+};
 
 use khora_core::ecs::entity::EntityId;
-use khora_core::script::{
-    ColumnSnapshot, ComponentName, ComponentProjection, FrameComponents, ProjectedComponent,
-    ScriptValue, WorldCommand,
-};
-use khora_script::vm::{Machine, Program, Run, Value};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, Host, MemoryLoader};
-
-const SUBJECT: EntityId = EntityId {
-    index: 4,
-    generation: 1,
-};
+use khora_core::script::{ComponentName, ScriptValue, WorldCommand};
+use khora_script::vm::{Program, Value};
+use khora_script::Host;
 
 const OTHER: EntityId = EntityId {
     index: 9,
@@ -50,129 +44,19 @@ const GUARD: &str = "behavior Guard {
     int armor = 2;
 }";
 
-/// `main.erg` compiled beside `others`.
-fn compile_with(main: &str, others: &[(&str, &str)]) -> CompileOutcome {
-    let mut loader = MemoryLoader::new().with("main.erg", main);
-    for &(path, source) in others {
-        loader = loader.with(path, source);
-    }
-    compile_module(&loader, "main.erg")
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn build_with(main: &str, others: &[(&str, &str)]) -> Program {
-    let result = compile_with(main, others);
-    let errors: Vec<String> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    result.program.expect("a program with no errors")
-}
-
-fn build(main: &str) -> Program {
-    build_with(main, &[])
-}
-
-/// The errors of `main`; panics when it compiles.
-fn refusals(main: &str) -> Vec<Diagnostic> {
-    let result = compile_with(main, &[]);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{main}"
-    );
-    result
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-/// The refusal of `main` saying `fragment`.
-fn refused_saying(main: &str, fragment: &str) -> Diagnostic {
-    let found = refusals(main);
-    found
-        .iter()
-        .find(|d| said(d).contains(fragment))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal saying {fragment:?}; got {:?}",
-                found.iter().map(said).collect::<Vec<_>>()
-            )
-        })
-}
-
-/// What `diagnostic` underlines in `source`.
-fn underlined<'s>(source: &'s str, diagnostic: &Diagnostic) -> &'s str {
-    &source[diagnostic.span.start as usize..diagnostic.span.end as usize]
-}
-
-/// What `function` queued, run whole as the subject's.
-fn queued(program: &Program, function: &str, args: &[Value]) -> Vec<WorldCommand> {
-    let mut host = Host::new().for_entity(SUBJECT);
-    let mut machine = Machine::new(program, function, args).expect("the function exists");
-    assert_eq!(machine.run(program, &mut host, u64::MAX), Run::Completed);
-    host.commands.as_slice().to_vec()
-}
-
-fn patch(fields: &[(&str, ScriptValue)]) -> ScriptValue {
-    ScriptValue::Struct(
-        fields
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
-/// A column of rows already converted.
-struct Rows(Vec<ScriptValue>);
-
-impl ColumnSnapshot for Rows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn read(&self, row: usize) -> ScriptValue {
-        self.0[row].clone()
-    }
-}
-
-/// What the flow would project of `Guard`: `OTHER` runs it, with `health`
-/// 4.5 and `armor` 7; `SUBJECT` does not.
-fn projection() -> ComponentProjection {
-    let row = patch(&[
-        ("health", ScriptValue::Float(4.5)),
-        ("armor", ScriptValue::Int(7)),
-    ]);
-    let index: HashMap<EntityId, (u32, u32)> = [(OTHER, (0, 0))].into_iter().collect();
-    ComponentProjection::new(vec![ProjectedComponent::new(
-        ComponentName::new("Guard"),
-        vec![Box::new(Rows(vec![row]))],
-        index,
-        Some(patch(&[
-            ("health", ScriptValue::Float(10.0)),
-            ("armor", ScriptValue::Int(2)),
-        ])),
-    )])
-}
-
-/// Runs `function` whole over the projection, returning its result.
+/// Runs `function` whole for the subject and returns its result, in a world
+/// where `OTHER` runs a `Guard` with `health` 4.5 and `armor` 7, and the
+/// subject does not.
 fn run(program: &Program, function: &str, args: &[Value]) -> Value {
-    let mut host = Host::new().for_entity(SUBJECT);
-    host.components = FrameComponents::new(Arc::new(projection()));
-    let mut machine = Machine::new(program, function, args).expect("the function exists");
-    let outcome = machine.run(program, &mut host, u64::MAX);
-    assert_eq!(outcome, Run::Completed, "`{function}` completes");
-    machine.result()
+    let guard = |health: f32, armor: i64| {
+        record(&[
+            ("health", ScriptValue::Float(health)),
+            ("armor", ScriptValue::Int(armor)),
+        ])
+    };
+    let guards = projected("Guard", &[(OTHER, guard(4.5, 7))], guard(10.0, 2));
+    let mut host = seeing(Host::new().for_entity(SUBJECT), vec![guards]);
+    run_on(&mut host, program, function, args)
 }
 
 // ─── Writing another behavior ───────────────────────────────────────────────
@@ -192,7 +76,7 @@ fn a_set_of_a_behavior_component_queues_its_patch_with_ints_widened_to_floats() 
         vec![WorldCommand::SetComponent {
             entity: OTHER,
             component: ComponentName::new("Guard"),
-            value: patch(&[("health", ScriptValue::Float(3.0))]),
+            value: record(&[("health", ScriptValue::Float(3.0))]),
         }]
     );
 }
@@ -212,24 +96,34 @@ fn another_behavior_sets_a_behavior_component_through_an_entity() {
         vec![WorldCommand::SetComponent {
             entity: OTHER,
             component: ComponentName::new("Guard"),
-            value: patch(&[
+            value: record(&[
                 ("armor", ScriptValue::Int(5)),
                 ("health", ScriptValue::Float(1.5)),
             ]),
         }]
     );
 
-    let imported = build_with(
+    let imported = program_of(
         "import \"ai/guard.erg\";
          fn void Heal(Entity e) { e.Set(Guard { health: 3 }); }",
-        &[("ai/guard.erg", GUARD)],
+        compile_modules(
+            &[
+                (
+                    "main.erg",
+                    "import \"ai/guard.erg\";
+         fn void Heal(Entity e) { e.Set(Guard { health: 3 }); }",
+                ),
+                ("ai/guard.erg", GUARD),
+            ],
+            "main.erg",
+        ),
     );
     assert_eq!(
         queued(&imported, "Heal", &[Value::Entity(OTHER)]),
         vec![WorldCommand::SetComponent {
             entity: OTHER,
             component: ComponentName::new("Guard"),
-            value: patch(&[("health", ScriptValue::Float(3.0))]),
+            value: record(&[("health", ScriptValue::Float(3.0))]),
         }]
     );
 }
@@ -250,7 +144,7 @@ fn a_behavior_sets_another_behavior_on_its_own_entity() {
         vec![WorldCommand::SetComponent {
             entity: SUBJECT,
             component: ComponentName::new("Guard"),
-            value: patch(&[("armor", ScriptValue::Int(9))]),
+            value: record(&[("armor", ScriptValue::Int(9))]),
         }]
     );
 }
@@ -354,7 +248,7 @@ fn a_behavior_setting_its_own_component_is_refused_pointing_to_field_assignment(
         float health = 10;
         void Hurt() { this.Set(Guard { health: 3 }); }
     }";
-    let found = refusals(main);
+    let found = refusals(main, &compile_source(main));
     let refusal = found
         .iter()
         .find(|d| said(d).contains("Guard"))
@@ -389,7 +283,7 @@ fn a_set_of_a_field_a_behavior_does_not_have_is_refused() {
     refused_saying(
         "behavior Guard { float health = 10; }
          fn void F(Entity e) { e.Set(Guard { mana: 3 }); }",
-        "`Guard` has no field `mana`",
+        &["`Guard` has no field `mana`"],
     );
 }
 
@@ -400,6 +294,10 @@ fn a_set_of_a_value_a_behavior_field_does_not_take_is_refused() {
     let found = refusals(
         "behavior Guard { float health = 10; }
          fn void F(Entity e) { e.Set(Guard { health: true }); }",
+        &compile_source(
+            "behavior Guard { float health = 10; }
+         fn void F(Entity e) { e.Set(Guard { health: true }); }",
+        ),
     );
     assert!(
         found

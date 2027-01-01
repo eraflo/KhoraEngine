@@ -36,6 +36,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 winresource = "0.1"
 
 [dev-dependencies]
+khora-testkit = { path = "../khora-testkit" }
 # A new script's template must compile. A dev-dependency, so the shipped
 # editor still links nothing of the language.
 khora-script = { path = "../khora-script" }

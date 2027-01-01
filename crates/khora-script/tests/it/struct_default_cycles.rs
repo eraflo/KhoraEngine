@@ -18,55 +18,30 @@
 //! default needs it again — through an array literal too, and whether or not
 //! the struct is ever built. A field written `null` ends the chain.
 
-use khora_script::vm::{Machine, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-fn checked(source: &str) -> Result<khora_script::vm::Program, String> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let result = check(&parsed.module);
-    if result.has_errors() {
-        return Err(format!("{:?}", result.diagnostics));
-    }
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    Ok(compiled.program)
-}
-
-fn run_g(source: &str) -> Value {
-    let program = checked(source).expect("accepted");
-    let mut machine = Machine::new(&program, "G", &[]).expect("`G` exists");
-    match machine.run(&program, &mut Host::new(), u64::MAX) {
-        Run::Completed => machine.result(),
-        other => panic!("`G` ran to {other:?}"),
-    }
-}
+use crate::support::{assert_all_refused, build, run};
+use khora_script::vm::Value;
 
 #[test]
 fn a_default_building_itself_through_an_array_is_refused() {
-    let result = checked(
-        "struct A { int v; A[] xs = [A { v: 1 }]; }
-         fn int G() { A a = A { v: 2 }; return a.v; }",
-    );
-    assert!(result.is_err(), "accepted");
+    assert_all_refused(&["struct A { int v; A[] xs = [A { v: 1 }]; }
+         fn int G() { A a = A { v: 2 }; return a.v; }"]);
 }
 
 #[test]
 fn a_cycle_in_a_struct_never_built_is_refused() {
-    let result = checked(
-        "struct A { int v; A? next = A { v: 1 }; }
-         fn int G() { return 1; }",
-    );
-    assert!(result.is_err(), "accepted");
+    assert_all_refused(&["struct A { int v; A? next = A { v: 1 }; }
+         fn int G() { return 1; }"]);
 }
 
 #[test]
 fn a_self_reference_ended_by_null_is_accepted() {
-    let value = run_g(
-        "struct A { int v; A? next = A { v: 1, next: null }; }
+    let value = run(
+        &build(
+            "struct A { int v; A? next = A { v: 1, next: null }; }
          fn int G() { A a = A { v: 2 }; return a.v * 10 + (a.next?.v ?? 0); }",
+        ),
+        "G",
+        &[],
     );
     assert_eq!(value, Value::Int(21));
 }

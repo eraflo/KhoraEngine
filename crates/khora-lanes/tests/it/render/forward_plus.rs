@@ -17,7 +17,10 @@
 //! the target's grid, regrown — and the old ones freed — when a larger
 //! target needs more tiles.
 
-use super::fixtures::{sized, GpuKind, Made, Renderer, Scene, Which};
+use khora_core::renderer::api::command::CommandBufferId;
+use khora_testkit::{Event, GpuKind, Made};
+
+use super::fixtures::{sized, Renderer, Scene, Which};
 
 /// The lights each tile's list holds, and the bytes of one light index.
 const LIGHTS_PER_TILE: u64 = 128;
@@ -27,24 +30,18 @@ const INDEX_BYTES: u64 = 4;
 fn index_lists(renderer: &Renderer) -> Vec<Made> {
     renderer
         .device
-        .lane_made_of(GpuKind::Buffer)
+        .made_of(GpuKind::Buffer)
         .into_iter()
         .filter(|made| made.label.contains("Light Index"))
         .collect()
 }
 
 /// The workgroups dispatched by the frame whose scene pass is `buffer`.
-fn dispatched_into(
-    renderer: &Renderer,
-    buffer: khora_core::renderer::api::command::CommandBufferId,
-) -> Vec<(u32, u32, u32)> {
-    renderer
-        .device
-        .lane_dispatches()
-        .into_iter()
-        .filter(|dispatch| dispatch.buffer == buffer)
-        .map(|dispatch| dispatch.workgroups)
-        .collect()
+fn dispatched_into(renderer: &Renderer, buffer: CommandBufferId) -> Vec<(u32, u32, u32)> {
+    renderer.device.pick(|event| match event {
+        Event::Dispatched(into, workgroups) if *into == buffer => Some(*workgroups),
+        _ => None,
+    })
 }
 
 /// **Forward+ culls one workgroup per tile of its target**, in the scene
@@ -84,7 +81,7 @@ fn forward_plus_regrows_its_light_lists_for_a_larger_target() {
         .recorded();
     let first = index_lists(&renderer);
     assert_eq!(first.len(), 1, "one index list: {first:?}");
-    assert_eq!(first[0].size, 64 * 48 * LIGHTS_PER_TILE * INDEX_BYTES);
+    assert_eq!(first[0].size(), 64 * 48 * LIGHTS_PER_TILE * INDEX_BYTES);
 
     renderer
         .record(&scene().into_target(sized(640, 480)))
@@ -100,7 +97,7 @@ fn forward_plus_regrows_its_light_lists_for_a_larger_target() {
         .recorded();
     let lists = index_lists(&renderer);
     assert_eq!(lists.len(), 2, "a larger grid regrows: {lists:?}");
-    assert_eq!(lists[1].size, 120 * 68 * LIGHTS_PER_TILE * INDEX_BYTES);
+    assert_eq!(lists[1].size(), 120 * 68 * LIGHTS_PER_TILE * INDEX_BYTES);
     assert!(
         renderer.device.is_destroyed(GpuKind::Buffer, first[0].id),
         "the outgrown list is freed"

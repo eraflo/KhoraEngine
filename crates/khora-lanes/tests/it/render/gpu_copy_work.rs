@@ -48,8 +48,8 @@ use khora_data::residency::{
 };
 use khora_lanes::loading::LOADING;
 use khora_lanes::render::GpuCopyWork;
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind};
 
-use super::fixtures::{GpuKind, LedgerPipelines, RenderLedger};
 use crate::loading::{decoded_uuids, landed, paced, run, rush, uuid, Filed};
 
 /// The sampler the runtime shares as its linear repeating one.
@@ -213,7 +213,7 @@ struct Forged {
     filed: Filed,
     store: AssetStore,
     reserve: Reserve,
-    device: Arc<RenderLedger>,
+    device: FakeGpu,
     world: World,
 }
 
@@ -224,10 +224,10 @@ impl Forged {
         let runtime = &mut forged.filed.runtime;
         runtime
             .backends
-            .insert(Arc::clone(&forged.device) as Arc<dyn GraphicsDevice>);
+            .insert(Arc::new(forged.device.clone()) as Arc<dyn GraphicsDevice>);
         runtime
             .resources
-            .insert(Arc::new(LedgerPipelines::default()) as Arc<dyn PipelineSystem>);
+            .insert(Arc::new(FakePipelines::default()) as Arc<dyn PipelineSystem>);
         runtime.resources.insert(SharedSamplers {
             linear_repeat: LINEAR_REPEAT,
         });
@@ -248,7 +248,7 @@ impl Forged {
             filed,
             store,
             reserve,
-            device: Arc::new(RenderLedger::default()),
+            device: FakeGpu::new(),
             world: World::new(),
         }
     }
@@ -410,7 +410,7 @@ fn a_gpu_copy_is_made_by_the_kind_the_render_domain_registers() {
     assert!(forged.has_gpu_mesh(plane), "the mesh copy lands");
     let buffers: Vec<String> = forged
         .device
-        .lane_made_of(GpuKind::Buffer)
+        .made_of(GpuKind::Buffer)
         .into_iter()
         .map(|made| made.label)
         .collect();

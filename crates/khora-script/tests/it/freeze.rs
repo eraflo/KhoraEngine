@@ -20,16 +20,13 @@
 //! as the original would — and a frozen machine that does not fit the program
 //! it is thawed into must be refused, never run and never a panic.
 
-use crate::support::fresh_store;
+use crate::support::{build, finish, instance, occupied_host, start, SUBJECT};
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{FrozenMachine, FrozenValue, PendingBody};
-use khora_script::arena::{Object, Persisted};
+use khora_script::arena::Persisted;
 use khora_script::dispatch::resolve_member;
 use khora_script::vm::{resolve_str, Fault, StrError, StrRef};
-use khora_script::{
-    check, compile, lex, parse, Function, Host, Instruction, Machine, Program, Run, Suspension,
-    Value,
-};
+use khora_script::{Function, Host, Instruction, Machine, Program, Run, Suspension, Value};
 
 // ─── Programs ───────────────────────────────────────────────────────────────
 
@@ -204,41 +201,12 @@ fn pausing_joined() -> Program {
     }
 }
 
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs `machine` until it stops, and says why.
-fn run_until_stopped(machine: &mut Machine, program: &Program, host: &mut Host) -> Run {
-    machine.run(program, host, u64::MAX)
-}
-
-/// Resumes `machine` until it completes, treating every `await` as elapsed.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Value {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return machine.result(),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
 /// [`pausing_call`] stopped at its yield, two calls deep.
 fn stopped_inside_the_call() -> (Program, Machine) {
     let program = pausing_call();
-    let mut machine = Machine::new(&program, "Main", &[]).expect("entry exists");
+    let mut machine = start(&program, "Main", &[]);
     assert_eq!(
-        run_until_stopped(&mut machine, &program, &mut Host::new()),
+        machine.run(&program, &mut Host::new(), u64::MAX),
         Run::Suspended(Suspension::Awaiting)
     );
     assert_eq!(machine.depth(), 2, "stopped inside `Double`");
@@ -306,11 +274,11 @@ fn a_thawed_machine_finishes_as_the_original_does() {
     let mut thawed = Machine::thaw(&frozen, &program).expect("thaws");
 
     assert_eq!(
-        finish(&mut original, &program, &mut Host::new()),
+        finish(&mut original, &program, &mut Host::new()).unwrap(),
         Value::Int(42)
     );
     assert_eq!(
-        finish(&mut thawed, &program, &mut Host::new()),
+        finish(&mut thawed, &program, &mut Host::new()).unwrap(),
         Value::Int(42)
     );
 }
@@ -330,7 +298,7 @@ fn freezing_at_every_fuel_cut_changes_nothing() {
     );
 
     for slice in 1..=12u64 {
-        let mut machine = Machine::new(&program, "F", &[]).expect("entry exists");
+        let mut machine = start(&program, "F", &[]);
         let mut host = Host::new();
         let mut cuts = 0;
         loop {
@@ -404,7 +372,7 @@ fn a_thawed_frame_finds_its_function_by_name_not_by_position() {
     let mut thawed = Machine::thaw(&frozen, &reordered).expect("both functions are there");
 
     assert_eq!(
-        finish(&mut thawed, &reordered, &mut Host::new()),
+        finish(&mut thawed, &reordered, &mut Host::new()).unwrap(),
         Value::Int(42)
     );
 }
@@ -425,9 +393,9 @@ fn thawing_into_a_program_without_the_function_gives_none() {
 #[test]
 fn a_literal_register_round_trips_to_the_same_text() {
     let program = pausing_literal(&["hello"], 0);
-    let mut machine = Machine::new(&program, "Say", &[]).expect("entry exists");
+    let mut machine = start(&program, "Say", &[]);
     assert_eq!(
-        run_until_stopped(&mut machine, &program, &mut Host::new()),
+        machine.run(&program, &mut Host::new(), u64::MAX),
         Run::Suspended(Suspension::Awaiting)
     );
 
@@ -455,8 +423,8 @@ fn a_literal_register_round_trips_to_the_same_text() {
 #[test]
 fn a_literal_the_program_lacks_does_not_thaw() {
     let program = pausing_literal(&["hello"], 0);
-    let mut machine = Machine::new(&program, "Say", &[]).expect("entry exists");
-    run_until_stopped(&mut machine, &program, &mut Host::new());
+    let mut machine = start(&program, "Say", &[]);
+    machine.run(&program, &mut Host::new(), u64::MAX);
     let frozen = machine
         .freeze(&program, PendingBody::Sequence)
         .expect("freezes");
@@ -481,28 +449,16 @@ fn a_literal_outside_the_table_does_not_freeze() {
     assert_eq!(Value::Str(StrRef::Const(9)).freeze(&program), None);
 }
 
-/// Other text at the first indices of a fresh arena, so a reference that
-/// outlived its frame would find something to misread.
-fn busy_host() -> Host {
-    let mut busy = Host::new();
-    for text in ["someone", "else's", "text"] {
-        busy.arena
-            .alloc(Object::Str(text.to_owned()))
-            .expect("the arena has room");
-    }
-    busy
-}
-
 /// **A suspended machine holds the text it built.** Stopping rewrites the
 /// register from the frame arena to the machine's own copy, so nothing reads
 /// it through the arena any more — not even while the arena still has it.
 #[test]
 fn text_built_while_running_is_held_by_the_machine_once_it_suspends() {
     let program = pausing_joined();
-    let mut machine = Machine::new(&program, "Join", &[]).expect("entry exists");
+    let mut machine = start(&program, "Join", &[]);
     let mut host = Host::new();
     assert_eq!(
-        run_until_stopped(&mut machine, &program, &mut host),
+        machine.run(&program, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
     );
 
@@ -528,10 +484,10 @@ fn text_built_while_running_is_held_by_the_machine_once_it_suspends() {
 #[test]
 fn held_text_freezes_as_its_text_and_thaws_as_itself() {
     let program = pausing_joined();
-    let mut machine = Machine::new(&program, "Join", &[]).expect("entry exists");
+    let mut machine = start(&program, "Join", &[]);
     let mut host = Host::new();
     assert_eq!(
-        run_until_stopped(&mut machine, &program, &mut host),
+        machine.run(&program, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
     );
 
@@ -546,8 +502,8 @@ fn held_text_freezes_as_its_text_and_thaws_as_itself() {
     );
 
     let mut thawed = Machine::thaw(&frozen, &program).expect("thaws");
-    let mut busy = busy_host();
-    let result = finish(&mut thawed, &program, &mut busy);
+    let mut busy = occupied_host();
+    let result = finish(&mut thawed, &program, &mut busy).unwrap();
     assert_eq!(
         thawed.resolve_str(result, &program, &busy),
         Ok("wind-up"),
@@ -585,7 +541,7 @@ fn expired_text_never_resolves() {
         "an empty arena"
     );
     assert_eq!(
-        resolve_str(expired, &program.strings, &busy_host().arena),
+        resolve_str(expired, &program.strings, &occupied_host().arena),
         Err(StrError::Gone),
         "an arena holding other text"
     );
@@ -707,32 +663,18 @@ const ATTACKER: &str = "behavior Attacker {
                             }
                         }";
 
-fn subject() -> EntityId {
-    EntityId {
-        index: 0,
-        generation: 1,
-    }
-}
-
-/// An instance of `Attacker` with its declared defaults in place.
-fn attacker_host(program: &Program) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, "Attacker"))
-        .for_entity(subject())
-}
-
 /// **The point of it all.** A member stopped at its `await`, written down,
 /// read back in a program compiled again from the same source and a host
 /// holding only the saved fields, lands the same blow.
 #[test]
 fn a_member_frozen_at_its_await_resumes_in_a_fresh_host() {
     let program = build(ATTACKER);
-    let mut host = attacker_host(&program);
+    let mut host = instance(&program, "Attacker");
     let attack = resolve_member(&program, "Attacker", "Attack", &host).expect("the member exists");
 
-    let mut original = Machine::new(&program, &attack, &[]).expect("entry exists");
+    let mut original = start(&program, &attack, &[]);
     assert_eq!(
-        run_until_stopped(&mut original, &program, &mut host),
+        original.run(&program, &mut host, u64::MAX),
         Run::Suspended(Suspension::Awaiting)
     );
     host.awaiting = None;
@@ -750,15 +692,15 @@ fn a_member_frozen_at_its_await_resumes_in_a_fresh_host() {
         serde_json::from_str(&serde_json::to_string(&frozen).expect("serialises")).expect("parses");
 
     // The original, left running.
-    finish(&mut original, &program, &mut host);
+    finish(&mut original, &program, &mut host).unwrap();
     let expected = host.fields.get(0).cloned();
     assert_eq!(expected, Some(Persisted::Scalar(Value::Int(42))));
 
     // The save, loaded elsewhere.
     let reloaded = build(ATTACKER);
-    let mut fresh = Host::new().with_fields(saved_fields).for_entity(subject());
+    let mut fresh = Host::new().with_fields(saved_fields).for_entity(SUBJECT);
     let mut thawed = Machine::thaw(&frozen, &reloaded).expect("thaws into the same source");
-    finish(&mut thawed, &reloaded, &mut fresh);
+    finish(&mut thawed, &reloaded, &mut fresh).unwrap();
 
     assert_eq!(fresh.fields.get(0).cloned(), expected);
 }

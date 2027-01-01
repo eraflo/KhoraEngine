@@ -21,65 +21,8 @@
 //! fuel it can pay for — another body may write the field meanwhile, and the
 //! store then erases that write with the copy loaded before it.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Runs to the end with all the fuel it wants, a fresh frame per suspension.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
-
-fn machine_for(program: &Program, member: &str, args: &[Value], host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, args).expect("the member exists")
-}
+use crate::support::{build, finish, instance, ints, start_member};
+use khora_script::vm::{Run, Value};
 
 /// **Another body's write survives a path write cut for fuel.** `Put` writes
 /// `xs[1]` of a fifty-element field, a slice of fuel at a time; whenever it
@@ -100,8 +43,8 @@ fn a_field_written_while_a_path_write_waits_for_fuel_keeps_that_write() {
     ));
     let mut wrong = Vec::new();
     for slice in 1..=120u64 {
-        let mut host = instance(&program);
-        let mut set = machine_for(&program, "Put", &[], &host);
+        let mut host = instance(&program, "Guard");
+        let mut set = start_member(&program, "Guard", "Put", &[], &host);
         let mut cut = false;
         loop {
             match set.run(&program, &mut host, slice) {
@@ -109,7 +52,7 @@ fn a_field_written_while_a_path_write_waits_for_fuel_keeps_that_write() {
                 Run::Suspended(_) => {
                     cut = true;
                     host.end_frame();
-                    let mut poke = machine_for(&program, "Poke", &[], &host);
+                    let mut poke = start_member(&program, "Guard", "Poke", &[], &host);
                     finish(&mut poke, &program, &mut host).expect("the other write runs");
                     host.end_frame();
                 }
@@ -122,7 +65,7 @@ fn a_field_written_while_a_path_write_waits_for_fuel_keeps_that_write() {
         host.end_frame();
         let read: Vec<_> = (0..2)
             .map(|i| {
-                let mut at = machine_for(&program, "At", &[Value::Int(i)], &host);
+                let mut at = start_member(&program, "Guard", "At", &[Value::Int(i)], &host);
                 finish(&mut at, &program, &mut host)
             })
             .collect();

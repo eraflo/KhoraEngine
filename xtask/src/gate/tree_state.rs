@@ -23,7 +23,7 @@ use std::thread;
 
 use anyhow::{anyhow, ensure, Context, Result};
 
-use super::step::Step;
+use super::step::{Reads, Step};
 
 /// The folders whose ignored files count: `.gitignore` leaves out every folder
 /// named `debug/`, where cargo would compile a module and a test read a page.
@@ -86,7 +86,10 @@ pub struct Inputs {
 /// part of it, the commit is not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeState {
-    digest: u64,
+    /// The configuration, environment and tools around the tree.
+    surroundings: u64,
+    /// The digest of each file, by its path.
+    files: Vec<(String, u64)>,
 }
 
 impl TreeState {
@@ -97,8 +100,9 @@ impl TreeState {
     /// Fails when `git ls-files` cannot list the tree, or a file that exists
     /// cannot be read.
     pub fn read(inputs: &Inputs) -> Result<TreeState> {
+        let listed = files(&inputs.root)?;
+        let digests = hash_files(&inputs.root, &listed)?;
         let mut hasher = DefaultHasher::new();
-        hash_files(&inputs.root, &files(&inputs.root)?)?.hash(&mut hasher);
         for folder in inputs.root.ancestors().skip(1) {
             for file in INHERITED_FILES {
                 hash_content(&folder.join(file), &mut hasher)?;
@@ -118,15 +122,35 @@ impl TreeState {
         variables.hash(&mut hasher);
         inputs.tools.hash(&mut hasher);
         Ok(Self {
-            digest: hasher.finish(),
+            surroundings: hasher.finish(),
+            files: listed
+                .into_iter()
+                .map(|(path, _)| path)
+                .zip(digests)
+                .collect(),
         })
     }
 
     /// Returns the text that identifies `step` run on this state, the same in every process.
+    ///
+    /// Two states that differ only by files the step does not read give the same.
     pub fn fingerprint(&self, step: &Step) -> String {
         let mut hasher = DefaultHasher::new();
-        (self.digest, step.id, &step.args, &step.envs).hash(&mut hasher);
+        self.digest(step.reads).hash(&mut hasher);
+        (step.id, &step.args, &step.envs).hash(&mut hasher);
         format!("{:016x}", hasher.finish())
+    }
+
+    /// Returns the digest of the files `reads` covers, with what surrounds them.
+    fn digest(&self, reads: Reads) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.surroundings.hash(&mut hasher);
+        for (path, digest) in &self.files {
+            if reads.covers(path) {
+                digest.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
     }
 }
 
@@ -150,8 +174,12 @@ fn files(root: &Path) -> Result<Vec<(String, bool)>> {
     Ok(files)
 }
 
-/// Runs `git ls-files` in `root` with `args`, and returns the paths it lists.
-fn git_files(root: &Path, args: &[&str]) -> Result<Vec<String>> {
+/// Runs `git ls-files` in `root` with `args`, ignored files left out, and returns the paths it lists.
+///
+/// # Errors
+///
+/// Fails when git cannot run or refuses, or a name is not UTF-8.
+pub fn git_files(root: &Path, args: &[&str]) -> Result<Vec<String>> {
     let mut command = Command::new("git");
     for name in GIT_REDIRECTIONS {
         command.env_remove(name);

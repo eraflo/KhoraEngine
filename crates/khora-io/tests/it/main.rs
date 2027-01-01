@@ -63,7 +63,6 @@ mod pack_limits;
 mod pack_scripts;
 mod project_compiler;
 mod project_indexed_off_the_frame;
-mod public_paths;
 mod registration_problems;
 mod registration_problems_of_an_inherited_name;
 mod registration_problems_of_every_refused_module;

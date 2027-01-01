@@ -23,9 +23,11 @@
 //! scheduling attributes but no `[Domain]`. Inside it a query may `ref` a
 //! component, never a behavior's.
 
-use khora_script::{
-    compile_module, CompileOutcome, Diagnostic, MemoryLoader, ENGINE_COMPONENTS_MODULE,
+use crate::support::{
+    build_with_engine, compile_with_engine, errors, importing_engine, listed, refusals,
+    refused_around_with_engine, said, underlined,
 };
+use khora_script::Diagnostic;
 
 /// The engine module, as the mirror would serve it.
 const ENGINE: &str = "
@@ -55,73 +57,11 @@ const REGENERATION: &str = "system Regeneration {
     int Helper() { return 1; }
 }";
 
-fn source_of(main: &str) -> String {
-    format!("import \"{ENGINE_COMPONENTS_MODULE}\";\n{main}")
-}
-
-fn compile(main: &str) -> CompileOutcome {
-    let loader = MemoryLoader::new()
-        .with(ENGINE_COMPONENTS_MODULE, ENGINE)
-        .with("main.erg", source_of(main));
-    compile_module(&loader, "main.erg")
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn errors_of(result: &CompileOutcome) -> Vec<&Diagnostic> {
-    result.diagnostics.iter().filter(|d| d.is_error()).collect()
-}
-
-fn compiles(main: &str) {
-    let result = compile(main);
-    let errors: Vec<String> = errors_of(&result).into_iter().map(said).collect();
-    assert!(errors.is_empty(), "should compile:\n{main}\n{errors:?}");
-    assert!(result.program.is_some(), "a program with no errors");
-}
-
-/// What `diagnostic` underlines in `main` (as compiled, after its import).
-fn underlined(main: &str, diagnostic: &Diagnostic) -> String {
-    source_of(main)
-        .get(diagnostic.span.start as usize..diagnostic.span.end as usize)
-        .unwrap_or("<out of the file>")
-        .to_owned()
-}
-
-/// The refusal of `main` saying every one of `fragments` and underlining
-/// `snippet` (or one of its `|`-separated alternatives) — after proving the plan's system compiles, so the refusal is
-/// about what `main` adds to it.
+/// Returns the error `main` is refused for, saying `fragments` and
+/// underlining `snippet`; the well-formed system compiles beside the same engine module.
 fn refused(main: &str, fragments: &[&str], snippet: &str) -> Diagnostic {
-    compiles(REGENERATION);
-    let result = compile(main);
-    assert!(
-        !result.succeeded(),
-        "should be refused, and compiled:\n{main}"
-    );
-    errors_of(&result)
-        .into_iter()
-        .find(|d| {
-            let text = said(d);
-            fragments.iter().all(|fragment| text.contains(fragment))
-                && snippet
-                    .split('|')
-                    .any(|alternative| underlined(main, d).contains(alternative))
-        })
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected a refusal saying {fragments:?} at `{snippet}`; got {:?}",
-                errors_of(&result)
-                    .into_iter()
-                    .map(|d| format!("{} @ {:?}", said(d), underlined(main, d)))
-                    .collect::<Vec<_>>()
-            )
-        })
+    build_with_engine(ENGINE, REGENERATION);
+    refused_around_with_engine(ENGINE, main, snippet, fragments)
 }
 
 /// `system Sweeper { int count = 0; <members> }`.
@@ -135,9 +75,10 @@ fn sweeper(members: &str) -> String {
 /// and a query in it may `ref` a component and write its fields.
 #[test]
 fn a_system_with_fields_update_timers_and_methods_compiles() {
-    compiles(REGENERATION);
-    compiles("system Empty { }");
-    compiles(
+    build_with_engine(ENGINE, REGENERATION);
+    build_with_engine(ENGINE, "system Empty { }");
+    build_with_engine(
+        ENGINE,
         "system Spawner {
              every 2s { }
          }",
@@ -148,7 +89,8 @@ fn a_system_with_fields_update_timers_and_methods_compiles() {
 /// function.
 #[test]
 fn a_system_sits_beside_behaviors_structs_and_functions() {
-    compiles(
+    build_with_engine(
+        ENGINE,
         "struct Loot { int value = 0; }
          fn int Twice(int n) { return n * 2; }
          behavior Guard { int hp = 1; }
@@ -262,14 +204,12 @@ fn a_system_shares_one_namespace_with_every_declaration() {
     }
 
     // `Health` is the engine's: the clash is across files.
-    let result = compile("system Health { }");
+    let result = compile_with_engine(ENGINE, "system Health { }", &[]);
     assert!(!result.succeeded(), "a system named like a component");
     assert!(
-        errors_of(&result)
-            .iter()
-            .any(|d| said(d).contains("Health")),
+        errors(&result).iter().any(|d| said(d).contains("Health")),
         "the clash names `Health`: {:?}",
-        errors_of(&result).into_iter().map(said).collect::<Vec<_>>()
+        errors(&result).into_iter().map(said).collect::<Vec<_>>()
     );
 }
 
@@ -283,7 +223,10 @@ fn a_system_takes_the_scheduling_attributes() {
         "[Rate(10hz)]",
         "[Critical] [Budget(0.5ms)] [Rate(10hz)]",
     ] {
-        compiles(&format!("{attribute}\nsystem Sweeper {{ int count = 0; }}"));
+        build_with_engine(
+            ENGINE,
+            &format!("{attribute}\nsystem Sweeper {{ int count = 0; }}"),
+        );
     }
 }
 
@@ -294,29 +237,16 @@ fn a_system_takes_the_scheduling_attributes() {
 fn domain_and_unknown_attributes_on_a_system_are_refused() {
     for attribute in ["[Domain(Physics)]", "[Fast]"] {
         let main = format!("{attribute}\nsystem Sweeper {{ int count = 0; }}");
-        compiles("system Sweeper { int count = 0; }");
-        let result = compile(&main);
+        build_with_engine(ENGINE, "system Sweeper { int count = 0; }");
+        refused(&main, &["attribute"], attribute);
+        let source = importing_engine(&main);
+        let found = refusals(&source, &compile_with_engine(ENGINE, &main, &[]));
         assert!(
-            !result.succeeded(),
-            "an attribute on a system is refused:\n{main}"
-        );
-        let errors = errors_of(&result);
-        assert!(
-            errors
+            found
                 .iter()
-                .any(|d| said(d).contains("attribute") && underlined(&main, d).contains(attribute)),
-            "refused at `{attribute}`: {:?}",
-            errors.iter().map(|d| said(d)).collect::<Vec<_>>()
-        );
-        assert!(
-            errors
-                .iter()
-                .all(|d| underlined(&main, d).contains(attribute)),
+                .all(|d| underlined(&source, d).contains(attribute)),
             "the attribute is the only thing refused — the system parses: {:?}",
-            errors
-                .iter()
-                .map(|d| format!("{} @ {:?}", said(d), underlined(&main, d)))
-                .collect::<Vec<_>>()
+            listed(&source, &found)
         );
     }
 }
@@ -327,9 +257,10 @@ fn domain_and_unknown_attributes_on_a_system_are_refused() {
 /// fields are written in place.
 #[test]
 fn a_plain_binding_is_read_only_in_a_system() {
-    compiles(&sweeper(
-        "void Update(float dt) { foreach (ref Health h, Regen r) { h.current = 1; } }",
-    ));
+    build_with_engine(
+        ENGINE,
+        &sweeper("void Update(float dt) { foreach (ref Health h, Regen r) { h.current = 1; } }"),
+    );
     refused(
         &sweeper("void Update(float dt) { foreach (ref Health h, Regen r) { r.rate = 2.0; } }"),
         &["`r`", "read-only"],
@@ -356,10 +287,8 @@ fn a_ref_binding_cannot_be_reassigned() {
 /// read a behavior's component, never `ref` it.
 #[test]
 fn ref_on_a_behavior_component_is_refused_in_a_system() {
-    compiles(
-        "behavior Guard { float health = 10; }
-         system Watch { float seen = 0; void Update(float dt) { foreach (Guard g) { seen += g.health; } } }",
-    );
+    build_with_engine(ENGINE, "behavior Guard { float health = 10; }
+         system Watch { float seen = 0; void Update(float dt) { foreach (Guard g) { seen += g.health; } } }");
     refused(
         "behavior Guard { float health = 10; }
          system Watch { void Update(float dt) { foreach (ref Guard g) { g.health = 1; } } }",

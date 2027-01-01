@@ -20,7 +20,10 @@ use khora_core::lane::erased::RunOutcome;
 use khora_core::renderer::api::pipeline::enums::CompareFunction;
 use khora_core::renderer::api::resource::TextureFormat;
 
-use super::fixtures::{target, GpuKind, Sky, SURFACE_FORMAT};
+use khora_testkit::GpuKind;
+
+use super::fixtures::{target, Sky, SKYBOX_SHADER};
+use crate::gpu_checks::color_formats;
 
 /// **The skybox pipeline follows the target format.** Drawn into a 16-bit
 /// float colour target with a 24-bit depth buffer — neither the surface's
@@ -39,24 +42,26 @@ fn the_skybox_pipeline_follows_the_target_format() {
 
     sky.record(&scene).recorded();
 
-    let built = sky.pipelines.skybox_pipelines();
+    let built = sky.pipelines.of(SKYBOX_SHADER);
     assert_eq!(built.len(), 1, "one skybox pipeline: {built:?}");
+    let (id, spec) = &built[0];
     assert_eq!(
-        built[0].colors,
+        color_formats(spec),
         [TextureFormat::Rgba16Float],
-        "the target's colour format, not the surface's {SURFACE_FORMAT:?}"
+        "the target's colour format, not the surface's"
     );
-    assert_eq!(built[0].depth, Some(TextureFormat::Depth24Plus));
-    assert_eq!(built[0].depth_compare, Some(CompareFunction::LessEqual));
+    let depth = spec.depth_stencil.as_ref().expect("it tests the depth");
+    assert_eq!(depth.format, TextureFormat::Depth24Plus);
+    assert_eq!(depth.depth_compare, CompareFunction::LessEqual);
     assert!(
-        !built[0].writes_depth,
+        !depth.depth_write_enabled,
         "the sky writes no depth: it sits behind every mesh"
     );
-    let passes = sky.device.lane_passes();
+    let passes = sky.device.passes();
     assert_eq!(passes.len(), 1, "one background pass: {passes:?}");
     assert_eq!(
         passes[0].pipelines,
-        [built[0].id],
+        [*id],
         "the pass draws with the pipeline built for its target"
     );
 }
@@ -69,7 +74,7 @@ fn a_new_target_format_builds_a_new_pipeline() {
     let mut sky = Sky::new();
     let scene = sky.scene();
     sky.record(&scene).recorded();
-    let buffers_at_first = sky.device.lane_made_of(GpuKind::Buffer).len();
+    let buffers_at_first = sky.device.made_of(GpuKind::Buffer).len();
 
     let scene = scene.into_target(target(
         800,
@@ -80,8 +85,9 @@ fn a_new_target_format_builds_a_new_pipeline() {
     sky.record(&scene).recorded();
     sky.record(&scene).recorded();
 
-    let built = sky.pipelines.skybox_pipelines();
-    let formats: Vec<Vec<TextureFormat>> = built.iter().map(|b| b.colors.clone()).collect();
+    let built = sky.pipelines.of(SKYBOX_SHADER);
+    let formats: Vec<Vec<TextureFormat>> =
+        built.iter().map(|(_, spec)| color_formats(spec)).collect();
     assert_eq!(
         formats,
         [
@@ -90,16 +96,16 @@ fn a_new_target_format_builds_a_new_pipeline() {
         ],
         "one pipeline per target format, none again for the same target"
     );
-    let passes = sky.device.lane_passes();
+    let passes = sky.device.passes();
     assert_eq!(passes.len(), 3, "one pass a frame: {passes:?}");
     assert_eq!(
         passes[1].pipelines,
-        [built[1].id],
+        [built[1].0],
         "the new target's pipeline"
     );
-    assert_eq!(passes[2].pipelines, [built[1].id], "and it is kept");
+    assert_eq!(passes[2].pipelines, [built[1].0], "and it is kept");
     assert_eq!(
-        sky.device.lane_made_of(GpuKind::Buffer).len(),
+        sky.device.made_of(GpuKind::Buffer).len(),
         buffers_at_first,
         "a new target builds no new uniform buffer"
     );
@@ -125,18 +131,18 @@ fn a_target_without_depth_draws_nothing() {
     );
     let pass = recorded.recorded();
     assert_eq!(
-        sky.device.lane_opened(),
+        sky.device.opened(),
         [pass.command_buffer],
         "the slot holds the frame's one encoder"
     );
     assert!(
-        sky.device.lane_passes().is_empty(),
+        sky.device.passes().is_empty(),
         "nothing is drawn: {:?}",
-        sky.device.lane_passes()
+        sky.device.passes()
     );
     assert!(
-        sky.pipelines.skybox_pipelines().is_empty(),
+        sky.pipelines.of(SKYBOX_SHADER).is_empty(),
         "no pipeline for a target without depth: {:?}",
-        sky.pipelines.skybox_pipelines()
+        sky.pipelines.of(SKYBOX_SHADER)
     );
 }

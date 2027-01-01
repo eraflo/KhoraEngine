@@ -48,6 +48,7 @@ fn advance_real(runtime: &Runtime, seconds: f64) {
 #[test]
 fn a_pinned_value_never_sleeps() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let world = World::new();
     let mesh = AssetUUID::new();
     store
@@ -55,8 +56,8 @@ fn a_pinned_value_never_sleeps() {
         .write()
         .unwrap()
         .insert(mesh, AssetHandle::new(create_cube(1.0)));
-    cache_mesh(&store, mesh);
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    cache(&store, mesh, made_mesh(&gpu));
+    let runtime = runtime_with(&store, &gpu);
     let pins = store.ledger::<AssetPins>();
     pins.pin("level", NamedAsset::asset(mesh, kinds::MESH));
     let mut eviction = AssetEviction::new();
@@ -97,12 +98,8 @@ fn a_pinned_value_never_sleeps() {
 /// any other device copy, ready for the next level's image.
 #[test]
 fn a_pinned_texture_keeps_its_atlas_copy() {
-    use khora_core::math::Extent3D;
-    use khora_core::renderer::api::resource::{
-        CpuTexture, SampleCount, TextureDimension, TextureUsage,
-    };
+    use khora_core::renderer::api::resource::CpuTexture;
 
-    use crate::gpu::tests::device::RecordingDevice;
     use crate::residency::{ImageOnGpu, UiImageRect};
     use crate::ui::{UiImage, UiImageAtlas};
 
@@ -124,7 +121,7 @@ fn a_pinned_texture_keeps_its_atlas_copy() {
             usage: TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING,
         }),
     );
-    let mut runtime = runtime_with(&store, Arc::new(RecordingDevice::default()));
+    let mut runtime = runtime_with(&store, &FakeGpu::new());
     runtime
         .resources
         .insert(Arc::new(UiImageAtlas::with_size(64)));
@@ -168,11 +165,10 @@ fn a_local_pinned_by_its_name_alone_keeps_its_bytes() {
     use khora_core::asset::{ProceduralMesh, ProceduralMeshKind, ReferenceForm};
 
     use crate::assets::AssetReferences;
-    use crate::gpu::tests::device::RecordingDevice;
 
     let store = AssetStore::new();
     let mut world = World::new();
-    let runtime = runtime_with(&store, Arc::new(RecordingDevice::default()));
+    let runtime = runtime_with(&store, &FakeGpu::new());
     let [kept, pinned] = [
         ProceduralMesh::unit_cube(),
         ProceduralMesh::new(ProceduralMeshKind::Cube, [2.0, 0.0, 0.0, 0.0]),

@@ -20,112 +20,10 @@
 //! never changes the old one. Writing through a path (`grid[0][1] = 7`)
 //! changes the array the path names, in place.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Value};
-use khora_script::{check, compile, ergon_fn, lex, parse, Host};
-
-/// Text no literal below spells, so a string holding it was built running.
-#[ergon_fn(name = "ArrayTextTail")]
-fn array_text_tail() -> String {
-    "bcd".to_owned()
-}
-
-/// The entity a behavior's instance belongs to.
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
+use crate::support::{
+    assert_outcomes, build, call, check_errors, instance, ints, refused_saying, run_text, try_run,
 };
-
-/// Compiles `source`, which must check and compile without an error.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs `machine` to completion on `host`, an `await` treated as elapsed.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-/// Runs the free function `function` of `program` with `args`.
-fn run(program: &Program, function: &str, args: &[Value]) -> Result<Value, Fault> {
-    let machine = Machine::new(program, function, args)
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    finish(machine, program, &mut Host::new())
-}
-
-/// The text `function` returns.
-fn run_text(program: &Program, function: &str) -> Result<String, String> {
-    let mut machine = Machine::new(program, function, &[])
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    let mut host = Host::new();
-    match machine.run(program, &mut host, u64::MAX) {
-        Run::Completed => machine
-            .resolve_str(machine.result(), program, &host)
-            .map(str::to_owned)
-            .map_err(|fault| format!("{fault:?}")),
-        other => Err(format!("{other:?}")),
-    }
-}
-
-/// A fresh instance of `behavior`, created as the engine creates one: its
-/// store built from the layout, every field at its default.
-fn instance(program: &Program, behavior: &str) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, behavior))
-        .for_entity(SUBJECT)
-}
-
-/// Runs `member` with `args` on the instance `host` holds.
-fn call(
-    program: &Program,
-    behavior: &str,
-    member: &str,
-    args: &[Value],
-    host: &mut Host,
-) -> Result<Value, Fault> {
-    let function = resolve_member(program, behavior, member, host)
-        .unwrap_or_else(|| panic!("`{behavior}` has a member `{member}`"));
-    let machine = Machine::new(program, &function, args).expect("the member exists");
-    finish(machine, program, host)
-}
-
-/// Runs every `(function, expected)` of `program`, naming each that differs.
-fn expect_all(program: &Program, cases: &[(&str, Value)]) {
-    let wrong: Vec<String> = cases
-        .iter()
-        .filter_map(|(function, wanted)| {
-            let got = run(program, function, &[]);
-            (got.as_ref() != Ok(wanted))
-                .then(|| format!("`{function}`: expected {wanted:?}, got {got:?}"))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+use khora_script::vm::{Fault, Value};
 
 // ─── Indexing ───────────────────────────────────────────────────────────────
 
@@ -149,7 +47,7 @@ fn an_index_out_of_range_faults() {
     let wrong: Vec<String> = cases
         .iter()
         .filter_map(|(function, wanted)| {
-            let got = run(&program, function, &[]);
+            let got = try_run(&program, function, &[]);
             (got.as_ref() != Err(wanted))
                 .then(|| format!("`{function}`: expected {wanted:?}, got {got:?}"))
         })
@@ -171,26 +69,26 @@ fn elements_read_back_as_written() {
            fn int Nested() { int[][] grid = [[1, 2], [3]]; grid[0][1] = 7; return grid[0][1] * 10 + grid[1][0]; }
            fn int Indexed(int i) { int[] xs = [10, 20, 30]; return xs[i]; }"#,
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Ints", Value::Int(456)),
-            ("Floats", Value::Float(1.5)),
-            ("Bools", Value::Bool(true)),
-            ("Written", Value::Int(8)),
-            ("Compound", Value::Int(7)),
-            ("Nested", Value::Int(73)),
+            ("Ints", &[], Ok(Value::Int(456))),
+            ("Floats", &[], Ok(Value::Float(1.5))),
+            ("Bools", &[], Ok(Value::Bool(true))),
+            ("Written", &[], Ok(Value::Int(8))),
+            ("Compound", &[], Ok(Value::Int(7))),
+            ("Nested", &[], Ok(Value::Int(73))),
         ],
     );
     assert_eq!(
-        run(&program, "Indexed", &[Value::Int(2)]),
+        try_run(&program, "Indexed", &[Value::Int(2)]),
         Ok(Value::Int(30))
     );
 
     let text = build(
-        r#"fn string Built() { string[] names = ["a", "b" + ArrayTextTail()]; return names[1] + names[0]; }"#,
+        r#"fn string Built() { string[] names = ["a", "b" + TextTail()]; return names[1] + names[0]; }"#,
     );
-    assert_eq!(run_text(&text, "Built"), Ok("bbcda".to_owned()));
+    assert_eq!(run_text(&text, "Built", &[]), "bbcda");
 }
 
 // ─── `.Length` ──────────────────────────────────────────────────────────────
@@ -203,17 +101,17 @@ fn length_counts_elements_and_characters() {
         r#"fn int Array() { int[] xs = [1, 2, 3, 4]; return xs.Length; }
            fn int Empty() { int[] xs = []; return xs.Length; }
            fn int Literal() { return "héllo".Length; }
-           fn int Built() { string s = "ab" + ArrayTextTail(); return s.Length; }
+           fn int Built() { string s = "ab" + TextTail(); return s.Length; }
            fn int Element() { string[] names = ["abc", "de"]; return names[1].Length; }"#,
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Array", Value::Int(4)),
-            ("Empty", Value::Int(0)),
-            ("Literal", Value::Int(5)),
-            ("Built", Value::Int(5)),
-            ("Element", Value::Int(2)),
+            ("Array", &[], Ok(Value::Int(4))),
+            ("Empty", &[], Ok(Value::Int(0))),
+            ("Literal", &[], Ok(Value::Int(5))),
+            ("Built", &[], Ok(Value::Int(5))),
+            ("Element", &[], Ok(Value::Int(2))),
         ],
     );
 }
@@ -225,7 +123,7 @@ fn length_counts_elements_and_characters() {
 #[test]
 fn an_array_without_a_value_starts_empty() {
     let program = build("fn int F() { int[] xs; return xs.Length; }");
-    assert_eq!(run(&program, "F", &[]), Ok(Value::Int(0)));
+    assert_eq!(try_run(&program, "F", &[]), Ok(Value::Int(0)));
 
     let program = build(
         "behavior Guard {
@@ -260,7 +158,7 @@ fn an_array_in_a_field_loads_as_an_array() {
         r#"behavior Guard {
                int[] xs = [1, 2, 3];
                string[] names = ["a", "b"];
-               void Name() { names = ["a", "b" + ArrayTextTail()]; }
+               void Name() { names = ["a", "b" + TextTail()]; }
                int Second() { return xs[1]; }
                int Count() { return xs.Length; }
                int NameLength() { return names[1].Length; }
@@ -325,19 +223,19 @@ fn arrays_have_value_semantics() {
          fn int Row() { int[][] grid = [[1, 2]]; int[] row = grid[0]; row[0] = 9; return grid[0][0]; }
          fn int Back() { int[] a = [1]; int[] b = a; a[0] = 5; return b[0]; }",
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Let", Value::Int(19)),
-            ("Assign", Value::Int(29)),
-            ("Argument", Value::Int(19)),
-            ("Element", Value::Int(12)),
-            ("Row", Value::Int(1)),
-            ("Back", Value::Int(1)),
+            ("Let", &[], Ok(Value::Int(19))),
+            ("Assign", &[], Ok(Value::Int(29))),
+            ("Argument", &[], Ok(Value::Int(19))),
+            ("Element", &[], Ok(Value::Int(12))),
+            ("Row", &[], Ok(Value::Int(1))),
+            ("Back", &[], Ok(Value::Int(1))),
         ],
     );
     assert_eq!(
-        run(&program, "Ternary", &[Value::Bool(true)]),
+        try_run(&program, "Ternary", &[Value::Bool(true)]),
         Ok(Value::Int(1)),
         "a ternary's result read from a place is a copy"
     );
@@ -390,14 +288,14 @@ fn foreach_visits_every_element_in_order() {
              return n;
          }",
     );
-    expect_all(
+    assert_outcomes(
         &program,
         &[
-            ("Order", Value::Int(123)),
-            ("Typed", Value::Int(9)),
-            ("Empty", Value::Int(0)),
-            ("Skips", Value::Int(8)),
-            ("Nested", Value::Int(123)),
+            ("Order", &[], Ok(Value::Int(123))),
+            ("Typed", &[], Ok(Value::Int(9))),
+            ("Empty", &[], Ok(Value::Int(0))),
+            ("Skips", &[], Ok(Value::Int(8))),
+            ("Nested", &[], Ok(Value::Int(123))),
         ],
     );
 
@@ -427,7 +325,7 @@ fn foreach_iterates_a_snapshot() {
              return sum * 1000 + xs[2];
          }",
     );
-    assert_eq!(run(&program, "F", &[]), Ok(Value::Int(6100)));
+    assert_eq!(try_run(&program, "F", &[]), Ok(Value::Int(6100)));
 
     let program = build(
         "behavior Guard {
@@ -459,9 +357,12 @@ fn a_long_literal_builds_in_chunks() {
         ints(300),
         ints(17)
     ));
-    expect_all(
+    assert_outcomes(
         &program,
-        &[("Long", Value::Int(749)), ("JustPast", Value::Int(1617))],
+        &[
+            ("Long", &[], Ok(Value::Int(749))),
+            ("JustPast", &[], Ok(Value::Int(1617))),
+        ],
     );
 }
 
@@ -472,23 +373,12 @@ fn a_long_literal_builds_in_chunks() {
 fn a_function_needing_more_than_256_registers_is_refused() {
     let locals: String = (0..300).map(|n| format!("int v{n} = {n}; ")).collect();
     let source = format!("fn int F() {{ {locals} return v0 + v299; }}");
-    let lexed = lex(&source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-
-    let compiled = compile(&parsed.module);
+    let found = check_errors(&source);
     assert!(
-        compiled.has_errors()
-            && compiled
-                .diagnostics
-                .iter()
-                .any(|d| d.is_error() && d.message.contains("register")),
-        "expected a compile error naming the registers, got {:?}",
-        compiled.diagnostics
+        found.is_empty(),
+        "the checker has nothing to say: {found:?}"
     );
+    refused_saying(&source, &["register"]);
 }
 
 // ─── `become` ───────────────────────────────────────────────────────────────

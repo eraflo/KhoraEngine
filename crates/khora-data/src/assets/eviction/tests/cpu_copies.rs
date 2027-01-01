@@ -17,18 +17,15 @@
 //! kind's store and is removed from the store once it has slept long enough.
 
 use khora_core::asset::{kinds, StandardMaterial};
-use khora_core::math::Extent3D;
 use khora_core::renderer::api::gpu_scene::create_cube;
-use khora_core::renderer::api::resource::{
-    CpuTexture, SampleCount, TextureDimension, TextureUsage,
-};
+use khora_core::renderer::api::resource::CpuTexture;
 use khora_core::sync::RwLockExt;
 use khora_core::time::SharedTime;
 
 use super::*;
 use crate::assets::eviction::Holder;
 use crate::assets::{ArrivalKind, ArrivalsRead};
-use crate::residency::{GpuTexture, TextureForm, TextureOnGpu};
+use crate::residency::{TextureForm, TextureOnGpu};
 
 /// The reader these tests follow a store's arrivals as.
 const WATCHER: &str = "cpu_copies_tests";
@@ -110,18 +107,6 @@ fn texture_form(store: &AssetStore, source: AssetUUID, form: TextureForm) -> Ass
         .insert(source, form)
 }
 
-/// Stores a GPU texture copy under `copy`, its ids from `base`.
-fn store_gpu_texture(store: &AssetStore, copy: AssetUUID, base: usize) {
-    store.store::<GpuTexture>().write().unwrap().insert(
-        copy,
-        AssetHandle::new(GpuTexture {
-            texture: TextureId(base),
-            view: TextureViewId(base + 1),
-            format: TextureFormat::Rgba8Unorm,
-        }),
-    );
-}
-
 /// **An unnamed CPU copy is freed after its device copies, never while one is held.**
 ///
 /// A texture nothing names, with a GPU copy in its base form and one in its
@@ -131,14 +116,14 @@ fn store_gpu_texture(store: &AssetStore, copy: AssetUUID, base: usize) {
 #[test]
 fn an_unnamed_cpu_copy_is_freed_after_its_device_copies() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let world = World::new();
     let texture = AssetUUID::new();
     store_texture(&store, texture);
-    store_gpu_texture(&store, texture, 40);
+    cache(&store, texture, made_texture(&gpu));
     let srgb = texture_form(&store, texture, TextureForm::Srgb);
-    store_gpu_texture(&store, srgb, 50);
-    let device = Arc::new(DestroyRecorder::default());
-    let runtime = runtime_with(&store, device.clone());
+    cache(&store, srgb, made_texture(&gpu));
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);
@@ -172,7 +157,7 @@ fn an_unnamed_cpu_copy_stays_while_a_copy_of_it_is_in_flight() {
     let srgb = texture_form(&store, texture, TextureForm::Srgb);
     let ledger = store.ledger::<ResidencyLedger<TextureOnGpu>>();
     ledger.file_in_flight(srgb, 1, Vec::new());
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let runtime = runtime_with(&store, &FakeGpu::new());
     let mut eviction = AssetEviction::new();
 
     for run in 0..5 {
@@ -206,7 +191,7 @@ fn a_named_cpu_copy_is_never_freed() {
     store_texture(&store, texture);
     spawn_mesh_ref(&mut world, mesh);
     spawn_material_ref(&mut world, material);
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let runtime = runtime_with(&store, &FakeGpu::new());
     let mut eviction = AssetEviction::new();
 
     for run in 0..10 {
@@ -247,7 +232,7 @@ fn a_made_value_nothing_names_is_freed() {
     store_mesh(&store, made);
     store_mesh(&store, kept);
     world.spawn(AssetRef::<Mesh>::Made(kept));
-    let mut runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let mut runtime = runtime_with(&store, &FakeGpu::new());
     runtime.resources.insert(sleeping(2, 30.0, 16));
     let mut eviction = AssetEviction::new();
 
@@ -288,7 +273,7 @@ fn a_freed_cpu_copy_is_a_gone_arrival() {
     let mesh = AssetUUID::new();
     store_mesh(&store, mesh);
     let _ = store.store::<Mesh>().read().unwrap().arrivals(WATCHER);
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    let runtime = runtime_with(&store, &FakeGpu::new());
     let mut eviction = AssetEviction::new();
 
     eviction.tick(&world, &runtime);
@@ -316,12 +301,13 @@ fn a_freed_cpu_copy_is_a_gone_arrival() {
 #[test]
 fn cpu_and_device_copies_share_the_frees_of_a_run() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let world = World::new();
     let mesh = AssetUUID::new();
     let material = AssetUUID::new();
     store_mesh(&store, mesh);
-    cache_material(&store, material);
-    let mut runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    cache(&store, material, made_material(&gpu));
+    let mut runtime = runtime_with(&store, &gpu);
     runtime.resources.insert(sleeping(0, 0.0, 1));
     let mut eviction = AssetEviction::new();
     let held = |store: &AssetStore| {

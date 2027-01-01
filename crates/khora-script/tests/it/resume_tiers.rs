@@ -19,28 +19,11 @@
 //! around them moved; restarted from its entry with its original arguments
 //! when only its member is left; abandoned when even that is gone.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{build, finish, frozen, instance, stopped, SUBJECT};
 use khora_core::script::{FrozenMachine, PendingBody};
 use khora_script::arena::{Persisted, PersistentStore};
-use khora_script::vm::{resume, Abandoned, ResumeTier, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use khora_script::vm::{resume, Abandoned, ResumeTier};
+use khora_script::{Host, Program, Value};
 
 /// `Guard`, with the same fields in every version, and `members`.
 fn guard(members: &str) -> Program {
@@ -69,25 +52,6 @@ const ATTACK: &str = "async void Attack() {
 /// A member the attack never reaches.
 const IDLE: &str = "void Idle() { }";
 
-fn subject() -> EntityId {
-    EntityId {
-        index: 0,
-        generation: 1,
-    }
-}
-
-/// Runs `machine` to the end, every `await` treated as elapsed.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return,
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
 /// A body of `program` stopped at an `await`, frozen, with the fields of the
 /// instance it ran on.
 struct Stopped {
@@ -98,25 +62,13 @@ struct Stopped {
 
 /// Starts `member` of `program` with `args` on a fresh instance and freezes it
 /// at its first `await`.
-fn stopped(program: &Program, member: &str, args: &[Value]) -> Stopped {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(subject());
-
-    let mut machine =
-        Machine::new(program, &format!("Guard.{member}"), args).expect("the member exists");
-    assert_eq!(
-        machine.run(program, &mut host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    host.awaiting = None;
+fn guard_stopped(program: &Program, member: &str, args: &[Value]) -> Stopped {
+    let mut host = instance(program, "Guard");
+    let machine = stopped(program, &format!("Guard.{member}"), args, &mut host);
     Stopped {
-        frozen: machine
-            .freeze(program, PendingBody::Sequence)
-            .expect("a machine of this program freezes"),
+        frozen: frozen(&machine, program, PendingBody::Sequence),
         fingerprint: program.fingerprint(),
-        fields: host.fields.clone(),
+        fields: host.fields,
     }
 }
 
@@ -127,8 +79,8 @@ fn resumed_in(stopped: &Stopped, program: &Program) -> (ResumeTier, Fields) {
         .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
     let mut host = Host::new()
         .with_fields(stopped.fields.clone())
-        .for_entity(subject());
-    finish(&mut machine, program, &mut host);
+        .for_entity(SUBJECT);
+    finish(&mut machine, program, &mut host).expect("the body ends");
     (
         tier,
         Fields {
@@ -161,7 +113,7 @@ impl Fields {
 
 /// [`ATTACK`], stopped at its `await`.
 fn attack_stopped() -> Stopped {
-    stopped(&guard(&format!("{ATTACK}\n{IDLE}")), "Attack", &[])
+    guard_stopped(&guard(&format!("{ATTACK}\n{IDLE}")), "Attack", &[])
 }
 
 // ─── Tiers 1 and 2: the code it stands in is the same ──────────────────────
@@ -269,7 +221,7 @@ fn a_rebuilt_caller_receives_its_callees_result() {
              extra += 1;
          }}"
     ));
-    let stopped = stopped(&original, "Strike", &[]);
+    let stopped = guard_stopped(&original, "Strike", &[]);
     assert_eq!(stopped.frozen.frames.len(), 2, "stopped inside `Wind`");
 
     let (tier, fields) = resumed_in(&stopped, &edited);
@@ -377,7 +329,7 @@ fn a_restarted_body_receives_its_original_arguments() {
                    await 1.0s;
                    landed = seen;
                }";
-    let stopped = stopped(&guard(aim), "Aim", &[Value::Int(7)]);
+    let stopped = guard_stopped(&guard(aim), "Aim", &[Value::Int(7)]);
     let edited = guard(
         "async void Aim(int by) {
              by = by + 100;
@@ -418,7 +370,7 @@ fn a_literal_missing_from_the_new_program_restarts_the_body() {
                landed = 1;
            }"#,
     );
-    let stopped = stopped(&original, "Call", &[]);
+    let stopped = guard_stopped(&original, "Call", &[]);
 
     let (tier, fields) = resumed_in(&stopped, &edited);
 
@@ -455,7 +407,7 @@ fn a_member_whose_parameters_changed_is_abandoned() {
                    await 1.0s;
                    landed = seen;
                }";
-    let stopped = stopped(&guard(aim), "Aim", &[Value::Int(7)]);
+    let stopped = guard_stopped(&guard(aim), "Aim", &[Value::Int(7)]);
 
     for (what, edited) in [
         (
@@ -521,7 +473,7 @@ fn a_frame_naming_no_site_restarts_its_body() {
                    await 1.0s;
                    landed = seen;
                }";
-    let aiming = stopped(&guard(aim), "Aim", &[Value::Int(7)]);
+    let aiming = guard_stopped(&guard(aim), "Aim", &[Value::Int(7)]);
     let edited = guard(&format!("{aim}\n{IDLE}"));
     let (tier, fields) = resumed_in(&without_sites(aiming), &edited);
     assert_eq!(tier, ResumeTier::Restarted);

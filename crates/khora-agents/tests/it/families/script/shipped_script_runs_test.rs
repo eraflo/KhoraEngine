@@ -29,14 +29,15 @@
 
 use std::sync::Arc;
 
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
+use crate::families::{agent_of, run_once};
 use khora_agents::lane_agent::LaneAgent;
 use khora_core::agent::gorna::StrategyId;
 use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::script::{CommandBuffer, WorldCommand};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_io::script::compile::DiskLoader;
 use khora_script::compile_module;
@@ -81,11 +82,7 @@ fn wired() -> Option<Arc<Runtime>> {
         },
     );
 
-    let mut runtime = Runtime::default();
-    runtime.services.insert(Arc::new(std::sync::Mutex::new(
-        khora_lanes::script::ScriptRuntime::new(),
-    ))
-        as Arc<std::sync::Mutex<khora_lanes::script::ScriptRuntime>>);
+    let mut runtime = runtime_with(&Arc::default());
     runtime.resources.insert(reloads);
     runtime
         .resources
@@ -130,22 +127,12 @@ fn run_one_frame(
     let mut deck = OutputDeck::new();
     // What the engine handed over is taken in first, as the boundary does.
     crate::families::script::script_intake::run_intake(runtime);
-    let permit = agent.contention();
-    {
-        let mut ctx = EngineContext::for_agent(
-            Arc::clone(runtime),
-            &bus,
-            &mut deck,
-            &permit,
-            Some(agent.id()),
-        );
-        khora_agents::lane_agent::run_frame(agent, &mut ctx);
-    }
+    run_once(agent, runtime, &bus, &mut deck);
     deck.take::<CommandBuffer>().as_slice().to_vec()
 }
 
 fn budgeted() -> LaneAgent {
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     // The DCC does this every frame. Without it there is no fuel, every
     // behaviour is deferred, and the test would prove nothing about the
     // behaviour while looking like it passed.
@@ -199,11 +186,7 @@ fn the_behaviour_only_ever_queues_commands() {
 /// queues nothing.
 #[test]
 fn an_unloaded_module_is_counted_not_ignored() {
-    let mut runtime = Runtime::default();
-    runtime.services.insert(Arc::new(std::sync::Mutex::new(
-        khora_lanes::script::ScriptRuntime::new(),
-    ))
-        as Arc<std::sync::Mutex<khora_lanes::script::ScriptRuntime>>);
+    let mut runtime = runtime_with(&Arc::default());
     runtime.resources.insert(khora_core::lane::Reserve::new());
     let runtime = Arc::new(runtime);
 

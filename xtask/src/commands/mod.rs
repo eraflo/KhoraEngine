@@ -17,7 +17,7 @@ pub mod ai;
 pub mod assets;
 pub mod assets_config;
 pub mod bench;
-pub mod ci;
+pub mod check;
 pub mod close_request;
 pub mod dev;
 pub mod gate;

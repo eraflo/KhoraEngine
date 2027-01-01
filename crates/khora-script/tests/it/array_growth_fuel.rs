@@ -23,102 +23,12 @@
 //! back with no stop in between, so a write another body makes while this
 //! one waits for fuel is never erased.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::PendingBody;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{resume, Fault, Machine, Program, ResumeTier, Run, Suspension, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
+use crate::support::{
+    build, call, cost_of, finish, finish_sliced, instance, ints, start, start_member,
 };
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// The fuel `function` spends, run whole.
-fn cost_of(program: &Program, function: &str) -> u64 {
-    let mut machine = Machine::new(program, function, &[]).expect("the function exists");
-    let (run, spent) = machine.run_counting(program, &mut Host::new(), u64::MAX);
-    assert_eq!(run, Run::Completed, "`{function}` completes");
-    spent
-}
-
-/// Runs to the end with all the fuel it wants, a fresh frame per suspension.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-/// Runs `machine` `slice` fuel at a time, a fresh frame between runs, until it
-/// completes; the result.
-fn sliced(
-    machine: &mut Machine,
-    program: &Program,
-    host: &mut Host,
-    slice: u64,
-) -> Result<Value, Fault> {
-    for _ in 0..100_000 {
-        match machine.run(program, host, slice) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end at slice {slice}");
-}
-
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
-
-fn machine_for(program: &Program, member: &str, args: &[Value], host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, args).expect("the member exists")
-}
-
-fn call(program: &Program, member: &str, args: &[Value], host: &mut Host) -> Result<Value, Fault> {
-    let mut machine = machine_for(program, member, args, host);
-    let result = finish(&mut machine, program, host);
-    host.end_frame();
-    result
-}
+use khora_core::script::PendingBody;
+use khora_script::vm::{resume, ResumeTier, Run, Suspension, Value};
+use khora_script::Host;
 
 // ─── Costs ──────────────────────────────────────────────────────────────────
 
@@ -134,10 +44,10 @@ fn remove_at_costs_what_it_shifts() {
             ints(1000)
         ))
     };
-    let none = cost_of(&program("int k = 999;"), "F");
-    let front = cost_of(&program("a.RemoveAt(0);"), "F");
-    let middle = cost_of(&program("a.RemoveAt(500);"), "F");
-    let back = cost_of(&program("a.RemoveAt(999);"), "F");
+    let none = cost_of(&program("int k = 999;"), "F", &[]);
+    let front = cost_of(&program("a.RemoveAt(0);"), "F", &[]);
+    let middle = cost_of(&program("a.RemoveAt(500);"), "F", &[]);
+    let back = cost_of(&program("a.RemoveAt(999);"), "F", &[]);
 
     assert!(
         front >= back + 999 && front <= back + 1010,
@@ -168,8 +78,8 @@ fn push_costs_one_and_the_copy_of_what_it_is_given() {
             ints(1000)
         ))
     };
-    let without = cost_of(&scalar("int k = 1;"), "F");
-    let with = cost_of(&scalar("a.Push(1);"), "F");
+    let without = cost_of(&scalar("int k = 1;"), "F", &[]);
+    let with = cost_of(&scalar("a.Push(1);"), "F", &[]);
     assert!(
         with <= without + 5,
         "pushing an int onto 1 000 elements cost {} more",
@@ -182,10 +92,10 @@ fn push_costs_one_and_the_copy_of_what_it_is_given() {
             ints(count)
         ))
     };
-    let big_without = cost_of(&rows(1000, "int k = 1;"), "F");
-    let big_with = cost_of(&rows(1000, "grid.Push(row);"), "F");
-    let small_without = cost_of(&rows(2, "int k = 1;"), "F");
-    let small_with = cost_of(&rows(2, "grid.Push(row);"), "F");
+    let big_without = cost_of(&rows(1000, "int k = 1;"), "F", &[]);
+    let big_with = cost_of(&rows(1000, "grid.Push(row);"), "F", &[]);
+    let small_without = cost_of(&rows(2, "int k = 1;"), "F", &[]);
+    let small_with = cost_of(&rows(2, "grid.Push(row);"), "F", &[]);
     assert!(
         big_with >= big_without + 1000,
         "pushing a copy of 1 000 elements cost {} more",
@@ -224,7 +134,7 @@ fn removal(n: i64) -> String {
 #[test]
 fn a_remove_at_waits_for_fuel_it_can_pay_for() {
     let program = build(&removal(1));
-    let mut machine = Machine::new(&program, "F", &[]).expect("the function exists");
+    let mut machine = start(&program, "F", &[]);
     let mut host = Host::new();
     let (first, _) = machine.run_counting(&program, &mut host, 5);
     assert_eq!(
@@ -267,7 +177,7 @@ fn a_remove_at_waits_for_fuel_it_can_pay_for() {
         "the run starting at the removal pays for it whole: spent {spent} ({third:?})"
     );
     assert_eq!(
-        sliced(&mut machine, &program, &mut host, 5),
+        finish_sliced(&mut machine, &program, &mut host, 5).map(|(value, _)| value),
         Ok(Value::Int(1000))
     );
 }
@@ -304,8 +214,8 @@ fn a_field_written_while_a_push_or_a_removal_waits_keeps_that_write() {
     let mut wrong = Vec::new();
     for (member, length, held) in cases {
         for slice in 1..=120u64 {
-            let mut host = instance(&program);
-            let mut body = machine_for(&program, member, &[], &host);
+            let mut host = instance(&program, "Guard");
+            let mut body = start_member(&program, "Guard", member, &[], &host);
             let mut cut = false;
             loop {
                 match body.run(&program, &mut host, slice) {
@@ -313,7 +223,8 @@ fn a_field_written_while_a_push_or_a_removal_waits_keeps_that_write() {
                     Run::Suspended(_) => {
                         cut = true;
                         host.end_frame();
-                        call(&program, "Poke", &[], &mut host).expect("the other write runs");
+                        call(&program, "Guard", "Poke", &[], &mut host)
+                            .expect("the other write runs");
                     }
                     Run::Faulted(fault) => panic!("`{member}` slice {slice}: {fault:?}"),
                 }
@@ -322,10 +233,10 @@ fn a_field_written_while_a_push_or_a_removal_waits_keeps_that_write() {
                 continue;
             }
             host.end_frame();
-            let count = call(&program, "Count", &[], &mut host);
+            let count = call(&program, "Guard", "Count", &[], &mut host);
             let read: Vec<_> = held
                 .iter()
-                .map(|(i, _)| call(&program, "At", &[Value::Int(*i)], &mut host))
+                .map(|(i, _)| call(&program, "Guard", "At", &[Value::Int(*i)], &mut host))
                 .collect();
             let want: Vec<_> = held.iter().map(|(_, v)| Ok(Value::Int(*v))).collect();
             if count != Ok(Value::Int(length)) || read != want {
@@ -387,8 +298,8 @@ fn pushes_and_removals_survive_every_fuel_slice_and_name_every_stop() {
     let mut wrong = Vec::new();
     for member in ["Local", "Work"] {
         for slice in 1..=60u64 {
-            let mut host = instance(&program);
-            let mut machine = machine_for(&program, member, &[], &host);
+            let mut host = instance(&program, "Guard");
+            let mut machine = start_member(&program, "Guard", member, &[], &host);
             let mut result = None;
             for stop in 1..100_000 {
                 match machine.run(&program, &mut host, slice) {
@@ -420,7 +331,7 @@ fn pushes_and_removals_survive_every_fuel_slice_and_name_every_stop() {
                 "Local" => result,
                 _ => {
                     host.end_frame();
-                    call(&program, "Fields", &[], &mut host).ok()
+                    call(&program, "Guard", "Fields", &[], &mut host).ok()
                 }
             };
             if got != Some(Value::Int(WORKED)) {

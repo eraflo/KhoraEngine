@@ -16,20 +16,7 @@
 //! reports it at the line, about what was written, rather than accepting it
 //! for the compiler to refuse with a message about something else.
 
-use khora_script::{check, lex, parse, Diagnostic};
-
-/// The errors the checker reports for `source`, which must lex and parse.
-fn errors(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
+use crate::support::check_errors;
 
 /// **`?.` on an `Entity?` reads a field of an entity too.** The receiver may
 /// be absent, but when present it is an entity, which has no fields: the same
@@ -37,7 +24,7 @@ fn errors(source: &str) -> Vec<Diagnostic> {
 /// "this expression cannot be compiled yet".
 #[test]
 fn a_component_read_through_an_optional_entity_is_reported() {
-    let found = errors("fn void F(Entity? e) { var h = e?.Health; }");
+    let found = check_errors("fn void F(Entity? e) { var h = e?.Health; }");
     assert!(
         found
             .iter()
@@ -60,7 +47,7 @@ fn this_naming_a_state_parameter_points_at_its_name() {
                           int Missed() { return this.missed; }
                       }
                   }";
-    let found = errors(source);
+    let found = check_errors(source);
     let about = |name: &str| {
         found
             .iter()
@@ -85,7 +72,7 @@ fn this_naming_a_state_parameter_points_at_its_name() {
 /// `Get`, which is about something the author did not write.
 #[test]
 fn a_method_called_through_this_is_not_reported_as_a_component_read() {
-    let found = errors(
+    let found = check_errors(
         "behavior Guard {
              int Probe() { return 1; }
              void Update(float dt) { this.Probe(); }

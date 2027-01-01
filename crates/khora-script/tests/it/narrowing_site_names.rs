@@ -25,21 +25,7 @@
 //! point  := "head" | "await" [ "#" n ] | "call." callee [ "#" n ]
 //! ```
 
-use khora_script::{check, compile, lex, parse, Program};
-
-fn build(source: &str) -> Program {
-    let parsed = parse(lex(source).tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(
-        !checked.diagnostics.iter().any(|d| d.is_error()),
-        "{:?}",
-        checked.diagnostics
-    );
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
+use crate::support::build_warned;
 
 fn ordinal(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) && !text.starts_with('0')
@@ -117,7 +103,7 @@ fn follows_the_grammar(name: &str) -> bool {
 /// (`…/bound`) appears in no site's name.
 #[test]
 fn the_sites_of_the_narrowing_forms_follow_the_grammar() {
-    let program = build(
+    let program = build_warned(
         "behavior Guard {
              int landed = 0;
              int? best;

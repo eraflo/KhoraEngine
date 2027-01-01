@@ -21,33 +21,8 @@
 //! shadowing local, the frame suspended after it must come back with the
 //! bound value where the edited code reads it, not the removed shadow's.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
-use khora_core::script::PendingBody;
-use khora_script::arena::Persisted;
-use khora_script::vm::{resume, Suspension};
-use khora_script::{check, compile, lex, parse, Host, Machine, Program, Run, Value};
-
-const SUBJECT: EntityId = EntityId {
-    index: 6,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
-}
+use crate::support::{build, int_field, resumed};
+use khora_script::{Program, Value};
 
 /// `Guard` with `Attack(int? a)` holding `body`.
 fn guard(body: &str) -> Program {
@@ -67,46 +42,11 @@ fn guard(body: &str) -> Program {
     ))
 }
 
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) {
-    for _ in 0..1000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return,
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => panic!("faulted: {fault:?}"),
-        }
-    }
-    panic!("still running after 1000 resumes");
-}
-
 /// `Guard.Attack(5)` of `original` stopped at its await, resumed into `edited`
 /// and run to its end: `landed` afterwards, whichever tier took it back.
 fn landed_after_resume(original: &Program, edited: &Program) -> Option<i64> {
-    let mut host = Host::new()
-        .with_fields(fresh_store(original, "Guard"))
-        .for_entity(SUBJECT);
-    let mut machine = Machine::new(original, "Guard.Attack", &[Value::Int(5)]).expect("Attack");
-    assert_eq!(
-        machine.run(original, &mut host, u64::MAX),
-        Run::Suspended(Suspension::Awaiting),
-        "the body stopped at its await"
-    );
-    host.awaiting = None;
-    let frozen = machine
-        .freeze(original, PendingBody::Sequence)
-        .expect("a machine of its program freezes");
-
-    let (mut machine, _tier) = resume(&frozen, original.fingerprint(), edited)
-        .unwrap_or_else(|abandoned| panic!("abandoned: {abandoned:?}"));
-    let mut host = Host::new()
-        .with_fields(host.fields.clone())
-        .for_entity(SUBJECT);
-    finish(&mut machine, edited, &mut host);
-
-    let layout = edited.layout("Guard").expect("a layout");
-    match host.fields.get(layout.slot_of("landed")?) {
-        Some(Persisted::Scalar(Value::Int(value))) => Some(*value),
-        _ => None,
-    }
+    let attack = resumed(original, edited, "Guard.Attack", &[Value::Int(5)]);
+    int_field(edited, "Guard", "landed", &attack.host)
 }
 
 /// **`if (var x = a)`.** The then-branch shadowed `x` with `x * 10` before

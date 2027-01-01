@@ -17,7 +17,6 @@ pub const RESET: &str = "\x1b[0m";
 pub const BOLD: &str = "\x1b[1m";
 pub const GREEN: &str = "\x1b[32m";
 pub const RED: &str = "\x1b[31m";
-pub const BLUE: &str = "\x1b[34m";
 pub const YELLOW: &str = "\x1b[33m";
 pub const CYAN: &str = "\x1b[36m";
 pub const MAGENTA: &str = "\x1b[35m";
@@ -27,11 +26,6 @@ pub const CHECK: &str = "✓";
 pub const CROSS: &str = "✗";
 pub const GEAR: &str = "⚙";
 pub const ROCKET: &str = "🚀";
-pub const HAMMER: &str = "🔨";
-pub const TEST_TUBE: &str = "🧪";
-pub const MAGNIFIER: &str = "🔍";
-pub const BRUSH: &str = "🎨";
-pub const CLIPPY: &str = "📎";
 
 pub const BANNER: &str = concat!(
     "\x1b[1m",
@@ -46,51 +40,6 @@ pub const BANNER: &str = concat!(
     "╚═══════════════════════════════════════════════════════════╝",
     "\x1b[0m" // RESET
 );
-
-pub fn print_custom_help() {
-    println!("{}", BANNER);
-    println!(
-        "\n{}{}Usage:{} cargo xtask <command>\n",
-        BOLD, YELLOW, RESET
-    );
-    println!("{}Available commands:{}", BOLD, RESET);
-    println!(
-        "  {} {} {}build{}   - Build all crates in the workspace.",
-        HAMMER, BLUE, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}test{}    - Run all tests in the workspace.",
-        TEST_TUBE, GREEN, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}check{}   - Run `cargo check` on all crates.",
-        MAGNIFIER, CYAN, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}format{}  - Format all code in the workspace.",
-        BRUSH, MAGENTA, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}clippy{}  - Run clippy on all crates with warnings as errors.",
-        CLIPPY, YELLOW, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}all{}     - Run all CI tasks (build, test, check, format, clippy).",
-        ROCKET, RED, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}smoke{}   - Run the sandbox and the editor, and check their logs.",
-        MAGNIFIER, CYAN, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}accept-render{} - Make the last image WARP drew of a scene its reference.",
-        BRUSH, MAGENTA, BOLD, RESET
-    );
-    println!(
-        "  {} {} {}assets{}  - Commands for asset pipeline management (use `assets help` for more).",
-        GEAR, CYAN, BOLD, RESET
-    );
-}
 
 pub fn print_task_start(task_name: &str, emoji: &str, color: &str) {
     println!(

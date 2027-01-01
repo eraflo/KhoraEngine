@@ -21,6 +21,7 @@
 
 use std::sync::Arc;
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::lane::ColorTargetSize;
 use khora_sdk::khora_core::math::{Extent2D, Mat4, Vec3};
 use khora_sdk::khora_core::renderer::api::frame::FrameContext;
@@ -310,21 +311,6 @@ impl khora_sdk::RenderSystem for TargetOfSize {
     }
 }
 
-/// An application with nothing of its own: the engine alone runs the frame.
-struct Bare;
-
-impl khora_sdk::PhaseProvider for Bare {}
-impl khora_sdk::EngineApp for Bare {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        Bare
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
-
 /// Acquiring the frame's targets publishes the colour target's size in the
 /// frame context — what every camera's projection reads its aspect from —
 /// and a resize reaches it on the next frame.
@@ -342,8 +328,7 @@ fn beginning_a_frame_publishes_the_color_target_size() {
         }))));
     runtime.backends.insert(Arc::clone(&renderer));
 
-    let mut engine = khora_sdk::EngineCore::<Bare>::new();
-    engine.bootstrap(Bare, runtime);
+    let mut engine = boot(App::idle(), runtime);
     let runtime = Arc::clone(engine.runtime());
 
     assert!(

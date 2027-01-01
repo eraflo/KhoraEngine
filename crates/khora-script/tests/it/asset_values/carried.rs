@@ -15,13 +15,14 @@
 //! An asset carried through a script: passed, held in a local, returned,
 //! chosen between — the same identity all the way back to the engine.
 
+use crate::support::{build, run, start};
 use khora_core::script::{FrozenMachine, PendingBody, ScriptValue};
 use khora_script::vm::{resume, Machine, ResumeTier, Run, Value};
 use khora_script::Host;
 
 use khora_core::asset::kinds;
 
-use super::{asset, asset_of, boundary, build, bullet_uuid, other_uuid, run_fn, script_asset};
+use super::{asset, asset_of, boundary, bullet_uuid, other_uuid, script_asset};
 
 /// **An asset passed in, held in a local and returned comes back the same**
 /// — the engine reads the identity it gave.
@@ -33,12 +34,12 @@ fn an_asset_carried_through_a_local_and_a_return_is_the_same_asset() {
     );
     for function in ["Keep", "Through"] {
         assert_eq!(
-            boundary(run_fn(&program, function, &[asset(bullet_uuid())])),
+            boundary(run(&program, function, &[asset(bullet_uuid())])),
             ScriptValue::Asset(script_asset(bullet_uuid(), kinds::STAMP)),
             "`{function}`"
         );
         assert_eq!(
-            run_fn(&program, function, &[Value::Null]),
+            run(&program, function, &[Value::Null]),
             Value::Null,
             "`{function}` of null"
         );
@@ -61,15 +62,15 @@ fn a_choice_between_two_assets_returns_the_one_chosen() {
         asset_of(other_uuid(), kinds::SOUND),
     );
     assert_eq!(
-        boundary(run_fn(&program, "Pick", &[a, b, Value::Bool(true)])),
+        boundary(run(&program, "Pick", &[a, b, Value::Bool(true)])),
         ScriptValue::Asset(script_asset(bullet_uuid(), kinds::SOUND))
     );
     assert_eq!(
-        boundary(run_fn(&program, "Pick", &[a, b, Value::Bool(false)])),
+        boundary(run(&program, "Pick", &[a, b, Value::Bool(false)])),
         ScriptValue::Asset(script_asset(other_uuid(), kinds::SOUND))
     );
     assert_eq!(
-        run_fn(&program, "Pick", &[a, Value::Null, Value::Bool(false)]),
+        run(&program, "Pick", &[a, Value::Null, Value::Bool(false)]),
         Value::Null
     );
 }
@@ -108,13 +109,9 @@ fn int Score(Stamp? a, Stamp? b) {
 fn an_asset_held_across_a_fuel_cut_survives_a_freeze() {
     let program = build(HOLDS);
     let args = [asset(bullet_uuid()), asset(other_uuid())];
-    assert_eq!(
-        run_fn(&program, "Score", &args),
-        Value::Int(1111),
-        "run whole"
-    );
+    assert_eq!(run(&program, "Score", &args), Value::Int(1111), "run whole");
     for slice in 1..=120u64 {
-        let mut machine = Machine::new(&program, "Score", &args).expect("`Score` exists");
+        let mut machine = start(&program, "Score", &args);
         let mut host = Host::new();
         for _ in 0..10_000 {
             match machine.run(&program, &mut host, slice) {
@@ -165,7 +162,7 @@ fn a_body_holding_assets_is_rebuilt_across_an_edit() {
     let old = build(&guard("0"));
     let args = [asset(bullet_uuid()), asset(other_uuid())];
     let mut host = Host::new();
-    let mut machine = Machine::new(&old, "Guard.Hold", &args).expect("`Guard.Hold` exists");
+    let mut machine = start(&old, "Guard.Hold", &args);
     assert!(
         matches!(machine.run(&old, &mut host, u64::MAX), Run::Suspended(_)),
         "stops at its await"
@@ -211,7 +208,7 @@ fn an_entity_held_is_not_rebuilt_into_an_asset_local() {
          }",
     );
     let mut host = Host::new();
-    let mut machine = Machine::new(&old, "Guard.Hold", &[entity]).expect("`Guard.Hold` exists");
+    let mut machine = start(&old, "Guard.Hold", &[entity]);
     assert!(
         matches!(machine.run(&old, &mut host, u64::MAX), Run::Suspended(_)),
         "stops at its await"
@@ -254,12 +251,11 @@ fn hold_typed(param: &str, local: &str, n: i64) -> String {
 /// `Guard.Hold` of `old`, suspended at its `await` holding a texture.
 fn suspended_with_a_texture(old: &khora_script::vm::Program) -> FrozenMachine {
     let mut host = Host::new();
-    let mut machine = Machine::new(
+    let mut machine = start(
         old,
         "Guard.Hold",
         &[asset_of(bullet_uuid(), kinds::TEXTURE)],
-    )
-    .expect("`Guard.Hold` exists");
+    );
     assert!(
         matches!(machine.run(old, &mut host, u64::MAX), Run::Suspended(_)),
         "stops at its await"

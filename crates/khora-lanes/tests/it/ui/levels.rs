@@ -19,7 +19,10 @@
 use khora_core::agent::gorna::StrategyId;
 use khora_core::lane::level::Impact;
 
-use super::fixtures::{Ledger, Scene, Ui, OLD_CAPACITY};
+use khora_testkit::{GpuKind, LANE_OWNED};
+
+use super::fixtures::{Scene, Ui, OLD_CAPACITY};
+use crate::gpu_checks::bytes_held;
 
 /// **The UI lane offers one level, `Balanced`**: there is one way to draw
 /// the interface, so GORNA has nothing to trade, and that way is the
@@ -46,13 +49,13 @@ fn the_ui_level_quotes_the_buffers_it_holds() {
     let mut ui = Ui::new();
     ui.record(&Scene::new()).recorded();
 
-    let held = ui.device.live_bytes();
+    let held = bytes_held(&ui.device);
     assert!(held > 0, "the lane holds buffers");
     assert_eq!(
         ui.quoted_memory(),
         held,
         "the level quotes the {held} bytes its buffers hold: {:?}",
-        ui.device.live_buffers()
+        ui.device.alive_of(GpuKind::Buffer)
     );
 }
 
@@ -65,7 +68,7 @@ fn the_ui_level_quotes_its_first_build_before_it_runs() {
 
     ui.record(&Scene::new()).recorded();
 
-    let held = ui.device.live_bytes();
+    let held = bytes_held(&ui.device);
     assert_eq!(
         before, held,
         "before its first frame the level quotes {before} bytes, and that frame builds {held}"
@@ -84,8 +87,13 @@ fn the_ui_level_quotes_the_grown_storage() {
     ui.record(&Scene::new().with_node_count(4 * OLD_CAPACITY))
         .recorded();
 
-    let held = ui.device.live_bytes();
-    assert_eq!(ui.quoted_memory(), held, "{:?}", ui.device.live_buffers());
+    let held = bytes_held(&ui.device);
+    assert_eq!(
+        ui.quoted_memory(),
+        held,
+        "{:?}",
+        ui.device.alive_of(GpuKind::Buffer)
+    );
     assert!(held > first, "the storage grew: {first} → {held} bytes");
 }
 
@@ -95,9 +103,10 @@ fn a_refused_growth_leaves_the_level_quoting_what_it_holds() {
     let build = {
         let mut ui = Ui::new();
         ui.record(&Scene::new()).recorded();
-        ui.device.asked()
+        ui.device.asked(&LANE_OWNED)
     };
-    let mut ui = Ui::on(Ledger::refusing_the(build + 1));
+    let mut ui = Ui::new();
+    ui.device.refuse_the(build + 1, &LANE_OWNED);
     ui.record(&Scene::new()).recorded();
 
     ui.record(&Scene::new().with_node_count(4 * OLD_CAPACITY))
@@ -105,8 +114,8 @@ fn a_refused_growth_leaves_the_level_quoting_what_it_holds() {
 
     assert_eq!(
         ui.quoted_memory(),
-        ui.device.live_bytes(),
+        bytes_held(&ui.device),
         "the level quotes what the lane holds after the refusal: {:?}",
-        ui.device.live_buffers()
+        ui.device.alive_of(GpuKind::Buffer)
     );
 }

@@ -17,79 +17,42 @@
 
 use std::sync::Arc;
 
-use khora_sdk::prelude::ecs::{EntityId, Name, Transform};
+use crate::rig::{boot, named, resource, the, world, App};
+use khora_sdk::prelude::ecs::{Name, Transform};
 use khora_sdk::{
-    CheckpointConfig, CheckpointHub, CheckpointRefused, EngineApp, EngineCore, GameWorld,
-    InputEvent, PhaseProvider, Runtime, WindowConfig,
+    CheckpointConfig, CheckpointHub, CheckpointRefused, EngineCore, GameWorld, Runtime,
 };
-
-/// A game whose hero takes a step and drops a crumb at every frame.
-#[derive(Default)]
-struct Walker {
-    /// How many checkpoints the app allows, when it says so.
-    max_laid: Option<usize>,
-}
-
-impl PhaseProvider for Walker {}
-impl EngineApp for Walker {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Self::default()
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        spawn_hero(world);
-    }
-    fn update(&mut self, world: &mut GameWorld, _inputs: &[InputEvent]) {
-        walk(world);
-    }
-    fn provide(&self, runtime: &mut Runtime) {
-        if let Some(max_laid) = self.max_laid {
-            runtime.resources.insert(CheckpointConfig { max_laid });
-        }
-    }
-}
 
 fn spawn_hero(world: &mut GameWorld) {
     world.spawn((Transform::identity(), Name::new("Hero")));
 }
 
-/// Returns the entities of `world` called `name`.
-fn named(world: &GameWorld, name: &str) -> Vec<EntityId> {
-    let is_named = |entity: &EntityId| {
-        let known = world.get_component::<Name>(*entity);
-        known.is_some_and(|known| known.as_str() == name)
-    };
-    world.iter_entities().filter(is_named).collect()
-}
-
 /// Moves the hero one step on from where it stands, and drops a crumb there.
 fn walk(world: &mut GameWorld) {
-    let hero = named(world, "Hero")[0];
+    let hero = the(world, "Hero");
     world.update_transform(hero, |t| t.translation.x += 1.0);
     world.spawn((Transform::identity(), Name::new("Crumb")));
 }
 
 /// Returns how far the hero of `world` stands, and how many crumbs lie there.
 fn walked(world: &GameWorld) -> (f32, usize) {
-    let hero = named(world, "Hero")[0];
+    let hero = the(world, "Hero");
     let at = world.get_transform(hero).expect("placed").translation.x;
     (at, named(world, "Crumb").len())
 }
 
-/// Boots an engine running a game that allows `max_laid` checkpoints, or says nothing of it.
-fn running(max_laid: Option<usize>) -> EngineCore<Walker> {
-    let mut engine = EngineCore::<Walker>::new();
-    engine.bootstrap(Walker { max_laid }, Runtime::new());
-    engine
-}
-
-/// Returns the engine's own world.
-fn world(engine: &mut EngineCore<Walker>) -> &mut GameWorld {
-    engine
-        .game_world_mut()
-        .expect("a booted engine runs a world")
+/// Boots an engine running a game whose hero takes a step and drops a crumb at every frame, and
+/// that allows `max_laid` checkpoints, or says nothing of it.
+fn running(max_laid: Option<usize>) -> EngineCore<App> {
+    let game = App::idle()
+        .setting_up(|world, _| spawn_hero(world))
+        .updating(walk)
+        .providing(move |runtime| {
+            if let Some(max_laid) = max_laid {
+                runtime.resources.insert(CheckpointConfig { max_laid });
+            }
+        });
+    boot(game, Runtime::new())
 }
 
 /// Lays checkpoints in `world` until one is refused, and returns how many were and why.
@@ -112,7 +75,7 @@ fn a_checkpoint_returned_to_twice() {
     }
     assert_eq!(world(&mut engine).checkpoints(), 0);
     world(&mut engine).lay_checkpoint().expect("room");
-    let hero = named(world(&mut engine), "Hero")[0];
+    let hero = the(world(&mut engine), "Hero");
 
     for _ in 0..2 {
         for _ in 0..4 {
@@ -171,8 +134,7 @@ fn a_world_no_engine_runs_goes_back_at_once() {
 #[test]
 fn the_engines_world_lays_its_checkpoints_with_the_engines_hub() {
     let mut engine = running(None);
-    let hub = engine.runtime().resources.get::<Arc<CheckpointHub>>();
-    let hub = Arc::clone(hub.expect("the engine installs the hub at boot"));
+    let hub = resource::<Arc<CheckpointHub>>(engine.runtime());
 
     world(&mut engine).lay_checkpoint().expect("room");
     assert_eq!(hub.laid(world(&mut engine).inner_world()), 1);

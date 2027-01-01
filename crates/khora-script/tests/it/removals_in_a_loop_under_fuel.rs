@@ -20,29 +20,10 @@
 //! is for the removal the run started at, once — not for every removal the
 //! run reaches at the same place, as a loop does on its next turn.
 
+use crate::support::{build, ints, start};
 use khora_core::script::PendingBody;
 use khora_script::vm::{Machine, Program, Run, Suspension};
-use khora_script::{check, compile, lex, parse, Host};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+use khora_script::Host;
 
 /// The site the innermost frame of `machine` stands at.
 fn site(machine: &Machine, program: &Program) -> String {
@@ -73,7 +54,7 @@ fn a_run_resumed_at_a_removal_stops_before_the_next_one_it_cannot_pay_for() {
          }}",
         ints(100)
     ));
-    let mut machine = Machine::new(&program, "F", &[]).expect("the function exists");
+    let mut machine = start(&program, "F", &[]);
     let mut host = Host::new();
 
     let mut before_removal = false;

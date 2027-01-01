@@ -72,7 +72,8 @@ Three facts make the codebase legible once you start reading it:
 
 - **Dependencies flow downward, tier by tier**: the floor (`khora-core`,
   `khora-macros`), the crates on it (`khora-data`, `khora-control`,
-  `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui`), the middle
+  `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui`,
+  and `khora-testkit` for the tests), the middle
   (`khora-io`, `khora-lanes`), the strategists (`khora-agents`), the façade
   (`khora-sdk`), the apps. There are no cycles. The
   [Crate map](../reference/crates.md) says what each crate holds and may use,

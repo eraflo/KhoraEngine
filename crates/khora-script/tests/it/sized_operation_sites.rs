@@ -24,66 +24,10 @@
 //! Whether the entry itself is a place to stop is the VM's choice; a stop
 //! with no name is never acceptable.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{build, finish, instance, ints, start_member};
 use khora_core::script::PendingBody;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{resume, Fault, Machine, Program, ResumeTier, Run, Value};
-use khora_script::{check, compile, lex, parse, Host};
-
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// `count` integer literals `0, 1, …`, comma-separated.
-fn ints(count: usize) -> String {
-    (0..count)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Runs to the end with all the fuel it wants, a fresh frame per suspension.
-fn finish(machine: &mut Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..10_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => {
-                host.awaiting = None;
-                host.end_frame();
-            }
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-fn instance(program: &Program) -> Host {
-    let mut host = Host::new()
-        .with_fields(fresh_store(program, "Guard"))
-        .for_entity(SUBJECT);
-    host.end_frame();
-    host
-}
-
-fn machine_for(program: &Program, member: &str, host: &Host) -> Machine {
-    let function = resolve_member(program, "Guard", member, host)
-        .unwrap_or_else(|| panic!("the guard has a member `{member}`"));
-    Machine::new(program, &function, &[]).expect("the member exists")
-}
+use khora_script::vm::{resume, Machine, Program, ResumeTier, Run, Value};
+use khora_script::Host;
 
 /// A guard entering a state with an array: as an argument, and as the
 /// state's declared default.
@@ -105,8 +49,8 @@ fn guard(n: i64) -> String {
 /// its `stop`-th suspension: the machine and its host there, or `None` when it
 /// completes first.
 fn stopped_at(program: &Program, member: &str, slice: u64, stop: usize) -> Option<(Machine, Host)> {
-    let mut host = instance(program);
-    let mut machine = machine_for(program, member, &host);
+    let mut host = instance(program, "Guard");
+    let mut machine = start_member(program, "Guard", member, &[], &host);
     for seen in 1..=stop {
         match machine.run(program, &mut host, slice) {
             Run::Completed => return None,
@@ -165,7 +109,7 @@ fn a_body_stopped_while_entering_a_state_with_an_array_names_its_site() {
                         host.end_frame();
                         finish(&mut resumed, &edited, &mut host).expect("the body finishes");
                         host.end_frame();
-                        let mut first = machine_for(&edited, "First", &host);
+                        let mut first = start_member(&edited, "Guard", "First", &[], &host);
                         let length = finish(&mut first, &edited, &mut host);
                         if length != Ok(Value::Int(500)) {
                             wrong.push(format!(

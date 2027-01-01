@@ -22,8 +22,8 @@ mod placing;
 mod project;
 mod rebuilding;
 mod reloading;
+mod texels;
 mod ui_images;
-mod upload_log;
 
 use khora_core::asset::AssetHandle;
 use khora_core::lane::OutputDeck;
@@ -35,6 +35,7 @@ use khora_core::time::SharedTime;
 use khora_core::Runtime;
 use khora_data::assets::LivenessConfig;
 use khora_data::ecs::{DataSystemRegistration, Observer, SystemContext, World};
+use khora_testkit::{FakeGpu, Upload};
 
 /// The side of the atlas most tests fill: it holds four [`SIDE`]-pixel
 /// images, two on each of two rows.
@@ -76,6 +77,13 @@ fn run_system(world: &mut World, runtime: &Runtime, name: &'static str) {
     (data_system(name).run)(world, runtime, &mut deck, ctx);
     world.note_observer_run(observer, tick);
     world.end_run();
+}
+
+/// Returns the uploads of a `width`×`height` image to `device`, in order.
+fn uploads_of(device: &FakeGpu, width: u32, height: u32) -> Vec<Upload> {
+    let mut uploads = device.uploads();
+    uploads.retain(|upload| (upload.size.width, upload.size.height) == (width, height));
+    uploads
 }
 
 /// A decoded `width`×`height` RGBA image. Its pixels are only read once the

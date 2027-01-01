@@ -16,7 +16,8 @@
 //! the string escapes, a hole holding strings and other `$"…"`, a string with
 //! no hole at all.
 
-use super::{build, compile, errors, function, listed, refused_at, shown};
+use super::shown;
+use crate::support::{build, compile_source, errors, function, listed, refused_at};
 
 // ─── Braces ─────────────────────────────────────────────────────────────────
 
@@ -46,8 +47,8 @@ fn an_empty_hole_is_refused() {
 #[test]
 fn an_unclosed_interpolated_string_keeps_the_unterminated_string_message() {
     let source = "fn string F() { return $\"abc\n; }";
-    let result = compile(source);
-    let found = listed(source, &result);
+    let result = compile_source(source);
+    let found = listed(source, errors(&result));
     assert!(
         errors(&result)
             .iter()

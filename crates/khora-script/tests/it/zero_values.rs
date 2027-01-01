@@ -23,77 +23,11 @@
 //! rotation — and an `Entity`, which has none, is refused: `Entity?` starts at
 //! `null`.
 
-use crate::support::fresh_store;
-use khora_core::ecs::entity::EntityId;
+use crate::support::{build, call, checked, instance, try_run};
 use khora_core::math::{Quaternion, Vec3};
 use khora_script::arena::Persisted;
-use khora_script::dispatch::resolve_member;
-use khora_script::vm::{Fault, Machine, Program, Run, Value};
-use khora_script::{check, compile, lex, parse, Diagnostic, Host};
-
-/// The entity a behavior's instance belongs to.
-const SUBJECT: EntityId = EntityId {
-    index: 1,
-    generation: 1,
-};
-
-/// What the checker says about `source`, which must lex and parse.
-fn diagnostics(source: &str) -> Vec<Diagnostic> {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    check(&parsed.module).diagnostics
-}
-
-/// Compiles `source`, which must check and compile without an error.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(!checked.has_errors(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    compiled.program
-}
-
-/// Runs `machine` to completion on `host`.
-fn finish(mut machine: Machine, program: &Program, host: &mut Host) -> Result<Value, Fault> {
-    for _ in 0..1_000 {
-        match machine.run(program, host, u64::MAX) {
-            Run::Completed => return Ok(machine.result()),
-            Run::Suspended(_) => host.awaiting = None,
-            Run::Faulted(fault) => return Err(fault),
-        }
-    }
-    panic!("no end");
-}
-
-/// Runs the free function `function` of `program`.
-fn run(program: &Program, function: &str) -> Result<Value, Fault> {
-    let machine = Machine::new(program, function, &[])
-        .unwrap_or_else(|| panic!("`{function}` is a function of the program"));
-    finish(machine, program, &mut Host::new())
-}
-
-/// A fresh instance of `behavior`, created as the engine creates one: its
-/// store built from the layout, every field at its default.
-fn instance(program: &Program, behavior: &str) -> Host {
-    Host::new()
-        .with_fields(fresh_store(program, behavior))
-        .for_entity(SUBJECT)
-}
-
-/// Runs `member` on the instance `host` holds, resolved the way the engine
-/// resolves it — the current state's member first.
-fn call(program: &Program, behavior: &str, member: &str, host: &mut Host) -> Result<Value, Fault> {
-    let function = resolve_member(program, behavior, member, host)
-        .unwrap_or_else(|| panic!("`{behavior}` has a member `{member}`"));
-    let machine = Machine::new(program, &function, &[]).expect("the member exists");
-    finish(machine, program, host)
-}
+use khora_script::vm::Value;
+use khora_script::Diagnostic;
 
 /// **A local with no zero needs a value.** `Entity` has none (index 0 is a
 /// real entity), nor has an engine type (`Quat`'s identity is not four
@@ -116,7 +50,7 @@ fn a_type_with_no_zero_needs_an_initialiser() {
              fn void F() {{ {declaration} }}"
         );
         let wanted = format!("`{name}` needs a value — `{ty}` has no default");
-        let found = diagnostics(&source);
+        let found = checked(&source);
         assert!(
             found
                 .iter()
@@ -126,7 +60,7 @@ fn a_type_with_no_zero_needs_an_initialiser() {
     }
 
     // Inside a behavior's member too — the rule is the local's, not the item's.
-    let found = diagnostics("behavior Guard { void Update(float dt) { Entity prey; } }");
+    let found = checked("behavior Guard { void Update(float dt) { Entity prey; } }");
     assert!(
         found.iter().any(|d| d.is_error()
             && d.message
@@ -135,7 +69,7 @@ fn a_type_with_no_zero_needs_an_initialiser() {
     );
 
     // An optional of a type with no zero has one: `null`.
-    let found = diagnostics("fn void F() { Entity? e; Vec3? v; }");
+    let found = checked("fn void F() { Entity? e; Vec3? v; }");
     assert!(
         !found.iter().any(Diagnostic::is_error),
         "`Entity? e;` starts at null and needs no value: {found:?}"
@@ -165,7 +99,7 @@ fn a_type_with_no_zero_needs_an_initialiser() {
     let wrong: Vec<String> = expected
         .iter()
         .filter_map(|(function, wanted)| {
-            let got = run(&program, function);
+            let got = try_run(&program, function, &[]);
             (got.as_ref() != Ok(wanted))
                 .then(|| format!("`{function}`: expected {wanted:?}, got {got:?}"))
         })
@@ -189,7 +123,7 @@ fn a_local_without_initialiser_starts_at_zero_on_every_pass() {
          }",
     );
 
-    assert_eq!(run(&program, "F"), Ok(Value::Int(3)));
+    assert_eq!(try_run(&program, "F", &[]), Ok(Value::Int(3)));
 }
 
 /// **A field takes the same rule as a local.** `bool armed;` starts `false`,
@@ -228,7 +162,7 @@ fn a_field_without_default_starts_at_its_zero() {
     let wrong: Vec<String> = expected
         .iter()
         .filter_map(|(member, wanted)| {
-            let got = call(&program, "Turret", member, &mut host);
+            let got = call(&program, "Turret", member, &[], &mut host);
             (got.as_ref() != Ok(wanted))
                 .then(|| format!("`{member}`: expected {wanted:?}, got {got:?}"))
         })
@@ -276,20 +210,23 @@ fn a_state_datum_without_default_starts_at_its_zero() {
     let mut host = instance(&program, "Door");
 
     assert_eq!(
-        call(&program, "Door", "Locked", &mut host),
+        call(&program, "Door", "Locked", &[], &mut host),
         Ok(Value::Bool(false)),
         "the first state's `bool` datum"
     );
-    assert_eq!(call(&program, "Door", "Key", &mut host), Ok(Value::Null));
-
-    call(&program, "Door", "Open", &mut host).expect("`become` runs");
     assert_eq!(
-        call(&program, "Door", "Wide", &mut host),
+        call(&program, "Door", "Key", &[], &mut host),
+        Ok(Value::Null)
+    );
+
+    call(&program, "Door", "Open", &[], &mut host).expect("`become` runs");
+    assert_eq!(
+        call(&program, "Door", "Wide", &[], &mut host),
         Ok(Value::Bool(false)),
         "a `bool` datum of a state entered by `become`"
     );
     assert_eq!(
-        call(&program, "Door", "Swings", &mut host),
+        call(&program, "Door", "Swings", &[], &mut host),
         Ok(Value::Int(0))
     );
 }

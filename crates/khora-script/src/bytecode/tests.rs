@@ -27,77 +27,39 @@ use super::compile;
 use crate::lexer::lex;
 use crate::native::Host;
 use crate::parser::parse;
-use crate::types::check;
-use crate::vm::{Machine, Program, Run, Suspension, Value};
-
-/// Compiles a source string, insisting it lexes, parses and type-checks first.
-fn build(source: &str) -> Program {
-    let lexed = lex(source);
-    assert!(!lexed.has_errors(), "lex errors: {:?}", lexed.diagnostics);
-
-    let parsed = parse(lexed.tokens);
-    assert!(
-        !parsed.has_errors(),
-        "parse errors: {:?}",
-        parsed
-            .diagnostics
-            .iter()
-            .map(|d| &d.message)
-            .collect::<Vec<_>>()
-    );
-
-    let checked = check(&parsed.module);
-    assert!(
-        !checked.has_errors(),
-        "type errors: {:?}",
-        checked
-            .diagnostics
-            .iter()
-            .map(|d| &d.message)
-            .collect::<Vec<_>>()
-    );
-
-    let compiled = compile(&parsed.module);
-    assert!(
-        !compiled.has_errors(),
-        "compile errors: {:?}",
-        compiled
-            .diagnostics
-            .iter()
-            .map(|d| &d.message)
-            .collect::<Vec<_>>()
-    );
-    compiled.program
-}
-
-/// Compiles and runs `entry`, returning what it produced.
-fn run(source: &str, entry: &str) -> Value {
-    let program = build(source);
-    let mut machine = Machine::new(&program, entry, &[]).expect("the entry point exists");
-    match machine.run(&program, &mut Host::new(), 100_000) {
-        Run::Completed => machine.result(),
-        other => panic!("expected completion, got {other:?}"),
-    }
-}
+use crate::tests::rig::{build, result_of};
+use crate::vm::{Machine, Run, Suspension, Value};
 
 #[test]
 fn arithmetic_produces_the_right_answer() {
-    assert_eq!(run("fn int F() { return 1 + 2 * 3; }", "F"), Value::Int(7));
     assert_eq!(
-        run("fn int F() { return (1 + 2) * 3; }", "F"),
+        result_of("fn int F() { return 1 + 2 * 3; }", "F"),
+        Value::Int(7)
+    );
+    assert_eq!(
+        result_of("fn int F() { return (1 + 2) * 3; }", "F"),
         Value::Int(9)
     );
-    assert_eq!(run("fn int F() { return 7 % 3; }", "F"), Value::Int(1));
-    assert_eq!(run("fn int F() { return -5 + 2; }", "F"), Value::Int(-3));
+    assert_eq!(
+        result_of("fn int F() { return 7 % 3; }", "F"),
+        Value::Int(1)
+    );
+    assert_eq!(
+        result_of("fn int F() { return -5 + 2; }", "F"),
+        Value::Int(-3)
+    );
 }
 
 /// Integer and float arithmetic compile to different instructions, so both are
 /// checked — an int path that silently used the float one would round.
 #[test]
 fn integer_and_float_arithmetic_stay_apart() {
-    assert_eq!(run("fn int F() { return 7 / 2; }", "F"), Value::Int(3));
     assert_eq!(
-        run("fn float F() { return 7.0 / 2.0; }", "F"),
+        result_of("fn int F() { return 7 / 2; }", "F"),
+        Value::Int(3)
+    );
+    assert_eq!(
+        result_of("fn float F() { return 7.0 / 2.0; }", "F"),
         Value::Float(3.5)
     );
 }
@@ -107,7 +69,7 @@ fn integer_and_float_arithmetic_stay_apart() {
 #[test]
 fn mixing_an_int_with_a_float_gives_a_float() {
     assert_eq!(
-        run("fn float F() { return 1 + 0.5; }", "F"),
+        result_of("fn float F() { return 1 + 0.5; }", "F"),
         Value::Float(1.5)
     );
 }
@@ -117,33 +79,39 @@ fn mixing_an_int_with_a_float_gives_a_float() {
 #[test]
 fn durations_compute_in_seconds() {
     assert_eq!(
-        run("fn Duration F() { return 2s + 500ms; }", "F"),
+        result_of("fn Duration F() { return 2s + 500ms; }", "F"),
         Value::Float(2.5)
     );
 }
 
 #[test]
 fn comparisons_and_negation_work() {
-    assert_eq!(run("fn bool F() { return 1 < 2; }", "F"), Value::Bool(true));
     assert_eq!(
-        run("fn bool F() { return 2 <= 2; }", "F"),
-        Value::Bool(true)
-    );
-    assert_eq!(run("fn bool F() { return 3 > 2; }", "F"), Value::Bool(true));
-    assert_eq!(
-        run("fn bool F() { return 2 >= 3; }", "F"),
-        Value::Bool(false)
-    );
-    assert_eq!(
-        run("fn bool F() { return 1 == 1; }", "F"),
+        result_of("fn bool F() { return 1 < 2; }", "F"),
         Value::Bool(true)
     );
     assert_eq!(
-        run("fn bool F() { return 1 != 1; }", "F"),
+        result_of("fn bool F() { return 2 <= 2; }", "F"),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        result_of("fn bool F() { return 3 > 2; }", "F"),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        result_of("fn bool F() { return 2 >= 3; }", "F"),
         Value::Bool(false)
     );
     assert_eq!(
-        run("fn bool F() { return !false; }", "F"),
+        result_of("fn bool F() { return 1 == 1; }", "F"),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        result_of("fn bool F() { return 1 != 1; }", "F"),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        result_of("fn bool F() { return !false; }", "F"),
         Value::Bool(true)
     );
 }
@@ -153,19 +121,19 @@ fn comparisons_and_negation_work() {
 #[test]
 fn logical_operators_short_circuit() {
     assert_eq!(
-        run("fn bool F() { return false && true; }", "F"),
+        result_of("fn bool F() { return false && true; }", "F"),
         Value::Bool(false)
     );
     assert_eq!(
-        run("fn bool F() { return true || false; }", "F"),
+        result_of("fn bool F() { return true || false; }", "F"),
         Value::Bool(true)
     );
     assert_eq!(
-        run("fn bool F() { return true && false; }", "F"),
+        result_of("fn bool F() { return true && false; }", "F"),
         Value::Bool(false)
     );
     assert_eq!(
-        run("fn bool F() { return false || false; }", "F"),
+        result_of("fn bool F() { return false || false; }", "F"),
         Value::Bool(false)
     );
 }
@@ -173,11 +141,11 @@ fn logical_operators_short_circuit() {
 #[test]
 fn variables_and_assignment_work() {
     assert_eq!(
-        run("fn int F() { int x = 1; x = x + 4; return x; }", "F"),
+        result_of("fn int F() { int x = 1; x = x + 4; return x; }", "F"),
         Value::Int(5)
     );
     assert_eq!(
-        run("fn int F() { var x = 10; x -= 3; return x; }", "F"),
+        result_of("fn int F() { var x = 10; x -= 3; return x; }", "F"),
         Value::Int(7)
     );
 }
@@ -185,10 +153,10 @@ fn variables_and_assignment_work() {
 #[test]
 fn branches_take_the_right_path() {
     let source = "fn int F() { if (1 < 2) { return 10; } else { return 20; } }";
-    assert_eq!(run(source, "F"), Value::Int(10));
+    assert_eq!(result_of(source, "F"), Value::Int(10));
 
     let other = "fn int F() { if (2 < 1) { return 10; } else { return 20; } }";
-    assert_eq!(run(other, "F"), Value::Int(20));
+    assert_eq!(result_of(other, "F"), Value::Int(20));
 }
 
 #[test]
@@ -199,7 +167,7 @@ fn a_while_loop_accumulates() {
         while (i < 5) { total = total + i; i = i + 1; }
         return total;
     }";
-    assert_eq!(run(source, "F"), Value::Int(10));
+    assert_eq!(result_of(source, "F"), Value::Int(10));
 }
 
 #[test]
@@ -209,14 +177,14 @@ fn a_for_loop_accumulates() {
         for (int i = 0; i < 5; i = i + 1) { total = total + i; }
         return total;
     }";
-    assert_eq!(run(source, "F"), Value::Int(10));
+    assert_eq!(result_of(source, "F"), Value::Int(10));
 }
 
 #[test]
 fn functions_call_each_other() {
     let source = "fn int Double(int n) { return n * 2; }
                   fn int F() { return Double(21); }";
-    assert_eq!(run(source, "F"), Value::Int(42));
+    assert_eq!(result_of(source, "F"), Value::Int(42));
 }
 
 /// Arguments have to reach the callee in the right order and the right slots,
@@ -225,11 +193,11 @@ fn functions_call_each_other() {
 fn arguments_arrive_in_order() {
     let source = "fn int Sub(int a, int b) { return a - b; }
                   fn int F() { return Sub(10, 3); }";
-    assert_eq!(run(source, "F"), Value::Int(7));
+    assert_eq!(result_of(source, "F"), Value::Int(7));
 
     let nested = "fn int Sub(int a, int b) { return a - b; }
                   fn int F() { return Sub(Sub(10, 3), 2); }";
-    assert_eq!(run(nested, "F"), Value::Int(5));
+    assert_eq!(result_of(nested, "F"), Value::Int(5));
 }
 
 /// A call forward must compile as readily as a call back, or declaration order
@@ -238,7 +206,7 @@ fn arguments_arrive_in_order() {
 fn a_function_can_call_one_declared_later() {
     let source = "fn int F() { return Later(); }
                   fn int Later() { return 9; }";
-    assert_eq!(run(source, "F"), Value::Int(9));
+    assert_eq!(result_of(source, "F"), Value::Int(9));
 }
 
 #[test]
@@ -248,13 +216,13 @@ fn recursion_terminates() {
                       return n * Fact(n - 1);
                   }
                   fn int F() { return Fact(5); }";
-    assert_eq!(run(source, "F"), Value::Int(120));
+    assert_eq!(result_of(source, "F"), Value::Int(120));
 }
 
 #[test]
 fn the_ternary_picks_a_branch() {
     assert_eq!(
-        run("fn int F() { return 1 < 2 ? 10 : 20; }", "F"),
+        result_of("fn int F() { return 1 < 2 ? 10 : 20; }", "F"),
         Value::Int(10)
     );
 }
@@ -263,7 +231,7 @@ fn the_ternary_picks_a_branch() {
 /// a register.
 #[test]
 fn falling_off_the_end_returns_nothing() {
-    assert_eq!(run("fn void F() { int x = 1; }", "F"), Value::Unit);
+    assert_eq!(result_of("fn void F() { int x = 1; }", "F"), Value::Unit);
 }
 
 /// **The invariant, end to end.** A compiled program interrupted at every

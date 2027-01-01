@@ -56,20 +56,23 @@ impl SharedSamplers {
 
 #[cfg(test)]
 mod tests {
+    use khora_testkit::{FakeGpu, GpuKind};
+
     use super::SharedSamplers;
-    use crate::gpu::tests::device::RecordingDevice;
 
     #[test]
     fn the_shared_samplers_are_made_once_on_the_device() {
-        let device = RecordingDevice::default();
-        let samplers = SharedSamplers::make(&device).expect("the device makes samplers");
-        assert_eq!(device.samplers(), vec![samplers.linear_repeat]);
+        let gpu = FakeGpu::new();
+        let samplers = SharedSamplers::make(&gpu).expect("the device makes samplers");
+        let made = gpu.made_of(GpuKind::Sampler);
+        let made: Vec<_> = made.iter().map(|sampler| sampler.id).collect();
+        assert_eq!(made, vec![samplers.linear_repeat.0]);
     }
 
     #[test]
     fn a_device_refusing_samplers_makes_no_shared_samplers() {
-        let device = RecordingDevice::default();
-        device.refuse_samplers(true);
-        assert!(SharedSamplers::make(&device).is_err());
+        let gpu = FakeGpu::new();
+        gpu.refuse_when(|ask| ask.makes(&[GpuKind::Sampler]));
+        assert!(SharedSamplers::make(&gpu).is_err());
     }
 }

@@ -28,9 +28,10 @@
 //! across the whole test binary, so a plain name would be reserved for every
 //! other test's scripts.
 
+use crate::support::{build, start};
+use khora_script::ergon_fn;
 use khora_script::native::{Host, NativeContext, NativeError, NativeRegistry, NativeTy};
-use khora_script::vm::{Machine, Run, Value};
-use khora_script::{check, compile, ergon_fn, lex, parse};
+use khora_script::vm::{Run, Value};
 
 /// A pure native: one argument, one result, the default name and cost.
 #[ergon_fn]
@@ -52,24 +53,6 @@ fn guard_probe_checked(x: f32) -> Result<f32, NativeError> {
 #[ergon_fn(name = "GuardProbeNamed", cost = 7)]
 fn guard_probe_with_context(context: &mut NativeContext<'_>, flag: bool) -> bool {
     flag && context.entity.is_none()
-}
-
-/// Compiles `source` against the registry the engine runs on, insisting it is
-/// well-formed.
-fn build(source: &str) -> khora_script::Program {
-    let lexed = lex(source);
-    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-    let parsed = parse(lexed.tokens);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let checked = check(&parsed.module);
-    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    let compiled = compile(&parsed.module);
-    assert!(
-        compiled.diagnostics.is_empty(),
-        "{:?}",
-        compiled.diagnostics
-    );
-    compiled.program
 }
 
 #[test]
@@ -131,7 +114,7 @@ fn the_trampoline_unpacks_arguments_and_propagates_errors() {
 fn a_native_annotated_in_another_crate_is_callable_from_a_script() {
     let program = build("fn float Main() { return GuardProbeTriple(7.0); }");
     let mut host = Host::new();
-    let mut machine = Machine::new(&program, "Main", &[]).expect("Main exists");
+    let mut machine = start(&program, "Main", &[]);
     assert_eq!(machine.run(&program, &mut host, u64::MAX), Run::Completed);
     assert_eq!(machine.result().as_float(), Some(21.0));
 }

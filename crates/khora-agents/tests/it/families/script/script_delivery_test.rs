@@ -27,19 +27,19 @@ use std::sync::{Arc, Mutex};
 
 use khora_agents::lane_agent::LaneAgent;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::agent::Agent;
 use khora_core::ecs::entity::EntityId;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::script::{engine_event_channel, ScriptEvent};
-use khora_core::{EngineContext, Runtime};
+use khora_core::Runtime;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 use khora_script::arena::Persisted;
 use khora_script::reload::ScriptReload;
 use khora_script::vm::{Program, Value};
 
-use crate::families::script::fixtures::{publish_script_views, script_agent};
+use crate::families::script::fixtures::{publish_script_views, runtime_with};
 use crate::families::script::script_intake::run_intake;
+use crate::families::{agent_of, run_once};
 
 const MODULE: &str = "ai/guard.erg";
 
@@ -93,23 +93,14 @@ fn run_one_frame(agent: &mut LaneAgent, runtime: &Arc<Runtime>) {
     let mut bus = LaneBus::new();
     publish_script_views(&mut bus, a_scene_with_one_script());
     let mut deck = OutputDeck::new();
-    let permit = agent.contention();
-    let mut ctx = EngineContext::for_agent(
-        Arc::clone(runtime),
-        &bus,
-        &mut deck,
-        &permit,
-        Some(agent.id()),
-    );
-    khora_agents::lane_agent::run_frame(agent, &mut ctx);
+    run_once(agent, runtime, &bus, &mut deck);
 }
 
 /// A `Runtime` holding the scripting world, as `EngineBuilder` registers it,
 /// and a handle to it.
 fn a_runtime_with_scripting() -> (Runtime, Arc<Mutex<ScriptRuntime>>) {
     let scripts = Arc::new(Mutex::new(ScriptRuntime::new()));
-    let mut runtime = Runtime::default();
-    runtime.services.insert(Arc::clone(&scripts));
+    let runtime = runtime_with(&scripts);
     (runtime, scripts)
 }
 
@@ -186,7 +177,7 @@ fn an_engine_event_taken_in_is_delivered_that_frame() {
         .add_program(MODULE, program);
     runtime.resources.insert(events.clone());
     let runtime = Arc::new(runtime);
-    let mut agent = script_agent();
+    let mut agent = agent_of("script");
     crate::protocol::pin_with(
         &mut agent,
         StrategyId::Balanced,
@@ -236,7 +227,7 @@ fn the_agents_frame_leaves_both_queues_to_the_intake() {
     runtime.resources.insert(events.clone());
     let runtime = Arc::new(runtime);
 
-    run_one_frame(&mut script_agent(), &runtime);
+    run_one_frame(&mut agent_of("script"), &runtime);
 
     assert_eq!(
         reloads.len::<ScriptReload>(),
@@ -261,16 +252,8 @@ fn an_engine_event_waits_in_the_channel_while_no_script_runs() {
     // No view published: the flow has not run, or the scene holds no scripts.
     let bus = LaneBus::new();
     let mut deck = OutputDeck::new();
-    let mut agent = script_agent();
-    let permit = agent.contention();
-    let mut ctx = EngineContext::for_agent(
-        Arc::clone(&runtime),
-        &bus,
-        &mut deck,
-        &permit,
-        Some(agent.id()),
-    );
-    khora_agents::lane_agent::run_frame(&mut agent, &mut ctx);
+    let mut agent = agent_of("script");
+    run_once(&mut agent, &runtime, &bus, &mut deck);
 
     assert_eq!(
         events.len(),
@@ -286,5 +269,5 @@ fn an_agent_whose_queues_are_absent_still_runs() {
     let (runtime, _) = a_runtime_with_scripting();
     let runtime = Arc::new(runtime);
     run_intake(&runtime);
-    run_one_frame(&mut script_agent(), &runtime);
+    run_one_frame(&mut agent_of("script"), &runtime);
 }

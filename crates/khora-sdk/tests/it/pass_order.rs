@@ -31,8 +31,10 @@ use khora_sdk::khora_data::render::{
     WireframePassSlot,
 };
 use khora_sdk::{ExecutionPhase, ExecutionTiming};
+use khora_testkit::FakeGpu;
 
-use super::render_doubles::{install_renderer, QueueLog, RecordingRenderer};
+use super::render_doubles::{install_renderer, RecordingRenderer};
+use crate::rig::{boot, App};
 
 /// The eight slots, in the order the frame must submit them.
 fn declared_order() -> [TypeId; 8] {
@@ -85,29 +87,13 @@ fn every_slot() -> Arc<Mutex<dyn Agent>> {
     Hand::new(AgentId::new("asset"), output(), layer).shared()
 }
 
-/// An application whose only agent, registered once it booted, records a
-/// pass into every slot.
-struct Recorder;
-
-impl khora_sdk::PhaseProvider for Recorder {}
-impl khora_sdk::EngineApp for Recorder {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        Recorder
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
-
 /// **Passes reach the device in their declared order.** An agent records the
 /// eight passes gizmos first; the frame submits them shadows, scene, sky,
 /// transparent, UI, grid, wireframe, gizmos — the shadow pass included,
 /// through the frame graph like the others.
 #[test]
 fn passes_submit_in_declared_order() {
-    let device = Arc::new(QueueLog::default());
+    let device = Arc::new(FakeGpu::new());
     let mut runtime = Runtime::new();
     let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
@@ -115,8 +101,7 @@ fn passes_submit_in_declared_order() {
         .backends
         .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
 
-    let mut engine = khora_sdk::EngineCore::<Recorder>::new();
-    engine.bootstrap(Recorder, runtime);
+    let mut engine = boot(App::idle(), runtime);
     register_after_boot(&engine, every_slot(), 1.0);
     let frame_runtime = Arc::clone(engine.runtime());
     engine.tick_with_runtime(frame_runtime);
@@ -215,22 +200,6 @@ fn every_slot_with_its_resources() -> Arc<Mutex<dyn Agent>> {
     Hand::new(AgentId::new("asset"), output(), layer).shared()
 }
 
-/// An application whose only agent, registered once it booted, records every
-/// pass with its resources.
-struct ResourceRecorder;
-
-impl khora_sdk::PhaseProvider for ResourceRecorder {}
-impl khora_sdk::EngineApp for ResourceRecorder {
-    fn window_config() -> khora_sdk::WindowConfig {
-        khora_sdk::WindowConfig::default()
-    }
-    fn new() -> Self {
-        ResourceRecorder
-    }
-    fn setup(&mut self, _world: &mut khora_sdk::GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut khora_sdk::GameWorld, _inputs: &[khora_sdk::InputEvent]) {}
-}
-
 /// **The declared order survives the passes' own resources.** With the reads
 /// and writes the shipped agents declare, the frame graph's sort must still
 /// submit the UI before the overlays (`GridPassSlot` is registered after
@@ -239,7 +208,7 @@ impl khora_sdk::EngineApp for ResourceRecorder {
 /// them after the UI.
 #[test]
 fn passes_with_their_resources_submit_in_declared_order() {
-    let device = Arc::new(QueueLog::default());
+    let device = Arc::new(FakeGpu::new());
     let mut runtime = Runtime::new();
     let renderer = RecordingRenderer::into_target(800, 600);
     install_renderer(&mut runtime, renderer);
@@ -247,8 +216,7 @@ fn passes_with_their_resources_submit_in_declared_order() {
         .backends
         .insert(Arc::clone(&device) as Arc<dyn GraphicsDevice>);
 
-    let mut engine = khora_sdk::EngineCore::<ResourceRecorder>::new();
-    engine.bootstrap(ResourceRecorder, runtime);
+    let mut engine = boot(App::idle(), runtime);
     register_after_boot(&engine, every_slot_with_its_resources(), 1.0);
     let frame_runtime = Arc::clone(engine.runtime());
     engine.tick_with_runtime(frame_runtime);

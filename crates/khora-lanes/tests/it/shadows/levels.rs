@@ -23,7 +23,8 @@ use khora_core::lane::level::Impact;
 use khora_core::math::Vec3;
 
 use super::fixtures::{
-    faces, view_proj, Scene, Shadows, ATLAS_LIGHTS, CUBE_LIGHTS, LEVEL_MEMORY, TIERS,
+    depth_textures, faces, view_proj, Scene, Shadows, ATLAS_LIGHTS, CUBE_LIGHTS, LEVEL_MEMORY,
+    TIERS,
 };
 
 /// **One shadow lane offers three levels**, cheapest first: `LowPower`,
@@ -87,7 +88,7 @@ fn each_level_builds_its_atlases_at_its_tier_resolution() {
         let mut expected = vec![(side, ATLAS_LIGHTS), (face, CUBE_LIGHTS * 6)];
         expected.sort_unstable();
         assert_eq!(
-            shadows.device.depth_textures(),
+            depth_textures(&shadows.device),
             expected,
             "level {level}: a {side}² 2D atlas and a {face}² cube atlas"
         );

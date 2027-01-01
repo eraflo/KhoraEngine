@@ -22,6 +22,7 @@ use khora_data::scene::NoLevels;
 use khora_io::game_saves::{install_game_saving, GameSaveHub, SaveEnd};
 
 use super::*;
+use crate::families::agent_of;
 
 /// How many files are saved: as many as may wait.
 const FILES: usize = 8;
@@ -29,17 +30,14 @@ const FILES: usize = 8;
 /// The `loading` family under the real scheduler, kept on its paced lane, and lent so little
 /// time that a run writes one save.
 fn paced_scheduler() -> ExecutionScheduler {
-    let mut agent = lane_agent(loading_registration(), &DeviceCaps::default());
+    let mut agent = agent_of("loading");
     agent.apply(
         Epoch(1),
         Some(&host_envelope(Duration::from_micros(1))),
         Some(StrategyId::Balanced),
         None,
     );
-    let agent: Arc<Mutex<dyn Agent>> = Arc::new(Mutex::new(agent));
-    let registry = Arc::new(Mutex::new(AgentRegistry::new()));
-    registry.lock_recovered().register(agent, 1.0);
-    ExecutionScheduler::from_registry(registry)
+    scheduler_of(agent)
 }
 
 /// Where `hero` stands in the game the file at `path` holds.

@@ -20,14 +20,15 @@ use std::sync::Arc;
 use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::khora_data::ecs::Dormant;
 use khora_sdk::khora_data::scene::{capture_subtree, lay_stamp, SceneRecord, StampSource};
-use khora_sdk::prelude::ecs::{EntityId, Name};
+use khora_sdk::prelude::ecs::EntityId;
 use khora_sdk::prelude::AssetUUID;
 use khora_sdk::{
     GameLevel, GameWorld, LevelSource, LoadOutcome, SceneFile, SceneLoadHub, SerializationGoal,
     SerializationService,
 };
 
-use super::zones::{level, open, stand, the, x, zone, WOOD};
+use super::zones::{level, open, stand, x, zone, WOOD};
+use crate::rig::{named, the};
 
 const HOUSE: &str = "levels/house.kscene";
 
@@ -147,11 +148,7 @@ fn author(world: &mut GameWorld, one: EntityId, n: u64) {
 
 /// Returns the trees of `game`, the wood's first.
 fn trees(game: &GameWorld) -> Vec<EntityId> {
-    let is_tree = |one: &EntityId| {
-        let known = game.get_component::<Name>(*one);
-        known.is_some_and(|known| known.as_str() == "Tree")
-    };
-    let mut trees: Vec<EntityId> = game.iter_entities().filter(is_tree).collect();
+    let mut trees = named(game, "Tree");
     trees.sort_by_key(|one| game.zone_of(*one).is_none());
     trees
 }

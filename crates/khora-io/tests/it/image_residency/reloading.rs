@@ -19,7 +19,7 @@
 use khora_core::asset::AssetUUID;
 
 use super::ui_images::UiImages;
-use super::SIDE;
+use super::{uploads_of, SIDE};
 
 /// **An image whose new copy is still being decoded keeps its rect across a
 /// rebuild.** While its file reloads the store keeps the copy drawn; a fresh
@@ -43,11 +43,9 @@ fn an_image_being_reloaded_keeps_its_rect_across_a_rebuild() {
     assert_eq!(images.pages_made(), 2, "the page was started afresh");
     images.assert_drawn(e, 5, "the image that made the rebuild");
     images.assert_drawn(a, 1, "the image being reloaded, from the copy it had");
-    let a_uploads = images
-        .device
-        .uploads_of(SIDE, SIDE)
+    let a_uploads = uploads_of(&images.device, SIDE, SIDE)
         .into_iter()
-        .filter(|upload| upload.bytes.iter().all(|byte| *byte == 1))
+        .filter(|upload| upload.data.iter().all(|byte| *byte == 1))
         .count();
     assert_eq!(a_uploads, 1, "its pixels are carried, not uploaded again");
 
@@ -86,7 +84,7 @@ fn a_reload_while_images_are_left_out_rebuilds_nothing() {
     };
 
     // `a` and the image left out reload: the store keeps their copies.
-    let uploads = images.device.uploads_of(SIDE, SIDE).len();
+    let uploads = uploads_of(&images.device, SIDE, SIDE).len();
     images.frames(3);
     assert_eq!(
         images.pages_made(),
@@ -94,7 +92,7 @@ fn a_reload_while_images_are_left_out_rebuilds_nothing() {
         "a reload in flight changes no copy drawn: no fresh page"
     );
     assert_eq!(
-        images.device.uploads_of(SIDE, SIDE).len(),
+        uploads_of(&images.device, SIDE, SIDE).len(),
         uploads,
         "nothing is uploaded while the new copies decode"
     );

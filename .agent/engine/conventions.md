@@ -23,14 +23,12 @@ Read this before writing any code, test or doc, and decide where things go first
 10. List every error and panic in `# Errors` / `# Panics`, and every side effect (a file written, play ended) in the doc.
 11. Reread the docs of what you changed: no parameter that is gone, no "entity" where an asset is served too.
 12. Keep one home per fact: name the `LABEL` const, never repeat its string; a design goes to the book.
-13. Give every new public fn a unit test (`#[cfg(test)]`, RULES §1), not only an integration test.
+13. Make an item public only for code outside the tests that uses it (RULES §1); what only its crate uses is `pub(crate)`.
 14. Put a test in the test file of the module it pins, named by the behaviour it pins.
-15. Add every new public `khora_core` item to the public-paths guard (`crates/khora-core/tests/public_paths/`).
+15. Test with the doubles of `khora-testkit` (`FakeGpu`, `FakePipelines`); never write a fake device of your own.
 16. Update the book (`docs/src/`) in the same change when a name or behaviour it describes changes.
 
-Before reporting, run both and leave them clean:
-- `cargo xtask lint-file <every .rs file touched>`;
-- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items`.
+Before reporting, `cargo xtask check` is clean: format, these conventions, clippy, the docs and the tests of what changed.
 
 ## 1 — Naming
 

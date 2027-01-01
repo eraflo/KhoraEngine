@@ -16,38 +16,19 @@
 //! `EngineApp::provide`, at boot: what it inserts there is in the runtime
 //! the engine's families boot with, and stays in the engine's runtime.
 
-use khora_sdk::{
-    EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
+use crate::rig::{boot, App};
+use khora_sdk::Runtime;
 
 /// A resource only the application installs.
 #[derive(Debug, PartialEq)]
 struct Provided(u32);
 
-/// An app whose `provide` inserts [`Provided`].
-struct Providing;
-
-impl PhaseProvider for Providing {}
-impl EngineApp for Providing {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Providing
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-    fn provide(&self, runtime: &mut Runtime) {
-        runtime.resources.insert(Provided(7));
-    }
-}
-
 /// **An app provides what it needs to the runtime.** Booted headless, the
 /// engine's runtime holds the resource the app's `provide` inserted.
 #[test]
 fn an_app_provides_what_it_needs_to_the_runtime() {
-    let mut engine = EngineCore::<Providing>::new();
-    engine.bootstrap(Providing, Runtime::new());
+    let app = App::idle().providing(|runtime| runtime.resources.insert(Provided(7)));
+    let engine = boot(app, Runtime::new());
 
     assert_eq!(
         engine.runtime().resources.get::<Provided>(),

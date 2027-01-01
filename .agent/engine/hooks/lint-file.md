@@ -38,5 +38,5 @@ file of `xtask/src/` and `xtask/Cargo.toml` — well under a second for one file
 dropped for it), so the next run is direct again. The in-session hook allows 180 s for that rebuild.
 
 ## What it cannot check
-Workspace-wide checks stay in `cargo t -p xtask`: whether a public function is named by a test of its
-crate, duplicate public type names, orphan files, the crate graph. `cargo doc` and clippy run in the gate.
+Workspace-wide checks stay in `cargo t -p xtask`: whether a public item is used outside the
+tests, duplicate public type names, orphan files, the crate graph. `cargo doc` and clippy run in the gate.

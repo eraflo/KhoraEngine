@@ -48,6 +48,7 @@ workspace-members = [
     "khora-control",
     "khora-telemetry",
     "khora-tool-ui",
+    "khora-testkit",
 ]
 
 # Write out exact versions rather than a semver range. (Defaults to false.)

@@ -20,28 +20,12 @@
 use khora_core::sync::LockExt;
 use std::sync::{Arc, Mutex};
 
+use crate::rig::{boot, App};
 use khora_sdk::khora_core::lane::OutputDeck;
 use khora_sdk::khora_data::ecs::{DataSystemRegistration, Role, SystemContext, TickPhase, World};
-use khora_sdk::{
-    Activation, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime, WindowConfig,
-};
+use khora_sdk::{Activation, Runtime};
 
 const AUDIO: khora_sdk::AgentId = khora_sdk::khora_core::audio::AUDIO;
-
-/// A game: every hook left to the engine's defaults.
-struct Game;
-
-impl PhaseProvider for Game {}
-impl EngineApp for Game {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        Game
-    }
-    fn setup(&mut self, _world: &mut GameWorld, _runtime: &Runtime) {}
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
 
 /// Where the probes below write which of them ran: a runtime entry only this
 /// file's engines hold.
@@ -115,8 +99,7 @@ fn the_boundary_runs_first_once_the_frame_is_settled() {
     let steps = Arc::new(Steps::default());
     let mut runtime = Runtime::new();
     runtime.resources.insert(Arc::clone(&steps));
-    let mut engine = EngineCore::<Game>::new();
-    engine.bootstrap(Game, runtime);
+    let mut engine = boot(App::idle(), runtime);
     let _ = taken(&steps);
 
     engine.tick();

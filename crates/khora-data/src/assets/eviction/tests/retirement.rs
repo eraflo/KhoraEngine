@@ -24,22 +24,24 @@ use super::*;
 #[test]
 fn tick_frees_the_retired_resources() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    store
-        .store::<GpuMaterial>()
-        .write()
-        .unwrap()
-        .insert(uuid, AssetHandle::new(textured_material(10)));
-    store
-        .store::<GpuMesh>()
-        .write()
-        .unwrap()
-        .insert(uuid, AssetHandle::new(mesh_with_buffers(20, 21)));
+    let material = GpuMaterial {
+        base_color_view: Some(made_texture(&gpu).view),
+        ..made_material(&gpu)
+    };
+    let mesh = made_mesh(&gpu);
+    let buffers = HashSet::from([
+        material.uniform_buffer.0,
+        mesh.vertex_buffer.0,
+        mesh.index_buffer.0,
+    ]);
+    cache(&store, uuid, material.clone());
+    cache(&store, uuid, mesh);
     spawn_material_ref(&mut world, uuid);
     spawn_mesh_ref(&mut world, uuid);
-    let device = Arc::new(DestroyRecorder::default());
-    let runtime = runtime_with(&store, device.clone());
+    let runtime = runtime_with(&store, &gpu);
     let mut eviction = AssetEviction::new();
 
     run_materials(&mut world, &runtime);
@@ -57,14 +59,20 @@ fn tick_frees_the_retired_resources() {
     eviction.tick(&world, &runtime);
 
     assert_eq!(
-        device.buffers(),
-        HashSet::from([BufferId(10), BufferId(20), BufferId(21)]),
+        HashSet::from_iter(gpu.destroyed_of(GpuKind::Buffer)),
+        buffers,
         "the material's uniform buffer and the mesh's two buffers"
     );
-    assert_eq!(device.bind_groups(), vec![BindGroupId(11)]);
-    assert!(device.textures().is_empty(), "the material owns no texture");
+    assert_eq!(
+        gpu.destroyed_of(GpuKind::BindGroup),
+        vec![material.bind_group.0]
+    );
     assert!(
-        device.views().is_empty(),
+        gpu.destroyed_of(GpuKind::Texture).is_empty(),
+        "the material owns no texture"
+    );
+    assert!(
+        gpu.destroyed_of(GpuKind::TextureView).is_empty(),
         "the view the material binds is its texture's copy"
     );
     assert_eq!(retired_materials(&store), 0, "nothing is freed twice");
@@ -75,16 +83,13 @@ fn tick_frees_the_retired_resources() {
 #[test]
 fn retired_resources_are_freed_beyond_the_orphan_budget() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuids: Vec<AssetUUID> = (0..3).map(|_| AssetUUID::new()).collect();
-    for (i, uuid) in uuids.iter().enumerate() {
-        store.store::<GpuMesh>().write().unwrap().insert(
-            *uuid,
-            AssetHandle::new(mesh_with_buffers(100 + 2 * i, 101 + 2 * i)),
-        );
+    for uuid in &uuids {
+        cache(&store, *uuid, made_mesh(&gpu));
     }
-    let device = Arc::new(DestroyRecorder::default());
-    let mut runtime = runtime_with(&store, device.clone());
+    let mut runtime = runtime_with(&store, &gpu);
     runtime.resources.insert(LivenessConfig {
         min_dormant_runs: 0,
         max_dormant_seconds: 0.0,
@@ -101,7 +106,7 @@ fn retired_resources_are_freed_beyond_the_orphan_budget() {
     eviction.tick(&world, &runtime);
 
     assert_eq!(
-        device.buffer_destroys(),
+        gpu.destroyed_of(GpuKind::Buffer).len(),
         6,
         "the three retired meshes are all freed in one tick"
     );
@@ -112,15 +117,13 @@ fn retired_resources_are_freed_beyond_the_orphan_budget() {
 #[test]
 fn retiring_a_mesh_leaves_the_material_of_the_same_uuid() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    cache_mesh(&store, uuid);
-    cache_material(&store, uuid);
+    cache(&store, uuid, made_mesh(&gpu));
+    cache(&store, uuid, made_material(&gpu));
 
-    run_meshes(
-        &mut world,
-        &runtime_with(&store, Arc::new(DestroyRecorder::default())),
-    );
+    run_meshes(&mut world, &runtime_with(&store, &gpu));
 
     assert_eq!(mesh_count(&store), 0, "the mesh leaves the store");
     assert_eq!(material_count(&store), 1, "the material stays");
@@ -130,11 +133,12 @@ fn retiring_a_mesh_leaves_the_material_of_the_same_uuid() {
 #[test]
 fn retiring_a_material_leaves_the_mesh_of_the_same_uuid() {
     let store = AssetStore::new();
+    let gpu = FakeGpu::new();
     let mut world = World::new();
     let uuid = AssetUUID::new();
-    cache_mesh(&store, uuid);
-    cache_material(&store, uuid);
-    let runtime = runtime_with(&store, Arc::new(DestroyRecorder::default()));
+    cache(&store, uuid, made_mesh(&gpu));
+    cache(&store, uuid, made_material(&gpu));
+    let runtime = runtime_with(&store, &gpu);
 
     run_materials(&mut world, &runtime);
     run_materials(&mut world, &runtime);

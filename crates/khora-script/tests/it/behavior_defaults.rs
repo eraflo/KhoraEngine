@@ -28,55 +28,14 @@
 //!   exist the moment it does.
 //! - Editing only a default does not move the program's fingerprint.
 
+use crate::support::{build, compile_source, declared, declared_field, range_of, refusals, said};
 use khora_core::math::{LinearRgba, Quaternion, Vec2, Vec3, Vec4};
 use khora_core::script::ScriptValue;
-use khora_script::vm::{DeclaredComponent, Program};
-use khora_script::{compile_module, CompileOutcome, Diagnostic, MemoryLoader};
-
-fn compile(main: &str) -> CompileOutcome {
-    compile_module(&MemoryLoader::new().with("main.erg", main), "main.erg")
-}
-
-fn said(diagnostic: &Diagnostic) -> String {
-    format!(
-        "{} | {}",
-        diagnostic.message,
-        diagnostic.note.as_deref().unwrap_or_default()
-    )
-}
-
-fn errors(main: &str) -> Vec<Diagnostic> {
-    compile(main)
-        .diagnostics
-        .into_iter()
-        .filter(Diagnostic::is_error)
-        .collect()
-}
-
-fn build(main: &str) -> Program {
-    let result = compile(main);
-    let found: Vec<String> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(said)
-        .collect();
-    assert!(found.is_empty(), "should compile:\n{main}\n{found:?}");
-    result.program.expect("a program with no errors")
-}
-
-/// The byte range of the first `needle` in `source`.
-fn range_of(source: &str, needle: &str) -> std::ops::Range<u32> {
-    let start = source
-        .find(needle)
-        .unwrap_or_else(|| panic!("{needle:?} is in the source"));
-    start as u32..(start + needle.len()) as u32
-}
 
 /// Asserts `source` is refused with exactly one error, saying `message`, its
 /// note saying `note`, underlining the default `default` from its start.
 fn assert_refused_once_at(source: &str, default: &str, message: &str, note: &str) {
-    let found = errors(source);
+    let found = refusals(source, &compile_source(source));
     assert_eq!(
         found.len(),
         1,
@@ -105,23 +64,6 @@ fn assert_refused_once_at(source: &str, default: &str, message: &str, note: &str
     );
 }
 
-fn declared<'p>(program: &'p Program, name: &str) -> &'p DeclaredComponent {
-    program
-        .declared
-        .iter()
-        .find(|declared| declared.name == name)
-        .unwrap_or_else(|| panic!("`{name}` is declared"))
-}
-
-fn default_of(component: &DeclaredComponent, field: &str) -> ScriptValue {
-    component
-        .fields
-        .iter()
-        .find(|known| known.name == field)
-        .map(|known| known.default.clone())
-        .unwrap_or_else(|| panic!("`{}` declares `{field}`", component.name))
-}
-
 // ─── Refused: a default that runs code ──────────────────────────────────────
 
 /// **A behavior field's default that reads another field is refused** at the
@@ -144,7 +86,7 @@ fn a_behavior_field_default_computed_from_another_field_is_refused() {
         "OnSpawn",
     );
     assert!(
-        errors(below)
+        refusals(below, &compile_source(below))
             .iter()
             .all(|error| !said(error).contains("has no value yet")),
         "a refused default is not also checked as code"
@@ -203,7 +145,7 @@ fn a_state_data_default_that_runs_code_is_refused() {
 #[test]
 fn an_entity_field_with_no_default_is_refused_and_its_optional_accepted() {
     let source = "behavior Guard { Entity target; }";
-    let found = errors(source);
+    let found = refusals(source, &compile_source(source));
     assert_eq!(
         found.len(),
         1,
@@ -311,9 +253,13 @@ fn a_behavior_field_with_no_default_registers_its_neutral_value() {
         ("target", ScriptValue::Null),
     ];
     for (field, value) in expected {
-        assert_eq!(default_of(guard, field), value, "`{field}`'s neutral value");
+        assert_eq!(
+            declared_field(guard, field).default.clone(),
+            value,
+            "`{field}`'s neutral value"
+        );
     }
-    match default_of(guard, "loot") {
+    match declared_field(guard, "loot").default.clone() {
         ScriptValue::Struct(fields) => {
             let of = |name: &str| {
                 fields
@@ -342,19 +288,22 @@ fn a_behavior_field_registers_the_constant_written() {
          }",
     );
     let guard = declared(&program, "Guard");
-    assert_eq!(default_of(guard, "lives"), ScriptValue::Int(-1));
     assert_eq!(
-        default_of(guard, "up"),
+        declared_field(guard, "lives").default.clone(),
+        ScriptValue::Int(-1)
+    );
+    assert_eq!(
+        declared_field(guard, "up").default.clone(),
         ScriptValue::Vec3(Vec3::new(0.0, 1.0, 0.0))
     );
     assert_eq!(
-        default_of(guard, "path"),
+        declared_field(guard, "path").default.clone(),
         ScriptValue::Array(vec![
             ScriptValue::Vec3(Vec3::new(1.0, 0.0, 0.0)),
             ScriptValue::Vec3(Vec3::new(0.0, 0.0, -1.0)),
         ])
     );
-    match default_of(guard, "inner") {
+    match declared_field(guard, "inner").default.clone() {
         ScriptValue::Struct(fields) => {
             let of = |name: &str| {
                 fields

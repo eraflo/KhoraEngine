@@ -22,18 +22,13 @@
 //! stages what it compiles, so the order of what reaches the engine is the
 //! test's, not a file watcher's.
 
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-
 use khora_sdk::khora_core::ecs::entity::EntityId;
 use khora_sdk::khora_core::script::ScriptValue;
 use khora_sdk::prelude::ecs::Transform;
 use khora_sdk::prelude::math::Vec3;
-use khora_sdk::{
-    DeclaredComponentError, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider, Runtime,
-    WindowConfig,
-};
+use khora_sdk::{EngineCore, Runtime};
 
+use crate::rig::{boot_setting_up, field, int, resource, until, App, Scratch};
 use khora_io::script::declarations::ScriptDeclarations;
 use khora_io::script::project_compiler::{ProjectCompiler, Recompiled};
 use khora_sdk::khora_core::lane::{Reserve, Staging};
@@ -55,28 +50,6 @@ const MOVER_WITH_EXTRA_FIRST: &str = "behavior Mover {
                                           void Update(float dt) { ticks += 1; }
                                       }";
 
-/// A game whose setup attaches `Mover` with `speed = 2.0`.
-struct AttachingMover {
-    attached: Option<(EntityId, Result<(), DeclaredComponentError>)>,
-}
-
-impl PhaseProvider for AttachingMover {}
-impl EngineApp for AttachingMover {
-    fn window_config() -> WindowConfig {
-        WindowConfig::default()
-    }
-    fn new() -> Self {
-        AttachingMover { attached: None }
-    }
-    fn setup(&mut self, world: &mut GameWorld, _runtime: &Runtime) {
-        let entity = world.spawn(Transform::from_translation(Vec3::ZERO));
-        let attached =
-            world.add_declared_component(entity, "Mover", &[("speed", ScriptValue::Float(2.0))]);
-        self.attached = Some((entity, attached));
-    }
-    fn update(&mut self, _world: &mut GameWorld, _inputs: &[InputEvent]) {}
-}
-
 /// Stages `compiled` into `reserve`, as a frame start hands a compile run's
 /// staging over.
 fn stage(reserve: &Reserve, compiled: Recompiled) {
@@ -86,111 +59,42 @@ fn stage(reserve: &Reserve, compiled: Recompiled) {
     reserve.receive(staging);
 }
 
-/// A headless game with no file watcher: what reaches it is what the test
-/// stages in the engine's reserve.
-struct Game {
-    engine: EngineCore<AttachingMover>,
-    entity: EntityId,
-    scripts: PathBuf,
+/// Boots a game with no file watcher, whose setup attaches `Mover` with `speed = 2.0`.
+///
+/// What reaches it is what the test stages in the engine's reserve.
+fn game(project: &Scratch) -> (EngineCore<App>, EntityId) {
+    // Mounted before the bootstrap, as an application's launcher mounts:
+    // the bootstrap keeps the reserve it finds, and registers what it
+    // holds before `setup`.
+    let compiled = ProjectCompiler::default().compile_all(&project.assets().join("scripts"));
+    assert_eq!(compiled.reloads.len(), 1, "`{MODULE}` compiles");
+    let reserve = Reserve::new();
+    stage(&reserve, compiled);
+    let mut runtime = Runtime::new();
+    runtime.resources.insert(reserve);
+
+    boot_setting_up(App::idle(), runtime, |world, _| {
+        let entity = world.spawn(Transform::from_translation(Vec3::ZERO));
+        let speed = [("speed", ScriptValue::Float(2.0))];
+        let attached = world.add_declared_component(entity, "Mover", &speed);
+        attached.expect("setup attaches `Mover`");
+        entity
+    })
 }
 
-impl Game {
-    fn start() -> Self {
-        let scripts = std::env::temp_dir().join(format!(
-            "khora-sdk-reload-after-an-emptied-module-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-        ));
-        std::fs::create_dir_all(&scripts).expect("a scratch script directory");
-        std::fs::write(scripts.join(MODULE), MOVER).expect("the script is written");
-
-        // Mounted before the bootstrap, as an application's launcher mounts:
-        // the bootstrap keeps the reserve it finds, and registers what it
-        // holds before `setup`.
-        let compiled = ProjectCompiler::default().compile_all(&scripts);
-        assert_eq!(compiled.reloads.len(), 1, "`{MODULE}` compiles");
-        let reserve = Reserve::new();
-        stage(&reserve, compiled);
-        let mut runtime = Runtime::new();
-        runtime.resources.insert(reserve);
-
-        let mut engine = EngineCore::<AttachingMover>::new();
-        engine.bootstrap(AttachingMover::new(), runtime);
-        let entity = match engine.app_mut().and_then(|app| app.attached.clone()) {
-            Some((entity, Ok(()))) => entity,
-            other => panic!("setup attaches `Mover`, got {other:?}"),
-        };
-        Game {
-            engine,
-            entity,
-            scripts,
-        }
+/// Saves `MODULE` as `source` and stages what the compile makes of it: its
+/// program, and what it declares now, nothing when it declares nothing.
+fn save(engine: &EngineCore<App>, project: &Scratch, source: &str) {
+    project.write_script(MODULE, source);
+    let mut compiled = ProjectCompiler::default().compile_all(&project.assets().join("scripts"));
+    assert_eq!(compiled.reloads.len(), 1, "it compiles");
+    if compiled.declarations.is_empty() {
+        compiled.declarations.push(ScriptDeclarations {
+            module: MODULE.to_owned(),
+            components: Vec::new(),
+        });
     }
-
-    /// What the compile stages for `MODULE` saved as `source`: its program,
-    /// and what it declares now — nothing, when it declares nothing.
-    fn save(&self, source: &str) {
-        std::fs::write(self.scripts.join(MODULE), source).expect("the script is saved");
-        let mut compiled = ProjectCompiler::default().compile_all(&self.scripts);
-        assert_eq!(compiled.reloads.len(), 1, "it compiles");
-        if compiled.declarations.is_empty() {
-            compiled.declarations.push(ScriptDeclarations {
-                module: MODULE.to_owned(),
-                components: Vec::new(),
-            });
-        }
-        stage(
-            self.engine
-                .runtime()
-                .resources
-                .get::<Reserve>()
-                .expect("the engine's reserve"),
-            compiled,
-        );
-    }
-
-    /// Ticks until `done` holds, or panics after a few seconds with `what`.
-    ///
-    /// Not a fixed number of frames: the scripting agent runs on the budget
-    /// the DCC grants it, from its own thread, and a frame of a machine under
-    /// load may come before that budget does — the behavior and the reloads
-    /// the intake takes then wait for the next one.
-    fn tick_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            self.engine.tick();
-            if done(self) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("timed out waiting for {what}");
-    }
-
-    /// How many times `Mover` ran: its `ticks`.
-    fn ticks(&mut self) -> i64 {
-        match self.field("ticks") {
-            Some(ScriptValue::Int(ticks)) => ticks,
-            _ => 0,
-        }
-    }
-
-    fn field(&mut self, field: &str) -> Option<ScriptValue> {
-        let world = self.engine.game_world_mut()?.inner_world();
-        let key = world.components().key_named("Mover")?;
-        world
-            .declared_row(self.entity, key)?
-            .into_iter()
-            .find_map(|(name, value)| (name == field).then_some(value))
-    }
-}
-
-impl Drop for Game {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.scripts);
-    }
+    stage(&resource(engine.runtime()), compiled);
 }
 
 /// **A reload carries an instance's values by name, even across a version of
@@ -199,28 +103,33 @@ impl Drop for Game {
 /// `speed` shifts every value one slot down: `speed` takes what `ticks` held.
 #[test]
 fn a_field_inserted_after_an_emptied_save_keeps_every_value_by_name() {
-    let mut game = Game::start();
+    let project = Scratch::with_scripts("reload-after-an-emptied-module", &[(MODULE, MOVER)]);
+    let (mut engine, mover) = game(&project);
     // Counted past what a reset to the default could reach in a frame or
     // two, so a count that started over is told from one carried on.
-    game.tick_until("`Mover` to run three times", |game| game.ticks() >= 3);
-    let before = game.ticks();
+    until(&mut engine, "`Mover` to run three times", |engine| {
+        int(engine, mover, "Mover", "ticks") >= Some(3)
+    });
+    let before = int(&mut engine, mover, "Mover", "ticks");
 
-    game.save("");
-    game.engine.tick();
-    game.save(MOVER_WITH_EXTRA_FIRST);
-    game.tick_until("the module to come back", |game| {
-        game.field("extra") == Some(ScriptValue::Int(7))
+    save(&engine, &project, "");
+    engine.tick();
+    save(&engine, &project, MOVER_WITH_EXTRA_FIRST);
+    until(&mut engine, "the module to come back", |engine| {
+        int(engine, mover, "Mover", "extra") == Some(7)
     });
 
     assert_eq!(
-        game.field("speed"),
+        field(&mut engine, mover, "Mover", "speed"),
         Some(ScriptValue::Float(2.0)),
         "the value setup named"
     );
+    let after = int(&mut engine, mover, "Mover", "ticks");
     assert!(
-        game.ticks() >= before,
-        "`Mover` keeps the count it had, {before}: {:?}",
-        game.field("ticks")
+        after >= before,
+        "`Mover` keeps the count it had, {before:?}: {after:?}"
     );
-    game.tick_until("`Mover` to run on", |game| game.ticks() > before);
+    until(&mut engine, "`Mover` to run on", |engine| {
+        int(engine, mover, "Mover", "ticks") > before
+    });
 }

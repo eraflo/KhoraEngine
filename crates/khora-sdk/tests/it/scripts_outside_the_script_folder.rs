@@ -18,47 +18,12 @@
 //! per file, until the root is unmounted. The modules in place keep the names
 //! they always had.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
+use crate::rig::{problems, Scratch};
 use khora_io::script::project_compiler::ScriptReload;
 use khora_sdk::khora_core::lane::Reserve;
-use khora_sdk::khora_core::problems::{Problem, ProblemSeverity, Problems};
+use khora_sdk::khora_core::problems::{Problem, ProblemSeverity};
 use khora_sdk::scripts::CompileTicket;
 use khora_sdk::Runtime;
-
-/// A fresh assets root holding each of `files` at its path under the root,
-/// removed when dropped.
-struct Assets(PathBuf);
-
-impl Assets {
-    fn with(name: &str, files: &[(&str, &str)]) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "khora-sdk-misplaced-scripts-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-        ));
-        std::fs::create_dir_all(&root).expect("a scratch assets root");
-        for (rel_path, source) in files {
-            let path = root.join(rel_path);
-            std::fs::create_dir_all(path.parent().expect("a parent")).expect("its folders");
-            std::fs::write(path, source).expect("the file is written");
-        }
-        Assets(root)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Assets {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 const MAIN: &str = "behavior Main { int n = 0; }";
 const GUARD: &str = "behavior Guard { int n = 0; }";
@@ -69,14 +34,6 @@ fn scripting_runtime() -> Runtime {
     let mut runtime = Runtime::new();
     khora_sdk::scripts::install(&mut runtime);
     runtime
-}
-
-fn problems(runtime: &Runtime) -> Arc<Problems> {
-    runtime
-        .resources
-        .get::<Arc<Problems>>()
-        .cloned()
-        .expect("scripting installs the Problems")
 }
 
 /// The modules mount staged to be installed, sorted — read once they have
@@ -124,8 +81,8 @@ fn misplaced(runtime: &Runtime, rel_path: &str) -> Vec<Problem> {
 /// the modules in place keep their names.
 #[test]
 fn mounting_reports_a_script_outside_the_script_folder_and_compiles_the_rest() {
-    let assets = Assets::with(
-        "beside",
+    let project = Scratch::with(
+        "misplaced-beside",
         &[
             ("scripts/main.erg", MAIN),
             ("scripts/ai/guard.erg", GUARD),
@@ -134,7 +91,7 @@ fn mounting_reports_a_script_outside_the_script_folder_and_compiles_the_rest() {
     );
     let runtime = scripting_runtime();
 
-    let ticket = khora_sdk::scripts::mount(&runtime, assets.path());
+    let ticket = khora_sdk::scripts::mount(&runtime, &project.assets());
 
     let reported = misplaced(&runtime, "props/lantern.erg");
     assert_eq!(reported.len(), 1, "{:?}", problems(&runtime).all());
@@ -152,13 +109,13 @@ fn mounting_reports_a_script_outside_the_script_folder_and_compiles_the_rest() {
 /// one who most needs to be told.
 #[test]
 fn mounting_a_root_without_a_script_folder_reports_its_scripts() {
-    let assets = Assets::with(
-        "no-folder",
+    let project = Scratch::with(
+        "misplaced-no-folder",
         &[("props/lantern.erg", LANTERN), ("guard.erg", GUARD)],
     );
     let runtime = scripting_runtime();
 
-    let ticket = khora_sdk::scripts::mount(&runtime, assets.path());
+    let ticket = khora_sdk::scripts::mount(&runtime, &project.assets());
 
     assert_eq!(
         misplaced(&runtime, "props/lantern.erg").len(),
@@ -180,10 +137,10 @@ fn mounting_a_root_without_a_script_folder_reports_its_scripts() {
 /// as on Linux — and its files are reported, with a note to rename it.
 #[test]
 fn a_script_folder_in_another_case_is_reported_and_not_mounted() {
-    let assets = Assets::with("case", &[("Scripts/guard.erg", GUARD)]);
+    let project = Scratch::with("misplaced-case", &[("Scripts/guard.erg", GUARD)]);
     let runtime = scripting_runtime();
 
-    let ticket = khora_sdk::scripts::mount(&runtime, assets.path());
+    let ticket = khora_sdk::scripts::mount(&runtime, &project.assets());
 
     let reported = misplaced(&runtime, "Scripts/guard.erg");
     assert_eq!(reported.len(), 1, "{:?}", problems(&runtime).all());
@@ -201,19 +158,19 @@ fn a_script_folder_in_another_case_is_reported_and_not_mounted() {
 /// leaves nothing in the problems.
 #[test]
 fn unmounting_clears_the_misplaced_scripts_mount_reported() {
-    let assets = Assets::with(
-        "unmount",
+    let project = Scratch::with(
+        "misplaced-unmount",
         &[("scripts/main.erg", MAIN), ("props/lantern.erg", LANTERN)],
     );
     let runtime = scripting_runtime();
-    khora_sdk::scripts::mount(&runtime, assets.path());
+    khora_sdk::scripts::mount(&runtime, &project.assets());
     assert_eq!(
         misplaced(&runtime, "props/lantern.erg").len(),
         1,
         "the premise: reported at mount"
     );
 
-    khora_sdk::scripts::unmount(&runtime, assets.path());
+    khora_sdk::scripts::unmount(&runtime, &project.assets());
 
     assert!(
         misplaced(&runtime, "props/lantern.erg").is_empty(),
@@ -225,18 +182,18 @@ fn unmounting_clears_the_misplaced_scripts_mount_reported() {
 /// **Unmounting one root leaves another's misplaced files listed.**
 #[test]
 fn unmounting_one_root_leaves_another_roots_misplaced_scripts() {
-    let first = Assets::with("first", &[("props/lantern.erg", LANTERN)]);
-    let second = Assets::with("second", &[("props/torch.erg", LANTERN)]);
+    let first = Scratch::with("misplaced-first", &[("props/lantern.erg", LANTERN)]);
+    let second = Scratch::with("misplaced-second", &[("props/torch.erg", LANTERN)]);
     let runtime = scripting_runtime();
-    khora_sdk::scripts::mount(&runtime, first.path());
-    khora_sdk::scripts::mount(&runtime, second.path());
+    khora_sdk::scripts::mount(&runtime, &first.assets());
+    khora_sdk::scripts::mount(&runtime, &second.assets());
     assert_eq!(
         misplaced(&runtime, "props/torch.erg").len(),
         1,
         "the premise: reported at mount"
     );
 
-    khora_sdk::scripts::unmount(&runtime, first.path());
+    khora_sdk::scripts::unmount(&runtime, &first.assets());
 
     assert!(misplaced(&runtime, "props/lantern.erg").is_empty());
     assert_eq!(
@@ -253,10 +210,13 @@ fn unmounting_one_root_leaves_another_roots_misplaced_scripts() {
 /// rather than shown a compile error about an import path never written.
 #[test]
 fn a_script_in_place_with_a_capital_extension_is_reported_and_not_compiled() {
-    let assets = Assets::with("capital-extension", &[("scripts/Lamp.ERG", LANTERN)]);
+    let project = Scratch::with(
+        "misplaced-capital-extension",
+        &[("scripts/Lamp.ERG", LANTERN)],
+    );
     let runtime = scripting_runtime();
 
-    let ticket = khora_sdk::scripts::mount(&runtime, assets.path());
+    let ticket = khora_sdk::scripts::mount(&runtime, &project.assets());
 
     assert_eq!(
         compiled(&runtime, ticket),
@@ -283,23 +243,16 @@ fn a_script_in_place_with_a_capital_extension_is_reported_and_not_compiled() {
 #[cfg(windows)]
 #[test]
 fn unmounting_a_root_by_another_spelling_clears_its_misplaced_scripts() {
-    let assets = Assets::with("spelling", &[("props/lantern.erg", LANTERN)]);
+    let project = Scratch::with("misplaced-spelling", &[("props/lantern.erg", LANTERN)]);
     let runtime = scripting_runtime();
-    khora_sdk::scripts::mount(&runtime, assets.path());
+    khora_sdk::scripts::mount(&runtime, &project.assets());
     assert_eq!(
         misplaced(&runtime, "props/lantern.erg").len(),
         1,
         "the premise: reported at mount"
     );
     // The same folder, named in upper case: Windows ignores the case.
-    let shouted = assets.path().with_file_name(
-        assets
-            .path()
-            .file_name()
-            .expect("a folder name")
-            .to_string_lossy()
-            .to_uppercase(),
-    );
+    let shouted = project.assets().with_file_name("ASSETS");
     assert!(shouted.is_dir(), "the premise: one folder, two names");
 
     khora_sdk::scripts::unmount(&runtime, &shouted);
