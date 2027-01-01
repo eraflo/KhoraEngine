@@ -29,11 +29,8 @@ target/
 #   node .agent/<profile>/installer/bin/khora-ai.mjs install all
 /.agent/.khora-ai.json
 /.claude/agents/.impeccable/hook.cache.json
-/.claude/agents/codebase-analyzer.md
-/.claude/agents/codebase-locator.md
-/.claude/agents/codebase-pattern-finder.md
+/.claude/agents/codebase-reader.md
 /.claude/agents/knowledge-locator.md
-/.claude/agents/orchestrator.md
 /.claude/agents/security-auditor.md
 /.claude/agents/test-breaker.md
 /.claude/agents/test-writer.md
@@ -48,7 +45,6 @@ target/
 /.claude/skills/debug-frame/SKILL.md
 /.claude/skills/impeccable/
 /.claude/skills/implement-plan/SKILL.md
-/.claude/skills/release-checklist/SKILL.md
 /.claude/skills/research-codebase/SKILL.md
 /.claude/skills/run-the-engine/SKILL.md
 /.cursor/agents/impeccable-*
@@ -59,16 +55,15 @@ target/
 /.cursor/rules/10-architecture.mdc
 /.cursor/rules/10-conventions.mdc
 /.cursor/rules/10-security-privacy.mdc
-/.cursor/rules/agents/codebase-analyzer.mdc
-/.cursor/rules/agents/codebase-locator.mdc
-/.cursor/rules/agents/codebase-pattern-finder.mdc
+/.cursor/rules/agents/codebase-reader.mdc
 /.cursor/rules/agents/knowledge-locator.mdc
-/.cursor/rules/agents/orchestrator.mdc
 /.cursor/rules/agents/security-auditor.mdc
 /.cursor/rules/agents/test-breaker.mdc
 /.cursor/rules/agents/test-writer.mdc
 /.cursor/rules/reference/api-ux.mdc
+/.cursor/rules/reference/assets.mdc
 /.cursor/rules/reference/audio.mdc
+/.cursor/rules/reference/build.mdc
 /.cursor/rules/reference/control-gorna.mdc
 /.cursor/rules/reference/deprecation.mdc
 /.cursor/rules/reference/documentation.mdc
@@ -76,6 +71,7 @@ target/
 /.cursor/rules/reference/editor-ui-ux.mdc
 /.cursor/rules/reference/graphics-rendering.mdc
 /.cursor/rules/reference/math.mdc
+/.cursor/rules/reference/persistence.mdc
 /.cursor/rules/reference/physics.mdc
 /.cursor/rules/reference/scripting.mdc
 /.cursor/rules/skills/add-a-component.mdc
@@ -86,7 +82,6 @@ target/
 /.cursor/rules/skills/create-plan.mdc
 /.cursor/rules/skills/debug-frame.mdc
 /.cursor/rules/skills/implement-plan.mdc
-/.cursor/rules/skills/release-checklist.mdc
 /.cursor/rules/skills/research-codebase.mdc
 /.cursor/rules/skills/run-the-engine.mdc
 /.cursor/skills/impeccable/
@@ -96,19 +91,21 @@ target/
 /.github/copilot-instructions.md
 /.github/hooks/impeccable.json
 /.github/instructions/api-ux.instructions.md
+/.github/instructions/assets.instructions.md
 /.github/instructions/audio.instructions.md
+/.github/instructions/build.instructions.md
 /.github/instructions/control-gorna.instructions.md
 /.github/instructions/ecs-data.instructions.md
 /.github/instructions/editor-ui-ux.instructions.md
 /.github/instructions/graphics-rendering.instructions.md
+/.github/instructions/persistence.instructions.md
 /.github/instructions/physics.instructions.md
+/.github/instructions/scripting.instructions.md
 /.github/skills/impeccable/
 /.khora/
-/.mcp.json
 /AGENTS.md
 /CLAUDE.md
 /GEMINI.md
-/graphify-out/
 # <<< khora-ai <<<
 
 # RPI working artefacts — scratch, emptied when the work lands (see docs/research/README.md).
