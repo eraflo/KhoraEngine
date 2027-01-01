@@ -1,5 +1,5 @@
 // Best-effort, idempotent, non-fatal tooling bootstrap: rtk,
-// ripgrep, graphify, impeccable. Failures only warn — they never block an install.
+// ripgrep, impeccable. Failures only warn — they never block an install.
 // Project-local tools live in a gitignored `.khora/` folder.
 
 import { execFileSync, execSync } from 'node:child_process';
@@ -7,7 +7,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { log, exists } from './core.mjs';
-import { bootstrapGraphify } from './graphify.mjs';
 
 const WIN = process.platform === 'win32';
 
@@ -26,7 +25,6 @@ export function bootstrapTools(ctx, { noTools }) {
   ensureKhoraDir(ctx);
   rtk();
   ripgrep();
-  bootstrapGraphify(ctx);
   impeccable();
 }
 

@@ -5,7 +5,7 @@ description: Adds a new negotiating subsystem to the engine — a family of lane
 
 # Add a family
 
-A domain writes **a family, lanes and a registry line; `LaneAgent` is the only `Agent`** (RULES §8). The
+A domain writes **a family, lanes and a registry line; `LaneAgent` is the only `Agent`** (RULES §3). The
 family names the outputs its lanes share; its lanes are the behaviours GORNA chooses between; its registry
 line tells boot where and when it runs. Boot builds one `LaneAgent` from it
 (`crates/khora-agents/src/lane_agent/`), which offers the rows, is lent an envelope, chooses the row that fits

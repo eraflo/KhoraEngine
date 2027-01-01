@@ -1,7 +1,6 @@
 # API / UX (SDK surface) — reference
 
-Domain knowledge for the public `khora-sdk` surface. Consulted during Research (dispatch the `codebase-*`
-subagents to apply it to concrete files).
+Domain knowledge for the public `khora-sdk` surface. Read before changing its crates.
 
 ## Scope
 The `khora-sdk` surface that game developers touch: `EngineApp`, `GameWorld` (incl. game saves),

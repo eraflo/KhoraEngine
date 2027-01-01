@@ -21,6 +21,7 @@ use super::*;
 use crate::ecs::{
     ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl, SemanticDomain,
 };
+use crate::scene::declared::DeclaredFieldRecord;
 use crate::scene::record::{Record, VariantPayload};
 use crate::scene::{apply, Identity, MsgPackEncoding, TextEncoding};
 use khora_macros::Component;
@@ -534,5 +535,37 @@ fn a_field_given_two_merge_rules_keeps_the_values_of_both_sides() {
             "{:?}",
             merge.conflicts
         );
+    }
+}
+
+/// Returns the merge rule `record` declares the guards' gold with.
+#[track_caller]
+fn rule_of(record: &SceneRecord) -> Option<MergeRule> {
+    let [declared] = record.declared.as_slice() else {
+        panic!("one declaration, not {:?}", record.declared);
+    };
+    let gold = declared.field("gold").expect("the gold is declared");
+    gold.merge
+}
+
+#[test]
+fn a_merge_rule_is_kept_from_the_side_that_gave_it_else_ours() {
+    let base = paid(None, [100, 100]);
+    let relative = paid(Some(MergeRule::Relative), [100, 100]);
+    let highest = paid(Some(MergeRule::Highest), [100, 100]);
+    let mut widened = base.clone();
+    let fields = &mut widened.declared[0].fields;
+    fields.push(DeclaredFieldRecord {
+        name: "gems".to_owned(),
+        ..fields[0].clone()
+    });
+    for (ours, theirs, kept) in [
+        (&relative, &widened, MergeRule::Relative),
+        (&widened, &relative, MergeRule::Relative),
+        (&relative, &highest, MergeRule::Relative),
+        (&highest, &relative, MergeRule::Highest),
+    ] {
+        let merge = merged(&base, ours, theirs);
+        assert_eq!(rule_of(&merge.record), Some(kept));
     }
 }

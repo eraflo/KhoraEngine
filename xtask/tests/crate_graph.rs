@@ -646,7 +646,7 @@ fn a_target_that_opts_out_of_the_tests_holds_none() {
     );
 }
 
-/// **Only `LaneAgent` implements `Agent`** (`.agent/engine/RULES.md` §8): a
+/// **Only `LaneAgent` implements `Agent`** (`.agent/engine/RULES.md` §3): a
 /// new subsystem is a family, whose agent is the one `LaneAgent`. Every `.rs`
 /// file under `crates/` and `examples/` is read, its test code left out: a
 /// file under a `tests/` directory, a file named `tests.rs`, a file marked

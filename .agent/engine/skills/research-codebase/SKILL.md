@@ -1,22 +1,20 @@
 ---
 name: research-codebase
-description: Phase 1 of the RPI workflow — understand a problem in the codebase before any code is written. Dispatches read-only research subagents in parallel and distills their findings into a compacted research artifact under docs/research/. Use at the start of any non-trivial change; it is the highest-leverage human review point.
+description: Understand a problem in the codebase before any code is written. Dispatches read-only research subagents in parallel and distills their findings into a compacted research artifact under docs/research/. Use at the start of any non-trivial change; it is the highest-leverage human review point.
 ---
 
 # Research a codebase question
 
-The **Research** phase of [`../../workflow-rpi.md`](../../workflow-rpi.md). Goal: produce a small,
+Goal: produce a small,
 accurate map of *how things work today* — not a solution. Keep the parent context clean by pushing the
 noisy searching into subagents.
 
 ## Steps
 1. **Recall first.** Dispatch `knowledge-locator` to surface prior research/plans/decisions in
    `docs/research/`, `docs/plans/`, and `knowledge/`. Don't re-research what's already written.
-2. **Locate.** Dispatch `codebase-locator` to map *where* the relevant files/symbols live.
-3. **Analyze + find precedent, in parallel.** Dispatch `codebase-analyzer` (how the mechanism works,
-   `file:line`) and `codebase-pattern-finder` (existing example to mirror) together. Consult the matching
-   `reference/*.md` domain doc for the hard rules.
-4. **Distill.** Synthesize the subagent reports — never paste them raw — into one artifact.
+2. **Read.** Dispatch `codebase-reader`, one per independent question, in parallel: where the files live, how the
+   mechanism works, which existing code to copy. Read the domain docs of the crates concerned yourself.
+3. **Distill.** Synthesize the subagent reports — never paste them raw — into one artifact.
 
 ## Output artifact
 Write `docs/research/AAAA-MM-JJ_topic.md` (today's date, kebab topic) containing:

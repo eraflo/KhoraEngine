@@ -17,6 +17,8 @@
 
 pub mod changes;
 pub mod output;
+pub mod passed;
 
 pub use changes::*;
 pub use output::*;
+pub use passed::*;

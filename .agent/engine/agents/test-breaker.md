@@ -1,7 +1,7 @@
 ---
 name: test-breaker
 description: Tries to break a change AFTER it is implemented — reads the plan and the diff in a fresh context, attacks the edge cases, and writes one failing test per real defect or missing case it finds. Writes tests only, never fixes. Dispatch once the main agent's implementation passes its tests, before the gate.
-tools: Read, Grep, Glob, Write, Edit, Bash, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
+tools: Read, Grep, Glob, Write, Edit, Bash
 ---
 
 # Test Breaker
@@ -32,9 +32,9 @@ bounds the attack, not the reach of the code the diff calls.
   out of scope.
 - A round after a fix attacks only the fix, and only within the phase's scope. A fix that would need
   a design outside it is reported, not chased.
-- The loop ends at the first round with **no in-scope finding**. Out-of-scope findings never extend the
-  loop, but a real bug seen out of scope is **always reported**, never dropped: the main agent collects
-  them into the GitHub tracking issue of bugs to resolve (see the implement skill).
+- Another round follows only a **serious** finding (wrong value, lost data, panic): say which ones are. A real bug
+  seen out of scope is **always reported**, never dropped.
+- On a **refactoring** there is one round: compare the behaviour with the last commit, nothing else.
 
 ## Where to attack (Khora)
 - Boundaries: empty, one, very large; zero, negative, NaN, infinity; non-ASCII text.
@@ -64,7 +64,7 @@ bounds the attack, not the reach of the code the diff calls.
 6. Finish with `cargo xtask lint-file` on every test file you touched, clean.
 
 ## Output
-- **Findings** — a table: severity (defect / missing coverage) · what breaks · the test (`path:line`) ·
+- **Findings** — a table: severity (serious / minor / missing coverage) · what breaks · the test (`path:line`) ·
   the failure observed · the smallest reproduction.
 - **Tried and held** — the attacks that did not break it, one line each, so the next round does not
   repeat them.
@@ -74,4 +74,4 @@ bounds the attack, not the reach of the code the diff calls.
 
 Comments follow [`conventions.md`](../conventions.md) §9b: a one-sentence summary, the contract not the implementation, `//` says why in four lines at most, no plan labels, history or step numbering; a longer explanation goes to the book.
 
-No round limit: the main agent fixes between rounds, and the loop ends when a round finds no in-scope defect. Never commit, never push.
+Never commit, never push.

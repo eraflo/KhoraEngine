@@ -19,6 +19,7 @@ mod versions;
 use std::collections::HashMap;
 
 use khora_core::asset::AssetUUID;
+use khora_core::merge::MergeRule;
 use khora_core::script::ScriptValue;
 
 use super::reading::{declare, guard, guarded, GUARD};
@@ -151,6 +152,20 @@ fn rename_piece(n: u64, name: &'static str) -> Edit {
 /// An edit of the coins in the piece `n`'s purse.
 fn coins(n: u64, coins: i64) -> Edit {
     change_piece(n, move |held: &mut MergePurse| held.coins = coins)
+}
+
+/// An edit of the `field` the script's component of the piece `n` holds.
+fn guarding(n: u64, field: &'static str, value: i64) -> Edit {
+    Box::new(move |world| {
+        let entity = piece(world, n);
+        let key = world.components().key_named(GUARD).expect("declared");
+        let vtable = world.components().vtable(key).expect("declared");
+        let layout = vtable.columns.packed().expect("a script's");
+        let slot = layout.slot_of(field).expect("a field of it");
+        let mut row = world.row_mut(entity, key).expect("it guards");
+        let value = ScriptValue::Int(value);
+        row.set_field(slot, &value).expect("the value fits");
+    })
 }
 
 /// An edit that gives the piece `n`, which holds none, the component `value`.
@@ -381,21 +396,9 @@ fn a_member_value_inside_a_place_the_other_changed_whole() {
 #[test]
 fn a_script_component_of_a_member_merges_by_its_fields() {
     let base = base();
-    let wear = |field: &'static str, value| -> Edit {
-        Box::new(move |world| {
-            let handle = piece(world, 4);
-            let key = world.components().key_named(GUARD).expect("declared");
-            let vtable = world.components().vtable(key).expect("declared");
-            let layout = vtable.columns.packed().expect("a script's");
-            let slot = layout.slot_of(field).expect("a field of it");
-            let mut row = world.row_mut(handle, key).expect("it guards");
-            let value = ScriptValue::Int(value);
-            row.set_field(slot, &value).expect("the value fits");
-        })
-    };
-    assert_both_laid(&base, &wear("plate", 9), &wear("wear", 5));
+    assert_both_laid(&base, &guarding(4, "plate", 9), &guarding(4, "wear", 5));
 
-    let [ours, theirs] = [9, 5].map(|value| resaved(&base, &[&wear("plate", value)]));
+    let [ours, theirs] = [9, 5].map(|value| resaved(&base, &[&guarding(4, "plate", value)]));
     let merge = merged(&base, &ours, &theirs);
     assert_eq!(
         places(&merge.conflicts),
@@ -404,6 +407,35 @@ fn a_script_component_of_a_member_merges_by_its_fields() {
     let world = opened(&laid(&merge.record));
     let plate = guarded(&world, piece(&world, 4), "plate");
     assert_eq!(plate, ScriptValue::Int(9));
+}
+
+#[test]
+fn a_member_merges_by_the_rule_its_script_declares() {
+    let mut ruled = a_crate();
+    for field in &mut ruled.declared[0].fields {
+        field.merge = Some(MergeRule::Relative);
+    }
+    let shelf = Shelf(HashMap::from([(stamp("crate"), ruled)]));
+    let base = base();
+    let laid = |scene: &SceneRecord| expand(scene, &shelf).expect("the scene expands");
+    let [ours, theirs] = [9, 5].map(|value| {
+        let edited = after(&laid(&base), &[&guarding(4, "plate", value)]);
+        collapse(&edited, &shelf).expect("the scene collapses")
+    });
+    let merge = merged(&base, &ours, &theirs);
+    assert_eq!(merge.conflicts, []);
+    let world = opened(&laid(&merge.record));
+    let plate = guarded(&world, piece(&world, 4), "plate");
+    assert_eq!(plate, ScriptValue::Int(1 + 8 + 4));
+}
+
+/// The scene gave the component, not the stamp: it merges by its values all the same.
+#[test]
+fn a_component_given_to_a_member_before_both_edits_merges_by_its_fields() {
+    let base = resaved(&base(), &[&give_piece(3, MergeSpan::new(1.0, 2.0, ""))]);
+    let longer = change_piece(3, |held: &mut MergeSpan| held.greatest = 5.0);
+    let named = change_piece(3, |held: &mut MergeSpan| held.label = "gap".to_owned());
+    assert_both_laid(&base, &longer, &named);
 }
 
 #[test]

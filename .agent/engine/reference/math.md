@@ -1,7 +1,6 @@
 # Math — reference
 
-Domain knowledge for Khora math. Consulted during Research (dispatch the `codebase-*` subagents to
-apply it to concrete files). Follow [`../conventions.md`](../conventions.md) §7.
+Domain knowledge for Khora math. Read before changing its crates. Follow [`../conventions.md`](../conventions.md) §7.
 
 ## Scope
 Linear algebra (`Vec2/3/4`, `Mat3/4`, `Quaternion`, `Aabb`, `LinearRgba`), numerical stability, and the

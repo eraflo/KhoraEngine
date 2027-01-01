@@ -5,51 +5,18 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { writeFileRecording, copyTreeRecording, exists, log } from './core.mjs';
-import { GRAPHIFY_RULE, MCP_SERVER, mergeGraphifyHooks, which, writeMcpJson } from './graphify.mjs';
 
-// Remove every child of `dir` except the names in `keep`. Used before a
-// verbatim copy so files dropped from the canonical source (e.g. a retired
-// agent) don't linger in a generated dir. `keep` protects bootstrapped content
-// (the `impeccable` design skill) that lives alongside generated files.
-function cleanDir(dir, { keep = [] } = {}) {
-  if (!exists(dir)) return;
-  for (const entry of fs.readdirSync(dir)) {
-    if (keep.includes(entry)) continue;
-    fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
-  }
-}
-
-// ── Per-profile essentials baked into the thin routers ─────────────────────
-function essentials(profile) {
-  if (profile === 'gamedev') {
-    return {
-      title: 'Khora Engine — Game Developer (SDK) profile',
-      identity:
-        'You are building a GAME with the Khora Engine. You use ONLY the public `khora-sdk` API; ' +
-        'engine internals (khora-control, khora-agents, khora-lanes, …) are off-limits.',
-      rules: [
-        'Use only the `khora-sdk` public surface (`prelude`, `EngineApp`, `GameWorld`, `Vessel`, `run_winit`).',
-        'Never reach into `khora-*` internal crates — if the SDK does not expose it, ask, do not work around it.',
-        'Math via `khora_sdk::prelude::math` — never raw `glam`. Log via `log::*`, never `println!`.',
-        'Never embed secrets/keys in a game build or commit them to git.',
-        'For any UI / design decision, use `/impeccable`.',
-      ],
-    };
-  }
-  return {
-    title: 'Khora Engine — Engine Development profile',
-    identity:
-      'You are working ON Khora Engine — an experimental Rust game engine (SAA / CLAD). ' +
-      'Precise, technical, concise Rust systems programmer. Reply in the user\'s language (FR/EN).',
-    rules: [
-      'Math via `khora_core::math` — never raw `glam`. Log via `log::*`, never `println!`.',
-      'Never `unwrap()` on fallible GPU/IO. Never `std::thread::spawn` — concurrency goes through the DCC.',
-      'Never bypass the `Lane` abstraction for hot-path work; a new subsystem is a family (`register_agent!`), whose `LaneAgent` runs its lanes as layers.',
-      'Shaders are `.wgsl` files composed by the `PipelineSystem` backend — never inline WGSL strings.',
-      'Never push to git or create PRs without explicit permission. Never commit secrets.',
-    ],
-  };
-}
+// ── What the short routers say, for the tools that follow no import ────────
+const TITLE = 'Khora Engine — Engine Development profile';
+const IDENTITY =
+  'You are working ON Khora Engine — an experimental Rust game engine (SAA / CLAD). ' +
+  'Precise, technical, concise Rust systems programmer. Reply in the user\'s language (FR/EN).';
+const ESSENTIALS = [
+  'Read `.agent/engine/SOUL.md` and `.agent/engine/RULES.md` first, then the doc SOUL names for each crate you change.',
+  'Never push, open a pull request or commit a secret without explicit permission.',
+  'Stop after every step of a plan, report, and wait for the owner\'s check.',
+  '`cargo xtask check` passes before any report, `cargo gate` before a commit.',
+];
 
 function canon(profile, file) { return `.agent/${profile}/${file}`; }
 
@@ -58,123 +25,82 @@ function frontmatterDescription(content, fallback) {
   return (m ? m[1] : fallback).replace(/^["']|["']$/g, '').trim();
 }
 
-// Router body shared by every provider (markdown). `importLine` lets providers
-// that support @-imports (Claude, Gemini) pull the canonical docs directly.
-function routerMarkdown(ctx, { withImports }) {
-  const e = essentials(ctx.profile);
-  const p = ctx.profile;
-  const imports = withImports
-    ? `\n## Canonical context (imported)\n\n@${canon(p, 'SOUL.md')}\n@${canon(p, 'RULES.md')}\n@${canon(p, 'index.md')}\n`
-    : '';
-  return `# ${e.title}
+const GENERATED =
+  '> Generated wrapper — do not edit. Single source of truth: `.agent/engine/`. Regenerate with\n' +
+  '> `node .agent/engine/installer/bin/khora-ai.mjs install all`.';
 
-> Generated wrapper — do not edit. Single source of truth: \`${canon(p, '')}\`. Regenerate with
-> \`node ${canon(p, 'installer/bin/khora-ai.mjs')} install all\`.
+// The router of a tool that follows @-imports (Claude, Gemini): the two
+// always-loaded docs, and nothing said twice.
+function importingRouter(ctx) {
+  return `# ${TITLE}\n\n${GENERATED}\n\n@${canon(ctx.profile, 'SOUL.md')}\n@${canon(ctx.profile, 'RULES.md')}\n`;
+}
 
-${e.identity}
-
-## Read first
-- [\`${canon(p, 'SOUL.md')}\`](${canon(p, 'SOUL.md')}) — identity, global map, routing.
-- [\`${canon(p, 'RULES.md')}\`](${canon(p, 'RULES.md')}) — hard constraints, boundaries, permissions.
-- [\`${canon(p, 'index.md')}\`](${canon(p, 'index.md')}) — route to docs, agents, skills.
-- [\`${canon(p, 'security-privacy.md')}\`](${canon(p, 'security-privacy.md')}) — no dangerous code, never push secrets.
-
-## Hard rules
-${e.rules.map((r) => `- ${r}`).join('\n')}
-
-## Tooling
-${GRAPHIFY_RULE}
-
-Token-optimized commands via **rtk**. For any design /
-UI-UX task, use **\`/impeccable\`**. For non-trivial work, follow the **RPI** loop
-(\`/research-codebase\` → \`/create-plan\` → \`/implement-plan\`); dispatch read-only research subagents
-for context control (see \`${canon(p, 'workflow-rpi.md')}\`). When implementing: **tests first** by the
-\`test-writer\` subagent, then the code, then the \`test-breaker\` subagent tries to break it.
-${imports}`;
+// The router of a tool that does not.
+function linkingRouter() {
+  return `# ${TITLE}\n\n${GENERATED}\n\n${IDENTITY}\n\n${ESSENTIALS.map((r) => `- ${r}`).join('\n')}\n`;
 }
 
 // ── Claude Code ────────────────────────────────────────────────────────────
 export function generateClaude(ctx, generated) {
   const root = ctx.repoRoot;
   // Router
-  writeFileRecording(ctx, path.join(root, 'CLAUDE.md'), routerMarkdown(ctx, { withImports: true }), generated);
+  writeFileRecording(ctx, path.join(root, 'CLAUDE.md'), importingRouter(ctx), generated);
   // Clean stale generated entries first (retired agents/skills), preserving the
   // bootstrapped impeccable skill, then copy agents + skills verbatim.
-  cleanDir(path.join(root, '.claude', 'agents'), { keep: ['.impeccable'] });
-  cleanDir(path.join(root, '.claude', 'skills'), { keep: ['impeccable'] });
   copyTreeRecording(ctx, path.join(ctx.profileDir, 'agents'), path.join(root, '.claude', 'agents'), generated);
   copyTreeRecording(ctx, path.join(ctx.profileDir, 'skills'), path.join(root, '.claude', 'skills'), generated);
-  // settings.json with the doc-change hook (merged idempotently).
+  // settings.json with the hooks (merged idempotently).
   const settingsPath = path.join(root, '.claude', 'settings.json');
   let settings = {};
   if (exists(settingsPath)) { try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); } catch {} }
-  settings.hooks = mergeGraphifyHooks(mergeClaudeHooks(settings.hooks ?? {}, ctx));
-  // The code graph, served to agents (and their subagents) as an MCP server the
-  // project approves, so no prompt asks for it.
-  const served = writeMcpJson(ctx, generated);
-  const approved = new Set(settings.enabledMcpjsonServers ?? []);
-  if (served) approved.add(MCP_SERVER); else approved.delete(MCP_SERVER);
-  if (approved.size) settings.enabledMcpjsonServers = [...approved].sort();
-  else delete settings.enabledMcpjsonServers;
-  // Strip the legacy headroom redirect if a previous install wrote it. Headroom only
-  // ever routed the `claude` CLI, never the Desktop GUI (which hard-codes its endpoint),
-  // so the integration was removed; this cleans it up on the next regeneration.
-  if (settings.env) {
-    delete settings.env.ANTHROPIC_BASE_URL;
-    if (Object.keys(settings.env).length === 0) delete settings.env;
-  }
+  settings.hooks = mergeClaudeHooks(settings.hooks ?? {}, ctx);
   writeFileRecording(ctx, settingsPath, JSON.stringify(settings, null, 2) + '\n', generated);
-  log.ok('Claude Code wrappers (CLAUDE.md, .claude/agents, .claude/skills, .claude/settings.json, .mcp.json)');
+  log.ok('Claude Code wrappers (CLAUDE.md, .claude/agents, .claude/skills, .claude/settings.json)');
 }
 
+/**
+ * Merges this profile's hooks into `hooks`, replacing those of a former install.
+ *
+ * A profile owns only the hooks that run its own installer's bin: installing one
+ * never removes another's, nor the user's. Commands are anchored on the project
+ * root, braced: under PowerShell (Windows without Git Bash) Claude Code rewrites
+ * `${CLAUDE_PROJECT_DIR}` to `${env:CLAUDE_PROJECT_DIR}`, not the bare form.
+ */
 export function mergeClaudeHooks(hooks, ctx) {
-  const own = canon(ctx.profile, 'installer/bin/khora-ai.mjs');
-  // Anchored on the project root, so a hook works whatever directory it runs from.
-  // Braced: under the PowerShell hook shell (Windows without Git Bash) Claude Code
-  // rewrites `${CLAUDE_PROJECT_DIR}` to `${env:CLAUDE_PROJECT_DIR}`, not the bare form.
-  const bin = `"\${CLAUDE_PROJECT_DIR}/${own}"`;
-  const syncCmd = `node ${bin} sync --if-changed "$CLAUDE_TOOL_INPUT_FILE_PATH"`;
-  // A profile owns only the hooks that run its own installer's bin: installing
-  // one profile never removes another's, nor the user's.
-  const ownBin = canon(ctx.profile, 'installer/bin/');
-  const owned = (c) => typeof c === 'string' && c.includes(ownBin);
-  const post = (hooks.PostToolUse ?? []).filter((g) => !(g.hooks ?? []).some((h) => owned(h.command)));
-  post.push({ matcher: 'Write|Edit', hooks: [{ type: 'command', command: syncCmd }] });
-  // The engine's per-file convention checks on every Rust file written: exit 2
-  // feeds the findings back to the agent (see .agent/engine/hooks/lint-file.md).
-  if (ctx.profile === 'engine') {
-    const lint = `"\${CLAUDE_PROJECT_DIR}/${canon(ctx.profile, 'installer/bin/lint-file.mjs')}"`;
-    post.push({
-      matcher: 'Write|Edit',
-      hooks: [{ type: 'command', command: `node ${lint} "$CLAUDE_TOOL_INPUT_FILE_PATH"`, timeout: 180 }],
-    });
+  const folder = canon(ctx.profile, 'installer/bin/');
+  const node = (bin, rest) => ({ type: 'command', command: `node "\${CLAUDE_PROJECT_DIR}/${folder}${bin}" ${rest}` });
+  const written = '"$CLAUDE_TOOL_INPUT_FILE_PATH"';
+  const own = {
+    PostToolUse: [
+      { matcher: 'Write|Edit', hooks: [node('khora-ai.mjs', `sync --if-changed ${written}`)] },
+      // Exit 2 feeds the findings back to the agent (hooks/lint-file.md).
+      { matcher: 'Write|Edit', hooks: [{ ...node('lint-file.mjs', written), timeout: 180 }] },
+    ],
+    SessionStart: [
+      { hooks: [node('khora-ai.mjs', 'sweep')] },
+      { matcher: 'startup|clear|compact', hooks: [{ ...node('khora-ai.mjs', 'state'), timeout: 30 }] },
+    ],
+    Stop: [{ hooks: [{ ...node('khora-ai.mjs', 'stop-check'), timeout: 30 }] }],
+  };
+  const isOwn = (hook) => typeof hook.command === 'string' && hook.command.includes(folder);
+  // A user's command may sit in a group of ours: only ours leave it.
+  const others = (group) => {
+    const kept = (group.hooks ?? []).filter((hook) => !isOwn(hook));
+    return kept.length === (group.hooks ?? []).length ? [group] : kept.length ? [{ ...group, hooks: kept }] : [];
+  };
+  const merged = { ...hooks };
+  for (const [event, groups] of Object.entries(own)) {
+    merged[event] = [...(hooks[event] ?? []).flatMap(others), ...groups];
   }
-  // SessionStart: prune target/ (stale incremental caches, oversized profiles).
-  const start = (hooks.SessionStart ?? []).filter((g) => !(g.hooks ?? []).some((h) => owned(h.command)));
-  start.push({ hooks: [{ type: 'command', command: `node ${bin} sweep` }] });
-  return { ...hooks, PostToolUse: post, SessionStart: start };
+  return merged;
 }
 
 // ── Cursor ─────────────────────────────────────────────────────────────────
 export function generateCursor(ctx, generated) {
   const rulesDir = path.join(ctx.repoRoot, '.cursor', 'rules');
-  const e = essentials(ctx.profile);
-  // Short always-apply index rule (kept well under the token tax).
   const index =
-`---
-description: Khora ${ctx.profile} — entry rule. Routes to the canonical .agent docs.
-alwaysApply: true
----
-
-${e.identity}
-
-Hard rules:
-${e.rules.map((r) => `- ${r}`).join('\n')}
-
-Full rules in \`${canon(ctx.profile, 'RULES.md')}\`; map in \`${canon(ctx.profile, 'index.md')}\`.
-${GRAPHIFY_RULE}
-For design, use /impeccable.
-`;
+    `---\ndescription: Khora ${ctx.profile} — entry rule. Routes to the canonical .agent docs.\nalwaysApply: true\n---\n\n` +
+    `${IDENTITY}\n\n${ESSENTIALS.map((r) => `- ${r}`).join('\n')}\n`;
   writeFileRecording(ctx, path.join(rulesDir, '000-index.mdc'), index, generated);
 
   // Core docs as agent-decided rules carrying full content.
@@ -188,9 +114,6 @@ For design, use /impeccable.
   }
   // Agents + skills + domain reference as manual/agent-decided rules.
   // Clean stale rule files first so retired agents/reference docs don't linger.
-  cleanDir(path.join(rulesDir, 'agents'));
-  cleanDir(path.join(rulesDir, 'skills'));
-  cleanDir(path.join(rulesDir, 'reference'));
   cursorMirror(ctx, path.join(ctx.profileDir, 'agents'), path.join(rulesDir, 'agents'), generated, 'agent');
   cursorMirror(ctx, path.join(ctx.profileDir, 'skills'), path.join(rulesDir, 'skills'), generated, 'skill');
   cursorMirror(ctx, path.join(ctx.profileDir, 'reference'), path.join(rulesDir, 'reference'), generated, 'reference');
@@ -221,7 +144,7 @@ function emitCursorRule(ctx, src, dest, generated, kind) {
 export function generateCopilot(ctx, generated) {
   const root = ctx.repoRoot;
   writeFileRecording(ctx, path.join(root, '.github', 'copilot-instructions.md'),
-    routerMarkdown(ctx, { withImports: false }), generated);
+    linkingRouter(), generated);
   // Per-domain instruction files with applyTo globs (best-effort mapping), sourced
   // from the reference/ docs. Keys are reference doc basenames.
   const globs = {
@@ -229,14 +152,15 @@ export function generateCopilot(ctx, generated) {
     'physics': 'crates/khora-infra/src/physics/**,crates/khora-lanes/src/physics/**',
     'audio': 'crates/khora-infra/src/audio/**,crates/khora-lanes/src/audio/**',
     'ecs-data': 'crates/khora-data/**',
-    'control-gorna': 'crates/khora-control/**',
+    'persistence': 'crates/khora-data/src/scene/**,crates/khora-io/src/{scene_loads,game_saves,zones,checkpoints}/**',
+    'assets': 'crates/khora-data/src/{assets,residency}/**,crates/khora-io/src/{asset,trust}/**',
+    'control-gorna': 'crates/khora-control/**,crates/khora-agents/**',
+    'scripting': 'crates/khora-script/**',
     'editor-ui-ux': 'crates/khora-editor/**',
     'api-ux': 'crates/khora-sdk/**',
-    'gameplay': 'src/**,examples/**',
-    'scene-design': 'src/**,assets/**',
+    'build': '**/Cargo.toml,xtask/**',
   };
   const instrDir = path.join(root, '.github', 'instructions');
-  cleanDir(instrDir); // drop stale per-agent instruction files
   const refDir = path.join(ctx.profileDir, 'reference');
   if (exists(refDir)) {
     for (const f of fs.readdirSync(refDir)) {
@@ -255,15 +179,12 @@ export function generateCopilot(ctx, generated) {
 // ── Gemini CLI ─────────────────────────────────────────────────────────────
 export function generateGemini(ctx, generated) {
   const root = ctx.repoRoot;
-  writeFileRecording(ctx, path.join(root, 'GEMINI.md'), routerMarkdown(ctx, { withImports: true }), generated);
+  writeFileRecording(ctx, path.join(root, 'GEMINI.md'), importingRouter(ctx), generated);
   const settings = {
     context: { fileName: ['GEMINI.md'] },
     // Gemini reads the canonical docs through the @imports in GEMINI.md.
     _khoraAi: { profile: ctx.profile, source: canon(ctx.profile, '') },
   };
-  // The code graph, as for Claude Code.
-  const mcp = which('graphify-mcp');
-  if (mcp) settings.mcpServers = { [MCP_SERVER]: { command: mcp, args: ['graphify-out/graph.json'] } };
   writeFileRecording(ctx, path.join(root, '.gemini', 'settings.json'), JSON.stringify(settings, null, 2) + '\n', generated);
   log.ok('Gemini CLI wrappers (GEMINI.md, .gemini/settings.json)');
 }
@@ -271,7 +192,7 @@ export function generateGemini(ctx, generated) {
 // ── Universal AGENTS.md (cross-tool standard) ──────────────────────────────
 export function generateAgentsMd(ctx, generated) {
   writeFileRecording(ctx, path.join(ctx.repoRoot, 'AGENTS.md'),
-    routerMarkdown(ctx, { withImports: false }), generated);
+    linkingRouter(), generated);
   log.ok('AGENTS.md (universal router)');
 }
 

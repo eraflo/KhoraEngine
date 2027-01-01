@@ -1,7 +1,6 @@
 # Documentation — reference
 
-Domain knowledge for Khora documentation. Consulted during Research (dispatch the `codebase-*` subagents
-to apply it to concrete files).
+Domain knowledge for Khora documentation. Read before changing its crates.
 
 ## Scope
 The book (`docs/src/`) and the docs site that builds it (`docs/site/`, Astro Starlight; mdBook is

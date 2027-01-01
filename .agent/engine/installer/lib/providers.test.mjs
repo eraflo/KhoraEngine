@@ -7,6 +7,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,7 +70,7 @@ describe('mergeClaudeHooks — SessionStart sweep hook', () => {
     const legacy = { hooks: [{ type: 'command', command: 'node .agent/engine/installer/bin/khora-ai.mjs headroom-start' }] };
     const out = merge({ SessionStart: [legacy, USER_START] });
     const cmds = commands(out.SessionStart);
-    assert.equal(cmds.filter(owned).length, 1, `only the sweep hook may be khora-owned: ${cmds}`);
+    assert.deepEqual(cmds.filter(owned), [ENGINE_SWEEP, ENGINE_STATE]);
     assert.equal(cmds.filter(isSweep).length, 1);
     assert.ok(cmds.includes('echo user-session-hook'));
   });
@@ -80,10 +81,11 @@ describe('mergeClaudeHooks — SessionStart sweep hook', () => {
     assert.equal(post.filter((c) => owned(c) && c.includes(' sync ')).length, 1);
   });
 
-  test('unrelated hook events are preserved', () => {
-    const stop = [{ hooks: [{ type: 'command', command: 'echo stop' }] }];
-    const out = merge({ Stop: stop });
-    assert.deepEqual(out.Stop, stop);
+  test('a user Stop hook is kept beside ours, and an event of no ours is untouched', () => {
+    const user = [{ hooks: [{ type: 'command', command: 'echo stop' }] }];
+    const out = merge({ Stop: user, PreToolUse: user });
+    assert.deepEqual(commands(out.Stop), ['echo stop', ENGINE_STOP]);
+    assert.deepEqual(out.PreToolUse, user);
   });
 });
 
@@ -111,6 +113,8 @@ describe('generateClaude — settings.json', () => {
 // ── hook commands independent of the working directory ────────
 
 const ENGINE_SWEEP = 'node "${CLAUDE_PROJECT_DIR}/.agent/engine/installer/bin/khora-ai.mjs" sweep';
+const ENGINE_STATE = 'node "${CLAUDE_PROJECT_DIR}/.agent/engine/installer/bin/khora-ai.mjs" state';
+const ENGINE_STOP = 'node "${CLAUDE_PROJECT_DIR}/.agent/engine/installer/bin/khora-ai.mjs" stop-check';
 const ENGINE_SYNC = 'node "${CLAUDE_PROJECT_DIR}/.agent/engine/installer/bin/khora-ai.mjs" sync --if-changed "$CLAUDE_TOOL_INPUT_FILE_PATH"';
 const ENGINE_LINT = 'node "${CLAUDE_PROJECT_DIR}/.agent/engine/installer/bin/lint-file.mjs" "$CLAUDE_TOOL_INPUT_FILE_PATH"';
 const GAMEDEV_SYNC = 'node "${CLAUDE_PROJECT_DIR}/.agent/gamedev/installer/bin/khora-ai.mjs" sync --if-changed "$CLAUDE_TOOL_INPUT_FILE_PATH"';
@@ -122,7 +126,7 @@ const count = (cmds, c) => cmds.filter((x) => x === c).length;
 describe('mergeClaudeHooks — $CLAUDE_PROJECT_DIR commands', () => {
   test('the SessionStart sweep hook is anchored on $CLAUDE_PROJECT_DIR', () => {
     const out = merge({});
-    assert.deepEqual(commands(out.SessionStart), [ENGINE_SWEEP]);
+    assert.deepEqual(commands(out.SessionStart), [ENGINE_SWEEP, ENGINE_STATE]);
   });
 
   test('the PostToolUse sync hook is anchored on $CLAUDE_PROJECT_DIR', () => {
@@ -136,7 +140,7 @@ describe('mergeClaudeHooks — $CLAUDE_PROJECT_DIR commands', () => {
       SessionStart: [group('node .agent/engine/installer/bin/khora-ai.mjs sweep')],
       PostToolUse: [group('node .agent/engine/installer/bin/khora-ai.mjs sync --if-changed "$CLAUDE_TOOL_INPUT_FILE_PATH"', { matcher: 'Write|Edit' })],
     });
-    assert.deepEqual(commands(out.SessionStart), [ENGINE_SWEEP]);
+    assert.deepEqual(commands(out.SessionStart), [ENGINE_SWEEP, ENGINE_STATE]);
     assert.deepEqual(commands(out.PostToolUse), [ENGINE_SYNC, ENGINE_LINT]);
   });
 
@@ -144,7 +148,8 @@ describe('mergeClaudeHooks — $CLAUDE_PROJECT_DIR commands', () => {
     const once = merge({});
     const twice = merge(JSON.parse(JSON.stringify(once)));
     assert.deepEqual(twice, once);
-    assert.deepEqual(commands(twice.SessionStart), [ENGINE_SWEEP]);
+    assert.deepEqual(commands(twice.SessionStart), [ENGINE_SWEEP, ENGINE_STATE]);
+    assert.deepEqual(commands(twice.Stop), [ENGINE_STOP]);
     assert.deepEqual(commands(twice.PostToolUse), [ENGINE_SYNC, ENGINE_LINT]);
   });
 });
@@ -309,11 +314,6 @@ describe('mergeClaudeHooks — PostToolUse lint-file hook', () => {
     const post = commands(merge({ PostToolUse: [old] }).PostToolUse);
     assert.deepEqual(post, [ENGINE_SYNC, ENGINE_LINT]);
   });
-
-  test('the gamedev profile gets no lint-file hook', () => {
-    const out = providers.mergeClaudeHooks({}, { profile: 'gamedev' });
-    assert.ok(!commands(out.PostToolUse).some((c) => c.includes('lint-file')), JSON.stringify(out.PostToolUse));
-  });
 });
 
 describe('installGitHook — pre-commit lint-file block', () => {
@@ -347,5 +347,95 @@ describe('installGitHook — pre-commit lint-file block', () => {
     quiet(() => core.installGitHook({ repoRoot: root, profile: 'gamedev', agentDir: path.join(root, '.agent') }));
     const hook = fs.readFileSync(path.join(root, '.git', 'hooks', 'pre-commit'), 'utf8');
     assert.ok(!hook.includes('lint-file'), hook);
+  });
+});
+
+test('a user\'s command added to one of our hook groups is kept', () => {
+  const installed = merge({});
+  installed.PostToolUse[0].hooks.push({ type: 'command', command: 'echo mine' });
+  const post = commands(merge(installed).PostToolUse);
+  assert.equal(count(post, 'echo mine'), 1);
+  assert.equal(count(post, ENGINE_SYNC), 1);
+});
+
+test('the routers import docs that exist', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'khora-routers-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const ctx = { repoRoot: root, profileDir, profile: 'engine' };
+  for (const generate of [providers.generateClaude, providers.generateGemini, providers.generateAgentsMd]) generate(ctx, []);
+  const repository = path.dirname(path.dirname(profileDir));
+  for (const router of ['CLAUDE.md', 'GEMINI.md', 'AGENTS.md']) {
+    const named = fs.readFileSync(path.join(root, router), 'utf8').match(/\.agent\/[\w/-]+\.md\b/g) ?? [];
+    assert.ok(named.length >= 2, router);
+    for (const doc of named) assert.ok(fs.existsSync(path.join(repository, doc)), `${router} names ${doc}`);
+  }
+});
+
+// What an install deletes, run as the command in a repository of its own.
+describe('install — what the last run generated and this one did not', () => {
+  function repository(t) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'khora-install-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+    fs.mkdirSync(path.join(root, '.git'));
+    const installer = path.join(root, '.agent/engine/installer');
+    fs.cpSync(path.join(profileDir, 'installer'), installer, { recursive: true });
+    const at = (file) => path.join(root, file);
+    const write = (file, text) => {
+      fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+      fs.writeFileSync(at(file), text);
+    };
+    write('.agent/engine/agents/reader.md', '---\ndescription: reads\n---\n');
+    write('.agent/engine/reference/math.md', '# Math\n');
+    const install = (...names) => execFileSync(process.execPath,
+      [path.join(installer, 'bin/khora-ai.mjs'), 'install', ...names, '--no-tools'], { cwd: root, encoding: 'utf8' });
+    return { at, write, install };
+  }
+  const MANIFEST = '.agent/.khora-ai.json';
+
+  test('the copies of a doc that is gone are deleted', (t) => {
+    const { at, install } = repository(t);
+    install('all');
+    assert.ok(fs.existsSync(at('.cursor/rules/reference/math.mdc')));
+    fs.rmSync(at('.agent/engine/reference/math.md'));
+    fs.rmSync(at('.agent/engine/agents/reader.md'));
+    install('all');
+    for (const gone of ['.cursor/rules/reference/math.mdc', '.claude/agents/reader.md']) assert.ok(!fs.existsSync(at(gone)), gone);
+  });
+
+  test('a copy another profile generates is kept', (t) => {
+    const { at, write, install } = repository(t);
+    write('.cursor/rules/10-index.mdc', 'theirs');
+    const generated = ['.cursor/rules/10-index.mdc'];
+    write(MANIFEST, JSON.stringify({ version: 1, profiles: { engine: { providers: [], generated }, gamedev: { generated } } }));
+    install('all');
+    assert.ok(fs.existsSync(at('.cursor/rules/10-index.mdc')));
+  });
+
+  test('installing another provider keeps the user\'s own Claude settings', (t) => {
+    const { at, write, install } = repository(t);
+    write('.claude/settings.json', JSON.stringify({ permissions: { deny: ['Read(.env)'] }, hooks: { Stop: [group('echo mine')] } }));
+    install('claude');
+    install('cursor');
+    assert.ok(fs.existsSync(at('.claude/settings.json')), 'the settings file is gone, the user\'s hooks and permissions with it');
+    const settings = JSON.parse(fs.readFileSync(at('.claude/settings.json'), 'utf8'));
+    assert.deepEqual(settings.permissions, { deny: ['Read(.env)'] });
+    assert.ok(commands(settings.hooks.Stop).includes('echo mine'));
+  });
+
+  test('the user\'s servers in a .mcp.json a former install shared are kept', (t) => {
+    const { at, write, install } = repository(t);
+    write('.mcp.json', JSON.stringify({ mcpServers: { mine: { command: 'mine' }, graphify: { command: 'graphify-mcp' } } }));
+    write(MANIFEST, JSON.stringify({ version: 1, profiles: { engine: { providers: ['claude'], generated: ['.mcp.json'] } } }));
+    install('claude');
+    assert.ok(fs.existsSync(at('.mcp.json')), 'the file is gone, the user\'s server with it');
+    assert.ok(JSON.parse(fs.readFileSync(at('.mcp.json'), 'utf8')).mcpServers.mine);
+  });
+
+  test('a doc renamed by its case alone keeps its copy', (t) => {
+    const { at, install } = repository(t);
+    install('claude');
+    fs.renameSync(at('.agent/engine/agents/reader.md'), at('.agent/engine/agents/Reader.md'));
+    install('claude');
+    assert.ok(fs.existsSync(at('.claude/agents/Reader.md')));
   });
 });

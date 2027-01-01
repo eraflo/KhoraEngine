@@ -1,6 +1,6 @@
 ---
 name: build-and-test
-description: Validates an engine change by compiling and running the workspace test suite. Use after any code edit, before declaring work complete, or when the user asks to build, test, lint, or check the engine.
+description: The commands that verify an engine change, where their time goes, and what must hold before a commit or a push. Use to build, test, lint, bench or check the engine, or to prepare a release.
 ---
 
 # Build and test
@@ -45,6 +45,25 @@ a workspace-wide run relinks agents, SDK, editor and hub too (about 6 min).
 ## Definition of done
 - `cargo gate` green: formatted, zero warnings, every test and doc test passing. Report the live counts.
 - For GPU work, also run `cargo xtask smoke` once (no unknown log line, clean shutdown), and look at the scene with `cargo run -p sandbox`.
+
+## Before a push
+Never without the owner's word, nor from `main`. Then, besides the above:
+1. The [`security-auditor`](../../agents/security-auditor.md) on the diff. A secret ever committed is **revoked**, not just deleted.
+2. The book and the rustdoc say what the public API does; the site builds when `docs/` changed.
+3. The summary names what was skipped.
+
+## Mutation tests
+`cargo mutants` changes the new code one place at a time and names the changes no test notices. Once per step
+that adds logic to the engine, in the background, machine otherwise idle, on about 8 mutants (3 min to build, then
+about 50 s each at two jobs; 12 took 13 min). Take a random shard, `n` being the count of `--list` over 8:
+
+```sh
+git diff HEAD -- 'crates/*/src' > <scratch>/step.diff
+cargo mutants --list --in-diff <scratch>/step.diff --all-features
+cargo mutants --in-diff <scratch>/step.diff --shard <k>/<n> --all-features --test-tool nextest --test-package <crate> --jobs 2 -o <scratch> -- -E '<the tests that watch this code>'
+```
+
+A `MISSED` line is a missing test, or a change that changes nothing: read it before writing the test.
 
 ## Unstable tests
 The gate runs its failed tests again alone, three times each (when fewer than 20 failed). One that passes 3/3 is

@@ -1,7 +1,6 @@
 # Audio — reference
 
-Domain knowledge for Khora audio. Consulted during Research (dispatch the `codebase-*` subagents to
-apply it to concrete files). Follow [`../RULES.md`](../RULES.md) §6 (subsystem boundaries).
+Domain knowledge for Khora audio. Read before changing its crates. Follow [`../RULES.md`](../RULES.md) §6 (subsystem boundaries).
 
 ## Scope
 Spatial 3D audio mixing, the RT-thread mix bus boundary, device/stream lifecycle, decoding, and the

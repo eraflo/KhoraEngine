@@ -1,7 +1,6 @@
 # Control / GORNA — reference
 
-Domain knowledge for Khora's control plane. Consulted during Research (dispatch the `codebase-*`
-subagents to apply it to concrete files). Follow [`../RULES.md`](../RULES.md) §3 and §5. Book:
+Domain knowledge for Khora's control plane. Read before changing its crates. Follow [`../RULES.md`](../RULES.md) §3 and §5. Book:
 `docs/src/concepts/gorna.md`, `the-frame.md`, `agents-and-lanes.md`.
 
 ## Scope
@@ -72,9 +71,20 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
 - A swap happens only at a frame start, at the family's place; no frame runs without a layer. Lock order:
   an agent's lock, then its place's — never the reverse.
 - A panic in a run, a wake or a frame start fails that family alone; its wakes are handed back.
-- No `std::thread::spawn` — concurrency flows through the DCC (RULES §5).
 
 Trace `offer → allocate → decide → publish → lend_allocation → apply → wake_agents → Place::run → Report`.
+
+## Concurrency
+- Never use `std::thread::spawn` directly (clippy's `disallowed-methods`, `clippy.toml`; each exception carries an `#[expect]` with its reason). Concurrency goes through the DCC agent system. The DCC schedules; each family's place runs its layer (a `Lane`), the scheduler running it; agents only choose. **Exceptions:** (1) the DCC's own cold-path tick thread (`DccService::start` in `khora-control/src/dcc_service/decision_loop.rs`) — it *is* the concurrency authority this rule routes everything else through, spawned once at startup; (2) the scheduler's two **persistent pools** (`WorkerPool` in `khora-control/src/worker_pool.rs`), both built once in `ExecutionScheduler::from_registry` and joined on `Drop`: the waves' pool runs every member of a concurrent wave as a `'static` job (reaching its inputs through `Arc<LaneBus>`/`Arc<Runtime>`; a wave of one runs inline on the calling thread), and the background pool (`scheduler/background.rs`) runs `ExecutionPhase::BACKGROUND` layers and layer preparations off the frame. No agent reaches the `World`, so it never crosses a thread boundary and no `unsafe`/lifetime-transmute is needed. The pool threads are scheduler-owned and never escape its lifetime. Test code may also spawn threads for isolation. The hub runs no engine: each of its network calls (download, sign-in, releases) runs on a thread of its own. A tool's startup has no exception: the engine boots first, and the tool files its heavy work (project index, scene, script compile) with the engine's families by ticket, its loading film waiting on them through the SDK's `Readiness`.
+- **A backend a concurrent wave can reach never deadlocks, by construction.** Lanes prepare and record in concurrent waves, so the device, the pipeline system, an atlas — every runtime backend or resource a lane reaches — is called from several threads at once. Its locks are **leaves** (held only to look up, insert or remove, never across a call out), or sit above leaves in one declared order that only descends (the `PipelineSystem` holds its lock across device calls; the device's single `Registry` lock is the leaf below it). Nothing calls back up while holding a lock. A new backend states its order in its trait's docs (`GraphicsDevice`, `PipelineSystem` in `khora-core`), and a concurrency test on the real implementation guards it (`khora-infra/src/graphics/wgpu/device/tests/concurrency.rs`).
+- **No hand-written access or contention.** A family's `Contention` (the deck slots it writes and reads, the runtime entries it reads or locks) is derived by `LaneAgent` from its lanes' typed I/O — the `#[derive(LaneInputs)]` / `#[derive(LaneOutputs)]` declarations — never written by hand. There is no world access to declare: no agent or lane reaches the `World`. Two agents share a concurrent wave only if their contentions are disjoint; reads do not conflict with reads.
+- A lane reaches the runtime only through its typed inputs; an agent's `wake` only through `EngineContext::resource` / `::locked`, which refuse what the contention did not declare. `EngineContext`'s runtime is private (xtask `engine_context_runtime_field_is_private`). Declare only the inputs a lane reads: an extra one silently serialises a wave that could have run concurrently, and no test reddens.
+
+## Never, in a family
+- Write an agent. **A domain writes a family, lanes and a registry line; `LaneAgent` is the only `Agent`.** The family is a `LaneFamily` (`khora-lanes/src/<family>/family.rs`), its lanes implement `Lane`, and its registry line is one `inventory::submit!{ RegisteredAgent(register_agent!{ … }) }` in `<family>/registration.rs`. Boot builds one `LaneAgent` per registration (`khora-agents/src/lane_agent/`); the xtask check `only_lane_agent_implements_agent` refuses any other `impl Agent` outside tests.
+- Give a family more than one agent, or an agent any job other than answering GORNA, choosing its row and installing its layers. An agent has no `execute`: the scheduler runs its family's place, and wakes the agent only for an event.
+- Offer one `StrategyId` twice in a family — boot refuses it, and a family's rows, pins and layers are named by it.
+- Make a family of a subsystem that doesn't need GORNA negotiation — use a direct service (`AssetService`, `SerializationService`, `EcsMaintenance`).
 
 ## Skills
 - [`add-a-family`](../skills/add-a-family/SKILL.md) — add a budget-negotiating subsystem.

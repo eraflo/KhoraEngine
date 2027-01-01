@@ -20,7 +20,7 @@ use std::process::Command;
 use std::time::{Instant, SystemTime};
 
 use anyhow::{ensure, Context, Result};
-use xtask::check::{shorten, test_summary, Changes};
+use xtask::check::{note_passed, shorten, test_summary, Changes};
 use xtask::gate::{gate_steps, git_files};
 use xtask::lint::{repo_root, walk_files};
 
@@ -81,6 +81,7 @@ pub fn run(no_tests: bool) -> Result<()> {
         last_written(&tool) == written,
         "xtask itself was formatted, and cannot be built again while it runs: run the check again"
     );
+    let began = SystemTime::now();
     tell_git_of_new_files(&checker)?;
 
     let changes = changes(&root)?;
@@ -145,6 +146,9 @@ pub fn run(no_tests: bool) -> Result<()> {
         }
     }
     ensure!(conventions, "the changed files break a convention");
+    if !no_tests {
+        note_passed(&root, began)?;
+    }
     Ok(())
 }
 

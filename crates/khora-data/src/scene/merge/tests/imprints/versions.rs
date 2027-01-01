@@ -35,20 +35,6 @@ fn hang_piece_from(n: u64, parent: u64) -> Edit {
     })
 }
 
-/// An edit of the `plate` the handle's script component holds.
-fn plate(value: i64) -> Edit {
-    Box::new(move |world| {
-        let handle = piece(world, 4);
-        let key = world.components().key_named(GUARD).expect("declared");
-        let vtable = world.components().vtable(key).expect("declared");
-        let layout = vtable.columns.packed().expect("a script's");
-        let slot = layout.slot_of("plate").expect("a field of it");
-        let mut row = world.row_mut(handle, key).expect("it guards");
-        let value = ScriptValue::Int(value);
-        row.set_field(slot, &value).expect("the value fits");
-    })
-}
-
 /// An edit of the `weight` in the piece `n`'s purse, which merges by adding up.
 fn weigh(n: u64, weight: f32) -> Edit {
     change_piece(n, move |held: &mut MergePurse| held.weight = weight)
@@ -139,8 +125,8 @@ fn a_member_moved_out_of_an_imprint_then_erased_is_kept_or_told() {
 /// Only the common version still holds the script's component: there is nothing left to refuse.
 #[test]
 fn a_script_component_both_sides_let_go_does_not_refuse_the_merge() {
-    let base = resaved(&base(), &[&plate(9)]);
-    for edit in [erase_piece(1), erase_piece(4), plate(1)] {
+    let base = resaved(&base(), &[&guarding(4, "plate", 9)]);
+    for edit in [erase_piece(1), erase_piece(4), guarding(4, "plate", 1)] {
         let ours = resaved(&base, &[&edit]);
         let theirs = resaved(&base, &[&edit, &rename(10, "hall")]);
         let merge = merged(&base, &ours, &theirs);

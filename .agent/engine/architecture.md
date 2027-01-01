@@ -42,11 +42,58 @@ called by the scheduler because it owns the tick. **Only agents compete for the 
 (data layout adaptation, `khora-data/src/ecs/layout/`) self-optimises inside `khora-data` and is only
 observed by the DCC. Detail: `docs/src/concepts/the-frame.md`, `agdf.md`, `change-detection.md`.
 
-## 2 — Crates (17 workspace members)
+## 2 — Tiers: who may depend on whom
 
-The tiers and the allowed dependency edges are in [`RULES.md`](./RULES.md) §3, enforced by
-`xtask/tests/crate_graph.rs`. Members: the 14 `khora-*` below (not `khora-macros`, a path crate),
-`sandbox`, `xtask`, and the generated `workspace-hack`.
+- Respect the CLAD dependency graph; dependencies flow **downward only**. Each
+  tier may depend on anything above it and nothing below:
+
+  | Tier | Crates | Depends on |
+  |---|---|---|
+  | floor | `khora-core`, `khora-macros` | nothing |
+  | on the floor | `khora-data`, `khora-control`, `khora-script`, `khora-telemetry`, `khora-infra`, `khora-tool-ui`, `khora-testkit` (a dev-dependency only) | core (+ `macros` for data/script, + `data` for control) |
+  | middle | `khora-io`, `khora-lanes` | core, data, script, telemetry / core, macros (the lane derives), data, script |
+  | strategists | `khora-agents` | core, data, lanes, script (control, io, infra, telemetry as dev-dependencies, for tests) |
+  | façade | `khora-sdk` | agents, control, core, data, infra, io, lanes, telemetry |
+  | apps | `khora-editor`, `khora-hub`, `khora-runtime`, `sandbox` | sdk (+ `tool-ui` for editor and hub) |
+
+  The two easy to get backwards: **`khora-agents` never depends on `khora-infra`**
+  (agents reach backends through core traits in the `Runtime`), and
+  **`khora-infra` depends on `khora-core` only** — it is a floor
+  tenant, not a top layer. Never introduce a cycle. `xtask/tests/crate_graph.rs` (`CLAD_TIERS`,
+  `every_crate_stays_in_its_clad_tier`) enforces the table; a new crate is placed here and there first.
+
+## 2b — Bricks: every piece of engine work has one
+
+- **Every piece of engine work has one brick**, registered as the table says — never wired by hand in engine code:
+
+  | The piece… | Brick | Registered by |
+  |---|---|---|
+  | reads the World to build per-frame data | **Flow** → a View on the `LaneBus` (`khora-data/src/flow/`) | `register_flow!` |
+  | writes the World | **DataSystem** (`khora-data/src/ecs/systems/`) | `inventory::submit!{ DataSystemRegistration { … } }` |
+  | makes an asset usable on a device, across frames | **Residency** (trait `khora-core/src/residency/`, residencies `khora-data/src/residency/`) | `register_residency!` |
+  | talks to a device or a library | **Backend** behind a `khora-core` trait (`khora-infra`) | the app's bootstrap closure, else the SDK's default (`khora-sdk/src/engine/defaults.rs`) |
+  | lasts, without quality levels | **Service** (`AssetService`, `SerializationService`, …) | the SDK's boot (`khora-sdk/src/engine/runtime_entries.rs`); an app's own in `EngineApp::provide` |
+  | is the per-frame work of one behaviour | **Lane** (`khora-lanes/src/<family>/`) | listed in its family's `register_agent!` |
+  | defines the outputs its behaviours share | **Family** (`LaneFamily`, `<family>/family.rs`) | one `register_agent!` in `<family>/registration.rs` |
+  | orders GPU work | **Pass slot** (`PassSlot`) | `register_pass!` (`khora-data/src/render/frame_graph.rs`) |
+  | carries a CPU result to a later phase | **Deck slot** | a `#[deck]` output of a family |
+  | is a value the game keeps outside its world, saved with it | **Save section** (`SaveSection`, `khora-data/src/scene/save/sections/`) | `register_save_section!` |
+  | is a new sort of asset, with files and a value of its own | **Asset kind** (`register_asset_kind!`; how-to `docs/src/how-to/add-an-asset-kind.md`) | its registrations alone: `AssetValueRegistration`, `DecoderRegistration`, `register_asset_ref!`, a residency if a device reads it |
+  | decodes an asset file | **Decoder** (`AssetDecoder<A>`, `khora-io/src/asset/decoders/`) | `inventory::submit!{ DecoderRegistration { … } }` |
+
+  An agent is never where glue goes: there is no per-domain agent code.
+
+- Abstract traits live in `khora-core`. Concrete backends live in per-backend subfolders under `khora-infra` (`graphics/wgpu/`, `physics/rapier/`, `audio/cpal/`, `ui/taffy/`, …).
+- Change a `khora-core` trait only when you also update every downstream implementation.
+- Keep GPU resources behind abstract IDs (`TextureId`, `BufferId`, `PipelineId`). Never expose raw wgpu handles in public APIs.
+- **Lanes MUST consume Views from the `LaneBus`** (`khora-core/src/lane/plumbing/bus.rs`), never the World. Flows (`khora-data/src/flow/`) and the host's `HostViews` (`khora-core/src/lane/plumbing/host_views.rs`: Views set by the app, such as the editor's grid and gizmos) are the only producers of those Views.
+- **Adapt the HOW, never the WHAT.** Automatic adaptation (DCC / GORNA / `Flow` / AGDF) changes only *representation* — strategy, quality, memory layout. It MUST NEVER change *game semantics* (which components an entity has, simulation-observable behavior).
+- **Structural mutations are forbidden inside Lanes.** Representation-only layout changes (AGDF, e.g. SoA↔AoSoA) belong to the data layer's self-maintenance; Flows are **read-only projectors**. Semantic structural change (attach/detach gameplay components) is developer-authored — opt-in policy, `DataSystem` invariants, or explicit editor/script actions.
+- **The DCC decides how much; the agent decides how.** Per epoch the DCC lends each agent an **envelope** (time per device, memory) — never a row, a developer's pin aside; the agent chooses the row whose price fits, and reports after every run. The DCC's thread never touches an agent: allocations are lent at a frame start by the scheduler.
+- **Agents stay strategists.** A family's lane runs as a **layer** installed at the family's **place** (its phase and pass, `khora-core/src/agent/layer/`); the scheduler runs it every frame without the agent, and wakes the agent only for an event (`Wake`). The agent then prepares a new layer beside the installed one, swapped in at a frame start at the same place, or reinstates one kept. No per-frame state, no owning a Flow, no buffering outputs. The descent is `Control → Agent → Lane → Data`.
+- **The arbiter plans, the shield checks.** Each GORNA round, proposers (`Greedy`, the Q-RAM pass; `Exact`, a bounded branch-and-bound) plan the rows, the `Shield` refuses a plan that breaks a frame constraint or a policy, and the best plan kept is the `Decision` (`khora-control/src/gorna/arbiter/`). A new proposer goes behind the shield, never around it.
+
+## 2c — Crates
 
 | Crate | Responsibility |
 |---|---|

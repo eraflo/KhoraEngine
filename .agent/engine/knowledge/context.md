@@ -17,12 +17,11 @@ Stable facts about the project. Update only when these change.
 - **CRPECS**: archetype-based Column-Row Partitioned ECS with SoA storage + AGDF layout adaptation.
 - **Rendering**: wgpu 29.0, WGSL shaders, PBR + shadow mapping (Unlit / LitForward / Forward+).
 
-## Workspace — 17 members
-14 `khora-*` workspace members under `crates/`: `khora-core`, `khora-data`, `khora-control`,
+## Workspace — 19 members
+16 `khora-*` crates under `crates/`: `khora-core`, `khora-macros`, `khora-data`, `khora-control`,
 `khora-script`, `khora-lanes`, `khora-agents`, `khora-infra`, `khora-io`, `khora-telemetry`,
-`khora-sdk`, `khora-tool-ui`, `khora-editor`, `khora-runtime`, `khora-hub` — plus
-`examples/sandbox`, `xtask` and the generated `workspace-hack`. `khora-macros` is a fifteenth `khora-*` crate but a path
-crate, not a member.
+`khora-sdk`, `khora-tool-ui`, `khora-editor`, `khora-runtime`, `khora-hub`, `khora-testkit` (the tests'
+doubles, a dev-dependency only) — plus `examples/sandbox`, `xtask` and the generated `workspace-hack`.
 
 ## Build commands
 - `cargo gate` — what CI checks (fmt → feature unification → clippy → docs → nextest → doc tests); run once before a commit; run again on the same tree, it skips what passed (`--fresh` runs everything)

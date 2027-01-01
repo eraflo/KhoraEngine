@@ -3,6 +3,7 @@
 // docs, wire the doc-change + secret-scan hooks, and gitignore every artifact.
 // Zero-dependency Node ESM. Profile (engine|gamedev) is derived from this path.
 
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -12,10 +13,11 @@ import {
 } from '../lib/core.mjs';
 import { PROVIDERS, generateAgentsMd } from '../lib/providers.mjs';
 import { bootstrapTools } from '../lib/tooling.mjs';
-import { installGraphifyGitHooks, removeGraphifyGitHooks } from '../lib/graphify.mjs';
 import { scanSecrets } from '../lib/secrets.mjs';
 import { sweep } from '../lib/sweep.mjs';
 import { hookPath } from '../lib/lint.mjs';
+import { stopRefusal, whereWorkStands } from '../lib/session.mjs';
+import { lastMeasured, measure, sessionsFolder, MEASURES } from '../lib/measure.mjs';
 
 const ALL = Object.keys(PROVIDERS);
 
@@ -32,6 +34,9 @@ async function main() {
     case 'scan-secrets': return cmdScanSecrets(ctx, flags);
     case 'list':         return cmdList(ctx);
     case 'sweep':        return cmdSweep(ctx, rest);
+    case 'state':        return cmdState(ctx);
+    case 'stop-check':   return cmdStopCheck(ctx);
+    case 'measure':      return cmdMeasure(ctx, rest);
     case 'help': case undefined: return usage();
     default: log.err(`unknown command: ${cmd}`); usage(); process.exit(2);
   }
@@ -51,18 +56,34 @@ function generateFor(ctx, providers) {
   for (const p of providers) PROVIDERS[p](ctx, generated);
   // Persist manifest, then derive gitignore + git hook from it.
   const m = readManifest(ctx);
+  removeStale(ctx, m, generated);
   m.profiles[ctx.profile] = { ...(m.profiles[ctx.profile] ?? {}), providers, generated };
   writeManifest(ctx, m);
   rewriteGitignore(ctx);
   installGitHook(ctx);
-  installGraphifyGitHooks(ctx);
   return generated;
 }
 
+// Deletes the copies of docs the last run generated and this one did not: they
+// would still be read. A settings file is shared with the user, and stays.
+function removeStale(ctx, manifest, generated) {
+  const kept = new Set(generated.map((file) => file.toLowerCase()));
+  for (const [profile, entry] of Object.entries(manifest.profiles)) {
+    if (profile !== ctx.profile) for (const file of entry.generated ?? []) kept.add(file.toLowerCase());
+  }
+  for (const file of manifest.profiles[ctx.profile]?.generated ?? []) {
+    if (kept.has(file.toLowerCase()) || !/\.mdc?$/.test(file)) continue;
+    const copy = path.join(ctx.repoRoot, file);
+    fs.rmSync(copy, { force: true });
+    try { fs.rmdirSync(path.dirname(copy)); } catch { /* it holds something else */ }
+  }
+}
+
 function cmdInstall(ctx, args, flags) {
-  const providers = resolveProviders(args);
+  const installed = readManifest(ctx).profiles[ctx.profile]?.providers ?? [];
+  const providers = [...new Set([...installed, ...resolveProviders(args)])];
   log.step(`Installing ${ctx.profile} wrappers: ${providers.join(', ')}`);
-  // Bootstrap tooling FIRST (rtk, ripgrep, graphify, impeccable) so the generated wrappers
+  // Bootstrap tooling FIRST (rtk, ripgrep, impeccable) so the generated wrappers
   // can reference tools that are actually present.
   bootstrapTools(ctx, { noTools: flags.has('--no-tools') });
   const generated = generateFor(ctx, providers);
@@ -119,7 +140,6 @@ function cmdUninstall(ctx, args) {
     writeManifest(ctx, m);
     rewriteGitignore(ctx);
     removeGitHook(ctx);
-    removeGraphifyGitHooks(ctx);
     log.step(`Uninstalled all ${ctx.profile} wrappers.`);
   }
 }
@@ -180,6 +200,47 @@ async function cmdSweep(ctx, rest) {
   console.log(`target sweep: ${verb} ${r.removed.length} dir(s)${full}; ${gb(r.bytesBefore)} → ${gb(r.bytesAfter)} GiB${errs}`);
 }
 
+// SessionStart hook: what it prints enters the agent's context.
+function cmdState(ctx) {
+  const said = orNothing(() => whereWorkStands(ctx.repoRoot, hookInput().source ?? 'compact'));
+  if (said) console.log(said);
+}
+
+// Stop hook: a refusal goes back to the agent, which goes on working.
+function cmdStopCheck(ctx) {
+  const reason = orNothing(() => stopRefusal(ctx.repoRoot, hookInput()));
+  if (reason) console.log(JSON.stringify({ decision: 'block', reason }));
+}
+
+// A hook that cannot tell says why on stderr, and never holds a session back.
+function orNothing(read) {
+  try { return read(); } catch (error) { console.error(`khora-ai: ${error.message}`); return null; }
+}
+
+// The JSON Claude Code writes on a hook's stdin; empty when run by hand.
+function hookInput() {
+  if (process.stdin.isTTY) return {};
+  try { return JSON.parse(readStdin()) ?? {}; } catch { return {}; }
+}
+
+// Measures the agent's work since the last line kept, else since the last commit.
+async function cmdMeasure(ctx, rest) {
+  const valueOf = (flag) => (rest.includes(flag) ? rest[rest.indexOf(flag) + 1] : undefined);
+  const commitTime = (commit) => Date.parse(execFileSync('git', ['log', '-1', '--format=%cI', commit],
+    { cwd: ctx.repoRoot, encoding: 'utf8' }).trim());
+  const from = valueOf('--since');
+  const since = from ? commitTime(from) : lastMeasured(ctx.repoRoot) ?? commitTime('HEAD');
+  const to = new Date();
+  const found = await measure(sessionsFolder(ctx.repoRoot), since, to.getTime());
+  const line = { step: valueOf('--record') ?? null, since: new Date(since).toISOString(), to: to.toISOString(), ...found };
+  console.log(JSON.stringify(line, null, 2));
+  if (!line.step) return;
+  const file = path.join(ctx.repoRoot, MEASURES);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(line) + '\n');
+  log.ok(`kept in ${MEASURES}`);
+}
+
 function usage() {
   const bin = `node .agent/<profile>/installer/bin/khora-ai.mjs`;
   console.log(`khora-ai — provider AI wrapper generator (profile derived from path)
@@ -192,6 +253,10 @@ Usage:
   ${bin} list                                   Show install state
   ${bin} sweep [--days N] [--max-gb G] [--dry-run] [--force]
                                                 Prune target/: stale incremental caches, whole profiles past G GiB
+
+  ${bin} measure [--since <commit>] [--record <step>]
+                                                What the agent's work cost since, by role (kept in ${MEASURES})
+  ${bin} state | stop-check                     Run by the Claude Code hooks
 
 Providers: ${ALL.join(', ')}, all
 Examples:

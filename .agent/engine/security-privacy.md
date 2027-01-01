@@ -1,6 +1,6 @@
 # Khora Engine — Security & Privacy (engine profile)
 
-Cross-cutting guardrails. Referenced by [`RULES.md`](./RULES.md) (§8 Must never) and the
+Cross-cutting guardrails. Referenced by [`RULES.md`](./RULES.md) (§10) and the
 [`security-auditor`](./agents/security-auditor.md) agent. Enforced at commit time by the
 [`secret-scan`](./hooks/secret-scan.md) hook.
 

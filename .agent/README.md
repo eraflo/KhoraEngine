@@ -13,19 +13,19 @@ All content is written in **English**.
 
 | Profile | For | Lives in |
 |---|---|---|
-| **engine** | Developing the Khora Engine **itself** (contributors). Internals: CLAD, GORNA, crates, lanes, agents. | [`engine/`](./engine/index.md) → start at [`engine/index.md`](./engine/index.md) |
+| **engine** | Developing the Khora Engine **itself** (contributors). Internals: CLAD, GORNA, crates, lanes, agents. | [`engine/`](./engine/SOUL.md) → start at [`engine/SOUL.md`](./engine/SOUL.md) |
 | **gamedev** | Building a **game with** the engine (SDK users). Public `khora-sdk` surface only. Standalone / publishable into downstream game projects. | [`gamedev/`](./gamedev/index.md) → start at [`gamedev/index.md`](./gamedev/index.md) |
 
 Each profile contains:
 
-- `SOUL.md` — the base **orchestrator** agent (identity, global map, routing).
+- `SOUL.md` — identity, how to work, and which doc to read for which crate.
 - `RULES.md` — hard constraints, boundaries (do-not-touch), permission model.
-- `index.md` / `index.yaml` — human + machine index (progressive disclosure — load on demand).
+- `index.md` / `index.yaml` — the gamedev profile's index; the engine's is the table of its `SOUL.md`.
 - domain docs (`conventions.md`, `architecture.md` / `sdk-guide.md`, `security-privacy.md`).
 - `knowledge/` — persistent memory.
 - `agents/` — specialist sub-agents (scoped tools).
 - `skills/` — task workflows (SKILL.md).
-- `hooks/` — doc-change, bootstrap, teardown, secret-scan, lint-file (engine).
+- `hooks/` — doc-change, secret-scan, lint-file (engine); bootstrap, teardown (gamedev).
 - `installer/` — the Node CLI for that profile.
 
 ---
@@ -58,6 +58,7 @@ Also available: `npx khora-ai-engine install all` (via each installer's `package
 node .agent/<profile>/installer/bin/khora-ai.mjs sync            # regenerate installed providers
 node .agent/<profile>/installer/bin/khora-ai.mjs uninstall all   # remove wrappers + gitignore/hook entries
 node .agent/<profile>/installer/bin/khora-ai.mjs list            # show install state
+node .agent/engine/installer/bin/khora-ai.mjs measure [--since <commit>] [--record <step>]   # what the agent's work cost, by role
 ```
 
 ---
@@ -65,18 +66,18 @@ node .agent/<profile>/installer/bin/khora-ai.mjs list            # show install 
 ## What the installer does
 
 1. **Generates** thin per-provider routers (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`,
-   `.github/copilot-instructions.md`) that carry basic identity + a few hard rules and **route into the
-   profile index** — plus **copies** the skills/agents/docs into each provider's discovery folder
+   `.github/copilot-instructions.md`) that import or name the profile's `SOUL.md` and `RULES.md`, the only docs
+   always loaded — plus **copies** the skills/agents/docs into each provider's discovery folder
    (`.claude/`, `.cursor/rules/`, `.gemini/`, `.github/instructions/`).
 2. **Wires hooks** into each provider:
    - a **doc-change** hook — editing `.agent/<profile>/**` re-runs that profile's installer (in-session via
      the provider's `PostToolUse`, cross-editor via a `git pre-commit` block);
-   - a **secret-scan** `pre-commit` hook — blocks commits containing secrets.
+   - a **secret-scan** `pre-commit` hook — blocks commits containing secrets;
+   - for the engine under Claude Code, a **Stop** hook — a turn that changed Rust files `cargo xtask check` has not
+     read is sent back once — and a **SessionStart** hook, which says where the work stands and, after a summary of
+     the conversation, gives back the plan's Status and the checklist of a step.
 3. **Bootstraps tooling** (best-effort, `--no-tools` to skip): **rtk** (Rust Token Killer — detected, or
    installed from [rtk-ai/rtk](https://github.com/rtk-ai/rtk) and added to PATH if missing), **ripgrep**,
-   **graphify** (the code graph agents query first — installed with uv, pipx or pip if missing, the graph
-   built into the gitignored `graphify-out/`, refreshed by a `post-commit`/`post-merge`/`post-rewrite`/
-   `post-checkout` block, served to Claude Code by a generated `.mcp.json` and steered to by its hooks),
    and **impeccable** (the `/impeccable` design authority). Project-local tool state lives in a gitignored
    `.khora/` folder.
 4. **Gitignores every generated artifact** via a managed block in `.gitignore`, and records the install in

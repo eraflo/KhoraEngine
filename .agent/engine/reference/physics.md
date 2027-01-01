@@ -1,7 +1,6 @@
 # Physics — reference
 
-Domain knowledge for Khora physics. Consulted during Research (dispatch the `codebase-*` subagents to
-apply it to concrete files). Follow [`../RULES.md`](../RULES.md) §6 (subsystem boundaries).
+Domain knowledge for Khora physics. Read before changing its crates. Follow [`../RULES.md`](../RULES.md) §6 (subsystem boundaries).
 
 ## Scope
 Rigid-body dynamics, colliders and shapes, joints/constraints, CCD, broadphase/solver tuning,

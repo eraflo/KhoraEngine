@@ -12,6 +12,11 @@ Deep history lives in git and `docs/plans/`.
   `khora-script/tests/it/support/`, its unit tests by `src/tests/rig.rs`; the SDK's tests boot an `App` of
   `khora-sdk/tests/it/rig/`, the families' share `khora-agents/tests/it/families/mod.rs` and its tables. A public item only tests use is refused
   (`xtask/src/lint/unused.rs`), the ones still to sort listed in `xtask/tests/layout_allow.txt`.
+- **How an agent works here**: `SOUL.md` and `RULES.md` alone are always loaded (about 1,000 words); each domain's rules are in
+  its `reference/` doc. A step follows `skills/implement-plan`. Under Claude Code a turn that changed Rust files
+  `cargo xtask check` has not read is sent back once, and a summarized session is given the plan's Status and the
+  checklist (`installer/lib/session.mjs`); `khora-ai.mjs measure` says what the work cost by role. `cargo mutants
+  --in-diff` finds what no test watches, 8 mutants at a time (`skills/build-and-test`).
 - **Benches**: `cargo xtask bench` runs each on the last commit and on the working tree, seconds apart, and says what
   moved; `--record <step>` keeps both in `benchmarks/measures.jsonl` (`xtask/src/bench/`; skill *build-and-test*, "Benches").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an

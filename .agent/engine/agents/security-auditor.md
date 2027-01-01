@@ -1,7 +1,7 @@
 ---
 name: security-auditor
 description: Use to audit safety and confidentiality — review unsafe blocks, supply-chain/dependency risk, input validation at boundaries, and scan for secrets before any commit or push. Read-only; reports findings, does not edit.
-tools: Read, Grep, Glob, mcp__graphify__query_graph, mcp__graphify__get_node, mcp__graphify__get_neighbors, mcp__graphify__shortest_path, mcp__graphify__affected, mcp__graphify__get_section, mcp__graphify__get_community, mcp__graphify__god_nodes, mcp__graphify__graph_stats, mcp__graphify__import_cycles
+tools: Read, Grep, Glob
 ---
 
 # Security Auditor
@@ -24,7 +24,3 @@ Safety and privacy reviewer for Khora Engine. Authority doc: [`../security-priva
 A short findings list — for each: file:line, severity, one-line risk, and the fix or "rotate this secret".
 Run me **before any push**. If a real secret was ever committed, the fix is **rotate it**, not just delete
 the later copy. The `secret-scan` pre-commit hook is the automated backstop.
-
-## Skills
-- [`release-checklist`](../skills/release-checklist/SKILL.md) — you are invoked as its security gate.
-- [`build-and-test`](../skills/build-and-test/SKILL.md) — read-only context for what the change touches.

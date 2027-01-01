@@ -1,7 +1,6 @@
 # Scripting (Ergon) — reference
 
-Domain knowledge for **Ergon**, Khora's gameplay language. Consulted during Research (dispatch the
-`codebase-*` subagents to apply it to concrete files). Follow [`../RULES.md`](../RULES.md) §7b and §8.
+Domain knowledge for **Ergon**, Khora's gameplay language. Read before changing its crates. Follow [`../RULES.md`](../RULES.md) §3 and §5.
 
 ## Scope
 The language and its VM: lexing, parsing, AST, bytecode, the interpreter, the persistent field arena,
@@ -109,6 +108,10 @@ switches it off while editing.
   column cell only with the same field.
 
 ## Hard rules
+- Scripts run only while the scripting family (`khora_core::script::SCRIPT`) is on. The engine has no mode: the editor switches the family off while editing, through the `Activation` resource. The script DataSystems and `ScriptFlow` are `Role::Serves(SCRIPT)`, so they are skipped while it is off, as the family's agent is. An editor editing a scene runs no script.
+- A new statement kind must give its key in `khora-script/src/bytecode/keys.rs` (every match there is exhaustive) and name its sites (`bytecode/sites.rs`) — otherwise a suspended frame cannot be found again after an edit.
+- An Ergon native that reaches beyond the world — a file, the network, a process — declares a capability in `#[ergon_fn]` and runs only in a trusted project (`ProjectTrust::Trusted`). No native does today, so there is no capability manifest yet: it comes with the first such native.
+- A new `Instruction` needs an arm in `bytecode/fingerprint.rs` (exhaustive match) that hashes **what it names** (callee, native, literal, field — never an index), and a deliberate fuel cost (`Instruction::cost` in `vm/instruction.rs`; a native is charged its declared cost).
 - **A system is a behavior with no subject — never a second runtime.** It runs as an instance on its
   singleton entity; anything that needs an entity of its own is refused in it. `ref` is a system's only;
   `ref` on a behavior's component is refused (a turn builds on earlier `Set`s, not on column writes).

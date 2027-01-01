@@ -1,7 +1,6 @@
 # Editor UI/UX — reference
 
-Domain knowledge for the Khora editor UI. Consulted during Research (dispatch the `codebase-*` subagents
-to apply it to concrete files). For any design decision, use `/impeccable`.
+Domain knowledge for the Khora editor UI. Read before changing its crates. For any design decision, use `/impeccable`.
 
 ## Scope
 khora-editor panels (inspector, asset browser, scene tree, control-plane telemetry, command palette),

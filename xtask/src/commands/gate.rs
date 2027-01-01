@@ -18,9 +18,10 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use anyhow::{ensure, Context, Result};
+use xtask::check::note_passed;
 use xtask::gate::{
     draft_issue, gate_steps, run_gate, runs_fresh, summary, DraftContext, GateReport, Host, Inputs,
     Outcome, Receipts, Step, TreeState,
@@ -63,7 +64,7 @@ const DRAFTS: &str = "target/gate/unstable";
 ///
 /// Fails when a step fails.
 pub fn gate(fresh: bool) -> Result<()> {
-    let start = Instant::now();
+    let (start, began) = (Instant::now(), SystemTime::now());
     let root = repo_root();
     let receipts = Receipts::new(root.join(RECEIPTS));
     let ci = std::env::var("CI").ok();
@@ -84,6 +85,7 @@ pub fn gate(fresh: bool) -> Result<()> {
     }
     println!("\n{BOLD}Gate{RESET}\n{text}");
     ensure!(report.passed(), "the gate failed");
+    note_passed(&root, began)?;
     Ok(())
 }
 
