@@ -81,7 +81,7 @@ mod map_changed {
 /// A nested struct's field, the `T` of an `Option<T>`, of a `Vec<T>`, the
 /// value type of a map: each is part of the schema.
 #[test]
-fn a_changed_inner_type_changes_the_fingerprint() {
+fn a_changed_inner_type_changes_the_schema() {
     assert_differ::<nested_base::Outer, nested_changed::Outer>("a nested struct's field");
     assert_differ::<nested_base::Wrapped, option_changed::Wrapped>("an option's inner type");
     assert_differ::<nested_base::Wrapped, seq_changed::Wrapped>("a vec's element type");

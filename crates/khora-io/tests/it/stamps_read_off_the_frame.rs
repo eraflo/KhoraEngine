@@ -30,7 +30,6 @@ use khora_data::scene::{
 };
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::serialization::{AssetStamps, ReaderStamps, SerializationService};
-use khora_telemetry::MetricsRegistry;
 
 /// A stamp of a root named `name` and one child.
 fn stamp(name: &str) -> SceneRecord {
@@ -83,7 +82,6 @@ impl Project {
                 khora_io::trust::Trust::Project,
                 khora_io::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens")
     }

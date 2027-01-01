@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{LocalSourceRegistration, SavedLocalSource};
 use crate::ecs::FieldProblem;
-use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     resolve, to_record, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry,
     VariantPayload,
@@ -77,21 +76,6 @@ impl SavedLocalSource<Mesh> for ProceduralMesh {
     ) -> Result<(Self, Vec<ReportEntry>), RecordError> {
         let (saved, report) = resolve::<SavedProcedural>(payload, references)?;
         Ok((saved.into_source(), report))
-    }
-
-    fn to_positional(
-        &self,
-        out: &mut Vec<u8>,
-        references: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        to_positional(&SavedProcedural::of(self), out, references)
-    }
-
-    fn from_positional(
-        bytes: &[u8],
-        references: &mut dyn ReferenceReader,
-    ) -> Result<Self, RecordError> {
-        from_positional::<SavedProcedural>(bytes, references).map(SavedProcedural::into_source)
     }
 
     fn traced() -> &'static TraceSummary {

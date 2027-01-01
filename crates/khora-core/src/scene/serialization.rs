@@ -19,13 +19,6 @@
 /// The goal changes the encoding, never what is saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SerializationGoal {
-    /// The fastest load, served by a snapshot bound to the build that wrote it.
-    ///
-    /// A same-build cache, never a project's only copy. A world holding a
-    /// component whose schema cannot be fingerprinted is written as a compact
-    /// record instead.
-    FastestLoad,
-
     /// The smallest file, served by the compact encoding.
     SmallestFileSize,
 

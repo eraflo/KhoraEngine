@@ -72,7 +72,9 @@ work.
   metrics registry (`MetricsRegistry`) through a typed handle — a counter, a gauge or
   a histogram — registered once, so the hot path never looks a metric up by name. The
   asset decoders record how long each decode took (`assets:decode_time`) and how many
-  ran (`assets:decoded_total`).
+  ran (`assets:decoded_total`). The engine holds one registry, which a game shares:
+  `runtime.resources.get::<Arc<MetricsRegistry>>()`. A histogram's buckets count every
+  sample; it keeps the last 256 themselves.
 
 Every reading is named by a namespace and a name (`MetricId`), printed
 `namespace:name`: `memory:current_bytes`, `frame:critical_ms`,

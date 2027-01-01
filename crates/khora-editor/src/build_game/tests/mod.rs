@@ -341,10 +341,7 @@ fn a_failed_build_leaves_the_previous_build_whole() -> Result<()> {
     std::fs::create_dir_all(project.0.join("assets").join("materials"))?;
     std::fs::File::create(project.0.join("assets").join("materials").join("big.kmat"))?
         .set_len((64 << 20) + 1)?;
-    let pvfs = crate::project_vfs::ProjectVfs::open(
-        project.0.clone(),
-        Arc::new(khora_sdk::MetricsRegistry::new()),
-    )?;
+    let pvfs = crate::project_vfs::ProjectVfs::open(project.0.clone())?;
     let signer = PackSigner::load_or_create(&project.0.join("signing"))?;
 
     let built = build_for_target(
@@ -398,10 +395,7 @@ fn a_build_puts_back_the_build_an_interrupted_one_moved_aside() -> Result<()> {
     std::fs::create_dir_all(project.0.join("assets").join("materials"))?;
     std::fs::File::create(project.0.join("assets").join("materials").join("big.kmat"))?
         .set_len((64 << 20) + 1)?;
-    let pvfs = crate::project_vfs::ProjectVfs::open(
-        project.0.clone(),
-        Arc::new(khora_sdk::MetricsRegistry::new()),
-    )?;
+    let pvfs = crate::project_vfs::ProjectVfs::open(project.0.clone())?;
     let signer = PackSigner::load_or_create(&project.0.join("signing"))?;
 
     let built = build_for_target(
@@ -449,10 +443,7 @@ fn a_second_build_of_one_target_is_refused_while_the_first_holds_it() -> Result<
     std::fs::create_dir_all(project.0.join("assets").join("materials"))?;
     std::fs::File::create(project.0.join("assets").join("materials").join("big.kmat"))?
         .set_len((64 << 20) + 1)?;
-    let pvfs = crate::project_vfs::ProjectVfs::open(
-        project.0.clone(),
-        Arc::new(khora_sdk::MetricsRegistry::new()),
-    )?;
+    let pvfs = crate::project_vfs::ProjectVfs::open(project.0.clone())?;
     let signer = PackSigner::load_or_create(&project.0.join("signing"))?;
     let build = || {
         build_for_target(

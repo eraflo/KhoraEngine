@@ -21,7 +21,6 @@
 use std::path::PathBuf;
 
 use khora_sdk::editor_ui::AssetFileOp;
-use khora_sdk::MetricsRegistry;
 
 use super::super::*;
 use crate::tests::requests::{file_ops, reveals};
@@ -68,8 +67,7 @@ fn project(name: &str, files: &[(&str, &[u8])]) -> Project {
         }
         std::fs::write(&path, bytes).expect("the file is written");
     }
-    let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
     Project {
         root,
         vfs: Arc::new(Mutex::new(vfs)),

@@ -72,7 +72,7 @@ mod ecs {
 
 /// The `crate::scene` the derive expands against.
 mod scene {
-    pub use khora_data::scene::{inspector_json, positional, record, schema};
+    pub use khora_data::scene::{inspector_json, record, schema};
     pub use khora_data::scene::{
         ComponentRegistration, ComponentShape, FieldMerge, FieldSchema, StagedComponent,
         StagedValue,

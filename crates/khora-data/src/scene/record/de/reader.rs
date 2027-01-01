@@ -317,7 +317,7 @@ impl<'de> de::Deserializer<'de> for Reader<'_, '_, '_> {
     ) -> Result<V::Value, RecordError> {
         let record = self.record;
         if name == OWN_RECORD_NAME {
-            // An asset reference: its snapshot's form, once it names its kind.
+            // An asset reference: its compact form, once it names its kind.
             return visitor.visit_newtype_struct(OwnForm(self));
         }
         if name == SCRIPT_ASSET_NAME && names_made(record) {

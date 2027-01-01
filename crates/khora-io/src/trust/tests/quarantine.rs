@@ -597,13 +597,8 @@ mod refusals_reach_the_run {
         .expect("the folder indexes");
         let loader =
             FileLoader::guarded(FileGuard::new(&at.root, Trust::Project, Arc::clone(&run)));
-        let mut service = AssetService::new(
-            &index,
-            Box::new(loader),
-            Arc::new(khora_telemetry::MetricsRegistry::new()),
-            None,
-        )
-        .expect("a service over the index");
+        let mut service =
+            AssetService::new(&index, Box::new(loader), None).expect("a service over the index");
         service.register_default_decoders(&at.root);
         service.set_refusals(Arc::clone(&run));
 

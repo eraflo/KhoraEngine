@@ -23,8 +23,8 @@ use khora_core::ecs::PersistentId;
 use super::capture::{SaveError, Saved, SessionValues};
 use super::component_registration::{ComponentRegistration, Kept};
 use super::declared::is_saved_declared;
-use super::record::{EntityRef, RecordError, ReferenceWriter, ReportEntry, ReportKind};
-use crate::ecs::{AnyVec, ComponentKey, Member, Parent, World};
+use super::record::{EntityRef, Record, ReferenceWriter, ReportEntry, ReportKind};
+use crate::ecs::{ComponentKey, Member, Parent, World};
 
 /// The rows of a world a capture reads, each written alone.
 pub(super) struct SavedRows<'w> {
@@ -89,24 +89,18 @@ impl<'w> SavedRows<'w> {
         self.references.inside.get(&entity).copied()
     }
 
-    /// Writes with `write` what `entity`'s row `row` of page `page_id` has to save, into `written`.
+    /// Writes what `entity`'s row `row` of page `page_id` has to save, into `written`.
     ///
     /// A value only this session holds is kept or left out as `session` says.
     ///
     /// # Errors
     /// A component's value cannot be written.
-    pub(super) fn write_row<V>(
+    pub(super) fn write_row(
         &mut self,
         (page_id, row): (usize, usize),
         entity: EntityId,
         session: &mut SessionValues<'_>,
-        write: &mut impl FnMut(
-            Saved<'w>,
-            &dyn AnyVec,
-            usize,
-            &mut dyn ReferenceWriter,
-        ) -> Result<V, RecordError>,
-        written: &mut Vec<(Saved<'w>, V)>,
+        written: &mut Vec<(Saved<'w>, Record)>,
     ) -> Result<(), SaveError> {
         // A save keeps the state play resumes from where there is something to
         // resume; a reading of a save already made keeps all it holds.
@@ -126,11 +120,10 @@ impl<'w> SavedRows<'w> {
             let references = &mut self.references;
             references.is_tie = is_tie(saved.key());
             references.session_only = false;
-            let value = write(*saved, column, value_row, references).map_err(|error| {
-                SaveError::Component {
-                    component: saved.name().to_owned(),
-                    error,
-                }
+            let value = saved.to_record(column, value_row, references);
+            let value = value.map_err(|error| SaveError::Component {
+                component: saved.name().to_owned(),
+                error,
             })?;
             if let (true, SessionValues::LeftOut(left_out)) =
                 (self.references.session_only, &mut *session)

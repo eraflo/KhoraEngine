@@ -43,7 +43,7 @@ pub use paths::{
 };
 pub use reclaimed::Reclaimed;
 pub use rename::rename_entry;
-pub use replace_dir::{replace_dir_with, replace_dir_with_reporting};
+pub use replace_dir::replace_dir_with_reporting;
 pub use ron_store::RonStore;
 pub use root_name::RootName;
 pub use temporary::{is_temporary, reclaim_asides};

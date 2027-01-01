@@ -11,7 +11,7 @@ Deep history lives in git and `docs/plans/`.
 - **Tests**: the GPU and the pipeline system are faked once, in `khora-testkit`; scripts are compiled and run by
   `khora-script/tests/it/support/`, its unit tests by `src/tests/rig.rs`; the SDK's tests boot an `App` of
   `khora-sdk/tests/it/rig/`, the families' share `khora-agents/tests/it/families/mod.rs` and its tables. A public item only tests use is refused
-  (`xtask/src/lint/unused.rs`), the ones still to sort listed in `xtask/tests/layout_allow.txt`.
+  (`xtask/src/lint/unused.rs`); the ones kept say what for in `xtask/tests/layout_allow.txt`.
 - **How an agent works here**: `SOUL.md` and `RULES.md` alone are always loaded (about 1,000 words); each domain's rules are in
   its `reference/` doc. A step follows `skills/implement-plan`. Under Claude Code a turn that changed Rust files
   `cargo xtask check` has not read is sent back once, and a summarized session is given the plan's Status and the
@@ -42,6 +42,12 @@ Deep history lives in git and `docs/plans/`.
   (#331, and one of `pace_in_the_loop`), #328 (the IBL bake's
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
+
+## Latest work (2027-01-01) — cleanup 9b
+- **Gone**: the snapshot encoding of scenes (`FastestLoad`), the WAV decoder beside Symphonia's, a few duplicates.
+- **Kept though nothing calls them yet** (owner): the in-house physics pieces, the 2D types and the math helpers, the
+  GPU contract's entries, growth planning and the per-link transfer cost in GORNA, the metrics registry.
+- The engine has one `MetricsRegistry`, in the runtime's resources; the asset decoders record in it.
 
 ## Latest work (2026-12-24) — asset pipeline closed (G8)
 - **A mesh with no material is a problem listed while it lasts** (`render/mesh_without_material.rs`), through a

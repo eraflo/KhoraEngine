@@ -22,9 +22,9 @@ use crate::ecs::FieldProblem;
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
-use crate::scene::schema::{fingerprint_of, TraceSummary};
+use crate::scene::schema::TraceSummary;
 
-/// The forms a local source is saved in: a record, a snapshot's bytes, the inspector's JSON.
+/// The forms a local source is saved in: a record, and the inspector's JSON.
 ///
 /// Each implementor that has values submits its
 /// [`LocalSourceRegistration`](super::LocalSourceRegistration): a record
@@ -53,25 +53,6 @@ pub trait SavedLocalSource<A>: LocalSource<A> {
         payload: &Record,
         references: &mut dyn ReferenceReader,
     ) -> Result<(Self, Vec<ReportEntry>), RecordError>;
-
-    /// Writes the source by position, for a snapshot.
-    ///
-    /// # Errors
-    /// When the source cannot be written by position.
-    fn to_positional(
-        &self,
-        out: &mut Vec<u8>,
-        references: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError>;
-
-    /// Reads a source back from its positional bytes.
-    ///
-    /// # Errors
-    /// When the bytes hold no source of this kind.
-    fn from_positional(
-        bytes: &[u8],
-        references: &mut dyn ReferenceReader,
-    ) -> Result<Self, RecordError>;
 
     /// Returns what the trace of the saved forms says, traced once.
     ///
@@ -114,22 +95,9 @@ impl<A> SavedLocalSource<A> for NoLocalSource {
         Err(no_local_form())
     }
 
-    fn to_positional(
-        &self,
-        _: &mut Vec<u8>,
-        _: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        match *self {}
-    }
-
-    fn from_positional(_: &[u8], _: &mut dyn ReferenceReader) -> Result<Self, RecordError> {
-        Err(no_local_form())
-    }
-
     fn traced() -> &'static TraceSummary {
         static TRACED: OnceLock<TraceSummary> = OnceLock::new();
         TRACED.get_or_init(|| TraceSummary {
-            fingerprint: fingerprint_of("NoLocalSource"),
             complete: true,
             unsupported: None,
             stopped_at: None,
@@ -170,7 +138,7 @@ mod tests {
     }
 
     /// A kind no reference can carry refuses a local form, in each of its saved
-    /// forms: a record, a snapshot's bytes, the inspector's JSON.
+    /// forms: a record, the inspector's JSON.
     #[test]
     fn a_kind_without_local_source_refuses_a_local_form() {
         // A font reference has only the forms that name an asset.
@@ -189,19 +157,6 @@ mod tests {
             <NoLocalSource as SavedLocalSource<Font>>::from_payload(&Record::Unit, &mut NoEntities)
                 .is_err(),
             "an empty record"
-        );
-        assert!(
-            <NoLocalSource as SavedLocalSource<Font>>::from_positional(&[], &mut NoEntities)
-                .is_err(),
-            "no bytes"
-        );
-        assert!(
-            <NoLocalSource as SavedLocalSource<Font>>::from_positional(
-                &[1, 2, 3, 4],
-                &mut NoEntities
-            )
-            .is_err(),
-            "some bytes"
         );
         assert!(
             <NoLocalSource as SavedLocalSource<Font>>::from_json(&serde_json::json!({

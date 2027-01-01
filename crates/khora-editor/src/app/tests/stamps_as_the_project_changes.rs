@@ -28,7 +28,7 @@ use khora_sdk::khora_data::scene::{
 };
 use khora_sdk::khora_data::AssetStore;
 use khora_sdk::prelude::ecs::*;
-use khora_sdk::{AssetWatch, GameWorld, MetricsRegistry, ReadinessHold, DEFAULT_SCENE_REL_PATH};
+use khora_sdk::{AssetWatch, GameWorld, ReadinessHold, DEFAULT_SCENE_REL_PATH};
 
 use crate::app::project_open::{land_opened_project, start_opening_project, OpeningProject};
 use crate::commands::spawn_stamp;
@@ -55,8 +55,7 @@ impl Project {
         let _ = std::fs::remove_dir_all(&root);
         let project = Self(root);
         project.write(CRATE, &stamp_bytes(&one_entity(named)));
-        let vfs = ProjectVfs::open(project.0.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        let vfs = ProjectVfs::open(project.0.clone()).expect("the project opens");
         let vfs = Arc::new(Mutex::new(vfs));
         let mut world = GameWorld::new();
         spawn_stamp(Some(&vfs), &mut world, AssetUUID::new_v5(CRATE), None);
@@ -261,8 +260,7 @@ fn a_stamp_holding_a_new_one_is_followed_once_the_reindex_lands() {
 
     // Both files come from outside the editor, as a pull brings them.
     project.write(LID, &stamp_bytes(&one_entity("Lid")));
-    let outside = ProjectVfs::open(project.0.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens elsewhere");
+    let outside = ProjectVfs::open(project.0.clone()).expect("the project opens elsewhere");
     let outside = Mutex::new(outside);
     let stamps = ProjectStamps(&outside);
     let mut world = World::new();

@@ -16,6 +16,7 @@
 
 use khora_core::script::ScriptValue;
 
+use super::revisions::hold_again;
 use super::*;
 use crate::ecs::{
     ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl, SemanticDomain,
@@ -220,21 +221,21 @@ fn a_follow_read_before_the_components_changed_writes_nothing() {
     assert_eq!(running.name(running.part(root, 2)), "new lid");
 }
 
-/// A snapshot restored meanwhile stands on other revisions than the follow read.
+/// A world gone back meanwhile stands on other revisions than the follow read.
 #[test]
 fn a_follow_holds_no_more_once_the_revisions_moved() {
     let mut running = Running::new();
     let stamp = running.stamp(a_crate());
     running.lay(stamp);
     running.edit(stamp, renamed(&a_crate(), 2, "new lid"));
-    let restored = running.prepared().expect("a follow is asked for");
-    let lease = restored.lease();
+    let prepared = running.prepared().expect("a follow is asked for");
+    let lease = prepared.lease();
     assert!(lease.holds());
 
-    running.revisions.restore(vec![(stamp, a_crate())]);
+    hold_again(&running.revisions, [(stamp, &a_crate())]);
 
     assert!(!lease.holds());
-    khora_core::lane::Staged::abandon(restored);
+    khora_core::lane::Staged::abandon(prepared);
     assert_eq!(running.follow().followed, [stamp]);
 }
 

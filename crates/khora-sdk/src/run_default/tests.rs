@@ -29,7 +29,7 @@ use crate::khora_core::script::ScriptValue;
 use crate::prelude::ecs::{Name, Transform};
 use crate::prelude::math::Vec3;
 use crate::scripts::{CompileHub, CompileTicket};
-use crate::{AssetService, MetricsRegistry};
+use crate::AssetService;
 use crate::{
     EngineCore, IndexHub, Readiness, ReadinessProgress, ReadinessState, SceneLoadHub,
     SerializationGoal, SerializationService,
@@ -576,7 +576,7 @@ fn a_loose_files_runtime_starts_on_an_empty_service() {
         game.asset(file, b"not a real asset");
     }
 
-    let svc = build_asset_service(game.path(), Arc::new(MetricsRegistry::new()), None, None)
+    let svc = build_asset_service(game.path(), None, None)
         .expect("a loose-files runtime starts, with no key: nothing is verified");
 
     assert_eq!(
@@ -659,7 +659,7 @@ fn a_loose_files_runtime_resolves_the_uuids_the_registry_froze() -> Result<()> {
 #[test]
 fn the_nothing_to_load_error_has_no_run_of_spaces() -> Result<()> {
     let dir = scratch_dir("nothing-to-load")?;
-    let err = build_asset_service(&dir, Arc::new(MetricsRegistry::new()), None, None)
+    let err = build_asset_service(&dir, None, None)
         .err()
         .map(|e| format!("{e:#}"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -687,12 +687,7 @@ fn a_packed_runtime_registers_every_decoder() -> Result<()> {
         .collect();
     let exe_dir = game.packed(&probes);
 
-    let mut svc = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )?;
+    let mut svc = build_asset_service(&exe_dir, None, Some(game.pack_key()))?;
 
     assert_eq!(decodable_types(&mut svc)?, DECODABLE);
     Ok(())
@@ -717,13 +712,8 @@ fn a_signed_pack_starts_the_runtime() {
     let game = GameDir::new("signed-starts");
     let exe_dir = game.packed(SEALED);
 
-    let mut svc = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .unwrap_or_else(|e| panic!("a signed pack starts the runtime: {e:#}"));
+    let mut svc = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .unwrap_or_else(|e| panic!("a signed pack starts the runtime: {e:#}"));
 
     assert_eq!(svc.index().asset_count(), SEALED.len());
     assert_eq!(
@@ -749,7 +739,7 @@ fn an_unsigned_pack_is_refused() {
         "a build without a signer wrote a manifest"
     );
 
-    let missing = build_asset_service(&exe_dir, Arc::new(MetricsRegistry::new()), None, Some(key))
+    let missing = build_asset_service(&exe_dir, None, Some(key))
         .err()
         .expect("a pack with no manifest.bin is refused");
     assert_eq!(
@@ -767,7 +757,7 @@ fn an_unsigned_pack_is_refused() {
         bare.encode().expect("the bare manifest encodes"),
     )
     .expect("the bare manifest is written");
-    let unsigned = build_asset_service(&exe_dir, Arc::new(MetricsRegistry::new()), None, Some(key))
+    let unsigned = build_asset_service(&exe_dir, None, Some(key))
         .err()
         .expect("a pack with an unsigned manifest.bin is refused");
     assert!(
@@ -789,14 +779,9 @@ fn a_runtime_refuses_a_pack_signed_by_another_key() {
         .public_key();
     assert_ne!(other, game.pack_key(), "two signing folders made one key");
 
-    let refused = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(other),
-    )
-    .err()
-    .expect("a pack signed by another key is refused");
+    let refused = build_asset_service(&exe_dir, None, Some(other))
+        .err()
+        .expect("a pack signed by another key is refused");
     assert_eq!(
         seal_error(&refused),
         Some(PackSealError::BadSignature),
@@ -811,7 +796,7 @@ fn a_runtime_with_no_stamped_key_refuses_a_pack() {
     let game = GameDir::new("unstamped-refused");
     let exe_dir = game.packed(SEALED);
 
-    let refused = build_asset_service(&exe_dir, Arc::new(MetricsRegistry::new()), None, None)
+    let refused = build_asset_service(&exe_dir, None, None)
         .err()
         .expect("a runtime with no key refuses a pack");
     assert_eq!(
@@ -846,14 +831,9 @@ fn a_runtime_refuses_a_pack_whose_index_changed() {
     );
     std::fs::write(exe_dir.join("index.bin"), other_index).expect("the index is replaced");
 
-    let refused = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .err()
-    .expect("a pack whose index changed is refused");
+    let refused = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .err()
+        .expect("a pack whose index changed is refused");
     assert_eq!(
         seal_error(&refused),
         Some(PackSealError::IndexChanged),
@@ -878,13 +858,8 @@ fn a_tampered_pack_entry_fails_its_load() {
     pack[crate::PACK_HEADER_SIZE as usize] ^= 0xFF;
     std::fs::write(&pack_path, pack).expect("data.pack is rewritten");
 
-    let mut svc = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .unwrap_or_else(|e| panic!("the seal holds, the runtime starts: {e:#}"));
+    let mut svc = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .unwrap_or_else(|e| panic!("the seal holds, the runtime starts: {e:#}"));
 
     assert!(
         svc.load_raw(&AssetUUID::new_v5("scenes/sealed.kscene"))
@@ -917,7 +892,7 @@ fn a_stamped_runtime_refuses_loose_assets_in_place_of_its_pack() {
     std::fs::write(&planted, b"a scene the build never signed").expect("the planted scene");
 
     let checked = check_pack_seal(&exe_dir, Some(key));
-    let served = build_asset_service(&exe_dir, Arc::new(MetricsRegistry::new()), None, Some(key));
+    let served = build_asset_service(&exe_dir, None, Some(key));
 
     assert!(
         checked.is_err(),
@@ -1099,13 +1074,8 @@ fn a_packed_gltf_reads_its_buffers_inside_the_pack() {
     )
     .expect("the decoy is written");
 
-    let mut svc = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .expect("the packed game's asset service");
+    let mut svc = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .expect("the packed game's asset service");
     let mesh = svc
         .load::<Mesh>(&AssetUUID::new_v5("models/tri.gltf"))
         .unwrap_or_else(|e| panic!("the packed glTF decodes: {e:#}"));
@@ -1133,15 +1103,10 @@ fn an_index_over_its_limit_is_refused_before_it_is_read() {
         .and_then(|file| file.set_len((256 << 20) + 1))
         .expect("index.bin is lengthened past its limit");
 
-    let refused = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .err()
-    .map(|e| format!("{e:#}"))
-    .expect("an index past 256 MiB is refused");
+    let refused = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .err()
+        .map(|e| format!("{e:#}"))
+        .expect("an index past 256 MiB is refused");
     assert!(
         refused.contains("index.bin"),
         "the error names the index: {refused}"
@@ -1179,14 +1144,9 @@ fn a_pack_whose_index_lost_an_entry_is_refused_naming_both_counts() {
     std::fs::write(exe_dir.join("index.bin"), &shorter_index).expect("the index is replaced");
     std::fs::write(exe_dir.join("manifest.bin"), resealed).expect("the manifest is replaced");
 
-    let refused = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .err()
-    .expect("a pack whose header counts 2 entries over an index of 1 is refused");
+    let refused = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .err()
+        .expect("a pack whose header counts 2 entries over an index of 1 is refused");
     assert_eq!(
         seal_error(&refused),
         None,
@@ -1214,14 +1174,9 @@ fn a_pack_whose_header_count_was_rewritten_is_refused_naming_both_counts() {
     pack[12..16].copy_from_slice(&7u32.to_le_bytes());
     std::fs::write(&pack_path, pack).expect("data.pack is rewritten");
 
-    let refused = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    )
-    .err()
-    .expect("a pack whose header counts 7 entries over an index of 2 is refused");
+    let refused = build_asset_service(&exe_dir, None, Some(game.pack_key()))
+        .err()
+        .expect("a pack whose header counts 7 entries over an index of 2 is refused");
     assert_eq!(
         seal_error(&refused),
         None,
@@ -1259,12 +1214,7 @@ fn a_pack_whose_paths_share_a_uuid_after_a_rename_starts_the_runtime() {
         ("textures/hero.png", b"the new texture at the old path"),
     ]);
 
-    let started = build_asset_service(
-        &exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        None,
-        Some(game.pack_key()),
-    );
+    let started = build_asset_service(&exe_dir, None, Some(game.pack_key()));
 
     if let Err(refused) = started {
         panic!("a pack built from one project is refused: {refused:#}");

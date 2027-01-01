@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Ticks are the running world's, never the scene's: no tick enters a scene
-//! record or a snapshot, and a load writes what it places at the loader's tick.
+//! record, and a load writes what it places at the loader's tick.
 //!
 //! See the book: concepts/change-detection.md, "What it guarantees, and its limits".
 
@@ -23,7 +23,6 @@ use khora_core::math::Vec3;
 
 use super::page_ticks::{advance_to, page_of, row_tick, ticks};
 use crate::ecs::{ComponentKey, SemanticDomain, Tick, Transform, World};
-use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
 use crate::scene::{apply, capture_world, Identity};
 
 /// The identity the one entity of these scenes is saved under.
@@ -65,25 +64,6 @@ fn a_scene_record_is_the_same_whatever_the_ticks() {
     assert_eq!(late_record, early_record, "no tick is in a scene record");
 }
 
-/// Two worlds, the same scene, different clocks: their snapshots are the
-/// same bytes.
-#[test]
-fn a_snapshot_is_the_same_whatever_the_ticks() {
-    let (late, late_entity) = one_transform_at(41, true);
-    let (early, early_entity) = one_transform_at(1, false);
-    assert_eq!(transform_summary(&late, late_entity), Tick(41));
-    assert_eq!(transform_summary(&early, early_entity), Tick(1));
-
-    let late_file =
-        write_snapshot(&late, &crate::scene::NoStamps).expect("the late world is snapshotted");
-    let early_file =
-        write_snapshot(&early, &crate::scene::NoStamps).expect("the early world is snapshotted");
-    assert_eq!(
-        late_file.payload, early_file.payload,
-        "no tick is in a snapshot"
-    );
-}
-
 /// A world at tick 7 that watches `Transform`, empty.
 fn loader() -> World {
     let mut world = World::new();
@@ -115,26 +95,6 @@ fn a_scene_load_restores_no_tick() {
     let (row, summary) = loaded_ticks(&world);
     assert_eq!(row, 7, "the loaded row is written at the loader's tick");
     assert_eq!(summary, Tick(7), "the column was written now, by the load");
-}
-
-/// The same through a snapshot — the editor's Play/Stop restore: the
-/// restored row is written at the restoring world's tick.
-#[test]
-fn a_snapshot_load_restores_no_tick() {
-    let (source, _) = one_transform_at(41, true);
-    let file = write_snapshot(&source, &crate::scene::NoStamps).expect("the world is snapshotted");
-
-    let mut world = loader();
-    prepare_snapshot(&mut world, file.clone())
-        .expect("the snapshot is read")
-        .commit(&mut world, Identity::Keep);
-    let (row, summary) = loaded_ticks(&world);
-    assert_eq!(row, 7, "the restored row is written at the loader's tick");
-    assert_eq!(
-        summary,
-        Tick(7),
-        "the column was written now, by the restore"
-    );
 }
 
 /// A loaded hierarchy places each row once: every watched column keeps exactly

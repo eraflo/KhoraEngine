@@ -18,6 +18,7 @@ use crate::metrics::MetricsRegistry;
 use crate::monitoring::MonitorRegistry;
 use crossbeam_channel::Sender;
 use khora_core::telemetry::event::TelemetryEvent;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Central service for collecting and managing engine-wide telemetry.
@@ -27,7 +28,7 @@ use std::time::{Duration, Instant};
 /// if configured, forwards the results to the DCC for higher-level analysis.
 #[derive(Debug)]
 pub struct TelemetryService {
-    metrics: MetricsRegistry,
+    metrics: Arc<MetricsRegistry>,
     monitors: MonitorRegistry,
     last_update: Instant,
     update_interval: Duration,
@@ -39,7 +40,7 @@ impl TelemetryService {
     /// Creates a new `TelemetryService` with the specified update interval.
     pub fn new(update_interval: Duration) -> Self {
         Self {
-            metrics: MetricsRegistry::new(),
+            metrics: Arc::new(MetricsRegistry::new()),
             monitors: MonitorRegistry::new(),
             last_update: Instant::now(),
             update_interval,
@@ -99,8 +100,8 @@ impl TelemetryService {
         }
     }
 
-    /// Returns a reference to the metrics registry.
-    pub fn metrics_registry(&self) -> &MetricsRegistry {
+    /// Returns the metrics registry; clone the `Arc` to record from elsewhere.
+    pub fn metrics_registry(&self) -> &Arc<MetricsRegistry> {
         &self.metrics
     }
 

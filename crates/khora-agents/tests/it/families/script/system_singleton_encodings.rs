@@ -56,7 +56,6 @@ fn no_scene_encoding_holds_a_systems_entity() {
         SerializationGoal::EditorInterchange,
         SerializationGoal::HumanReadableDebug,
         SerializationGoal::PortableBinary,
-        SerializationGoal::FastestLoad,
     ] {
         let loaded = saved_while_playing(goal);
         assert_eq!(

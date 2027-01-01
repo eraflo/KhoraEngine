@@ -37,7 +37,6 @@ use khora_io::script::project_compiler::ProjectCompiler;
 use khora_io::script::sources::pack_modules;
 use khora_io::trust::{FileKind, Limits, Refusals, SecurityReason, Trust};
 use khora_script::toolchain::{CompileRequest, Recompiled, ScriptCompiler};
-use khora_telemetry::MetricsRegistry;
 
 /// A behaviour importing [`HELPER`].
 const COUNTER: &str = "import \"lib/helper.erg\";
@@ -90,13 +89,8 @@ fn service_over(out: &PackOutput, trust: Trust, refusals: &Arc<Refusals>) -> Ass
         .expect("the manifest verifies");
     let loader = PackLoader::new(std::fs::File::open(&out.data_pack).expect("data.pack opens"))
         .expect("a valid pack header");
-    let mut service = AssetService::new(
-        &index,
-        Box::new(loader),
-        Arc::new(MetricsRegistry::new()),
-        Some(manifest),
-    )
-    .expect("a service over the pack");
+    let mut service = AssetService::new(&index, Box::new(loader), Some(manifest))
+        .expect("a service over the pack");
     service.set_refusals(Arc::clone(refusals));
     service.set_trust(trust);
     service.register_packed_decoders();

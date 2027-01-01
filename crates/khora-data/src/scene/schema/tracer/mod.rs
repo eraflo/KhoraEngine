@@ -14,8 +14,6 @@
 
 //! One run of the tracing deserializer behind [`schema_of`](super::schema_of):
 //! it answers every request with a placeholder and writes the request down.
-//!
-//! See the book: reference/formats.md, "Snapshot layout".
 
 mod deserializer;
 mod trace_error;

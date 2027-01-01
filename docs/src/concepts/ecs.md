@@ -120,15 +120,15 @@ itself, and it is a holder of references when its traced schema can name an
 asset, whatever type holds the reference (an `AssetRef`, an `Option`, a struct
 or an enum of yours, an alias).
 
-A component's fields are read back by the shape their types declare, so three
-serde shapes are refused anywhere in them: an internally tagged enum
-(`#[serde(tag = …)]`), an untagged enum (`#[serde(untagged)]`) and a flattened
-field (`#[serde(flatten)]`). Serde reads each by asking the input what it holds,
-which a positional snapshot cannot answer and which loses what a save tells its
-reader. The engine refuses such a component when it boots, naming it and the
-shape (see [Serialization](./serialization.md#shapes-a-saved-value-cannot-hold)).
-An externally tagged enum, serde's default, or an adjacently tagged one reads by
-its declared shape.
+A component's fields are read back by the shape their types declare, so three serde
+shapes are refused anywhere in them: an internally tagged enum
+(`#[serde(tag = …)]`), an untagged enum (`#[serde(untagged)]`) and a flattened field
+(`#[serde(flatten)]`). Serde reads each by asking the input what it holds, which
+loses what a save tells its reader. The engine refuses such a component when it
+boots, naming it and the shape (see
+[Serialization](./serialization.md#shapes-a-saved-value-cannot-hold)). An externally
+tagged enum, serde's default, or an adjacently tagged one reads by its declared
+shape.
 
 What these change on disk, and why a removed type has to be declared retired, is
 covered in [Serialization](./serialization.md) and

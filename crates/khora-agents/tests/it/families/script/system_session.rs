@@ -27,7 +27,7 @@ use khora_core::agent::gorna::StrategyId;
 use khora_core::agent::Activation;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
-use khora_core::event::{discard_mail_of_inactive, Channel, WhenFull};
+use khora_core::event::{discard_mail_of, Channel, WhenFull};
 use khora_core::lane::cost::Cost;
 use khora_core::lane::{OutputDeck, Reserve};
 use khora_core::projection::Interest;
@@ -158,7 +158,7 @@ impl SystemSession {
             return true;
         };
         activation.settle();
-        discard_mail_of_inactive(activation, &self.runtime);
+        discard_mail_of(&activation.inactive(), &self.runtime);
         activation.is_active(khora_core::script::SCRIPT)
     }
 

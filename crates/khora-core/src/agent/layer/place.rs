@@ -406,11 +406,10 @@ impl Place {
         }
     }
 
-    /// Records an allocation lent to the agent for `epoch`.
+    /// Records an allocation lent to the agent.
     ///
     /// Raises [`Wake::Allocated`] and counts one epoch down on every kept layer.
-    pub fn lent(&mut self, epoch: Epoch) {
-        let _ = epoch;
+    pub fn lent(&mut self) {
         self.raise(Wake::Allocated);
         for kept in &mut self.kept {
             kept.epochs = kept.epochs.saturating_sub(1);

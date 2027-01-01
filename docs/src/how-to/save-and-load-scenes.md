@@ -38,16 +38,11 @@ The header records which one, so loading never asks:
 | `HumanReadableDebug`, `LongTermStability` | JSON text | files in version control, files you read |
 | `EditorInterchange`, `SmallestFileSize` | Khora's compact binary | the editor's own scenes, shipped levels |
 | `PortableBinary` | MessagePack | files another tool reads |
-| `FastestLoad` | snapshot | data the same build writes and reads |
 
-The first three save components and fields **by name**, so the file stays
-readable as your component types change.
+All of them save components and fields **by name**, so the file stays readable as
+your component types change.
 
-`FastestLoad` is different: it writes a **snapshot**, positional and about nine times
-faster to load, but readable only by a build whose component schemas are the same —
-change a component and the snapshot is refused. Keep a named save beside it, and use
-snapshots for what the same build writes and reads (a shipped build's data). To come
-back to a moment of the running game, no file is needed: lay a
+To come back to a moment of the running game, no file is needed: lay a
 [checkpoint](../concepts/saves.md#checkpoints).
 
 ## Load the world
@@ -266,12 +261,10 @@ filed. A tool loading a scene beside or instead of the world files it with the
 nothing and has no outcome, so stop asking for it. See
 [Serialization — loading while frames run](../concepts/serialization.md#loading-while-frames-run).
 
-There is no file convention for saves — `save_game` hands you a `SceneFile`
-whose header reads `KHORASAV`, `file_save_game` and `write_save` write it at the path you give, and
-which folder that is stays the game's decision. The save replaced is kept beside it, as
-`<name>.previous`: leave it out when you list the slots. A save
-never uses the snapshot encoding: asked for `FastestLoad`, it is written
-compactly.
+There is no file convention for saves — `save_game` hands you a `SceneFile` whose
+header reads `KHORASAV`, `file_save_game` and `write_save` write it at the path you
+give, and which folder that is stays the game's decision. The save replaced is kept
+beside it, as `<name>.previous`: leave it out when you list the slots.
 
 ### A game that opened zones
 
@@ -428,6 +421,6 @@ truncated or outdated file is reported through the `Result` rather than panickin
 - [Serialization](../concepts/serialization.md) — records, pages, atomic loading.
 - [Scenes and game saves](../concepts/saves.md) — what a save holds and how it merges.
 - [Work with stamps](./work-with-stamps.md) — make, place, override, apply.
-- [File formats](../reference/formats.md) — the header, the three encodings and the snapshot.
+- [File formats](../reference/formats.md) — the header and the three encodings.
 - [Spawn entities and move them](./spawn-and-transform.md) — build the scene you save.
 - [`SerializationService` reference](../reference/sdk.md) — goals and error types.

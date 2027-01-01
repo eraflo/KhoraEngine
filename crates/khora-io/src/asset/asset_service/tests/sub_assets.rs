@@ -94,13 +94,11 @@ fn a_sub_is_verified_against_the_manifest_under_its_container_uuid() {
 
 #[test]
 fn load_raw_of_a_sub_errors() {
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &container_index_bytes(),
         Box::new(MockIo {
             files: container_files(HERO_BYTES),
         }),
-        metrics,
         None,
     )
     .unwrap();
@@ -206,13 +204,11 @@ fn invalidating_a_container_after_a_reindex_drops_a_sub_the_new_index_dropped() 
 
 #[test]
 fn loading_a_sub_without_a_registered_container_errors() {
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &container_index_bytes(),
         Box::new(MockIo {
             files: container_files(HERO_BYTES),
         }),
-        metrics,
         None,
     )
     .unwrap();
@@ -233,13 +229,11 @@ fn loading_a_sub_whose_container_is_not_indexed_errors() {
         "mesh",
     )];
     let index = crate::asset::AssetIndex::encode(&metadata, &[]).unwrap();
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &index,
         Box::new(MockIo {
             files: HashMap::new(),
         }),
-        metrics,
         None,
     )
     .unwrap();
@@ -283,7 +277,6 @@ fn an_external_change_invalidates_the_containers_reading_the_changed_file() {
         Box::new(MockIo {
             files: container_files(HERO_BYTES),
         }),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .unwrap();

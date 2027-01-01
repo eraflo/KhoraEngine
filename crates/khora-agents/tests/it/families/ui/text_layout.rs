@@ -259,7 +259,6 @@ fn a_text_whose_first_font_file_was_refused_stays_without_a_layout_when_edited()
 #[test]
 fn an_edited_font_file_is_registered_again_with_the_shaper() {
     use khora_io::asset::{AssetIdRegistry, AssetService};
-    use khora_telemetry::MetricsRegistry;
 
     let dir = tempfile::tempdir().expect("a temporary project");
     let root = dir.path().to_path_buf();
@@ -276,7 +275,6 @@ fn an_edited_font_file_is_registered_again_with_the_shaper() {
             khora_io::trust::Trust::Project,
             khora_io::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )
     .expect("the project opens");
     // The boot gives the service the runtime's store.
@@ -361,7 +359,6 @@ impl FontProject {
                 khora_io::trust::Trust::Project,
                 khora_io::trust::Refusals::detached(),
             )),
-            Arc::new(khora_telemetry::MetricsRegistry::new()),
         )
         .expect("the project opens");
         // The boot gives the service the runtime's store.

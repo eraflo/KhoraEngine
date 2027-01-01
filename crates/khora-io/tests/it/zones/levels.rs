@@ -23,7 +23,6 @@ use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::levels::{AssetLevels, LevelSource};
 use khora_io::serialization::SerializationService;
 use khora_io::trust::{FileGuard, Refusals, Trust};
-use khora_telemetry::MetricsRegistry;
 
 use super::rig::put;
 
@@ -41,12 +40,9 @@ fn a_projects_level_is_read_by_its_asset() {
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
     std::fs::write(path, &scene).expect("the level is written");
     let guard = FileGuard::new(project.path(), Trust::Project, Refusals::detached());
-    let assets = AssetService::open_loose_files(
-        project.path(),
-        &AssetIdRegistry::load_or_unread(&guard),
-        Arc::new(MetricsRegistry::new()),
-    )
-    .expect("the project opens");
+    let assets =
+        AssetService::open_loose_files(project.path(), &AssetIdRegistry::load_or_unread(&guard))
+            .expect("the project opens");
     let levels = AssetLevels::new(Arc::new(Mutex::new(assets)));
 
     let read = levels.level(AssetUUID::new_v5("scenes/wood.kscene"));

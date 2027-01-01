@@ -27,8 +27,7 @@ use khora_sdk::winit::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 use khora_sdk::{
-    EngineApp, GameWorld, InputEvent, MetricsRegistry, SceneFile, SerializationGoal,
-    SerializationService,
+    EngineApp, GameWorld, InputEvent, SceneFile, SerializationGoal, SerializationService,
 };
 
 use crate::app::EditorApp;
@@ -241,7 +240,7 @@ impl ProjectOnDisk {
 
     /// Returns the files of this project, indexed now.
     pub(super) fn open(&self) -> Arc<Mutex<ProjectVfs>> {
-        let vfs = ProjectVfs::open(self.root.clone(), Arc::new(MetricsRegistry::new()));
+        let vfs = ProjectVfs::open(self.root.clone());
         Arc::new(Mutex::new(vfs.expect("the project opens")))
     }
 }

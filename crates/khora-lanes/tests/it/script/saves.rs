@@ -14,15 +14,13 @@
 
 //! The ways a scene carries a script snapshot, for the tests that save a
 //! behavior part-way: as JSON directly (a Definition save), as a record (what
-//! the text, compact and MessagePack scene encodings hold), as a record written
-//! out as JSON and read back, and by position (what a `FastestLoad` snapshot
-//! holds).
+//! the text, compact and MessagePack scene encodings hold), and as a record
+//! written out as JSON and read back.
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 use khora_core::script::ScriptSnapshot;
 use khora_data::flow::ScriptArrival;
-use khora_data::scene::positional::{from_positional, to_positional};
 use khora_data::scene::record::{
     from_record, to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
 };
@@ -76,27 +74,17 @@ pub fn through_record_as_json(snapshot: &ScriptSnapshot) -> ScriptSnapshot {
     from_record(&parsed, &mut SameEntities).expect("and is read back")
 }
 
-/// A snapshot save: the snapshot by position and back, every byte read.
-pub fn through_positional(snapshot: &ScriptSnapshot) -> ScriptSnapshot {
-    let mut bytes = Vec::new();
-    to_positional(snapshot, &mut bytes, &mut SameEntities).expect("a snapshot is written");
-    from_positional(&bytes, &mut SameEntities).expect("and read back")
-}
-
 /// Carries a snapshot through one encoding and back.
 pub type Carry = fn(&ScriptSnapshot) -> ScriptSnapshot;
 
 /// Every way a scene can carry a snapshot, by name — and one that moves it
 /// between two of them.
-pub fn every_encoding() -> [(&'static str, Carry); 5] {
+pub fn every_encoding() -> [(&'static str, Carry); 4] {
     [
         ("JSON", through_json),
         ("record", through_record),
         ("record as JSON", through_record_as_json),
-        ("positional", through_positional),
-        ("JSON then positional", |s| {
-            through_positional(&through_json(s))
-        }),
+        ("JSON then record", |s| through_record(&through_json(s))),
     ]
 }
 

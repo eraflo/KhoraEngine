@@ -12,13 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::sync::Arc;
 use std::{collections::HashMap, error::Error, fs::File};
 
 use anyhow::Result;
 use khora_core::asset::{kinds, AssetMetadata, AssetSource, AssetUUID, CompressionKind, Stored};
 use khora_io::asset::{AssetDecoder, AssetService, PackHeader, PackLoader};
-use khora_telemetry::MetricsRegistry;
 use tempfile::tempdir;
 
 /// Writes a v2 `data.pack` (24-byte header + raw asset bytes) to `path`.
@@ -90,13 +88,8 @@ fn test_load_asset_from_pack() -> Result<()> {
 
     // --- 2. Initialize the AssetService with REAL files ---
     let data_file = File::open(&data_path)?;
-    let metrics_registry = Arc::new(MetricsRegistry::new());
-    let mut asset_service = AssetService::new(
-        &index_bytes,
-        Box::new(PackLoader::new(data_file)?),
-        metrics_registry,
-        None,
-    )?;
+    let mut asset_service =
+        AssetService::new(&index_bytes, Box::new(PackLoader::new(data_file)?), None)?;
 
     // --- 3. Register the loader ---
     asset_service.register_decoder(kinds::TEXTURE.name(), TestTextureLoader);
@@ -168,13 +161,8 @@ fn test_load_texture_from_pack() -> Result<()> {
 
     // --- 2. Initialize the AssetService with REAL files ---
     let data_file = File::open(&data_path)?;
-    let metrics_registry = Arc::new(MetricsRegistry::new());
-    let mut asset_service = AssetService::new(
-        &index_bytes,
-        Box::new(PackLoader::new(data_file)?),
-        metrics_registry,
-        None,
-    )?;
+    let mut asset_service =
+        AssetService::new(&index_bytes, Box::new(PackLoader::new(data_file)?), None)?;
 
     // --- 3. Register the texture loader ---
     asset_service.register_decoder(kinds::TEXTURE.name(), TextureDecoder);
@@ -232,13 +220,8 @@ fn test_asset_caching_and_shared_ownership() -> Result<()> {
     write_test_pack(&data_path, 1, &texture_data)?;
 
     let data_file = File::open(&data_path)?;
-    let metrics_registry = Arc::new(MetricsRegistry::new());
-    let mut asset_service = AssetService::new(
-        &index_bytes,
-        Box::new(PackLoader::new(data_file)?),
-        metrics_registry,
-        None,
-    )?;
+    let mut asset_service =
+        AssetService::new(&index_bytes, Box::new(PackLoader::new(data_file)?), None)?;
     asset_service.register_decoder(kinds::TEXTURE.name(), TestTextureLoader);
 
     // --- 2. Load the asset for the first time (Cache Miss) ---

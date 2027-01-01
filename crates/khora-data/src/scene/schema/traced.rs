@@ -55,8 +55,8 @@ impl Traced {
 /// it has fields, so its references could not be placed without them. Empty
 /// for any other type. Every caller sharing `cell` passes the same names.
 ///
-/// An incomplete trace is logged as a warning: a snapshot of `name` cannot be
-/// guarded, so none is written or read.
+/// An incomplete trace is logged as a warning: the assets and the entities
+/// `name` names are then not all known.
 pub fn traced_once<'c, T: DeserializeOwned>(
     cell: &'c OnceLock<Traced>,
     name: &str,
@@ -67,7 +67,7 @@ pub fn traced_once<'c, T: DeserializeOwned>(
         if !schema.is_complete() {
             log::warn!(
                 "the schema of `{name}` could not be traced in full ({schema}): \
-                 it is never snapshotted"
+                 the assets and the entities it names are not all known"
             );
         }
         Traced {

@@ -26,7 +26,7 @@ use crate::asset::{AssetKind, AssetUUID, NamedAsset, ReferenceForm};
 pub(crate) const SCRIPT_ASSET_NAME: &str = "khora.ScriptAsset";
 
 /// The serde name the kind of an asset a script holds is written under: its
-/// registered name, everywhere, a positional snapshot included.
+/// registered name, everywhere.
 ///
 /// A schema trace answers it with a registered kind's name.
 pub const ASSET_KIND_NAME: &str = "khora.AssetKind";

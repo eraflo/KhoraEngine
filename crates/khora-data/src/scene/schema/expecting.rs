@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a serde visitor says it expects, and the shapes known by it: the
-//! schema trace and the positional reader read those shapes alike.
+//! What a serde visitor says it expects, and the shapes known by it.
 
 use std::fmt;
 
@@ -53,7 +52,7 @@ pub(super) fn expected<'de, V: Visitor<'de>>(visitor: &V) -> String {
 /// unit variant: none is written, so nothing is read.
 ///
 /// Serde reads that content by its shape (`deserialize_any`), and takes a unit.
-pub(crate) fn reads_unit_variant<'de, V: Visitor<'de>>(visitor: &V) -> bool {
+pub(super) fn reads_unit_variant<'de, V: Visitor<'de>>(visitor: &V) -> bool {
     expected(visitor).starts_with(UNIT_VARIANT)
 }
 

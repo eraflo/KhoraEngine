@@ -39,7 +39,7 @@ mod stamp_view {
     };
     use khora_sdk::prelude::ecs::*;
     use khora_sdk::prelude::math::Vec3;
-    use khora_sdk::{GameWorld, MetricsRegistry, SceneFile};
+    use khora_sdk::{GameWorld, SceneFile};
 
     use super::super::{attach_stamp_view, StampView};
     use crate::commands::{spawn_queued_stamps, spawn_stamp};
@@ -80,8 +80,7 @@ mod stamp_view {
         let file = write_scene_file(&record, &CompactEncoding).expect("the stamp writes");
         std::fs::write(stamps.join("turret.kstamp"), file.to_bytes())
             .expect("the stamp is written");
-        let vfs = ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        let vfs = ProjectVfs::open(dir.clone()).expect("the project opens");
         Project {
             root: dir,
             vfs: Arc::new(Mutex::new(vfs)),

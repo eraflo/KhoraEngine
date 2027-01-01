@@ -345,15 +345,6 @@ impl EditorApp {
                 state.status.gpu_load = context.hardware.gpu_load;
             }
         }
-
-        let status_copy = state.status.clone();
-        drop(state);
-
-        if let Some(ref shell) = self.shell {
-            if let Ok(mut shell) = shell.lock() {
-                shell.set_status(status_copy);
-            }
-        }
     }
 }
 

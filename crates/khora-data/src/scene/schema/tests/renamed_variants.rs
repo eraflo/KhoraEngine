@@ -341,10 +341,10 @@ mod no_older_name {
     }
 }
 
-/// What a variant carries is in the fingerprint of an enum with older names,
+/// What a variant carries is in the schema of an enum with older names,
 /// and an older name more is a change of its own.
 #[test]
-fn a_changed_variant_beside_an_older_name_changes_the_fingerprint() {
+fn a_changed_variant_beside_an_older_name_changes_the_schema() {
     assert_differ::<middle::Drive, carries_more::Drive>("the last variant's payload retyped");
     assert_differ::<middle::Drive, no_older_name::Drive>("an older name declared");
     assert_differ::<middle::Drive, last::Drive>("the older name given to another variant");

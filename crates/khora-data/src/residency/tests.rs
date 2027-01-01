@@ -1140,15 +1140,13 @@ mod by_arrival {
         );
     }
 
-    /// **A restored snapshot naming an evicted mesh makes it resident again.**
+    /// **A scene loaded back naming an evicted mesh makes it resident again.**
     ///
-    /// What the editor's Stop does: the entities saved before play come back
-    /// by a load, not a spawn, and the mesh they name, evicted meanwhile, is
-    /// drawn again.
+    /// Its entities come back by a load, not a spawn, and the mesh they name,
+    /// evicted meanwhile, is drawn again.
     #[test]
-    fn a_restored_snapshot_naming_an_evicted_mesh_makes_it_resident_again() {
-        use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
-        use crate::scene::Identity;
+    fn a_scene_loaded_back_naming_an_evicted_mesh_makes_it_resident_again() {
+        use crate::scene::{apply, capture_world, Identity};
 
         let gpu = Gpu::new();
         let mut world = World::new();
@@ -1156,8 +1154,7 @@ mod by_arrival {
         let entity = world.spawn(AssetRef::<Mesh>::Asset(uuid));
         gpu.land_mesh(uuid, create_plane(1.0, 0.0));
         gpu.frame(&mut world);
-        let snapshot =
-            write_snapshot(&world, &crate::scene::NoStamps).expect("the world is snapshotted");
+        let scene = capture_world(&world).expect("the world is captured");
 
         world.despawn(entity);
         gpu.frame(&mut world);
@@ -1167,13 +1164,11 @@ mod by_arrival {
             "the premise: no reference names it, its GPU copy is evicted"
         );
 
-        prepare_snapshot(&mut world, snapshot)
-            .expect("the snapshot is read")
-            .commit(&mut world, Identity::Keep);
+        apply(&mut world, &scene, Identity::Keep).expect("the scene loads");
         gpu.frame(&mut world);
         assert!(
             gpu.gpu_mesh(uuid).is_some(),
-            "the restored entity's mesh is made resident again"
+            "the loaded entity's mesh is made resident again"
         );
     }
 

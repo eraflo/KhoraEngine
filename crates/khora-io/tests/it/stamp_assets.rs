@@ -31,7 +31,6 @@ use khora_data::scene::{
 };
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::serialization::{read_stamp, stamp_catalog, AssetStamps};
-use khora_telemetry::MetricsRegistry;
 
 /// A one-entity stamp named `name`.
 fn named_stamp(name: &str) -> SceneRecord {
@@ -80,7 +79,6 @@ impl Project {
                 khora_io::trust::Trust::Project,
                 khora_io::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens")
     }

@@ -41,10 +41,6 @@ pub use to_record::component_to_record;
 #[cfg(test)]
 pub(crate) use to_record::copy_through_record;
 
-/// Writes a column row positionally: see [`ComponentRegistration::column_to_snapshot`].
-pub type ColumnToSnapshotFn =
-    fn(&dyn AnyVec, usize, &mut Vec<u8>, &mut dyn ReferenceWriter) -> Result<(), RecordError>;
-
 /// Runs a component's own check over a world: see [`ComponentRegistration::check`].
 pub type CheckFn = fn(&World) -> Vec<(EntityId, crate::ecs::FieldProblem)>;
 
@@ -60,7 +56,7 @@ pub type CheckFn = fn(&World) -> Vec<(EntityId, crate::ecs::FieldProblem)>;
 /// [`ReferenceReader::read_session_only`]): a scene or a game save leaves the
 /// component out of its entity and reports it
 /// [`ReportKind::NotSaved`](super::record::ReportKind::NotSaved); a load from
-/// a file drops it; a snapshot, read back in the same session, keeps it.
+/// a file drops it.
 pub struct ComponentRegistration {
     /// The `TypeId` of the component type.
     pub type_id: TypeId,
@@ -107,21 +103,11 @@ pub struct ComponentRegistration {
 
     /// Returns what the trace of the saved form says, traced once.
     ///
-    /// A snapshot is read only by the schema that wrote it, and a component
-    /// whose schema was not traced in full is never written to, nor read from,
-    /// a snapshot. A component whose value can name an asset is a holder of
-    /// asset references ([`AssetReferenceRegistration`](crate::assets::AssetReferenceRegistration)).
-    /// The boot refuses a component whose saved form holds a shape only a
-    /// self-describing input reads ([`check_component_shapes`]).
+    /// A component whose value can name an asset is a holder of asset references
+    /// ([`AssetReferenceRegistration`](crate::assets::AssetReferenceRegistration)).
+    /// The boot refuses a component whose saved form was not traced in full
+    /// ([`check_component_shapes`]).
     pub traced: fn() -> &'static crate::scene::schema::Traced,
-
-    /// Writes row `row` of a page column of this component positionally —
-    /// no names, its references through `references` — appending to `out`.
-    pub column_to_snapshot: ColumnToSnapshotFn,
-
-    /// Reads the component back from the bytes a snapshot holds for it, which
-    /// must be consumed exactly, its references through `references`.
-    pub stage_snapshot: fn(&[u8], &mut dyn ReferenceReader) -> Result<StagedComponent, RecordError>,
 
     /// Adds a default instance of this component to the entity.
     pub create_default: fn(&mut World, EntityId) -> Result<(), String>,

@@ -52,8 +52,8 @@ impl Prepared {
     ///
     /// A load whose world's components changed since it was prepared, or whom
     /// it names or wakes, is prepared again from what it was read from, as it
-    /// was first prepared (a scene, a game, a zone or a snapshot), and lands as
-    /// a load prepared now would.
+    /// was first prepared (a scene, a game or a zone), and lands as a load
+    /// prepared now would.
     ///
     /// Never fails: a load prepared for another world, or one that fails when
     /// prepared again against changed components, adds nothing and reports
@@ -196,7 +196,6 @@ impl Source {
                 };
                 prepare_among(&catalog, hold, read, &directory)
             }
-            Self::Snapshot(file) => super::snapshot::prepare_snapshot(world, Arc::clone(file)),
         }
     }
 }

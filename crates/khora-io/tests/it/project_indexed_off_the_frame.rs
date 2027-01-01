@@ -42,7 +42,6 @@ use khora_io::asset::{
     install_decoding, install_indexing, AssetIdRegistry, AssetIndex, AssetService, IndexHub,
     IndexOutcome, Requested, SubAssetEntry, SubAssetListerRegistration,
 };
-use khora_telemetry::MetricsRegistry;
 
 use super::assets_requested_off_the_frame::data_system;
 
@@ -101,7 +100,6 @@ fn opened(root: &Path) -> AssetService {
             khora_io::trust::Trust::Project,
             khora_io::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )
     .expect("an asset service over the project")
 }
@@ -731,7 +729,7 @@ fn grant_trust(engine: &Engine, refusals: &khora_io::trust::Refusals, wide: &Pat
         .get::<Arc<ProjectTrustState>>()
         .expect("the engine holds the trust of the project open")
         .set(ProjectTrust::Trusted);
-    refusals.release_strict(Trust::Restricted);
+    refusals.release_strict_under(Trust::Restricted, wide);
     engine.hub().file(wide, IndexKind::Open)
 }
 

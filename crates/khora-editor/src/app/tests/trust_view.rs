@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime};
 
 use khora_sdk::editor_ui::{
     EditorPanel, EditorRequest, EditorShell, EditorState, PanelLocation, QuarantinedAsset,
-    StatusBarData, TrustSummary,
+    TrustSummary,
 };
 use khora_sdk::khora_core::problems::{Problem, ProblemSeverity, ProblemSource, Problems};
 use khora_sdk::khora_core::sync::LockExt;
@@ -72,8 +72,6 @@ impl EditorShell for RecordingShell {
     }
 
     fn set_theme(&mut self, _theme: UiTheme) {}
-
-    fn set_status(&mut self, _data: StatusBarData) {}
 
     fn set_editor_state(&mut self, _state: Arc<Mutex<EditorState>>) {}
 
@@ -592,11 +590,8 @@ fn a_released_renamed_file_is_read_again_under_its_frozen_uuid() {
     for (when, open) in [("open", true), ("opening", false)] {
         let mut editor = Editor::new(ProjectTrust::Restricted);
         if open {
-            let vfs = crate::project_vfs::ProjectVfs::open(
-                root.clone(),
-                Arc::new(khora_sdk::MetricsRegistry::new()),
-            )
-            .expect("the project opens");
+            let vfs =
+                crate::project_vfs::ProjectVfs::open(root.clone()).expect("the project opens");
             editor.app.project_vfs = Some(Arc::new(Mutex::new(vfs)));
         }
         editor.open(&root);

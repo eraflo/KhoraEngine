@@ -82,7 +82,7 @@ mod enum_variant_kind {
 ///
 /// The last variant is changed too, so the tracer must visit every variant.
 #[test]
-fn a_changed_variant_changes_the_fingerprint() {
+fn a_changed_variant_changes_the_schema() {
     assert_differ::<enum_base::Mode, enum_gained::Mode>("a variant gained");
     assert_differ::<enum_base::Mode, enum_variant_renamed::Mode>("a variant renamed");
     assert_differ::<enum_base::Mode, enum_first_payload::Mode>("a newtype payload retyped");
@@ -118,7 +118,7 @@ mod enum_in_variant_changed {
 }
 
 /// An enum carried by a variant of another is traced in every variant: its
-/// last one's payload changes the fingerprint, or the trace is incomplete.
+/// last one's payload changes the schema, or the trace is incomplete.
 #[test]
 fn an_enum_inside_a_variant_traces_every_variant() {
     let schema = schema_of::<enum_in_variant_base::Outer>();

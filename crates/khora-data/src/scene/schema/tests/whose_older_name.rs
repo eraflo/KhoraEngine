@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Which variant an older name belongs to is part of an enum's fingerprint: a
-//! snapshot names a variant by its place, which moves with it.
+//! Which variant an older name belongs to is part of an enum's schema.
 
 use super::*;
 
@@ -39,9 +38,8 @@ mod today {
     }
 }
 
-/// `March` is the second variant of one and the third of the other: a snapshot
-/// of the first would read as another order.
+/// `March` is the second variant of one and the third of the other.
 #[test]
-fn an_older_name_made_a_variant_changes_the_fingerprint() {
+fn an_older_name_made_a_variant_changes_the_schema() {
     assert_differ::<former::Order, today::Order>("an older name made a variant of its own");
 }

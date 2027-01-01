@@ -36,7 +36,7 @@ mod adjacent_changed {
 }
 
 /// An adjacently tagged enum is traced in every variant: a change to its
-/// second variant's payload moves the fingerprint, or the trace is incomplete.
+/// second variant's payload changes the schema, or the trace is incomplete.
 #[test]
 fn an_adjacently_tagged_enum_traces_every_variant() {
     let schema = schema_of::<adjacent_base::Adjacent>();
@@ -68,7 +68,7 @@ mod adjacent_forms {
 }
 
 /// An adjacently tagged enum's text names each variant and its content, a
-/// unit variant holding none, as the positional reader reads them.
+/// unit variant holding none.
 #[test]
 fn an_adjacently_tagged_enum_names_each_variant_and_its_content() {
     let schema = schema_of::<adjacent_forms::Signal>();

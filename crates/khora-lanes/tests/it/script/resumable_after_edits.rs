@@ -24,7 +24,7 @@ use khora_script::arena::Persisted;
 use khora_script::vm::{Program, Value};
 use khora_script::{check, compile, ergon_fn, lex, parse, Host};
 
-use super::saves::through_positional;
+use super::saves::through_record;
 
 /// A native costing far more than the small slices below, so a body can be cut
 /// at a known point: everything before it runs, it and everything after do not.
@@ -100,14 +100,14 @@ fn int_at(runtime: &ScriptRuntime, behavior: &str, slot: usize) -> Option<i64> {
 }
 
 /// What the lane wrote for the instance this frame, carried through the
-/// positional encoding a snapshot save holds it in.
+/// record a save holds it in.
 fn saved(report: &ScriptRunReport) -> ScriptSnapshot {
     let snapshot = report
         .state
         .first()
         .map(|update| update.snapshot.clone())
         .expect("the instance did work, so the lane wrote its state");
-    through_positional(&snapshot)
+    through_record(&snapshot)
 }
 
 fn run(

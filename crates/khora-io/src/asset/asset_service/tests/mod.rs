@@ -225,13 +225,11 @@ fn container_service(
     hero_bytes: &[u8],
     manifest: Option<PackManifest>,
 ) -> (AssetService, Arc<AtomicUsize>) {
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &container_index_bytes(),
         Box::new(MockIo {
             files: container_files(hero_bytes),
         }),
-        metrics,
         manifest,
     )
     .unwrap();
@@ -316,13 +314,7 @@ fn shared_service(files: Arc<Mutex<HashMap<std::path::PathBuf, Vec<u8>>>>) -> As
         note_entry,
     ];
     let index = crate::asset::AssetIndex::encode(&metadata, &[]).unwrap();
-    let mut svc = AssetService::new(
-        &index,
-        Box::new(SharedIo { files }),
-        Arc::new(MetricsRegistry::new()),
-        None,
-    )
-    .unwrap();
+    let mut svc = AssetService::new(&index, Box::new(SharedIo { files }), None).unwrap();
     svc.register_container(
         CONTAINER_TYPE,
         CountingContainer {

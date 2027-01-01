@@ -37,7 +37,6 @@ use khora_data::gpu::SharedSamplers;
 use khora_data::residency::{MaterialOnGpu, TextureOnGpu, Wanted};
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
-use khora_telemetry::MetricsRegistry;
 use khora_testkit::{FakeGpu, FakePipelines, GpuKind, GpuObject};
 
 /// A triangle, as an OBJ file.
@@ -155,7 +154,6 @@ impl Project {
                 khora_io::trust::Trust::Project,
                 khora_io::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens");
         let service = Arc::new(Mutex::new(service));

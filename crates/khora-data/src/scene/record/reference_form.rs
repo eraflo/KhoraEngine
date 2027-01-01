@@ -18,8 +18,8 @@
 //! A reference is a variant: `Asset` or `Made` carrying a uuid, or its local
 //! source's variant carrying the source's record. A record reader reads that
 //! source itself, through the [`LocalSourceRegistration`] its kind and variant
-//! name, and hands the reference its snapshot's form: the same variant,
-//! carrying the uuid or the source's positional bytes. A local source no
+//! name, and hands the reference its compact form: the same variant,
+//! carrying the uuid or the source's bytes. A local source no
 //! registration names is handed over undecoded, as a newtype named
 //! [`LOCAL_RECORD_NAME`] wrapping its record, for the reference to read with
 //! its own codec.
@@ -88,7 +88,7 @@ pub(crate) fn under_variant(local: &str, mut report: Vec<ReportEntry>) -> Vec<Re
     report
 }
 
-/// Returns the snapshot's form of the recorded reference `record` to an asset
+/// Returns the compact form of the recorded reference `record` to an asset
 /// of the kind named `kind`, and what reading its local source adapted.
 ///
 /// Each adaptation is at its path within the reference. A reference to a
@@ -101,7 +101,7 @@ pub(crate) fn under_variant(local: &str, mut report: Vec<ReportEntry>) -> Vec<Re
 /// # Errors
 /// When `record` names no form, carries no uuid where one is due, or a
 /// registered local source does not read.
-pub(super) fn snapshot_form(
+pub(super) fn compact_form(
     record: &Record,
     kind: &str,
     references: &mut dyn ReferenceReader,
@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::scene::record::EntityRef;
 
-    /// The name of the mesh kind, which a mesh reference's snapshot form is named for.
+    /// The name of the mesh kind, which a mesh reference's compact form is named for.
     const MESH: &str = khora_core::asset::kinds::MESH.name();
 
     /// Reads no entity, and counts what only a session holds.
@@ -189,7 +189,7 @@ mod tests {
         let uuid = AssetUUID::new_v5("meshes/rock.gltf");
         let mut heard = Heard::default();
 
-        let (asset, report) = snapshot_form(
+        let (asset, report) = compact_form(
             &written(ASSET_VARIANT, Record::Asset(uuid)),
             MESH,
             &mut heard,
@@ -203,7 +203,7 @@ mod tests {
             Record::Str(MADE_VARIANT.to_owned()),
             Record::Asset(uuid),
         )]);
-        let (made, _) = snapshot_form(&keyed, MESH, &mut heard).expect("a made form reads");
+        let (made, _) = compact_form(&keyed, MESH, &mut heard).expect("a made form reads");
         assert_eq!(
             variant_of(&made).expect("a form"),
             (MADE_VARIANT, Record::Asset(uuid))
@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(heard.0, 1, "a made value is heard once");
     }
 
-    /// A local form is read by its registration into its positional bytes.
+    /// A local form is read by its registration into its bytes.
     ///
     /// A variant no registration reads is handed on undecoded, its record
     /// wrapped, for the reference to read or refuse.
@@ -225,7 +225,7 @@ mod tests {
                 ("params".to_owned(), Record::Seq(vec![Record::F32(1.0); 4])),
             ]),
         };
-        let (form, _) = snapshot_form(&procedural, MESH, &mut Heard::default())
+        let (form, _) = compact_form(&procedural, MESH, &mut Heard::default())
             .unwrap_or_else(|e| panic!("a procedural form reads: {e}"));
         assert!(matches!(
             variant_of(&form).expect("a form"),
@@ -233,13 +233,13 @@ mod tests {
         ));
 
         let unknown = written("Sculpted", Record::Unit);
-        let (handed, _) = snapshot_form(&unknown, MESH, &mut Heard::default())
+        let (handed, _) = compact_form(&unknown, MESH, &mut Heard::default())
             .unwrap_or_else(|e| panic!("an unregistered form is handed on: {e}"));
         assert!(matches!(
             variant_of(&handed).expect("a form"),
             ("Sculpted", Record::Newtype { name, value }) if name == LOCAL_RECORD_NAME && *value == Record::Unit
         ));
-        assert!(snapshot_form(
+        assert!(compact_form(
             &written(ASSET_VARIANT, Record::Unit),
             MESH,
             &mut Heard::default()

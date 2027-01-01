@@ -100,7 +100,6 @@ fn a_service_moving_in_refreshes_the_copies_the_outgoing_one_served() {
             crate::trust::Trust::Project,
             crate::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )
     .unwrap();
     {

@@ -49,13 +49,8 @@ fn a_file_whose_bytes_lie_about_its_type_is_refused() {
     .build_index_bytes()
     .expect("the folder indexes");
     let loader = FileLoader::guarded(FileGuard::new(&root, Trust::Project, Arc::clone(&refusals)));
-    let mut service = AssetService::new(
-        &index,
-        Box::new(loader),
-        Arc::new(khora_telemetry::MetricsRegistry::new()),
-        None,
-    )
-    .expect("a service over the index");
+    let mut service =
+        AssetService::new(&index, Box::new(loader), None).expect("a service over the index");
     service
         .register_decoder::<CpuTexture>(khora_core::asset::kinds::TEXTURE.name(), TextureDecoder);
     service.set_refusals(Arc::clone(&refusals));
@@ -104,7 +99,7 @@ fn the_decoder_registry_sniffs_with_the_decoder_of_a_type() {
     use crate::asset::{DecoderRegistry, TextureDecoder};
     use khora_core::renderer::api::resource::CpuTexture;
 
-    let mut registry = DecoderRegistry::new(Arc::new(khora_telemetry::MetricsRegistry::new()));
+    let mut registry = DecoderRegistry::new();
     registry.register::<CpuTexture>("texture", TextureDecoder);
 
     assert_eq!(registry.sniff("texture", sniffs::PNG), Some(true));

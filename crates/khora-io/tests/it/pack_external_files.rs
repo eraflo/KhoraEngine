@@ -32,7 +32,6 @@ use khora_io::asset::{
     PACK_HEADER_SIZE,
 };
 use khora_io::trust::Refusals;
-use khora_telemetry::MetricsRegistry;
 
 /// The triangle the packed buffer holds.
 const CORNERS: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 8.0, 7.0]];
@@ -154,13 +153,8 @@ fn service_over(
     let index = std::fs::read(&out.index_bin).expect("index.bin reads");
     let loader = PackLoader::new(std::fs::File::open(&out.data_pack).expect("data.pack opens"))
         .expect("a valid pack header");
-    let mut service = AssetService::new(
-        &index,
-        Box::new(loader),
-        Arc::new(MetricsRegistry::new()),
-        Some(manifest),
-    )
-    .expect("a service over the pack");
+    let mut service = AssetService::new(&index, Box::new(loader), Some(manifest))
+        .expect("a service over the pack");
     service.set_refusals(Arc::new(Refusals::new(Some(Arc::clone(problems)), None)));
     service.register_packed_decoders();
     service

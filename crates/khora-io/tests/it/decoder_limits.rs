@@ -40,7 +40,6 @@ use khora_io::asset::{
     SubAssetListerRegistration,
 };
 use khora_io::trust::{FileGuard, Refusals, SecurityReason, SecurityRefusal, Trust, TrustLayer};
-use khora_telemetry::MetricsRegistry;
 
 const MIB: u64 = 1 << 20;
 
@@ -79,13 +78,8 @@ fn serve_root(dir: tempfile::TempDir, root: PathBuf) -> Served {
     let problems = Arc::new(Problems::default());
     let refusals = Arc::new(Refusals::new(Some(Arc::clone(&problems)), None));
     let loader = FileLoader::guarded(FileGuard::new(&root, Trust::Project, Arc::clone(&refusals)));
-    let mut service = AssetService::new(
-        &index,
-        Box::new(loader),
-        Arc::new(MetricsRegistry::new()),
-        None,
-    )
-    .expect("a service over the index");
+    let mut service =
+        AssetService::new(&index, Box::new(loader), None).expect("a service over the index");
     service.register_inventory_decoders();
     service.set_refusals(Arc::clone(&refusals));
     Served {

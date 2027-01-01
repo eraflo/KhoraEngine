@@ -22,9 +22,7 @@ use khora_core::math::Vec3;
 use khora_core::scene::{SceneFile, SerializationGoal, SAVE_MAGIC_BYTES};
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{ComponentKey, Name, Transform, World};
-use khora_data::scene::{
-    encoding_of, read_save_file, SaveFile, SaveRecord, SheetKey, SAVE_ENCODING_ID,
-};
+use khora_data::scene::{read_save_file, SaveFile, SaveRecord, SheetKey};
 use khora_io::script::declarations::{apply_declarations, DeclaredComponents, ScriptDeclarations};
 use khora_io::script::mirror::PreludeLoader;
 use khora_io::serialization::{SerializationService, SerializationServiceError};
@@ -33,13 +31,12 @@ use khora_script::{compile_module, Diagnostic, MemoryLoader};
 const GUARD_MODULE: &str = "ai/guard.erg";
 
 /// Every goal a game can be saved for.
-pub(super) const GOALS: [SerializationGoal; 6] = [
+pub(super) const GOALS: [SerializationGoal; 5] = [
     SerializationGoal::EditorInterchange,
     SerializationGoal::SmallestFileSize,
     SerializationGoal::HumanReadableDebug,
     SerializationGoal::LongTermStability,
     SerializationGoal::PortableBinary,
-    SerializationGoal::FastestLoad,
 ];
 
 /// Returns what the game itself did in the save `file`, but in its zones.
@@ -261,29 +258,6 @@ fn a_game_round_trips_through_save_game_and_load_game() {
         );
         assert_eq!(loaded.iter_entities().count(), 3, "{goal:?}");
     }
-}
-
-/// **`FastestLoad` has no save form of its own.** A snapshot refuses runtime
-/// components by design, so a save asked for fastest load is written as a
-/// compact record: the game's own sheet, in the file every save is.
-#[test]
-fn a_fastest_load_save_falls_back_to_compact() {
-    let service = SerializationService::new();
-    let played = played();
-
-    let save = service
-        .save_game(
-            &played.world,
-            played.level,
-            &played.level_file,
-            SerializationGoal::FastestLoad,
-        )
-        .expect("the game saves");
-
-    assert_eq!(encoding_of(&save), SAVE_ENCODING_ID);
-    let parts = SaveFile::read(&save).expect("the save reads");
-    let own = parts.sheet(SheetKey::Game).expect("the game's own sheet");
-    assert_eq!(encoding_of(own), "KH_COMPACT_V2");
 }
 
 /// **All of it or none of it.** A damaged save, a scene handed over as a

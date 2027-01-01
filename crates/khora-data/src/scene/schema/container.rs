@@ -31,10 +31,9 @@ pub(crate) enum Container {
         payloads: Vec<Option<Payload>>,
     },
     /// A value writing its own record that names an asset: the format it
-    /// holds, the kind it names, and its local source's schema fingerprint.
+    /// holds, and the kind it names.
     Own {
         held: Format,
         kind: AssetKind,
-        local: u64,
     },
 }

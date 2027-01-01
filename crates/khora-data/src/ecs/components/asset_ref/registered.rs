@@ -37,12 +37,12 @@ macro_rules! register_asset_ref {
             /// The name the reference is saved and registered under.
             const __NAME: &str = concat!("AssetRef<", stringify!($asset), ">");
 
-            /// The schema of the reference's positional form, traced once: the
+            /// The schema of the reference's compact form, traced once: the
             /// schema of the reference as a field holds it.
             static __SCHEMA: ::std::sync::OnceLock<$crate::scene::schema::Traced> =
                 ::std::sync::OnceLock::new();
 
-            /// Returns what the trace of the reference's positional form says.
+            /// Returns what the trace of the reference's compact form says.
             fn __schema() -> &'static $crate::scene::schema::Traced {
                 $crate::scene::schema::traced_once::<$crate::ecs::AssetRef<$asset>>(&__SCHEMA, __NAME, &[])
             }
@@ -74,8 +74,6 @@ macro_rules! register_asset_ref {
                     },
                     stage: $crate::ecs::__asset_ref_forms::stage::<$asset>,
                     traced: __schema,
-                    column_to_snapshot: $crate::ecs::__asset_ref_forms::to_snapshot::<$asset>,
-                    stage_snapshot: $crate::ecs::__asset_ref_forms::stage_snapshot::<$asset>,
                     create_default: |world, entity| {
                         world
                             .add_component(entity, $default)

@@ -325,10 +325,7 @@ impl GaugeHandle {
     /// [`MetricsError::TypeMismatch`] when its metric is not a gauge, or the
     /// backend's error.
     pub fn add(&self, delta: f64) -> MetricsResult<f64> {
-        let current = self.get()?;
-        let new_value = current + delta;
-        self.set(new_value)?;
-        Ok(new_value)
+        self.backend.add_to_gauge(&self.id, delta)
     }
 
     /// Decrements the gauge by a specific amount

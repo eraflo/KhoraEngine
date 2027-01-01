@@ -20,7 +20,6 @@ khora-testkit = { path = "../khora-testkit" }
 khora-control = { path = "../khora-control" }
 khora-io = { path = "../khora-io" }
 khora-infra = { path = "../khora-infra" }
-khora-telemetry = { path = "../khora-telemetry" }
 anyhow = "1.0"
 image = "0.25.9"
 tempfile = "3.25.0"

@@ -14,7 +14,7 @@
 
 //! Each built-in decoder knows the bytes its files start with.
 
-use crate::asset::decoders::audio::{SymphoniaDecoder, WavDecoder};
+use crate::asset::decoders::audio::SymphoniaDecoder;
 use crate::asset::decoders::mesh::{GltfDecoder, MeshDispatcher, NoOpResourceResolver, ObjDecoder};
 use crate::asset::{
     AssetDecoder, FontDecoder, MaterialDecoder, ScriptDecoder, ShaderDecoder, StampDecoder,
@@ -68,9 +68,6 @@ fn the_audio_decoders_know_their_formats() {
         assert!(symphonia.sniff(head), "{name}");
     }
     assert!(!symphonia.sniff(TEXT));
-    assert!(WavDecoder.sniff(WAV));
-    assert!(!WavDecoder.sniff(OGG));
-    assert!(!WavDecoder.sniff(TEXT));
 }
 
 #[test]

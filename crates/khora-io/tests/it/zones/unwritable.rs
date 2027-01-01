@@ -90,16 +90,6 @@ inventory::submit! {
             let (read, said) = (standard().stage)(record, references)?;
             Ok((wet(read), said))
         },
-        to_positional: |material, bytes, references| {
-            let paint = paint_of(material)?;
-            if let Err(wet) = check_dry() {
-                return Some(Err(wet));
-            }
-            (standard().to_positional)(paint, bytes, references)
-        },
-        from_positional: |bytes, references| {
-            (standard().from_positional)(bytes, references).map(wet)
-        },
         traced: || (standard().traced)(),
         create_default: || wet((standard().create_default)()),
         serialize_json: |material| (standard().serialize_json)(paint_of(material)?),

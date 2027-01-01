@@ -22,10 +22,7 @@ mod channel;
 pub mod mailbox;
 
 pub use self::channel::{CaughtUp, Channel, Cursor, Restore, Supersedes, WhenFull};
-pub use self::mailbox::{
-    discard_mail_of, discard_mail_of_inactive, discard_session_mail, BetweenSessions, Mailbox,
-    Reader,
-};
+pub use self::mailbox::{discard_mail_of, discard_session_mail, BetweenSessions, Mailbox, Reader};
 
 #[cfg(test)]
 mod tests;

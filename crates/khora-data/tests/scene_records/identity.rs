@@ -236,3 +236,31 @@ fn persistent_ids_survive_save_and_load() {
         }
     }
 }
+
+/// **Replacing a world again and again reuses the slots the previous one
+/// freed**: the old entities despawn as the scene's arrive, and the next
+/// replacement takes their slots rather than growing the store each time.
+#[test]
+fn replacing_a_world_repeatedly_reuses_the_freed_slots() {
+    let mut world = World::new();
+    for i in 0..32 {
+        world.spawn((Transform::identity(), Name::new(format!("e{i}"))));
+    }
+    let record = capture_world(&world).expect("captures");
+    let mut highest = 0;
+    for round in 0..20 {
+        let prepared = khora_data::scene::prepare(&mut world, record.clone())
+            .unwrap_or_else(|e| panic!("round {round}: the scene prepares: {e}"));
+        let old: Vec<EntityId> = world.iter_entities().collect();
+        for entity in old {
+            assert!(world.despawn(entity));
+        }
+        let applied = prepared.commit(&mut world, Identity::Keep);
+        let taken = applied.entities.iter().map(|(_, entity)| entity.index);
+        highest = taken.fold(highest, u32::max);
+    }
+    assert!(
+        highest < 3 * 32,
+        "twenty replacements of 32 entities reached index {highest}: each grew the store"
+    );
+}

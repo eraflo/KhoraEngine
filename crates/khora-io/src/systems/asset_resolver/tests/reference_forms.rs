@@ -227,7 +227,6 @@ fn changing_procedural_mesh_stores_the_new_copy_under_its_uuid() {
 fn resolves_asset_material_from_kmat_via_service() {
     use std::fs;
 
-    use khora_telemetry::MetricsRegistry;
     use tempfile::tempdir;
 
     use crate::asset::{FileLoader, IndexBuilder};
@@ -269,14 +268,8 @@ fn resolves_asset_material_from_kmat_via_service() {
     .unwrap();
     let uuid = AssetUUID::new_v5(rel_path);
 
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut service = AssetService::new(
-        &index_bytes,
-        Box::new(FileLoader::new(assets_root)),
-        metrics,
-        None,
-    )
-    .unwrap();
+    let mut service =
+        AssetService::new(&index_bytes, Box::new(FileLoader::new(assets_root)), None).unwrap();
     // Pulls in the inventory-registered material decoder.
     service.register_inventory_decoders();
 
@@ -385,7 +378,6 @@ fn identical_procedural_meshes_share_one_uuid() {
 fn resolves_asset_mesh_from_obj_via_service() {
     use std::fs;
 
-    use khora_telemetry::MetricsRegistry;
     use tempfile::tempdir;
 
     use crate::asset::{FileLoader, IndexBuilder, MeshDispatcher};
@@ -407,14 +399,8 @@ fn resolves_asset_mesh_from_obj_via_service() {
     .unwrap();
     let uuid = AssetUUID::new_v5(rel_path);
 
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut service = AssetService::new(
-        &index_bytes,
-        Box::new(FileLoader::new(assets_root)),
-        metrics,
-        None,
-    )
-    .unwrap();
+    let mut service =
+        AssetService::new(&index_bytes, Box::new(FileLoader::new(assets_root)), None).unwrap();
     // The mesh dispatcher has competing impls (gltf vs obj) so it is wired
     // explicitly at the call site rather than via inventory.
     service.register_decoder::<Mesh>(

@@ -45,8 +45,8 @@ impl<'de> de::Deserializer<'de> for &mut Tracer<'_> {
     ///
     /// Serde's internally tagged enums, untagged enums and flattened fields
     /// read so. The trace answers with a unit. The content of an adjacently
-    /// tagged enum's unit variant is read so too, but holds nothing, which a
-    /// positional input answers: it is not written down.
+    /// tagged enum's unit variant is read so too, but holds nothing, which any
+    /// input answers: it is not written down.
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, TraceError> {
         if reads_unit_variant(&visitor) {
             self.read_unit_variant = true;

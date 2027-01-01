@@ -67,10 +67,9 @@ Durable decisions and their rationale. Append when a new structural decision lan
     through `formerly`, removals through `RetiredComponent`; an unknown name fails the load — a removal is
     a decision, and the decision is written down. No payload migrations.
 
-14. **Snapshot is a cache, never the only copy** — `FastestLoad` writes positional bytes bound to every
-    component's schema fingerprint and is refused whole on any mismatch: 9x faster to load, readable only by
-    the build that wrote it. Used for same-build round trips (editor Play/Stop). A component the tracer
-    cannot guard falls back to compact.
+14. **No snapshot encoding** (owner, 2027-01-01; the first decision kept one, `FastestLoad`, as a cache) — nothing
+    shipped wrote it once Play/Stop laid checkpoints in place, and it doubled the paths of every save and load.
+    It loaded 10,000 entities in 20 ms against 81: a faster load is earned on the one path every file takes.
 
 15. **Atomic loads** — read, check and stage everything (reserving ids) before adding anything; commit
     page by page or abandon. A failed load never half-populates a world; every adaptation is reported in a

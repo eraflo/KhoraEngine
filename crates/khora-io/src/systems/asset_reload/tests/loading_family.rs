@@ -569,7 +569,6 @@ fn a_service_handed_over_mid_reload_lands_the_incoming_mesh() {
             crate::trust::Trust::Project,
             crate::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )
     .unwrap();
     {
@@ -632,7 +631,6 @@ fn a_copy_a_replaced_service_served_is_never_shown_once_named_again() {
             crate::trust::Trust::Project,
             crate::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )
     .unwrap();
     {

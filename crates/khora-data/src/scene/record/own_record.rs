@@ -20,7 +20,7 @@
 //! record writer serializes what the newtype wraps again through a writer that
 //! says it is human-readable, and the value answers with its record, as an
 //! [`OwnRecord`]. A record reader reads that record itself and hands the value
-//! its snapshot's form (`reference_form`). Every other format meets a plain
+//! its compact form (`reference_form`). Every other format meets a plain
 //! newtype, and the value writes and reads its own compact form there.
 
 use khora_core::asset::AssetUUID;

@@ -99,12 +99,12 @@ impl Agent for Chooser {
     }
     fn apply(
         &mut self,
-        epoch: Epoch,
+        _epoch: Epoch,
         _envelope: Option<&Envelope>,
         _pin: Option<StrategyId>,
         _allowed: Option<&[StrategyId]>,
     ) {
-        self.place.lock_recovered().lent(epoch);
+        self.place.lock_recovered().lent();
     }
     fn place(&self) -> Arc<Mutex<Place>> {
         Arc::clone(&self.place)

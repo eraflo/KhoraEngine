@@ -94,7 +94,6 @@ mod tests {
 
     use khora_sdk::khora_core::asset::AssetUUID;
     use khora_sdk::khora_data::scene::{SceneRecord, StampRevisions, StampSource};
-    use khora_sdk::MetricsRegistry;
 
     use crate::project_vfs::ProjectVfs;
 
@@ -103,8 +102,7 @@ mod tests {
     fn a_project_reads_its_stamps_through_revisions_emptied_of_the_formers() {
         let root = std::env::temp_dir().join(format!("khora-open-stamps-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets")).expect("the folder");
-        let mut vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        let mut vfs = ProjectVfs::open(root.clone()).expect("the project opens");
         let revisions = Arc::new(StampRevisions::new());
         let [former, own] = [AssetUUID::new_v5("former"), AssetUUID::new_v5("own")];
         let hold = |id| revisions.as_laid(id, || Ok(SceneRecord::default()));

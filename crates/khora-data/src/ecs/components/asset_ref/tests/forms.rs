@@ -42,7 +42,7 @@ fn only_a_made_reference_is_made() {
 }
 
 /// A reference held by a field is saved in the forms the component `AssetRef`
-/// is saved in — record, snapshot, JSON — whatever its form, and reads back
+/// is saved in — record, JSON — whatever its form, and reads back
 /// from each.
 #[test]
 fn a_reference_field_is_saved_in_the_component_forms() {

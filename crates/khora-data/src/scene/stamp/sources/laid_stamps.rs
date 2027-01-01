@@ -38,8 +38,4 @@ impl StampSource for LaidStamps {
     fn stamp_now(&self, id: AssetUUID) -> Result<SceneRecord, String> {
         self.source.stamp_now(id)
     }
-
-    fn restore(&self, stamps: Vec<(AssetUUID, SceneRecord)>) {
-        self.revisions.restore(stamps);
-    }
 }

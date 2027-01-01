@@ -28,7 +28,7 @@ use khora_sdk::khora_data::scene::{
     apply as apply_record, capture_subtree, read_scene_file, write_scene_file, CompactEncoding,
     Identity,
 };
-use khora_sdk::{MetricsRegistry, SceneFile};
+use khora_sdk::SceneFile;
 
 use super::*;
 use crate::ops::stamp_overrides::inspect_stamp;
@@ -106,8 +106,7 @@ fn project(name: &str) -> Project {
     std::fs::create_dir_all(&stamps).expect("the stamp folder");
     let file = write_scene_file(&record, &CompactEncoding).expect("the stamp writes");
     std::fs::write(stamps.join("post.kstamp"), file.to_bytes()).expect("the stamp is written");
-    let vfs =
-        ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new())).expect("the project opens");
+    let vfs = ProjectVfs::open(dir.clone()).expect("the project opens");
     let vfs = Arc::new(Mutex::new(vfs));
     Project {
         root: dir,

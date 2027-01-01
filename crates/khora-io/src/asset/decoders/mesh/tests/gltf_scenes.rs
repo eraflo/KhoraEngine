@@ -32,7 +32,6 @@ use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_data::ecs::{AssetRef, Imprint, Name, Parent, Transform, World};
 use khora_data::scene::record::ReportKind;
 use khora_data::scene::{apply, lay_stamp, read_scene_file, Identity, SceneRecord, StampAsset};
-use khora_telemetry::MetricsRegistry;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -932,7 +931,6 @@ impl Project {
                 crate::trust::Trust::Project,
                 crate::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens");
         Arc::new(Mutex::new(service))

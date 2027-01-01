@@ -20,8 +20,6 @@
 
 use std::path::PathBuf;
 
-use khora_sdk::MetricsRegistry;
-
 use super::*;
 
 /// A project on disk, removed when the test ends.
@@ -41,8 +39,7 @@ fn project(name: &str) -> Project {
     let root = std::env::temp_dir().join(format!("khora-editor-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("assets").join("scenes")).expect("the scenes folder");
-    let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
     Project {
         root,
         vfs: Arc::new(Mutex::new(vfs)),

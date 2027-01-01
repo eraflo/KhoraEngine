@@ -18,11 +18,10 @@ use super::ComponentRegistration;
 
 /// Checks that the saved form of every component of `registrations` traces in full.
 ///
-/// A saved component is read back by the shape its type declares: a snapshot
-/// by position, a record by name. An internally tagged enum, an untagged enum
-/// and a flattened field are read by what the input holds (serde's
-/// `deserialize_any`), which neither answers; a form not traced in full has
-/// no fingerprint to guard a snapshot, so no snapshot keeps it.
+/// A saved component is read back by the shape its type declares. An internally
+/// tagged enum, an untagged enum and a flattened field are read by what the input
+/// holds instead (serde's `deserialize_any`); in a form not traced in full, the
+/// assets and the entities a value names are not all known.
 ///
 /// # Errors
 /// The first component whose saved form does not trace in full, in a message

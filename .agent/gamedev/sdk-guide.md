@@ -321,7 +321,7 @@ let outcome = world.take_save_outcome(ticket);
 - Every load is **atomic**: an error leaves the world as it was; a `LoadReport` lists what was
   adapted. `load_game` is the synchronous form, for `setup`.
 - The save is merged onto the level **as it is now**; keep the level a save names
-  (`SerializationService::new().saved_level(&save)`): a save of another level is refused. `FastestLoad` is written compact for a save.
+  (`SerializationService::new().saved_level(&save)`): a save of another level is refused.
 - The engine names no save folder; the game picks one.
 - A **scene** (`.kscene`) is the whole world: `SerializationService::new().save_world(world.inner_world(), goal)`
   and `replace_world` / `load_world`. A scene linking stamps needs `SerializationService::with_stamps(source)`.

@@ -22,9 +22,8 @@ use khora_data::ecs::{
     BodyMotion, BodyOrigin, Collider, RigidBody, SerializableRigidBody, Simulated,
     SimulatedTransform, Transform, World,
 };
-use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
 use khora_data::scene::{
-    capture_save, capture_world, compose, prepare_game, Identity, NoStamps, SceneRecord,
+    apply, capture_save, capture_world, compose, prepare_game, Identity, NoStamps, SceneRecord,
     TraitColumn,
 };
 
@@ -162,8 +161,8 @@ fn a_body_goes_on_through_a_second_save_and_load() {
     );
 }
 
-/// The marker says what this world's provider was given: no scene, no game save
-/// and no snapshot holds it, or a loaded body would start again.
+/// The marker says what this world's provider was given: no scene and no game
+/// save holds it, or a loaded body would start again.
 #[test]
 fn the_marker_of_a_simulated_body_is_never_saved() {
     let mut rig = Rig::new();
@@ -186,14 +185,10 @@ fn the_marker_of_a_simulated_body_is_never_saved() {
     let of_marker = |column: &TraitColumn| column.component == "Simulated";
     assert!(!sheet.traits.iter().any(of_marker));
 
-    let snapshot =
-        write_snapshot(&rig.world, &khora_data::scene::NoStamps).expect("the world is snapshotted");
-    let mut restored = World::new();
-    prepare_snapshot(&mut restored, snapshot)
-        .unwrap_or_else(|error| panic!("the snapshot is refused: {error}"))
-        .commit(&mut restored, Identity::Keep);
-    assert_eq!(restored.query::<&RigidBody>().count(), 2, "premise");
-    assert_eq!(restored.query::<&Simulated>().count(), 0);
+    let mut loaded = World::new();
+    apply(&mut loaded, &scene, Identity::Keep).expect("the scene loads");
+    assert_eq!(loaded.query::<&RigidBody>().count(), 2, "premise");
+    assert_eq!(loaded.query::<&Simulated>().count(), 0);
 }
 
 /// Without a body, nothing of its simulation is left on the entity, whatever

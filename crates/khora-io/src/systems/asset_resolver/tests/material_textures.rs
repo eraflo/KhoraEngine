@@ -20,7 +20,6 @@ use std::path::Path;
 
 use khora_core::asset::InlineMaterial;
 use khora_core::renderer::api::resource::CpuTexture;
-use khora_telemetry::MetricsRegistry;
 use tempfile::TempDir;
 
 use super::*;
@@ -50,13 +49,8 @@ impl Project {
         ))
         .build_index_bytes()
         .unwrap();
-        let mut service = AssetService::new(
-            &index_bytes,
-            Box::new(FileLoader::new(dir.path())),
-            Arc::new(MetricsRegistry::new()),
-            None,
-        )
-        .unwrap();
+        let mut service =
+            AssetService::new(&index_bytes, Box::new(FileLoader::new(dir.path())), None).unwrap();
         service.register_inventory_decoders();
         let service = Arc::new(Mutex::new(service));
 
@@ -423,7 +417,6 @@ fn project_with_default_decoders(files: &[(&str, Vec<u8>)]) -> Project {
             crate::trust::Trust::Project,
             crate::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )
     .expect("the project opens");
     let service = Arc::new(Mutex::new(service));

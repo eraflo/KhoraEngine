@@ -244,8 +244,7 @@ impl SceneLoadHub {
         game: Option<GameZones>,
     ) -> LoadReport {
         self.zones.forget_all(world);
-        let restore = |stamps| self.revisions.restore(stamps);
-        let report = SerializationService::replace_with(prepared, world, restore);
+        let report = SerializationService::replace_with(prepared, world);
         if let Some(game) = game {
             self.zones.go_on_with(game);
         }

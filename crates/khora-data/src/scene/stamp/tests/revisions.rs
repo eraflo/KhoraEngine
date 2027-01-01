@@ -24,6 +24,18 @@ fn read_as(record: &SceneRecord) -> impl FnOnce() -> Result<SceneRecord, String>
     || Ok(record.clone())
 }
 
+/// Goes back to a moment `revisions` held each of `stamps` as that record.
+pub(super) fn hold_again<'r>(
+    revisions: &StampRevisions,
+    stamps: impl IntoIterator<Item = (AssetUUID, &'r SceneRecord)>,
+) {
+    let then = StampRevisions::new();
+    for (stamp, record) in stamps {
+        then.as_laid(stamp, read_as(record)).expect("read");
+    }
+    revisions.put_back(&then.held_now());
+}
+
 /// The held record, read as one that must not be read again.
 #[track_caller]
 fn held(revisions: &StampRevisions, stamp: AssetUUID) -> SceneRecord {
@@ -143,7 +155,7 @@ fn a_change_makes_the_held_revisions_stale_and_no_other() {
 }
 
 #[test]
-fn restored_stamps_take_the_place_of_the_held_ones_and_are_stale() {
+fn stamps_held_again_take_the_place_of_the_held_ones_and_are_stale() {
     let revisions = StampRevisions::new();
     let [held_before, new, other] = std::array::from_fn(|_| AssetUUID::new());
     for stamp in [held_before, other] {
@@ -151,7 +163,7 @@ fn restored_stamps_take_the_place_of_the_held_ones_and_are_stale() {
     }
     let former = renamed(&a_crate(), 1, "former");
 
-    revisions.restore(vec![(held_before, former.clone()), (new, former.clone())]);
+    hold_again(&revisions, [(held_before, &former), (new, &former)]);
 
     for stamp in [held_before, new] {
         assert_eq!(held(&revisions, stamp), former);
@@ -195,8 +207,8 @@ fn the_generation_moves_when_a_held_revision_gives_way() {
     running.edit(stamp, renamed(&a_crate(), 2, "new lid"));
     running.follow();
     moved("a revision was replaced");
-    revisions.restore(vec![(stamp, a_crate())]);
-    moved("a revision was restored");
+    hold_again(&revisions, [(stamp, &a_crate())]);
+    moved("a revision was held again");
     running.world.despawn_subtree(root);
     running.asks_for_nothing();
     moved("a revision was dropped");
@@ -291,7 +303,7 @@ fn laid_stamps_give_the_held_revision_and_the_file_apart() {
     assert_eq!(stamps.stamp_now(stamp), Ok(newer));
 
     let former = renamed(&a_crate(), 1, "former");
-    stamps.restore(vec![(stamp, former.clone())]);
+    hold_again(&running.revisions, [(stamp, &former)]);
     assert_eq!(stamps.stamp(stamp), Ok(former));
     assert!(running.revisions.is_stale(stamp));
     running.shelf.remove(stamp);
@@ -367,7 +379,7 @@ fn revisions_put_back_are_those_held_then_and_only_the_replaced_are_stale() {
     }
     let then = revisions.held_now();
 
-    revisions.restore(vec![(edited, second.clone())]);
+    hold_again(&revisions, [(edited, &second)]);
     revisions.as_laid(since, read_as(&second)).expect("read");
     assert_eq!(held(&revisions, edited), second, "premise");
     let generation = revisions.generation();

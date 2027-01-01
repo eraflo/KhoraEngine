@@ -26,7 +26,7 @@ use khora_sdk::khora_data::scene::{
     Identity,
 };
 use khora_sdk::prelude::math::Vec3;
-use khora_sdk::{MetricsRegistry, SceneFile};
+use khora_sdk::SceneFile;
 
 use super::super::*;
 use crate::ops::stamp_overrides::inspect_stamp;
@@ -88,8 +88,7 @@ pub(super) fn project(name: &str) -> Project {
     std::fs::create_dir_all(dir.join("assets").join("scenes")).expect("the scene folder");
     let file = write_scene_file(&record, &CompactEncoding).expect("the stamp writes");
     std::fs::write(stamps.join("turret.kstamp"), file.to_bytes()).expect("the stamp is written");
-    let vfs =
-        ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new())).expect("the project opens");
+    let vfs = ProjectVfs::open(dir.clone()).expect("the project opens");
     let vfs = Arc::new(Mutex::new(vfs));
     Project {
         root: dir,
@@ -346,8 +345,7 @@ fn another_imprint_takes_the_applied_value_when_its_scene_is_opened() {
 
     let mut opened = GameWorld::new();
     {
-        let mut pvfs = ProjectVfs::open(project.root.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens again");
+        let mut pvfs = ProjectVfs::open(project.root.clone()).expect("the project opens again");
         assert!(
             crate::scene_io::load_scene_in_project(&mut pvfs, &mut opened, LEVEL),
             "the level opens"

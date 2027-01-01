@@ -83,17 +83,15 @@ staged before the world changes, so a refused file leaves the world as it was.
 ### Encodings and goals
 
 The payload encoding is chosen by a `SerializationGoal`, **not** by file
-extension. There are **three** record encodings and one **snapshot**, each
-identified by a versioned ID:
+extension. There are **three** encodings, each identified by a versioned ID:
 
 | Encoding | `encoding_id` | Payload | Character |
 |---|---|---|---|
 | Compact | `KH_COMPACT_V2` | Binary, page-shaped, column-major; component and field names stored once in symbol and shape tables | Small and fast; the editor's working format. |
 | Text | `KH_TEXT_V2` | Pretty-printed JSON | Human-readable, diffable. |
 | MessagePack | `KH_MSGPACK_V2` | MessagePack, fields by name | Portable; readable by any MessagePack library. |
-| Snapshot | `KH_SNAPSHOT_V1` | Positional, no names; every component listed with its schema fingerprint | The fastest load, readable only by the schema that wrote it. Its payload starts with its layout version, `3`; after the entity list come the stamps its imprints were laid from, each a uuid and a compact scene file. |
 
-`SerializationGoal` (in `khora-core::scene`) has **six** variants. The goal →
+`SerializationGoal` (in `khora-core::scene`) has **five** variants. The goal →
 encoding mapping is made in `SerializationService::save_world`:
 
 | `SerializationGoal` | Encoding |
@@ -102,7 +100,6 @@ encoding mapping is made in `SerializationService::save_world`:
 | `LongTermStability` | Text (`KH_TEXT_V2`) |
 | `SmallestFileSize` | Compact (`KH_COMPACT_V2`) |
 | `EditorInterchange` | Compact (`KH_COMPACT_V2`) |
-| `FastestLoad` | Snapshot (`KH_SNAPSHOT_V1`) |
 | `PortableBinary` | MessagePack (`KH_MSGPACK_V2`) |
 
 ### Text and MessagePack values
@@ -131,102 +128,19 @@ those reads are reported `Widened`. The compact encoding keeps a text decimal as
 such (its own tag, the `f64` after it), so a text file converted to compact
 reads the same.
 
-### Snapshot layout
-
-A snapshot holds values **by position**: no field names, no record tree, nothing to
-match on load. What makes that safe is the **component table** at its head: every
-component the snapshot holds, by name, with the **fingerprint** of its schema — a
-hash of its serde format traced in full (struct and field names, their order, their
-types, every enum variant, nested types). A snapshot is read only if every
-fingerprint equals the running build's; otherwise the whole file is refused, the
-world unchanged, naming the component. A snapshot is a cache of a stable save —
-the editor's Play/Stop state, a shipped build's data — never the only copy of a
-scene.
-
-The fingerprint is only as good as the trace behind it. A type is traced by driving
-its own `Deserialize` with placeholder values, retried until the type accepts one,
-and a type met again inside itself is read once more for its smallest value so the
-trace goes on past it. A component whose schema still cannot be traced in full (a
-field that refuses every placeholder) cannot be guarded: it is never written to a
-snapshot — `FastestLoad` saves such a world as a compact record instead, with a
-warning — and a snapshot naming it is refused.
-
-<div class="kp-figure-frame">
-
-{{#include ../images/persistence/snapshot-vs-record.svg}}
-
-</div>
-
-A component a script declares has no Rust schema to trace. Its table entry carries
-its declaration instead — its domain and each field's name, kind and default — and
-its rows are read back onto the running world's declaration **by name**, as a record
-would be: a hot reload during Play may have given it new fields, and Stop must still
-restore.
-
-Payload: `version: u8` (`2`; layout `1`, Rust components only, still reads); the
-component table — a count, then each name (length, UTF-8), an entry kind and what it
-holds: `0` and the fingerprint (`u64` LE) for a Rust component, `1`, the domain's
-index and the fields (a count, then each name, kind name, Ergon type — its signature,
-empty when unknown — and positional default) for a declared one; the entities' persistent ids; the pages —
-each its components by table index, its rows, then its values column after column,
-each value its length and its positional bytes. A positional value is fields in
-order: varints for counts and integers (signed ones zig-zagged), floats at their
-width, `0`/`1` for a `bool` or an option's presence, a variant index then its
-payload, a map's entries sorted by their bytes (so the same world always writes the
-same snapshot). Entity references are still written as persistent ids and asset
-references as UUIDs, so a snapshot keeps identities exactly as a record does.
-
-The positional form, field by field:
-
-| Value | Bytes |
-|---|---|
-| `bool`, an option's presence | one byte, `0` or `1`, then the value when present |
-| `u8` | the byte itself |
-| other integers | a LEB128 varint; signed ones zig-zagged first |
-| `f32`, `f64` | their bits, little-endian |
-| a string, bytes | a varint length, then the bytes |
-| an entity reference | `0` for an entity outside the record, else `1` and the persistent id as 8 bytes LE |
-| a sequence, a map | a varint count, then the elements; a map's entries sorted by their key's bytes |
-| an enum variant | its index as a varint, then its payload; an adjacently tagged enum the same, its tag then its content, a unit variant's content nothing |
-
-A count may exceed the bytes left by at most 256 elements, written or read, so a
-forged count cannot make the reader allocate past the file. A sequence whose
-length is not known when it is written is refused. Nesting stops at 128 levels on
-write as on read. A value must use its bytes exactly: one byte left over refuses
-it. In the table, a declared component's domain is one byte, its index, and a
-field's Ergon type is empty when it is not known.
-
-### Schema text
-
-A fingerprint is the FNV-1a 64-bit hash of a **schema text**, written with no
-spaces:
-
-| Type | Text |
-|---|---|
-| primitives | `bool`, `i8` … `u64`, `f32`, `f64`, `char`, `string`, `bytes`, `unit` |
-| option, sequence, map, tuple | `option<T>`, `seq<T>`, `map<K,V>`, `tuple(T,U)` |
-| structs | `struct Name`, `struct Name(T,U)`, `struct Name{a:T,b:U}` |
-| enums | `enum Name{A,B(T),C(T,U),D{x:T}}`; a variant with older names, all of them, `enum Name{A,B\|Older(T)}`; an adjacently tagged one each variant's content as one value, `enum Name{A,B(T),C(tuple(T,U))}` |
-| a type met again inside itself | its name alone |
-| a type or a variant's payload the trace could not reach | `?` |
-
-A trace that did not reach every value ends its text with `!incomplete`: its
-component cannot be guarded, as above.
+### Declared field types
 
 A declared field's Ergon type is written as its **signature**: `bool`, `int`,
 `float`, `Duration`, `Angle`, `string`, `Entity`; an asset kind by its
 registered name, `asset<texture>` (every kind, a game's own included; a name no
-registration declares fails the load, naming it); an engine type (`Vec2`, `Vec3`,
-`Vec4`, `Quat`, `Color`); a struct as `Name{field:T,…}`; each followed by any
-number of `?` (optional) and `[]` (array) suffixes — `Mesh?[]` is an array of
-optional meshes. Records, compact declarations and snapshot tables all carry this
-text. A field's **kind**, its storage, is another name beside it: `Bool`, `Int`,
-`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Entity` or `Value`. A field whose script
-gives it a `[Merge(…)]` has a third, `merge`: `Keep`, `Relative` or `Highest`; no other writes it.
-
-On 10 000 entities (a transform and a name each), a snapshot loads in about
-11 ms where the compact record takes about 73 ms
-(`cargo bench -p khora-data --bench data -- "Scene load"`).
+registration declares fails the load, naming it); an engine type (`Vec2`,
+`Vec3`, `Vec4`, `Quat`, `Color`); a struct as `Name{field:T,…}`; each followed
+by any number of `?` (optional) and `[]` (array) suffixes — `Mesh?[]` is an
+array of optional meshes. Records and compact declarations both carry this text.
+A field's **kind**, its storage, is another name beside it: `Bool`, `Int`,
+`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Entity` or `Value`. A field
+whose script gives it a `[Merge(…)]` has a third, `merge`: `Keep`, `Relative` or
+`Highest`; no other writes it.
 
 ### Compact layout
 
@@ -349,8 +263,7 @@ came from. See [Scenes and game saves](../concepts/saves.md).
 In the compact encoding: the layout version and the tables, `level` (a byte for
 whether there is one, then its 16 bytes), `over` (the same), the sheet, the imprints, then
 the outlines: a count, and for each its root, its bearers, a byte for whether it travels, then its name if it does. Text and MessagePack write the same fields by name, the empty
-ones left out. A sheet is never written as a snapshot: asked for `FastestLoad`, it is
-written compactly.
+ones left out.
 
 ### Sheet
 

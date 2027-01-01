@@ -17,18 +17,15 @@
 use std::sync::OnceLock;
 
 use khora_core::asset::{InlineMaterial, Material};
-use serde::{Deserialize, Serialize};
 
 use super::{LocalSourceRegistration, SavedLocalSource};
-use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
-use crate::scene::schema::{fingerprint_of, schema_of, TraceSummary};
+use crate::scene::schema::TraceSummary;
 use crate::scene::{
-    material_from_json, material_from_positional, material_from_record, material_to_json,
-    material_to_positional, material_to_record, materials_schema, materials_stopped_at,
-    materials_unsupported_shape,
+    material_from_json, material_from_record, material_to_json, material_to_record,
+    materials_stopped_at, materials_traced_in_full, materials_unsupported_shape,
 };
 
 /// The field naming the material's registered type.
@@ -36,15 +33,6 @@ const TYPE_NAME: &str = "type_name";
 
 /// The field holding the material itself.
 const MATERIAL: &str = "material";
-
-/// An inline material as a snapshot holds it: its type name and the bytes
-/// its own registration wrote.
-#[derive(Serialize, Deserialize)]
-#[serde(rename = "InlineMaterial")]
-struct InlineSnapshot {
-    type_name: String,
-    material: Vec<u8>,
-}
 
 inventory::submit!(LocalSourceRegistration::of::<
     Box<dyn Material>,
@@ -88,47 +76,14 @@ impl SavedLocalSource<Box<dyn Material>> for InlineMaterial {
         Ok((InlineMaterial::new(material), report))
     }
 
-    fn to_positional(
-        &self,
-        out: &mut Vec<u8>,
-        references: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        let (type_name, material) = material_to_positional(self.material(), references)?;
-        let snapshot = InlineSnapshot {
-            type_name: type_name.to_owned(),
-            material,
-        };
-        to_positional(&snapshot, out, references)
-    }
-
-    fn from_positional(
-        bytes: &[u8],
-        references: &mut dyn ReferenceReader,
-    ) -> Result<Self, RecordError> {
-        let snapshot = from_positional::<InlineSnapshot>(bytes, references)?;
-        material_from_positional(&snapshot.type_name, &snapshot.material, references)
-            .map(InlineMaterial::new)
-    }
-
-    /// Covers every registered material's shape, since an inline one may be
-    /// any of them; traced once, the materials being fixed when the program is linked.
+    /// Says it of every registered material, since an inline one may be any of
+    /// them; traced once, the materials being fixed when the program is linked.
     fn traced() -> &'static TraceSummary {
         static TRACED: OnceLock<TraceSummary> = OnceLock::new();
-        TRACED.get_or_init(|| {
-            let shape = schema_of::<InlineSnapshot>();
-            let (materials, materials_complete) = materials_schema();
-            TraceSummary {
-                fingerprint: fingerprint_of(&format!("{shape};{materials}")),
-                complete: shape.is_complete() && materials_complete,
-                unsupported: shape
-                    .unsupported_shape()
-                    .map(str::to_owned)
-                    .or_else(materials_unsupported_shape),
-                stopped_at: shape
-                    .stopped_at()
-                    .map(str::to_owned)
-                    .or_else(materials_stopped_at),
-            }
+        TRACED.get_or_init(|| TraceSummary {
+            complete: materials_traced_in_full(),
+            unsupported: materials_unsupported_shape(),
+            stopped_at: materials_stopped_at(),
         })
     }
 
@@ -159,21 +114,12 @@ fn field<'a>(payload: &'a Record, name: &str) -> Option<&'a Record> {
 mod tests {
     use super::*;
 
-    /// An inline material's summary covers its own form and every registered
-    /// material: a change to any material's schema refuses an older snapshot.
+    /// An inline material's summary covers every registered material.
     #[test]
     fn an_inline_material_summary_covers_every_registered_material() {
         let summary = <InlineMaterial as SavedLocalSource<Box<dyn Material>>>::traced();
-        let shape = schema_of::<InlineSnapshot>();
-        let (materials, materials_complete) = materials_schema();
 
-        assert_eq!(
-            summary.fingerprint,
-            fingerprint_of(&format!("{shape};{materials}")),
-            "the fingerprint is not that of the inline form and every material"
-        );
-        assert_ne!(summary.fingerprint, shape.fingerprint());
-        assert_eq!(summary.complete, shape.is_complete() && materials_complete);
+        assert_eq!(summary.complete, materials_traced_in_full());
         assert_eq!(summary.unsupported, materials_unsupported_shape());
         assert_eq!(summary.stopped_at, materials_stopped_at());
     }

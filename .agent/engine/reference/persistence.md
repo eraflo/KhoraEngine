@@ -6,20 +6,19 @@ The components they hold: [`ecs-data.md`](./ecs-data.md).
 ## Key files
 - Persistence: `crates/khora-data/src/scene/` — `record/` (`Record`, `LoadReport` in `report.rs`),
   `scene_record.rs` (`SceneRecord`, `PageRecord`, `ImprintRecord`), `capture.rs`, `apply.rs`
-  (`prepare`/`Prepared`/`Identity`), `encoding/`, `snapshot/`, `save.rs` (`SaveRecord`), `stamp/`,
+  (`prepare`/`Prepared`/`Identity`), `encoding/`, `save.rs` (`SaveRecord`), `stamp/`,
   `file.rs` (`SceneFileReadError`), `retired.rs`.
 - Identity: `crates/khora-core/src/ecs/persistent_id.rs` (`PersistentId`).
 - Service: `crates/khora-io/src/serialization.rs` (`SerializationService`); stamp sources `asset_stamps.rs` (`AssetStamps`), `reader_stamps.rs`.
 
 ## Hard rules
 - Save and load scenes as **records** through `SerializationService` (`khora-io/src/serialization.rs`): components by registered name, fields by name, entities by `PersistentId`, page-shaped. The `SerializationGoal` picks the encoding; it never changes what is saved. Never save raw page memory; never write a payload migration.
-  - `FastestLoad` is the exception that proves it: a positional **snapshot** (`KH_SNAPSHOT_V1`) bound to every Rust component's schema fingerprint, refused whole on any mismatch. It is a same-build cache — **never a project's only copy**. The editor's Play and Stop use none: they lay a checkpoint. A script-declared component is snapshotted with its fields and restored onto the live declaration by name (a hot reload during Play may have relaid it out).
   - Loads are **atomic**: `prepare` reads, checks and reserves every id; `Prepared::commit` adds; `Prepared::abandon` gives the ids back. A failed load leaves the world exactly as it was. What a load adapted is returned as a `LoadReport` (`ReportKind`: `Defaulted`, `Dropped`, `Renamed`, `Widened`, `Retired`, `NotSaved`, `DeadReference`, `RemovedFromScene`, `Unusable`, `NotLoaded`, `BothChanged`, `MergeRefused`, `WrittenWhole`, `Directed`, `DirectiveUnmet`) — surface it, don't swallow it.
-  - A save says what it left out the same way: a value only the session holds (`AssetRef::Made`, a mesh or material made in code, at any depth of a component: it tells the record writer, `ReferenceWriter::write_session_only`) is never written to a scene, a game save or a stamp; each has a `_reporting` form returning those entries (`NotSaved`), which the caller surfaces (the editor: `ProblemSource::Save`). A file holding such a value anyway loads without it, reported `Dropped`; only the snapshot keeps it.
+  - A save says what it left out the same way: a value only the session holds (`AssetRef::Made`, a mesh or material made in code, at any depth of a component: it tells the record writer, `ReferenceWriter::write_session_only`) is never written to a scene, a game save or a stamp; each has a `_reporting` form returning those entries (`NotSaved`), which the caller surfaces (the editor: `ProblemSource::Save`). A file holding such a value anyway loads without it, reported `Dropped`.
   - A running world's stamps are read through its revisions (`LaidStamps`, `khora-data/src/scene/stamp/`): the one each
     imprint was laid from, not the file as it stands. A raw `StampSource` is for setup, tests and scratch worlds.
   - A load can be **prepared off the frame** without the `World`: `prepare_with(&LoadCatalog, ReservationHold, &record)`
-    (and `prepare_snapshot_with`, `prepare_game_with`). `World::load_catalog()` is what a prepare reads of the world;
+    (and `prepare_game_with`). `World::load_catalog()` is what a prepare reads of the world;
     its generation moves when a component is registered, declared, relaid out, moved or given another provenance.
     `World::hold_reservations()` holds the reserved ids across frames until `commit` or until the hold is dropped.
     A load committed after its world's components changed is prepared again against them; one committed into
@@ -72,96 +71,93 @@ A game save additionally keeps `resumable` components; `resumable = path` names 
 | `HumanReadableDebug`, `LongTermStability` | pretty JSON (`TextEncoding`) | `KH_TEXT_V2` |
 | `EditorInterchange`, `SmallestFileSize` | compact binary, names once (`CompactEncoding`) | `KH_COMPACT_V2` |
 | `PortableBinary` | MessagePack with names (`MsgPackEncoding`) | `KH_MSGPACK_V2` |
-| `FastestLoad` | positional snapshot (`snapshot/`) | `KH_SNAPSHOT_V1` |
 
 **Asset references** (`AssetRef<A>`, `khora-data/src/ecs/components/asset_ref/`): one generic codec
 (`saved.rs`), registered per kind by `register_asset_ref!` (`registered.rs`) under the short name
-(`AssetRef<Mesh>`). Forms: `Asset(uuid)`, `Made(uuid)` (session-only: saves leave it out, loads drop
-it), or the local source's variant (`Procedural`, `Inline`; the saved forms are `SavedLocalSource`,
+(`AssetRef<Mesh>`). Forms: `Asset(uuid)`, `Made(uuid)` (session-only: saves leave it out, loads drop it), or
+the local source's variant (`Procedural`, `Inline`; the saved forms are `SavedLocalSource`,
 `khora-data/src/assets/`), whose uuid is derived from its content on load, never written. A kind with
-`NoLocalSource` (`SavedLocalSource::HAS_VALUES` false) has no local form and no registration: its
-snapshot enum has two variants, and a local form is refused. A field of a derived component holding one (`Option<AssetRef<…>>`,
-`Vec<…>`) is saved by the same codec through `AssetRef`'s serde impls: JSON for a human-readable format,
-else a newtype named `khora.OwnRecord` (`scene/record/own_record.rs`) — the record writer asks the value
-for its whole record (an image); the record reader decodes it itself (`scene/record/reference_form.rs`):
-`Asset`/`Made` carry a uuid, any other variant is looked up by (kind, variant) in the immutable
-`LocalSourceRegistration` inventory (`assets/local_source_registration.rs`, one per `SavedLocalSource`
-with values, submitted beside it; the SDK boot refuses two under one kind and variant via
-`check_local_sources`); the record reader learns the kind when the reference reads its kind-named enum
-(`scene/record/own_form.rs`, `OwnForm`), and the registration's `read` returns the source's
-positional bytes and its load reports. The reader notes the reports on its own watcher at the field's
-path (`material.Inline.material.specular`) and hands the value the snapshot form. A variant no
-registration names is handed over undecoded (`Record::Newtype` named `LOCAL_RECORD_NAME`,
-`khora.LocalSourceRecord`, which the reader's `deserialize_seq` presents as a newtype): the reference's
-`LocalSeed` reads it with `A::LocalSource::from_payload` and refuses a read that adapted something (no
-channel carries reports back to the reader). Every other format (snapshot, schema trace) reads the
-positional form: an enum named for the kind (`A::KIND.name()`), variants `Asset`, `Made` and, when the
-kind has a local source, its variant; the local payload is `LocalForm`, its bytes computed only when written (a serializer saying it
-is human-readable there gets the uuid's sixteen bytes: the reference collector). The trace finds the
-local schema through the registration its kind and third variant name and shows
-`struct khora.OwnRecord<kind#local-fingerprint>`; with no registration it still names the kind
-(`names_assets`) and is incomplete. A human-readable deserializer (the inspector's JSON) reads the JSON
-form (`serde_json::Value`, then `reference_from_json`). No thread-local, no global mutable state.
+`NoLocalSource` (`SavedLocalSource::HAS_VALUES` false) has no local form and no registration: its compact
+form has two variants, and a local form is refused. A field of a derived component holding one
+(`Option<AssetRef<…>>`, `Vec<…>`) is saved by the same codec through `AssetRef`'s serde impls: JSON for a
+human-readable format, else a newtype named `khora.OwnRecord` (`scene/record/own_record.rs`) — the record
+writer asks the value for its whole record (an image); the record reader decodes it itself
+(`scene/record/reference_form.rs`): `Asset`/`Made` carry a uuid, any other variant is looked up by (kind,
+variant) in the immutable `LocalSourceRegistration` inventory (`assets/local_source_registration.rs`, one
+per `SavedLocalSource` with values, submitted beside it; the SDK boot refuses two under one kind and variant
+via `check_local_sources`); the record reader learns the kind when the reference reads its kind-named enum
+(`scene/record/own_form.rs`, `OwnForm`), and the registration's `read` returns the source's bytes (its
+record in MessagePack) and its load reports. The reader notes the reports on its own watcher at the field's
+path (`material.Inline.material.specular`) and hands the value the compact form. A variant no registration
+names is handed over undecoded (`Record::Newtype` named `LOCAL_RECORD_NAME`, `khora.LocalSourceRecord`,
+which the reader's `deserialize_seq` presents as a newtype): the reference's `LocalSeed` reads it with
+`A::LocalSource::from_payload` and refuses a read that adapted something (no channel carries reports back to
+the reader). Every other format (the reference collector, the schema trace) meets the compact form: an enum
+named for the kind (`A::KIND.name()`), variants `Asset`, `Made` and, when the kind has a local source, its
+variant; the local payload is `LocalForm`, its bytes computed only when written (a serializer saying it is
+human-readable there gets the uuid's sixteen bytes: the reference collector). The trace finds the local
+schema through the registration its kind and third variant name and shows `struct khora.OwnRecord<kind>(…)`;
+with no registration it still names the kind (`names_assets`) and is incomplete. A human-readable
+deserializer (the inspector's JSON) reads the JSON form (`serde_json::Value`, then `reference_from_json`).
+No thread-local, no global mutable state.
 
 **Shapes a saved value cannot hold.** Internally tagged enums (`#[serde(tag)]`), untagged enums,
-`#[serde(flatten)]` and an adjacently tagged enum's struct variants, at any depth of a saved value's
-form (a component, a material, a local source), are read by `deserialize_any`: serde
-buffers them as `Content`, whose private serializers claim human-readable and drop newtype names, and
-a positional snapshot cannot answer them. The schema tracer writes the first one down
-(`TraceSummary::unsupported`, `Schema::unsupported_shape`; detected by the visitor's `expecting`: an
-internally tagged enum, a struct read as a map, any other `deserialize_any`), and such a trace is
-incomplete. The three registrations carry one `TraceSummary` each, traced once (`ComponentRegistration::traced`
-through `Traced::summary`, `MaterialRegistration::traced`, `LocalSourceRegistration::traced` from
-`SavedLocalSource::traced`; an inline material's covers every registered material). The rule is wider: **every saved value
-must trace complete**, or the SDK boot refuses it (`check_component_shapes`, `check_material_shapes`,
-`check_local_source_shapes`, in `EngineBootstrap::finish` beside `check_local_sources`). A value whose
-trace is incomplete has no fingerprint to guard a snapshot, so a snapshot could never keep it. A trace
-also stops at a field whose type refuses every placeholder (a validating `Deserialize`), and never
-sees a shape past it; the tracer names that field (`Schema::stopped_at`, `TraceSummary::stopped_at`,
-recorded where the placeholders ran out). The refusal names the
-value and the shape, or else says its saved form could not be traced in full and names the field
-where it stopped when known (`TraceSummary::refusal`, the one home of both sentences); the gates in
-sdk `tests/it/saved_shapes.rs` check every linked registration traces complete. A struct reading a
-field under older names (`formerly`) lists them beside the current ones, so a field named past one
-with older names is named by its position in that list.
-Externally and adjacently tagged enums are read by their declared shape. The tracer reads an
-adjacently tagged enum (visitor expecting `adjacently tagged enum …`, two fields) as a map: its tag
-through `deserialize_enum`, which names the variants, so it is traced as an enum of the same variants,
-`Container::Enum`, the content of each variant its payload. Which variant an older name is of is asked by name, a run each
-(`Tracer::identify`), and written `Current|Older`. A unit variant's content is read by
-`deserialize_any` expecting `unit variant …`; the writer writes none, so the tracer and the positional
-reader answer a unit (`schema::reads_unit_variant`). A value read through the tracer's
-`deserialize_identifier` leaves the trace incomplete: an identifier does not say its choices.
+`#[serde(flatten)]` and an adjacently tagged enum's struct variants, at any depth of a saved value's form (a
+component, a material, a local source), are read by `deserialize_any`: serde buffers them as `Content`,
+whose private serializers claim human-readable and drop newtype names. The schema tracer writes the first
+one down (`TraceSummary::unsupported`, `Schema::unsupported_shape`; detected by the visitor's `expecting`:
+an internally tagged enum, a struct read as a map, any other `deserialize_any`), and such a trace is
+incomplete. The three registrations carry one `TraceSummary` each, traced once
+(`ComponentRegistration::traced` through `Traced::summary`, `MaterialRegistration::traced`,
+`LocalSourceRegistration::traced` from `SavedLocalSource::traced`; an inline material's covers every
+registered material). The rule is wider: **every saved value must trace complete**, or the SDK boot refuses
+it (`check_component_shapes`, `check_material_shapes`, `check_local_source_shapes`, in
+`EngineBootstrap::finish` beside `check_local_sources`). In a trace left incomplete, the assets and entities
+the value names are not all known. A trace also stops at a field whose type refuses every placeholder (a
+validating `Deserialize`), and never sees a shape past it; the tracer names that field
+(`Schema::stopped_at`, `TraceSummary::stopped_at`, recorded where the placeholders ran out). The refusal
+names the value and the shape, or else says its saved form could not be traced in full and names the field
+where it stopped when known (`TraceSummary::refusal`, the one home of both sentences); the gates in sdk
+`tests/it/saved_shapes.rs` check every linked registration traces complete. A struct reading a field under
+older names (`formerly`) lists them beside the current ones, so a field named past one with older names is
+named by its position in that list. Externally and adjacently tagged enums are read by their declared shape.
+The tracer reads an adjacently tagged enum (visitor expecting `adjacently tagged enum …`, two fields) as a
+map: its tag through `deserialize_enum`, which names the variants, so it is traced as an enum of the same
+variants, `Container::Enum`, the content of each variant its payload. Which variant an older name is of is
+asked by name, a run each (`Tracer::identify`), and written `Current|Older`. A unit variant's content is
+read by `deserialize_any` expecting `unit variant …`; the writer writes none, so the tracer answers a unit
+(`schema::reads_unit_variant`). A value read through the tracer's `deserialize_identifier` leaves the trace
+incomplete: an identifier does not say its choices.
 
 **Session-only.** A `Made` reference, at any depth, tells the record writer (`ReferenceWriter::
 write_session_only`, via the `khora.SessionOnly` newtype for a field) and reader
 (`ReferenceReader::read_session_only`; `resolve` writes the value again, which meets it). A capture
 (`LeftOut`) drops the component and reports `NotSaved`; a load (`SessionOnlyRead::Refused`) drops it,
-`Dropped`; a snapshot keeps it. No registration field: one mechanism.
+`Dropped`. No registration field: one mechanism.
 
-**Holders of references.** References are listed through serde, the path a save writes by, so listing
-and saving agree by construction: `AssetReferences` is a blanket impl for every `T: Serialize` that runs
-`ReferenceCollector` (`assets/references/reference_collector/`), a `serde::Serializer` that writes
-nothing and is not human-readable. It enters only the `khora.OwnRecord` newtype; inside, the kind-named
-snapshot enum gives the kind (`AssetKind::named`) and the variant the form; `Asset`/`Made` hand their
-uuid's bytes, a local form is asked for its identity by a payload serializer that says it is
-human-readable (`LocalForm`). No allocation, no local source written; every serde shape is walked
-(structs, externally and adjacently tagged enums, tuples, maps, `Cow`, foreign types; a component
-holding a shape read by `deserialize_any` is refused at boot); `collect_str` never
-formats. `#[derive(Component)]` gives every component `Serialize` (a borrowed `SavedView` of the mirror's
-fields, renamed to the component) and `Deserialize` (through the mirror), so a component derives no serde
-of its own and a skipped field names nothing; it submits an `AssetReferenceRegistration::component::<T>`
-for every component it saves, `names_assets` from the mirror's trace (`traced_once`). A holder is a
-resource or a component whose `names_assets()` is true (`AssetReferenceRegistration::holders`,
-`holds_references`). The trace traces every variant of every enum, one inside a variant of another
-included (a traced variant leading to an enum with a variant left is chosen again): it retries a variant
-whose payload refused a placeholder, sets aside one that refused every placeholder or recursed without
-end, and is complete only when every variant was traced. A field applied alone to a stamp (`StampApply::Field`) is refused
-only when what it writes holds a `Made` (read back through the component's registration); a whole
-component keeps the component rule. Each `AssetRef<A>` component is a holder (`register_asset_ref!`); a
-resource registers `AssetReferenceRegistration::resource::<T>` (`EnvironmentMap`, `Serialize`).
-Declared components: `declared_references`. Gate check: `tests/scene_records/reference_holders.rs` —
-every component whose `names_assets()` is true is among the holders.
+**Holders of references.** References are listed through serde, the path a save writes by, so listing and
+saving agree by construction: `AssetReferences` is a blanket impl for every `T: Serialize` that runs
+`ReferenceCollector` (`assets/references/reference_collector/`), a `serde::Serializer` that writes nothing
+and is not human-readable. It enters only the `khora.OwnRecord` newtype; inside, the kind-named enum gives
+the kind (`AssetKind::named`) and the variant the form; `Asset`/`Made` hand their uuid's bytes, a local form
+is asked for its identity by a payload serializer that says it is human-readable (`LocalForm`). No
+allocation, no local source written; every serde shape is walked (structs, externally and adjacently tagged
+enums, tuples, maps, `Cow`, foreign types; a component holding a shape read by `deserialize_any` is refused
+at boot); `collect_str` never formats. `#[derive(Component)]` gives every component `Serialize` (a borrowed
+`SavedView` of the mirror's fields, renamed to the component) and `Deserialize` (through the mirror), so a
+component derives no serde of its own and a skipped field names nothing; it submits an
+`AssetReferenceRegistration::component::<T>` for every component it saves, `names_assets` from the mirror's
+trace (`traced_once`). A holder is a resource or a component whose `names_assets()` is true
+(`AssetReferenceRegistration::holders`, `holds_references`). The trace traces every variant of every enum,
+one inside a variant of another included (a traced variant leading to an enum with a variant left is chosen
+again): it retries a variant whose payload refused a placeholder, sets aside one that refused every
+placeholder or recursed without end, and is complete only when every variant was traced. A field applied
+alone to a stamp (`StampApply::Field`) is refused only when what it writes holds a `Made` (read back through
+the component's registration); a whole component keeps the component rule. Each `AssetRef<A>` component is a
+holder (`register_asset_ref!`); a resource registers `AssetReferenceRegistration::resource::<T>`
+(`EnvironmentMap`, `Serialize`). Declared components: `declared_references`. Gate check:
+`tests/scene_records/reference_holders.rs` — every component whose `names_assets()` is true is among the
+holders.
 
 **Photo.** `World::photo()` (`ecs/world/photo.rs`) is a read-only `World` (`WorldPhoto: Deref<Target = World>`, `Send + Sync`)
 holding the world as it was: each `PageColumn` (`ecs/page_column.rs`) is the page's own or shared until written, the entity slots and
@@ -213,12 +209,6 @@ work): a component whose type can name an entity is read by it, whatever its pro
 or in a `no_serializable` component is not seen, and dies with its zone. `entity_with_id` and `persistent_id` answer for the living alone: code that writes a reference down asks `World::identity_even_asleep`, or drops the name of a sleeper.
 
 A load filed with the hub is let go of its source off the frame (`Prepared::without_source`): refused at the boundary, it is prepared again from its request.
-
-**Snapshot.** Positional, no names; every component listed with its schema fingerprint (`traced().summary.fingerprint`, the
-traced serde format of its mirror). Any fingerprint mismatch refuses the file whole. A component whose
-`traced().summary.complete` is false cannot be snapshotted: `save_world` warns and writes `KH_COMPACT_V2` instead.
-A game save asking for `FastestLoad` is written compact. The snapshot is a same-build cache, never a project's
-only copy; the editor's Play and Stop lay a checkpoint instead.
 
 **Format version.** `SCENE_FORMAT_VERSION` is 3 (`khora-core/src/scene/format.rs`); the compact layout is 4, the only one read. Older files fail with
 `SceneFileReadError::OldFormat` — the v1 readers were removed after a one-time upgrade (commit `2daeeb9`).
@@ -298,7 +288,7 @@ from each other, `sheet/reading.rs`). A value is compared in one form whatever i
 
 **Stamp links** (`stamp/`). An imprint root carries `Imprint { stamp: AssetUUID }`
 (`ToolAuthored`); members are keyed `within(root, inner)` and carry `Member { root, slot }`, written by the
-expansion (`tie_to`), left out of scenes and stamps, kept by a snapshot: `imprint_of(world, entity)` reads no stamp.
+expansion (`tie_to`), left out of scenes and stamps: `imprint_of(world, entity)` reads no stamp.
 `detach_imprint` takes both off an outermost imprint. A record keeps an imprint as an
 `ImprintRecord { root, stamp, sheet: Sheet }` — `collapse` on save, `expand` on load (the stamp as
 the source gives it, then the sheet on top). Its `orders` are of the whole scene (`stamp/siblings.rs`), restored once for all
@@ -323,8 +313,7 @@ together take that whole path (`follow/whole.rs`). An imprint whose stamps are n
 left alone until a save links it again; one inside it follows by itself. What could not follow is `ProblemSource::Imprints`,
 tried again at the next change or reindex. A stamp is read, never served by the asset service: `take_changed_stamps`
 maps a changed file, a lost announcement or a reindex to the stamps held. A scene load leases the revisions'
-generation with the catalogue's: one read before a follow is filed again. A snapshot (layout 3) carries the revisions its
-imprints stand on (`Prepared::take_stamps`); a replace restores them, stale, and the follow brings them on.
+generation with the catalogue's: one read before a follow is filed again.
 
 **Inspector overrides** (apply / revert). Data side: `stamp/overrides.rs` (`imprint_of`, `stamp_world`,
 `apply_to_stamp`, `StampApply`). Editor side: `khora-editor/src/ops/stamp_overrides/mod.rs`

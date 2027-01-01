@@ -15,20 +15,18 @@
 //! [`AssetRef`], the one reference to an asset of a kind.
 
 mod asset_ref_component;
+mod compact_form;
 mod no_entities;
+mod read_form;
 mod registered;
 mod saved;
-mod snapshot;
-mod snapshot_form;
 
 pub use asset_ref_component::{component_of, AssetRefComponent};
 
 /// The saved forms `register_asset_ref!` registers a reference with, for its expansion in any crate.
 #[doc(hidden)]
 pub mod __forms {
-    pub use super::saved::{
-        check, from_json, remove, stage, stage_snapshot, to_json, to_record, to_snapshot,
-    };
+    pub use super::saved::{check, from_json, remove, stage, to_json, to_record};
 }
 
 use khora_core::asset::{Asset, AssetUUID, LocalSource};
@@ -42,8 +40,7 @@ pub enum AssetRef<A: Asset> {
     Local(A::LocalSource),
     /// A value made in code, whose only copy is the asset store's entry under this uuid.
     ///
-    /// A scene or a game save leaves it out and reports it not saved; a
-    /// snapshot, read back in the same session, keeps it.
+    /// A scene or a game save leaves it out and reports it not saved.
     Made(AssetUUID),
 }
 

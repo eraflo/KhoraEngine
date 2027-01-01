@@ -48,7 +48,7 @@ fn a_repeated_import_is_listed_once() {
 
 #[test]
 fn a_module_with_no_imports_is_a_leaf() {
-    assert!(decode("fn void Main() { }").is_leaf());
+    assert!(decode("fn void Main() { }").imports.is_empty());
 }
 
 /// **Why it parses rather than searching for the word.** A dependency graph
@@ -56,7 +56,7 @@ fn a_module_with_no_imports_is_a_leaf() {
 #[test]
 fn the_word_import_in_a_string_is_not_an_import() {
     let module = decode(r#"fn void Main() { Log("import \"ghost.erg\";"); }"#);
-    assert!(module.is_leaf(), "got {:?}", module.imports);
+    assert!(module.imports.is_empty(), "got {:?}", module.imports);
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn the_word_import_in_a_comment_is_not_an_import() {
         r#"// import "ghost.erg";
            fn void Main() { }"#,
     );
-    assert!(module.is_leaf(), "got {:?}", module.imports);
+    assert!(module.imports.is_empty(), "got {:?}", module.imports);
 }
 
 /// **A syntax error still decodes**, so the editor can report it against

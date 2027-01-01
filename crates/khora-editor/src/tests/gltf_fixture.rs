@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::AssetEntry;
 use khora_sdk::khora_core::asset::AssetUUID;
-use khora_sdk::MetricsRegistry;
 
 use crate::project_vfs::ProjectVfs;
 
@@ -117,8 +116,7 @@ impl GltfProject {
             std::fs::write(&path, contents).expect("the asset is written");
         }
         std::fs::create_dir_all(root.join("assets")).expect("the assets folder");
-        let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
         Self {
             root,
             vfs: Arc::new(Mutex::new(vfs)),

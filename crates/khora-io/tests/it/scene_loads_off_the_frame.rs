@@ -578,9 +578,9 @@ fn a_cancelled_load_lands_nothing_and_files_no_outcome() {
 }
 
 /// **Repeated replaces prepared off the frame keep the store bounded** —
-/// the editor's Stop, again and again, each restoring the snapshot taken at
-/// Play: each load is held the slots the previous one freed, so twenty
-/// cycles of 32 entities stay within about two worlds' worth of slots.
+/// one scene opened again and again: each load is held the slots the previous
+/// one freed, so twenty cycles of 32 entities stay within about two worlds'
+/// worth of slots.
 #[test]
 fn repeated_replaces_prepared_off_the_frame_keep_the_store_bounded() {
     const N: usize = 32;
@@ -588,12 +588,12 @@ fn repeated_replaces_prepared_off_the_frame_keep_the_store_bounded() {
     for i in 0..N {
         engine.spawn_named(&format!("e{i}"));
     }
-    let snapshot = save(&engine.world, SerializationGoal::FastestLoad);
+    let scene = save(&engine.world, SerializationGoal::EditorInterchange);
     let hub = engine.hub();
 
     let mut highest = 0;
     for round in 0..20 {
-        let ticket = engine.file(LoadKind::Replace(bytes(&snapshot)));
+        let ticket = engine.file(LoadKind::Replace(bytes(&scene)));
         engine.settle();
         assert_ok(hub.take_outcome(ticket), &format!("round {round}"));
         assert_eq!(engine.world.entity_count(), N, "round {round}");
@@ -688,10 +688,9 @@ fn a_load_prepared_again_lands_even_when_the_backlog_is_full() {
     );
 }
 
-/// **Repeated replaces prepared again keep the store bounded.** The
-/// editor's Stop, again and again, each restore in flight while the world's
-/// declarations change — a script declaring a component while the restore is prepared:
-/// each is prepared again, and twenty cycles of 64 entities still stay
+/// **Repeated replaces prepared again keep the store bounded.** One scene
+/// opened again and again, each load in flight while the world's declarations
+/// change — a script declaring a component while it is prepared: each is prepared again, and twenty cycles of 64 entities still stay
 /// within about two worlds' worth of slots.
 #[test]
 fn repeated_replaces_prepared_again_keep_the_store_bounded() {
@@ -700,12 +699,12 @@ fn repeated_replaces_prepared_again_keep_the_store_bounded() {
     for i in 0..N {
         engine.spawn_named(&format!("e{i}"));
     }
-    let snapshot = save(&engine.world, SerializationGoal::FastestLoad);
+    let scene = save(&engine.world, SerializationGoal::EditorInterchange);
     let hub = engine.hub();
 
     let mut highest = 0;
     for round in 0..20 {
-        let ticket = engine.file(LoadKind::Replace(bytes(&snapshot)));
+        let ticket = engine.file(LoadKind::Replace(bytes(&scene)));
         let (staging, _) = engine.prepare_filed();
         // A component declared in flight, another each round.
         engine

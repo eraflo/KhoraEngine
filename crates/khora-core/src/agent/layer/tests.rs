@@ -303,8 +303,8 @@ fn the_old_layer_is_kept_three_epochs_then_released() {
     );
     let _ = frame(&mut place);
 
-    place.lent(Epoch(2));
-    place.lent(Epoch(3));
+    place.lent();
+    place.lent();
     let _ = frame(&mut place);
     assert_eq!(
         place.kept(),
@@ -312,7 +312,7 @@ fn the_old_layer_is_kept_three_epochs_then_released() {
         "two allocations later, one epoch is left"
     );
 
-    place.lent(Epoch(4));
+    place.lent();
     let _ = frame(&mut place);
 
     assert!(place.kept().is_empty(), "{:?}", place.kept());
@@ -496,7 +496,7 @@ fn lending_an_allocation_wakes_the_agent() {
     let mut place = Place::new(AGENT);
     let _ = place.take_wakes();
 
-    place.lent(Epoch(2));
+    place.lent();
     place.raise(Wake::InputRefused(Reason::Missing));
 
     assert_eq!(

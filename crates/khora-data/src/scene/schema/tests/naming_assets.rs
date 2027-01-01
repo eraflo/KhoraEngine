@@ -64,10 +64,9 @@ mod references {
     }
 }
 
-/// A reference's schema names its kind and its local source's schema: the
-/// fingerprint follows the local source's positional form.
+/// A reference's schema names its kind, and is complete with its local source's.
 #[test]
-fn a_reference_names_its_kind_and_local_source_in_its_schema() {
+fn a_reference_names_its_kind_in_its_schema() {
     use khora_core::asset::ProceduralMesh;
     use khora_core::renderer::api::gpu_scene::Mesh;
 
@@ -77,12 +76,7 @@ fn a_reference_names_its_kind_and_local_source_in_its_schema() {
     let schema = schema_of::<AssetRef<Mesh>>();
     let local = <ProceduralMesh as SavedLocalSource<Mesh>>::traced();
     assert!(schema.is_complete() && local.complete, "{schema}");
-    assert!(
-        schema
-            .to_string()
-            .contains(&format!("<mesh#{:016x}>", local.fingerprint)),
-        "{schema}"
-    );
+    assert!(schema.to_string().contains("<mesh>"), "{schema}");
     assert!(schema.names_assets());
 }
 
@@ -93,7 +87,7 @@ fn a_type_holding_a_reference_at_any_depth_names_assets() {
     let kit = schema_of::<references::Kit>();
     assert!(kit.is_complete(), "{kit}");
     assert!(kit.names_assets(), "{kit}");
-    assert!(kit.to_string().contains("<font#"), "{kit}");
+    assert!(kit.to_string().contains("<font>"), "{kit}");
     assert!(!schema_of::<Pinned>().names_assets());
 }
 
@@ -183,8 +177,8 @@ mod script_assets {
 /// **A script asset's kind traces as a string wherever it sits** — in an
 /// option, in each kind of enum variant, in a list, in a script value and a
 /// frozen machine — and the trace is
-/// complete: no registered kind's name is written into the schema, so its
-/// fingerprint does not follow which kinds a build registers.
+/// complete: no registered kind's name is written into the schema, which does
+/// not follow which kinds a build registers.
 #[test]
 fn a_script_assets_kind_traces_as_a_string_wherever_it_sits() {
     use khora_core::asset::AssetKind;
@@ -208,7 +202,6 @@ fn a_script_assets_kind_traces_as_a_string_wherever_it_sits() {
     assert_eq!(
         one.to_string(),
         "struct khora.ScriptAsset(struct khora.ScriptAssetFields{uuid:struct khora.AssetUUID(bytes),\
-         kind:string,form:enum ReferenceForm{Asset,Local,Made}})",
-        "the canonical text a snapshot's fingerprint hashes"
+         kind:string,form:enum ReferenceForm{Asset,Local,Made}})"
     );
 }

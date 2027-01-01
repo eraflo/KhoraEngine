@@ -336,14 +336,14 @@ fn merge_named(name: &str) -> Option<MergeRule> {
         .map(|(rule, _)| *rule)
 }
 
-pub(crate) fn kind_name(kind: FieldKind) -> &'static str {
+fn kind_name(kind: FieldKind) -> &'static str {
     KINDS
         .iter()
         .find(|(known, _)| *known == kind)
         .map_or("Value", |(_, name)| name)
 }
 
-pub(crate) fn kind_named(name: &str) -> Option<FieldKind> {
+fn kind_named(name: &str) -> Option<FieldKind> {
     KINDS
         .iter()
         .find(|(_, known)| *known == name)
@@ -440,8 +440,7 @@ pub(crate) struct DeclaredLoad {
     pub(crate) key: ComponentKey,
     /// The fields rows are built with, as the load plans them.
     layout: Arc<PackedLayout>,
-    /// The file's fields, in its declaration's order: what a snapshot's
-    /// positional row holds.
+    /// The file's fields, in its declaration's order.
     file_fields: Vec<String>,
     /// Per field of the file, in the same order, the Ergon type the file gives
     /// it, where known: what each value is read from.
@@ -487,13 +486,6 @@ impl DeclaredLoad {
             _ => return Err(RecordError("not a component's fields".to_owned())),
         }
         Ok(self.staged(values))
-    }
-
-    /// Stages one row of the component from its fields' values, in the file's
-    /// declaration order — what a snapshot holds.
-    pub(crate) fn stage_values(&self, values: Vec<ScriptValue>) -> StagedComponent {
-        let named = self.file_fields.iter().cloned().zip(values).collect();
-        self.staged(named)
     }
 
     /// Reads a row of `values` by field name onto the planned fields, with what it adapted.
@@ -598,7 +590,7 @@ pub(crate) fn plan(world: &LoadCatalog, declared: &DeclaredRecord) -> Result<Dec
 /// # Errors
 ///
 /// When its name is a Rust component's.
-pub(crate) fn plan_fields(
+fn plan_fields(
     world: &LoadCatalog,
     name: &str,
     file_domain: SemanticDomain,
@@ -670,12 +662,6 @@ impl ReferenceWriter for Outside {
     fn write_entity(&mut self, _: EntityId) -> EntityRef {
         EntityRef::Outside
     }
-}
-
-/// Reads every entity as [`NO_ENTITY`]: what a default naming an entity is
-/// read as wherever a file holds one.
-pub(crate) fn nowhere() -> impl ReferenceReader {
-    Nowhere
 }
 
 /// Reads every entity as [`NO_ENTITY`] — read before any world is touched,

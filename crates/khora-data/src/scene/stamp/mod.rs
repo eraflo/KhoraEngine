@@ -59,7 +59,6 @@ pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
 pub use held_stamps::HeldStamps;
 pub(super) use lacking::{is_there, lacking, members_of, missing_among, with_nested};
 pub use laying::{lay_stamp, lay_stamp_at};
-pub(super) use membership::laid_in;
 pub use membership::{detach_imprint, imprint_of};
 pub use overrides::{apply_to_stamp, apply_to_stamp_reporting, stamp_world, ImprintOf, StampApply};
 use rekey::{members, moved};
@@ -108,13 +107,6 @@ pub trait StampSource {
     fn is_left_out(&self, id: AssetUUID) -> bool {
         let _ = id;
         false
-    }
-
-    /// Takes the stamps a restored snapshot's imprints were laid from.
-    ///
-    /// Nothing to do for a source that holds no revision.
-    fn restore(&self, stamps: Vec<(AssetUUID, SceneRecord)>) {
-        let _ = stamps;
     }
 }
 

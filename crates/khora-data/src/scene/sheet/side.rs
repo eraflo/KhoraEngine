@@ -23,8 +23,7 @@ use khora_core::ecs::PersistentId;
 
 use super::hierarchy::{named_by, PARENT};
 use crate::ecs::{Parent, World};
-use crate::scene::capture::{as_record, scene_entities, world_in_tree_order};
-use crate::scene::capture::{SaveError, SessionValues};
+use crate::scene::capture::{scene_entities, world_in_tree_order, SaveError, SessionValues};
 use crate::scene::component_registration::Kept;
 use crate::scene::elsewhere::Elsewhere;
 use crate::scene::pages::{component, components_of, Components};
@@ -175,7 +174,7 @@ impl Side for WorldSide<'_> {
         for at in self.world.rows_of(entity) {
             let at = (at.page_id as usize, at.row_index as usize);
             self.rows
-                .write_row(at, entity, &mut self.session, &mut as_record, &mut written)?;
+                .write_row(at, entity, &mut self.session, &mut written)?;
         }
         written.sort_by_key(|(saved, _)| saved.name());
         Ok(written

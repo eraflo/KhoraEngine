@@ -18,12 +18,10 @@
 
 use std::any::TypeId;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use khora_core::asset::{AssetUUID, Material, StandardMaterial, Stored};
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
-use khora_telemetry::MetricsRegistry;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -77,7 +75,6 @@ impl Project {
                 crate::trust::Trust::Project,
                 crate::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens")
     }

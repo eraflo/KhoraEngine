@@ -29,13 +29,11 @@ fn vfs_accessor_returns_underlying_vfs() {
     ))
     .build_index_bytes()
     .unwrap();
-    let metrics = Arc::new(MetricsRegistry::new());
     let svc = AssetService::new(
         &bytes,
         Box::new(MockIo {
             files: HashMap::new(),
         }),
-        metrics,
         None,
     )
     .unwrap();
@@ -57,8 +55,7 @@ fn load_raw_returns_bytes_without_decode() {
 
     let mut files = HashMap::new();
     files.insert(std::path::PathBuf::from("scenes/a.kscene"), b"SCN".to_vec());
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut svc = AssetService::new(&bytes, Box::new(MockIo { files }), metrics, None).unwrap();
+    let mut svc = AssetService::new(&bytes, Box::new(MockIo { files }), None).unwrap();
 
     let uuid = AssetUUID::new_v5("scenes/a.kscene");
     let raw = svc.load_raw(&uuid).unwrap();
@@ -77,13 +74,11 @@ fn reindex_swaps_vfs() {
     ))
     .build_index_bytes()
     .unwrap();
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &bytes_a,
         Box::new(MockIo {
             files: HashMap::new(),
         }),
-        metrics,
         None,
     )
     .unwrap();
@@ -115,13 +110,11 @@ fn invalidate_returns_false_when_nothing_cached() {
     ))
     .build_index_bytes()
     .unwrap();
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &bytes,
         Box::new(MockIo {
             files: HashMap::new(),
         }),
-        metrics,
         None,
     )
     .unwrap();
@@ -143,7 +136,6 @@ fn a_failed_load_is_remembered_until_it_changes_or_the_index_is_replaced() {
         Box::new(MockIo {
             files: HashMap::new(),
         }),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .unwrap();
@@ -199,11 +191,9 @@ fn load_raw_verifies_against_manifest_and_rejects_corruption() {
         std::path::PathBuf::from("scenes/a.kscene"),
         payload.to_vec(),
     );
-    let metrics = Arc::new(MetricsRegistry::new());
     let mut svc = AssetService::new(
         &index_bytes,
         Box::new(MockIo { files }),
-        metrics,
         Some(manifest.clone()),
     )
     .unwrap();
@@ -216,11 +206,9 @@ fn load_raw_verifies_against_manifest_and_rejects_corruption() {
         std::path::PathBuf::from("scenes/a.kscene"),
         b"CORRUPTED-PAY".to_vec(),
     );
-    let metrics2 = Arc::new(MetricsRegistry::new());
     let mut svc_bad = AssetService::new(
         &index_bytes,
         Box::new(MockIo { files: bad_files }),
-        metrics2,
         Some(manifest),
     )
     .unwrap();
@@ -249,6 +237,45 @@ fn a_swapped_in_service_asks_for_a_reconcile() {
         "the service moving in asks for a reconcile"
     );
     assert!(!incoming.take_reconcile(), "read once, it is clear");
+}
+
+/// What a service decodes is counted and timed in the registry it is given, and
+/// the service that takes its place goes on there.
+#[test]
+fn decodes_are_recorded_across_a_swap() {
+    use khora_core::asset::ScriptModule;
+    use khora_core::telemetry::metrics::{MetricId, MetricValue};
+    let registry = khora_telemetry::MetricsRegistry::new();
+    let mut outgoing = AssetService::empty();
+    let mut incoming = AssetService::empty();
+    outgoing.register_inventory_decoders();
+    incoming.register_inventory_decoders();
+    let decode = |service: &AssetService| {
+        (service.reader.decoders)
+            .decode::<ScriptModule>(
+                khora_core::asset::kinds::SCRIPT.name(),
+                b"fn void Main() { }",
+            )
+            .expect("the script decodes")
+    };
+    decode(&outgoing);
+
+    outgoing.record_decodes_in(&registry);
+    decode(&outgoing);
+    incoming.adopt_decode_requests(&mut outgoing);
+    decode(&incoming);
+
+    let read = |name| {
+        registry
+            .get_metric(&MetricId::new("assets", name))
+            .expect("the series is registered")
+            .value
+    };
+    assert_eq!(read("decoded_total").as_counter(), Some(2));
+    let MetricValue::Histogram { samples, .. } = read("decode_time") else {
+        panic!("the decode time is a histogram");
+    };
+    assert_eq!(samples.len(), 2);
 }
 
 /// An invalidated asset asks for a reconcile, so what names it is asked

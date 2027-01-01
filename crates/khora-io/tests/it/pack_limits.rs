@@ -35,7 +35,6 @@ use khora_io::asset::{
     AssetService, PackBuilder, PackLoader, PackManifest, PackOutput, PackedFile,
 };
 use khora_io::trust::{Refusals, SecurityReason, TrustLayer};
-use khora_telemetry::MetricsRegistry;
 
 const MIB: u64 = 1 << 20;
 
@@ -146,13 +145,8 @@ fn service_over(
     let loader = PackLoader::new(std::fs::File::open(&out.data_pack).expect("data.pack opens"))
         .expect("a valid pack header");
     let manifest = manifest.then(|| signed_manifest(out));
-    let mut service = AssetService::new(
-        index,
-        Box::new(loader),
-        Arc::new(MetricsRegistry::new()),
-        manifest,
-    )
-    .expect("a service over the pack");
+    let mut service =
+        AssetService::new(index, Box::new(loader), manifest).expect("a service over the pack");
     service.register_inventory_decoders();
     let refusals = Arc::new(Refusals::new(Some(Arc::clone(problems)), None));
     service.set_refusals(Arc::clone(&refusals));
@@ -349,13 +343,8 @@ fn a_packed_gltf_reads_its_buffers_inside_the_pack() {
     let index = std::fs::read(&out.index_bin).expect("index.bin reads");
     let loader = PackLoader::new(std::fs::File::open(&out.data_pack).expect("data.pack opens"))
         .expect("a valid pack header");
-    let mut service = AssetService::new(
-        &index,
-        Box::new(loader),
-        Arc::new(MetricsRegistry::new()),
-        None,
-    )
-    .expect("a service over the pack");
+    let mut service =
+        AssetService::new(&index, Box::new(loader), None).expect("a service over the pack");
     service.register_packed_decoders();
 
     let whole = AssetUUID::new_v5("models/tri.gltf");
@@ -415,13 +404,8 @@ fn a_packed_gltf_buffer_with_a_bomb_ratio_is_refused_before_allocating() {
     let loader = PackLoader::new(std::fs::File::open(&out.data_pack).expect("data.pack opens"))
         .expect("a valid pack header");
     let manifest = signed_manifest(&out);
-    let mut service = AssetService::new(
-        &index,
-        Box::new(loader),
-        Arc::new(MetricsRegistry::new()),
-        Some(manifest),
-    )
-    .expect("a service over the pack");
+    let mut service = AssetService::new(&index, Box::new(loader), Some(manifest))
+        .expect("a service over the pack");
     let problems = Arc::new(Problems::default());
     service.set_refusals(Arc::new(Refusals::new(Some(Arc::clone(&problems)), None)));
     service.register_packed_decoders();

@@ -111,7 +111,7 @@ impl StampRevisions {
         self.lock().held.contains_key(&id)
     }
 
-    /// Returns a number that moves when a held revision is replaced, restored or dropped.
+    /// Returns a number that moves when a held revision is replaced, put back or dropped.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
@@ -146,24 +146,6 @@ impl StampRevisions {
     /// Returns whether a held revision is stale: its file changed since.
     pub fn is_stale(&self, id: AssetUUID) -> bool {
         self.lock().held.get(&id).is_some_and(|held| held.stale)
-    }
-
-    /// Holds `stamps` in place of what was held of each, stale until a follow reads their files.
-    pub fn restore(&self, stamps: Vec<(AssetUUID, SceneRecord)>) {
-        if stamps.is_empty() {
-            return;
-        }
-        let mut state = self.lock();
-        for (id, record) in stamps {
-            let held = state.held.entry(id).or_default();
-            *held = Held {
-                record: Arc::new(record),
-                changes: held.changes + 1,
-                stale: true,
-                refusal: None,
-            };
-        }
-        self.move_on();
     }
 
     /// Returns the revisions held now, to hold them again if the world goes back to this moment.

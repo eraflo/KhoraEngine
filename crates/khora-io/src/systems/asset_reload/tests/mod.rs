@@ -42,7 +42,6 @@ use khora_core::Runtime;
 use khora_data::assets::{ArrivalKind, ArrivalsRead};
 use khora_data::ecs::{AssetRef, DataSystemRegistration, Observer, SystemContext, World};
 use khora_data::AssetStore;
-use khora_telemetry::MetricsRegistry;
 use tempfile::TempDir;
 
 use crate::asset::{AssetIdRegistry, AssetService, IndexBuilder};
@@ -83,7 +82,6 @@ impl Project {
                 crate::trust::Trust::Project,
                 crate::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens");
         let service = Arc::new(Mutex::new(service));

@@ -32,7 +32,6 @@ use khora_core::asset::{
 use khora_core::math::LinearRgba;
 use khora_core::renderer::api::pipeline::PrimitiveTopology;
 use khora_core::renderer::api::resource::CpuTexture;
-use khora_telemetry::MetricsRegistry;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -184,7 +183,6 @@ impl Project {
                 crate::trust::Trust::Project,
                 crate::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens")
     }

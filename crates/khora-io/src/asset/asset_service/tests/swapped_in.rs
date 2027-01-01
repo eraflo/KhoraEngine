@@ -51,13 +51,8 @@ fn service_over(root: &Path) -> AssetService {
     ))
     .build_index_bytes()
     .expect("the project indexes");
-    let mut service = AssetService::new(
-        &index_bytes,
-        Box::new(FileLoader::new(root)),
-        Arc::new(MetricsRegistry::new()),
-        None,
-    )
-    .expect("an asset service over the project");
+    let mut service = AssetService::new(&index_bytes, Box::new(FileLoader::new(root)), None)
+        .expect("an asset service over the project");
     service.register_inventory_decoders();
     service.register_decoder::<Mesh>(kinds::MESH.name(), MeshDispatcher::default());
     service

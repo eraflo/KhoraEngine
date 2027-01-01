@@ -68,24 +68,8 @@ impl SavedLocalSource<Chime> for Pitch {
         }
     }
 
-    fn to_positional(
-        &self,
-        out: &mut Vec<u8>,
-        references: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        to_positional(&self.0, out, references)
-    }
-
-    fn from_positional(
-        bytes: &[u8],
-        references: &mut dyn ReferenceReader,
-    ) -> Result<Self, RecordError> {
-        from_positional::<f32>(bytes, references).map(Self)
-    }
-
     fn traced() -> &'static TraceSummary {
         static TRACED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
-            fingerprint: crate::scene::schema::fingerprint_of("Pitch"),
             complete: true,
             unsupported: None,
             stopped_at: None,
@@ -144,21 +128,6 @@ impl SavedLocalSource<Gong> for Pitch {
         references: &mut dyn ReferenceReader,
     ) -> Result<(Self, Vec<crate::scene::record::ReportEntry>), RecordError> {
         <Self as SavedLocalSource<Chime>>::from_payload(payload, references)
-    }
-
-    fn to_positional(
-        &self,
-        out: &mut Vec<u8>,
-        references: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        SavedLocalSource::<Chime>::to_positional(self, out, references)
-    }
-
-    fn from_positional(
-        bytes: &[u8],
-        references: &mut dyn ReferenceReader,
-    ) -> Result<Self, RecordError> {
-        <Self as SavedLocalSource<Chime>>::from_positional(bytes, references)
     }
 
     fn traced() -> &'static TraceSummary {
@@ -239,24 +208,8 @@ impl SavedLocalSource<Drum> for Beat {
         }
     }
 
-    fn to_positional(
-        &self,
-        out: &mut Vec<u8>,
-        references: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        to_positional(&self.0, out, references)
-    }
-
-    fn from_positional(
-        bytes: &[u8],
-        references: &mut dyn ReferenceReader,
-    ) -> Result<Self, RecordError> {
-        from_positional::<f32>(bytes, references).map(Self)
-    }
-
     fn traced() -> &'static TraceSummary {
         static TRACED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
-            fingerprint: crate::scene::schema::fingerprint_of("Beat"),
             complete: true,
             unsupported: None,
             stopped_at: None,
@@ -288,26 +241,6 @@ struct Bell {
     rings: AssetRef<Chime>,
 }
 
-/// The snapshot fingerprint of a reference field names its kind's local
-/// source, as the component's does: a change to that source's positional
-/// form must refuse an older snapshot, not read its bytes in the new layout.
-#[test]
-fn a_reference_field_fingerprint_names_its_local_source() {
-    let mesh = schema_of::<AssetRef<Mesh>>();
-    let material = schema_of::<AssetRef<Box<dyn Material>>>();
-    let font = schema_of::<AssetRef<Font>>();
-    assert_ne!(
-        mesh.fingerprint(),
-        font.fingerprint(),
-        "a procedural mesh and no local source trace alike: {mesh} / {font}"
-    );
-    assert_ne!(
-        mesh.fingerprint(),
-        material.fingerprint(),
-        "a procedural mesh and an inline material trace alike: {mesh} / {material}"
-    );
-}
-
 /// A field whose reference carries its local source reads back from the
 /// record it was saved as, whether or not that source was registered by
 /// hand: a save never writes what its own load refuses.
@@ -327,7 +260,7 @@ fn a_local_source_saved_in_a_field_reads_back_from_its_record() {
 
 /// A local source no registration names, carried by the variant a registered
 /// one is carried by, is read by its own codec, never by that registration:
-/// its record reads back, and its snapshot schema is not the other's.
+/// its record reads back, and its schema is not traced through the other's.
 #[test]
 fn a_local_source_sharing_a_registered_variant_is_read_by_its_own_codec() {
     let temple = Temple {
@@ -339,7 +272,7 @@ fn a_local_source_sharing_a_registered_variant_is_read_by_its_own_codec() {
 
     assert!(
         matches!(&back, Ok(back) if back.strikes == temple.strikes) && !schema.is_complete(),
-        "a temple reads back {back:?}; a gong's snapshot is guarded by {schema}"
+        "a temple reads back {back:?}; a gong's schema is {schema}"
     );
 }
 
@@ -373,4 +306,77 @@ fn an_unregistered_local_source_that_adapts_its_record_is_refused() {
             .is_err_and(|error| error.0.contains("LocalSourceRegistration")),
         "an adapted read of an unregistered source went through unreported: {read:?}"
     );
+}
+
+/// Every material type with values a codec could lose comes back from a local
+/// source's bytes as it was, under the same uuid.
+#[test]
+fn an_inline_material_of_every_type_reads_back_from_its_bytes_exactly() {
+    use crate::assets::{local_source_from_bytes, local_source_to_bytes};
+    use khora_core::asset::{AlphaMode, EmissiveMaterial, UnlitMaterial, WireframeMaterial};
+
+    let odd = [
+        f32::NAN,
+        f32::from_bits(0xffc0_1234),
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -0.0,
+        f32::MIN_POSITIVE / 8.0,
+        0.1,
+        f32::MAX,
+    ];
+    for (at, x) in odd.into_iter().enumerate() {
+        let y = odd[(at + 3) % odd.len()];
+        let color = LinearRgba::new(x, y, -x, 0.3);
+        let texture = Some(AssetUUID::new_v5("textures/mur é 壁.png"));
+        let materials: Vec<Box<dyn Material>> = vec![
+            Box::new(StandardMaterial {
+                base_color: color,
+                base_color_texture: texture,
+                metallic: x,
+                normal_map: texture,
+                emissive: color,
+                alpha_mode: AlphaMode::Mask(y),
+                alpha_cutoff: y,
+                double_sided: true,
+                specular: x,
+                ..StandardMaterial::default()
+            }),
+            Box::new(UnlitMaterial {
+                base_color: color,
+                alpha_mode: AlphaMode::Blend,
+                alpha_cutoff: x,
+            }),
+            Box::new(EmissiveMaterial {
+                emissive_color: color,
+                intensity: x,
+                alpha_mode: AlphaMode::Opaque,
+            }),
+            Box::new(WireframeMaterial {
+                color,
+                line_width: y,
+            }),
+        ];
+        for material in materials {
+            let source = InlineMaterial::new(material);
+            let bytes = local_source_to_bytes(&source).expect("its bytes");
+            let back: InlineMaterial = local_source_from_bytes(&bytes).expect("reads back");
+            assert_eq!(back.uuid(), source.uuid());
+            assert_eq!(local_source_to_bytes(&back).expect("again"), bytes);
+        }
+        let mesh = ProceduralMesh::new(ProceduralMeshKind::Sphere, [x, y, -x, -0.0]);
+        let bytes = local_source_to_bytes::<Mesh, _>(&mesh).expect("its bytes");
+        let back: ProceduralMesh = local_source_from_bytes(&bytes).expect("reads back");
+        assert_eq!(
+            back.params().map(f32::to_bits),
+            mesh.params().map(f32::to_bits)
+        );
+        assert_eq!(back.uuid(), mesh.uuid());
+
+        // As a field of a component.
+        let reference = AssetRef::<Mesh>::Local(mesh.clone());
+        let record = to_record(&reference, &mut NoEntities).expect("record");
+        let back: AssetRef<Mesh> = from_record(&record, &mut NoEntities).expect("back");
+        assert_eq!(back.uuid(), reference.uuid());
+    }
 }

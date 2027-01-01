@@ -17,13 +17,10 @@
 use super::shape_refusal::shape_refusal;
 use super::Schema;
 
-/// What a trace says of a saved form's shape.
-///
-/// Its fingerprint, and what kept it from being complete.
+/// What a trace says of a saved form's shape: whether it is complete, and what
+/// kept it from being so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceSummary {
-    /// The fingerprint of the traced schema.
-    pub fingerprint: u64,
     /// Whether every value of the saved form was traced.
     pub complete: bool,
     /// The first shape the saved form holds that only a self-describing input
@@ -38,7 +35,6 @@ impl TraceSummary {
     /// Returns what `schema` says of its type's shape.
     pub fn of(schema: &Schema) -> Self {
         Self {
-            fingerprint: schema.fingerprint(),
             complete: schema.is_complete(),
             unsupported: schema.unsupported_shape().map(str::to_owned),
             stopped_at: schema.stopped_at().map(str::to_owned),
@@ -62,8 +58,8 @@ impl TraceSummary {
             .as_ref()
             .map_or_else(String::new, |field| format!(", stopping at {field}"));
         Some(format!(
-            "the saved form of {saved} could not be traced in full{at}: no snapshot can \
-             keep a value whose form is not known in full, so each type it holds must read \
+            "the saved form of {saved} could not be traced in full{at}: the assets and the \
+             entities it names would not all be known, so each type it holds must read \
              any value of the shape it declares"
         ))
     }

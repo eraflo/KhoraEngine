@@ -295,16 +295,16 @@ switches it off while editing.
   companion whole (`flow/companion` ↔ `ScriptSnapshot`). `collision_to_script` tells every holder of a
   behavior component. The legacy `Script`/`ScriptState` components are retired (`scene/retired.rs`): an old
   file loads with them skipped and reported, and a script may not declare either name.
-- **Behaviors are components — registered and persisted.** `modules/behaviors.rs::declared_behaviors`: each project behavior declares `Guard`
-  (`DeclaredKind::Behavior`, its fields in `[Domain(…)]`, default = the constant, else the zero, else a
-  constant — defaults are layout data, `BehaviorLayout.defaults`) and `Guard#state` (`DeclaredKind::BehaviorState`,
-  Script domain, fixed fields `state, state_fields, timers, pending, spawned, fault,
-  resume_failed`; `<any>` = `ErgonType::Any`). Registration: the companion is `Runtime` + `resumable`
-  (`ComponentVTable.resumable`); a behavior refused or unregistered takes its companion with it.
-  Persistence: `is_saved_declared(vtable, kept)` — a scene or a snapshot keeps `Guard`, a game save
-  both; `DeclaredRecord.resumable`; a scene load reports a companion
-  `NotSaved` and registers nothing for it. Names are global (a behavior named like any component is
-  refused). Unknown behavior attributes are refused.
+- **Behaviors are components — registered and persisted.** `modules/behaviors.rs::declared_behaviors`: each
+  project behavior declares `Guard` (`DeclaredKind::Behavior`, its fields in `[Domain(…)]`, default = the
+  constant, else the zero, else a constant — defaults are layout data, `BehaviorLayout.defaults`) and
+  `Guard#state` (`DeclaredKind::BehaviorState`, Script domain, fixed fields `state, state_fields, timers,
+  pending, spawned, fault, resume_failed`; `<any>` = `ErgonType::Any`). Registration: the companion is
+  `Runtime` + `resumable` (`ComponentVTable.resumable`); a behavior refused or unregistered takes its
+  companion with it. Persistence: `is_saved_declared(vtable, kept)` — a scene keeps `Guard`, a game save
+  both; `DeclaredRecord.resumable`; a scene load reports a companion `NotSaved` and registers nothing for
+  it. Names are global (a behavior named like any component is refused). Unknown behavior attributes are
+  refused.
 - **Script-defined components (spec 08).** A `component` outside `ENGINE_COMPONENTS_MODULE` is the
   project's: `[Domain(D)]` (one, nothing else), field defaults (constants; an engine value of numbers
   `Vec3(…)` too — component fields only), zero when absent, a type with no zero needs one. Checked per module
@@ -341,7 +341,7 @@ switches it off while editing.
   namespace in `khora-core/src/ecs/persistent_id.rs` is fixed forever) holding `Name` at its defaults —
   the lane gives it `Name#state` like any behavior — and despawns it when the name is no longer a
   declared system. `flow/behaviors.rs::runs_on`: a system's row runs only on its singleton (other holders
-  are data). `scene/capture.rs::scene_entities` drops every singleton from scenes **and** snapshots;
+  are data). `scene/capture.rs::scene_entities` drops every singleton from scenes;
   `capture_game` keeps it (in `created`, under its named id). Only the declaring module's program runs a
   system it is imported into.
 - **Queries (`Stmt::Query`).** `parser/stmt.rs::parse_foreach` → `parse_query` (a binding then `,`/`)`
@@ -402,7 +402,7 @@ with the original arguments (side effects may repeat); 5. else **`Abandoned`** �
 - A behavior's state companion `Guard#state` is `Runtime` + `resumable`: never in a scene, always in a
   game save — a guard saved mid-attack loads mid-attack.
 - A system's component and its companion are `Runtime` + `resumable` on the singleton entity: never in a
-  scene or a snapshot, always in a game save; a load finds `system:Name` again, never makes a second.
+  scene, always in a game save; a load finds `system:Name` again, never makes a second.
 - `InstanceLifecycle { spawned, fault }` is **recorded**, not derived: an empty snapshot does not say
   whether `OnSpawn` ran. A fault recorded under another program fingerprint is cleared on load.
 - `OnLoad` runs once, only when an instance is **restored from a save** — after its fields and

@@ -113,10 +113,7 @@ impl Project {
     }
 
     fn build(&self) -> Result<BuildOutcome> {
-        let pvfs = crate::project_vfs::ProjectVfs::open(
-            self.0 .0.clone(),
-            std::sync::Arc::new(khora_sdk::MetricsRegistry::new()),
-        )?;
+        let pvfs = crate::project_vfs::ProjectVfs::open(self.0 .0.clone())?;
         let signer = khora_sdk::PackSigner::load_or_create(&self.0 .0.join("signing"))?;
         let (host, preset) = (BuildTarget::host(), BuildPreset::Debug);
         build_for_target(&pvfs, "Lantern", host, preset, &signer)

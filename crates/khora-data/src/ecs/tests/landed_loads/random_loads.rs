@@ -23,7 +23,6 @@ use crate::ecs::tests::runtime_components::declare;
 use crate::ecs::tests::sheets::random_play::PagesSeen;
 use crate::ecs::tests::sheets::wipe;
 use crate::ecs::{Changed, Component, ComponentKey, DetachedZone, Soa, Tick, WorldPhoto};
-use crate::scene::snapshot::{prepare_snapshot_with, write_snapshot};
 use crate::scene::{prepare, PageRecord};
 use crate::tests::rng::Rng;
 
@@ -303,18 +302,12 @@ impl Level {
 
     /// Reads it for `world`, one way or another; returns the zone it opens with it.
     fn read_for(&self, world: &mut World, rng: &mut Rng) -> (Prepared, Option<ZoneId>) {
-        match rng.below(4) {
+        match rng.below(3) {
             0 => {
                 let into = zone(1 + rng.below(3) as u64);
                 (prepared(world, &self.record, Some(into)), Some(into))
             }
             1 => {
-                let file = write_snapshot(&self.world, &NoStamps).expect("writes");
-                let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-                let load = prepare_snapshot_with(&catalog, hold, file).expect("prepares");
-                (load, None)
-            }
-            2 => {
                 let load = prepare(world, self.scattered(rng)).expect("prepares");
                 (load, None)
             }
@@ -535,7 +528,8 @@ impl Play {
             }
             Err(detached) => {
                 assert!(!current, "refused");
-                self.world.forget_zone(detached);
+                self.world
+                    .let_sleepers_go(detached.sleepers().number, |_| true);
             }
         }
     }
@@ -620,9 +614,8 @@ impl Play {
 
     /// Forgets every zone taken out.
     fn forget_out(&mut self) {
-        for (detached, ..) in self.out.drain(..) {
-            self.world.forget_zone(detached);
-        }
+        self.out.clear();
+        self.world.forget_sleepers();
     }
 }
 

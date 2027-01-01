@@ -26,7 +26,6 @@ bincode = { version = "2.0.1", features = ["serde"] }
 ron = "0.12.0"
 ahash = "0.8"
 base64 = "0.22.1"
-bytemuck = { version = "1.16", features = ["derive"] }
 
 # Image handling
 image = "0.25.9"
@@ -40,7 +39,6 @@ gltf = { version = "1.0", features = [
 ] }
 
 # Audio
-hound = "3.5"
 symphonia = { version = "0.5", features = ["all-formats", "all-codecs"] }
 
 # Asset auto-registration via inventory (mirrors MaterialRegistration in khora-data)
@@ -62,6 +60,7 @@ ring = "0.17"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
+hound = "3.5"
 khora-testkit = { path = "../khora-testkit" }
 tempfile = "3.25.0"
 

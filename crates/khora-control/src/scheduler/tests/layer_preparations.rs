@@ -159,12 +159,12 @@ impl Agent for Sculptor {
     }
     fn apply(
         &mut self,
-        epoch: Epoch,
+        _epoch: Epoch,
         _envelope: Option<&Envelope>,
         _pin: Option<StrategyId>,
         _allowed: Option<&[StrategyId]>,
     ) {
-        self.place.lock().expect("the place lock").lent(epoch);
+        self.place.lock().expect("the place lock").lent();
     }
     fn place(&self) -> Arc<Mutex<Place>> {
         Arc::clone(&self.place)

@@ -99,8 +99,8 @@ fn a_guard_that_leaves_with_its_zone_says_no_goodbye() {
 fn a_zone_forgotten_at_once_says_no_goodbye_either() {
     let (mut game, _) = Game::new();
 
-    let wood = game.world.take_zone_out(ZoneId::named("wood"));
-    game.world.forget_zone(wood);
+    drop(game.world.take_zone_out(ZoneId::named("wood")));
+    game.world.forget_sleepers();
     game.world.set_active_zone(None);
     let other = game.world.spawn(Transform::identity());
     attach(&mut game.world, other, "Guard", &[]);

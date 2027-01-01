@@ -204,7 +204,7 @@ fn a_strict_release_lifts_every_strict_refusal_at_its_trust() {
     ] {
         refusals.refuse(refusal(&at(name), trust, reason), Some(stamp));
     }
-    refusals.release_strict(Trust::Restricted);
+    refusals.release_strict_under(Trust::Restricted, Path::new("not-on-disk"));
     let kept: Vec<PathBuf> = (refusals.quarantined().into_iter())
         .map(|refusal| refusal.path)
         .collect();

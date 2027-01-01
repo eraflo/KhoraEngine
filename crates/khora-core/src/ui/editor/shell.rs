@@ -25,7 +25,7 @@
 //! shell or the backend.
 
 use super::panel::{EditorPanel, PanelLocation};
-use super::state::{EditorState, StatusBarData};
+use super::state::EditorState;
 use crate::ui::{FontPack, UiTheme};
 
 /// The top-level editor shell — a generic host for docked panels.
@@ -50,12 +50,6 @@ pub trait EditorShell: Send + Sync {
     fn set_fonts(&mut self, fonts: FontPack) {
         let _ = fonts;
     }
-
-    /// Updates the status bar data shared with panels.
-    ///
-    /// Most editors will route this into a dedicated status-bar panel (the
-    /// shell does not draw a status bar itself).
-    fn set_status(&mut self, data: StatusBarData);
 
     /// Sets the shared [`EditorState`], for a shell's internal helpers (debug overlays).
     ///

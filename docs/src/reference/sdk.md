@@ -265,14 +265,11 @@ takes it out at the call, but for the entities holding a `Traveller`. A zone tha
 opened says why with `ZoneRefused`. A game is saved with its zones, open and left, and a load puts
 them back: see [A game of several places](../concepts/saves.md#a-game-of-several-places).
 
-`load_game` replaces the world's contents atomically: if the save cannot be
-loaded, the world is left exactly as it was. While frames run, prefer
-`file_load_game(&save, Some(level))`, `level` a `GameLevel`, which returns a `LoadTicket`: the load is
-prepared off the frame, lands at a later frame boundary, and
-`take_load_outcome(ticket)` returns its `LoadReport` or error once it has. Where
-a save file lives is the game's decision — the engine hands back bytes and names
-no folder. Asking for `FastestLoad` writes a game save compactly, because a
-snapshot cannot hold the runtime state a save exists to keep.
+`load_game` replaces the world's contents atomically: if the save cannot be loaded, the world is
+left exactly as it was. While frames run, prefer `file_load_game(&save, Some(level))`, `level` a
+`GameLevel`, which returns a `LoadTicket`: the load is prepared off the frame, lands at a later
+frame boundary, and `take_load_outcome(ticket)` returns its `LoadReport` or error once it has. Where
+a save file lives is the game's decision — the engine hands back bytes and names no folder.
 
 A load that needs a stamp or a level that cannot be read fails, and `missing()` on its error lists
 every one, sorted. `load_game_without(&save, level_id, &level, &missing)` and

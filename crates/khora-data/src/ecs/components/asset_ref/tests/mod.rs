@@ -19,7 +19,6 @@ mod forms;
 mod local_sources;
 mod refused;
 
-use khora_core::asset::font::Font;
 use khora_core::asset::{
     AssetUUID, InlineMaterial, LocalSource, Material, ProceduralMesh, ProceduralMeshKind,
     StandardMaterial,
@@ -31,7 +30,6 @@ use khora_core::renderer::api::gpu_scene::Mesh;
 use super::{saved, AssetRef};
 use crate::assets::SavedLocalSource;
 use crate::ecs::{Transform, World};
-use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     from_record, to_record, EntityRef, RecordError, ReferenceReader, ReferenceWriter,
 };
@@ -97,20 +95,6 @@ where
     );
     let back: AssetRef<A> = from_record(&record, &mut NoEntities).expect("the record reads back");
     assert_eq!(back.uuid(), reference.uuid(), "read back from its record");
-
-    let mut bytes = Vec::new();
-    to_positional(reference, &mut bytes, &mut NoEntities).expect("a field writes by position");
-    let mut snapshot = Vec::new();
-    saved::to_snapshot::<A>(&column, 0, &mut snapshot, &mut NoEntities)
-        .expect("a component snapshot");
-    assert_eq!(bytes, snapshot, "the snapshot form");
-    let back: AssetRef<A> =
-        from_positional(&bytes, &mut NoEntities).expect("the snapshot form reads back");
-    assert_eq!(
-        back.uuid(),
-        reference.uuid(),
-        "read back from its snapshot form"
-    );
 
     let json = serde_json::to_value(reference).expect("a field writes its JSON");
     assert_eq!(

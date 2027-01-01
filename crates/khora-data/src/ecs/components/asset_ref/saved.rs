@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The saved forms of an [`AssetRef`] of any kind: a record, a snapshot's
-//! bytes, the inspector's JSON.
+//! The saved forms of an [`AssetRef`] of any kind: a record, and the
+//! inspector's JSON.
 //!
 //! One codec writes them all, whether the reference is a component or a field
 //! of one: the component's registration and the reference's serde impls both
@@ -28,14 +28,13 @@ use serde::de::{self, Visitor};
 use serde::ser;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::compact_form::{local_variant, CompactForm};
 use super::no_entities::NoEntities;
-use super::snapshot::{local_variant, Snapshot};
-use super::snapshot_form::SnapshotForm;
+use super::read_form::ReadForm;
 use super::AssetRef;
-use crate::assets::SavedLocalSource;
+use crate::assets::{local_source_from_bytes, SavedLocalSource};
 use crate::ecs::component_registry::short_name;
 use crate::ecs::{check_all, AnyVec, Component, FieldProblem, World};
-use crate::scene::positional::{from_positional, to_positional};
 use crate::scene::record::{
     under_variant, unusable_entries, uuid_in, variant_of, OwnRecord, Record, RecordError,
     ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload, ASSET_VARIANT, MADE_VARIANT,
@@ -48,8 +47,8 @@ use crate::scene::{StagedComponent, StagedValue};
 ///
 /// A human-readable format (the inspector's JSON) gets the JSON form. Any
 /// other gets a newtype named for a value that writes its own record: a
-/// record writer takes the record form whole, a positional one the
-/// snapshot's form.
+/// record writer takes the record form whole, any other writer the compact
+/// form.
 impl<A> Serialize for AssetRef<A>
 where
     A: Asset,
@@ -72,8 +71,7 @@ where
 ///
 /// A human-readable input (the inspector's JSON) holds the JSON form. Any
 /// other reads the newtype a value writing its own record is read through: a
-/// positional reader holds the snapshot's form, and a record reader hands it
-/// one.
+/// record reader hands it the compact form.
 impl<'de, A> Deserialize<'de> for AssetRef<A>
 where
     A: Asset,
@@ -124,42 +122,6 @@ where
     let (reference, mut report) = reference_from_record::<A>(record, references)?;
     report.extend(unusable_entries(problems_of(&reference)));
     Ok(staged(reference, report))
-}
-
-/// Writes row `row` of an `AssetRef<A>` column by position, for a snapshot.
-///
-/// # Errors
-/// When the reference's local source cannot be written by position.
-pub fn to_snapshot<A>(
-    column: &dyn AnyVec,
-    row: usize,
-    out: &mut Vec<u8>,
-    references: &mut dyn ReferenceWriter,
-) -> Result<(), RecordError>
-where
-    A: Asset,
-    A::LocalSource: SavedLocalSource<A>,
-{
-    let reference = <AssetRef<A> as Component>::clone_from_column(column, row);
-    let snapshot = Snapshot::of(&reference);
-    to_positional(&snapshot, out, references)
-}
-
-/// Reads an `AssetRef<A>` back from the bytes a snapshot holds for it.
-///
-/// # Errors
-/// When the bytes hold no reference of this kind, consumed exactly.
-pub fn stage_snapshot<A>(
-    bytes: &[u8],
-    references: &mut dyn ReferenceReader,
-) -> Result<StagedComponent, RecordError>
-where
-    A: Asset,
-    A::LocalSource: SavedLocalSource<A>,
-{
-    let Snapshot(form) = from_positional::<Snapshot<A>>(bytes, references)?;
-    let reference = reference_from_snapshot::<A>(form, references)?;
-    Ok(staged(reference, Vec::new()))
 }
 
 /// Returns the inspector's JSON of `entity`'s `AssetRef<A>`: one key, its form's name.
@@ -263,27 +225,22 @@ where
         }
         other => Err(RecordError(format!(
             "no asset reference form `{other}`: one of {:?}",
-            Snapshot::<A>::VARIANTS
+            CompactForm::<A>::VARIANTS
         ))),
     }
 }
 
-/// Returns the reference a snapshot form names.
-fn reference_from_snapshot<A>(
-    form: SnapshotForm<A::LocalSource>,
-    references: &mut dyn ReferenceReader,
-) -> Result<AssetRef<A>, RecordError>
+/// Returns the reference a compact form names.
+fn reference_from_form<A>(form: ReadForm<A::LocalSource>) -> Result<AssetRef<A>, RecordError>
 where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
     Ok(match form {
-        SnapshotForm::Asset(uuid) => AssetRef::Asset(uuid),
-        SnapshotForm::Made(uuid) => AssetRef::Made(uuid),
-        SnapshotForm::Local(bytes) => {
-            AssetRef::Local(A::LocalSource::from_positional(&bytes, references)?)
-        }
-        SnapshotForm::Source(source) => AssetRef::Local(source),
+        ReadForm::Asset(uuid) => AssetRef::Asset(uuid),
+        ReadForm::Made(uuid) => AssetRef::Made(uuid),
+        ReadForm::Local(bytes) => AssetRef::Local(local_source_from_bytes(&bytes)?),
+        ReadForm::Source(source) => AssetRef::Local(source),
     })
 }
 
@@ -338,7 +295,7 @@ where
     else {
         return Err(format!(
             "an asset reference is one key, its form: one of {:?}",
-            Snapshot::<A>::VARIANTS
+            CompactForm::<A>::VARIANTS
         ));
     };
     let uuid = || serde_json::from_value::<AssetUUID>(inner.clone()).map_err(|e| e.to_string());
@@ -361,7 +318,7 @@ fn staged<A: Asset>(reference: AssetRef<A>, report: Vec<ReportEntry>) -> StagedC
 }
 
 /// A reference written under [`OWN_RECORD_NAME`]: its record when a record
-/// writer asks for it, its snapshot's form otherwise.
+/// writer asks for it, its compact form otherwise.
 ///
 /// The record of a value made in code is wrapped in [`SESSION_ONLY_NAME`], so
 /// the record writer tells the save under way.
@@ -382,12 +339,12 @@ where
             }
             return record.serialize(serializer);
         }
-        Snapshot::of(self.0).serialize(serializer)
+        CompactForm::of(self.0).serialize(serializer)
     }
 }
 
-/// Reads a reference written under [`OWN_RECORD_NAME`]: its snapshot's form,
-/// which a record reader hands it as a positional reader does.
+/// Reads a reference written under [`OWN_RECORD_NAME`]: its compact form,
+/// which a record reader hands it.
 struct FormsVisitor<A>(PhantomData<A>);
 
 impl<'de, A> Visitor<'de> for FormsVisitor<A>
@@ -405,7 +362,7 @@ where
         self,
         deserializer: D,
     ) -> Result<AssetRef<A>, D::Error> {
-        let Snapshot(form) = Snapshot::<A>::deserialize(deserializer)?;
-        reference_from_snapshot(form, &mut NoEntities).map_err(<D::Error as de::Error>::custom)
+        let CompactForm(form) = CompactForm::<A>::deserialize(deserializer)?;
+        reference_from_form(form).map_err(<D::Error as de::Error>::custom)
     }
 }

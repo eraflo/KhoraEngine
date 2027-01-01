@@ -277,15 +277,6 @@ impl Refusals {
         this.report(&held);
     }
 
-    /// Releases the refusals made at `trust` for a size or a limit (`TooLarge`, `OverLimit`).
-    ///
-    /// A file refused for what it holds (`WrongType`, `DecoderPanic`), or at
-    /// another trust, stays.
-    pub fn release_strict(&self, trust: super::Trust) {
-        self.current()
-            .release_where(|_, entry| entry.is_strict_at(trust));
-    }
-
     /// Releases the refusals made at `trust` for a size or a limit, of the files under `root` only.
     pub fn release_strict_under(&self, trust: super::Trust, root: &Path) {
         // A file is under the project by its real path, or — gone from disk

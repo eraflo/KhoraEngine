@@ -14,8 +14,8 @@
 
 //! Components declared at run time through the serialization service: a
 //! world holding one saved under every goal and loaded back — into a world
-//! that never declared it for the record encodings, into the same world for
-//! the snapshot, as the editor's Stop does — and through a game save.
+//! that never declared it, and into the one it was saved from — and through a
+//! game save.
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
@@ -146,12 +146,12 @@ fn every_record_goal_round_trips_a_declared_component() {
 
 /// The declared component is back as it was saved, through `replace_world`.
 #[test]
-fn a_fastest_load_snapshot_restores_a_declared_component() {
+fn a_scene_opened_again_restores_a_declared_component() {
     let service = SerializationService::new();
     let (mut world, guard, post) = guarded();
     let file = service
-        .save_world(&world, SerializationGoal::FastestLoad)
-        .expect("the snapshot saves");
+        .save_world(&world, SerializationGoal::EditorInterchange)
+        .expect("the scene saves");
     let key = world.components().key_named("Health").expect("registered");
     let entity = world.entity_with_id(guard).expect("alive");
     world
@@ -162,8 +162,8 @@ fn a_fastest_load_snapshot_restores_a_declared_component() {
 
     service
         .replace_world(&on_disk(&file), &mut world)
-        .unwrap_or_else(|e| panic!("the restore failed: {e:?}"));
-    assert_guarded(&world, guard, post, "FastestLoad");
+        .unwrap_or_else(|e| panic!("the load failed: {e:?}"));
+    assert_guarded(&world, guard, post, "opened again");
 }
 
 /// A game save through the service keeps a declared field the game changed

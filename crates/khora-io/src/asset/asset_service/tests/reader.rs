@@ -233,7 +233,6 @@ fn a_reader_reports_the_files_a_container_read_besides_its_own() {
         Box::new(MockIo {
             files: container_files(HERO_BYTES),
         }),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .unwrap();
@@ -416,7 +415,6 @@ fn a_container_file_loaded_as_another_type_records_no_file_read_beside_it() {
         Box::new(MockIo {
             files: container_files(HERO_BYTES),
         }),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .unwrap();

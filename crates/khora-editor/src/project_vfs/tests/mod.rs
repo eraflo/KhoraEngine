@@ -90,7 +90,7 @@ impl TempProject {
     }
 
     fn open(&self) -> Result<ProjectVfs> {
-        ProjectVfs::open(self.0.clone(), Arc::new(MetricsRegistry::new()))
+        ProjectVfs::open(self.0.clone())
     }
 
     /// Writes `bytes` at `assets/<rel>`, folders too, as an author would with the editor closed; returns its path.

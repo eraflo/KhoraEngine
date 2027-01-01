@@ -341,35 +341,6 @@ const RETIRED_V1_FILES: &[&str] = &[
     "xtask/tests/fixtures/legacy_scenes",
 ];
 
-/// Where a retired name may still be spelled, and only as written: a file, the
-/// retired name, and the exact text the line must spell it as. Each entry is
-/// a test that the retired form is *refused*, so it has to build that input;
-/// it does not read the form.
-const V1_REFUSAL_INPUTS: &[(&str, &str, &str)] = &[
-    // `a_scene_holding_the_retired_tagged_machine_form_is_refused_whole`
-    // writes a record in the retired tagged form — the serde enum name
-    // `khora.SuspendedMachine`, as data — and checks that a scene holding it
-    // is refused whole. The Rust type `SuspendedMachine` stays forbidden there.
-    (
-        "crates/khora-data/tests/scene_records/snapshot_schema.rs",
-        "SuspendedMachine",
-        "khora.SuspendedMachine",
-    ),
-];
-
-/// Whether `line` of `file` names `retired` only as a refusal test's input.
-fn is_a_refusal_input(file: &str, retired: &str, line: &str) -> bool {
-    V1_REFUSAL_INPUTS
-        .iter()
-        .any(|(allowed_file, allowed_name, spelled)| {
-            file == *allowed_file
-                && retired == *allowed_name
-                && line.contains(spelled)
-                // Every mention on the line is the allowed spelling.
-                && line.matches(retired).count() == line.matches(spelled).count()
-        })
-}
-
 /// The owner's projects hold v2 scenes only, so nothing reads the first
 /// format any more: the upgrade command, its fixtures, the legacy machine and
 /// its binary codec are gone — their files and every mention of them in code
@@ -391,7 +362,7 @@ fn nothing_names_a_v1_scene_reader() {
         let path = rel(&root, &file);
         for (number, line) in text.lines().enumerate() {
             for retired in RETIRED_V1_READERS {
-                if line.contains(retired) && !is_a_refusal_input(&path, retired, line) {
+                if line.contains(retired) {
                     hits.push(format!("{path}:{}: `{retired}`", number + 1));
                 }
             }

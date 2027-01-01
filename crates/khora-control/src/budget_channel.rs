@@ -15,7 +15,7 @@
 //! The allocation channel from the DCC's cold thread to the scheduler's frame.
 //!
 //! The DCC publishes each epoch's [`Allocation`] as it decides it; the
-//! scheduler takes one at its frame start ([`BudgetChannel::sync`]) and lends
+//! scheduler takes one at its frame start and lends
 //! it to its agents there, so nothing published is seen in the middle of a
 //! frame. A live allocation supersedes whatever live one waits: of several
 //! published between two frame starts, the last wins. A replayed one is
@@ -34,7 +34,7 @@ pub(crate) type Publication = (u64, Arc<Allocation>);
 struct BudgetChannelInner {
     /// What waits for a frame start, oldest first.
     waiting: Mutex<Waiting>,
-    /// The allocation in force since the last sync.
+    /// The allocation in force since the last frame start.
     current: RwLock<Option<Publication>>,
 }
 
@@ -61,7 +61,7 @@ impl Waiting {
 }
 
 /// The channel between the DCC, which publishes, and the scheduler, which
-/// syncs at each frame start and lends.
+/// takes one at each frame start and lends it.
 ///
 /// Cloneable: both sides hold the same channel.
 #[derive(Clone, Default)]
@@ -77,7 +77,7 @@ impl BudgetChannel {
 
     /// Publishes the allocation the DCC decided, from the cold thread.
     ///
-    /// Non-blocking. The last one published before a [`sync`](Self::sync)
+    /// Non-blocking. The last one published before a frame start
     /// supersedes the live ones before it.
     pub fn publish(&self, allocation: Allocation) {
         self.inner.waiting.lock_recovered().push(allocation, false);
@@ -112,16 +112,9 @@ impl BudgetChannel {
         !self.inner.waiting.lock_recovered().queue.is_empty()
     }
 
-    /// Puts the oldest publication waiting in force; called at a frame start.
+    /// Takes the next publication, at a frame start: it is then the one in force.
     ///
-    /// With nothing new, the one in force stays.
-    pub fn sync(&self) {
-        let _ = self.take();
-    }
-
-    /// Syncs like [`sync`](Self::sync), returning the publication taken and
-    /// whether it waited its turn.
-    ///
+    /// Returns it, and whether it waited its turn; `None` when nothing waits.
     /// A publication carries its place among the ones published, so two
     /// publications of one allocation are still two.
     pub(crate) fn take(&self) -> Option<(Publication, bool)> {
@@ -131,7 +124,7 @@ impl BudgetChannel {
     }
 
     /// Returns, on the hot thread, the allocation in force since the last
-    /// [`sync`](Self::sync), if any.
+    /// frame start, if any.
     pub fn latest(&self) -> Option<Arc<Allocation>> {
         self.inner
             .current
@@ -175,23 +168,23 @@ mod tests {
 
         channel.publish(allocation(1));
         assert!(channel.waiting(), "published, not yet taken");
-        channel.sync();
+        channel.take();
         assert!(!channel.waiting(), "taken at the frame start");
     }
 
-    /// **The hot side sees the latest allocation as of its last sync.**
+    /// **The hot side sees the latest allocation as of its last take.**
     ///
-    /// What the DCC publishes waits for the next sync, so a frame reads one
+    /// What the DCC publishes waits for the next take, so a frame reads one
     /// allocation from its start to its end; of two published between two
-    /// syncs, the later wins.
+    /// takes, the later wins.
     #[test]
-    fn the_hot_side_sees_the_latest_allocation_as_of_its_last_sync() {
+    fn the_hot_side_sees_the_latest_allocation_as_of_its_last_take() {
         let channel = BudgetChannel::default();
         assert!(channel.latest().is_none(), "nothing published yet");
 
         channel.publish(allocation(1));
-        assert!(channel.latest().is_none(), "published, not yet synced");
-        channel.sync();
+        assert!(channel.latest().is_none(), "published, not yet taken");
+        channel.take();
         assert_eq!(channel.latest().map(|a| a.epoch), Some(Epoch(1)));
 
         channel.publish(allocation(2));
@@ -199,20 +192,20 @@ mod tests {
         assert_eq!(
             channel.latest().map(|a| a.epoch),
             Some(Epoch(1)),
-            "until the next sync, the frame keeps the one it started with"
+            "until the next take, the frame keeps the one it started with"
         );
-        channel.sync();
+        channel.take();
         assert_eq!(
             channel.latest().map(|a| a.epoch),
             Some(Epoch(3)),
             "the last published wins"
         );
 
-        channel.sync();
+        channel.take();
         assert_eq!(
             channel.latest().map(|a| a.epoch),
             Some(Epoch(3)),
-            "a sync with nothing new keeps the allocation in force"
+            "a take with nothing new keeps the allocation in force"
         );
     }
 }

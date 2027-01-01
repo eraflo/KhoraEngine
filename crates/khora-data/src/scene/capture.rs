@@ -43,9 +43,6 @@ pub enum SaveError {
     NoSuchEntity(EntityId),
     /// The record could not be encoded.
     Encoding(String),
-    /// A snapshot was asked of a component whose schema could not be traced
-    /// in full: no fingerprint could tell its versions apart.
-    Unguarded(String),
     /// The file of the level a game is saved over could not be read.
     Level(SceneFileReadError),
     /// The scene a game save is taken against could not be read as a world.
@@ -83,10 +80,6 @@ impl std::fmt::Display for SaveError {
             Self::Section { name, why } => {
                 write!(f, "the section `{name}` cannot be written: {why}")
             }
-            Self::Unguarded(component) => write!(
-                f,
-                "`{component}` has a schema no fingerprint can guard: it cannot be snapshotted"
-            ),
         }
     }
 }
@@ -286,7 +279,7 @@ fn capture(
     kept: Kept,
     session: SessionValues<'_>,
 ) -> Result<SceneRecord, SaveError> {
-    let (ids, pages) = capture_pages(world, entities, root, kept, session, as_record)?;
+    let (ids, pages) = capture_pages(world, entities, root, kept, session)?;
     Ok(SceneRecord {
         entities: ids,
         imprints: Vec::new(),
@@ -310,21 +303,8 @@ fn capture(
     })
 }
 
-/// Writes the value of `saved` at row `row` of `column` as a record.
-pub(super) fn as_record(
-    saved: Saved<'_>,
-    column: &dyn AnyVec,
-    row: usize,
-    references: &mut dyn ReferenceWriter,
-) -> Result<Record, RecordError> {
-    match saved {
-        Saved::Rust(reg) => (reg.column_to_record)(column, row, references),
-        Saved::Declared(vtable) => write_value(vtable, column, row, references),
-    }
-}
-
 /// Returns the declaration of every declared component `pages` hold, sorted by name.
-pub(super) fn declarations_in<V>(pages: &[CapturedPage<'_, V>]) -> Vec<super::DeclaredRecord> {
+fn declarations_in(pages: &[CapturedPage<'_>]) -> Vec<super::DeclaredRecord> {
     let mut declared: Vec<&ComponentVTable> = pages
         .iter()
         .flat_map(|page| page.components.iter())
@@ -365,6 +345,19 @@ impl<'w> Saved<'w> {
         }
     }
 
+    /// Returns its value at row `row` of `column` as a record.
+    pub(super) fn to_record(
+        self,
+        column: &dyn AnyVec,
+        row: usize,
+        references: &mut dyn ReferenceWriter,
+    ) -> Result<Record, RecordError> {
+        match self {
+            Self::Rust(reg) => (reg.column_to_record)(column, row, references),
+            Self::Declared(vtable) => write_value(vtable, column, row, references),
+        }
+    }
+
     /// Returns its key in the world's pages.
     pub(super) fn key(&self) -> ComponentKey {
         match self {
@@ -377,7 +370,7 @@ impl<'w> Saved<'w> {
 /// What a capture does with a value only this session holds, as the writer
 /// tells it ([`ReferenceWriter::write_session_only`]).
 pub(super) enum SessionValues<'r> {
-    /// Kept, as a snapshot read back in the same session keeps it.
+    /// Kept: what is captured is read back in the same session.
     Kept,
     /// Left out of the record, each one reported `NotSaved` here: this is a save.
     LeftOut(&'r mut Vec<ReportEntry>),
@@ -385,33 +378,27 @@ pub(super) enum SessionValues<'r> {
 
 /// One page of a capture: its saved components, sorted by name, its rows'
 /// identities, and a value per row in each component's column.
-pub(super) struct CapturedPage<'w, V> {
-    pub(super) components: Vec<Saved<'w>>,
-    pub(super) rows: Vec<PersistentId>,
-    pub(super) columns: Vec<Vec<V>>,
+struct CapturedPage<'w> {
+    components: Vec<Saved<'w>>,
+    rows: Vec<PersistentId>,
+    columns: Vec<Vec<Record>>,
 }
 
-/// Writes each saved component of `entities`' live rows with `write`, one page per signature.
+/// Writes each saved component of `entities`' live rows as a record, one page per signature.
 ///
 /// Returns the identities of `entities`, in order, and the pages. A value only
 /// this session holds is kept or left out as `session` says.
-pub(super) fn capture_pages<'w, V>(
+fn capture_pages<'w>(
     world: &'w World,
     entities: &[EntityId],
     root: Option<EntityId>,
     kept: Kept,
     mut session: SessionValues<'_>,
-    mut write: impl FnMut(
-        Saved<'w>,
-        &dyn AnyVec,
-        usize,
-        &mut dyn ReferenceWriter,
-    ) -> Result<V, RecordError>,
-) -> Result<(Vec<PersistentId>, Vec<CapturedPage<'w, V>>), SaveError> {
+) -> Result<(Vec<PersistentId>, Vec<CapturedPage<'w>>), SaveError> {
     let (mut reader, ids) = SavedRows::of(world, entities, root, kept)?;
     // Pages whose saved components are the same land in one page record:
     // the record holds what a load needs to build, one page per signature.
-    let mut pages: Vec<CapturedPage<V>> = Vec::new();
+    let mut pages: Vec<CapturedPage<'w>> = Vec::new();
     let mut by_signature: HashMap<Vec<&'w str>, usize> = HashMap::new();
 
     for (page_id, page) in world.storage.pages.iter().enumerate() {
@@ -427,9 +414,9 @@ pub(super) fn capture_pages<'w, V>(
             }
             // Each value is written before the row is placed: the writer
             // tells whether it holds what only this session holds.
-            let mut written: Vec<(Saved<'w>, V)> = Vec::new();
+            let mut written: Vec<(Saved<'w>, Record)> = Vec::new();
             let at = (page_id, row);
-            reader.write_row(at, entity, &mut session, &mut write, &mut written)?;
+            reader.write_row(at, entity, &mut session, &mut written)?;
             if written.is_empty() {
                 continue;
             }

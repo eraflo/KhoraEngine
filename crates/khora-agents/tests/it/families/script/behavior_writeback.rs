@@ -17,8 +17,8 @@
 //! one column write per behavior — and what the engine keeps of it to its
 //! state companion, added on its first writeback. A field changed outside
 //! the instance — the inspector during Play, another script's `Set` — is
-//! the instance's to adopt, never to overwrite; the Play snapshot keeps the
-//! fields and drops the companion.
+//! the instance's to adopt, never to overwrite; a scene keeps the fields
+//! and drops the companion.
 
 use khora_core::ecs::SemanticDomain;
 use khora_core::scene::{SceneFile, SerializationGoal};
@@ -197,20 +197,19 @@ fn an_edit_to_a_behavior_field_during_play_is_adopted() {
     );
 }
 
-/// `world`'s Play snapshot, as the editor takes it, read back from bytes.
-fn play_snapshot(world: &World) -> SceneFile {
+/// `world` saved as a scene, read back from bytes.
+fn scene_of(world: &World) -> SceneFile {
     let file = SerializationService::new()
-        .save_world(world, SerializationGoal::FastestLoad)
-        .expect("the snapshot saves");
+        .save_world(world, SerializationGoal::EditorInterchange)
+        .expect("the scene saves");
     SceneFile::from_bytes(&file.to_bytes()).expect("parses")
 }
 
-/// **Stop restores what was authored and drops what the run made of it**:
-/// the snapshot taken at Play gives the counter back its authored `ticks`
-/// and no companion, and the next Play is a fresh start — its `OnSpawn`
-/// runs again.
+/// **A scene opened again brings back what was authored and drops what the run
+/// made of it**: the counter has its authored `ticks` and no companion, and
+/// playing it is a fresh start — its `OnSpawn` runs again.
 #[test]
-fn stop_restores_the_authored_fields_and_the_next_play_starts_afresh() {
+fn a_scene_opened_again_restores_the_authored_fields_and_starts_afresh() {
     let service = SerializationService::new();
     let mut session = Session::new(World::new(), COUNTER);
     let counter = session.world.spawn(Transform::identity());
@@ -221,7 +220,7 @@ fn stop_restores_the_authored_fields_and_the_next_play_starts_afresh() {
         &[("ticks", ScriptValue::Int(10))],
     );
     let id = session.world.mark_authored(counter).expect("authored");
-    let at_play = play_snapshot(&session.world);
+    let authored = scene_of(&session.world);
 
     for _ in 0..3 {
         session.frame(0.016);
@@ -231,8 +230,8 @@ fn stop_restores_the_authored_fields_and_the_next_play_starts_afresh() {
 
     let mut world = session.world;
     service
-        .replace_world(&at_play, &mut world)
-        .unwrap_or_else(|e| panic!("Stop restores: {e:?}"));
+        .replace_world(&authored, &mut world)
+        .unwrap_or_else(|e| panic!("the scene opens again: {e:?}"));
     let counter = world.entity_with_id(id).expect("the counter is back");
     assert_eq!(
         int(&world, counter, "Counter", "ticks"),
@@ -255,11 +254,11 @@ fn stop_restores_the_authored_fields_and_the_next_play_starts_afresh() {
     );
 }
 
-/// **The Play snapshot keeps a behavior's fields and drops its companion**,
-/// taken mid-run: restored, the counter holds the ticks it had reached, and
+/// **A scene keeps a behavior's fields and drops its companion**, saved
+/// mid-run: opened again, the counter holds the ticks it had reached, and
 /// no state of the run.
 #[test]
-fn the_play_snapshot_keeps_the_fields_and_drops_the_companion() {
+fn a_scene_keeps_the_fields_and_drops_the_companion() {
     let service = SerializationService::new();
     let mut session = Session::new(World::new(), COUNTER);
     let counter = session.world.spawn(Transform::identity());
@@ -270,11 +269,11 @@ fn the_play_snapshot_keeps_the_fields_and_drops_the_companion() {
     }
     assert_eq!(int(&session.world, counter, "Counter", "ticks"), Some(2));
 
-    let snapshot = play_snapshot(&session.world);
+    let scene = scene_of(&session.world);
     let mut world = session.world;
     service
-        .replace_world(&snapshot, &mut world)
-        .unwrap_or_else(|e| panic!("the snapshot restores: {e:?}"));
+        .replace_world(&scene, &mut world)
+        .unwrap_or_else(|e| panic!("the scene opens again: {e:?}"));
 
     let counter = world.entity_with_id(id).expect("the counter is back");
     assert_eq!(int(&world, counter, "Counter", "ticks"), Some(2));
@@ -454,12 +453,12 @@ fn a_turn_that_computes_an_infinite_float_keeps_its_other_writes() {
     );
 }
 
-/// **Stop then Play on the same running lane starts afresh.** The engine
-/// keeps its script flow and lane across a Stop: once the Play snapshot is
-/// restored, the next frames run the counter from its authored `ticks`, and
+/// **A scene opened again on the same running lane starts afresh.** The engine
+/// keeps its script flow and lane across scenes: once the scene is opened
+/// again, the next frames run the counter from its authored `ticks`, and
 /// `OnSpawn` again — nothing of the run before is carried on.
 #[test]
-fn stop_then_play_on_the_same_lane_starts_afresh() {
+fn a_scene_opened_again_on_the_same_lane_starts_afresh() {
     let service = SerializationService::new();
     let mut session = Session::new(World::new(), COUNTER);
     let counter = session.world.spawn(Transform::identity());
@@ -470,15 +469,15 @@ fn stop_then_play_on_the_same_lane_starts_afresh() {
         &[("ticks", ScriptValue::Int(10))],
     );
     let id = session.world.mark_authored(counter).expect("authored");
-    let at_play = play_snapshot(&session.world);
+    let authored = scene_of(&session.world);
     for _ in 0..3 {
         session.frame(0.016);
     }
     assert_eq!(int(&session.world, counter, "Counter", "ticks"), Some(13));
 
     service
-        .replace_world(&at_play, &mut session.world)
-        .unwrap_or_else(|e| panic!("Stop restores: {e:?}"));
+        .replace_world(&authored, &mut session.world)
+        .unwrap_or_else(|e| panic!("the scene opens again: {e:?}"));
     let counter = session
         .world
         .entity_with_id(id)

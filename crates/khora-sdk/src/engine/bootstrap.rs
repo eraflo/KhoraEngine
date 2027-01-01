@@ -19,12 +19,13 @@ use khora_agents::lane_agent::LaneAgent;
 use khora_control::{DccConfig, DccService, FrameTarget};
 use khora_core::agent::ExecutionPhase;
 use khora_core::event::Channel;
+use khora_core::sync::LockExt;
 use khora_core::telemetry::TelemetryEvent;
 use khora_core::Runtime;
 use khora_io::checkpoints::CheckpointHub;
 use khora_io::game_saves::GameSaveHub;
 use khora_io::scene_loads::SceneLoadHub;
-use khora_telemetry::TelemetryService;
+use khora_telemetry::{MetricsRegistry, TelemetryService};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -295,7 +296,7 @@ fn populate(
     super::defaults::install_defaults(runtime);
     super::runtime_entries::install_engine_resources(runtime, input_events);
     super::runtime_entries::install_scripting_and_loading(runtime);
-    let mut game_world = create_game_world(runtime);
+    let mut game_world = create_game_world(runtime, telemetry.metrics_registry());
     land_boot_work(runtime, &mut game_world);
     (dcc, dcc_rx, telemetry, game_world)
 }
@@ -335,6 +336,8 @@ fn start_dcc_and_telemetry(runtime: &mut Runtime) -> (DccService, EventReceiver,
     runtime
         .resources
         .insert(telemetry.monitor_registry().clone());
+    // The game's own metrics go beside the engine's, in the one registry.
+    (runtime.resources).insert(Arc::clone(telemetry.metrics_registry()));
     runtime.resources.insert(dcc.agent_registry().clone());
     // Live DCC context: shared `Arc<RwLock<Context>>` updated by the
     // DCC cold thread, read by observers each frame.
@@ -347,7 +350,9 @@ fn start_dcc_and_telemetry(runtime: &mut Runtime) -> (DccService, EventReceiver,
 
 /// Creates the game world, given the scene loads hub, the engine's asset
 /// store and the shipped stamps where `runtime` holds them.
-fn create_game_world(runtime: &mut Runtime) -> GameWorld {
+///
+/// The asset service records its decodes in `metrics`.
+fn create_game_world(runtime: &mut Runtime, metrics: &MetricsRegistry) -> GameWorld {
     // The stamps are read from the app's asset service, so a game saved over
     // a level holding imprints compares against the level expanded.
     let mut game_world = GameWorld::new();
@@ -370,6 +375,7 @@ fn create_game_world(runtime: &mut Runtime) -> GameWorld {
         .get::<Arc<Mutex<khora_io::asset::AssetService>>>()
         .cloned()
     {
+        assets.lock_recovered().record_decodes_in(metrics);
         game_world.set_stamps(crate::stamps::laid(runtime, &assets));
         let levels = khora_io::levels::AssetLevels::new(Arc::clone(&assets));
         game_world.set_levels(Arc::new(levels));

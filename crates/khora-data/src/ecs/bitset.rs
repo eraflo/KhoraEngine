@@ -48,11 +48,6 @@ impl DomainBitset {
         }
     }
 
-    /// Returns the 64-bit block at `word_idx`, 0 past the end.
-    pub fn get_block(&self, word_idx: usize) -> u64 {
-        self.bits.get(word_idx).copied().unwrap_or(0)
-    }
-
     /// Returns true if the bit at the specified index is set.
     pub fn is_set(&self, index: u32) -> bool {
         let word_idx = (index / 64) as usize;

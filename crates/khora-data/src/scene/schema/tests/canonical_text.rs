@@ -12,38 +12,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Fingerprints: the canonical text, its stability, and a changed field.
+//! The canonical text, its stability, and a changed field.
 
 use super::*;
 
-/// The canonical text of a small struct is fixed, and its fingerprint is that text's FNV-1a.
+/// The canonical text of a small struct is fixed.
 ///
 /// The text holds names, order and types, and nothing a build or a run could
 /// change: no `TypeId`, no address, no Rust path.
 #[test]
 fn the_canonical_text_is_build_independent() {
-    let schema = schema_of::<Pinned>();
-    let text = schema.to_string();
     assert_eq!(
-        text,
+        schema_of::<Pinned>().to_string(),
         "struct Pinned{id:u32,label:string,scale:option<f32>,tags:seq<bool>,\
          weights:map<string,f64>}"
     );
-    assert_eq!(schema.fingerprint(), fnv1a_64(text.as_bytes()));
 }
 
-/// Tracing a type twice gives the same schema and the same fingerprint.
+/// Tracing a type twice gives the same schema.
 #[test]
-fn a_fingerprint_is_stable() {
+fn a_schema_is_stable() {
     assert_eq!(schema_of::<Pinned>(), schema_of::<Pinned>());
-    assert_eq!(fingerprint::<Pinned>(), fingerprint::<Pinned>());
-    let schema = schema_of::<Pinned>();
-    assert_eq!(schema.fingerprint(), schema.fingerprint());
-    assert_eq!(
-        schema.fingerprint(),
-        fnv1a_64(schema.to_string().as_bytes()),
-        "the fingerprint hashes the canonical text"
-    );
 }
 
 /// A schema traced once is kept in its cell: the second call returns it without tracing.
@@ -53,7 +42,6 @@ fn traced_once_traces_into_its_cell_and_keeps_it() {
     let schema = schema_of::<Pinned>();
     let expected = Traced {
         summary: TraceSummary {
-            fingerprint: schema.fingerprint(),
             complete: schema.is_complete(),
             unsupported: None,
             stopped_at: None,
@@ -124,7 +112,7 @@ mod type_renamed {
 /// A field renamed, retyped, reordered or added — or the struct renamed —
 /// is a different schema.
 #[test]
-fn a_changed_field_changes_the_fingerprint() {
+fn a_changed_field_changes_the_schema() {
     assert_differ::<base::Probe, field_renamed::Probe>("a field renamed");
     assert_differ::<base::Probe, field_retyped::Probe>("a field retyped");
     assert_differ::<base::Probe, field_reordered::Probe>("fields reordered");

@@ -17,7 +17,6 @@
 use std::path::{Path, PathBuf};
 
 use khora_sdk::editor_ui::{EditorRequest, Transport};
-use khora_sdk::MetricsRegistry;
 
 use super::play_and_stop::{author, editing, found};
 use super::*;
@@ -55,8 +54,7 @@ fn project(name: &str) -> Project {
         write_scene(&world, &assets.join(key));
     }
     std::fs::write(assets.join(BROKEN), b"no scene").expect("the broken scene");
-    let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
     Project {
         root,
         vfs: Arc::new(Mutex::new(vfs)),

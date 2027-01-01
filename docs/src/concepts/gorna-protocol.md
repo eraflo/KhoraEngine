@@ -155,7 +155,7 @@ arbiter's work: [the arbiter](./arbiter.md) explains it.
 
 The allocation travels on the **budget channel** (`BudgetChannel`), the only
 thread between the two paths. The DCC publishes; at each frame start the scheduler
-takes the oldest publication waiting (`BudgetChannel::sync`) and lends it
+takes the oldest publication waiting (`BudgetChannel`) and lends it
 (`lend_allocation`):
 
 - **Every agent of a family switched on** is handed it, under its lock, before

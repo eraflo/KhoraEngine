@@ -13,8 +13,6 @@
 // limitations under the License.
 
 //! A schema trace: runs of the [`Tracer`] over a type until one learns nothing.
-//!
-//! See the book: reference/formats.md, "Snapshot layout".
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -32,7 +30,7 @@ use crate::scene::record::OWN_RECORD_NAME;
 /// did, or the trace ends; this only bounds a pathological type.
 const MAX_RUNS: usize = 4096;
 
-/// The index of the variant carrying a local source, in a reference's snapshot form.
+/// The index of the variant carrying a local source, in a reference's compact form.
 const LOCAL_FORM: usize = 2;
 
 /// What one trace learned of a type.
@@ -59,12 +57,11 @@ pub(super) struct Trace {
 /// and the trace goes on with the next. The trace is complete only when every
 /// variant was traced and no value is read by its shape (`deserialize_any`).
 ///
-/// A value that writes its own record is traced with the asset kind it names
-/// and its local source's schema, which serde cannot show: it holds an enum
-/// named for the kind, whose third variant, if any, carries the local source
-/// registered for that kind and variant. One that names no kind, or whose
-/// local source no registration names, leaves the trace incomplete; one
-/// naming a kind still names assets.
+/// A value that writes its own record is traced with the asset kind it names:
+/// it holds an enum named for the kind, whose third variant, if any, carries
+/// the local source registered for that kind and variant. One that names no
+/// kind, or whose local source no registration names or is not itself traced
+/// in full, leaves the trace incomplete; one naming a kind still names assets.
 pub(super) fn trace<T: DeserializeOwned>() -> Trace {
     let mut state = State::default();
     let mut root = Format::Unknown;
@@ -119,13 +116,9 @@ pub(super) fn trace<T: DeserializeOwned>() -> Trace {
             _ => None,
         };
         match named {
-            Some((held, (kind, local))) => {
-                complete &= local.is_some_and(|(_, local_complete)| local_complete);
-                *container = Container::Own {
-                    held,
-                    kind,
-                    local: local.map_or(0, |(fingerprint, _)| fingerprint),
-                };
+            Some((held, (kind, local_complete))) => {
+                complete &= local_complete;
+                *container = Container::Own { held, kind };
             }
             None => complete = false,
         }
@@ -146,26 +139,22 @@ pub(super) fn trace<T: DeserializeOwned>() -> Trace {
     }
 }
 
-/// Returns the asset kind and local source a value writing its own record names.
+/// Returns the asset kind a value writing its own record names, and whether
+/// the forms of that kind's local source are traced in full.
 ///
 /// `held` is an enum named for the kind, whose third variant, if any, carries
-/// the local source registered for that kind and variant: its fingerprint, and
-/// whether that is complete, `None` when no registration names one. A kind
-/// with no local source has no third variant, and names no fingerprint.
-fn named_asset(
-    held: &Format,
-    enums: &HashMap<Key, Progress>,
-) -> Option<(AssetKind, Option<(u64, bool)>)> {
+/// the local source registered for that kind and variant. A source no
+/// registration names is not traced; a kind with no local source has no third
+/// variant, and nothing left to trace.
+fn named_asset(held: &Format, enums: &HashMap<Key, Progress>) -> Option<(AssetKind, bool)> {
     let Format::Named(key) = held else {
         return None;
     };
     let kind = AssetKind::named(key.0)?;
-    let local = match enums.get(key)?.variants.get(LOCAL_FORM) {
-        Some(variant) => LocalSourceRegistration::named(kind, variant).map(|local| {
-            let summary = (local.traced)();
-            (summary.fingerprint, summary.complete)
-        }),
-        None => Some((0, true)),
+    let local_complete = match enums.get(key)?.variants.get(LOCAL_FORM) {
+        Some(variant) => LocalSourceRegistration::named(kind, variant)
+            .is_some_and(|local| (local.traced)().complete),
+        None => true,
     };
-    Some((kind, local))
+    Some((kind, local_complete))
 }

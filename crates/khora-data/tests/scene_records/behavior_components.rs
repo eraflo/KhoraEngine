@@ -15,8 +15,7 @@
 //! A behavior and its state companion in documents: the
 //! behavior's component `Guard` is authored, so a scene keeps it; its
 //! companion `Guard#state` is the engine's, `Runtime` and resumable, so only
-//! a game save keeps it — the Play snapshot drops it, and a scene holding one
-//! anyway loads without it, reported.
+//! a game save keeps it — a scene holding one anyway loads without it, reported.
 
 use khora_core::asset::AssetUUID;
 use khora_core::script::ScriptValue;
@@ -35,7 +34,6 @@ use super::declared_components::{
     set_field,
 };
 use super::sheet_edits::names_in;
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
 const GUARD: &str = "Guard";
@@ -267,39 +265,6 @@ fn a_game_save_registers_the_state_companion_in_a_fresh_world() {
         assert!(!guard.resumable, "{name}");
         assert_resumed(&dst, game.guard, name);
     }
-}
-
-/// **The Play snapshot drops the state a game save keeps**: Stop restores the
-/// behavior's fields as they were on Play, and no state — the next Play
-/// starts the behavior afresh.
-#[test]
-fn the_play_snapshot_drops_the_state_a_game_save_keeps() {
-    let mut game = played();
-    let save = capture_save(&game.world, AssetUUID::new(), &game.base, &NoStamps).expect("saves");
-    assert!(
-        slot_of(&save.sheet.added, game.guard, STATE).is_some(),
-        "a game save of the same world keeps the state"
-    );
-
-    let file = snapshot_of(&game.world);
-    let played: Vec<EntityId> = game.world.iter_entities().collect();
-    for entity in played {
-        game.world.despawn(entity);
-    }
-    load_snapshot(&mut game.world, &file)
-        .unwrap_or_else(|e| panic!("the snapshot did not restore: {e}"));
-
-    let guard = twin(&game.world, game.guard);
-    assert_eq!(
-        field_of(&game.world, guard, GUARD, "speed"),
-        Some(ScriptValue::Float(4.0)),
-        "the snapshot keeps the behavior's fields"
-    );
-    assert_eq!(
-        fields_of(&game.world, guard, STATE),
-        None,
-        "the snapshot keeps no state"
-    );
 }
 
 /// A scene that holds a state companion, as a tool could write one: captured

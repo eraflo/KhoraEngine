@@ -398,22 +398,21 @@ fn a_behavior_with_an_infinite_default_is_never_half_registered() {
     );
 }
 
-/// **Stop drops a behavior's state**: the Play snapshot, restored through
-/// the service as the editor's Stop does, gives the entity back its behavior
-/// and no companion — the next Play starts it afresh.
+/// **A scene drops a behavior's state**: saved and opened again through the
+/// service, it gives the entity back its behavior and no companion.
 #[test]
-fn stop_restores_the_behavior_and_drops_its_state() {
+fn a_scene_opened_again_brings_back_the_behavior_and_drops_its_state() {
     use khora_core::scene::{SceneFile, SerializationGoal};
     use khora_io::serialization::SerializationService;
     let (mut world, id) = holding("ai/guard.erg", GUARD, "Guard");
     let service = SerializationService::new();
     let file = service
-        .save_world(&world, SerializationGoal::FastestLoad)
-        .expect("the snapshot saves");
+        .save_world(&world, SerializationGoal::EditorInterchange)
+        .expect("the scene saves");
     let file = SceneFile::from_bytes(&file.to_bytes()).expect("parses");
     service
         .replace_world(&file, &mut world)
-        .unwrap_or_else(|e| panic!("the restore failed: {e:?}"));
+        .unwrap_or_else(|e| panic!("the load failed: {e:?}"));
 
     let entity = world.entity_with_id(id).expect("the guard is back");
     let key = |name: &str| world.components().key_named(name).expect("registered");

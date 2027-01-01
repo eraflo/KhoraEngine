@@ -22,7 +22,6 @@ use khora_data::scene::{
     lay_stamp_at, serialize_subtree, ImprintOf,
 };
 
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::stamp_sample::*;
 use super::*;
 
@@ -136,18 +135,6 @@ fn members_are_left_out_of_a_scene_and_come_back_with_it() {
     assert_eq!(names, ["Parent"]);
     assert!(sheet.is_empty(), "no override: {sheet:?}");
     laid.assert_whole(&open(&scene, &laid.library), "a scene");
-}
-
-#[test]
-fn members_come_back_with_a_snapshot() {
-    let laid = laid();
-    let mut world = World::new();
-    // Entities of its own, so that no id is the same in both.
-    for _ in 0..5 {
-        world.spawn(Name::new("already here"));
-    }
-    load_snapshot(&mut world, &snapshot_of(&laid.world)).expect("loads");
-    laid.assert_whole(&world, "a snapshot");
 }
 
 /// No stamp to read, no link to write: its parts are still its parts.

@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use khora_sdk::{
-    AssetChangeEvent, AssetWatch, EngineApp, EngineCore, GameWorld, InputEvent, MetricsRegistry,
-    PhaseProvider, Runtime, WindowConfig,
+    AssetChangeEvent, AssetWatch, EngineApp, EngineCore, GameWorld, InputEvent, PhaseProvider,
+    Runtime, WindowConfig,
 };
 
 use khora_sdk::editor_ui::EditorState;
@@ -286,12 +286,8 @@ fn mentions(events: &[AssetChangeEvent], rel_path: &str) -> bool {
 fn the_project_vfs_reads_changes_from_the_shared_watch_without_taking_them() {
     let project = Project::with("vfs-shared", &[]);
     let watch = Arc::new(AssetWatch::default());
-    let vfs = ProjectVfs::open_watched(
-        project.root().to_path_buf(),
-        Arc::new(MetricsRegistry::new()),
-        Arc::clone(&watch),
-    )
-    .expect("the project opens");
+    let vfs = ProjectVfs::open_watched(project.root().to_path_buf(), Arc::clone(&watch))
+        .expect("the project opens");
     watch.watch(&project.assets()).expect("watches the project");
     std::thread::sleep(Duration::from_millis(150));
 
@@ -322,12 +318,8 @@ fn the_project_vfs_reports_only_its_own_projects_changes() {
     let project = Project::with("vfs-own", &[]);
     let other = Project::with("vfs-other", &[]);
     let watch = Arc::new(AssetWatch::default());
-    let vfs = ProjectVfs::open_watched(
-        project.root().to_path_buf(),
-        Arc::new(MetricsRegistry::new()),
-        Arc::clone(&watch),
-    )
-    .expect("the project opens");
+    let vfs = ProjectVfs::open_watched(project.root().to_path_buf(), Arc::clone(&watch))
+        .expect("the project opens");
     watch.watch(&project.assets()).expect("watches the project");
     watch.watch(&other.assets()).expect("watches another root");
     std::thread::sleep(Duration::from_millis(150));

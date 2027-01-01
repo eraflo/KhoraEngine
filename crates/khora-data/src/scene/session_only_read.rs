@@ -25,8 +25,7 @@ pub(super) enum SessionOnlyRead {
     /// The value is dropped from its entity and reported
     /// [`ReportKind::Dropped`](super::record::ReportKind::Dropped).
     Refused,
-    /// Kept: a snapshot is read back in the session that wrote it, and a copy
-    /// made within the session never left it.
+    /// Kept: a copy made within the session never left it.
     Kept,
 }
 

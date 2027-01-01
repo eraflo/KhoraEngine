@@ -18,9 +18,9 @@ use std::{any::Any, collections::HashMap, path::Path, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use khora_core::asset::Stored;
-use khora_telemetry::metrics::{CounterHandle, HistogramHandle};
-use khora_telemetry::{MetricsRegistry, ScopedMetricTimer};
+use khora_telemetry::MetricsRegistry;
 
+use super::decode_metrics::DecodeMetrics;
 use super::AssetDecoder;
 use crate::trust::{LimitExceeded, Limits, Trust};
 
@@ -38,15 +38,9 @@ trait AnyDecoder: Send + Sync {
         bytes: &[u8],
         source_path: &Path,
         limits: &Limits,
-        metrics: &DecoderMetrics,
     ) -> Result<Box<dyn Any + Send>>;
 
-    fn decode_any(
-        &self,
-        bytes: &[u8],
-        source_path: &Path,
-        metrics: &DecoderMetrics,
-    ) -> Result<Box<dyn Any + Send>>;
+    fn decode_any(&self, bytes: &[u8], source_path: &Path) -> Result<Box<dyn Any + Send>>;
 }
 
 struct DecoderWrapper<A: Stored, L: AssetDecoder<A>>(L, std::marker::PhantomData<A>);
@@ -65,68 +59,45 @@ impl<A: Stored, L: AssetDecoder<A> + Send + Sync> AnyDecoder for DecoderWrapper<
         bytes: &[u8],
         source_path: &Path,
         limits: &Limits,
-        metrics: &DecoderMetrics,
     ) -> Result<Box<dyn Any + Send>> {
-        let _timer = ScopedMetricTimer::new(&metrics.decode_time_ms);
         let asset: A = self
             .0
             .load_limited(bytes, source_path, limits)
             .map_err(error_of)?;
-        metrics.assets_decoded_total.increment()?;
         Ok(Box::new(asset))
     }
 
-    fn decode_any(
-        &self,
-        bytes: &[u8],
-        source_path: &Path,
-        metrics: &DecoderMetrics,
-    ) -> Result<Box<dyn Any + Send>> {
-        let _timer = ScopedMetricTimer::new(&metrics.decode_time_ms);
+    fn decode_any(&self, bytes: &[u8], source_path: &Path) -> Result<Box<dyn Any + Send>> {
         let asset: A = self.0.load_at(bytes, source_path).map_err(error_of)?;
-        metrics.assets_decoded_total.increment()?;
         Ok(Box::new(asset))
-    }
-}
-
-struct DecoderMetrics {
-    decode_time_ms: HistogramHandle,
-    assets_decoded_total: CounterHandle,
-}
-
-impl DecoderMetrics {
-    fn new(registry: &MetricsRegistry) -> Self {
-        Self {
-            decode_time_ms: registry
-                .register_histogram(
-                    "assets",
-                    "decode_time",
-                    "Asset decoding time",
-                    "ms",
-                    vec![1.0, 5.0, 16.0, 33.0, 100.0, 500.0],
-                )
-                .expect("Failed to register asset decode time metric"),
-            assets_decoded_total: registry
-                .register_counter("assets", "decoded_total", "Total number of assets decoded")
-                .expect("Failed to register asset count metric"),
-        }
     }
 }
 
 /// Registry of asset decoders, keyed by type name.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct DecoderRegistry {
-    metrics: Arc<DecoderMetrics>,
+    /// Where its decodes are recorded; `None` until it is given a registry.
+    metrics: Option<Arc<DecodeMetrics>>,
     decoders: HashMap<String, Arc<dyn AnyDecoder>>,
 }
 
 impl DecoderRegistry {
     /// Creates a new decoder registry.
-    pub fn new(metrics_registry: Arc<MetricsRegistry>) -> Self {
-        Self {
-            decoders: HashMap::new(),
-            metrics: Arc::new(DecoderMetrics::new(&metrics_registry)),
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records how long each decode takes, and how many succeed, in `registry`.
+    pub fn record_in(&mut self, registry: &MetricsRegistry) {
+        match DecodeMetrics::new(registry) {
+            Ok(metrics) => self.metrics = Some(Arc::new(metrics)),
+            Err(error) => log::warn!("the decodes are not recorded: {error:?}"),
         }
+    }
+
+    /// Records its decodes where `other` records its own.
+    pub(super) fn record_as(&mut self, other: &Self) {
+        self.metrics.clone_from(&other.metrics);
     }
 
     /// Registers a decoder for a specific asset type name.
@@ -210,7 +181,7 @@ impl DecoderRegistry {
             .decoders
             .get(type_name)
             .ok_or_else(|| anyhow!("No decoder registered for asset type '{}'", type_name))?;
-        decoder.decode_any_limited(bytes, source_path, limits, &self.metrics)
+        self.recorded(|| decoder.decode_any_limited(bytes, source_path, limits))
     }
 
     /// Decodes the file at `source_path` as whatever type the `type_name` decoder produces.
@@ -224,7 +195,15 @@ impl DecoderRegistry {
             .decoders
             .get(type_name)
             .ok_or_else(|| anyhow!("No decoder registered for asset type '{}'", type_name))?;
-        decoder.decode_any(bytes, source_path, &self.metrics)
+        self.recorded(|| decoder.decode_any(bytes, source_path))
+    }
+
+    /// Runs `decode`, recorded where this registry records.
+    fn recorded<T>(&self, decode: impl FnOnce() -> Result<T>) -> Result<T> {
+        match &self.metrics {
+            Some(metrics) => metrics.record(decode),
+            None => decode(),
+        }
     }
 }
 

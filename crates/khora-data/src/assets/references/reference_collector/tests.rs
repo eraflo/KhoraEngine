@@ -36,7 +36,7 @@ use crate::scene::record::{
 use crate::scene::schema::TraceSummary;
 use crate::scene::{check_component_shapes, registration_of};
 
-/// A hum: a sound whose local source is costly to write by position.
+/// A hum: a sound whose local source is costly to write.
 struct Hum;
 
 impl Stored for Hum {}
@@ -48,7 +48,7 @@ impl Asset for Hum {
     fn dependencies(&self, _: &mut Vec<NamedAsset>) {}
 }
 
-/// The pitch a hum is made from; writing it by position fails the test.
+/// The pitch a hum is made from; writing it fails the test.
 #[derive(Clone)]
 struct Pitch;
 
@@ -66,7 +66,7 @@ impl LocalSource<Hum> for Pitch {
 
 impl SavedLocalSource<Hum> for Pitch {
     fn to_payload(&self, _: &mut dyn ReferenceWriter) -> Result<VariantPayload, RecordError> {
-        Ok(VariantPayload::Unit)
+        panic!("a reference is listed without writing its local source")
     }
 
     fn from_payload(
@@ -76,21 +76,8 @@ impl SavedLocalSource<Hum> for Pitch {
         Ok((Self, Vec::new()))
     }
 
-    fn to_positional(
-        &self,
-        _: &mut Vec<u8>,
-        _: &mut dyn ReferenceWriter,
-    ) -> Result<(), RecordError> {
-        panic!("a reference is listed without writing its local source")
-    }
-
-    fn from_positional(_: &[u8], _: &mut dyn ReferenceReader) -> Result<Self, RecordError> {
-        Ok(Self)
-    }
-
     fn traced() -> &'static TraceSummary {
         static TRACED: TraceSummary = TraceSummary {
-            fingerprint: 0,
             complete: true,
             unsupported: None,
             stopped_at: None,
@@ -283,8 +270,7 @@ fn a_local_source_and_a_made_value_name_their_uuid() {
     );
 }
 
-/// A local source is listed by its uuid alone: its positional form is
-/// never written.
+/// A local source is listed by its uuid alone: its bytes are never written.
 #[test]
 fn a_local_source_is_listed_without_writing_it() {
     assert_eq!(

@@ -14,8 +14,8 @@
 
 //! A declared component holding asset references — `Stamp? bullet;`, one
 //! field of each kind — through the serialization service: saved under every
-//! record goal and loaded into a world that never declared it, snapshotted
-//! and restored, and kept by a game save.
+//! record goal and loaded into a world that never declared it, opened again
+//! in the world it was saved from, and kept by a game save.
 //!
 //! A reference is saved by its identity, the `AssetUUID` (`khora.AssetUUID`),
 //! never as text or as sixteen numbers, and its field's type — the kind — is
@@ -239,15 +239,15 @@ fn a_readable_scene_names_each_asset_by_its_identity() {
     }
 }
 
-/// **A `FastestLoad` snapshot restores every asset field** as it was on
-/// Play, after the game changed one and cleared another.
+/// **A scene opened again restores every asset field** as it was saved, after
+/// the game changed one and cleared another.
 #[test]
-fn a_fastest_load_snapshot_restores_asset_fields() {
+fn a_scene_opened_again_restores_asset_fields() {
     let service = SerializationService::new();
     let (mut world, id) = armory(true);
     let file = service
-        .save_world(&world, SerializationGoal::FastestLoad)
-        .unwrap_or_else(|e| panic!("the snapshot failed: {e:?}"));
+        .save_world(&world, SerializationGoal::EditorInterchange)
+        .unwrap_or_else(|e| panic!("the save failed: {e:?}"));
     let entity = world.entity_with_id(id).expect("alive");
     set(
         &mut world,
@@ -259,8 +259,8 @@ fn a_fastest_load_snapshot_restores_asset_fields() {
 
     service
         .replace_world(&on_disk(&file), &mut world)
-        .unwrap_or_else(|e| panic!("the restore failed: {e:?}"));
-    assert_armed(&world, id, "FastestLoad");
+        .unwrap_or_else(|e| panic!("the load failed: {e:?}"));
+    assert_armed(&world, id, "opened again");
 }
 
 /// **A game save keeps an asset the game chose and one it cleared**, and
@@ -335,17 +335,17 @@ fn armory_with_bullet_of(kind: AssetKind) -> PackedLayout {
     .expect("a valid layout")
 }
 
-/// **A snapshot restores no asset into a field retyped to another kind**:
-/// a stamp taken on Play does not come back as the `Sound?` the field
-/// became while playing — the field starts at `null`, as the hot reload
-/// that retyped it left it, and the load says so.
+/// **A scene restores no asset into a field retyped to another kind**: a
+/// stamp it saved does not come back as the `Sound?` the field became since —
+/// the field starts at `null`, as the hot reload that retyped it left it, and
+/// the load says so.
 #[test]
-fn a_snapshot_restores_no_asset_into_a_field_retyped_to_another_kind() {
+fn a_scene_restores_no_asset_into_a_field_retyped_to_another_kind() {
     let service = SerializationService::new();
     let (mut world, id) = armory(true);
     let file = service
-        .save_world(&world, SerializationGoal::FastestLoad)
-        .unwrap_or_else(|e| panic!("the snapshot failed: {e:?}"));
+        .save_world(&world, SerializationGoal::EditorInterchange)
+        .unwrap_or_else(|e| panic!("the save failed: {e:?}"));
     let key = world.components().key_named("Armory").expect("registered");
     world
         .relayout(key, armory_with_bullet_of(kinds::SOUND))
@@ -359,7 +359,7 @@ fn a_snapshot_restores_no_asset_into_a_field_retyped_to_another_kind() {
 
     let report = service
         .replace_world(&on_disk(&file), &mut world)
-        .unwrap_or_else(|e| panic!("the restore failed: {e:?}"));
+        .unwrap_or_else(|e| panic!("the load failed: {e:?}"));
     let entity = world.entity_with_id(id).expect("the entity is back");
     assert_eq!(
         type_of(&world, "Armory", "bullet"),

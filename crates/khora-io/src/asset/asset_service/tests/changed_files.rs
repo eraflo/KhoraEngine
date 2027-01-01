@@ -71,8 +71,7 @@ fn service_reading(hero_reads: &str) -> AssetService {
         (PathBuf::from(NOTE_PATH), b"a note".to_vec()),
         (PathBuf::from(RENAMED_PATH), b"a renamed note".to_vec()),
     ]);
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut svc = AssetService::new(&index, Box::new(MockIo { files }), metrics, None)
+    let mut svc = AssetService::new(&index, Box::new(MockIo { files }), None)
         .expect("a service over the test files");
     let opens = Arc::new(AtomicUsize::new(0));
     svc.register_container(

@@ -115,11 +115,6 @@ impl CommandHistory {
     pub(crate) fn redo_description(&self) -> Option<&str> {
         self.redo_stack.last().map(|c| c.description.as_str())
     }
-
-    /// Returns the number of commands on the undo stack, at most the maximum depth.
-    pub fn undo_depth(&self) -> usize {
-        self.undo_stack.len()
-    }
 }
 
 #[cfg(test)]
@@ -147,8 +142,8 @@ mod tests {
         }
         // The stack never grows past its cap, and the oldest entries are the
         // ones dropped — the newest command is still on top.
-        assert_eq!(history.undo_depth(), 4);
         assert_eq!(history.undo_description(), Some("cmd9"));
+        assert_eq!(std::iter::from_fn(|| history.undo()).count(), 4);
     }
 
     #[test]

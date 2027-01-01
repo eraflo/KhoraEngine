@@ -23,7 +23,6 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::math::Vec3;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_data::ecs::{AssetRef, EcsMaintenance, Light, Name, Transform, World};
-use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
 use khora_data::scene::{apply, capture_world, Identity};
 
 /// The mesh `n` names.
@@ -59,32 +58,25 @@ fn held(world: &World, entity: EntityId, made: u32) -> Held {
     }
 }
 
-/// `world` saved and loaded back as a scene, then as a snapshot.
-fn reopened(world: &World) -> [World; 2] {
-    let mut from_record = World::new();
+/// `world` saved and loaded back as a scene.
+fn reopened(world: &World) -> World {
+    let mut loaded = World::new();
     apply(
-        &mut from_record,
+        &mut loaded,
         &capture_world(world).expect("the world saves"),
         Identity::Keep,
     )
     .expect("the scene opens again");
-    let mut from_snapshot = World::new();
-    let file =
-        write_snapshot(world, &khora_data::scene::NoStamps).expect("the world is snapshotted");
-    prepare_snapshot(&mut from_snapshot, file)
-        .expect("the snapshot is read back")
-        .commit(&mut from_snapshot, Identity::Keep);
-    [from_record, from_snapshot]
+    loaded
 }
 
-/// Asserts `entity` holds `expected` in `world` and in every world it reopens as.
+/// Asserts `entity` holds `expected` in `world` and in the world it reopens as.
 fn assert_reopens_holding(world: &World, entity: EntityId, expected: Held, made: u32) {
     assert_eq!(held(world, entity, made), expected, "in the running world");
     let id = world.persistent_id(entity).expect("its identity");
-    for (form, loaded) in ["a scene", "a snapshot"].iter().zip(reopened(world)) {
-        let there = loaded.entity_with_id(id).expect("it is loaded");
-        assert_eq!(held(&loaded, there, made), expected, "reopened from {form}");
-    }
+    let loaded = reopened(world);
+    let there = loaded.entity_with_id(id).expect("it is loaded");
+    assert_eq!(held(&loaded, there, made), expected, "reopened");
 }
 
 /// **A scene opens again after an entity lost every component and took some back.**
@@ -280,15 +272,14 @@ fn a_world_reopens_the_same_after_any_changes() {
                 .iter()
                 .map(|(entity, _)| world.persistent_id(*entity).expect("its identity"))
                 .collect();
-            for loaded in reopened(&world) {
-                for (id, (_, expected)) in ids.iter().zip(&live) {
-                    let there = loaded.entity_with_id(*id).expect("it is loaded");
-                    assert_eq!(
-                        held(&loaded, there, made),
-                        *expected,
-                        "step {step}, reopened"
-                    );
-                }
+            let loaded = reopened(&world);
+            for (id, (_, expected)) in ids.iter().zip(&live) {
+                let there = loaded.entity_with_id(*id).expect("it is loaded");
+                assert_eq!(
+                    held(&loaded, there, made),
+                    *expected,
+                    "step {step}, reopened"
+                );
             }
         }
     }

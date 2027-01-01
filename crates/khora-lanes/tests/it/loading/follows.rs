@@ -131,7 +131,10 @@ fn a_follow_whose_revisions_moved_while_it_waited_is_dropped() {
 
     let staging = run(&mut rush(), &filed, None);
     let revisions = &edited.laid.revisions;
-    revisions.restore(vec![(edited.crate_stamp, stamp("Crate Mk0"))]);
+    let then = StampRevisions::new();
+    then.as_laid(edited.crate_stamp, || Ok(stamp("Crate Mk0")))
+        .expect("read");
+    revisions.put_back(&then.held_now());
     let reserve = landed([staging]);
 
     assert!(reserve.take::<PreparedFollow>().is_empty());

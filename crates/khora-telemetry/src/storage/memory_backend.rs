@@ -16,7 +16,9 @@
 
 use crate::storage::backend::{BackendStats, MetricsBackend};
 use khora_core::sync::RwLockExt;
-use khora_core::telemetry::metrics::{Metric, MetricId, MetricType, MetricsError, MetricsResult};
+use khora_core::telemetry::metrics::{
+    Metric, MetricId, MetricType, MetricValue, MetricsError, MetricsResult,
+};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
@@ -174,6 +176,23 @@ impl MetricsBackend for InMemoryBackend {
             .ok_or_else(|| MetricsError::MetricNotFound(id.clone()))
     }
 
+    fn update_metric(
+        &self,
+        id: &MetricId,
+        change: &mut dyn FnMut(&mut MetricValue) -> MetricsResult<()>,
+    ) -> MetricsResult<()> {
+        let mut storage = self
+            .storage
+            .write()
+            .map_err(|_| MetricsError::StorageError("Failed to acquire write lock".to_string()))?;
+        let metric = storage
+            .get_mut(id)
+            .ok_or_else(|| MetricsError::MetricNotFound(id.clone()))?;
+        change(&mut metric.value)?;
+        metric.metadata.update_timestamp();
+        Ok(())
+    }
+
     fn contains_metric(&self, id: &MetricId) -> bool {
         if let Ok(storage) = self.storage.read() {
             storage.contains_key(id)
@@ -232,6 +251,7 @@ impl MetricsBackend for InMemoryBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::backend::HISTOGRAM_SAMPLES;
     use khora_core::telemetry::metrics::{Metric, MetricId, MetricValue};
 
     #[test]
@@ -319,6 +339,60 @@ mod tests {
             assert_eq!(bucket_counts[3], 4); // 0.5, 3.0, 7.0, 25.0 <= 50.0
             assert_eq!(bucket_counts[4], 4); // all samples <= 100.0
         }
+    }
+
+    /// A histogram that runs for hours keeps its last samples, its buckets every one.
+    #[test]
+    fn a_histogram_keeps_its_last_samples_and_counts_them_all() {
+        let backend = InMemoryBackend::new();
+        let id = MetricId::new("test", "histogram");
+        (backend.put_metric(Metric::new_histogram(id.clone(), "", "ms", vec![1e9])))
+            .expect("stored");
+        let recorded = HISTOGRAM_SAMPLES + 10;
+        for sample in 0..recorded {
+            (backend.record_histogram_sample(&id, sample as f64)).expect("recorded");
+        }
+
+        let held = backend.get_metric(&id).expect("it is there").value;
+        let MetricValue::Histogram {
+            samples,
+            bucket_counts,
+            ..
+        } = held
+        else {
+            panic!("a histogram stays one");
+        };
+        assert_eq!(samples.len(), HISTOGRAM_SAMPLES);
+        assert_eq!(
+            (samples[0], samples[HISTOGRAM_SAMPLES - 1]),
+            (10.0, recorded as f64 - 1.0)
+        );
+        assert_eq!(bucket_counts, [recorded as u64]);
+    }
+
+    /// Threads that count and add at once lose none of it.
+    #[test]
+    fn writes_from_several_threads_are_all_kept() {
+        let backend = InMemoryBackend::new();
+        let (count, gauge) = (
+            MetricId::new("test", "count"),
+            MetricId::new("test", "gauge"),
+        );
+        (backend.put_metric(Metric::new_counter(count.clone(), "", 0))).expect("stored");
+        (backend.put_metric(Metric::new_gauge(gauge.clone(), "", "", 0.0))).expect("stored");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..1_000 {
+                        backend.increment_counter(&count, 1).expect("counted");
+                        backend.add_to_gauge(&gauge, 1.0).expect("added");
+                    }
+                });
+            }
+        });
+        let value = |id| backend.get_metric(id).expect("it is there").value;
+        assert_eq!(value(&count).as_counter(), Some(4_000));
+        assert_eq!(value(&gauge).as_gauge(), Some(4_000.0));
     }
 
     #[test]

@@ -26,7 +26,7 @@ use khora_sdk::khora_data::scene::{
     capture_subtree, lay_stamp, read_scene_file, write_scene_file, CompactEncoding, SceneRecord,
     StampSource,
 };
-use khora_sdk::{MetricsRegistry, SceneFile};
+use khora_sdk::SceneFile;
 
 use super::super::*;
 
@@ -81,8 +81,7 @@ fn project(name: &str, turret: &SceneRecord) -> Project {
     std::fs::create_dir_all(&stamps).expect("the stamp folder");
     let file = write_scene_file(turret, &CompactEncoding).expect("the stamp writes");
     std::fs::write(stamps.join("turret.kstamp"), file.to_bytes()).expect("the stamp is written");
-    let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
     Project {
         root,
         vfs: Arc::new(Mutex::new(vfs)),

@@ -21,28 +21,22 @@ use std::sync::Arc;
 
 use khora_core::asset::{kinds, AssetUUID};
 use khora_core::ecs::ReservationHold;
-use khora_core::scene::{SceneFile, SerializationGoal, SCENE_FORMAT_VERSION};
+use khora_core::scene::{SceneFile, SerializationGoal};
 use khora_data::ecs::World;
 use khora_data::scene::record::{LoadReport, ReportEntry};
-use khora_data::scene::snapshot::{
-    prepare_snapshot, prepare_snapshot_with, write_snapshot, SNAPSHOT_ENCODING_ID,
-};
 use khora_data::scene::StampAsset;
 use khora_data::scene::{
-    capture_world_reporting, collapse_reporting, encoding_of, expand_reporting, prepare,
-    prepare_save_with, prepare_with, read_into, read_scene_file, write_game, write_scene_file,
-    CompactEncoding, GameToOpen, GameToSave, GameZones, Identity, LoadCatalog, LoadFailure,
-    MsgPackEncoding, NoLevels, NoStamps, Prepared, SaveError, SaveFile, SaveOpenError,
-    SceneEncoding, SceneFileReadError, SceneRecord, SectionUnread, StampSource, TextEncoding,
+    capture_world_reporting, collapse_reporting, expand_reporting, prepare, prepare_save_with,
+    prepare_with, read_into, read_scene_file, write_game, write_scene_file, CompactEncoding,
+    GameToOpen, GameToSave, GameZones, Identity, LoadCatalog, LoadFailure, MsgPackEncoding,
+    NoLevels, NoStamps, Prepared, SaveError, SaveFile, SaveOpenError, SceneEncoding,
+    SceneFileReadError, SceneRecord, SectionUnread, StampSource, TextEncoding,
 };
 
 pub use super::asset_stamps::AssetStamps;
 pub use super::reader_stamps::ReaderStamps;
 use crate::asset::AssetService;
 use crate::game_saves::SaveUnreadable;
-
-/// Scene format version produced by today's writers.
-pub const CURRENT_SCENE_VERSION: u32 = SCENE_FORMAT_VERSION as u32;
 
 /// An error that can occur within the `SerializationService`.
 #[derive(Debug)]
@@ -168,17 +162,16 @@ impl SerializationService {
         }
     }
 
-    /// Returns the record encoding `goal` calls for; `None` for `FastestLoad`, a snapshot.
-    fn encoding_for(goal: SerializationGoal) -> Option<&'static dyn SceneEncoding> {
+    /// Returns the encoding `goal` calls for.
+    fn encoding_for(goal: SerializationGoal) -> &'static dyn SceneEncoding {
         match goal {
             SerializationGoal::HumanReadableDebug | SerializationGoal::LongTermStability => {
-                Some(&TextEncoding)
+                &TextEncoding
             }
             SerializationGoal::SmallestFileSize | SerializationGoal::EditorInterchange => {
-                Some(&CompactEncoding)
+                &CompactEncoding
             }
-            SerializationGoal::PortableBinary => Some(&MsgPackEncoding),
-            SerializationGoal::FastestLoad => None,
+            SerializationGoal::PortableBinary => &MsgPackEncoding,
         }
     }
 
@@ -215,20 +208,6 @@ impl SerializationService {
         Self::save(world, goal, self.stamps())
     }
 
-    /// Saves as [`save_world`](Self::save_world), linking to the stamps `stamps` reads.
-    ///
-    /// # Errors
-    ///
-    /// As [`save_world`](Self::save_world).
-    pub fn save_world_with(
-        &self,
-        world: &World,
-        goal: SerializationGoal,
-        stamps: &dyn StampSource,
-    ) -> Result<SceneFile, SerializationServiceError> {
-        Self::save(world, goal, stamps).map(|(file, _)| file)
-    }
-
     /// Saves `world` for `goal`, linking to the stamps `stamps` reads, and
     /// returns what the save left out.
     fn save(
@@ -236,23 +215,6 @@ impl SerializationService {
         goal: SerializationGoal,
         stamps: &dyn StampSource,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
-        let encoding = match Self::encoding_for(goal) {
-            Some(encoding) => encoding,
-            None => match write_snapshot(world, stamps) {
-                // A snapshot keeps every value: it leaves nothing out.
-                Ok(file) => return Ok((file, Vec::new())),
-                // A component no fingerprint can guard is never snapshotted:
-                // the world is saved as a compact record instead — slower to
-                // load, read by any build.
-                Err(SaveError::Unguarded(component)) => {
-                    log::warn!(
-                        "`{component}` cannot be snapshotted; saved as a compact record instead"
-                    );
-                    &CompactEncoding
-                }
-                Err(error) => return Err(SerializationServiceError::SaveFailed(error)),
-            },
-        };
         let (record, mut left_out) =
             capture_world_reporting(world).map_err(SerializationServiceError::SaveFailed)?;
         // A stamp that cannot be read cannot be linked to: its imprint is
@@ -260,7 +222,7 @@ impl SerializationService {
         let (record, whole) = collapse_reporting(&record, stamps, &left_out)
             .map_err(SerializationServiceError::SaveFailed)?;
         left_out.extend(whole);
-        write_scene_file(&record, encoding)
+        write_scene_file(&record, Self::encoding_for(goal))
             .map(|file| (file, left_out))
             .map_err(|error| SerializationServiceError::SaveFailed(SaveError::Encoding(error.0)))
     }
@@ -271,13 +233,6 @@ impl SerializationService {
         world: &mut World,
         stamps: &dyn StampSource,
     ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-        if encoding_of(file) == SNAPSHOT_ENCODING_ID {
-            // The load keeps its file to be prepared again; the bytes are
-            // copied once, a small part of reading them.
-            return prepare_snapshot(world, Arc::new(file.clone()))
-                .map(|prepared| (prepared, Vec::new()))
-                .map_err(SerializationServiceError::LoadFailed);
-        }
         let record = read_scene_file(file).map_err(SerializationServiceError::ReadFailed)?;
         let (record, mut left_out) = read_into(&world.load_catalog(), record);
         let (record, expansion) = Self::expanded(record, stamps)?;
@@ -298,17 +253,12 @@ impl SerializationService {
     /// [`SerializationServiceError::LoadFailed`] when its stamps cannot be
     /// expanded or the record does not fit `catalog`.
     pub(crate) fn prepare_file_with(
-        file: Arc<SceneFile>,
+        file: &SceneFile,
         catalog: &LoadCatalog,
         hold: ReservationHold,
         stamps: &dyn StampSource,
     ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-        if encoding_of(&file) == SNAPSHOT_ENCODING_ID {
-            return prepare_snapshot_with(catalog, hold, file)
-                .map(|prepared| (prepared, Vec::new()))
-                .map_err(SerializationServiceError::LoadFailed);
-        }
-        let record = read_scene_file(&file).map_err(SerializationServiceError::ReadFailed)?;
+        let record = read_scene_file(file).map_err(SerializationServiceError::ReadFailed)?;
         let (record, mut left_out) = read_into(catalog, record);
         let (record, expansion) = Self::expanded(record, stamps)?;
         left_out.extend(expansion);
@@ -355,8 +305,7 @@ impl SerializationService {
         goal: SerializationGoal,
         stamps: &dyn StampSource,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
-        let encoding = Self::encoding_for(goal).unwrap_or(&CompactEncoding);
-        write_game(game, encoding, stamps).map_err(|error| match error {
+        write_game(game, Self::encoding_for(goal), stamps).map_err(|error| match error {
             SaveError::Level(error) => SerializationServiceError::ReadFailed(error),
             error => SerializationServiceError::SaveFailed(error),
         })
@@ -431,35 +380,24 @@ impl SerializationService {
         stamps: &dyn StampSource,
     ) -> Result<LoadReport, SerializationServiceError> {
         let (prepared, left_out) = Self::prepare_file(file, world, stamps)?;
-        let restore = |laid| stamps.restore(laid);
-        let mut report = Self::replace_with(prepared, world, restore);
+        let mut report = Self::replace_with(prepared, world);
         report.entries.extend(left_out);
         Ok(report)
     }
 
     /// Empties `world`, then commits `prepared` into it, keeping every recorded identity.
-    ///
-    /// `restore` takes the stamps a snapshot's imprints were laid from.
-    pub(crate) fn replace_with(
-        mut prepared: Prepared,
-        world: &mut World,
-        restore: impl FnOnce(Vec<(AssetUUID, SceneRecord)>),
-    ) -> LoadReport {
+    pub(crate) fn replace_with(prepared: Prepared, world: &mut World) -> LoadReport {
         let old: Vec<_> = world.iter_entities().collect();
         for entity in old {
             world.despawn(entity);
         }
         world.forget_sleepers();
-        let laid = prepared.take_stamps();
-        let report = prepared.commit(world, Identity::Keep).report;
-        restore(laid);
-        report
+        prepared.commit(world, Identity::Keep).report
     }
 
     /// Saves the game `world` is running, as its differences from the level `base_file` holds.
     ///
-    /// `level` names that level. A `FastestLoad` goal is written compactly:
-    /// a snapshot refuses the engine-written state a save keeps.
+    /// `level` names that level.
     ///
     /// # Errors
     ///
@@ -533,8 +471,7 @@ impl SerializationService {
             let failure = LoadFailure::new("the game opened zones: a SceneLoadHub loads it");
             return Err(SerializationServiceError::LoadFailed(failure));
         }
-        let restore = |laid| self.stamps().restore(laid);
-        let mut report = Self::replace_with(prepared, world, restore);
+        let mut report = Self::replace_with(prepared, world);
         report.entries.extend(left_out);
         Ok(report)
     }
@@ -591,6 +528,7 @@ pub fn stamp_catalog(assets: &AssetService) -> std::collections::BTreeSet<AssetU
 mod tests {
     use khora_core::ecs::ZoneId;
     use khora_core::renderer::api::gpu_scene::Mesh;
+    use khora_core::scene::SCENE_FORMAT_VERSION;
     use khora_data::ecs::{Name, Transform};
     use khora_data::scene::NoStamps;
 
@@ -617,25 +555,9 @@ mod tests {
         names
     }
 
-    /// Saving with a stamp source holding no stamp writes the scene as `save_world` does.
+    /// A scene save reports a mesh made in code it leaves out.
     #[test]
-    fn save_world_with_no_stamps_writes_what_save_world_writes() {
-        let world = world_of(&["Hero"]);
-        let service = SerializationService::new();
-        let goal = SerializationGoal::HumanReadableDebug;
-
-        let with = service
-            .save_world_with(&world, goal, &NoStamps)
-            .expect("the world saves");
-        let plain = service.save_world(&world, goal).expect("the world saves");
-
-        assert_eq!(with.to_bytes(), plain.to_bytes());
-    }
-
-    /// A scene save reports a mesh made in code left out; a snapshot keeps it
-    /// and reports nothing.
-    #[test]
-    fn save_world_reporting_reports_what_a_scene_leaves_out_and_a_snapshot_keeps() {
+    fn save_world_reporting_reports_what_a_scene_leaves_out() {
         let mut world = world_of(&["Hero"]);
         let made = world.spawn((
             Transform::identity(),
@@ -647,18 +569,11 @@ mod tests {
         let (_, scene) = service
             .save_world_reporting(&world, SerializationGoal::EditorInterchange)
             .expect("the scene saves");
-        let (_, snapshot) = service
-            .save_world_reporting(&world, SerializationGoal::FastestLoad)
-            .expect("the snapshot saves");
 
         assert!(
             scene.iter().any(|entry| entry.entity == Some(id)
                 && entry.kind == khora_data::scene::record::ReportKind::NotSaved),
             "the scene save does not report the mesh made in code: {scene:?}"
-        );
-        assert!(
-            snapshot.is_empty(),
-            "a snapshot left something out: {snapshot:?}"
         );
     }
 
@@ -820,7 +735,6 @@ mod tests {
             (SerializationGoal::LongTermStability, "KH_TEXT_V2"),
             (SerializationGoal::EditorInterchange, "KH_COMPACT_V2"),
             (SerializationGoal::SmallestFileSize, "KH_COMPACT_V2"),
-            (SerializationGoal::FastestLoad, "KH_SNAPSHOT_V1"),
             (SerializationGoal::PortableBinary, "KH_MSGPACK_V2"),
         ] {
             let file = service

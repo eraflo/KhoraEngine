@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A material's saved forms — a record, positional bytes, editable JSON —
-//! written and read by the registration of its type name.
+//! A material's saved forms, a record and editable JSON, written and read by
+//! the registration of its type name.
 
 use khora_core::asset::{Material, StandardMaterial};
 
@@ -101,49 +101,4 @@ pub fn material_from_json(value: &serde_json::Value) -> Result<Box<dyn Material>
         .find(|reg| reg.type_name == type_name)
         .ok_or_else(|| format!("No MaterialRegistration found for type '{type_name}'"))
         .and_then(|reg| (reg.deserialize_json)(material_value))
-}
-
-/// Writes a material by position: its type name, then its bytes — what
-/// its own registration wrote.
-///
-/// No registration claiming the material falls back as the record does: a
-/// standard material of the same base color.
-///
-/// # Errors
-///
-/// When the material, or its fallback, cannot be written by position.
-pub(crate) fn material_to_positional(
-    material: &dyn Material,
-    references: &mut dyn ReferenceWriter,
-) -> Result<(&'static str, Vec<u8>), RecordError> {
-    let mut bytes = Vec::new();
-    for reg in inventory::iter::<MaterialRegistration> {
-        if let Some(written) = (reg.to_positional)(material, &mut bytes, references) {
-            return written.map(|()| (reg.type_name, bytes));
-        }
-    }
-    let fallback = StandardMaterial {
-        base_color: material.base_color(),
-        ..StandardMaterial::default()
-    };
-    crate::scene::positional::to_positional(&fallback, &mut bytes, references)?;
-    Ok(("StandardMaterial", bytes))
-}
-
-/// Returns the material `type_name` names, read from its positional bytes.
-///
-/// # Errors
-///
-/// When no registered material type is named `type_name`, or the bytes do not
-/// read as that type, consumed exactly.
-pub(crate) fn material_from_positional(
-    type_name: &str,
-    bytes: &[u8],
-    references: &mut dyn ReferenceReader,
-) -> Result<Box<dyn Material>, RecordError> {
-    let reg = inventory::iter::<MaterialRegistration>
-        .into_iter()
-        .find(|reg| reg.type_name == type_name)
-        .ok_or_else(|| RecordError(format!("no material type `{type_name}`")))?;
-    (reg.from_positional)(bytes, references)
 }

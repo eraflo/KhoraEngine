@@ -16,11 +16,9 @@
 //! the editor can list it in Problems.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::khora_data::scene::record::{LoadReport, ReportKind};
-use khora_sdk::MetricsRegistry;
 
 use super::super::*;
 
@@ -103,8 +101,7 @@ fn near_of(world: &GameWorld) -> f32 {
 #[test]
 fn loading_a_scene_returns_its_report() {
     let dir = folder("load-returns-report");
-    let mut pvfs = ProjectVfs::open(dir.0.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let mut pvfs = ProjectVfs::open(dir.0.clone()).expect("the project opens");
     let (world, id) = broken_camera_world();
     assert!(
         save_scene_in_project(&mut pvfs, &world, Path::new(SCENE)),

@@ -402,10 +402,10 @@ fn a_scene_landing_with_a_follow_ends_on_the_stamp_followed() {
     assert_in_step(&mut engine, &project, &resident, &loaded);
 }
 
-/// **A snapshot restored after its stamp was edited brings back what was
-/// authored, on the edited stamp**, as Stop does after an edit made in play.
+/// **A scene opened again after its stamp was edited brings back what was
+/// authored, on the edited stamp**.
 #[test]
-fn a_snapshot_restored_after_an_edit_follows_the_edited_stamp() {
+fn a_scene_opened_again_after_an_edit_follows_the_edited_stamp() {
     let project = StampedProject::new();
     let mut engine = Engine::over(&project);
     let turret = lay_turret(&mut engine, &project);
@@ -414,12 +414,12 @@ fn a_snapshot_restored_after_an_edit_follows_the_edited_stamp() {
         .world
         .spawn((Transform::identity(), Name::new("Floor")));
     let floor = engine.world.mark_authored(floor).expect("authored");
-    let snapshot = engine
+    let scene = engine
         .serialization()
-        .save_world(&engine.world, SerializationGoal::FastestLoad)
-        .expect("the snapshot is taken");
+        .save_world(&engine.world, SerializationGoal::EditorInterchange)
+        .expect("the scene saves");
 
-    // What play does is gone at Stop; the stamp's edit is a file, and stays.
+    // What play does is not in the scene; the stamp's edit is a file, and stays.
     engine.place(turret.sight, Vec3::new(9.0, 9.0, 9.0));
     let bullet = engine
         .world
@@ -430,7 +430,7 @@ fn a_snapshot_restored_after_an_edit_follows_the_edited_stamp() {
     engine.settle();
     assert_eq!(engine.name(turret.sight).as_deref(), Some("Sight Mk2"));
 
-    let ticket = engine.file(LoadKind::Replace(bytes(&snapshot)));
+    let ticket = engine.file(LoadKind::Replace(bytes(&scene)));
     engine.settle();
 
     engine.assert_landed(ticket);

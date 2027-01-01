@@ -30,7 +30,7 @@ pub(crate) struct LocalPayload {
     pub(crate) kind: AssetKind,
     /// The variant naming the source in the reference's saved form.
     pub(crate) variant: &'static str,
-    /// The source's positional bytes.
+    /// The source's bytes.
     pub(crate) bytes: Vec<u8>,
 }
 

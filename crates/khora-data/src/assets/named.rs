@@ -104,23 +104,6 @@ impl NamedSet {
         }
     }
 
-    /// Returns what the listed reference holders of `world` and `runtime` name themselves.
-    ///
-    /// Read from those holders alone, by their registered names: what their
-    /// assets name in turn is not followed.
-    pub fn scan_holders(world: &World, runtime: &Runtime, holders: &[&str]) -> NamedSet {
-        let mut set = NamedSet::default();
-        let mut named = Vec::new();
-        for registration in AssetReferenceRegistration::holders() {
-            if holders.contains(&registration.holder) {
-                set.scan_holder(registration, world, runtime, &mut named);
-            }
-        }
-        set.named
-            .extend(named.into_iter().map(|asset| (asset.uuid, asset.kind)));
-        set
-    }
-
     /// Appends what `registration`'s holder names to `out`, recording it as named by that holder.
     fn scan_holder(
         &mut self,
@@ -356,33 +339,6 @@ mod tests {
             !named.names(rock, kinds::TEXTURE),
             "an asset is named as its own kind only"
         );
-    }
-
-    /// **A scan of listed holders reads what they name themselves.**
-    ///
-    /// It records which holder names what: neither another holder's names nor
-    /// what a named material names in turn.
-    #[test]
-    fn scan_holders_reads_only_the_listed_holders_direct_names() {
-        let badge = AssetUUID::new_v5("textures/badge.png");
-        let brick = AssetUUID::new_v5("materials/brick.kmat");
-        let rock = AssetUUID::new_v5("meshes/rock.obj");
-        let mut world = World::new();
-        world.spawn(crate::ui::UiImage {
-            texture: Some(AssetRef::Asset(badge)),
-        });
-        world.spawn(AssetRef::<Box<dyn Material>>::Asset(brick));
-        world.spawn(AssetRef::<Mesh>::Asset(rock));
-
-        let named = NamedSet::scan_holders(&world, &Runtime::default(), &["UiImage"]);
-
-        assert!(named.names(badge, kinds::TEXTURE));
-        assert!(named.named_by(&["UiImage"], badge, kinds::TEXTURE));
-        assert!(
-            !named.names(brick, kinds::MATERIAL),
-            "another holder's name"
-        );
-        assert!(!named.names(rock, kinds::MESH), "another holder's name");
     }
 
     /// **`named_by` answers for the listed holders only**, whatever else names the asset.

@@ -36,27 +36,6 @@ pub(super) fn concrete_to_record<M: Material + Serialize + 'static>(
         .map(|material| to_record(material, references))
 }
 
-/// Implements `to_positional` for a concrete material type.
-pub(super) fn concrete_to_positional<M: Material + Serialize + 'static>(
-    material: &dyn Material,
-    out: &mut Vec<u8>,
-    references: &mut dyn ReferenceWriter,
-) -> Option<Result<(), RecordError>> {
-    material
-        .as_any()
-        .downcast_ref::<M>()
-        .map(|material| crate::scene::positional::to_positional(material, out, references))
-}
-
-/// Implements `from_positional` for a concrete material type.
-pub(super) fn concrete_from_positional<M: Material + DeserializeOwned + 'static>(
-    bytes: &[u8],
-    references: &mut dyn ReferenceReader,
-) -> Result<Box<dyn Material>, RecordError> {
-    crate::scene::positional::from_positional::<M>(bytes, references)
-        .map(|material| Box::new(material) as Box<dyn Material>)
-}
-
 /// Implements `traced` for a concrete material type: its schema, traced once into `cell`.
 ///
 /// Each material holds a cell of its own: a static in a generic function

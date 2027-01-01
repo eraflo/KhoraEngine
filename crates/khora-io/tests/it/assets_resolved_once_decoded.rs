@@ -21,8 +21,6 @@
 //! The `loading` family's work is played by hand between frames (see
 //! [`Project::background`](super::assets_requested_off_the_frame::Project)).
 
-use std::sync::Arc;
-
 use khora_core::asset::font::Font;
 use khora_core::asset::{AssetUUID, Material};
 use khora_core::ecs::entity::EntityId;
@@ -32,7 +30,6 @@ use khora_core::renderer::api::resource::CpuTexture;
 use khora_data::ecs::{AssetRef, World};
 use khora_data::ui::components::{UiImage, UiText, UiTransform};
 use khora_io::asset::{AssetService, FileLoader, MeshDispatcher};
-use khora_telemetry::MetricsRegistry;
 
 use super::assets_requested_off_the_frame::Project;
 
@@ -49,7 +46,6 @@ fn loaded_synchronously<A: khora_core::asset::Stored + std::fmt::Debug>(
     let mut service = AssetService::new(
         &project.index_bytes(),
         Box::new(FileLoader::new(project.root())),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .expect("a second service");

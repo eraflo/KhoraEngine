@@ -17,8 +17,6 @@
 
 use std::path::{Path, PathBuf};
 
-use khora_sdk::MetricsRegistry;
-
 use super::super::*;
 
 /// A project on disk, removed when the test ends.
@@ -37,8 +35,7 @@ fn project(name: &str) -> (Folder, ProjectVfs) {
         std::fs::remove_dir_all(&dir).expect("an old folder is removed");
     }
     std::fs::create_dir_all(dir.join("assets").join("scenes")).expect("the scenes folder");
-    let pvfs = ProjectVfs::open(dir.clone(), std::sync::Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let pvfs = ProjectVfs::open(dir.clone()).expect("the project opens");
     (Folder(dir), pvfs)
 }
 

@@ -21,10 +21,7 @@ use khora_core::asset::{
     EmissiveMaterial, Material, StandardMaterial, UnlitMaterial, WireframeMaterial,
 };
 
-use super::concrete::{
-    concrete_from_positional, concrete_stage, concrete_to_positional, concrete_to_record,
-    concrete_traced,
-};
+use super::concrete::{concrete_stage, concrete_to_record, concrete_traced};
 use super::MaterialRegistration;
 use crate::scene::schema::TraceSummary;
 
@@ -33,8 +30,6 @@ inventory::submit! {
         type_name: "StandardMaterial",
         to_record: concrete_to_record::<StandardMaterial>,
         stage: concrete_stage::<StandardMaterial>,
-        to_positional: concrete_to_positional::<StandardMaterial>,
-        from_positional: concrete_from_positional::<StandardMaterial>,
         traced: || {
             static TRACED: OnceLock<TraceSummary> = OnceLock::new();
             concrete_traced::<StandardMaterial>(&TRACED)
@@ -58,8 +53,6 @@ inventory::submit! {
         type_name: "UnlitMaterial",
         to_record: concrete_to_record::<UnlitMaterial>,
         stage: concrete_stage::<UnlitMaterial>,
-        to_positional: concrete_to_positional::<UnlitMaterial>,
-        from_positional: concrete_from_positional::<UnlitMaterial>,
         traced: || {
             static TRACED: OnceLock<TraceSummary> = OnceLock::new();
             concrete_traced::<UnlitMaterial>(&TRACED)
@@ -83,8 +76,6 @@ inventory::submit! {
         type_name: "EmissiveMaterial",
         to_record: concrete_to_record::<EmissiveMaterial>,
         stage: concrete_stage::<EmissiveMaterial>,
-        to_positional: concrete_to_positional::<EmissiveMaterial>,
-        from_positional: concrete_from_positional::<EmissiveMaterial>,
         traced: || {
             static TRACED: OnceLock<TraceSummary> = OnceLock::new();
             concrete_traced::<EmissiveMaterial>(&TRACED)
@@ -108,8 +99,6 @@ inventory::submit! {
         type_name: "WireframeMaterial",
         to_record: concrete_to_record::<WireframeMaterial>,
         stage: concrete_stage::<WireframeMaterial>,
-        to_positional: concrete_to_positional::<WireframeMaterial>,
-        from_positional: concrete_from_positional::<WireframeMaterial>,
         traced: || {
             static TRACED: OnceLock<TraceSummary> = OnceLock::new();
             concrete_traced::<WireframeMaterial>(&TRACED)

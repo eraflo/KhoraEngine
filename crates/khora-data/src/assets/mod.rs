@@ -46,6 +46,7 @@ pub use local_source_registration::{
     check_local_source_shapes, check_local_sources, LocalSourceRegistration, PublishLocalFn,
     ReadLocalFn,
 };
+pub(crate) use local_source_registration::{local_source_from_bytes, local_source_to_bytes};
 pub use named::NamedSet;
 pub use named_index::{NamedIndex, SharedNamedIndex};
 pub use pins::AssetPins;

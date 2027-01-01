@@ -77,7 +77,6 @@ mod script_pump_files_requests;
 mod shader_overlays_follow_the_project;
 mod shipped_scripts;
 mod signed_packs;
-mod snapshots;
 mod stamp_assets;
 mod stamp_scenes;
 mod stamped_project;

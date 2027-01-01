@@ -132,7 +132,7 @@ fn the_strictest_limits_are_a_texts_strict_row() {
 /// read as one), a sound's, a font's, a text's for the text formats.
 #[test]
 fn each_built_in_decoder_has_its_kinds_limits() {
-    use crate::asset::decoders::audio::{SymphoniaDecoder, WavDecoder};
+    use crate::asset::decoders::audio::SymphoniaDecoder;
     use crate::asset::decoders::mesh::{
         GltfDecoder, MeshDispatcher, NoOpResourceResolver, ObjDecoder,
     };
@@ -166,7 +166,6 @@ fn each_built_in_decoder_has_its_kinds_limits() {
             audio,
             "Symphonia at {trust:?}"
         );
-        assert_eq!(WavDecoder.limits(trust), audio, "WAV at {trust:?}");
         assert_eq!(FontDecoder.limits(trust), font, "font at {trust:?}");
         assert_eq!(ShaderDecoder.limits(trust), text, "shader at {trust:?}");
         assert_eq!(ScriptDecoder.limits(trust), text, "script at {trust:?}");
@@ -202,8 +201,7 @@ fn the_decoder_registry_answers_a_types_limits() {
 
     assert_eq!(Silent.limits(Trust::Project), Limits::strictest());
 
-    let mut registry =
-        DecoderRegistry::new(std::sync::Arc::new(khora_telemetry::MetricsRegistry::new()));
+    let mut registry = DecoderRegistry::new();
     registry.register::<CpuTexture>("texture", TextureDecoder);
     registry.register::<Font>("silent", Silent);
 

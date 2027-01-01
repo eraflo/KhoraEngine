@@ -33,8 +33,8 @@ fn an_opened_project_registers_every_decoder() -> Result<()> {
         std::fs::write(assets.join(file), b"not a real asset")?;
     }
 
-    let decodable = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .and_then(|pvfs| decodable_types(&mut pvfs.assets()));
+    let decodable =
+        ProjectVfs::open(root.clone()).and_then(|pvfs| decodable_types(&mut pvfs.assets()));
     let _ = std::fs::remove_dir_all(&root);
 
     assert_eq!(decodable?, DECODABLE);
@@ -68,7 +68,7 @@ fn an_opened_project_resolves_the_uuids_the_registry_froze() -> Result<()> {
     registry.freeze("scenes/renamed.kscene", frozen);
     registry.save()?;
 
-    let resolved = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new())).map(|pvfs| {
+    let resolved = ProjectVfs::open(root.clone()).map(|pvfs| {
         let by_frozen = pvfs.assets().load_raw(&frozen).ok();
         let by_path = pvfs
             .assets()
@@ -115,7 +115,6 @@ fn a_project_opened_freezes_the_derived_uuids_of_its_index() -> Result<()> {
             khora_sdk::trust::Trust::Project,
             khora_sdk::trust::Refusals::detached(),
         )),
-        Arc::new(MetricsRegistry::new()),
     )?;
     let shared = Arc::new(Mutex::new(opened));
 
@@ -201,8 +200,7 @@ fn a_gltf_scene_is_a_stamp_record_of_the_project() -> Result<()> {
 
     let file = AssetUUID::new_v5("models/ship.gltf");
     let scene = AssetUUID::sub_asset(file, "scene");
-    let record = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .map(|pvfs| pvfs.stamps().stamp(scene));
+    let record = ProjectVfs::open(root.clone()).map(|pvfs| pvfs.stamps().stamp(scene));
     let _ = std::fs::remove_dir_all(&root);
     let record = record?.map_err(|e| anyhow::anyhow!("the scene reads: {e}"))?;
 

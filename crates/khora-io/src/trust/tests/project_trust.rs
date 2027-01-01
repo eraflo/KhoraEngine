@@ -493,7 +493,7 @@ fn releasing_the_strict_refusals_keeps_those_refused_for_their_content() {
         "the premise: six quarantined"
     );
 
-    refusals.release_strict(Trust::Restricted);
+    refusals.release_strict_under(Trust::Restricted, dir.path());
 
     let kept = vec![
         wrong_type.clone(),

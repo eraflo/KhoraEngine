@@ -16,7 +16,7 @@
 //!
 //! The suspended machine reaches the scene as a structured value — named
 //! frames, typed registers, the body it owes — that a Definition (JSON) save
-//! shows as such, and a record or a positional snapshot carries field by field.
+//! shows as such, and a record carries field by field.
 //! Whichever encoding carried it, a fresh runtime loading the save finishes the
 //! body where it stopped, as the running game would have.
 

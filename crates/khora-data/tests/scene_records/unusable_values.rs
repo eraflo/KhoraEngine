@@ -17,9 +17,7 @@
 //!
 //! A camera whose near plane sits at its eye cannot be projected, yet the
 //! value is the author's: the load keeps it, and the report names the field
-//! with a [`ReportKind::Unusable`] entry, so the tool can show it. A snapshot
-//! is a copy of a live world the running checks already see: it reports
-//! nothing.
+//! with a [`ReportKind::Unusable`] entry, so the tool can show it.
 
 use khora_core::asset::{ProceduralMesh, ProceduralMeshKind};
 use khora_core::problems::ProblemSeverity;
@@ -27,7 +25,6 @@ use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_data::ecs::{AssetRef, Camera, FieldProblem, World};
 use khora_data::scene::record::{unusable_entries, ReportEntry, ReportKind};
 
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
 /// A world holding `camera` on one authored entity, and that entity's
@@ -113,26 +110,6 @@ fn an_orthographic_camera_with_a_negative_near_loads_clean() {
             applied.report
         );
     }
-}
-
-/// A broken camera through a snapshot and back keeps its value, and the
-/// snapshot reports nothing: it copies a live world, not authored data.
-#[test]
-fn a_snapshot_restore_adds_no_unusable_entries() {
-    let camera = Camera::new_perspective(std::f32::consts::FRAC_PI_3, 0.0, 500.0);
-    let (src, id) = world_with(camera);
-    let file = snapshot_of(&src);
-
-    let mut dst = World::new();
-    let applied =
-        load_snapshot(&mut dst, &file).unwrap_or_else(|e| panic!("the snapshot did not load: {e}"));
-    let twin = dst.entity_with_id(id).expect("restored");
-    assert_eq!(dst.get::<Camera>(twin), Some(&camera), "the value kept");
-    assert!(
-        applied.report.is_clean(),
-        "a snapshot reported something: {:?}",
-        applied.report.entries
-    );
 }
 
 /// Only an `Error` makes a value unusable: each becomes one `Unusable`

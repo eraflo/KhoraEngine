@@ -16,14 +16,12 @@
 //! they hold, their hierarchy, their zones, and what queries yield, in the same order.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::ZoneId;
 use khora_data::ecs::{
     AudioListener, EntityDirectory, Light, Name, Parent, SemanticDomain, Transform, Traveller,
 };
-use khora_data::scene::snapshot::{prepare_snapshot, prepare_snapshot_with};
 use khora_data::scene::{
     capture_save, compose, prepare, prepare_game, prepare_game_with, prepare_with,
     prepare_zone_with, write_scene_file, NoLevels, NoStamps, Prepared, ZoneOpening,
@@ -31,7 +29,6 @@ use khora_data::scene::{
 
 use super::declared_components::{assert_same_rows, declare, mood_fields, state_of};
 use super::sample::{sample_world, GUARD};
-use super::snapshot::snapshot_of;
 use super::*;
 
 /// Returns a world of every shape a load can have: markers, a hierarchy, several domains,
@@ -170,21 +167,6 @@ fn a_load_prepared_off_the_frame_lands_as_one_prepared_on_it() {
     let mut world = World::new();
     off(&mut world);
     assert_same_world(&source, &world, "against what was captured");
-}
-
-#[test]
-fn a_snapshot_prepared_off_the_frame_lands_as_one_prepared_on_it() {
-    let file = Arc::new(snapshot_of(&every_shape()));
-    let off = |world: &mut World| {
-        let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-        let load = prepare_snapshot_with(&catalog, hold, Arc::clone(&file)).expect("prepares");
-        land(world, load)
-    };
-    let on = |world: &mut World| {
-        let load = prepare_snapshot(world, Arc::clone(&file)).expect("prepares");
-        land(world, load)
-    };
-    assert_land_alike("a snapshot", &off, &on);
 }
 
 #[test]

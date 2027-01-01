@@ -14,8 +14,7 @@ Two documents, both `SceneFile`s:
 ## Concepts
 - `SerializationGoal` picks the **encoding**, never the content: `HumanReadableDebug` /
   `LongTermStability` → JSON text, `EditorInterchange` / `SmallestFileSize` → compact binary,
-  `PortableBinary` → MessagePack, `FastestLoad` → a snapshot only this build reads (a cache, never the
-  only copy; a game save asking for it is written compact).
+  `PortableBinary` → MessagePack.
 - Every load is **atomic**: an error leaves the world exactly as it was; success returns a `LoadReport`
   whose `entries` say what was adapted (defaulted, dropped, renamed, retired…). Log them.
 - **While frames run, file the load**: `world.file_load_game(&save, level_id, &level)` returns a `LoadTicket`; the

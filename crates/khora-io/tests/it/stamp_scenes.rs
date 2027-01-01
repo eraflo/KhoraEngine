@@ -31,7 +31,6 @@ use khora_data::scene::{
 };
 use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::serialization::{AssetStamps, SerializationService};
-use khora_telemetry::MetricsRegistry;
 
 use super::game_saves::game_sheet;
 
@@ -319,26 +318,6 @@ fn a_linked_scene_is_refused_without_its_stamp() {
     }
 }
 
-/// The fastest load — Play's snapshot — keeps the world expanded, as it
-/// is: it loads without any stamp, members and link included.
-#[test]
-fn a_snapshot_keeps_imprints_expanded() {
-    let turret = turret();
-    let stamp = AssetUUID::new();
-    let library = Library::default().with(stamp, turret.record.clone());
-    let level = level(stamp, &turret, &library);
-
-    let file = library
-        .service()
-        .save_world(&level.world, SerializationGoal::FastestLoad)
-        .expect("the snapshot saves");
-    let mut dst = World::new();
-    SerializationService::new()
-        .replace_world(&file, &mut dst)
-        .expect("a snapshot needs no stamp");
-    assert_eq!(observed(&dst), observed(&level.world));
-}
-
 /// A game played on a scene holding an imprint saves what play changed —
 /// against the scene as expanded, so the imprint's untouched members are
 /// not taken for entities the game made — and loads back with the scene:
@@ -445,8 +424,7 @@ fn a_projects_stamps_are_read_through_its_asset_service() {
         khora_io::trust::Refusals::detached(),
     ));
     let assets_service =
-        AssetService::open_loose_files(project.path(), &registry, Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        AssetService::open_loose_files(project.path(), &registry).expect("the project opens");
     let assets_service = Arc::new(Mutex::new(assets_service));
     let stamps = AssetStamps::new(Arc::clone(&assets_service));
     let stamp = AssetUUID::new_v5("stamps/turret.kstamp");

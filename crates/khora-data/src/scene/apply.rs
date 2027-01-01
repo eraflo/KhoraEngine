@@ -24,7 +24,7 @@ use khora_core::ecs::PersistentId;
 
 use khora_core::ecs::ReservationHold;
 
-use super::component_registration::{registration_named, Kept, StagedComponent};
+use super::component_registration::{registration_named, Kept};
 use super::declared::{plan, DeclaredLoad};
 use super::lands::Lands;
 use super::load_catalog::LoadCatalog;
@@ -33,7 +33,7 @@ use super::loaded::Loaded;
 use super::page_plan::{check_plans, PagePlan};
 pub use super::prepared::Prepared;
 pub(super) use super::prepared::{Rows, Source, StagedCell, StagedRow};
-use super::record::{LoadReport, RecordError, ReferenceReader, ReportEntry, ReportKind};
+use super::record::{LoadReport, ReportEntry, ReportKind};
 use super::resolver::Resolver;
 use super::retired::is_retired;
 use super::scene_record::SceneRecord;
@@ -339,22 +339,7 @@ pub(super) fn prepare_given(
         });
     }
 
-    let mut prepared = prepare_pages(
-        world,
-        hold,
-        &record.entities,
-        ties,
-        plans,
-        report,
-        session_only,
-        |loaded, page, column, row, references| {
-            let value = &record.pages[page].columns[column][row];
-            match loaded {
-                Loaded::Rust(reg) => (reg.stage)(value, references),
-                Loaded::Declared(load) => load.stage_record(value, references),
-            }
-        },
-    )?;
+    let mut prepared = prepare_pages(world, hold, record, ties, plans, report, session_only)?;
     // A component the load skipped registers nothing.
     let used = record
         .pages
@@ -369,31 +354,20 @@ pub(super) fn prepare_given(
     Ok(prepared)
 }
 
-/// Prepares a load whose names are resolved, whatever its values are held as.
+/// Prepares a load of `record`, whose names are resolved into `plans`.
 ///
-/// `stage` reads one value, given its component, page, file column and row.
 /// A value only a session holds is kept or refused as `session_only` says; its
 /// entity is loaded without one refused. On any failure, nothing stays reserved.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a record load and a snapshot load differ in these inputs and in how they stage"
-)]
-pub(super) fn prepare_pages(
+fn prepare_pages(
     world: &LoadCatalog,
     hold: ReservationHold,
-    entities: &[PersistentId],
+    record: &SceneRecord,
     ties: Ties<'_>,
     plans: Vec<PagePlan<'_>>,
     mut report: LoadReport,
     session_only: SessionOnlyRead,
-    mut stage: impl FnMut(
-        &Loaded,
-        usize,
-        usize,
-        usize,
-        &mut dyn ReferenceReader,
-    ) -> Result<StagedComponent, RecordError>,
 ) -> Result<Prepared, LoadFailure> {
+    let entities = &record.entities;
     if let Err(message) = check_plans(world, entities, &plans) {
         return Err(failure(message, report));
     }
@@ -425,7 +399,12 @@ pub(super) fn prepare_pages(
                 references.current = Some((*id, loaded.clone()));
                 references.bound = None;
                 references.session_only = false;
-                match stage(loaded, page, *column, row, &mut references) {
+                let value = &record.pages[page].columns[*column][row];
+                let read = match loaded {
+                    Loaded::Rust(reg) => (reg.stage)(value, &mut references),
+                    Loaded::Declared(load) => load.stage_record(value, &mut references),
+                };
+                match read {
                     Ok(_) if session_only.refuses(references.session_only) => {
                         report.entries.push(ReportEntry {
                             entity: Some(*id),
@@ -504,7 +483,6 @@ pub(super) fn prepare_pages(
         hold,
         generation: world.generation(),
         source: None,
-        stamps: Vec::new(),
         away: Vec::new(),
         newcomers: Vec::new(),
         waiting: Vec::new(),

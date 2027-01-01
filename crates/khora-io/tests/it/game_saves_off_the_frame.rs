@@ -343,7 +343,9 @@ fn a_stamp_that_moves_on_after_filing_does_not_change_the_save() {
     let ticket = host
         .hub
         .file(&mut game.world, save, Arc::new(NoLevels), Arc::new(library));
-    host.revisions.restore(vec![(game.stamp, edited)]);
+    let then = StampRevisions::new();
+    then.as_laid(game.stamp, || Ok(edited)).expect("read");
+    host.revisions.put_back(&then.held_now());
     host.run();
 
     assert!(written(host.hub.take_outcome(ticket)).is_empty());

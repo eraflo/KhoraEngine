@@ -47,9 +47,6 @@ use khora_core::{
 
 use crate::ecs::{Camera, CameraProblem, GlobalTransform, World};
 
-/// Shadow result for a single light: view-projection matrix + atlas layer index.
-pub type ShadowResult = (khora_core::math::Mat4, i32);
-
 /// The aspect a camera is projected at when no colour target is known (a
 /// GPU-free run has no image to take a shape from).
 pub const FALLBACK_ASPECT: f32 = 1.0;

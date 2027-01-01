@@ -20,7 +20,6 @@ use std::path::Path;
 use khora_sdk::editor_ui::StampApplyScope;
 use khora_sdk::khora_core::ecs::PersistentId;
 use khora_sdk::prelude::math::Vec3;
-use khora_sdk::MetricsRegistry;
 
 use super::super::*;
 use super::stamp_apply::{project, spawn_turrets, transform_mut, translation, LEVEL};
@@ -128,8 +127,7 @@ fn a_scene_saved_beside_a_newer_stamp_takes_its_edit_when_opened_again() {
     }
 
     let mut opened = GameWorld::new();
-    let mut pvfs = ProjectVfs::open(project.root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens again");
+    let mut pvfs = ProjectVfs::open(project.root.clone()).expect("the project opens again");
     assert!(
         crate::scene_io::load_scene_in_project(&mut pvfs, &mut opened, LEVEL),
         "the level opens"

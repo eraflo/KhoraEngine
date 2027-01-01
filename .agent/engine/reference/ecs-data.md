@@ -14,7 +14,7 @@ read-only Flow / DataSystem machinery.
 - Provenance: `ComponentProvenance` in `crates/khora-data/src/ecs/component_registry.rs`.
 - Registration: `ComponentRegistration` (`provenance`, `formerly`, `resumable`, `merge`, `column_to_record`, `stage`,
   `traced` — its mirror's schema trace, once: `Traced { summary: TraceSummary, names_assets, asset_paths }` —,
-  snapshot fns, inspector `to_json`/`from_json`) in
+  inspector `to_json`/`from_json`) in
   `crates/khora-data/src/scene/component_registration/mod.rs`.
 - Flows / DataSystems: `crates/khora-data/src/flow/`, `crates/khora-data/src/ecs/systems/`.
 - Derive macro: `crates/khora-macros/src/component/` (`mod.rs` the derive, one file per part it builds;
@@ -60,15 +60,15 @@ read-only Flow / DataSystem machinery.
 - **Declared components** (`World::register_runtime_component`, `relayout`, `add_runtime_component`,
   `row`/`row_mut`, `remove_component_by_key`; `ecs/packed/`, `ecs/world/runtime.rs`) live in their domain's
   pages and migrate by key (`ecs/world/migration.rs`); `move_component_domain` moves every row to another
-  domain, `relayout` keeps a value by name where its kind is unchanged or an int widens to a float exactly.
-  A record holding one describes it (`SceneRecord.declared`, `scene/declared.rs`): scenes, stamps, game saves,
-  compact v3 (v2 when none), snapshot v2 (fields by name, mapped onto the live declaration on restore). Cells are
-  **self-typed** (each field a serde-tagged `ScriptValue`), so the table only registers a missing component; a
-  cell is mapped by name and by value. A capture compares under the world's declaration
-  (`save::as_read(.., under)`); laying a sheet keeps the cells as the files hold them (`save::as_held`, `scene/declared_cells.rs`), so
-  records of several script versions meet with no loss and the world arbitrates at the load. A level that still declares the
-  component as when the sheet was taken (`Sheet::redeclared`, a digest) is read as the sheet declares it (`conform`); one saved
-  again since is right about its fields (`sheet/script_columns.rs`). `described` joins two declarations (`with_fields_of`).
+  domain, `relayout` keeps a value by name where its kind is unchanged or an int widens to a float exactly. A
+  record holding one describes it (`SceneRecord.declared`, `scene/declared.rs`): scenes, stamps, game saves,
+  compact v3 (v2 when none). Cells are **self-typed** (each field a serde-tagged `ScriptValue`), so the table
+  only registers a missing component; a cell is mapped by name and by value. A capture compares under the
+  world's declaration (`save::as_read(.., under)`); laying a sheet keeps the cells as the files hold them
+  (`save::as_held`, `scene/declared_cells.rs`), so records of several script versions meet with no loss and
+  the world arbitrates at the load. A level that still declares the component as when the sheet was taken
+  (`Sheet::redeclared`, a digest) is read as the sheet declares it (`conform`); one saved again since is right
+  about its fields (`sheet/script_columns.rs`). `described` joins two declarations (`with_fields_of`).
 - **Change detection** (`ecs/tick.rs`, `world/clock.rs`, `mut_guard.rs`, `query/changed.rs`; docs
   `docs/src/concepts/change-detection{,-formal}.md`). The world clock `t` (one tick per DataSystem run and Flow
   run; `begin_run`/`end_run`; agents never write the world, so they open no run), each page column's `ColumnTicks { summary σ, floor φ, rows τ }`
@@ -119,7 +119,7 @@ read-only Flow / DataSystem machinery.
 ## Components
 - `#[derive(Component)]` for all ECS components; the macro generates the `SerializableX` mirror + `From` conversions and self-registers a `ComponentRegistration` via `inventory`.
 - `#[component(skip)]` for non-serialized fields (GPU handles, runtime caches).
-- Every saved value's form (a component, a material, a local source) never holds a serde shape read by `deserialize_any`, at any depth: no internally tagged enum (`#[serde(tag)]`), untagged enum, `#[serde(flatten)]` or struct variant of an adjacently tagged enum (use an externally or adjacently tagged enum, and fields of its own). A positional snapshot cannot read them, and serde's buffering drops what a save tells its reader. The schema trace sees them. More widely, **every saved value must trace complete**, or the SDK boot refuses it by name (`check_component_shapes`, `check_material_shapes`, `check_local_source_shapes`): a value whose trace is incomplete could never be snapshotted, and a field whose type refuses every placeholder stops the trace before any shape past it is seen, so let each type read every value of its shape and leave refusing values to a `check`. Detail: [`persistence.md`](./persistence.md), *Shapes a saved value cannot hold*.
+- Every saved value's form (a component, a material, a local source) never holds a serde shape read by `deserialize_any`, at any depth: no internally tagged enum (`#[serde(tag)]`), untagged enum, `#[serde(flatten)]` or struct variant of an adjacently tagged enum (use an externally or adjacently tagged enum, and fields of its own). Serde's buffering drops what a save tells its reader. The schema trace sees them. More widely, **every saved value must trace complete**, or the SDK boot refuses it by name (`check_component_shapes`, `check_material_shapes`, `check_local_source_shapes`): the assets and entities a value names are known from its trace, and a field whose type refuses every placeholder stops the trace before any shape past it is seen, so let each type read every value of its shape and leave refusing values to a `check`. Detail: [`persistence.md`](./persistence.md), *Shapes a saved value cannot hold*.
 - Every `#[component(...)]` key is checked at compile time (`khora-macros/src/component/keys.rs`): the type takes `domain`, `provenance`, `check`, `layout` (`"soa"` or `"aos"`), `formerly`, `resumable`, `no_serializable`; a field takes `skip`, `formerly`, `merge` (`"keep"`, `"relative"`, `"highest"`), `tolerance` (a float), `whole`; a `Vec` field with neither `merge` nor `whole` merges by its elements. An unknown key, a key at the wrong level, a key given twice, a flag with a value or a value of the wrong kind fails the build on that key. So does a key `no_serializable` leaves dead, since it registers nothing: `check`, `provenance`, `resumable`, `formerly` (type or field), `merge`, `tolerance`, `whole`. The lane derives' `validate` and `#[ergon_fn(name, cost)]` are checked the same way. A new key goes in the key list and its reader together.
 - **A component that must be watched is declared by its observer, never polled.** A `DataSystem` or `Flow` that reacts to changes lists the components in its registration's `observes` and reads `Changed<T>` since its last run (`SystemContext::since`); it never diffs values frame to frame. Writes go through the `Mut<T>` guard or the by-value paths, which stamp the rows they wrote — a write route that bypasses them is a missed change. A value recomputed every frame is written with `set_if_neq`. Detail: §Change detection.
 - What an *entity* lacks, that no single value shows (a mesh with no material), is an `EntityCheckRegistration` (`khora-data/src/ecs/entity_check_registration.rs`): a `fn(&World) -> Vec<EntityProblem>` run by the same `component_checks` DataSystem and reported the same way. Its query matches the entities at fault alone.

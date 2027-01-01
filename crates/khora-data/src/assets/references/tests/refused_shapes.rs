@@ -88,7 +88,7 @@ fn a_tagged_struct_variant_among_accepted_components_refuses_the_boot() {
 }
 
 /// A component holding an internally tagged newtype variant is never traced in
-/// full, so never snapshotted, and its registration names the enum as the
+/// full, and its registration names the enum as the
 /// shape the boot refuses it for.
 #[test]
 fn a_tagged_newtype_variant_is_the_shape_its_component_is_refused_for() {

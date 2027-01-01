@@ -27,21 +27,14 @@ use super::record::{Record, RecordError, ReferenceReader, ReferenceWriter, Repor
 pub use saved_forms::{
     material_from_json, material_from_record, material_to_json, material_to_record,
 };
-pub(crate) use saved_forms::{material_from_positional, material_to_positional};
 pub use traces::check_material_shapes;
-pub(crate) use traces::{materials_schema, materials_stopped_at, materials_unsupported_shape};
+pub(crate) use traces::{
+    materials_stopped_at, materials_traced_in_full, materials_unsupported_shape,
+};
 
 /// Writes a `dyn Material` as a record, its references through the writer.
 pub type MaterialToRecordFn =
     fn(&dyn Material, &mut dyn ReferenceWriter) -> Option<Result<Record, RecordError>>;
-
-/// Writes a `dyn Material` by position, its references through the writer.
-pub type MaterialToPositionalFn =
-    fn(&dyn Material, &mut Vec<u8>, &mut dyn ReferenceWriter) -> Option<Result<(), RecordError>>;
-
-/// Reads a material back from its positional bytes.
-pub type MaterialFromPositionalFn =
-    fn(&[u8], &mut dyn ReferenceReader) -> Result<Box<dyn Material>, RecordError>;
 
 /// Reads a material back from a record, and says what the read adapted.
 pub type MaterialStageFn = fn(
@@ -60,11 +53,6 @@ pub struct MaterialRegistration {
     pub to_record: MaterialToRecordFn,
     /// Reads a material back from a record.
     pub stage: MaterialStageFn,
-    /// Writes a `dyn Material` by position, as a snapshot holds it. `None`
-    /// if the material is not this registration's concrete type.
-    pub to_positional: MaterialToPositionalFn,
-    /// Reads a material back from its positional bytes, consumed exactly.
-    pub from_positional: MaterialFromPositionalFn,
     /// Returns what the trace of the concrete type says, traced once.
     ///
     /// The boot refuses a material whose saved form does not trace in full

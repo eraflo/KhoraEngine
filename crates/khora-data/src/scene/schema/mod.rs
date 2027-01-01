@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The schema a value is written in, as serde sees it, and its fingerprint.
-//!
-//! See the book: reference/formats.md, "Snapshot layout".
+//! The schema a value is written in, as serde sees it.
 
 mod absence;
 mod access;
@@ -49,7 +47,6 @@ use super::record::ENTITY_NAME;
 pub use asset_path::AssetPath;
 pub use asset_step::AssetStep;
 pub(crate) use container::Container;
-pub(crate) use expecting::reads_unit_variant;
 pub(crate) use fields::Fields;
 pub(crate) use format::Format;
 use path_walk::PathWalk;
@@ -70,10 +67,9 @@ pub(crate) type Key = (&'static str, &'static str);
 /// `tuple(T,U)`; `struct Name{a:T}`, `struct Name`, `struct Name(T,U)`;
 /// `enum Name{A,B(T),C(T,U),D{x:T}}` in declaration order, or
 /// `enum Name{A,B,Older}(,(T))` when a variant has older names; a value writing its
-/// own record that names an asset, `struct Name<kind#local>(T)`, its local
-/// source's schema fingerprint in hex. A recursive type met again while it is
-/// being written is its name alone. The text, and so the fingerprint, is the
-/// same on every run and every build.
+/// own record that names an asset, `struct Name<kind>(T)`. A recursive type met
+/// again while it is being written is its name alone. The text is the same on
+/// every run and every build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schema {
     root: Format,
@@ -90,11 +86,6 @@ pub struct Schema {
 }
 
 impl Schema {
-    /// Returns the 64-bit FNV-1a fingerprint of the canonical text.
-    pub fn fingerprint(&self) -> u64 {
-        fingerprint_of(&self.to_string())
-    }
-
     /// Returns whether every value of the type was traced.
     pub fn is_complete(&self) -> bool {
         self.complete
@@ -268,8 +259,8 @@ impl Schema {
                 write!(f, "struct {name}")?;
                 self.write_fields(f, fields, open)
             }
-            Container::Own { held, kind, local } => {
-                write!(f, "struct {name}<{}#{local:016x}>", kind.name())?;
+            Container::Own { held, kind } => {
+                write!(f, "struct {name}<{}>", kind.name())?;
                 self.write_list(f, std::slice::from_ref(held), open)
             }
             Container::Enum { names, payloads } => {
@@ -341,16 +332,6 @@ impl Schema {
         write!(f, "{{{}}}", fields.names.join(","))?;
         self.write_list(f, &fields.formats, open)
     }
-}
-
-/// Returns the 64-bit FNV-1a of `text`, the fingerprint of a schema or of several combined.
-pub fn fingerprint_of(text: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
 }
 
 /// Traces the serde format of `T`.

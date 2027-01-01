@@ -108,7 +108,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use khora_sdk::khora_core::asset::kinds;
-    use khora_sdk::MetricsRegistry;
 
     use super::{assets_folder, no_project, saved_in_project};
     use crate::project_vfs::ProjectVfs;
@@ -129,8 +128,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("assets")).expect("the assets folder");
-        let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
         Project(root, Arc::new(Mutex::new(vfs)))
     }
 

@@ -27,7 +27,6 @@ use khora_io::asset::{
 };
 use khora_io::levels::{AssetLevels, LevelSource};
 use khora_io::trust::{FileGuard, ProjectFile, Refusals, Trust};
-use khora_telemetry::MetricsRegistry;
 
 /// Where a pack lists the file: beside the assets, as in the project.
 const PACKED_AT: &str = "../saves.ron";
@@ -61,8 +60,7 @@ fn loose(dir: &Path) -> AssetService {
     let root = dir.join("project");
     let guard = FileGuard::new(&root, Trust::Project, Refusals::detached());
     let ids = AssetIdRegistry::load_or_unread(&guard);
-    AssetService::open_loose_files(&root, &ids, Arc::new(MetricsRegistry::new()))
-        .expect("the project opens")
+    AssetService::open_loose_files(&root, &ids).expect("the project opens")
 }
 
 /// Returns the pack builder's outcome over the project in `dir`, signed.
@@ -87,8 +85,7 @@ fn packed(dir: &Path, out: &PackOutput, problems: &Arc<Problems>) -> AssetServic
         .expect("the manifest verifies");
     let pack = std::fs::File::open(&out.data_pack).expect("data.pack opens");
     let loader = PackLoader::new(pack).expect("a valid pack header");
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut service = AssetService::new(&index, Box::new(loader), metrics, Some(manifest))
+    let mut service = AssetService::new(&index, Box::new(loader), Some(manifest))
         .expect("a service over the pack");
     service.set_refusals(Arc::new(Refusals::new(Some(Arc::clone(problems)), None)));
     service

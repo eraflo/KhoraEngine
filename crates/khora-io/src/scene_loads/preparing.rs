@@ -60,8 +60,8 @@ impl SceneLoadHub {
         let stamps = &*request.stamps;
         match &request.kind {
             LoadKind::Add(source) | LoadKind::Replace(source) => {
-                let file = Arc::new(read(source)?);
-                SerializationService::prepare_file_with(file, catalog, hold, stamps)
+                let file = read(source)?;
+                SerializationService::prepare_file_with(&file, catalog, hold, stamps)
             }
             LoadKind::Game {
                 save,

@@ -165,6 +165,9 @@ impl AssetService {
         // counts on it; what was in flight read the other project, so none of
         // it is installed and every request is filed afresh.
         self.queue.adopt(&mut outgoing.queue);
+        // The engine's metrics go with its place too.
+        let recorded = &outgoing.reader.decoders;
+        self.reader_mut().decoders.record_as(recorded);
         // The engine's store goes with the engine's place: what this service
         // decoded elsewhere is not in it, and nothing in it is its own yet.
         if !self.store.is_same(&outgoing.store) {

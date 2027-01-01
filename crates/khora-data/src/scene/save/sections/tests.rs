@@ -214,11 +214,7 @@ fn a_section_is_traced_once() {
 
     assert!(quests().summary.complete);
     assert!(std::ptr::eq(quests(), quests()));
-    assert_ne!(
-        quests().summary.fingerprint,
-        clock().summary.fingerprint,
-        "two sections, two forms"
-    );
+    assert_ne!(quests().typing, clock().typing, "two sections, two forms");
 }
 
 /// Returns a runtime, and the sections it plays with.

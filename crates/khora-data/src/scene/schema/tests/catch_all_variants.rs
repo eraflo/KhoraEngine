@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! An enum with a variant that catches every name it does not know: each name is
-//! still told apart, a snapshot naming a variant by its place.
+//! still told apart.
 
 use super::*;
 
@@ -40,9 +40,8 @@ mod today {
     }
 }
 
-/// The third variant is `Unknown` in one and `Rain` in the other: a snapshot of
-/// the first would read as another weather.
+/// The third variant is `Unknown` in one and `Rain` in the other.
 #[test]
-fn an_older_name_beside_a_catch_all_variant_changes_the_fingerprint() {
+fn an_older_name_beside_a_catch_all_variant_changes_the_schema() {
     assert_differ::<former::Weather, today::Weather>("an older name made a variant of its own");
 }

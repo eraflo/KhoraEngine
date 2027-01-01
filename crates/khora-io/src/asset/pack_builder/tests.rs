@@ -16,7 +16,6 @@ use std::fs;
 use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
-use khora_telemetry::MetricsRegistry;
 use tempfile::tempdir;
 
 use super::*;
@@ -84,8 +83,7 @@ fn pack_round_trips_through_packloader() {
     let pack_file = std::fs::File::open(&out.data_pack).unwrap();
     let pack_loader = PackLoader::new(pack_file).expect("valid pack header");
     assert_eq!(pack_loader.header().asset_count, vfs.asset_count() as u32);
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut svc = AssetService::new(&index_bytes, Box::new(pack_loader), metrics, None).unwrap();
+    let mut svc = AssetService::new(&index_bytes, Box::new(pack_loader), None).unwrap();
 
     // Verify each asset by raw load_raw, since we don't register any
     // decoders here (binary blobs aren't real PNGs).
@@ -562,9 +560,7 @@ fn a_packed_project_loads_a_sub_through_its_container() {
     let pack_file = std::fs::File::open(&out.data_pack).unwrap();
     let pack_loader = PackLoader::new(pack_file).expect("valid pack header");
     let manifest = signed_manifest_of(&out, &signer);
-    let metrics = Arc::new(MetricsRegistry::new());
-    let mut svc =
-        AssetService::new(&index_bytes, Box::new(pack_loader), metrics, Some(manifest)).unwrap();
+    let mut svc = AssetService::new(&index_bytes, Box::new(pack_loader), Some(manifest)).unwrap();
     svc.register_container(PACK_CONTAINER_TYPE, TextContainer);
 
     let hero = AssetUUID::new_v5("models/hero.ksubpack");

@@ -40,7 +40,6 @@ use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_io::checkpoints::{install_checkpoints, CheckpointHub};
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::{ReaderStamps, SerializationService};
-use khora_telemetry::MetricsRegistry;
 
 use super::assets_requested_off_the_frame::data_system;
 use super::stamp_scenes::{entity, id, turret, Turret};
@@ -138,12 +137,8 @@ fn open(root: &Path) -> AssetService {
         khora_io::trust::Trust::Project,
         khora_io::trust::Refusals::detached(),
     );
-    AssetService::open_loose_files(
-        root,
-        &AssetIdRegistry::load_or_unread(&guard),
-        Arc::new(MetricsRegistry::new()),
-    )
-    .expect("the project opens")
+    AssetService::open_loose_files(root, &AssetIdRegistry::load_or_unread(&guard))
+        .expect("the project opens")
 }
 
 /// A world, and a runtime wired as the engine wires the scene loads, the

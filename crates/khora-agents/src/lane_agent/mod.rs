@@ -248,7 +248,7 @@ impl Agent for LaneAgent {
             allowed: allowed.map(<[StrategyId]>::to_vec),
         });
         self.choose_row();
-        self.locked_place().lent(epoch);
+        self.locked_place().lent();
     }
 
     /// Drops the envelope, the pin and the allowed rows, and gives every row

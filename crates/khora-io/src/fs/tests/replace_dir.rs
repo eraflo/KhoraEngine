@@ -16,6 +16,14 @@
 
 use super::*;
 
+/// Builds the folder at `path` whole, dropping what was done with leftovers.
+fn replace_dir_with<T>(
+    path: &Path,
+    build: impl FnOnce(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    replace_dir_with_reporting(path, build).0
+}
+
 /// **A folder built whole replaces the previous one**: what the previous
 /// held and the new build does not is gone, and no temporary folder is left.
 #[test]

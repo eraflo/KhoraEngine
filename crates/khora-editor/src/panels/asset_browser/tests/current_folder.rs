@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use khora_sdk::editor_ui::{AssetFileOp, EditorPanel, EditorRequest, EditorState, UiTheme};
-use khora_sdk::MetricsRegistry;
 use khora_tool_ui::testing::RecordingUiBuilder;
 
 use super::super::AssetBrowserPanel;
@@ -58,8 +57,7 @@ fn project(name: &str, files: &[&str]) -> Project {
         }
         std::fs::write(&path, b"notes").expect("the file is written");
     }
-    let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
     Project {
         root,
         vfs: Arc::new(Mutex::new(vfs)),

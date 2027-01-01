@@ -116,12 +116,8 @@ fn with_a_hero(source: &str, values: Held<'_>) -> World {
     world
 }
 
-/// Returns `world` as a level's file, written for `goal` unless its encoding holds no level.
+/// Returns `world` as a level's file, written for `goal`.
 fn level_of(world: &World, goal: SerializationGoal) -> SceneFile {
-    let goal = match goal {
-        SerializationGoal::FastestLoad => SerializationGoal::EditorInterchange,
-        goal => goal,
-    };
     let file = SerializationService::new().save_world(world, goal);
     file.expect("the scene saves")
 }

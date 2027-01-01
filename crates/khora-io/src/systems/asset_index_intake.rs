@@ -23,7 +23,6 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
 use khora_data::scene::StampCatalog;
-use khora_telemetry::MetricsRegistry;
 
 use crate::asset::pack_key::stamped_pack_key;
 use crate::asset::signing::PackKey;
@@ -108,8 +107,8 @@ fn take_in(runtime: &Runtime, indexed: IndexedAssets, stamped: Option<PackKey>) 
                 trust,
                 Arc::clone(&refusals),
             )));
-            let mut opened = AssetService::new(&bytes, io, Arc::new(MetricsRegistry::new()), None)
-                .map_err(|error| format!("{error:#}"))?;
+            let mut opened =
+                AssetService::new(&bytes, io, None).map_err(|error| format!("{error:#}"))?;
             // A trusted open lifts what the project's restricted limits refused.
             if trust == crate::trust::Trust::Project {
                 refusals

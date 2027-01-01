@@ -763,16 +763,13 @@ Domains let queries and Flows pre-filter pages (a render extraction never
 touches UI pages) and anchor the per-domain change epochs that gate Flow view
 caching. See [Data and the ECS](../concepts/ecs.md).
 
-### SerializationGoal / encoding / snapshot
+### SerializationGoal / encoding
 
-A **`SerializationGoal`** states why a file is being written — fastest load,
-smallest file, human-readable, long-term stability, editor interchange, portable
-binary — and the `SerializationService` picks the **encoding** that serves it:
-text (JSON), compact, or MessagePack, all holding the same scene record by name.
-`FastestLoad` is served instead by a **snapshot**: values by position, every
-component listed with its schema fingerprint, refused whole by a build whose
-schemas differ — a cache of a stable save, never its only copy. The goal changes
-how a scene is encoded, never what it holds. See
+A **`SerializationGoal`** states why a file is being written — smallest file,
+human-readable, long-term stability, editor interchange, portable binary — and
+the `SerializationService` picks the **encoding** that serves it: text (JSON),
+compact, or MessagePack, all holding the same scene record by name. The goal
+changes how a scene is encoded, never what it holds. See
 [Serialization](../concepts/serialization.md) and [File formats](./formats.md).
 
 ### Shader overlay
@@ -870,8 +867,8 @@ handlers, no `async`/`await`, no `OnSpawn`/`OnDespawn`; fields, `Update`,
 instance on **its one entity** — spawned by the `script_systems` data system
 while the game plays, known by the [named id](#persistentid) `system:Name`,
 holding the system's component and its state companion, both `Runtime` and
-resumable: never in a scene or a snapshot, kept by a game save. Behaviors and
-systems take their turns in one list, by module path, then source order. See
+resumable: never in a scene, kept by a game save. Behaviors and systems take
+their turns in one list, by module path, then source order. See
 [Scripting](../concepts/scripting/behaviors-and-systems.md#a-system-at-a-glance).
 
 ### Traveller

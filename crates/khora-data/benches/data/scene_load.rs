@@ -12,22 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! How long a scene of 10 000 entities takes to load: as a compact record
-//! (names resolved, fields matched by name) and as a snapshot (positional,
-//! bound to this build's schema). The snapshot is what `FastestLoad` writes.
-//! And how long the imprints of such a scene take to expand.
+//! How long a scene of 10 000 entities takes to load as a compact record
+//! (names resolved, fields matched by name), and the imprints of such a scene
+//! to expand.
 
 use criterion::{criterion_group, Criterion};
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_data::ecs::{Name, Transform, World};
-use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
 use khora_data::scene::{
     capture_subtree, capture_world, collapse, expand, lay_stamp, prepare, read_scene_file,
-    write_scene_file, CompactEncoding, Identity, NoStamps, SceneRecord, StampSource,
+    write_scene_file, CompactEncoding, Identity, SceneRecord, StampSource,
 };
 use std::hint::black_box;
-use std::sync::Arc;
 
 use super::sized;
 
@@ -107,15 +104,6 @@ fn bench_scene_load(c: &mut Criterion) {
             let mut target = World::new();
             let record = read_scene_file(black_box(&compact)).expect("decodes");
             let prepared = prepare(&mut target, record).expect("prepares");
-            black_box(prepared.commit(&mut target, Identity::Keep));
-        });
-    });
-    group.bench_function("snapshot", |b| {
-        let snapshot = Arc::new(write_snapshot(&scene(), &NoStamps).expect("writes"));
-        b.iter(|| {
-            let mut target = World::new();
-            let prepared =
-                prepare_snapshot(&mut target, black_box(Arc::clone(&snapshot))).expect("prepares");
             black_box(prepared.commit(&mut target, Identity::Keep));
         });
     });

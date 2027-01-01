@@ -20,28 +20,6 @@ use super::temporary::{leftover_of, previous_beside, temporary_beside, Leftover}
 use super::write::make_parent;
 use super::Reclaimed;
 
-/// Builds the folder at `path` whole through `build`: an error leaves the previous folder as it was.
-///
-/// As [`replace_dir_with_reporting`], what it did with what an interrupted
-/// build left beside the folder logged instead of returned.
-///
-/// # Errors
-///
-/// As [`replace_dir_with_reporting`].
-pub fn replace_dir_with<T, E: From<std::io::Error>>(
-    path: &Path,
-    build: impl FnOnce(&Path) -> Result<T, E>,
-) -> Result<T, E> {
-    let (built, reclaimed) = replace_dir_with_reporting(path, build);
-    for reclaimed in reclaimed {
-        match reclaimed {
-            Reclaimed::Left { .. } => log::warn!("{reclaimed}"),
-            _ => log::info!("{reclaimed}"),
-        }
-    }
-    built
-}
-
 /// Builds the folder at `path` whole through `build`, and returns what it did with an interrupted build's leftovers.
 ///
 /// First, what an earlier build interrupted (killed, the machine stopped) left

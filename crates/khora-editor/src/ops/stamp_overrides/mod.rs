@@ -26,11 +26,14 @@ use khora_sdk::editor_ui::{ComponentOverride, InspectedImprint, PropertyEdit};
 use khora_sdk::khora_core::script::ScriptValue;
 use khora_sdk::khora_data::ecs::World;
 use khora_sdk::khora_data::scene::record::{EntityRef, ReferenceWriter};
-use khora_sdk::khora_data::scene::{
-    component_to_record, imprint_of, stamp_world, steps_to_leaf, ImprintOf, StampSource,
-};
+use khora_sdk::khora_data::scene::{component_to_record, steps_to_leaf, ImprintOf};
 use khora_sdk::prelude::ecs::EntityId;
-use khora_sdk::{ComponentRegistration, GameWorld};
+use khora_sdk::ComponentRegistration;
+#[cfg(test)]
+use khora_sdk::{
+    khora_data::scene::{imprint_of, stamp_world, StampSource},
+    GameWorld,
+};
 use serde_json::Value;
 
 /// The components that link an imprint to its stamp, its root and its
@@ -230,9 +233,8 @@ fn is_entity(map: &serde_json::Map<String, Value>) -> bool {
 
 /// Returns `entity` seen against the stamp of the innermost imprint it belongs to.
 ///
-/// `None` when it is no part of an imprint. The editor keeps the stamp's
-/// expansion across frames and calls [`inspect_against`]; this does all in one call.
-#[cfg_attr(not(test), allow(dead_code))]
+/// `None` when it is no part of an imprint. Does in one call what the editor does over frames.
+#[cfg(test)]
 pub fn inspect_stamp(
     world: &GameWorld,
     entity: EntityId,
@@ -245,8 +247,7 @@ pub fn inspect_stamp(
 
 /// Returns `entity` seen against `scratch`, its imprint's stamp expanded under the root.
 ///
-/// What [`inspect_stamp`] builds, kept by a caller that inspects the same
-/// imprint frame after frame.
+/// The caller keeps `scratch` while it inspects the same imprint, frame after frame.
 pub(crate) fn inspect_against(
     world: &World,
     entity: EntityId,

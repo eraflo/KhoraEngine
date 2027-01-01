@@ -16,7 +16,6 @@
 //! nothing in the world.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
 
 use khora_core::script::ScriptValue;
 
@@ -24,7 +23,6 @@ use super::*;
 use crate::ecs::tests::runtime_components::declare;
 use crate::ecs::{FieldKind, PackedField};
 use crate::scene::record::ReportKind;
-use crate::scene::snapshot::{prepare_snapshot_with, write_snapshot};
 use crate::scene::{prepare_game_with, Applied};
 
 thread_local! {
@@ -108,22 +106,17 @@ fn declaring() -> World {
     world
 }
 
-/// Whichever way it was prepared: a scene, a game, a snapshot or an opening.
+/// Whichever way it was prepared: a scene, a game or an opening.
 #[test]
 fn a_built_load_for_another_world_adds_nothing() {
     let source = declaring();
     let level = capture_world(&source).expect("captures");
-    let snapshot = Arc::new(write_snapshot(&source, &NoStamps).expect("writes"));
     drop(source);
-    let ways: [(&str, Preparer<'_>); 4] = [
+    let ways: [(&str, Preparer<'_>); 3] = [
         ("a scene", &|world| prepared(world, &level, None)),
         ("a game", &|world| {
             let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
             prepare_game_with(&catalog, hold, level.clone()).expect("prepares")
-        }),
-        ("a snapshot", &|world| {
-            let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-            prepare_snapshot_with(&catalog, hold, Arc::clone(&snapshot)).expect("prepares")
         }),
         ("an opening", &|world| {
             prepared(world, &level, Some(zone(1)))

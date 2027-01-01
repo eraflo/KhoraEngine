@@ -164,8 +164,6 @@ further than deltas. See [Serialization](./concepts/serialization.md) and
   `RetiredComponent`, and every adaptation a load makes listed in its
   `LoadReport`. Files in the older scene format are refused by version; the
   one-time upgrade tool that converted them has run and been removed
-- ~~Fast loads~~ — `FastestLoad` writes a schema-bound positional snapshot,
-  refused whole by any build whose schema differs
 - ~~Game saves~~ — a save holds what the game changed against its scene, plus the
   runtime state declared `resumable`; loading is a three-way merge, so an edit to
   the scene since the save reaches every value the game left alone

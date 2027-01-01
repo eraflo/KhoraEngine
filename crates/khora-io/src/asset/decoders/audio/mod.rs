@@ -15,7 +15,5 @@
 //! Audio decoders for various file formats.
 
 mod symphonia;
-mod wav;
 
 pub use self::symphonia::SymphoniaDecoder;
-pub use self::wav::WavDecoder;

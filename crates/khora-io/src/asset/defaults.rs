@@ -22,7 +22,6 @@ use anyhow::{Context, Result};
 use khora_core::asset::kinds;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_data::assets::SoundData;
-use khora_telemetry::MetricsRegistry;
 
 use super::decoders::audio::SymphoniaDecoder;
 use super::decoders::mesh::{
@@ -57,11 +56,7 @@ impl AssetService {
     /// # Errors
     ///
     /// When `<project_root>/assets/` cannot be indexed.
-    pub fn open_loose_files(
-        project_root: &Path,
-        registry: &AssetIdRegistry,
-        metrics_registry: Arc<MetricsRegistry>,
-    ) -> Result<Self> {
+    pub fn open_loose_files(project_root: &Path, registry: &AssetIdRegistry) -> Result<Self> {
         let assets_root = project_root.join("assets");
         let guard = crate::trust::FileGuard::new(
             &assets_root,
@@ -73,7 +68,7 @@ impl AssetService {
             .build_index_bytes()
             .with_context(|| format!("Failed to index {}", assets_root.display()))?;
         let io = Box::new(FileLoader::new(&assets_root));
-        let mut svc = Self::new(&index_bytes, io, metrics_registry, None)?;
+        let mut svc = Self::new(&index_bytes, io, None)?;
         svc.register_default_decoders(&assets_root);
         svc.serve_project(project_root);
         Ok(svc)

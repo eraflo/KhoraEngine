@@ -27,7 +27,6 @@ use khora_data::scene::{
 };
 
 use super::declared_components::{attach, declare, field, field_of};
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::stamp_sample::{entity as entity_known, id, open, save, Library};
 use super::*;
 
@@ -150,12 +149,6 @@ fn a_scene_keeps_each_entity_its_markers() {
         assert_marked(&dst, &expected, name);
         assert_eq!(pages_to_compact(&mut dst), 0, "{name}: rows left behind");
     }
-
-    let mut dst = World::new();
-    load_snapshot(&mut dst, &snapshot_of(&src)).expect("the snapshot loads");
-    assert_same_world(&src, &dst, "snapshot");
-    assert_marked(&dst, &expected, "snapshot");
-    assert_eq!(pages_to_compact(&mut dst), 0, "snapshot: rows left behind");
 }
 
 /// An imprint has its stamp's markers, and keeps those put on or taken off it.
@@ -292,9 +285,6 @@ fn relay_out(world: &mut World, deep: bool) {
     world.relayout(frozen, layout).expect("declared");
 }
 
-/// Loads one form of a scene into a world.
-type LoadInto<'a> = Box<dyn Fn(&mut World) + 'a>;
-
 /// A scene saved while a component had no field, or while it had one, gives it to the same
 /// entities once the component gained that field or lost it.
 #[test]
@@ -304,29 +294,13 @@ fn a_scene_saved_before_a_marker_gained_or_lost_its_field_keeps_its_holders() {
         relay_out(&mut src, deep_when_saved);
         let expected = identified(&src, &entities);
         let record = capture_world(&src).expect("captures");
-        let snapshot = snapshot_of(&src);
-
-        let mut loads: Vec<(&str, LoadInto<'_>)> = vec![(
-            "snapshot",
-            Box::new(|dst| {
-                load_snapshot(dst, &snapshot).expect("the snapshot loads");
-            }),
-        )];
         for (name, encoding) in every_encoding() {
             let record = through(&record, name, encoding);
-            loads.push((
-                name,
-                Box::new(move |dst| {
-                    apply(dst, &record, Identity::Keep).expect("the scene loads");
-                }),
-            ));
-        }
-        for (name, load) in loads {
             let what = format!("{name}, saved with a field: {deep_when_saved}");
             let mut dst = World::new();
             let fields = if deep_when_saved { Vec::new() } else { depth() };
             declare(&mut dst, FROZEN, SemanticDomain::Spatial, fields);
-            load(&mut dst);
+            apply(&mut dst, &record, Identity::Keep).expect("the scene loads");
             assert_marked(&dst, &expected, &what);
             for (known, marks) in &expected {
                 let value = field_of(&dst, entity_known(&dst, *known), FROZEN, "depth");

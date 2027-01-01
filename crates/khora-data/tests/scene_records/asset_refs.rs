@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! Asset references as components: saved under their own name in one generic
-//! form, through every encoding, a snapshot and the inspector — a value made in
-//! code left out of what a file holds.
+//! form, through every encoding and the inspector — a value made in code left out of
+//! what a file holds.
 
 use khora_core::asset::{
     kinds, AssetKind, AssetUUID, EmissiveMaterial, InlineMaterial, LocalSource, Material,
@@ -31,7 +31,6 @@ use khora_data::scene::record::{ReportEntry, ReportKind, VariantPayload};
 use khora_data::scene::{capture_world_reporting, ComponentRegistration};
 
 use super::declared_components::{assert_same_rows, attach, with_fields};
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
 /// The name a mesh reference is saved and registered under.
@@ -438,7 +437,7 @@ fn every_field_of_an_inline_material_feeds_its_uuid() {
 
 /// A mesh or a material made in code lives only in the session: a scene
 /// leaves it out and reports it `NotSaved` on its entity, the entity saved
-/// with its other components; a snapshot, read in the same session, keeps it.
+/// with its other components.
 #[test]
 fn a_made_reference_of_every_kind_is_session_only() {
     let mesh = AssetUUID::new();
@@ -485,28 +484,6 @@ fn a_made_reference_of_every_kind_is_session_only() {
             "{id:?} lost its name"
         );
     }
-
-    let file = snapshot_of(&world);
-    let mut restored = World::new();
-    let applied = load_snapshot(&mut restored, &file)
-        .unwrap_or_else(|e| panic!("the snapshot did not load: {e}"));
-    assert!(
-        applied.report.is_clean(),
-        "a snapshot adapted a value made in code: {:?}",
-        applied.report.entries
-    );
-    let mesh_twin = restored.entity_with_id(mesh_id).expect("restored");
-    let material_twin = restored.entity_with_id(material_id).expect("restored");
-    assert_eq!(
-        restored.get::<AssetRef<Mesh>>(mesh_twin),
-        Some(&AssetRef::<Mesh>::Made(mesh))
-    );
-    assert_eq!(
-        restored
-            .get::<AssetRef<Box<dyn Material>>>(material_twin)
-            .map(material_identity),
-        Some(("Made", material)),
-    );
 }
 
 /// A material made in code written into a scene record (by hand: no save
@@ -569,30 +546,15 @@ fn a_made_material_in_a_file_is_dropped() {
     );
 }
 
-/// Every form — a made value included — goes through a snapshot and back
-/// unchanged, and both references have a complete snapshot schema, so a
-/// snapshot is never refused for them.
+/// Both references' saved forms are traced in full, so a boot never refuses them.
 #[test]
-fn asset_refs_round_trip_through_a_snapshot() {
+fn asset_refs_are_traced_in_full() {
     for name in [MESH_REF, MATERIAL_REF] {
         assert!(
             (registration(name).traced)().summary.complete,
-            "`{name}` has an incomplete snapshot schema"
+            "`{name}` has an incomplete schema"
         );
     }
-
-    let (src, entities) = world_of(&every_mesh_form(), &every_material_form());
-    let file = snapshot_of(&src);
-    let mut dst = World::new();
-    let applied =
-        load_snapshot(&mut dst, &file).unwrap_or_else(|e| panic!("the snapshot did not load: {e}"));
-
-    assert!(
-        applied.report.is_clean(),
-        "a snapshot adapted something: {:?}",
-        applied.report.entries
-    );
-    assert_same_references(&src, &dst, &entities, "snapshot");
 }
 
 /// The inspector's JSON of every form reads back into the same reference; an

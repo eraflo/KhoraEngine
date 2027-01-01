@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`SnapshotForm`], the form a snapshot holds an asset reference in.
+//! [`ReadForm`], the form an asset reference reads back in.
 
 use khora_core::asset::AssetUUID;
 
-/// The form a snapshot form holds a reference in, its local source `S`.
-pub(super) enum SnapshotForm<S> {
+/// The form a compact form holds a reference in, its local source `S`.
+pub(super) enum ReadForm<S> {
     Asset(AssetUUID),
     Made(AssetUUID),
-    /// A local source by its positional bytes.
+    /// A local source by its bytes.
     Local(Vec<u8>),
     /// A local source a record reader handed undecoded, read from its record.
     Source(S),

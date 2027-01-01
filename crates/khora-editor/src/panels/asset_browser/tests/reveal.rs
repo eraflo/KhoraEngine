@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use khora_sdk::editor_ui::{AssetEntry, EditorRequest, EditorState, UiTheme};
 use khora_sdk::khora_core::asset::{kinds, AssetUUID};
 use khora_sdk::prelude::ecs::EntityId;
-use khora_sdk::MetricsRegistry;
 
 use super::super::AssetBrowserPanel;
 use crate::hot_reload::collect_asset_entries;
@@ -136,8 +135,7 @@ fn an_asset_listed_from_the_projects_index_is_revealed_by_its_forward_slash_path
     std::fs::create_dir_all(&weapons)?;
     std::fs::write(weapons.join("rocket.kstamp"), b"stamp bytes")?;
 
-    let entries = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .map(|pvfs| collect_asset_entries(&pvfs));
+    let entries = ProjectVfs::open(root.clone()).map(|pvfs| collect_asset_entries(&pvfs));
     let _ = std::fs::remove_dir_all(&root);
     let entries = entries?;
     let at = entries

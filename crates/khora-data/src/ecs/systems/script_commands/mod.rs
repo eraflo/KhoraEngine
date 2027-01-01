@@ -159,7 +159,7 @@ fn apply_buffer(
         return;
     }
 
-    // Debug builds only, as `CommandBuffer::warn_on_conflicts`: a behavior's
+    // Debug builds only: a behavior's
     // fields are reported by its writeback instead, which knows its turn —
     // what it read and what it wrote — and what applied.
     if cfg!(debug_assertions) {

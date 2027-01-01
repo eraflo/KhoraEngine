@@ -29,7 +29,6 @@ use khora_data::ui::components::{UiImage, UiTransform};
 use khora_data::ui::UiImageAtlas;
 use khora_data::{AssetEviction, AssetStore};
 use khora_io::asset::{AssetIdRegistry, AssetService};
-use khora_telemetry::MetricsRegistry;
 use khora_testkit::FakeGpu;
 
 use super::{free_unnamed_at_once, run_system, uploads_of};
@@ -86,7 +85,6 @@ impl Project {
                 khora_io::trust::Trust::Project,
                 khora_io::trust::Refusals::detached(),
             )),
-            Arc::new(MetricsRegistry::new()),
         )
         .expect("the project opens");
         let service = Arc::new(Mutex::new(service));

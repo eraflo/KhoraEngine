@@ -12,20 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The snapshot encoding at its edges: the schema tracer, the positional codec.
+//! The schema trace of values at its edges, and the frozen machines a save holds.
 
 #![allow(dead_code)]
 
-use khora_core::asset::{AssetUUID, InlineMaterial, LocalSource};
-use khora_data::scene::positional::{from_positional, to_positional};
+use std::collections::BTreeMap;
+
+use khora_core::asset::AssetUUID;
 use khora_data::scene::record::{EntityRef, RecordError, ReferenceReader, ReferenceWriter};
-use khora_data::scene::registration_of;
 use khora_data::scene::schema::schema_of;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use super::renames::{Beacon, SerializableStamina};
-use super::sheet_reading::Ledger;
+use super::renames::SerializableStamina;
 use super::*;
 
 struct NoRefs;
@@ -42,14 +41,9 @@ impl ReferenceReader for NoRefs {
     }
 }
 
-fn fingerprint<T: DeserializeOwned>() -> u64 {
-    schema_of::<T>().fingerprint()
-}
-
-fn round_trip<T: Serialize + DeserializeOwned>(value: &T) -> Result<T, RecordError> {
-    let mut bytes = Vec::new();
-    to_positional(value, &mut bytes, &mut NoRefs).expect("the value is written");
-    from_positional::<T>(&bytes, &mut NoRefs)
+/// The canonical text of `T`'s schema.
+fn text_of<T: DeserializeOwned>() -> String {
+    schema_of::<T>().to_string()
 }
 
 // --- A field after an asset reference -------------------------------------
@@ -73,58 +67,30 @@ mod asset_then_f64 {
     }
 }
 
-/// The tracer answers `bytes` with an empty slice; `AssetUUID` (through
-/// `Uuid`) refuses anything but 16 bytes, so the run stops there and every
-/// field after the asset reference is never traced — the container is left
-/// out and the struct is fingerprinted by its name alone.
+/// `AssetUUID` refuses any bytes but sixteen: the trace answers it so, and goes
+/// on to the fields after it.
 #[test]
-fn a_field_after_an_asset_reference_is_in_the_fingerprint() {
+fn a_field_after_an_asset_reference_is_in_the_schema() {
     let text = schema_of::<asset_then_f32::Probe>().to_string();
     assert!(
         text.contains("a:f32"),
         "the fields after the asset reference are not traced: `{text}`"
     );
     assert_ne!(
-        fingerprint::<asset_then_f32::Probe>(),
-        fingerprint::<asset_then_f64::Probe>(),
-        "two f32 retyped as one f64 after an asset reference: same fingerprint"
+        text_of::<asset_then_f32::Probe>(),
+        text_of::<asset_then_f64::Probe>(),
+        "two f32 retyped as one f64 after an asset reference: same schema"
     );
 }
 
-/// A registered component hit by it: `UiText { content, font, size, color }`
-/// is fingerprinted as `content` and its name — `size` and `color` can change
-/// type and a snapshot still loads.
+/// A registered component with fields after an asset reference: `UiText`'s
+/// `size` comes after its `font`.
 #[test]
-fn a_registered_ui_text_fingerprints_its_fields() {
+fn a_registered_ui_text_traces_its_fields() {
     let text = schema_of::<khora_data::ui::SerializableUiText>().to_string();
     assert!(
         text.contains("size:f32"),
         "UiText's fields after `font` are not in its schema: `{text}`"
-    );
-}
-
-/// The consequence: a value written by the first schema is read by the
-/// second with no error — 8 bytes of two f32 silently become one f64 — and
-/// the fingerprints that should have refused it are equal.
-#[test]
-fn a_value_of_another_schema_is_not_read_silently() {
-    let mut bytes = Vec::new();
-    to_positional(
-        &asset_then_f32::Probe {
-            texture: AssetUUID::new_v5("t.png"),
-            a: 1.0,
-            b: 2.0,
-        },
-        &mut bytes,
-        &mut NoRefs,
-    )
-    .expect("written");
-    let misread = from_positional::<asset_then_f64::Probe>(&bytes, &mut NoRefs);
-    let same_fingerprint =
-        fingerprint::<asset_then_f32::Probe>() == fingerprint::<asset_then_f64::Probe>();
-    assert!(
-        misread.is_err() || !same_fingerprint,
-        "read by another schema with an equal fingerprint: {misread:?}"
     );
 }
 
@@ -170,14 +136,13 @@ mod pair_after {
     }
 }
 
-/// Containers are keyed by their serde name alone: a second `Inner` from
-/// another module overwrites the first, and a change to the first does not
-/// reach the fingerprint.
+/// Two types named alike are two containers: a change to the first `Inner`
+/// shows beside a second from another module.
 #[test]
-fn two_types_sharing_a_serde_name_are_both_fingerprinted() {
+fn two_types_sharing_a_serde_name_are_both_traced() {
     assert_ne!(
-        fingerprint::<pair_before::Pair>(),
-        fingerprint::<pair_after::Pair>(),
+        text_of::<pair_before::Pair>(),
+        text_of::<pair_after::Pair>(),
         "`{}` vs `{}`",
         schema_of::<pair_before::Pair>(),
         schema_of::<pair_after::Pair>()
@@ -190,7 +155,7 @@ mod node_f32 {
     use super::*;
     #[derive(Deserialize)]
     pub struct Node {
-        pub children: std::collections::BTreeMap<String, Node>,
+        pub children: BTreeMap<String, Node>,
         pub weight: f32,
     }
 }
@@ -198,67 +163,26 @@ mod node_f64 {
     use super::*;
     #[derive(Deserialize)]
     pub struct Node {
-        pub children: std::collections::BTreeMap<String, Node>,
+        pub children: BTreeMap<String, Node>,
         pub weight: f64,
     }
 }
 
-/// A sequence whose element recurses ends empty; a map whose *value*
-/// recurses aborts the run, so the fields after it are never traced.
+/// A recursion through a map's value does not hide the fields after the map.
 #[test]
-fn a_type_recursing_through_a_map_value_fingerprints_its_later_fields() {
+fn a_type_recursing_through_a_map_value_traces_its_later_fields() {
     assert_ne!(
-        fingerprint::<node_f32::Node>(),
-        fingerprint::<node_f64::Node>(),
+        text_of::<node_f32::Node>(),
+        text_of::<node_f64::Node>(),
         "`{}`",
         schema_of::<node_f32::Node>()
     );
 }
 
-// --- Writer and reader count depth differently -----------------------------
-
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-enum Chain {
-    End,
-    Link(u8, Box<Chain>),
-}
-
-fn chain(links: usize) -> Chain {
-    (0..links).fold(Chain::End, |next, _| Chain::Link(7, Box::new(next)))
-}
-
-/// The writer takes one level for a tuple variant; the reader takes two (the
-/// enum, then its elements). A value the writer accepts as within
-/// `MAX_DEPTH` (128) is refused by the reader.
-#[test]
-fn what_the_positional_writer_accepts_the_reader_reads() {
-    let value = chain(100);
-    assert_eq!(
-        round_trip(&value).as_ref().ok(),
-        Some(&value),
-        "{:?}",
-        round_trip(&value).err()
-    );
-}
-
-// --- Elements that take no bytes -----------------------------------------
-
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
-struct Marker;
-
-/// A count is refused when larger than the bytes left — but a unit element
-/// takes no byte, so a sequence of them is written and cannot be read.
-#[test]
-fn a_sequence_of_unit_elements_reads_back() {
-    let value = vec![Marker, Marker, Marker];
-    assert_eq!(round_trip(&value), Ok(value));
-}
-
 // --- Registered materials ---------------------------------------------------
 
-/// `StandardMaterial` holds `base_color_texture: Option<AssetUUID>` second:
-/// the tracer stops there, so `metallic`, `roughness` … are not in the
-/// fingerprint `AssetRef<Box<dyn Material>>`'s snapshot schema is built from.
+/// `StandardMaterial` holds an optional texture second: the fields after it are
+/// traced as well.
 #[test]
 fn the_standard_material_schema_holds_every_field() {
     use khora_core::asset::StandardMaterial;
@@ -268,133 +192,114 @@ fn the_standard_material_schema_holds_every_field() {
     }
 }
 
-/// An inline material of every registered type comes back from a snapshot
-/// exactly as a record brings it back.
-#[test]
-fn an_inline_material_of_every_type_round_trips_through_a_snapshot() {
-    use khora_core::asset::{
-        AlphaMode, EmissiveMaterial, Material, StandardMaterial, UnlitMaterial, WireframeMaterial,
-    };
-    use khora_core::math::LinearRgba;
-    use khora_data::ecs::AssetRef;
-    use khora_data::scene::material_to_json;
-    use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
+// --- A slot shared by a field and an element inside another field --------
 
-    let color = LinearRgba::new(0.1, 0.2, 0.3, 0.4);
-    let texture = Some(AssetUUID::new_v5("t/a.png"));
-    let materials: Vec<Box<dyn Material>> = vec![
-        Box::new(StandardMaterial {
-            base_color: color,
-            base_color_texture: texture,
-            metallic: 0.7,
-            roughness: 0.2,
-            metallic_roughness_texture: Some(AssetUUID::new_v5("t/mr.png")),
-            normal_map: Some(AssetUUID::new_v5("t/n.png")),
-            occlusion_map: None,
-            emissive: LinearRgba::new(1.0, 0.5, 0.25, 1.0),
-            emissive_texture: Some(AssetUUID::new_v5("t/e.png")),
-            alpha_mode: AlphaMode::Blend,
-            alpha_cutoff: 0.33,
-            double_sided: true,
-            specular: 0.4,
-            specular_color: LinearRgba::new(0.9, 0.8, 0.7, 1.0),
-            specular_texture: Some(AssetUUID::new_v5("t/s.png")),
-            specular_color_texture: Some(AssetUUID::new_v5("t/sc.png")),
-        }),
-        Box::new(UnlitMaterial {
-            base_color: color,
-            alpha_mode: AlphaMode::Blend,
-            alpha_cutoff: 0.6,
-        }),
-        Box::new(EmissiveMaterial {
-            emissive_color: color,
-            intensity: 4.5,
-            alpha_mode: AlphaMode::Blend,
-        }),
-        Box::new(WireframeMaterial {
-            color,
-            line_width: 2.5,
-        }),
-    ];
-    let mut src = World::new();
-    let entities: Vec<EntityId> = materials
-        .into_iter()
-        .map(|material| {
-            src.spawn(AssetRef::<Box<dyn Material>>::Local(InlineMaterial::new(
-                material,
-            )))
-        })
-        .collect();
-    let file = write_snapshot(&src, &khora_data::scene::NoStamps).expect("written");
-    let mut dst = World::new();
-    let applied = prepare_snapshot(&mut dst, file.clone())
-        .unwrap_or_else(|e| panic!("refused: {e}"))
-        .commit(&mut dst, Identity::Keep);
-    for (entity, (_, twin)) in entities.iter().zip(&applied.entities) {
-        let (Some(AssetRef::Local(a)), Some(AssetRef::Local(b))) = (
-            src.get::<AssetRef<Box<dyn Material>>>(*entity),
-            dst.get::<AssetRef<Box<dyn Material>>>(*twin),
-        ) else {
-            panic!("not inline after the round trip");
-        };
-        assert_eq!(
-            material_to_json(a.material()),
-            material_to_json(b.material())
-        );
-        assert_eq!(
-            LocalSource::<Box<dyn Material>>::uuid(a),
-            LocalSource::<Box<dyn Material>>::uuid(b)
-        );
+mod tuple_u8 {
+    use super::*;
+    #[derive(Deserialize)]
+    pub struct Node {
+        pub next: Option<Box<Node>>,
+        pub limits: (Option<u8>, u8),
+    }
+}
+mod tuple_u64 {
+    use super::*;
+    #[derive(Deserialize)]
+    pub struct Node {
+        pub next: Option<Box<Node>>,
+        pub limits: (Option<u64>, u8),
     }
 }
 
-// --- Determinism ------------------------------------------------------------
-
-/// The same world snapshotted twice is the same bytes.
+/// A tuple's element is not taken for the field of the same index of the struct
+/// holding it: `next`, which recurses, does not stand for `limits[0]`.
 #[test]
-fn the_same_world_snapshots_to_the_same_bytes() {
-    use khora_data::scene::snapshot::write_snapshot;
-    let (world, _) = super::sample::sample_world();
-    let a = write_snapshot(&world, &khora_data::scene::NoStamps)
-        .expect("written")
-        .to_bytes();
-    let b = write_snapshot(&world, &khora_data::scene::NoStamps)
-        .expect("written")
-        .to_bytes();
-    assert_eq!(a, b);
+fn a_tuple_element_is_not_answered_with_another_fields_none() {
+    let text = schema_of::<tuple_u8::Node>().to_string();
+    assert!(text.contains("option<u8>"), "`{text}`");
+    assert_ne!(
+        text_of::<tuple_u8::Node>(),
+        text_of::<tuple_u64::Node>(),
+        "`{text}`"
+    );
 }
 
-// --- Adversarial payloads ---------------------------------------------------
+// --- A value no placeholder satisfies -------------------------------------
 
-/// One component listed twice in the table, a page naming both entries: the
-/// same component twice in a page, refused.
-#[test]
-fn one_component_through_two_table_entries_is_refused() {
-    use khora_data::scene::snapshot::{prepare_snapshot, write_snapshot};
-    let mut src = World::new();
-    src.spawn((Beacon::default(), Ledger::default()));
-    let mut file = write_snapshot(&src, &khora_data::scene::NoStamps).expect("written");
-    // The entry of `Ledger` made one of `Beacon`, whose name is as long.
-    let print = |name: &str| {
-        let reg = registration_of(name).expect("registered");
-        (reg.traced)().summary.fingerprint.to_le_bytes()
-    };
-    for (from, to) in [
-        (b"Ledger".as_slice(), b"Beacon".as_slice()),
-        (&print("Ledger"), &print("Beacon")),
-    ] {
-        let mut windows = file.payload.windows(from.len());
-        let at = windows.position(|window| window == from);
-        let at = at.expect("the table lists `Ledger`");
-        file.payload[at..at + to.len()].copy_from_slice(to);
+/// A value read from a string that none of the tracer's placeholders
+/// (`""`, `"a"`, `"0"`) is — a version, a URL, a parsed name.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Version(String);
+
+impl<'de> Deserialize<'de> for Version {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if text.split('.').count() == 3 {
+            Ok(Self(text))
+        } else {
+            Err(serde::de::Error::custom("not a version"))
+        }
     }
+}
 
-    let mut dst = World::new();
-    let before = dst.iter_entities().count();
-    let refused = prepare_snapshot(&mut dst, file).err().expect("refused");
-    let message = refused.message;
-    assert!(message.contains("`Beacon` appears twice"), "{message}");
-    assert_eq!(dst.iter_entities().count(), before);
+mod version_f32 {
+    use super::*;
+    #[derive(Deserialize)]
+    pub struct Probe {
+        pub version: Version,
+        pub scale: f32,
+    }
+}
+mod version_f64 {
+    use super::*;
+    #[derive(Deserialize)]
+    pub struct Probe {
+        pub version: Version,
+        pub scale: f64,
+    }
+}
+
+/// serde cannot read past a field that refuses every placeholder: the trace of
+/// such a type is incomplete, and says so.
+#[test]
+fn an_incomplete_schema_says_so() {
+    let schema = schema_of::<version_f32::Probe>();
+    assert!(!schema.is_complete(), "`{schema}`");
+    assert!(!schema_of::<version_f64::Probe>().is_complete());
+}
+
+// --- A recursion cut short keeps a partial format ------------------------
+
+mod weighted_u8 {
+    use super::*;
+    #[derive(Deserialize)]
+    pub struct Node {
+        pub parent: Option<(Box<Node>, u8)>,
+        pub children: Vec<(Node, u8)>,
+        pub named: BTreeMap<String, (Node, u8)>,
+    }
+}
+mod weighted_u64 {
+    use super::*;
+    #[derive(Deserialize)]
+    pub struct Node {
+        pub parent: Option<(Box<Node>, u64)>,
+        pub children: Vec<(Node, u64)>,
+        pub named: BTreeMap<String, (Node, u64)>,
+    }
+}
+
+/// Where a recursion is cut — an option answered `None`, a sequence or a map
+/// answered empty — the format of what held it is still whole.
+#[test]
+fn a_cut_recursion_keeps_the_whole_format_of_what_holds_it() {
+    let text = schema_of::<weighted_u8::Node>().to_string();
+    assert!(text.contains("tuple(Node,u8)"), "`{text}`");
+    assert_ne!(
+        text_of::<weighted_u8::Node>(),
+        text_of::<weighted_u64::Node>(),
+        "`{text}`"
+    );
 }
 
 // --- Frozen machines -------------------------------------------------------
@@ -455,8 +360,8 @@ fn machines() -> Vec<khora_core::script::FrozenMachine> {
 }
 
 /// A frozen machine, held directly — no wrapper, no form to tell apart —
-/// through a record and every self-describing carrier of one, through
-/// `serde_json` and `rmp` directly, and by position.
+/// through a record and every self-describing carrier of one, and through
+/// `serde_json` and `rmp` directly.
 #[test]
 fn a_frozen_machine_round_trips_everywhere() {
     use khora_core::script::FrozenMachine;
@@ -491,12 +396,11 @@ fn a_frozen_machine_round_trips_everywhere() {
         let direct_mp: Result<FrozenMachine, _> =
             rmp_serde::from_slice(&rmp_serde::to_vec(&machine).unwrap());
         assert_eq!(direct_mp.ok().as_ref(), Some(&machine), "direct msgpack");
-        assert_eq!(round_trip(&machine).as_ref(), Ok(&machine), "positional");
     }
 }
 
 /// A pending sequence holds its machine as a plain field: the sequence round
-/// trips through a record and by position with the machine it holds intact.
+/// trips through a record with the machine it holds intact.
 #[test]
 fn a_pending_sequence_round_trips_with_its_frozen_machine() {
     use khora_core::script::PendingSequence;
@@ -520,24 +424,7 @@ fn a_pending_sequence_round_trips_with_its_frozen_machine() {
             Ok(&sequence),
             "record"
         );
-        assert_eq!(round_trip(&sequence).as_ref(), Ok(&sequence), "positional");
     }
-}
-
-/// A registration whose trace stopped at its root is fingerprinted by its
-/// mirror's name alone: any change to its fields leaves a snapshot loadable.
-#[test]
-fn no_registration_is_fingerprinted_by_its_name_alone() {
-    use khora_data::scene::schema::fingerprint_of;
-    let blind: Vec<&str> = saved_registrations()
-        .filter(|reg| {
-            let fingerprint = (reg.traced)().summary.fingerprint;
-            fingerprint == fingerprint_of(&format!("Serializable{}", reg.type_name))
-                || fingerprint == fingerprint_of(reg.type_name)
-        })
-        .map(|reg| reg.type_name)
-        .collect();
-    assert!(blind.is_empty(), "fingerprinted by name alone: {blind:?}");
 }
 
 mod alias_f32 {
@@ -559,15 +446,14 @@ mod alias_f64 {
     }
 }
 
-/// serde lists a field's aliases among the struct's fields: the tracer asks
-/// for three elements, the type reads two, the container is dropped and the
-/// struct is fingerprinted by its name — what `#[component(formerly = …)]`
-/// on a field does to every renamed component (`Stamina` here).
+/// serde lists a field's aliases among the struct's fields, as
+/// `#[component(formerly = …)]` on a field does to a renamed component
+/// (`Stamina` here): the struct is traced with more names than it has fields.
 #[test]
-fn a_field_with_a_former_name_keeps_its_struct_in_the_fingerprint() {
+fn a_field_with_a_former_name_keeps_its_struct_in_the_schema() {
     assert_ne!(
-        fingerprint::<alias_f32::Probe>(),
-        fingerprint::<alias_f64::Probe>(),
+        text_of::<alias_f32::Probe>(),
+        text_of::<alias_f64::Probe>(),
         "`{}`",
         schema_of::<alias_f32::Probe>()
     );
@@ -575,10 +461,7 @@ fn a_field_with_a_former_name_keeps_its_struct_in_the_fingerprint() {
     // paired: what matters is that the struct is traced whole — not by its
     // name alone, not marked incomplete — with every name and every type.
     let stamina = schema_of::<SerializableStamina>().to_string();
-    assert_ne!(
-        stamina, "SerializableStamina",
-        "fingerprinted by name alone"
-    );
+    assert_ne!(stamina, "SerializableStamina", "traced by name alone");
     assert!(!stamina.contains("!incomplete"), "`{stamina}`");
     for name in ["reserve", "points", "regen"] {
         assert!(stamina.contains(name), "`{name}` is not in `{stamina}`");
@@ -671,7 +554,7 @@ fn remapped_debug(value: &impl std::fmt::Debug, map: &HashMap<EntityId, EntityId
 /// A game save taken while a schedule's body is suspended keeps every
 /// register — non-finite numbers included — every frame and what finishing
 /// it owes, in the behavior's state companion, through every encoding. (A
-/// scene, and the Play snapshot, hold no observed state at all.)
+/// scene holds no observed state at all.)
 #[test]
 fn a_pending_sequence_with_every_register_kind_survives_every_save_encoding() {
     use khora_core::script::ScriptValue;
@@ -750,11 +633,10 @@ fn a_pending_sequence_with_every_register_kind_survives_every_save_encoding() {
     );
 }
 
-/// The snapshot schema guards a frozen machine whole: every register kind,
-/// every body, every frame field — so a change to any of them changes the
-/// fingerprint and refuses a stale snapshot instead of misreading it.
+/// A frozen machine is traced whole: every register kind, every body, every
+/// frame field.
 #[test]
-fn the_snapshot_schema_traces_a_frozen_machine_whole() {
+fn a_frozen_machine_is_traced_whole() {
     let schema = schema_of::<khora_core::script::ScriptSnapshot>().to_string();
     assert!(!schema.contains("!incomplete"), "`{schema}`");
     for name in [

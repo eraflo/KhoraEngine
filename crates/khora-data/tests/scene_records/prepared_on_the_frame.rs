@@ -14,7 +14,7 @@
 
 //! Loads prepared with the world, then committed after its components
 //! changed: each is prepared again against the components as they are, the
-//! way it was first prepared — a scene, a game or a snapshot — and lands as a
+//! way it was first prepared — a scene or a game — and lands as a
 //! load prepared at that point would. One refused when prepared again, or
 //! committed into another world, adds nothing and gives back its ids.
 
@@ -24,7 +24,6 @@ use khora_data::ecs::{
     Component, ComponentProvenance, FieldKind, PackedField, PackedLayout, SemanticDomain, Transform,
 };
 use khora_data::scene::record::ReportKind;
-use khora_data::scene::snapshot::prepare_snapshot;
 use khora_data::scene::{
     capture_save, compose, prepare, prepare_game, LoadFailure, NoStamps, Prepared,
 };
@@ -34,7 +33,6 @@ use super::declared_components::{
     health_fields, mood_fields, set_field,
 };
 use super::failures::{fingerprint, occupied_world};
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
 /// A Rust component named like the file's declared `Mood`: once a world
@@ -43,11 +41,11 @@ use super::*;
 struct Mood(i32);
 impl Component for Mood {}
 
-/// How a load is first prepared: a scene, a game, or a snapshot.
+/// How a load is first prepared: a scene, or a game.
 type Preparer = fn(&mut World) -> Result<Prepared, LoadFailure>;
 
-/// The three ways to prepare the declared world, each named.
-fn every_preparer() -> [(&'static str, Preparer); 3] {
+/// The two ways to prepare the declared world, each named.
+fn every_preparer() -> [(&'static str, Preparer); 2] {
     fn scene(world: &mut World) -> Result<Prepared, LoadFailure> {
         prepare(
             world,
@@ -60,10 +58,7 @@ fn every_preparer() -> [(&'static str, Preparer); 3] {
             capture_world(&declared_world().world).expect("captures"),
         )
     }
-    fn snapshot(world: &mut World) -> Result<Prepared, LoadFailure> {
-        prepare_snapshot(world, snapshot_of(&declared_world().world))
-    }
-    [("scene", scene), ("game", game), ("snapshot", snapshot)]
+    [("scene", scene), ("game", game)]
 }
 
 /// Asserts `applied` brought nothing in and its report ends with `NotLoaded`.
@@ -186,32 +181,11 @@ fn a_game_prepared_before_a_declaration_lands_as_one_prepared_after() {
     assert_same_declared(&current, &world, "game prepared before a declaration");
 }
 
-/// **A snapshot prepared before a component was relaid out is prepared again
-/// as a snapshot**: it restores as a snapshot prepared after the relayout does.
-#[test]
-fn a_snapshot_prepared_before_a_relayout_lands_as_one_prepared_after() {
-    let file = snapshot_of(&declared_world().world);
-    let mut current = declaring(relaid_health());
-    let expected = load_snapshot(&mut current, &file).expect("restores");
-
-    let mut world = World::new();
-    declare_both(&mut world);
-    let stale = prepare_snapshot(&mut world, file.clone()).expect("the snapshot prepares");
-    let key = world.components().key_named("Health").expect("declared");
-    world
-        .relayout(key, PackedLayout::new(relaid_health()).expect("a layout"))
-        .expect("`Health` is relaid out");
-    let applied = stale.commit(&mut world, Identity::Keep);
-
-    assert_eq!(applied.report, expected.report);
-    assert_same_declared(&current, &world, "snapshot prepared before a relayout");
-}
-
 /// **A stale load that fails when prepared again leaves the world as it
 /// was.** Prepared while the world knew no `Mood`, then the world registers
 /// a Rust component of that name: a load prepared now is refused, the file
 /// declaring a name an engine component has. Committed, the stale load —
-/// scene, game or snapshot — brings nothing in, registers none of the file's
+/// scene or game — brings nothing in, registers none of the file's
 /// declarations, and says why.
 #[test]
 fn a_stale_load_that_fails_when_prepared_again_leaves_the_world_as_it_was() {

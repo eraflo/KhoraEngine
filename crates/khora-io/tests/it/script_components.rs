@@ -1459,21 +1459,21 @@ fn a_reload_retyping_a_held_struct_field_does_not_keep_the_old_value() {
     );
 }
 
-/// **Stop after a retype during Play.** Play snapshots the world while
-/// `Badge.note` is a `string?`; a reload during Play makes it an `int?` and
-/// resets it; Stop restores the snapshot onto the live declaration by name.
-/// The text the reset refused must not come back with it.
+/// **A scene opened again after a retype.** Saved while `Badge.note` is a
+/// `string?`; a reload makes it an `int?` and resets it; the scene is read
+/// onto the live declaration by name. The text the reset refused must not
+/// come back with it.
 #[test]
-fn a_snapshot_restored_after_a_retype_does_not_bring_back_the_old_value() {
+fn a_scene_opened_again_after_a_retype_does_not_bring_back_the_old_value() {
     use khora_core::scene::SerializationGoal;
     use khora_io::serialization::SerializationService;
     let (mut world, mut state, entity) = tagged();
     world.mark_authored(entity).expect("authored");
     let id = world.persistent_id(entity).expect("an id");
     let service = SerializationService::new();
-    let snapshot = service
-        .save_world(&world, SerializationGoal::FastestLoad)
-        .expect("Play snapshots the world");
+    let scene = service
+        .save_world(&world, SerializationGoal::EditorInterchange)
+        .expect("the scene saves");
 
     apply_declarations(
         &mut world,
@@ -1486,8 +1486,8 @@ fn a_snapshot_restored_after_a_retype_does_not_bring_back_the_old_value() {
         "the reload reset the retyped field"
     );
     service
-        .replace_world(&snapshot, &mut world)
-        .expect("Stop restores the snapshot");
+        .replace_world(&scene, &mut world)
+        .expect("the scene opens again");
     let entity = world.entity_with_id(id).expect("the entity is back");
 
     assert_eq!(

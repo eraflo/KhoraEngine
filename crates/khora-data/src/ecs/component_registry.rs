@@ -137,7 +137,7 @@ pub struct ComponentVTable {
     pub declared_by: Option<String>,
     /// How the inspector presents its fields, by field name, for those given a hint.
     ///
-    /// Editor-only: never part of the layout, a scene or a snapshot.
+    /// Editor-only: never part of the layout or of a scene.
     pub field_hints: Vec<(String, FieldHints)>,
     /// What storage does with its columns.
     pub columns: Arc<dyn ColumnOps>,

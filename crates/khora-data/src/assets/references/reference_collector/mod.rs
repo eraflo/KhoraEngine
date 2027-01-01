@@ -36,7 +36,7 @@ use walk_error::WalkError;
 /// a newtype named [`OWN_RECORD_NAME`] holding an enum named for the kind,
 /// whose variant is the form and whose payload the uuid. A local form is
 /// asked for its uuid by a payload serializer that says it is human-readable
-/// (see `ecs/components/asset_ref/snapshot.rs`). Everything else is walked and
+/// (see `ecs/components/asset_ref/compact_form.rs`). Everything else is walked and
 /// dropped; nothing is allocated.
 pub(super) struct ReferenceCollector<'o> {
     out: &'o mut Vec<NamedAsset>,
@@ -393,9 +393,9 @@ type Walked = Result<(), WalkError>;
 /// Builds into `store` the local source `payload` carries, of `kind` and
 /// carried by `variant`, unless `store` holds `uuid`.
 ///
-/// The payload is written in its positional form, the bytes a snapshot
-/// keeps, and read back by the source's registration. A source that does
-/// not build is logged: the reference draws nothing.
+/// The payload is written as the source's bytes, and read back by the
+/// source's registration. A source that does not build is logged: the
+/// reference draws nothing.
 fn build_local<T: Serialize + ?Sized>(
     store: &AssetStore,
     kind: AssetKind,
@@ -421,7 +421,7 @@ fn build_local<T: Serialize + ?Sized>(
     }
 }
 
-/// Returns the positional bytes a local source's payload writes, as its registration reads them.
+/// Returns the bytes a local source's payload writes, as its registration reads them.
 fn payload_bytes<T: Serialize + ?Sized>(payload: &T) -> Result<Vec<u8>, String> {
     // MessagePack is no human-readable format: the payload writes its bytes.
     rmp_serde::to_vec(payload)

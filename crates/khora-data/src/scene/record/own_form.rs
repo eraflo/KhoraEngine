@@ -12,18 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`OwnForm`], how a record reader hands an asset reference its snapshot's
-//! form once the reference names its kind.
+//! [`OwnForm`], how a record reader hands an asset reference its compact form
+//! once the reference names its kind.
 
 use serde::de::{self, Visitor};
 
 use super::de::{Cx, Reader};
-use super::reference_form::snapshot_form;
+use super::reference_form::compact_form;
 use super::watch::{Blind, Event};
 use super::RecordError;
 
-/// The record of a value that wrote its own record, read as the snapshot's
-/// form of an asset reference.
+/// The record of a value that wrote its own record, read as the compact form
+/// of an asset reference.
 ///
 /// The reference reads an enum named for its kind: its local source is then
 /// read through the registration of that kind and variant, or handed over
@@ -53,7 +53,7 @@ impl<'de> de::Deserializer<'de> for OwnForm<'_, '_, '_> {
         visitor: V,
     ) -> Result<V::Value, RecordError> {
         let Reader { record, cx, node } = self.0;
-        let (form, report) = snapshot_form(record, name, &mut *cx.references)?;
+        let (form, report) = compact_form(record, name, &mut *cx.references)?;
         for entry in report {
             cx.watch.note(node, Event::Reported(entry));
         }

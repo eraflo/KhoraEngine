@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use khora_core::agent::Activation;
 use khora_core::ecs::entity::EntityId;
-use khora_core::event::{discard_mail_of_inactive, Channel, WhenFull};
+use khora_core::event::{discard_mail_of, Channel, WhenFull};
 use khora_core::lane::OutputDeck;
 use khora_core::projection::Interest;
 use khora_core::script::{ScriptCatalog, ScriptEvent, ScriptReads, ScriptValue, SCRIPT};
@@ -166,14 +166,14 @@ impl Stage {
     fn stopped_frame(&mut self) {
         self.activation.deactivate(SCRIPT).expect("a known family");
         self.activation.settle();
-        discard_mail_of_inactive(&self.activation, &self.engine);
+        discard_mail_of(&self.activation.inactive(), &self.engine);
     }
 
     /// Play: the boundary settles the scripting family on.
     fn play(&mut self) {
         self.activation.activate(SCRIPT).expect("a known family");
         self.activation.settle();
-        discard_mail_of_inactive(&self.activation, &self.engine);
+        discard_mail_of(&self.activation.inactive(), &self.engine);
     }
 
     /// One frame through the lane.

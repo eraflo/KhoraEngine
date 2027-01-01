@@ -41,7 +41,6 @@ use khora_io::asset::{
     attach_decoding, install_decoding, AssetService, FileLoader, IndexBuilder, MeshDispatcher,
     Requested,
 };
-use khora_telemetry::MetricsRegistry;
 
 // ─── The harness ────────────────────────────────────────────────────────────
 
@@ -94,13 +93,9 @@ impl Project {
         ))
         .build_index_bytes()
         .expect("the project indexes");
-        let mut service = AssetService::new(
-            &index_bytes,
-            Box::new(FileLoader::new(dir.path())),
-            Arc::new(MetricsRegistry::new()),
-            None,
-        )
-        .expect("an asset service over the project");
+        let mut service =
+            AssetService::new(&index_bytes, Box::new(FileLoader::new(dir.path())), None)
+                .expect("an asset service over the project");
         service.register_inventory_decoders();
         service.register_decoder::<Mesh>("mesh", MeshDispatcher::default());
         // The engine gives its store to the service at boot.
@@ -390,7 +385,6 @@ fn an_asset_taken_in_by_the_intake_counts_as_served() {
     let incoming = AssetService::new(
         &project.index_bytes(),
         Box::new(FileLoader::new(project.dir.path())),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .expect("a second service");
@@ -879,13 +873,8 @@ fn reopen_with_frozen_ids(project: &Project, frozen: &[(&str, AssetUUID)]) {
     .with_registry(&registry)
     .build_index_bytes()
     .expect("the project indexes");
-    let mut service = AssetService::new(
-        &index,
-        Box::new(FileLoader::new(project.root())),
-        Arc::new(MetricsRegistry::new()),
-        None,
-    )
-    .expect("an asset service over the project");
+    let mut service = AssetService::new(&index, Box::new(FileLoader::new(project.root())), None)
+        .expect("an asset service over the project");
     service.register_default_decoders(project.root());
     *project.svc() = service;
 }

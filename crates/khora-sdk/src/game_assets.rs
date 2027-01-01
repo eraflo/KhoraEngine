@@ -29,7 +29,6 @@ use khora_io::profiles::ProfilePlace;
 use khora_io::script::project_compiler::{ProjectCompiler, ScriptCompiler};
 use khora_io::script::sources::pack_modules;
 use khora_io::trust::Refusals;
-use khora_telemetry::MetricsRegistry;
 
 use crate::engine::Readiness;
 use crate::scripts::CompileTicket;
@@ -84,12 +83,7 @@ pub(crate) fn open_game_assets_with<A: EngineApp>(
     }
     crate::engine::refusals::install(runtime, &A::game_identity(), A::keeps_user_files());
     let refusals = runtime.resources.get::<Arc<Refusals>>().cloned();
-    let svc = build_asset_service(
-        exe_dir,
-        Arc::new(MetricsRegistry::new()),
-        refusals,
-        pack_key,
-    )?;
+    let svc = build_asset_service(exe_dir, refusals, pack_key)?;
     let mut opened = OpenedGame {
         exe_dir: exe_dir.to_path_buf(),
         pack_modules: None,
@@ -164,7 +158,6 @@ pub(crate) fn file_opened_game(runtime: &mut Runtime) {
 /// concepts/trust.md, "Signed packs".
 pub(crate) fn build_asset_service(
     exe_dir: &Path,
-    metrics: Arc<MetricsRegistry>,
     refusals: Option<Arc<Refusals>>,
     pack_key: Option<PackKey>,
 ) -> Result<AssetService> {
@@ -180,7 +173,7 @@ pub(crate) fn build_asset_service(
             .context("Pack header validation failed — refusing to start")?;
         let manifest = read_manifest(exe_dir, &bytes, pack_key)?;
         let counted = loader.header().asset_count;
-        let mut svc = AssetService::new(&bytes, Box::new(loader), metrics, Some(manifest))?;
+        let mut svc = AssetService::new(&bytes, Box::new(loader), Some(manifest))?;
         // A pack and an index from two builds do not go together.
         let indexed = svc.index().entries_read();
         if counted as usize != indexed {

@@ -15,15 +15,11 @@
 //! Which entities of a running world an imprint holds, by the components tying them to it.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 
-use super::super::scene_record::SceneRecord;
-use super::revisions::reached_from;
-use super::sources::ReadOnce;
-use super::{ImprintOf, StampSource};
+use super::ImprintOf;
 use crate::ecs::{Imprint, Member, World};
 
 /// Returns the innermost imprint whose members include `entity`, if any.
@@ -61,23 +57,6 @@ pub fn detach_imprint(world: &mut World, root: EntityId) -> bool {
     world.remove_component::<Member>(root).ok();
     world.remove_component::<Imprint>(root).ok();
     true
-}
-
-/// Returns the stamps the imprints of `world` were laid from, those nested in one included.
-///
-/// Sorted; one `stamps` cannot give is left out.
-pub(in crate::scene) fn laid_in(
-    world: &World,
-    stamps: &dyn StampSource,
-) -> Vec<(AssetUUID, SceneRecord)> {
-    let stamps = ReadOnce::new(stamps);
-    let used = imprints(world).map(|(_, stamp)| stamp);
-    let mut laid: Vec<_> = reached_from(used, |id| stamps.stamp(id).ok().map(Arc::new))
-        .into_iter()
-        .filter_map(|id| Some((id, stamps.stamp(id).ok()?)))
-        .collect();
-    laid.sort_by_key(|(id, _)| *id);
-    laid
 }
 
 /// Returns the root of every imprint of `world` with its stamp, those nested in another included.

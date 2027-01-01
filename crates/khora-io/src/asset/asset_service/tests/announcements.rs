@@ -148,7 +148,6 @@ fn a_replacement_overflowing_the_stream_still_names_everything_the_outgoing_serv
         Box::new(SharedIo {
             files: Arc::new(Mutex::new(files)),
         }),
-        Arc::new(MetricsRegistry::new()),
         None,
     )
     .unwrap();

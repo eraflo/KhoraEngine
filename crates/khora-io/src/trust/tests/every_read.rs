@@ -62,12 +62,7 @@ mod every_read_goes_through_the_guard {
     fn packed_positions(out: &crate::asset::PackOutput) -> anyhow::Result<Vec<Vec3>> {
         let index = fs::read(&out.index_bin).expect("index.bin reads");
         let loader = crate::asset::PackLoader::new(fs::File::open(&out.data_pack)?)?;
-        let mut service = crate::asset::AssetService::new(
-            &index,
-            Box::new(loader),
-            Arc::new(khora_telemetry::MetricsRegistry::new()),
-            None,
-        )?;
+        let mut service = crate::asset::AssetService::new(&index, Box::new(loader), None)?;
         service.register_packed_decoders();
         let mesh = service.load::<Mesh>(&AssetUUID::new_v5("models/a.gltf"))?;
         Ok(mesh.positions.clone())

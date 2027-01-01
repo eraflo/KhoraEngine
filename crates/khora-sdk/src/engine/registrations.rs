@@ -38,8 +38,8 @@ pub(super) fn check() {
     if let Err(refusal) = check_local_sources(LocalSourceRegistration::all()) {
         panic!("the engine cannot read asset references: {refusal}");
     }
-    // Every saved value is read back by the shape its type declares and snapshotted by its
-    // traced form: one that does not trace in full could be saved, and never loaded.
+    // Every saved value is read back by the shape its type declares, and known by its traced
+    // form to name an asset or an entity: one that does not trace in full is refused.
     let refusal = check_component_shapes(inventory::iter::<ComponentRegistration>)
         .and_then(|()| check_material_shapes(inventory::iter::<MaterialRegistration>))
         .and_then(|()| check_local_source_shapes(LocalSourceRegistration::all()))

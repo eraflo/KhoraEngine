@@ -13,12 +13,10 @@
 // limitations under the License.
 
 //! How the inspector presents a declared component's fields — its range,
-//! tooltip and header — is the editor's alone: no scene, no encoding and no
-//! snapshot holds it. A world whose declared components are given hints
+//! tooltip and header — is the editor's alone: no scene and no encoding holds it. A world whose declared components are given hints
 //! saves exactly what it saves without them, byte for byte.
 
 use khora_core::script::{FieldHints, FieldRange};
-use khora_data::scene::snapshot::write_snapshot;
 
 use super::declared_components::declared_world;
 use super::*;
@@ -110,21 +108,4 @@ fn hints_leave_a_scene_record_as_it_is_without_them() {
             .unwrap_or_else(|e| panic!("{name}: encode failed: {e}"));
         assert!(hinted == plain, "{name}: the same bytes");
     }
-}
-
-/// **A snapshot of hinted components is the snapshot without hints**, byte
-/// for byte.
-#[test]
-fn hints_leave_a_snapshot_byte_identical() {
-    let mut src = declared_world();
-    let plain = write_snapshot(&src.world, &khora_data::scene::NoStamps)
-        .unwrap_or_else(|e| panic!("the snapshot failed: {e}"))
-        .to_bytes();
-
-    give_hints(&mut src.world);
-    let hinted = write_snapshot(&src.world, &khora_data::scene::NoStamps)
-        .unwrap_or_else(|e| panic!("the snapshot failed: {e}"))
-        .to_bytes();
-
-    assert!(hinted == plain, "the same snapshot bytes");
 }

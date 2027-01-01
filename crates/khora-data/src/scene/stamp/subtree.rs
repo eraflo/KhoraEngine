@@ -109,8 +109,8 @@ pub fn serialize_stamp_reporting(
 ///
 /// The copy takes fresh ids, and an imprint inside it is copied as an
 /// imprint of the same stamp, read from `stamps`. It never leaves the
-/// session, so it keeps what only the session holds (a mesh made in code), as
-/// a snapshot does; [`serialize_subtree`], which writes a file, leaves it out.
+/// session, so it keeps what only the session holds (a mesh made in code);
+/// [`serialize_subtree`], which writes a file, leaves it out.
 ///
 /// # Errors
 /// The subtree cannot be captured or brought in; `world` is then left as it was.
@@ -182,8 +182,8 @@ fn bring_fresh(
 
 /// Brings `record`, a copy made within this session, into `world`, atomically.
 ///
-/// A value only the session holds (a mesh made in code) is kept, as a snapshot
-/// keeps it: the record never left the session.
+/// A value only the session holds (a mesh made in code) is kept: the record
+/// never left the session.
 fn apply_in_session(
     world: &mut World,
     record: &SceneRecord,

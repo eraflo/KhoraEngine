@@ -937,10 +937,7 @@ Stop throws away what the game did, and the next Play starts fresh, with `OnSpaw
 never `OnLoad`: at the moment Play was pressed, no script had run yet. See
 [the editor's play modes](../reference/editor.md#04--play-mode).
 
-A game save, by contrast, is a file, and outlives the run. It never uses the
-[snapshot encoding](./serialization.md#goals-and-encodings), even when asked
-for the fastest load: it holds state the engine wrote while running, which a snapshot
-refuses, so it is written compactly instead.
+A game save, by contrast, is a file, and outlives the run.
 
 ## In code
 

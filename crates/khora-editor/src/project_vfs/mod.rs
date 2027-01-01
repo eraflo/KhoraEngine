@@ -24,8 +24,6 @@ use anyhow::{Context, Result};
 use khora_sdk::khora_core::asset::{asset_key, AssetUUID};
 use khora_sdk::khora_core::physics::PhysicsSettings;
 use khora_sdk::khora_core::sync::LockExt;
-#[cfg(test)]
-use khora_sdk::MetricsRegistry;
 use khora_sdk::{
     AssetChangeEvent, AssetIdRegistry, AssetService, AssetWatch, AssetWriter, FileLoader,
     IndexBuilder,
@@ -99,8 +97,8 @@ impl ProjectVfs {
     ///
     /// A fresh project with an empty `assets/` opens with nothing indexed.
     #[cfg(test)]
-    pub fn open(root: PathBuf, metrics: Arc<MetricsRegistry>) -> Result<Self> {
-        Self::open_watched(root, metrics, Arc::new(AssetWatch::default()))
+    pub fn open(root: PathBuf) -> Result<Self> {
+        Self::open_watched(root, Arc::new(AssetWatch::default()))
     }
 
     /// Opens `<root>/assets/` as [`Self::open`] does, reading its changes from the shared `watch`.
@@ -109,11 +107,7 @@ impl ProjectVfs {
     /// assets root only. For tests: a run opens a project through the
     /// engine's index (`start_opening_project`), at the trust its user decided.
     #[cfg(test)]
-    pub fn open_watched(
-        root: PathBuf,
-        metrics: Arc<MetricsRegistry>,
-        watch: Arc<AssetWatch>,
-    ) -> Result<Self> {
+    pub fn open_watched(root: PathBuf, watch: Arc<AssetWatch>) -> Result<Self> {
         let assets_root = root.join("assets");
         std::fs::create_dir_all(&assets_root).with_context(|| {
             format!(
@@ -132,7 +126,7 @@ impl ProjectVfs {
             log::warn!("Could not create asset identity registry file: {e}");
         }
 
-        let asset_service = AssetService::open_loose_files(&root, &registry, metrics)
+        let asset_service = AssetService::open_loose_files(&root, &registry)
             .context("Failed to construct AssetService")?;
         // Our own loader over the same root, kept to implement `AssetWriter`
         // for scene saves.

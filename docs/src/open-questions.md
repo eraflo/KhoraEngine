@@ -72,7 +72,7 @@ What this engine does not yet answer, and where the next iteration should go.
 ## 05 — Physics
 
 1. **Per-region simulation rate.** "Full simulation near the player, a coarser one everywhere else" is a gameplay-relevance policy — *not* AGDF (which is layout only). It must be opt-in and developer-authored; the engine provides the detach/reattach mechanism but never applies it by default. The opt-in API is not built.
-2. **Physics state in serialization.** `SerializationGoal::FastestLoad` does not preserve velocities or contacts. Whether to add a "snapshot with physics" goal is open.
+2. **Physics state in serialization.** A scene does not preserve velocities or contacts. Whether to add a goal that keeps them is open.
 3. **Native solver migration.** Roadmap Phase 6. The trait surface is stable enough; the implementation is a multi-quarter effort. `khora-infra::physics::khora` holds a broad phase, a narrow phase and a solver, none of them wired into a `PhysicsProvider` and almost none of them tested.
 4. **Choosing a backend at all.** Two physics backends now sit side by side, and nothing can pick between them: three call sites construct `RapierPhysicsWorld` directly. `GraphicsBackendSelector` is not the precedent it sounds like — it selects a GPU adapter *within* wgpu, not between renderers. A real selection point is unbuilt, and the editor's "switch the backend" feature depends on it.
 

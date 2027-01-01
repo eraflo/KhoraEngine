@@ -118,7 +118,6 @@ mod tests {
         StampSource,
     };
     use khora_sdk::prelude::ecs::*;
-    use khora_sdk::MetricsRegistry;
 
     use super::PlayStamps;
     use crate::project_stamps::ProjectStamps;
@@ -151,8 +150,7 @@ mod tests {
         let file = write_scene_file(&record, &CompactEncoding).expect("the stamp writes");
         std::fs::write(assets.join(format!("{name}.kstamp")), file.to_bytes())
             .expect("the stamp is written");
-        let vfs = ProjectVfs::open(dir.clone(), Arc::new(MetricsRegistry::new()))
-            .expect("the project opens");
+        let vfs = ProjectVfs::open(dir.clone()).expect("the project opens");
         Project {
             root: dir,
             vfs: Arc::new(Mutex::new(vfs)),
@@ -206,8 +204,7 @@ mod tests {
         };
         copy("Coffer");
         let reopened = Arc::new(Mutex::new(
-            ProjectVfs::open(first.root.clone(), Arc::new(MetricsRegistry::new()))
-                .expect("the project opens again"),
+            ProjectVfs::open(first.root.clone()).expect("the project opens again"),
         ));
         stamps.follow(Some(&reopened), &catalog, &revisions);
 

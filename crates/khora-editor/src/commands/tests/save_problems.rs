@@ -21,7 +21,6 @@ use std::path::PathBuf;
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::khora_core::renderer::api::gpu_scene::Mesh;
 use khora_sdk::khora_data::ecs::{AssetRef, Imprint};
-use khora_sdk::MetricsRegistry;
 
 use super::*;
 
@@ -57,8 +56,7 @@ fn a_save_leaving_out_a_mesh_made_in_code_reports_it_until_a_save_leaves_nothing
         .inner_world_mut()
         .mark_authored(made)
         .expect("authored");
-    let vfs = ProjectVfs::open(dir.0.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(dir.0.clone()).expect("the project opens");
     let vfs = Arc::new(Mutex::new(vfs));
     let state = Arc::new(Mutex::new(EditorState::default()));
     state.lock().expect("the editor state").current_scene_path =
@@ -99,8 +97,7 @@ fn a_save_writing_an_imprint_whole_reports_it_on_its_root() {
         .inner_world_mut()
         .mark_authored(root)
         .expect("authored");
-    let vfs = ProjectVfs::open(dir.0.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(dir.0.clone()).expect("the project opens");
     let vfs = Arc::new(Mutex::new(vfs));
     let state = Arc::new(Mutex::new(EditorState::default()));
     state.lock().expect("the editor state").current_scene_path =

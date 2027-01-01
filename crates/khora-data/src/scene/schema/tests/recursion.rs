@@ -65,9 +65,5 @@ fn a_recursive_type_terminates() {
     assert!(list.contains("option<List>"), "{list}");
     let ping = schema_of::<recursive::Ping>().to_string();
     assert!(ping.contains("Pong"), "{ping}");
-    assert_eq!(
-        fingerprint::<recursive::Node>(),
-        fingerprint::<recursive::Node>()
-    );
     assert_differ::<recursive::Node, recursive_changed::Node>("a recursive type's leaf");
 }

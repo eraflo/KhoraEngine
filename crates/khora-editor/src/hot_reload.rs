@@ -282,7 +282,7 @@ mod tests {
     use std::sync::Arc;
 
     use khora_sdk::khora_core::asset::AssetUUID;
-    use khora_sdk::{AssetIdRegistry, MetricsRegistry};
+    use khora_sdk::AssetIdRegistry;
 
     use super::collect_asset_entries;
     use crate::project_vfs::ProjectVfs;
@@ -315,8 +315,7 @@ mod tests {
         registry.freeze("stamps/rocket.kstamp", frozen);
         registry.save()?;
 
-        let entries = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-            .map(|pvfs| collect_asset_entries(&pvfs));
+        let entries = ProjectVfs::open(root.clone()).map(|pvfs| collect_asset_entries(&pvfs));
         let _ = std::fs::remove_dir_all(&root);
         let entries = entries?;
 

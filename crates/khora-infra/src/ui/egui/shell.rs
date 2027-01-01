@@ -33,7 +33,7 @@ use super::theme::apply_theme;
 use super::ui_builder::EguiUiBuilder;
 use khora_core::ui::editor::panel::{EditorPanel, PanelLocation};
 use khora_core::ui::editor::shell::EditorShell;
-use khora_core::ui::editor::state::{EditorState, StatusBarData};
+use khora_core::ui::editor::state::EditorState;
 use khora_core::ui::editor::viewport_texture::ViewportTextureHandle;
 use khora_core::ui::fonts::FontPack;
 use khora_core::ui::UiTheme;
@@ -98,9 +98,6 @@ pub struct EguiEditorShell {
     active_bottom_tab: usize,
     /// Maps abstract viewport handles to egui texture IDs.
     viewport_textures: HashMap<ViewportTextureHandle, egui::TextureId>,
-    /// Status-bar snapshot. Kept here so shells that want to surface it to a
-    /// debug overlay can; the actual status-bar UI lives in editor-side panels.
-    status: StatusBarData,
     editor_state: Option<Arc<Mutex<EditorState>>>,
     defaults: CachedDefaults,
 }
@@ -123,7 +120,6 @@ impl EguiEditorShell {
             theme_applied: false,
             active_bottom_tab: 0,
             viewport_textures: HashMap::new(),
-            status: StatusBarData::default(),
             editor_state: None,
             defaults: CachedDefaults::default(),
         }
@@ -146,14 +142,6 @@ impl EguiEditorShell {
         handle: ViewportTextureHandle,
     ) -> Option<egui::TextureId> {
         self.viewport_textures.get(&handle).copied()
-    }
-
-    /// Returns the most recent [`StatusBarData`] passed via [`EditorShell::set_status`].
-    ///
-    /// The editor's status-bar panels read it from their own state; debug
-    /// shells and tests read it here.
-    pub fn last_status(&self) -> &StatusBarData {
-        &self.status
     }
 }
 
@@ -218,10 +206,6 @@ impl EditorShell for EguiEditorShell {
             return;
         }
         self.ctx.set_fonts(super::fonts::font_definitions(&fonts));
-    }
-
-    fn set_status(&mut self, data: StatusBarData) {
-        self.status = data;
     }
 
     fn set_editor_state(&mut self, state: Arc<Mutex<EditorState>>) {

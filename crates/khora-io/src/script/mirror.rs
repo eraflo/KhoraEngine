@@ -773,8 +773,6 @@ mod tests {
             column_to_record: |_, _, _| unreachable!("the mirror reads no column"),
             stage: |_, _| unreachable!("the mirror stages nothing"),
             traced: || unreachable!("the mirror traces no schema"),
-            column_to_snapshot: |_, _, _, _| unreachable!("the mirror reads no column"),
-            stage_snapshot: |_, _| unreachable!("the mirror stages nothing"),
             create_default: |_, _| unreachable!("the mirror adds nothing"),
             to_json: |_, _| unreachable!("the mirror reads no world"),
             from_json: |_, _, _| unreachable!("the mirror writes no world"),

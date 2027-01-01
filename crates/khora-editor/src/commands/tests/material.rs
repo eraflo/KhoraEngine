@@ -18,7 +18,6 @@ use std::path::PathBuf;
 
 use khora_sdk::khora_core::asset::{InlineMaterial, Material, StandardMaterial};
 use khora_sdk::khora_data::ecs::AssetRef;
-use khora_sdk::MetricsRegistry;
 
 use super::*;
 
@@ -41,8 +40,7 @@ fn project_with_steel(name: &str) -> Project {
     let materials = root.join("assets").join("materials");
     std::fs::create_dir_all(&materials).expect("the materials folder");
     std::fs::write(materials.join("steel.kmat"), b"()").expect("the material is written");
-    let vfs = ProjectVfs::open(root.clone(), Arc::new(MetricsRegistry::new()))
-        .expect("the project opens");
+    let vfs = ProjectVfs::open(root.clone()).expect("the project opens");
     Project {
         root,
         vfs: Arc::new(Mutex::new(vfs)),

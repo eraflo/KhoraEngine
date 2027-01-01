@@ -20,14 +20,12 @@
 
 use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
-use khora_core::scene::SceneFile;
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{FieldKind, Name, Parent, SemanticDomain, Transform};
 use khora_data::scene::record::{Record, ReportKind};
-use khora_data::scene::snapshot::{prepare_snapshot, prepare_snapshot_with};
 use khora_data::scene::{
-    capture_save, compose, prepare_game, prepare_game_with, prepare_with, write_scene_file,
-    LoadFailure, NoStamps, Prepared,
+    capture_save, compose, prepare_game, prepare_game_with, prepare_with, LoadFailure, NoStamps,
+    Prepared,
 };
 
 use super::declared_components::{
@@ -36,7 +34,6 @@ use super::declared_components::{
 };
 use super::failures::{fingerprint, occupied_world};
 use super::sample::sample_world;
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
 /// Prepares `record` on a worker, against `world`'s catalogue as it is now,
@@ -411,55 +408,6 @@ fn a_prepared_load_keeps_its_ids_across_frames_until_it_commits() {
     );
 }
 
-/// **A snapshot prepared on a worker lands as the synchronous restore
-/// does**, and a file that is not a snapshot is refused the same way,
-/// leaving the world untouched.
-#[test]
-fn a_snapshot_prepared_on_a_worker_lands_as_the_synchronous_restore_does() {
-    let (src, _) = sample_world();
-    let file = snapshot_of(&src);
-    let mut synchronous = World::new();
-    let expected = load_snapshot(&mut synchronous, &file).expect("the snapshot restores");
-
-    let mut world = World::new();
-    let prepared = snapshot_on_a_worker(&world, &file).expect("the snapshot prepares");
-    let applied = prepared.commit(&mut world, Identity::Keep);
-
-    assert_same_world(&src, &world, "snapshot");
-    assert_eq!(applied.report, expected.report);
-
-    let not_a_snapshot =
-        write_scene_file(&capture_world(&src).expect("captures"), &CompactEncoding)
-            .expect("writes");
-    let mut synchronous = World::new();
-    let expected = prepare_snapshot(&mut synchronous, not_a_snapshot.clone())
-        .err()
-        .expect("a record is no snapshot");
-    let world = occupied_world();
-    let before = fingerprint(&world);
-    let failure = snapshot_on_a_worker(&world, &not_a_snapshot)
-        .err()
-        .expect("a record is no snapshot");
-    assert_eq!(failure, expected);
-    assert_eq!(
-        fingerprint(&world),
-        before,
-        "a refused snapshot changed the world"
-    );
-}
-
-/// Prepares the snapshot `file` for `world` on a worker.
-fn snapshot_on_a_worker(world: &World, file: &SceneFile) -> Result<Prepared, LoadFailure> {
-    let catalog = world.load_catalog();
-    let hold = world.hold_reservations();
-    std::thread::scope(|scope| {
-        scope
-            .spawn(move || prepare_snapshot_with(&catalog, hold, std::sync::Arc::new(file.clone())))
-            .join()
-            .expect("the worker panicked")
-    })
-}
-
 /// **A game prepared on a worker lands as the synchronous game load
 /// does**: the scene with the save's differences on top, its runtime state
 /// resumed — and a save that cannot be read is refused without a trace.
@@ -668,26 +616,4 @@ fn a_stale_game_is_prepared_again_as_a_game() {
         Some(ScriptValue::Float(0.5)),
         "the stale game was prepared again as a scene: its runtime state is gone"
     );
-}
-
-/// **A stale snapshot is prepared again as a snapshot**, and lands as the
-/// synchronous restore does.
-#[test]
-fn a_stale_snapshot_is_prepared_again_and_restores() {
-    let (src, _) = sample_world();
-    let file = snapshot_of(&src);
-    let mut world = World::new();
-    let stale = snapshot_on_a_worker(&world, &file).expect("the snapshot prepares");
-    declare(
-        &mut world,
-        "Unrelated",
-        SemanticDomain::Script,
-        health_fields(),
-    );
-    assert_ne!(stale.generation(), world.load_catalog().generation());
-    let applied = stale.commit(&mut world, Identity::Keep);
-    let mut synchronous = World::new();
-    let expected = load_snapshot(&mut synchronous, &file).expect("restores");
-    assert_same_world(&src, &world, "stale snapshot");
-    assert_eq!(applied.report, expected.report);
 }

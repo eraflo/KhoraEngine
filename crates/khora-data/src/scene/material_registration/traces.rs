@@ -18,9 +18,8 @@ use super::MaterialRegistration;
 
 /// Checks that the saved form of every material of `registrations` traces in full.
 ///
-/// A saved material is read back by the shape its type declares, and kept by
-/// a snapshot only when traced in full, as a component is: see
-/// [`check_component_shapes`](crate::scene::check_component_shapes).
+/// A saved material is read back by the shape its type declares, as a component
+/// is: see [`check_component_shapes`](crate::scene::check_component_shapes).
 ///
 /// # Errors
 /// The first material whose saved form does not trace in full, in a message
@@ -39,24 +38,11 @@ pub fn check_material_shapes<'a>(
     Ok(())
 }
 
-/// Returns every registered material's schema, sorted by name, and whether
-/// each was traced in full: what a snapshot holding a material is read by.
-pub(crate) fn materials_schema() -> (String, bool) {
-    let mut materials: Vec<(&str, u64, bool)> = inventory::iter::<MaterialRegistration>
+/// Returns whether every registered material was traced in full.
+pub(crate) fn materials_traced_in_full() -> bool {
+    inventory::iter::<MaterialRegistration>
         .into_iter()
-        .map(|reg| {
-            let traced = (reg.traced)();
-            (reg.type_name, traced.fingerprint, traced.complete)
-        })
-        .collect();
-    materials.sort_unstable();
-    let complete = materials.iter().all(|(_, _, complete)| *complete);
-    let text = materials
-        .iter()
-        .map(|(name, fingerprint, _)| format!("{name}={fingerprint:016x}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    (text, complete)
+        .all(|registration| (registration.traced)().complete)
 }
 
 /// Returns the first shape a registered material saves that only a
@@ -107,7 +93,6 @@ mod tests {
     #[test]
     fn check_material_shapes_refuses_a_material_saving_a_shape_read_by_its_shape() {
         static UNTAGGED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
-            fingerprint: 0,
             complete: false,
             unsupported: Some("an untagged enum".to_owned()),
             stopped_at: None,
@@ -131,8 +116,8 @@ mod tests {
 
     /// A material's trace is made once and kept: every call returns the same summary.
     ///
-    /// The summary is that of the material's schema, and reading every
-    /// material's schema traces nothing again.
+    /// The summary is that of the material's schema, and asking whether every
+    /// material was traced in full traces nothing again.
     #[test]
     fn a_material_is_traced_once() {
         let standard = registered("StandardMaterial");
@@ -143,11 +128,10 @@ mod tests {
         );
         assert_eq!(first, &TraceSummary::of(&schema_of::<StandardMaterial>()));
 
-        let schema = materials_schema();
-        assert_eq!(materials_schema(), schema);
+        assert!(materials_traced_in_full());
         assert!(
             std::ptr::eq(first, (standard.traced)()),
-            "reading every material's schema traced the material again"
+            "asking of every material traced this one again"
         );
     }
 

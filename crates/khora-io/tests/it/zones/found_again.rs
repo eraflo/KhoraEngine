@@ -220,11 +220,10 @@ fn a_player_at_the_wheel_is_saved_there() {
     }
 }
 
-/// **A game is found the same whatever it was written for**: fastest, smallest, or to be read.
+/// **A game is found the same whatever it was written for**: smallest, or to be read.
 #[test]
 fn a_save_reads_the_same_in_every_encoding() {
     let goals = [
-        SerializationGoal::FastestLoad,
         SerializationGoal::SmallestFileSize,
         SerializationGoal::HumanReadableDebug,
         SerializationGoal::LongTermStability,

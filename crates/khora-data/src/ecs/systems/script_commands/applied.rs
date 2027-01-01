@@ -15,17 +15,17 @@
 //! Which of a frame's commands applied, and where each fell in the frame: what
 //! a behavior's writeback orders its turn's writes against.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::entity::EntityId;
 use khora_core::script::{WorldCommand, WriteTargetRef};
 
 /// The positions among the frame's commands of the applied writes to each
-/// component field, and of the last whole write of each component.
+/// component field, and the components written whole.
 #[derive(Debug, Default)]
 pub struct AppliedWrites {
     fields: HashMap<(EntityId, String, String), Vec<usize>>,
-    whole: HashMap<(EntityId, String), usize>,
+    whole: HashSet<(EntityId, String)>,
 }
 
 impl AppliedWrites {
@@ -39,8 +39,7 @@ impl AppliedWrites {
                     .push(index);
             }
             WriteTargetRef::Component(component) => {
-                self.whole
-                    .insert((entity, component.as_str().to_owned()), index);
+                self.whole.insert((entity, component.as_str().to_owned()));
             }
             _ => {}
         });
@@ -64,7 +63,7 @@ impl AppliedWrites {
     /// Returns whether `component` on `entity` was written whole this frame — added,
     /// replaced or removed — and the write applied.
     pub(crate) fn whole_written(&self, entity: EntityId, component: &str) -> bool {
-        self.whole.contains_key(&(entity, component.to_owned()))
+        self.whole.contains(&(entity, component.to_owned()))
     }
 
     /// Returns every field written this frame, with the positions of its applied
@@ -80,14 +79,6 @@ impl AppliedWrites {
                     written.as_slice(),
                 )
             })
-    }
-
-    /// Returns whether a command from `from` on wrote `component` on `entity` whole —
-    /// added, replaced or removed it — and applied.
-    pub fn whole_written_from(&self, entity: EntityId, component: &str, from: usize) -> bool {
-        self.whole
-            .get(&(entity, component.to_owned()))
-            .is_some_and(|&index| index >= from)
     }
 }
 
@@ -120,6 +111,6 @@ mod tests {
         assert!(!applied.field_written_from(entity(1), "Guard", "health", 4));
         assert!(!applied.field_written_from(entity(1), "Guard", "speed", 0));
         assert!(!applied.field_written_from(entity(2), "Guard", "health", 0));
-        assert!(!applied.whole_written_from(entity(1), "Guard", 0));
+        assert!(!applied.whole_written(entity(1), "Guard"));
     }
 }

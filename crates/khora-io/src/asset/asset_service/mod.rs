@@ -112,26 +112,20 @@ impl AssetService {
     pub fn new(
         index_bytes: &[u8],
         io: Box<dyn AssetIo>,
-        metrics_registry: Arc<MetricsRegistry>,
         manifest: Option<PackManifest>,
     ) -> Result<Self> {
         let index = AssetIndex::new(index_bytes)
             .context("Failed to initialize AssetIndex from index bytes")?;
-        Ok(Self::over_index(index, io, metrics_registry, manifest))
+        Ok(Self::over_index(index, io, manifest))
     }
 
     /// Returns the service reading `index`'s assets through `io`.
-    fn over_index(
-        index: AssetIndex,
-        io: Box<dyn AssetIo>,
-        metrics_registry: Arc<MetricsRegistry>,
-        manifest: Option<PackManifest>,
-    ) -> Self {
+    fn over_index(index: AssetIndex, io: Box<dyn AssetIo>, manifest: Option<PackManifest>) -> Self {
         Self {
             reader: Arc::new(AssetReader {
                 index: Arc::new(index),
                 io: Arc::from(io),
-                decoders: DecoderRegistry::new(metrics_registry),
+                decoders: DecoderRegistry::new(),
                 containers: HashMap::new(),
                 manifest: manifest.map(Arc::new),
                 refusals: None,
@@ -158,7 +152,6 @@ impl AssetService {
         Self::over_index(
             AssetIndex::empty(),
             Box::new(FileLoader::new(Path::new(""))),
-            Arc::new(MetricsRegistry::new()),
             None,
         )
     }
@@ -188,7 +181,7 @@ impl AssetService {
     }
 
     /// Returns the reader to change: its own, or a copy when one handed out still holds it.
-    fn reader_mut(&mut self) -> &mut AssetReader {
+    pub(super) fn reader_mut(&mut self) -> &mut AssetReader {
         Arc::make_mut(&mut self.reader)
     }
 
@@ -216,6 +209,11 @@ impl AssetService {
     /// the readers those decoders hold take it then.
     pub fn set_trust(&mut self, trust: crate::trust::Trust) {
         self.reader_mut().trust = trust;
+    }
+
+    /// Records how long each decode takes, and how many succeed, in `registry`.
+    pub fn record_decodes_in(&mut self, registry: &MetricsRegistry) {
+        self.reader_mut().decoders.record_in(registry);
     }
 
     /// Registers a decoder for a specific asset type.

@@ -19,7 +19,6 @@ use khora_io::asset::{AssetIdRegistry, AssetService};
 use khora_sdk::khora_core::asset::AssetUUID;
 use khora_sdk::trust::{FileGuard, Refusals, Trust};
 use khora_sdk::Runtime;
-use khora_telemetry::MetricsRegistry;
 
 /// A project of its own in the temporary folder, removed when dropped.
 pub struct Scratch(PathBuf);
@@ -83,8 +82,7 @@ impl Scratch {
     pub fn service(&self) -> Arc<Mutex<AssetService>> {
         let guard = FileGuard::new(&self.0, Trust::Project, Refusals::detached());
         let ids = AssetIdRegistry::load_or_unread(&guard);
-        let metrics = Arc::new(MetricsRegistry::new());
-        let service = AssetService::open_loose_files(&self.0, &ids, metrics);
+        let service = AssetService::open_loose_files(&self.0, &ids);
         Arc::new(Mutex::new(service.expect("the project opens")))
     }
 

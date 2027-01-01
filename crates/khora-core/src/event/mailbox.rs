@@ -25,13 +25,12 @@
 //! ```
 //!
 //! At the frame boundary, a family off for the coming frame has its `Drop`
-//! mailboxes emptied ([`discard_mail_of_inactive`]): what was sent to it while
+//! mailboxes emptied ([`discard_mail_of`]): what was sent to it while
 //! it was off never reaches its next session.
 
 use std::collections::BTreeSet;
 
 use crate::agent::gorna::AgentId;
-use crate::agent::Activation;
 use crate::runtime::Runtime;
 
 use super::{Channel, Supersedes};
@@ -147,11 +146,6 @@ pub fn discard_session_mail(runtime: &Runtime) {
     }
 }
 
-/// Empties the [`BetweenSessions::Drop`] mailboxes of every family off in `activation`.
-pub fn discard_mail_of_inactive(activation: &Activation, runtime: &Runtime) {
-    discard_mail_of(&activation.inactive(), runtime);
-}
-
 /// Empties every [`BetweenSessions::Drop`] mailbox of the `families` named.
 ///
 /// The boundary names every family off in the frame that ended or the coming
@@ -170,6 +164,7 @@ pub fn discard_mail_of(families: &BTreeSet<AgentId>, runtime: &Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::Activation;
     use crate::event::WhenFull;
 
     const LISTENER: AgentId = AgentId::new("mailbox_test_listener");
@@ -237,7 +232,7 @@ mod tests {
         }
         activation.settle();
 
-        discard_mail_of_inactive(&activation, &runtime);
+        discard_mail_of(&activation.inactive(), &runtime);
 
         let taken = channel::<Taken>(&runtime);
         assert!(taken.is_empty(), "the taken mail is discarded");
@@ -272,7 +267,7 @@ mod tests {
         activation.deactivate(LISTENER).expect("a known family");
         activation.settle();
 
-        discard_mail_of_inactive(&activation, &runtime);
+        discard_mail_of(&activation.inactive(), &runtime);
 
         assert!(channel::<Taken>(&runtime).is_empty(), "the listener is off");
         assert_eq!(
@@ -294,7 +289,7 @@ mod tests {
             .expect("a known family");
         activation.settle();
 
-        discard_mail_of_inactive(&activation, &runtime);
+        discard_mail_of(&activation.inactive(), &runtime);
 
         assert_eq!(
             channel::<Taken>(&runtime).len(),
@@ -312,7 +307,7 @@ mod tests {
         let activation = Activation::new([LISTENER, KEEPER, WATCHER]);
         activation.deactivate(LISTENER).expect("a known family");
 
-        discard_mail_of_inactive(&activation, &runtime);
+        discard_mail_of(&activation.inactive(), &runtime);
 
         assert_eq!(channel::<Taken>(&runtime).len(), 2);
     }

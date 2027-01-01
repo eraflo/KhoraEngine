@@ -9,6 +9,9 @@ consolidating duplicated logic — never a feature change.
 
 ## How to work
 - Prove a symbol is truly unused (no caller, no re-export) before deleting it.
+- Unused is not useless: an engine's callers are also the games and the subsystems to come. Keep what a developer can use
+  (math, 2D, utilities, widgets, metrics) or a planned subsystem needs (Khora's own physics), with its reason in
+  `xtask/tests/layout_allow.txt`. Delete what another path replaces, an exact duplicate, a leftover; in doubt, ask.
 - One concern per change; keep diffs minimal and reviewable.
 - Don't "helpfully" refactor adjacent code the task didn't ask for.
 - Match the surrounding code's idioms, comment density, and naming.

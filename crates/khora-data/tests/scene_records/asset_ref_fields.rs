@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! A derived component whose fields hold asset references: every form of
-//! them goes through each encoding, a snapshot and the inspector's JSON, and
-//! comes back unchanged with nothing adapted.
+//! them goes through each encoding and the inspector's JSON, and comes back
+//! unchanged with nothing adapted.
 
 use khora_core::asset::{
     AssetUUID, InlineMaterial, Material, ProceduralMesh, ProceduralMeshKind, StandardMaterial,
@@ -27,7 +27,6 @@ use khora_data::scene::record::{ReportKind, VariantPayload};
 use khora_data::scene::registration_of;
 use khora_macros::Component;
 
-use super::snapshot::{load_snapshot, snapshot_of};
 use super::*;
 
 /// What a character wears: a mesh, a material if any, the icons it shows.
@@ -181,34 +180,14 @@ fn reference_fields_round_trip_through_each_encoding() {
     }
 }
 
-/// Every form of a reference field, a value made in code included, goes
-/// through a snapshot and back; the component's snapshot schema is complete.
+/// The saved form of a component holding references is traced in full.
 #[test]
-fn reference_fields_round_trip_through_a_snapshot() {
+fn a_component_of_reference_fields_is_traced_in_full() {
     let outfit = registration_of("Outfit").expect("`Outfit` is registered");
     assert!(
         (outfit.traced)().summary.complete,
-        "`Outfit` has an incomplete snapshot schema"
+        "`Outfit` has an incomplete schema"
     );
-
-    let mut forms = outfits();
-    forms.push(Outfit {
-        mesh: AssetRef::Made(AssetUUID::new()),
-        material: Some(AssetRef::Made(AssetUUID::new())),
-        icons: vec![AssetRef::Made(AssetUUID::new())],
-    });
-    let (src, entities) = world_of(&forms);
-    let file = snapshot_of(&src);
-    let mut dst = World::new();
-    let applied =
-        load_snapshot(&mut dst, &file).unwrap_or_else(|e| panic!("the snapshot did not load: {e}"));
-
-    assert!(
-        applied.report.is_clean(),
-        "a snapshot adapted something: {:?}",
-        applied.report.entries
-    );
-    assert_same_outfits(&src, &dst, &entities, "snapshot");
 }
 
 /// The inspector's JSON of an outfit reads back into the same outfit, each

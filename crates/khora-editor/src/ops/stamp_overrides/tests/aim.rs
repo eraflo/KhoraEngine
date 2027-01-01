@@ -26,8 +26,8 @@ use khora_sdk::khora_data::ecs::{
     Component, ComponentDomainRegistration, ComponentProvenance, SemanticDomain, World,
 };
 use khora_sdk::khora_data::scene::{
-    positional, record, schema, ComponentRegistration, ComponentShape, FieldSchema,
-    StagedComponent, StagedValue,
+    record, schema, ComponentRegistration, ComponentShape, FieldSchema, StagedComponent,
+    StagedValue,
 };
 use serde::{Deserialize, Serialize};
 
@@ -82,20 +82,6 @@ inventory::submit! {
             })
         },
         traced: || schema::traced_once::<Aim>(&SCHEMA, "Aim", &[]),
-        column_to_snapshot: |column, row, out, references| {
-            positional::to_positional(
-                &<Aim as Component>::clone_from_column(column, row),
-                out,
-                references,
-            )
-        },
-        stage_snapshot: |bytes, references| {
-            let aim = positional::from_positional::<Aim>(bytes, references)?;
-            Ok(StagedComponent {
-                component: Box::new(StagedValue(aim)),
-                report: Vec::new(),
-            })
-        },
         create_default: |_, _| Err("an aim has no default target".to_owned()),
         to_json: |world, entity| {
             world

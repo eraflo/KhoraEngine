@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use khora_control::substrate::run_data_systems;
 use khora_core::agent::gorna::StrategyId;
 use khora_core::agent::Activation;
-use khora_core::event::{discard_mail_of_inactive, Channel};
+use khora_core::event::{discard_mail_of, Channel};
 use khora_core::lane::{LaneBus, OutputDeck, Reserve, Staging};
 use khora_core::projection::Interest;
 use khora_core::script::{
@@ -174,7 +174,7 @@ impl Wiring {
     fn pre_extract(&self, world: &mut World) {
         if let Some(activation) = &self.activation {
             activation.settle();
-            discard_mail_of_inactive(activation, &self.runtime);
+            discard_mail_of(&activation.inactive(), &self.runtime);
         }
         run_data_systems(
             world,

@@ -542,7 +542,7 @@ impl GameWorld {
     /// Saves how this world differs from the level `base` holds, known as `level`, and every
     /// zone it opened.
     ///
-    /// `goal` picks the encoding; a `FastestLoad` save is written compactly.
+    /// `goal` picks the encoding.
     /// What the save left out (a mesh made in code) is logged as a warning;
     /// [`save_game_reporting`](Self::save_game_reporting) returns it.
     /// See the book: concepts/saves.md, "What a save holds".

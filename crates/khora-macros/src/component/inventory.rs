@@ -13,8 +13,8 @@
 // limitations under the License.
 
 //! The `inventory` registrations a derived component submits: its domain,
-//! and the `ComponentRegistration` through which it is saved, loaded,
-//! snapshotted and inspected by name.
+//! and the `ComponentRegistration` through which it is saved, loaded and
+//! inspected by name.
 
 use quote::{quote, ToTokens};
 
@@ -93,25 +93,6 @@ pub(super) fn component_registration(
                     })
                 },
                 traced: #traced_of,
-                column_to_snapshot: |column, row, out, references| {
-                    let value = <#name as crate::ecs::component::Component>::clone_from_column(
-                        column, row,
-                    );
-                    crate::scene::positional::to_positional(
-                        &<#serializable_name>::from(value),
-                        out,
-                        references,
-                    )
-                },
-                stage_snapshot: |bytes, references| {
-                    let s = crate::scene::positional::from_positional::<#serializable_name>(
-                        bytes, references,
-                    )?;
-                    Ok(crate::scene::StagedComponent {
-                        component: Box::new(crate::scene::StagedValue(<#name>::from(s))),
-                        report: Vec::new(),
-                    })
-                },
                 create_default: |world, entity| {
                     // Reported, not swallowed: a caller told "attached" must
                     // find the component there.

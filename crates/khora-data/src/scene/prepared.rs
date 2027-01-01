@@ -17,7 +17,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
@@ -66,8 +65,6 @@ pub struct Prepared {
     /// prepared with ([`apply`](super::apply::apply), an imprint), which nothing can
     /// change in between, and for one [`without_source`](Self::without_source).
     pub(super) source: Option<Source>,
-    /// The stamps a snapshot's imprints were laid from.
-    pub(super) stamps: Vec<(AssetUUID, SceneRecord)>,
     /// Whom it brings that came from a level they are away from, as that level had them.
     pub(super) away: Vec<Arc<Away>>,
     /// Those of other levels it brings for the first time, their holder being there.
@@ -88,19 +85,6 @@ impl Prepared {
     /// Older than [`World::load_catalog`](crate::ecs::World::load_catalog)'s once the world's components changed.
     pub fn generation(&self) -> u64 {
         self.generation
-    }
-
-    /// Returns the stamps the imprints of a snapshot were laid from, as they were then.
-    ///
-    /// What a [`StampSource`](super::StampSource) is to restore once the load
-    /// commits. None for a load read from a record.
-    pub fn stamps(&self) -> &[(AssetUUID, SceneRecord)] {
-        &self.stamps
-    }
-
-    /// Takes those [`stamps`](Self::stamps) out, for the load to commit without them.
-    pub fn take_stamps(&mut self) -> Vec<(AssetUUID, SceneRecord)> {
-        std::mem::take(&mut self.stamps)
     }
 
     /// Returns those it brings that are away from the level they came from, as it had them.
@@ -182,8 +166,6 @@ pub(super) enum Source {
     Record(Arc<SceneRecord>, Kept),
     /// What a zone, or a whole game, is read from.
     Zone(ZoneRead),
-    /// A snapshot file.
-    Snapshot(Arc<khora_core::scene::SceneFile>),
 }
 
 /// What a zone opens from, once its sheet is laid over its level; or a game, all its parts.

@@ -55,15 +55,14 @@ mod shapes {
 /// The summary of `schema` as its accessors read it.
 fn read_off(schema: &Schema) -> TraceSummary {
     TraceSummary {
-        fingerprint: schema.fingerprint(),
         complete: schema.is_complete(),
         unsupported: schema.unsupported_shape().map(str::to_owned),
         stopped_at: schema.stopped_at().map(str::to_owned),
     }
 }
 
-/// A summary holds the schema's fingerprint, whether it is complete, its
-/// unsupported shape and where its trace stopped.
+/// A summary holds whether the schema is complete, its unsupported shape and
+/// where its trace stopped.
 #[test]
 fn a_summary_holds_what_its_schema_says() {
     let pinned = schema_of::<Pinned>();
@@ -92,7 +91,6 @@ fn a_summary_refuses_by_its_first_problem() {
     let field = "the field `tint` of `Tinted`";
     let summary =
         |complete: bool, unsupported: Option<&str>, stopped_at: Option<&str>| TraceSummary {
-            fingerprint: 0,
             complete,
             unsupported: unsupported.map(str::to_owned),
             stopped_at: stopped_at.map(str::to_owned),

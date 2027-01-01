@@ -21,7 +21,6 @@ use std::path::Path;
 use khora_core::asset::{InlineMaterial, ProceduralMesh, ProceduralMeshKind};
 use khora_core::math::Vec3;
 use khora_data::ecs::{Observer, Transform};
-use khora_telemetry::MetricsRegistry;
 use tempfile::TempDir;
 
 use super::*;
@@ -53,13 +52,9 @@ impl Project {
         ))
         .build_index_bytes()
         .expect("the project indexes");
-        let mut service = AssetService::new(
-            &index_bytes,
-            Box::new(FileLoader::new(dir.path())),
-            Arc::new(MetricsRegistry::new()),
-            None,
-        )
-        .expect("an asset service over the project");
+        let mut service =
+            AssetService::new(&index_bytes, Box::new(FileLoader::new(dir.path())), None)
+                .expect("an asset service over the project");
         service.register_inventory_decoders();
         // The boot gives the service the runtime's store.
         let store = AssetStore::new();

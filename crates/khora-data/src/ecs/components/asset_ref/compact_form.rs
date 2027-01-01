@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The snapshot's form of an [`AssetRef`]: an enum named for its kind, its
-//! variant the form, a local source by its positional bytes.
+//! The compact form of an [`AssetRef`]: an enum named for its kind, its
+//! variant the form, a local source by its bytes.
 //!
-//! A positional writer and reader, the schema trace and the reference
-//! collector meet a reference in this form; a record reader hands it one.
+//! The schema trace and the reference collector meet a reference in this
+//! form; a record reader hands it one.
 
 use std::marker::PhantomData;
 
@@ -26,27 +26,27 @@ use serde::ser;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::no_entities::NoEntities;
-use super::snapshot_form::SnapshotForm;
+use super::read_form::ReadForm;
 use super::AssetRef;
-use crate::assets::SavedLocalSource;
+use crate::assets::{local_source_to_bytes, SavedLocalSource};
 use crate::scene::record::{Record, ASSET_VARIANT, MADE_VARIANT};
 
 /// The forms of a reference that names a uuid: to an asset, to a value made in code.
 const UUID_FORMS: &[&str] = &[ASSET_VARIANT, MADE_VARIANT];
 
-/// An asset reference of kind `A` as a snapshot form reads back.
+/// An asset reference of kind `A` as its compact form reads back.
 ///
 /// Read as an enum named for the kind, its variants the forms of `A`'s
-/// references (`Asset`, `Made`, its local source's when it has values): a
-/// snapshot's schema reads the kind and the local source from them, and a
-/// record reader hands a reference this form, its variant by name.
-pub(super) struct Snapshot<A: Asset>(pub(super) SnapshotForm<A::LocalSource>);
+/// references (`Asset`, `Made`, its local source's when it has values): the
+/// schema trace reads the kind and the local source from them, and a record
+/// reader hands a reference this form, its variant by name.
+pub(super) struct CompactForm<A: Asset>(pub(super) ReadForm<A::LocalSource>);
 
-impl<A: Asset> Snapshot<A>
+impl<A: Asset> CompactForm<A>
 where
     A::LocalSource: SavedLocalSource<A>,
 {
-    /// The forms of `A`'s references, in the order a snapshot indexes them.
+    /// The forms of `A`'s references, in the order the compact form indexes them.
     ///
     /// A kind whose local source has no value has no local form.
     pub(super) const VARIANTS: &'static [&'static str] =
@@ -60,16 +60,16 @@ where
     const EVERY_FORM: &'static [&'static str] =
         &[ASSET_VARIANT, MADE_VARIANT, local_variant::<A>()];
 
-    /// Returns `reference` as a snapshot form writes it, borrowed.
+    /// Returns `reference` as its compact form writes it, borrowed.
     pub(super) fn of(reference: &AssetRef<A>) -> impl Serialize + '_
     where
         A::LocalSource: SavedLocalSource<A>,
     {
-        SnapshotOf(reference)
+        CompactOf(reference)
     }
 }
 
-impl<'de, A> Deserialize<'de> for Snapshot<A>
+impl<'de, A> Deserialize<'de> for CompactForm<A>
 where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
@@ -78,7 +78,7 @@ where
         deserializer.deserialize_enum(
             A::KIND.name(),
             Self::VARIANTS,
-            SnapshotVisitor::<A>(PhantomData),
+            CompactVisitor::<A>(PhantomData),
         )
     }
 }
@@ -88,13 +88,13 @@ pub(super) const fn local_variant<A: Asset>() -> &'static str {
     <A::LocalSource as LocalSource<A>>::VARIANT
 }
 
-/// An asset reference of kind `A`, borrowed, written in the form a snapshot
-/// holds it: an enum named for the kind, its variant the form.
+/// An asset reference of kind `A`, borrowed, written in its compact form: an
+/// enum named for the kind, its variant the form.
 ///
-/// A local source is written by its own positional form ([`LocalForm`]).
-struct SnapshotOf<'a, A: Asset>(&'a AssetRef<A>);
+/// A local source is written by its bytes ([`LocalForm`]).
+struct CompactOf<'a, A: Asset>(&'a AssetRef<A>);
 
-impl<A> Serialize for SnapshotOf<'_, A>
+impl<A> Serialize for CompactOf<'_, A>
 where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
@@ -118,13 +118,13 @@ where
     }
 }
 
-/// A local source as the payload of its snapshot form: its positional bytes,
-/// computed only when written.
+/// A local source as the payload of the compact form: its bytes, computed only
+/// when written.
 ///
 /// A serializer that says it is human-readable at this payload asks for the
 /// source's identity, not its bytes, and gets the sixteen bytes of its uuid:
 /// the reference collector does (`assets/references/reference_collector/`).
-/// No format writes a snapshot form human-readably: a human-readable one
+/// No format writes a compact form human-readably: a human-readable one
 /// writes the JSON form, and a record writer the record.
 struct LocalForm<'a, A: Asset>(&'a A::LocalSource);
 
@@ -138,40 +138,38 @@ where
             let uuid = <A::LocalSource as LocalSource<A>>::uuid(self.0);
             return serializer.serialize_bytes(uuid.as_bytes());
         }
-        let mut bytes = Vec::new();
-        self.0
-            .to_positional(&mut bytes, &mut NoEntities)
-            .map_err(<S::Error as ser::Error>::custom)?;
-        bytes.serialize(serializer)
+        local_source_to_bytes(self.0)
+            .map_err(<S::Error as ser::Error>::custom)?
+            .serialize(serializer)
     }
 }
 
-/// Reads the snapshot's form of a reference of kind `A`.
-struct SnapshotVisitor<A>(PhantomData<A>);
+/// Reads the compact form of a reference of kind `A`.
+struct CompactVisitor<A>(PhantomData<A>);
 
-impl<'de, A> Visitor<'de> for SnapshotVisitor<A>
+impl<'de, A> Visitor<'de> for CompactVisitor<A>
 where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    type Value = Snapshot<A>;
+    type Value = CompactForm<A>;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "a form of a reference to a {}", A::KIND)
     }
 
-    fn visit_enum<E: EnumAccess<'de>>(self, data: E) -> Result<Snapshot<A>, E::Error> {
+    fn visit_enum<E: EnumAccess<'de>>(self, data: E) -> Result<CompactForm<A>, E::Error> {
         let (index, variant) = data.variant_seed(FormIndex::<A>(PhantomData))?;
         let form = match index {
-            0 => SnapshotForm::Asset(variant.newtype_variant()?),
-            1 => SnapshotForm::Made(variant.newtype_variant()?),
+            0 => ReadForm::Asset(variant.newtype_variant()?),
+            1 => ReadForm::Made(variant.newtype_variant()?),
             _ => variant.newtype_variant_seed(LocalSeed::<A>(PhantomData))?,
         };
-        Ok(Snapshot(form))
+        Ok(CompactForm(form))
     }
 }
 
-/// Reads the payload of a reference's local form: its positional bytes, or
+/// Reads the payload of a reference's local form: its bytes, or
 /// the record a record reader hands undecoded.
 ///
 /// A record reader decodes a local source itself when a
@@ -188,7 +186,7 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    type Value = SnapshotForm<A::LocalSource>;
+    type Value = ReadForm<A::LocalSource>;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
         deserializer.deserialize_seq(self)
@@ -200,12 +198,12 @@ where
     A: Asset,
     A::LocalSource: SavedLocalSource<A>,
 {
-    type Value = SnapshotForm<A::LocalSource>;
+    type Value = ReadForm<A::LocalSource>;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the positional bytes or the record of a `{}` local source",
+            "the bytes or the record of a `{}` local source",
             local_variant::<A>()
         )
     }
@@ -216,7 +214,7 @@ where
         while let Some(byte) = seq.next_element::<u8>()? {
             bytes.push(byte);
         }
-        Ok(SnapshotForm::Local(bytes))
+        Ok(ReadForm::Local(bytes))
     }
 
     fn visit_newtype_struct<D: Deserializer<'de>>(
@@ -233,11 +231,11 @@ where
                 local_variant::<A>()
             )));
         }
-        Ok(SnapshotForm::Source(source))
+        Ok(ReadForm::Source(source))
     }
 }
 
-/// Reads which form of `A`'s references a snapshot holds: by its index, or
+/// Reads which form of `A`'s references a compact form holds: by its index, or
 /// by its name as a record reader hands it.
 struct FormIndex<A>(PhantomData<A>);
 
@@ -261,18 +259,18 @@ where
     type Value = usize;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "one of {:?}", Snapshot::<A>::VARIANTS)
+        write!(f, "one of {:?}", CompactForm::<A>::VARIANTS)
     }
 
     fn visit_u64<E: de::Error>(self, index: u64) -> Result<usize, E> {
         usize::try_from(index)
             .ok()
-            .filter(|index| *index < Snapshot::<A>::VARIANTS.len())
+            .filter(|index| *index < CompactForm::<A>::VARIANTS.len())
             .ok_or_else(|| E::invalid_value(de::Unexpected::Unsigned(index), &self))
     }
 
     fn visit_str<E: de::Error>(self, name: &str) -> Result<usize, E> {
-        let variants = Snapshot::<A>::VARIANTS;
+        let variants = CompactForm::<A>::VARIANTS;
         variants
             .iter()
             .position(|variant| *variant == name)

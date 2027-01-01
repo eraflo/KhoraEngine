@@ -19,6 +19,7 @@ mod asset_service;
 mod asset_writer;
 mod change;
 mod container;
+mod decode_metrics;
 mod decoder;
 mod decoder_registration;
 mod decoder_registry;

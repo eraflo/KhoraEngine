@@ -25,16 +25,16 @@ use super::Rereadable;
 
 use super::{AssetStore, SavedLocalSource};
 use crate::scene::record::{
-    EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, ASSET_VARIANT,
-    MADE_VARIANT,
+    variant_of, EntityRef, OwnRecord, Record, RecordError, ReferenceReader, ReferenceWriter,
+    ReportEntry, ASSET_VARIANT, MADE_VARIANT,
 };
 use crate::scene::schema::TraceSummary;
 
-/// Reads a local source's record: returns its positional form and what the read adapted.
+/// Reads a local source's record: returns its bytes and what the read adapted.
 pub type ReadLocalFn =
     fn(&Record, &mut dyn ReferenceReader) -> Result<(Vec<u8>, Vec<ReportEntry>), RecordError>;
 
-/// Builds a local source from its positional form into a store, unless the store holds it.
+/// Builds a local source from its bytes into a store, unless the store holds it.
 pub type PublishLocalFn = fn(&[u8], &AssetStore) -> Result<(), String>;
 
 /// Names one local source by its kind and the variant of a reference that carries it.
@@ -42,8 +42,8 @@ pub type PublishLocalFn = fn(&[u8], &AssetStore) -> Result<(), String>;
 /// One per [`SavedLocalSource`] implementor that has values, submitted beside
 /// it with [`LocalSourceRegistration::of`]. A record reader meeting a
 /// reference's local form reads it through the registration its kind and
-/// variant name, and a snapshot's schema names the local source's form
-/// through it. A kind with no local source (`NoLocalSource`) has no local
+/// variant name, and the schema of a reference says through it whether the
+/// source's forms trace in full. A kind with no local source (`NoLocalSource`) has no local
 /// form, and no registration. The boot refuses two registrations under one
 /// kind and variant ([`check_local_sources`]).
 pub struct LocalSourceRegistration {
@@ -58,7 +58,7 @@ pub struct LocalSourceRegistration {
     /// The boot refuses a source whose saved forms do not trace in full
     /// ([`check_local_source_shapes`]).
     pub traced: fn() -> &'static TraceSummary,
-    /// Builds the source written by position in `bytes` into a store, under
+    /// Builds the source its bytes hold into a store, under
     /// the uuid of its content, unless the store holds that uuid.
     ///
     /// Returns why the source could not be read back.
@@ -119,9 +119,8 @@ pub fn check_local_sources<'a>(
 
 /// Checks that the saved forms of every local source of `registrations` trace in full.
 ///
-/// A saved local source is read back by the shape its type declares, and kept
-/// by a snapshot only when traced in full, as a component is: see
-/// [`check_component_shapes`](crate::scene::check_component_shapes).
+/// A saved local source is read back by the shape its type declares, as a
+/// component is: see [`check_component_shapes`](crate::scene::check_component_shapes).
 ///
 /// # Errors
 /// The first local source whose saved forms do not trace in full, in a
@@ -142,18 +141,16 @@ pub fn check_local_source_shapes<'a>(
     Ok(())
 }
 
-/// Reads the record of an `S`, and returns its positional form.
+/// Reads the record of an `S`, and returns its bytes.
 fn read_local<A, S: SavedLocalSource<A>>(
     payload: &Record,
     references: &mut dyn ReferenceReader,
 ) -> Result<(Vec<u8>, Vec<ReportEntry>), RecordError> {
     let (source, report) = S::from_payload(payload, references)?;
-    let mut bytes = Vec::new();
-    source.to_positional(&mut bytes, &mut NoEntities)?;
-    Ok((bytes, report))
+    Ok((local_source_to_bytes(&source)?, report))
 }
 
-/// Builds the `S` written by position in `bytes` into `store`'s `Assets<A>`, unless it holds its uuid.
+/// Builds the `S` that `bytes` hold into `store`'s `Assets<A>`, unless it holds its uuid.
 ///
 /// A copy shed is put back, under the generation it kept: the same source
 /// builds the same value.
@@ -164,7 +161,7 @@ fn publish_local<A: Asset, S: SavedLocalSource<A>>(
     bytes: &[u8],
     store: &AssetStore,
 ) -> Result<(), String> {
-    let source = S::from_positional(bytes, &mut NoEntities).map_err(|error| error.0)?;
+    let source = local_source_from_bytes::<A, S>(bytes).map_err(|error| error.0)?;
     let uuid = source.uuid();
     let copies = store.store::<A>();
     if copies.read_recovered().contains(&uuid) {
@@ -185,7 +182,37 @@ fn publish_local<A: Asset, S: SavedLocalSource<A>>(
     Ok(())
 }
 
-/// The references of a local source written by position: it holds no entity.
+/// Returns `source` as bytes [`local_source_from_bytes`] reads back: its record, written whole.
+///
+/// # Errors
+/// When the source cannot be written as a record.
+pub(crate) fn local_source_to_bytes<A, S: SavedLocalSource<A>>(
+    source: &S,
+) -> Result<Vec<u8>, RecordError> {
+    let record = Record::Variant {
+        enum_name: String::new(),
+        variant: S::VARIANT.to_owned(),
+        payload: source.to_payload(&mut NoEntities)?,
+    };
+    rmp_serde::to_vec(&OwnRecord(record)).map_err(|error| RecordError(error.to_string()))
+}
+
+/// Returns the source whose bytes [`local_source_to_bytes`] wrote.
+///
+/// Written by this very build, the record is read with nothing to adapt.
+///
+/// # Errors
+/// When `bytes` hold no source of this kind.
+pub(crate) fn local_source_from_bytes<A, S: SavedLocalSource<A>>(
+    bytes: &[u8],
+) -> Result<S, RecordError> {
+    let OwnRecord(record) =
+        rmp_serde::from_slice(bytes).map_err(|error| RecordError(error.to_string()))?;
+    let (_, payload) = variant_of(&record)?;
+    S::from_payload(&payload, &mut NoEntities).map(|(source, _)| source)
+}
+
+/// The references of a local source's bytes: it holds no entity.
 struct NoEntities;
 
 impl ReferenceWriter for NoEntities {
@@ -225,7 +252,6 @@ mod tests {
 
     /// The summary of a saved form traced in full.
     static COMPLETE: TraceSummary = TraceSummary {
-        fingerprint: 0,
         complete: true,
         unsupported: None,
         stopped_at: None,
@@ -244,7 +270,7 @@ mod tests {
 
     /// Each local source the engine saves is registered once, by its kind and variant.
     ///
-    /// It reads its record into its positional form; a kind with no local
+    /// It reads its record into its bytes; a kind with no local
     /// source has no registration.
     #[test]
     fn each_local_source_is_found_by_its_kind_and_variant() {
@@ -275,8 +301,7 @@ mod tests {
         let (bytes, report) = (registration.read)(&payload, &mut Refusing).expect("it reads");
         assert!(report.is_empty(), "{report:?}");
         assert_eq!(
-            <ProceduralMesh as SavedLocalSource<Mesh>>::from_positional(&bytes, &mut Refusing)
-                .expect("its positional form reads back"),
+            local_source_from_bytes::<Mesh, ProceduralMesh>(&bytes).expect("its bytes read back"),
             cube
         );
     }
@@ -301,7 +326,6 @@ mod tests {
     #[test]
     fn check_local_source_shapes_refuses_a_source_saving_a_shape_read_by_its_shape() {
         static FLATTENED: LazyLock<TraceSummary> = LazyLock::new(|| TraceSummary {
-            fingerprint: 0,
             complete: false,
             unsupported: Some("a flattened field".to_owned()),
             stopped_at: None,
@@ -325,8 +349,8 @@ mod tests {
 
     /// A local source's trace is made once and kept: every call returns the same summary.
     ///
-    /// The registration and the type return the one summary, and reading
-    /// every material's schema traces an inline material nothing more.
+    /// The registration and the type return the one summary, and asking whether
+    /// every material was traced in full traces an inline material nothing more.
     #[test]
     fn a_local_source_is_traced_once() {
         let procedural =
@@ -348,19 +372,19 @@ mod tests {
             std::ptr::eq(first, (inline.traced)()),
             "a second call traced the inline source again"
         );
-        let _ = crate::scene::materials_schema();
+        let _ = crate::scene::materials_traced_in_full();
         assert!(
             std::ptr::eq(
                 first,
                 <InlineMaterial as SavedLocalSource<Box<dyn Material>>>::traced()
             ),
-            "reading every material's schema traced the inline source again"
+            "asking of every material traced the inline source again"
         );
         assert!(first.complete, "{first:?}");
     }
 
-    /// A local source written by position is built into the store once, under
-    /// the uuid of its content.
+    /// A local source's bytes are built into the store once, under the uuid of
+    /// its content.
     ///
     /// Published again, the store holds it and nothing lands; bytes that read
     /// back as no source are refused.
@@ -370,9 +394,7 @@ mod tests {
         let registration = LocalSourceRegistration::of::<Mesh, ProceduralMesh>();
         let cube = ProceduralMesh::unit_cube();
         let uuid = LocalSource::<Mesh>::uuid(&cube);
-        let mut bytes = Vec::new();
-        SavedLocalSource::<Mesh>::to_positional(&cube, &mut bytes, &mut NoEntities)
-            .expect("a procedural mesh is written by position");
+        let bytes = local_source_to_bytes::<Mesh, _>(&cube).expect("a procedural mesh is written");
         let store = AssetStore::new();
         let arrived = || match store.store::<Mesh>().read().unwrap().arrivals(READER) {
             ArrivalsRead::Since(arrivals) => arrivals,
@@ -413,9 +435,8 @@ mod tests {
             khora_core::asset::ProceduralMeshKind::Sphere,
             [1.0, 65536.0, 65536.0, 0.0],
         );
-        let mut bytes = Vec::new();
-        SavedLocalSource::<Mesh>::to_positional(&sphere, &mut bytes, &mut NoEntities)
-            .expect("a procedural mesh is written by position");
+        let bytes =
+            local_source_to_bytes::<Mesh, _>(&sphere).expect("a procedural mesh is written");
         let store = AssetStore::new();
 
         let refused = (registration.publish)(&bytes, &store).expect_err("an oversized sphere");

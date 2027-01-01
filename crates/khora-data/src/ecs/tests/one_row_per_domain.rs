@@ -40,7 +40,6 @@ use crate::ecs::{
     Member, Name, PageIndex, Parent, SemanticDomain, Transform, World,
 };
 use crate::scene::save::{capture_save, compose, prepare_game};
-use crate::scene::snapshot::{prepare_snapshot, write_snapshot};
 use crate::scene::stamp::{lay_stamp, NoStamps, StampSource};
 use crate::scene::{apply, capture_subtree, capture_world, Identity, SceneRecord};
 use crate::tests::rng::Rng;
@@ -328,13 +327,6 @@ fn lamps_made_every_way(world: &mut World) -> Vec<(&'static str, EntityId)> {
     let scene = capture_world(&authored).expect("the scene is captured");
     let loaded = apply(world, &scene, Identity::Fresh).expect("the scene loads");
     made.push(("a scene load", loaded_lamp(world, &loaded.entities)));
-
-    let snapshot =
-        write_snapshot(&authored, &crate::scene::NoStamps).expect("the snapshot is written");
-    let restored = prepare_snapshot(world, snapshot)
-        .expect("the snapshot is read")
-        .commit(world, Identity::Fresh);
-    made.push(("a snapshot", loaded_lamp(world, &restored.entities)));
 
     let stamp = capture_subtree(&authored, holder).expect("the stamp is captured");
     let imprint =
