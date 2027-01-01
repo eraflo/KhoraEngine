@@ -16,6 +16,7 @@
 
 mod away;
 mod damaged;
+mod directives;
 mod file;
 mod hostile;
 mod prepared_again;

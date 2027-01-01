@@ -17,7 +17,7 @@
 use khora_core::asset::AssetUUID;
 use khora_core::scene::SceneFile;
 
-use crate::scene::{read_scene_file, LoadFailure, SceneRecord};
+use crate::scene::{read_scene_file, Directives, LoadFailure, SceneRecord};
 
 /// Reads a level's scene file by its asset, on any thread.
 pub trait LevelSource: Send + Sync {
@@ -27,6 +27,20 @@ pub trait LevelSource: Send + Sync {
     ///
     /// Why it cannot be read.
     fn level(&self, id: AssetUUID) -> Result<Vec<u8>, String>;
+
+    /// Returns the level a directive calls `name`: its uuid, or its path where there are paths.
+    fn level_named(&self, name: &str) -> Option<AssetUUID> {
+        name.parse().ok()
+    }
+
+    /// Returns what the studio says of the games saved before a patch; nothing by default.
+    ///
+    /// # Errors
+    ///
+    /// Why its file cannot be read, or is refused.
+    fn directives(&self) -> Result<Directives, String> {
+        Ok(Directives::default())
+    }
 }
 
 /// The levels of a game that has none to read.

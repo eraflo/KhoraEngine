@@ -17,9 +17,10 @@
 use anyhow::{bail, Context, Result};
 use khora_core::asset::AssetSource;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{AssetIo, AssetWriter};
-use crate::trust::{FileGuard, Refusals, Trust};
+use crate::trust::{FileGuard, ProjectFile, Refusals, Trust};
 
 /// An asset loader reading loose files under a root, typically `<project>/assets/`.
 pub struct FileLoader {
@@ -65,6 +66,21 @@ impl AssetIo for FileLoader {
         match source {
             AssetSource::Path(rel) => Some(self.guard.root().join(rel)),
             _ => None,
+        }
+    }
+
+    /// Reads it from the folder that holds the loader's root, at the same trust.
+    fn load_project_file(&self, file: ProjectFile) -> Result<Option<Vec<u8>>> {
+        let project = self.guard.root().parent();
+        let project = project.filter(|parent| !parent.as_os_str().is_empty());
+        let project = project.unwrap_or(Path::new("."));
+        let refusals = Arc::clone(self.guard.refusals());
+        let guard = FileGuard::new(project, self.guard.trust(), refusals);
+        match guard.read_project_file(file) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.is_missing() => Ok(None),
+            Err(error) => Err(error)
+                .with_context(|| format!("Failed to read: {:?}", project.join(file.rel_path()))),
         }
     }
 }

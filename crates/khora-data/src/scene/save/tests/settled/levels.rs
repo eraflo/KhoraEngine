@@ -190,6 +190,7 @@ fn bodies_wake_when_the_load_is_prepared_again() {
         house: Some(house),
         world,
         zones,
+        said: Vec::new(),
     };
     assert_eq!(game.asleep(), ALL_AWAKE);
 }

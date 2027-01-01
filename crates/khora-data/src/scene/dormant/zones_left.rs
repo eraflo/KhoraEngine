@@ -168,7 +168,11 @@ pub(in crate::scene) fn sheet_of(
 }
 
 /// Has the sheet of `save` that `key` names say `sheet`, in the encoding it had.
-fn rewrite(save: &mut SaveFile, key: SheetKey, sheet: &SaveRecord) -> Result<(), SaveOpenError> {
+pub(in crate::scene) fn rewrite(
+    save: &mut SaveFile,
+    key: SheetKey,
+    sheet: &SaveRecord,
+) -> Result<(), SaveOpenError> {
     let encoding = save.sheet(key).map(encoding_of).unwrap_or_default();
     let named = encoding_named(&encoding);
     let unknown = SceneFileReadError::UnknownEncoding(encoding);

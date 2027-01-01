@@ -212,7 +212,7 @@ impl SceneLoadHub {
     /// Saves the game `world` runs over `level`, and every zone it opened, at the call.
     ///
     /// `level` is the level of the game itself and its scene file, `None` for a game all in
-    /// zones. Returns what the save left out too.
+    /// zones. The studio's directives are read from `levels`. Returns what the save left out too.
     ///
     /// # Errors
     ///
@@ -223,6 +223,7 @@ impl SceneLoadHub {
         world: &mut World,
         level: Option<(AssetUUID, &SceneFile)>,
         goal: SerializationGoal,
+        levels: &dyn LevelSource,
         stamps: &dyn StampSource,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
         let (photo, zones) = (world.photo(), self.zones.game());
@@ -230,6 +231,7 @@ impl SceneLoadHub {
             world: &photo,
             level,
             zones: &zones,
+            levels,
         };
         SerializationService::write_game(game, goal, stamps)
     }

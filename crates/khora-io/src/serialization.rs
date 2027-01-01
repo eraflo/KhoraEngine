@@ -497,6 +497,7 @@ impl SerializationService {
             world,
             level: Some((level, base_file)),
             zones: &GameZones::default(),
+            levels: &NoLevels,
         };
         Self::write_game(game, goal, self.stamps())
     }

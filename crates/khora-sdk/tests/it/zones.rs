@@ -295,6 +295,11 @@ impl Project {
         Self(root)
     }
 
+    /// Writes `text` as what this project's studio says of old saves.
+    pub(super) fn say_of_old_saves(&self, text: &str) {
+        std::fs::write(self.0.join("saves.ron"), text).expect("the file is written");
+    }
+
     /// Returns a runtime reading this project's assets.
     pub(super) fn runtime(&self) -> Runtime {
         let guard = khora_sdk::trust::FileGuard::new(

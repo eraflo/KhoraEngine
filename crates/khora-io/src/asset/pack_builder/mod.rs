@@ -27,11 +27,13 @@ use std::{
     sync::Arc,
 };
 
+use super::reader::packed_key;
 use super::{
-    AssetIdRegistry, AssetIndex, IndexBuilder, LeftOutFile, LeftOutReason, PackLoader,
-    PackManifest, PACK_FLAG_LZ4, PACK_FLAG_MANIFEST,
+    AssetIdRegistry, AssetIndex, IndexBuilder, LeftOutFile, PackLoader, PackManifest,
+    PACK_FLAG_LZ4, PACK_FLAG_MANIFEST,
 };
-use crate::trust::{FileGuard, ProjectFile, ReadError, Refusals, Trust};
+use crate::levels::parse_directives;
+use crate::trust::{FileGuard, ProjectFile, Refusals, Trust};
 
 mod entry_writer;
 mod external_files;
@@ -39,7 +41,7 @@ mod pack_output;
 mod pack_progress;
 
 use entry_writer::EntryWriter;
-use external_files::{external_paths, ExternalFiles};
+use external_files::{external_paths, read_external, ExternalFiles};
 pub use pack_output::PackOutput;
 pub use pack_progress::PackProgress;
 
@@ -129,7 +131,8 @@ impl<'a> PackBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// When the identity registry is refused or cannot be read; when an asset
+    /// When the identity registry is refused or cannot be read; when `saves.ron` is, or what it
+    /// says is wrong; when an asset
     /// is refused or cannot be read; when an external file exists but cannot be
     /// read; when an index entry has no path of its own; when `data.pack`,
     /// `index.bin` or `manifest.bin` cannot be written, or the manifest signed.
@@ -172,6 +175,7 @@ impl<'a> PackBuilder<'a> {
                 registry_path.display()
             ));
         }
+        let directives = directives_of(&guard_of(project_root))?;
         let guard = guard_of(self.assets_root);
         let mut metadata = IndexBuilder::new(guard_of(self.assets_root))
             .with_registry(&registry)
@@ -189,7 +193,8 @@ impl<'a> PackBuilder<'a> {
             .iter()
             .filter(|meta| !matches!(meta.default_source(), Some(AssetSource::Sub { .. })))
             .count()
-            + external_paths.len();
+            + external_paths.len()
+            + usize::from(directives.is_some());
         let mut streamed = 0usize;
 
         let data_pack_path = self.dest_dir.join("data.pack");
@@ -265,30 +270,25 @@ impl<'a> PackBuilder<'a> {
                 total: streamed_total,
             });
             streamed += 1;
-            let raw = match guard.read_as(&path, kind) {
+            let raw = match read_external(&guard, &path, kind)? {
                 Ok(raw) => raw,
-                Err(ReadError::Refused(refusal)) => {
-                    log::warn!("Pack: the external file '{path}' is not packed: {refusal}");
-                    left_out.push(LeftOutFile {
-                        path,
-                        reason: LeftOutReason::Refused(refusal.reason),
-                    });
+                Err(reason) => {
+                    left_out.push(LeftOutFile { path, reason });
                     continue;
-                }
-                Err(error) if error.is_missing() => {
-                    log::warn!("Pack: the external file '{path}' is not packed: it is missing");
-                    left_out.push(LeftOutFile {
-                        path,
-                        reason: LeftOutReason::Missing,
-                    });
-                    continue;
-                }
-                Err(e) => {
-                    return Err(anyhow!(
-                        "Pack: failed to read the external file '{path}': {e}"
-                    ))
                 }
             };
+            if let Some(m) = manifest.as_mut() {
+                m.insert_external_file(&path, &raw);
+            }
+            external_files.push(writer.write(&path, raw)?);
+        }
+        if let Some(raw) = directives {
+            let path = packed_key(ProjectFile::SaveDirectives);
+            self.send_progress(PackProgress::Started {
+                rel_path: path.clone(),
+                current: streamed,
+                total: streamed_total,
+            });
             if let Some(m) = manifest.as_mut() {
                 m.insert_external_file(&path, &raw);
             }
@@ -350,6 +350,22 @@ impl<'a> PackBuilder<'a> {
             let _ = tx.send(ev);
         }
     }
+}
+
+/// Returns the `saves.ron` of the project `guard` reads, checked; `None` when it has none.
+///
+/// # Errors
+///
+/// It is refused, cannot be read, or says something wrong: a game never ships with one it cannot
+/// apply.
+fn directives_of(guard: &FileGuard) -> Result<Option<Vec<u8>>> {
+    let bytes = match guard.read_project_file(ProjectFile::SaveDirectives) {
+        Ok(bytes) => bytes,
+        Err(error) if error.is_missing() => return Ok(None),
+        Err(error) => return Err(anyhow!("Pack: saves.ron cannot be read: {error}")),
+    };
+    parse_directives(&bytes).map_err(|error| anyhow!("Pack: {error}"))?;
+    Ok(Some(bytes))
 }
 
 #[cfg(test)]

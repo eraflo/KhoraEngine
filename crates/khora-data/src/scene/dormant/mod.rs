@@ -35,10 +35,12 @@ use super::SceneRecord;
 use crate::ecs::{Dormant, World};
 
 pub(super) use asleep::lull;
+pub(super) use hierarchy::Hierarchy;
 pub(super) use level_gaps::without_gaps;
 pub(super) use needed::missing_of_a_game;
+pub(super) use portion::{forget_the_parent, give, put_back, retain, taken_out};
 pub(super) use waking::woken;
-pub(super) use zones_left::{sheet_of, without_levels};
+pub(super) use zones_left::{rewrite, sheet_of, without_levels};
 
 /// The registered name of the component of what sleeps.
 const DORMANT: &str = "Dormant";

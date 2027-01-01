@@ -26,14 +26,14 @@ use crate::scene::zone::joined;
 use crate::scene::{SaveRecord, SceneRecord};
 
 /// What a save says of some entities, by whom it is given to.
-pub(super) type Portions = BTreeMap<PersistentId, SaveRecord>;
+pub(in crate::scene) type Portions = BTreeMap<PersistentId, SaveRecord>;
 
 /// Takes out of `save` all it says of the entities `owner` gives to someone, but the order of
 /// children.
 ///
 /// What it says of an entity is its values, what was put on it and taken off, its death, itself
 /// when the save makes it, and its imprint and outline when it is the root of one.
-pub(super) fn taken_out(
+pub(in crate::scene) fn taken_out(
     save: &mut SaveRecord,
     owner: impl Fn(PersistentId) -> Option<PersistentId>,
 ) -> Portions {
@@ -95,7 +95,7 @@ pub(super) fn taken_out(
 /// Puts `portion` back into `save`, laid before what `save` says of the order of children.
 ///
 /// What both put on one entity of the level is put on it once.
-pub(super) fn put_back(save: &mut SaveRecord, portion: SaveRecord) {
+pub(in crate::scene) fn put_back(save: &mut SaveRecord, portion: SaveRecord) {
     let (sheet, mut part) = (&mut save.sheet, portion.sheet);
     for (whole, part) in [
         (&mut sheet.added, &mut part.added),
@@ -153,7 +153,10 @@ pub(super) fn put_back(save: &mut SaveRecord, portion: SaveRecord) {
 }
 
 /// Returns whom `sheet` says `id` hangs from, `Some(None)` for no one; `None` when it does not say.
-pub(super) fn parent_told(sheet: &Sheet, id: PersistentId) -> Option<Option<PersistentId>> {
+pub(in crate::scene) fn parent_told(
+    sheet: &Sheet,
+    id: PersistentId,
+) -> Option<Option<PersistentId>> {
     let mut parents = sheet.parents();
     let mut removed = sheet.removed.iter();
     let drawn = components_of(&sheet.drawn);
@@ -171,7 +174,7 @@ pub(super) fn parent_told(sheet: &Sheet, id: PersistentId) -> Option<Option<Pers
 }
 
 /// Has `sheet` say nothing of the components `is_kept` refuses.
-pub(super) fn retain(sheet: &mut Sheet, is_kept: impl Fn(PersistentId, &str) -> bool) {
+pub(in crate::scene) fn retain(sheet: &mut Sheet, is_kept: impl Fn(PersistentId, &str) -> bool) {
     for column in &mut sheet.traits {
         let name = column.component.clone();
         split_column(column, &|id| (!is_kept(id, &name)).then_some(id));
@@ -213,12 +216,16 @@ pub(super) fn retain(sheet: &mut Sheet, is_kept: impl Fn(PersistentId, &str) -> 
 }
 
 /// Has `sheet` say nothing of whom `id` hangs from.
-pub(super) fn forget_the_parent(sheet: &mut Sheet, id: PersistentId) {
+pub(in crate::scene) fn forget_the_parent(sheet: &mut Sheet, id: PersistentId) {
     retain(sheet, |one, name| one != id || name != PARENT);
 }
 
 /// Has `record` hold `components` for `id`, listed last when it was not.
-pub(super) fn give(record: &mut SceneRecord, id: PersistentId, components: OwnedComponents) {
+pub(in crate::scene) fn give(
+    record: &mut SceneRecord,
+    id: PersistentId,
+    components: OwnedComponents,
+) {
     let mut held = components_of(record);
     let mut given = held
         .remove(&id)

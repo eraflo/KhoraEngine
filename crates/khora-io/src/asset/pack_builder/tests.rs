@@ -21,6 +21,7 @@ use tempfile::tempdir;
 
 use super::*;
 use crate::asset::signing::{PackSigner, SignedManifest};
+use crate::asset::LeftOutReason;
 use crate::asset::{AssetIndex, AssetService, PackLoader, REGISTRY_DIR, REGISTRY_FILE};
 
 fn seed_project(root: &Path) {

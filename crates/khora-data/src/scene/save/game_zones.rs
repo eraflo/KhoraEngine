@@ -40,6 +40,9 @@ pub struct GameZones {
     pub sections: HeldSections,
     /// The stamps and levels the game goes without, for the zones it opens.
     pub without: Vec<AssetUUID>,
+    /// The names of the studio's directives the game needs no more; `None` for one started, not
+    /// loaded, which needs none of those there are.
+    pub directives: Option<BTreeSet<String>>,
 }
 
 impl GameZones {

@@ -30,7 +30,7 @@ use crate::scene::dormant::gaps_in;
 use crate::scene::record::ReportEntry;
 use crate::scene::stamp::Without;
 use crate::scene::zone::write_zone;
-use crate::scene::{read_scene_file, Away, SaveError, SceneEncoding, StampSource};
+use crate::scene::{read_scene_file, Away, LevelSource, SaveError, SceneEncoding, StampSource};
 
 /// A game to save, as it was at one moment.
 #[derive(Clone, Copy)]
@@ -41,6 +41,8 @@ pub struct GameToSave<'g> {
     pub level: Option<(AssetUUID, &'g SceneFile)>,
     /// Its zones, as they were then.
     pub zones: &'g GameZones,
+    /// Where the studio's directives are read from.
+    pub levels: &'g dyn LevelSource,
 }
 
 /// Returns `game` written, its sheets with `encoding`, and what the save left out.
@@ -69,6 +71,10 @@ pub fn write_game(
     };
     let mut parts = Parts::default();
     parts.save.sections = zones.sections.to_bytes()?;
+    parts.save.directives = match &zones.directives {
+        Some(known) => known.clone(),
+        None => all_there_are(game.levels),
+    };
     parts.save.level = game.level.map(|(level, _)| level);
     let is_open = |zone: &ZoneId| zones.open.iter().any(|open| open.zone == *zone);
     parts.save.active = world.active_zone().filter(is_open);
@@ -120,6 +126,18 @@ pub fn write_game(
         parts.add_zone((zone, sheet.level()), &written, Some(sleepers));
     }
     parts.finished(away, stamps)
+}
+
+/// Returns the name of every directive the studio gives, for a game started with them; none, which
+/// is logged, when they cannot be read.
+fn all_there_are(levels: &dyn LevelSource) -> BTreeSet<String> {
+    match levels.directives() {
+        Ok(directives) => directives.names().map(str::to_owned).collect(),
+        Err(why) => {
+            log::warn!("a save notes none of the studio's directives: {why}");
+            BTreeSet::new()
+        }
+    }
 }
 
 /// What is written of a game so far.

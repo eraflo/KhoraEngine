@@ -28,7 +28,7 @@ use crate::scene::{LoadFailure, Outline, SaveRecord, SceneRecord, StampSource};
 
 /// Who hangs from whom, and who is part of which imprint.
 #[derive(Default)]
-pub(super) struct Hierarchy {
+pub(in crate::scene) struct Hierarchy {
     parents: HashMap<PersistentId, PersistentId>,
     /// The root of the imprint each member is part of: it is there with it, or not at all.
     roots: HashMap<PersistentId, PersistentId>,
@@ -43,7 +43,7 @@ impl Hierarchy {
     /// # Errors
     ///
     /// A stamp the game does not go without cannot be read.
-    pub(super) fn note_made(
+    pub(in crate::scene) fn note_made(
         &mut self,
         save: &SaveRecord,
         stamps: &dyn StampSource,
@@ -59,7 +59,7 @@ impl Hierarchy {
     /// # Errors
     ///
     /// A stamp the game does not go without cannot be read.
-    pub(super) fn note_imprints(
+    pub(in crate::scene) fn note_imprints(
         &mut self,
         imprints: &[ImprintRecord],
         stamps: &dyn StampSource,
@@ -78,7 +78,7 @@ impl Hierarchy {
     }
 
     /// Notes whom each entity of `record` hangs from.
-    pub(super) fn note_parents(&mut self, record: &SceneRecord) {
+    pub(in crate::scene) fn note_parents(&mut self, record: &SceneRecord) {
         for (id, components) in components_of(record) {
             let parent = component(&components, PARENT).and_then(|it| named_by(it));
             self.parents.extend(parent.map(|parent| (id, parent)));
@@ -86,7 +86,11 @@ impl Hierarchy {
     }
 
     /// Notes whom `sheet` hangs those `is_told` accepts from, in the place of what was noted.
-    pub(super) fn note_moves(&mut self, sheet: &Sheet, is_told: impl Fn(PersistentId) -> bool) {
+    pub(in crate::scene) fn note_moves(
+        &mut self,
+        sheet: &Sheet,
+        is_told: impl Fn(PersistentId) -> bool,
+    ) {
         let mut hang = |id: PersistentId, parent: Option<PersistentId>| {
             if is_told(id) {
                 match parent {
@@ -114,22 +118,35 @@ impl Hierarchy {
     }
 
     /// Returns what each imprint that cannot be laid needs, by its root.
-    pub(super) fn lacking(&self) -> &HashMap<PersistentId, Needs> {
+    pub(in crate::scene) fn lacking(&self) -> &HashMap<PersistentId, Needs> {
         &self.lacking
     }
 
     /// Returns every stamp its imprints need that is missing.
-    pub(super) fn needs(&self) -> Needs {
+    pub(in crate::scene) fn needs(&self) -> Needs {
         self.lacking.values().flatten().copied().collect()
     }
 
     /// Returns whom `id` hangs from.
-    pub(super) fn parent(&self, id: PersistentId) -> Option<PersistentId> {
+    pub(in crate::scene) fn parent(&self, id: PersistentId) -> Option<PersistentId> {
         self.parents.get(&id).copied()
     }
 
+    /// Returns every part of the imprints noted but their roots.
+    pub(in crate::scene) fn parts(&self) -> impl Iterator<Item = PersistentId> + '_ {
+        self.roots.keys().copied()
+    }
+
+    /// Has no imprint lay the parts `is_laid` refuses, each given with the root of its own.
+    pub(in crate::scene) fn keep_parts(
+        &mut self,
+        is_laid: impl Fn(PersistentId, PersistentId) -> bool,
+    ) {
+        self.roots.retain(|id, root| is_laid(*id, *root));
+    }
+
     /// Returns the root of the imprint `id` is laid by; `None` for one no imprint lays.
-    pub(super) fn root_of(&self, id: PersistentId) -> Option<PersistentId> {
+    pub(in crate::scene) fn root_of(&self, id: PersistentId) -> Option<PersistentId> {
         self.roots.get(&id).copied()
     }
 
@@ -138,7 +155,7 @@ impl Hierarchy {
     ///
     /// One that hangs from someone who is not `there` needs `unknown`; one that needs nothing is
     /// left out.
-    pub(super) fn beneath(
+    pub(in crate::scene) fn beneath(
         &self,
         entities: &[PersistentId],
         there: &HashSet<PersistentId>,
@@ -181,7 +198,7 @@ impl Hierarchy {
 }
 
 /// Returns why an entity that needs `needs` is not there.
-pub(super) fn why(needs: &Needs) -> String {
+pub(in crate::scene) fn why(needs: &Needs) -> String {
     let needs: Vec<String> = needs.iter().map(AssetUUID::to_string).collect();
     format!("the game goes without the stamp {}", needs.join(", "))
 }

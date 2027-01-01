@@ -16,6 +16,8 @@
 use khora_core::ecs::PersistentId;
 use khora_core::scene::{SceneFile, SerializationGoal};
 
+use khora_io::levels::NoLevels;
+
 use super::rig::{zone_of_level, Journey};
 use super::saved::{
     assert_same_game, file_of, in_the_house, loaded, one_of, parts, save, start_in_the_house, HOUSE,
@@ -32,7 +34,7 @@ fn save_at_the_call(journey: &mut Journey) -> SceneFile {
     let (hub, stamps) = (journey.engine.hub(), journey.engine.library());
     let goal = SerializationGoal::EditorInterchange;
     let level = Some((asset(HOUSE), &house));
-    let saved = hub.save_game(&mut journey.engine.world, level, goal, &*stamps);
+    let saved = hub.save_game(&mut journey.engine.world, level, goal, &NoLevels, &*stamps);
     let (file, left_out) = saved.unwrap_or_else(|error| panic!("the game is saved: {error}"));
     assert_eq!(left_out, []);
     file

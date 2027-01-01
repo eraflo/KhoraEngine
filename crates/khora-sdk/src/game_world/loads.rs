@@ -153,8 +153,8 @@ impl GameWorld {
         self.loads().zones().sections().reset();
     }
 
-    /// Returns where the levels of zones are read from.
-    fn levels_read(&self) -> Arc<dyn LevelSource> {
+    /// Returns where the levels of zones and the studio's directives are read from.
+    pub(super) fn levels_read(&self) -> Arc<dyn LevelSource> {
         self.levels.clone().unwrap_or_else(|| Arc::new(NoLevels))
     }
 

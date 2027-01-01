@@ -25,6 +25,7 @@ use khora_core::scene::{SceneFile, SerializationGoal};
 
 use super::save::GameZones;
 use super::stamp::StampSource;
+use super::zone::LevelSource;
 use crate::ecs::WorldPhoto;
 
 /// What a game save filed off the frame is known by, until its outcome is taken.
@@ -64,6 +65,8 @@ pub struct GameSaveRequest {
     pub zones: GameZones,
     /// Where the stamps its imprints link to are read from, as they were then.
     pub stamps: Arc<dyn StampSource + Send + Sync>,
+    /// Where the studio's directives are read from.
+    pub levels: Arc<dyn LevelSource>,
 }
 
 impl std::fmt::Debug for GameSaveRequest {
@@ -95,7 +98,7 @@ mod tests {
 
     use super::*;
     use crate::ecs::World;
-    use crate::scene::{write_scene_file, CompactEncoding, NoStamps, SceneRecord};
+    use crate::scene::{write_scene_file, CompactEncoding, NoLevels, NoStamps, SceneRecord};
 
     /// The request `n`, of a save of the level `level` to `path` for `goal`.
     fn request(n: u64, path: &str, level: &str, goal: SerializationGoal) -> GameSaveRequest {
@@ -113,6 +116,7 @@ mod tests {
             photo: Arc::new(World::new().photo()),
             zones: GameZones::default(),
             stamps: Arc::new(NoStamps),
+            levels: Arc::new(NoLevels),
         }
     }
 

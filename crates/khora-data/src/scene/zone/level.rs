@@ -44,6 +44,8 @@ pub(in crate::scene) struct ZoneLevel {
     carriers: HashMap<PersistentId, PersistentId>,
     /// The stamps it is read without.
     gaps: Vec<AssetUUID>,
+    /// Who each entity of its file is in the zone; empty for the game's own, where each is itself.
+    keys: HashMap<PersistentId, PersistentId>,
 }
 
 impl ZoneLevel {
@@ -70,6 +72,7 @@ impl ZoneLevel {
                 travelling: family.nearest,
                 carriers: family.outer,
                 gaps,
+                keys: HashMap::new(),
             };
             return Ok((level, report));
         };
@@ -122,6 +125,7 @@ impl ZoneLevel {
             travelling,
             carriers,
             gaps,
+            keys: map,
         };
         Ok((level, report))
     }
@@ -134,6 +138,28 @@ impl ZoneLevel {
     /// Returns the stamps the level is read without.
     pub(in crate::scene) fn gaps(&self) -> &[AssetUUID] {
         &self.gaps
+    }
+
+    /// Returns what the level holds.
+    pub(in crate::scene) fn whole(&self) -> &SceneRecord {
+        &self.record
+    }
+
+    /// Returns who the entity `id` of the level's file, its stamps expanded, is here; `None` when
+    /// it has none.
+    pub(in crate::scene) fn key(&self, id: PersistentId) -> Option<PersistentId> {
+        let known = match self.zone {
+            None => id,
+            Some(_) => *self.keys.get(&id)?,
+        };
+        self.holds(known).then_some(known)
+    }
+
+    /// Returns each entity of the level's file, and who it is here.
+    pub(in crate::scene) fn keys(&self) -> impl Iterator<Item = (PersistentId, PersistentId)> + '_ {
+        let own = self.record.entities.iter().filter(|_| self.zone.is_none());
+        let keyed = self.keys.iter().map(|(id, known)| (*id, *known));
+        own.map(|id| (*id, *id)).chain(keyed)
     }
 
     /// Returns whether the level has the entity `id`.

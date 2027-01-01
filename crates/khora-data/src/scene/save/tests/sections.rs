@@ -170,6 +170,7 @@ fn a_game_written_holds_the_sections_of_its_zones() {
         world: &World::new(),
         level: None,
         zones: &zones,
+        levels: &crate::scene::NoLevels,
     };
 
     let (file, _) = write_game(game, &CompactEncoding, &NoStamps).expect("written");

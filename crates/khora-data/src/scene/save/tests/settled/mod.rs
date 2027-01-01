@@ -32,10 +32,11 @@ use super::super::{read_save_file, write_game, GameToSave, OpenZone, SaveRecord}
 use super::{asset, at, edited, level, opened, placed, put, zone, HOUSE};
 use super::{prepare_save_with, AssetUUID, BTreeMap, EntityId, SceneFile, SceneRecord, World};
 use super::{CompactEncoding, GameToOpen, GameZones, Identity, LevelSource, SaveFile, SheetKey};
+use super::{ReportEntry, ZoneId};
 use crate::ecs::{BodyMotion, BodyOrigin, Name, RigidBody};
 use crate::scene::{
     capture_subtree, capture_world, collapse, expand, lay_stamp, prepare_zone_with,
-    write_scene_file, Away, StampSource, ZoneOpening, ZoneSheet,
+    write_scene_file, Away, Directives, StampSource, ZoneOpening, ZoneSheet,
 };
 
 /// The levels of zones 1 and 2, open, then of zone 3.
@@ -46,7 +47,7 @@ const LEVELS: [&str; 3] = [
 ];
 
 /// A stamp of a lone entity.
-const SHELF: &str = "stamps/shelf.kstamp";
+pub(super) const SHELF: &str = "stamps/shelf.kstamp";
 
 /// A stamp that holds a shelf.
 const RACK: &str = "stamps/rack.kstamp";
@@ -55,16 +56,18 @@ const RACK: &str = "stamps/rack.kstamp";
 const SPARE: &str = "stamps/spare.kstamp";
 
 /// Returns the level of the zone of number `n`.
-fn level_of(n: u64) -> &'static str {
+pub(super) fn level_of(n: u64) -> &'static str {
     let at = usize::try_from(n - 1).expect("a small number");
     LEVELS[at]
 }
 
 /// The files of a project, as its author has them at one moment.
 #[derive(Debug, Clone, Default)]
-struct Files {
-    levels: BTreeMap<AssetUUID, SceneRecord>,
+pub(super) struct Files {
+    pub(super) levels: BTreeMap<AssetUUID, SceneRecord>,
     stamps: BTreeMap<AssetUUID, SceneRecord>,
+    /// What the studio says of old saves, when it says anything.
+    pub(super) directives: Option<String>,
 }
 
 impl StampSource for Files {
@@ -80,11 +83,21 @@ impl LevelSource for Files {
         let level = level.ok_or_else(|| format!("no level {id}"))?;
         Ok(file(level).to_bytes())
     }
+
+    fn level_named(&self, name: &str) -> Option<AssetUUID> {
+        let named = asset(name);
+        self.levels.contains_key(&named).then_some(named)
+    }
+
+    fn directives(&self) -> Result<Directives, String> {
+        let text = self.directives.as_deref();
+        text.map_or_else(|| Ok(Directives::default()), Directives::parse)
+    }
 }
 
 impl Files {
     /// Returns a house and a level for each zone, all as [`yard`], and the stamps.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut files = Self::default();
         for path in LEVELS.into_iter().chain([HOUSE]) {
             files.levels.insert(asset(path), yard());
@@ -107,7 +120,7 @@ impl Files {
     }
 
     /// Returns these files, a rack in the level `path` too.
-    fn with_a_rack_in(mut self, path: &str) -> Self {
+    pub(super) fn with_a_rack_in(mut self, path: &str) -> Self {
         let mut world = opened(&self.levels[&asset(path)]);
         lay_stamp(&mut world, asset(RACK), &self).expect("it is laid");
         let record = capture_world(&world).expect("it captures");
@@ -119,6 +132,14 @@ impl Files {
 
     /// Returns these files, the entity `n` of the level or stamp `path` called otherwise.
     fn renaming(&self, path: &str, n: u64) -> Self {
+        self.editing(path, |world| {
+            let one = at(world, n);
+            assert!(world.set_component(one, Name::new("Renamed")));
+        })
+    }
+
+    /// Returns these files, the level or stamp `path` as `edit` leaves it.
+    pub(super) fn editing(&self, path: &str, edit: impl FnOnce(&mut World)) -> Self {
         let mut files = self.clone();
         let id = asset(path);
         let record = match files.levels.get_mut(&id) {
@@ -126,11 +147,7 @@ impl Files {
             None => files.stamps.get_mut(&id).expect("there is such a file"),
         };
         let expanded = expand(record, self).expect("its stamps are there");
-        let renamed = edited(&expanded, |world| {
-            let one = at(world, n);
-            assert!(world.set_component(one, Name::new("Renamed")));
-        });
-        *record = collapse(&renamed, self).expect("it links to its stamps");
+        *record = collapse(&edited(&expanded, edit), self).expect("it links to its stamps");
         files
     }
 
@@ -162,7 +179,7 @@ fn yard() -> SceneRecord {
 }
 
 /// Returns a body whose motion a save keeps, still or not: its author throws it.
-fn body() -> RigidBody {
+pub(super) fn body() -> RigidBody {
     RigidBody {
         origin: BodyOrigin::Read,
         initial_velocity: Vec3::new(1.0, 0.0, 0.0),
@@ -171,17 +188,19 @@ fn body() -> RigidBody {
 }
 
 /// A running game, and the files it reads.
-struct Game {
-    files: Files,
+pub(super) struct Game {
+    pub(super) files: Files,
     /// The file of its own level, as it started from it.
     house: Option<SceneFile>,
-    world: World,
-    zones: GameZones,
+    pub(super) world: World,
+    pub(super) zones: GameZones,
+    /// What its load said, when it was loaded.
+    pub(super) said: Vec<ReportEntry>,
 }
 
 impl Game {
     /// Starts a game over `files`, zones 1 and 2 open and zone 3 left, every body asleep.
-    fn start(files: &Files) -> Self {
+    pub(super) fn start(files: &Files) -> Self {
         let mut game = Self::in_the_house(files);
         for n in [3, 1, 2] {
             game.open(n);
@@ -192,7 +211,7 @@ impl Game {
     }
 
     /// Starts a game over `files`, no zone open.
-    fn in_the_house(files: &Files) -> Self {
+    pub(super) fn in_the_house(files: &Files) -> Self {
         let house = files.levels.get(&asset(HOUSE));
         let house = house.map(|house| expand(house, files).expect("its stamps are there"));
         Self {
@@ -200,12 +219,13 @@ impl Game {
             house: files.house(),
             world: house.map_or_else(World::new, |house| opened(&house)),
             zones: GameZones::default(),
+            said: Vec::new(),
         }
     }
 
     /// Loads `save` over `files`, without the stamps `without`.
     #[track_caller]
-    fn load(save: &SceneFile, files: &Files, without: &[&str]) -> Self {
+    pub(super) fn load(save: &SceneFile, files: &Files, without: &[&str]) -> Self {
         let mut world = World::new();
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let house = files.house();
@@ -216,20 +236,27 @@ impl Game {
             without: &without.iter().map(|path| asset(path)).collect::<Vec<_>>(),
         };
         let read = prepare_save_with(&catalog, hold, game, files);
-        let (prepared, _, zones) = read.unwrap_or_else(|why| panic!("it loads: {why:?}"));
-        prepared.commit(&mut world, Identity::Keep);
+        let (prepared, mut said, zones) = read.unwrap_or_else(|why| panic!("it loads: {why:?}"));
+        said.extend(prepared.commit(&mut world, Identity::Keep).report.entries);
         Self {
             files: files.clone(),
             house,
             world,
             zones,
+            said,
         }
     }
 
     /// Opens the zone of number `n`, over what it kept when it was left.
     #[track_caller]
-    fn open(&mut self, n: u64) {
-        let (zone, level) = (zone(n), asset(level_of(n)));
+    pub(super) fn open(&mut self, n: u64) {
+        self.open_as(zone(n), level_of(n));
+    }
+
+    /// Opens the level `path` as `zone`, over what it kept when it was left.
+    #[track_caller]
+    pub(super) fn open_as(&mut self, zone: ZoneId, path: &str) {
+        let level = asset(path);
         let file = Arc::new(file(&self.files.levels[&level]));
         let away = self.zones.who_is_away();
         let sheet = self.zones.closed.get(&zone).cloned();
@@ -246,7 +273,7 @@ impl Game {
             without: &self.zones.without,
         };
         let read = prepare_zone_with(&catalog, hold, opening, &self.files);
-        let (prepared, _) = read.unwrap_or_else(|why| panic!("zone {n} opens: {why}"));
+        let (prepared, _) = read.unwrap_or_else(|why| panic!("{zone:?} opens: {why}"));
         let brought = prepared.away.clone();
         prepared.commit(&mut self.world, Identity::Keep);
         self.zones.note_landed(zone, &brought);
@@ -255,7 +282,7 @@ impl Game {
 
     /// Leaves the zone of number `n`, its sheet not written yet.
     #[track_caller]
-    fn leave(&mut self, n: u64) {
+    pub(super) fn leave(&mut self, n: u64) {
         let zone = zone(n);
         let at = self.zones.open.iter().position(|open| open.zone == zone);
         let OpenZone { level, file, .. } = self.zones.open.remove(at.expect("it is open"));
@@ -268,7 +295,7 @@ impl Game {
     }
 
     /// Has every body in the world fall asleep where it is.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         let bodies: Vec<EntityId> = self.world.iter_entities().collect();
         for one in bodies {
             if self.world.get::<RigidBody>(one).is_none() {
@@ -287,11 +314,12 @@ impl Game {
 
     /// Returns the file the game is saved to.
     #[track_caller]
-    fn save(&mut self) -> SceneFile {
+    pub(super) fn save(&mut self) -> SceneFile {
         let game = GameToSave {
             world: &self.world.photo(),
             level: self.house.as_ref().map(|house| (asset(HOUSE), house)),
             zones: &self.zones,
+            levels: &self.files,
         };
         let written = write_game(game, &CompactEncoding, &self.files);
         written.unwrap_or_else(|why| panic!("it saves: {why:?}")).0
@@ -313,7 +341,7 @@ impl Game {
     /// Returns whether the bodies of the zone of number `n`, of none for 0, are asleep: all or
     /// not one.
     #[track_caller]
-    fn is_asleep(&self, n: u64) -> bool {
+    pub(super) fn is_asleep(&self, n: u64) -> bool {
         let bodies = self.bodies(n).into_iter();
         let motions = bodies.map(|one| {
             let motion = self.world.get::<BodyMotion>(one);
@@ -329,20 +357,20 @@ impl Game {
 
     /// Returns which of the house, zone 1 and zone 2 have their bodies asleep.
     #[track_caller]
-    fn asleep(&self) -> [bool; 3] {
+    pub(super) fn asleep(&self) -> [bool; 3] {
         [0, 1, 2].map(|n| self.is_asleep(n))
     }
 }
 
 /// Every place open has its bodies asleep.
-const ALL_ASLEEP: [bool; 3] = [true; 3];
+pub(super) const ALL_ASLEEP: [bool; 3] = [true; 3];
 
 /// Every place open has its bodies awake.
-const ALL_AWAKE: [bool; 3] = [false; 3];
+pub(super) const ALL_AWAKE: [bool; 3] = [false; 3];
 
 /// Returns the sheet of `save` that `key` names, decoded.
 #[track_caller]
-fn sheet(save: &SaveFile, key: SheetKey) -> SaveRecord {
+pub(super) fn sheet(save: &SaveFile, key: SheetKey) -> SaveRecord {
     let sheet = save.sheet(key).expect("it has one");
     read_save_file(sheet).expect("it reads")
 }

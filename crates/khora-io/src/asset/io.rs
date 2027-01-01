@@ -18,6 +18,7 @@ use anyhow::Result;
 use khora_core::asset::AssetSource;
 
 pub use super::asset_writer::AssetWriter;
+use crate::trust::ProjectFile;
 
 /// An asset I/O backend, reading raw bytes from loose files or a pack.
 pub trait AssetIo: Send + Sync {
@@ -37,5 +38,16 @@ pub trait AssetIo: Send + Sync {
     fn locate(&self, source: &AssetSource) -> Option<std::path::PathBuf> {
         let _ = source;
         None
+    }
+
+    /// Returns the bytes of the project's `file`, `None` when it has none or the backend knows no
+    /// project.
+    ///
+    /// # Errors
+    ///
+    /// When it is there and is refused, or cannot be read.
+    fn load_project_file(&self, file: ProjectFile) -> Result<Option<Vec<u8>>> {
+        let _ = file;
+        Ok(None)
     }
 }

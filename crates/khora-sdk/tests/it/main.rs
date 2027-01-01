@@ -31,6 +31,7 @@ mod checkpoint_equals_a_load;
 mod checkpoints;
 mod decision_watch_in_the_runtime;
 mod declared_components;
+mod directives_for_old_saves;
 mod editor_shader_sources;
 mod engine_names;
 mod frame_boundary;

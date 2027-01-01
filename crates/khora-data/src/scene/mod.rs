@@ -28,6 +28,7 @@ pub mod capture;
 mod commit;
 pub mod declared;
 mod declared_cells;
+pub mod directives;
 mod dormant;
 mod elsewhere;
 pub mod encoding;
@@ -74,6 +75,7 @@ pub use capture::{
     capture_subtree, capture_subtree_reporting, capture_world, capture_world_reporting, SaveError,
 };
 pub use declared::{DeclaredFieldRecord, DeclaredRecord};
+pub use directives::{Directive, Directives};
 pub use encoding::{
     encoding_named, CompactEncoding, EncodingError, MsgPackEncoding, SceneEncoding, TextEncoding,
 };

@@ -39,6 +39,7 @@ mod declared_component_scenes;
 mod declared_field_hints;
 mod declared_names_in_the_catalog;
 mod decoder_limits;
+mod directives_of_a_project;
 mod filed_compiles;
 mod game_saves;
 mod game_saves_off_the_frame;

@@ -282,7 +282,7 @@ stamps, but never of itself, at any depth. See [Stamps](../concepts/stamps.md).
 
 ## Game save
 
-A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V2`
+A game save is a file with the same header, magic `KHORASAV` and encoding `KH_SAVE_V3`
 (`crates/khora-data/src/scene/save/save_file.rs`). It holds one sheet for the game itself, one for each [zone](../concepts/zones.md) it opened, and
 what the game keeps of [those that left their level](../concepts/saves.md#what-left-its-level), then its
 [sections](#sections), behind an index:
@@ -306,6 +306,7 @@ The index:
 | `met` | every traveller the game had, dead or alive |
 | `away` | those that left their level, by the opening they came from: `home` (its zone, none for the game's own level), `level`, `ids` |
 | `waiting` | those a level hangs from one that left it, and that have not come to it yet; and those something names that a [missing mod](../concepts/saves.md#when-a-mod-is-gone) may bring |
+| `directives` | the names of the studio's [directives](#savesron--directives-for-old-saves) it needs no more: followed, or older than the game |
 | `sheets` | in the order they follow: whose each is (`Game`, a `Zone`, or `Away` and a number), its length and its BLAKE3 digest |
 | `sections` | in the order they follow: the `name` of each, its length and its BLAKE3 digest |
 
@@ -385,14 +386,39 @@ hexadecimal digits:
 refused, and so is a sheet whose record links to a stamp: a file cannot nest links in
 links.
 
+## `saves.ron` — directives for old saves
+
+`<project>/saves.ron` is a RON list, read at each load of a game save and as Build Game packs the
+project (`Directives::parse`, `crates/khora-data/src/scene/directives/mod.rs`). What each does is in
+[What a studio says of old saves](../concepts/saves.md#what-a-studio-says-of-old-saves).
+
+| Entry | Fields |
+|---|---|
+| `Forget` | `name`, `level`, `entity`, `component`, `path` (optional) |
+| `Moved` | `name`, `entity`, `from`, `to` |
+| `Default` | `name`, `component`, `path`, `value` |
+
+- `level`, `from`, `to` — a path under `assets/`, with forward slashes, or an asset UUID. One that is
+  gone keeps its name between a `Moved` into it and one out of it.
+- `entity` — a number, decimal or hexadecimal: the entity's id in the level's file, or inside an
+  imprint of it, the id it has once the stamp is expanded.
+- `component` — the name a scene gives it; a former name (`formerly`) works too.
+- `path` — the names of the fields from the component down, joined by dots, a variant's name standing
+  between an enum and its fields.
+- `value` — written as a [text scene](#text-and-messagepack-values) writes that value. For a script's
+  field it may be plain: `50` for `{"Int": 50}`.
+
+The whole file is refused when it does not parse, has an unknown field, a name twice, an empty
+name or path, or a `Moved` from a level to itself. It is read under the cap of `project.json`.
+
 ## `.pack` — asset archive
 
 In release builds, a project's assets are bundled by
 `khora_io::asset::PackBuilder` into three files, staged under
 `<project>/dist/<target>/`:
 
-- `data.pack` — a header, then every asset's bytes and every container's
-  external file's bytes, each compressed or not;
+- `data.pack` — a header, then every asset's bytes, every container's
+  external file's bytes and the project's [`saves.ron`](#savesron--directives-for-old-saves), each compressed or not;
 - `index.bin` — the asset entries, mapping each asset's UUID to its place inside
   `data.pack`, then the external-files table, mapping each external file's path
   to its place;
@@ -473,6 +499,9 @@ once, as the asset it is. The pack builder reads every file through the
 guard refuses, its path leaving `assets/` by `..` or through a link, or its size
 over its container's cap, is not packed, its refusal reported and logged, and
 the build goes on.
+
+The project's `saves.ron`, when it has one, is in this table too, at `../saves.ron`: a path no asset and no
+external file can have, since both stay under `assets/`. One that is refused or wrong fails the build.
 
 ### Determinism
 

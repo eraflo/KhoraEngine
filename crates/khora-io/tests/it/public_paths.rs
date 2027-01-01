@@ -335,6 +335,7 @@ mod trait_items {
 
     fn asset_io_trait_items<T: khora_io::asset::AssetIo>() {
         let _ = <T as khora_io::asset::AssetIo>::load_bytes;
+        let _ = <T as khora_io::asset::AssetIo>::load_project_file;
     }
 
     fn asset_writer_trait_items<T: khora_io::asset::AssetWriter>() {
@@ -456,6 +457,10 @@ fn module_asset_paths_still_resolve() {
         &khora_core::asset::AssetUUID,
         std::any::TypeId,
     ) -> khora_io::asset::Decoded = khora_io::asset::AssetReader::decode;
+    let _: fn(
+        &khora_io::asset::AssetReader,
+        khora_io::trust::ProjectFile,
+    ) -> anyhow::Result<Option<Vec<u8>>> = khora_io::asset::AssetReader::project_file;
     is_send_sync_static::<khora_io::asset::AssetReader>();
     let _ = type_name::<khora_io::asset::Decoded>();
     let _ = decoded_fields as fn(&khora_io::asset::Decoded);

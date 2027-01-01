@@ -2539,6 +2539,12 @@ fn report_kind_variants(x: &khora_data::scene::record::ReportKind) {
         khora_data::scene::record::ReportKind::WrittenWhole { reason } => {
             let _: &String = reason;
         }
+        khora_data::scene::record::ReportKind::Directed { directive } => {
+            let _: &String = directive;
+        }
+        khora_data::scene::record::ReportKind::DirectiveUnmet { directive, reason } => {
+            let _: [&String; 2] = [directive, reason];
+        }
     }
 }
 
@@ -2845,6 +2851,7 @@ fn every_path_to_a_saved_game_is_public() {
         let _ = (&x.open, &x.closed, &x.met);
         let _: &Vec<std::sync::Arc<khora_data::scene::Away>> = &x.away;
         let _: &Vec<khora_core::asset::AssetUUID> = &x.without;
+        let _: &Option<std::collections::BTreeSet<String>> = &x.directives;
     };
     is_clone::<khora_data::scene::GameZones>();
     is_default::<khora_data::scene::GameZones>();
@@ -2855,6 +2862,7 @@ fn every_path_to_a_saved_game_is_public() {
 
     let _ = |x: &khora_data::scene::GameToSave<'_>| {
         let _ = (x.world, x.level, x.zones);
+        let _: &dyn khora_data::scene::LevelSource = x.levels;
     };
     let _ = khora_data::scene::write_game;
     let _ = |x: &khora_data::scene::GameToOpen<'_>| {
@@ -2876,6 +2884,7 @@ fn every_path_to_a_saved_game_is_public() {
     };
     let _ = |x: &saving::GameSaveRequest| {
         let _: &khora_data::scene::GameZones = &x.zones;
+        let _: &std::sync::Arc<dyn khora_data::scene::LevelSource> = &x.levels;
     };
     let _: fn(&khora_data::ecs::WorldPhoto) -> khora_data::ecs::World =
         khora_data::ecs::WorldPhoto::to_world;
@@ -2997,8 +3006,35 @@ fn every_level_source_path_is_public() {
     let _: PhantomData<dyn khora_data::scene::zone::LevelSource> = PhantomData::<dyn LevelSource>;
     let _: fn(&dyn LevelSource, khora_core::asset::AssetUUID) -> Result<Vec<u8>, String> =
         |levels, id| levels.level(id);
+    let _: fn(&dyn LevelSource, &str) -> Option<khora_core::asset::AssetUUID> =
+        |levels, name| levels.level_named(name);
+    let _: fn(&dyn LevelSource) -> Result<khora_data::scene::Directives, String> =
+        |levels| levels.directives();
     let none = khora_data::scene::NoLevels;
     assert!(none.level(khora_core::asset::AssetUUID::new()).is_err());
+}
+
+#[test]
+fn every_path_to_a_studios_directives_is_public() {
+    use khora_data::scene::{directives, Directive, Directives, SaveFile};
+    same_type(
+        PhantomData::<Directives>,
+        PhantomData::<directives::Directives>,
+    );
+    same_type(
+        PhantomData::<Directive>,
+        PhantomData::<directives::Directive>,
+    );
+    let _: fn(&str) -> Result<Directives, String> = Directives::parse;
+    let _: fn(&Directives) -> bool = Directives::is_empty;
+    let _: fn(&Directives) -> Vec<&str> = |all| all.names().collect();
+    let _: fn(&Directive) -> &str = Directive::name;
+    is_clone::<Directives>();
+    is_default::<Directives>();
+    is_debug::<Directives>();
+    let _ = |x: &SaveFile| {
+        let _: &std::collections::BTreeSet<String> = &x.directives;
+    };
 }
 
 #[test]

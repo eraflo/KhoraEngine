@@ -160,6 +160,7 @@ fn saved_and_loaded(patch: fn(&SceneFile) -> SceneFile) -> (Rig, Vec<Vec3>) {
         world: &playing.world.photo(),
         level: Some((id, &level)),
         zones: &GameZones::default(),
+        levels: &NoLevels,
     };
     let (save, _) = write_game(game, &CompactEncoding, &NoStamps).expect("the game is written");
 

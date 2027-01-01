@@ -84,6 +84,8 @@ and what happened (`ReportKind`):
 | `RemovedFromScene` | a game save changed an entity its scene no longer has |
 | `BothChanged` | a [sheet](./saves.md#a-sheet-over-a-level) and its level both moved a value; the sheet's was kept |
 | `MergeRefused` | the two sides' changes cannot hold together: one side's component was kept whole |
+| `Directed { directive }` | a [directive](./saves.md#what-a-studio-says-of-old-saves) of the studio changed what a game save held |
+| `DirectiveUnmet { directive, reason }` | a directive could not be followed: it changed nothing, and the next load tries it again |
 | `Unusable { message }` | a value the component's check rejects; kept, and reported |
 | `NotLoaded { reason }` | the load added nothing (see [Atomic loading](#atomic-loading)) |
 | `WrittenWhole { reason }` | said by a save: an imprint's stamp could not be read, so the copy was written whole |
@@ -418,7 +420,7 @@ load returns its report.
 
 Every file is a fixed 49-byte header followed by the payload: a magic number
 (`KHORASCN` for a scene, `KHORASAV` for a game save), the format version (one
-byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`; `KH_SAVE_V2` for a game
+byte, 3), the encoding's name (32 bytes, such as `KH_COMPACT_V2`; `KH_SAVE_V3` for a game
 save, whose [sheets](../reference/formats.md#game-save) each name their own), and the
 payload's length (8 bytes). The header is what makes loading symmetric: the caller
 never says how a file was written, and a save handed to the scene loader is refused

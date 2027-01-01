@@ -24,7 +24,7 @@ use khora_data::scene::loading::{LoadKind, LoadTicket};
 use khora_data::scene::saving::{GameLevel, GameSave, SaveTicket};
 use khora_data::scene::SaveFile;
 use khora_io::game_saves::{GameSaveHub, GameSaveOutcome, SaveEnd};
-use khora_io::levels::LevelSource;
+use khora_io::levels::{LevelSource, NoLevels};
 use khora_io::scene_loads::LoadOutcome;
 use khora_io::zones::ZoneState;
 
@@ -96,7 +96,7 @@ pub(super) fn file_save(
         goal,
     };
     let stamps = journey.engine.library();
-    saves.file(&mut journey.engine.world, save, stamps)
+    saves.file(&mut journey.engine.world, save, Arc::new(NoLevels), stamps)
 }
 
 /// Returns the game's file at `path`.

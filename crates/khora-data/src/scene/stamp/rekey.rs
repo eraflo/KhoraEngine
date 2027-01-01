@@ -260,7 +260,10 @@ pub(in crate::scene) fn remap_record(
 }
 
 /// Returns `sheet` with every entity it names re-keyed through `map`.
-pub(super) fn remap_sheet(sheet: &Sheet, map: &HashMap<PersistentId, PersistentId>) -> Sheet {
+pub(in crate::scene) fn remap_sheet(
+    sheet: &Sheet,
+    map: &HashMap<PersistentId, PersistentId>,
+) -> Sheet {
     let to = |id: &PersistentId| map.get(id).copied().unwrap_or(*id);
     let order = |order: &ChildOrder| ChildOrder {
         parent: order.parent.as_ref().map(to),

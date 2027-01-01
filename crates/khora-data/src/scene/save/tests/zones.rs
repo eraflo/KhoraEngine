@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use super::super::{write_game, GameToSave, OpenZone};
 use super::*;
-use crate::scene::{LoadFailure, ZoneSheet};
+use crate::scene::{LoadFailure, NoLevels, ZoneSheet};
 
 /// A running game: its world, and its zones.
 #[derive(Default)]
@@ -47,6 +47,7 @@ impl Game {
             world: &photo,
             level: Some((asset(HOUSE), &house)),
             zones: &self.zones,
+            levels: &NoLevels,
         };
         let (file, left_out) = write_game(game, &CompactEncoding, &NoStamps).expect("written");
         assert_eq!(left_out, []);

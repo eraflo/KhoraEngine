@@ -102,7 +102,7 @@ impl Away {
     /// # Errors
     ///
     /// It cannot be read, or a stamp cannot.
-    fn read(&self, levels: &LevelsToday<'_>) -> Result<SceneRecord, String> {
+    pub(super) fn read(&self, levels: &LevelsToday<'_>) -> Result<SceneRecord, String> {
         let record = read_scene_file(&self.record).map_err(|error| error.to_string())?;
         let (record, _) = read_into(levels.catalog, record);
         expand(&record, levels.stamps).map_err(|failure| failure.message)

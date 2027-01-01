@@ -21,7 +21,7 @@ use std::sync::Arc;
 use super::super::{write_game, GameToSave};
 use super::*;
 use crate::scene::record::{EntityRef, Record};
-use crate::scene::{Away, ImprintRecord, PageRecord, SceneFileReadError};
+use crate::scene::{Away, ImprintRecord, NoLevels, PageRecord, SceneFileReadError};
 
 /// Returns the part keeping what `record` holds of the house, away from it.
 fn of_the_house(record: &SceneRecord) -> Away {
@@ -124,6 +124,7 @@ fn with_trees_moved() -> SaveFile {
         world: &world.photo(),
         level: Some((asset(HOUSE), &house)),
         zones: &zones,
+        levels: &NoLevels,
     };
     let (file, _) = write_game(game, &CompactEncoding, &NoStamps).expect("written");
     SaveFile::read(&file).expect("it reads")

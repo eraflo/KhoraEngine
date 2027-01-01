@@ -180,7 +180,7 @@ fn a_game_no_engine_runs_keeps_every_section() {
         &NoStamps,
     );
     read.expect("the game loads");
-    let saved = alone.save_game(&mut world, own, GOAL, &NoStamps);
+    let saved = alone.save_game(&mut world, own, GOAL, &NoLevels, &NoStamps);
 
     let (saved, _) = saved.expect("the game saves");
     let sections = parts(&saved).sections;
@@ -277,7 +277,7 @@ fn a_section_that_cannot_be_written_fails_the_save() {
         let own = Some((level_id(), &*own.0));
         let at_the_call = play
             .loads()
-            .save_game(&mut play.world, own, GOAL, &NoStamps);
+            .save_game(&mut play.world, own, GOAL, &NoLevels, &NoStamps);
 
         for refused in [filed.map(drop), at_the_call.map(drop)] {
             match refused {

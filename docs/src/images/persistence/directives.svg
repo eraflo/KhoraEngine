@@ -1,0 +1,89 @@
+<svg id="fig-persistence-directives" class="kp-figure" viewBox="0 0 760 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kp-directives-title kp-directives-desc">
+  <title id="kp-directives-title">A studio takes a value back in the games saved before a patch</title>
+  <desc id="kp-directives-desc">A chest weighs 200. The player makes it 180, and saves. The studio finds it too heavy, sets it to 40 and writes a directive that says to forget the player’s value. At the load, the save loses its value and notes the directive’s name: the chest weighs 40. The player makes it 60 and saves: the directive is noted, so the 60 stays at every later load.</desc>
+  <style>
+    #fig-persistence-directives { width: 100%; height: auto; display: block; margin: 1.5rem 0; }
+    #fig-persistence-directives .kp-bg { fill: var(--k-bg-0, #090d17); }
+    #fig-persistence-directives .kp-panel { fill: var(--k-bg-1, #101622); stroke: var(--k-line, #383d48); stroke-width: 1; }
+    #fig-persistence-directives .kp-col { fill: var(--k-bg-3, #1f2636); stroke: var(--k-silver-dim, #809db2); stroke-width: 1; }
+    #fig-persistence-directives .kp-col-hot { fill: var(--k-bg-3, #1f2636); stroke: var(--k-gold, #e4b65c); stroke-width: 1.75; }
+    #fig-persistence-directives .kp-flow { stroke: var(--k-silver-dim, #809db2); stroke-width: 1.25; fill: none; }
+    #fig-persistence-directives .kp-arrowhead { fill: var(--k-silver-dim, #809db2); }
+    #fig-persistence-directives .kp-station { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-directives .kp-title { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-display, 'Archivo', Georgia, serif); font-style: italic; font-size: 17px; }
+    #fig-persistence-directives .kp-label { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12px; }
+    #fig-persistence-directives .kp-strong { fill: var(--k-fg-0, #eff2f5); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-directives .kp-gold { fill: var(--k-gold, #e4b65c); font-family: var(--k-font-sans, 'Archivo', system-ui, sans-serif); font-size: 12.5px; }
+    #fig-persistence-directives .kp-mono { fill: var(--k-fg-1, #c9ced3); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+    #fig-persistence-directives .kp-gone { fill: none; stroke: var(--k-line, #383d48); stroke-width: 1; stroke-dasharray: 4 3; }
+    #fig-persistence-directives .kp-gone-text { fill: var(--k-fg-2, #8a9096); font-family: var(--k-font-mono, 'IBM Plex Mono', ui-monospace, monospace); font-size: 11.5px; }
+  </style>
+  <defs>
+    <marker id="kp-directives-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="kp-arrowhead" d="M0,0 L8,4 L0,8 z"/>
+    </marker>
+  </defs>
+  <rect class="kp-bg" x="0" y="0" width="760" height="390" rx="8"/>
+  <!-- the level, the studio's file, the save -->
+  <rect class="kp-panel" x="24" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="44" y="52">The level</text>
+  <rect class="kp-panel" x="268" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="288" y="52">saves.ron</text>
+  <rect class="kp-panel" x="512" y="24" width="224" height="190" rx="6"/>
+  <text class="kp-station" x="532" y="52">The save</text>
+  <g data-on="1">
+    <rect class="kp-col" x="44" y="70" width="184" height="32" rx="4"/>
+    <text class="kp-mono" x="56" y="91">chest: 200</text>
+    <rect class="kp-gone" x="288" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-gone-text" x="300" y="100">nothing yet</text>
+  </g>
+  <g data-on="2 3 4">
+    <rect class="kp-col-hot" x="44" y="70" width="184" height="32" rx="4"/>
+    <text class="kp-gold" x="56" y="91">chest: 40</text>
+    <rect class="kp-col" x="288" y="70" width="184" height="50" rx="4"/>
+    <text class="kp-mono" x="300" y="91">forget its weight</text>
+    <text class="kp-mono" x="300" y="110">“lighter chest”</text>
+  </g>
+  <g data-on="1 2">
+    <rect class="kp-col" x="532" y="70" width="184" height="32" rx="4"/>
+    <text class="kp-mono" x="544" y="91">chest: 180</text>
+  </g>
+  <g data-on="3">
+    <rect class="kp-gone" x="532" y="70" width="184" height="32" rx="4"/>
+    <text class="kp-gone-text" x="544" y="91">nothing on the chest</text>
+    <path class="kp-flow" d="M472,95 L529,95" marker-end="url(#kp-directives-arrow)"/>
+  </g>
+  <g data-on="4">
+    <rect class="kp-col" x="532" y="70" width="184" height="32" rx="4"/>
+    <text class="kp-mono" x="544" y="91">chest: 60</text>
+  </g>
+  <g data-on="3 4">
+    <rect class="kp-col-hot" x="532" y="112" width="184" height="50" rx="4"/>
+    <text class="kp-label" x="544" y="132">done:</text>
+    <text class="kp-gold" x="544" y="151">“lighter chest”</text>
+  </g>
+  <!-- the step, in words -->
+  <rect class="kp-panel" x="24" y="230" width="712" height="140" rx="6"/>
+  <g data-on="1">
+    <text class="kp-title" x="44" y="260">The player changes the chest</text>
+    <text class="kp-label" x="44" y="288">The level gives it a weight of 200. The player makes it 180, and saves.</text>
+    <text class="kp-strong" x="44" y="352">The save holds 180, whatever the level becomes.</text>
+  </g>
+  <g data-on="2">
+    <text class="kp-title" x="44" y="260">The studio patches</text>
+    <text class="kp-label" x="44" y="288">Far too heavy: 40 now. But every game that touched the chest would keep its own weight.</text>
+    <text class="kp-label" x="44" y="308">So the studio writes one line, with a name of its own.</text>
+    <text class="kp-strong" x="44" y="352">The save has not moved.</text>
+  </g>
+  <g data-on="3">
+    <text class="kp-title" x="44" y="260">The game is loaded</text>
+    <text class="kp-label" x="44" y="288">The save does not know the line: what it says is done, and its name noted. The save says</text>
+    <text class="kp-label" x="44" y="308">nothing of the chest now, so the level’s weight stands.</text>
+    <text class="kp-gold" x="44" y="352">The chest weighs 40.</text>
+  </g>
+  <g data-on="4">
+    <text class="kp-title" x="44" y="260">The player goes on</text>
+    <text class="kp-label" x="44" y="288">They make it 60, and save. The line’s name is in the save: no later load does it again.</text>
+    <text class="kp-strong" x="44" y="352">The chest stays at 60.</text>
+  </g>
+</svg>

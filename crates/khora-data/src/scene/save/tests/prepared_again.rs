@@ -89,6 +89,7 @@ fn aiming() -> SceneFile {
         world: &world.photo(),
         level: Some((asset(HOUSE), &file(&trees()))),
         zones: &zones,
+        levels: &crate::scene::NoLevels,
     };
     let (file, said) = write_game(game, &CompactEncoding, &NoStamps).expect("written");
     assert_eq!(said, []);

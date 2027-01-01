@@ -18,6 +18,7 @@
 use khora_core::agent::gorna::protocol::Epoch;
 use khora_core::scene::SceneFile;
 use khora_data::scene::saving::{GameLevel, GameSave};
+use khora_data::scene::NoLevels;
 use khora_io::game_saves::{install_game_saving, GameSaveHub, SaveEnd};
 
 use super::*;
@@ -95,7 +96,7 @@ fn the_saves_a_paced_run_gives_back_are_written_when_the_engine_stops() {
                 }),
                 goal: SerializationGoal::EditorInterchange,
             };
-            hub.file(&mut world, save, Arc::new(NoStamps))
+            hub.file(&mut world, save, Arc::new(NoLevels), Arc::new(NoStamps))
         };
         let mut newest: Vec<_> = (0..FILES).map(|slot| (file(slot, 1.0), 1.0)).collect();
         let mut played = World::new();

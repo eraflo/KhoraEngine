@@ -157,3 +157,22 @@ fn a_file_refused_for_its_content_stays_refused_until_it_changes() {
     fs::write(dir.path().join("project.json"), b"{}").expect("mended");
     assert!(guard.read_project_file(ProjectFile::Manifest).is_ok());
 }
+
+/// **What a studio says of old saves is read as `project.json` is**: at the project's root, under
+/// the same caps, in a trusted project and in a restricted one.
+#[test]
+fn a_studios_directives_are_read_as_the_manifest_is() {
+    let file = ProjectFile::SaveDirectives;
+    for trust in [Trust::Project, Trust::Restricted] {
+        let cap = size_cap(FileKind::Manifest, trust);
+        assert_eq!(size_cap(file.kind(), trust), cap, "{trust:?}");
+        for (len, is_read) in [(cap, true), (cap + 1, false)] {
+            let dir = root_with(&[("saves.ron", len)]);
+            let guard = FileGuard::new(dir.path(), trust, Refusals::detached());
+
+            let read = guard.read_project_file(file);
+
+            assert_eq!(read.is_ok(), is_read, "{trust:?}: {len} bytes");
+        }
+    }
+}

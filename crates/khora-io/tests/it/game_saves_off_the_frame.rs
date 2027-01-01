@@ -29,7 +29,7 @@ use khora_core::Runtime;
 use khora_data::ecs::{AssetRef, Name, Transform, World};
 use khora_data::scene::record::ReportEntry;
 use khora_data::scene::saving::{GameLevel, GameSave, GameSaveRequest, GameSaving, SaveTicket};
-use khora_data::scene::{NoStamps, StampRevisions, StampSource};
+use khora_data::scene::{NoLevels, NoStamps, StampRevisions, StampSource};
 use khora_io::game_saves::{install_game_saving, GameSaveHub, GameSaveOutcome, SaveEnd};
 use khora_io::scene_loads::install_scene_loading;
 use khora_io::serialization::SerializationService;
@@ -78,7 +78,8 @@ impl Host {
 
     /// Files `save` of `world`, whose stamps are read nowhere.
     pub(super) fn file(&self, world: &mut World, save: GameSave) -> SaveTicket {
-        self.hub.file(world, save, Arc::new(NoStamps))
+        self.hub
+            .file(world, save, Arc::new(NoLevels), Arc::new(NoStamps))
     }
 
     /// Writes the saves waiting, as one run of the `loading` family does.
@@ -190,7 +191,7 @@ fn installing_the_game_saves_twice_keeps_the_hub_and_the_saves_waiting() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let mut game = Game::new();
     let save = game.save_to(folder.path().join("slot.sav"));
-    let ticket = hub.file(game.at(1.0), save, Arc::new(NoStamps));
+    let ticket = hub.file(game.at(1.0), save, Arc::new(NoLevels), Arc::new(NoStamps));
 
     install_game_saving(&mut runtime);
 
@@ -243,7 +244,12 @@ fn a_filed_save_equals_a_synchronous_one() {
                 goal,
             };
 
-            let ticket = host.hub.file(&mut world, save, Arc::new(library.clone()));
+            let ticket = host.hub.file(
+                &mut world,
+                save,
+                Arc::new(NoLevels),
+                Arc::new(library.clone()),
+            );
             host.run();
 
             let left_out = written(host.hub.take_outcome(ticket));
@@ -334,7 +340,9 @@ fn a_stamp_that_moves_on_after_filing_does_not_change_the_save() {
         goal,
     };
 
-    let ticket = host.hub.file(&mut game.world, save, Arc::new(library));
+    let ticket = host
+        .hub
+        .file(&mut game.world, save, Arc::new(NoLevels), Arc::new(library));
     host.revisions.restore(vec![(game.stamp, edited)]);
     host.run();
 

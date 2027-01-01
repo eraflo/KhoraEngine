@@ -277,7 +277,7 @@ mod tests {
         let (id, goal) = (AssetUUID::new(), SerializationGoal::SmallestFileSize);
         let service = SerializationService::new();
         let level = service.save_world(&world, goal).expect("the level saves");
-        let save = hub.save_game(&mut world, Some((id, &level)), goal, &NoStamps);
+        let save = hub.save_game(&mut world, Some((id, &level)), goal, &NoLevels, &NoStamps);
         let (save, _) = save.expect("the game saves");
         let fetch = Arc::new(Withdrawing {
             hub: Arc::clone(&hub),

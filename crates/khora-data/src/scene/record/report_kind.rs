@@ -79,4 +79,16 @@ pub enum ReportKind {
         /// Why the stamp could not be read.
         reason: String,
     },
+    /// The studio's directive changed the save there, before it was laid over its level.
+    Directed {
+        /// The name of the directive.
+        directive: String,
+    },
+    /// A directive of the studio was not applied: it changed nothing, and is tried at the next load.
+    DirectiveUnmet {
+        /// The name of the directive; empty when the file that holds them all cannot be read.
+        directive: String,
+        /// Why it could not be.
+        reason: String,
+    },
 }

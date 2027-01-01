@@ -82,6 +82,7 @@ impl Level {
             world: &self.world.photo(),
             level: Some((self.id, &self.file)),
             zones: &GameZones::default(),
+            levels: &NoLevels,
         };
         let written = write_game(game, &CompactEncoding, &self.stamps);
         written.expect("saves").0

@@ -28,6 +28,7 @@ use super::{digest_under, unfolded, wake_bodies};
 use crate::ecs::{EntityDirectory, Sleepers};
 use crate::scene::away::{renew, LevelsToday, Place, PlaceRead};
 use crate::scene::component_registration::Kept;
+use crate::scene::directives::direct;
 use crate::scene::dormant::{lull, missing_of_a_game, sheet_of, without_levels, Needs};
 use crate::scene::elsewhere::SheetNames;
 use crate::scene::entity_refs::named_outside;
@@ -90,7 +91,7 @@ pub fn prepare_save_with(
     game: GameToOpen<'_>,
     stamps: &dyn StampSource,
 ) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SaveOpenError> {
-    let save = SaveFile::read(game.save).map_err(SaveOpenError::Read)?;
+    let mut save = SaveFile::read(game.save).map_err(SaveOpenError::Read)?;
     let loaded = game.level.map(|(level, _)| level);
     if save.level != loaded {
         return Err(SaveOpenError::OtherLevel {
@@ -106,7 +107,13 @@ pub fn prepare_save_with(
     let without = game.without.iter().copied();
     let without = without.filter(|id| !is_there(*id, stamps) && !is_read(*id));
     let without: Needs = without.collect();
+    let there = Without::new(stamps, without.iter().copied());
+    let directed = direct(&mut save, catalog, &game, &there);
     let opened = open(catalog, hold, &save, game, &without, stamps);
+    let opened = opened.map(|(prepared, said, zones)| {
+        let said = directed.into_iter().chain(said).collect();
+        (prepared, said, zones)
+    });
     opened.map_err(|error| match error {
         SaveOpenError::Load(failure) if !failure.missing.is_empty() => {
             let missing = missing_of_a_game(&save, &game, &without, stamps);
@@ -132,6 +139,7 @@ fn open(
         met: save.met.iter().copied().collect(),
         sections: HeldSections::of_file(&save),
         without: without.iter().copied().collect(),
+        directives: Some(save.directives.clone()),
         ..GameZones::default()
     };
     let mut levels = LevelsToday::new(catalog, game.levels, stamps);

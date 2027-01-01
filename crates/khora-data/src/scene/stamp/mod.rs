@@ -63,7 +63,7 @@ pub(super) use membership::laid_in;
 pub use membership::{detach_imprint, imprint_of};
 pub use overrides::{apply_to_stamp, apply_to_stamp_reporting, stamp_world, ImprintOf, StampApply};
 use rekey::{members, moved};
-pub(super) use rekey::{referring, remap_record};
+pub(super) use rekey::{referring, remap_record, remap_sheet};
 pub use revisions::StampRevisions;
 use siblings::{children_of, orders};
 pub(super) use sources::Without;

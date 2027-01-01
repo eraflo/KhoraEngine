@@ -24,7 +24,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::scene::SerializationGoal;
 use khora_data::ecs::{Component, SemanticDomain};
 use khora_data::scene::saving::{GameLevel, GameSave, SaveTicket};
-use khora_data::scene::{SceneRecord, StampSource};
+use khora_data::scene::{NoLevels, SceneRecord, StampSource};
 use khora_io::serialization::{SerializationService, SerializationServiceError};
 
 use super::game_saves_off_the_frame::{written, Game, Host};
@@ -215,7 +215,12 @@ fn a_save_that_panics_fails_alone() {
         }),
         goal: SerializationGoal::EditorInterchange,
     };
-    let panicking = host.hub.file(&mut laid.world, save, Arc::new(Panicking));
+    let panicking = host.hub.file(
+        &mut laid.world,
+        save,
+        Arc::new(NoLevels),
+        Arc::new(Panicking),
+    );
     let save = game.save_to(other.clone());
     let next = host.file(game.at(2.0), save);
     host.run();

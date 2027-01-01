@@ -116,6 +116,20 @@ impl std::fmt::Display for ReportEntry {
             ReportKind::MergeRefused => f.write_str(
                 "the save's changes and the scene's cannot hold together; one side was kept whole",
             )?,
+            ReportKind::Directed { directive } if place.is_empty() => {
+                write!(f, "changed by the studio's directive \"{directive}\"")?
+            }
+            ReportKind::Directed { directive } => write!(
+                f,
+                "`{place}` was changed by the studio's directive \"{directive}\""
+            )?,
+            ReportKind::DirectiveUnmet { directive, reason } if directive.is_empty() => {
+                write!(f, "the studio's directives were not applied: {reason}")?
+            }
+            ReportKind::DirectiveUnmet { directive, reason } => write!(
+                f,
+                "the studio's directive \"{directive}\" was not applied: {reason}"
+            )?,
         }
         if let Some(component) = &self.component {
             write!(f, " (component {component}")?;

@@ -37,7 +37,7 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::saving::{GameLevel, GameSave, SaveTicket};
-use khora_data::scene::{GameToOpen, NoStamps, SaveFile, SaveSection};
+use khora_data::scene::{GameToOpen, NoLevels, NoStamps, SaveFile, SaveSection};
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::ZoneState;
@@ -295,7 +295,7 @@ impl Play {
     fn saved(&mut self) -> SceneFile {
         let own = Some((level_id(), &*self.level.0));
         let loads = self.loads();
-        let saved = loads.save_game(&mut self.world, own, GOAL, &NoStamps);
+        let saved = loads.save_game(&mut self.world, own, GOAL, &NoLevels, &NoStamps);
         let (save, left_out) = saved.unwrap_or_else(|error| panic!("the game saves: {error}"));
         assert_eq!(left_out, []);
         save
@@ -317,7 +317,12 @@ impl Play {
             goal: GOAL,
         };
         let saves = self.saves();
-        saves.file(&mut self.world, save, Arc::new(NoStamps))
+        saves.file(
+            &mut self.world,
+            save,
+            Arc::new(NoLevels),
+            Arc::new(NoStamps),
+        )
     }
 
     /// Writes the save filed as `ticket`, and returns its file.

@@ -83,12 +83,6 @@ pub(in crate::scene) fn path_today(
     registration: &ComponentRegistration,
     path: &LeafPath,
 ) -> LeafPath {
-    struct Nobody;
-    impl ReferenceWriter for Nobody {
-        fn write_entity(&mut self, _: EntityId) -> EntityRef {
-            EntityRef::Outside
-        }
-    }
     let is_current = |name: &str| {
         let mut fields = registration.shape.fields().iter();
         fields.any(|field| field.name == name)
@@ -98,16 +92,25 @@ pub(in crate::scene) fn path_today(
         [LeafStep::Field(name)] if is_current(name) => return path.clone(),
         _ => {}
     }
-    let mut world = World::new();
-    let entity = world.spawn(Name::default());
-    let default = (registration.create_default)(&mut world, entity).ok();
-    let default =
-        default.and_then(|()| component_to_record(registration, &world, entity, &mut Nobody));
-    let today = default.and_then(|default| today_of(Some(registration), path, &default.ok()?));
-    match today {
+    let today = default_of(registration);
+    match today.and_then(|default| today_of(Some(registration), path, &default)) {
         Some(Today::At { path, .. }) => path,
         _ => path.clone(),
     }
+}
+
+/// Returns the default of the component `registration` describes; `None` when it has none.
+pub(in crate::scene) fn default_of(registration: &ComponentRegistration) -> Option<Record> {
+    struct Nobody;
+    impl ReferenceWriter for Nobody {
+        fn write_entity(&mut self, _: EntityId) -> EntityRef {
+            EntityRef::Outside
+        }
+    }
+    let mut world = World::new();
+    let entity = world.spawn(Name::default());
+    (registration.create_default)(&mut world, entity).ok()?;
+    component_to_record(registration, &world, entity, &mut Nobody)?.ok()
 }
 
 /// Returns whether `step` goes on from `path` in `component`.

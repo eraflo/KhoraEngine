@@ -27,7 +27,7 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::saving::{GameLevel, GameSave, GameSaveRequest, GameSaving, SaveTicket};
-use khora_data::scene::{NoStamps, SleepSweep, ZoneSheetRequest};
+use khora_data::scene::{NoLevels, NoStamps, SleepSweep, ZoneSheetRequest};
 use khora_lanes::loading::{SaveInputs, SaveOutputs, SaveWork, LOADING};
 
 use super::{asset, paced, run, rush, script, Filed};
@@ -90,6 +90,7 @@ fn requests(tickets: impl IntoIterator<Item = u64>) -> Vec<GameSaveRequest> {
             photo: Arc::clone(&photo),
             zones: Default::default(),
             stamps: Arc::new(NoStamps),
+            levels: Arc::new(NoLevels),
         })
         .collect()
 }

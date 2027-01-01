@@ -39,7 +39,7 @@ pub use leaf_path::{LeafPath, LeafStep};
 pub use leaves::steps_to_leaf;
 pub(super) use leaves::{bare, carries_a_rule, leaf_mut, walk};
 pub(super) use merging::Merging;
-pub(super) use names_today::path_today;
+pub(super) use names_today::{default_of, path_today};
 pub(super) use reading::unknown;
 pub use redeclared::Redeclared;
 pub use removed_components::RemovedComponents;

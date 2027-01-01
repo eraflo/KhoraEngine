@@ -582,7 +582,14 @@ impl GameWorld {
         goal: SerializationGoal,
     ) -> Result<(SceneFile, Vec<ReportEntry>), SerializationServiceError> {
         let (loads, stamps) = (Arc::clone(self.loads()), self.stamps());
-        loads.save_game(&mut self.world, Some((level, base)), goal, &*stamps)
+        let levels = self.levels_read();
+        loads.save_game(
+            &mut self.world,
+            Some((level, base)),
+            goal,
+            &*levels,
+            &*stamps,
+        )
     }
 
     /// Files `save` of this world as it is now, to be written off the frame.
@@ -592,12 +599,12 @@ impl GameWorld {
     /// filed before it is written replaces it. A world no engine runs writes it at once.
     /// See the book: concepts/saves.md, "Saving while the game runs".
     pub fn file_save_game(&mut self, save: GameSave) -> SaveTicket {
-        let stamps = self.stamps();
+        let (levels, stamps) = (self.levels_read(), self.stamps());
         if let Some(saves) = &self.saves {
-            return saves.file(&mut self.world, save, stamps);
+            return saves.file(&mut self.world, save, levels, stamps);
         }
         // No engine runs this world, so nothing would write it off the frame.
-        let ticket = self.saved_here.file(&mut self.world, save, stamps);
+        let ticket = self.saved_here.file(&mut self.world, save, levels, stamps);
         self.saved_here.finish();
         ticket
     }

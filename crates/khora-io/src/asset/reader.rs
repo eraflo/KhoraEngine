@@ -16,11 +16,11 @@
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
-use khora_core::asset::{AssetMetadata, AssetSource, AssetUUID, CompressionKind};
+use khora_core::asset::{asset_key, AssetMetadata, AssetSource, AssetUUID, CompressionKind};
 
 use super::container::AssetContainer;
 use super::decoder_registry::DecoderRegistry;
@@ -28,8 +28,8 @@ use super::io::AssetIo;
 use super::manifest::PackManifest;
 use super::AssetIndex;
 use crate::trust::{
-    FileKind, LimitExceeded, Limits, QuarantineKey, Refusals, SecurityReason, SecurityRefusal,
-    Trust, TrustLayer,
+    FileKind, LimitExceeded, Limits, ProjectFile, QuarantineKey, Refusals, SecurityReason,
+    SecurityRefusal, Trust, TrustLayer,
 };
 
 /// How many of a file's first bytes its decoder is shown to recognise it.
@@ -140,6 +140,57 @@ impl AssetReader {
             ));
         }
         self.read(uuid, source)
+    }
+
+    /// Returns the bytes of `file`, one of the project's root, `None` when the project has none.
+    ///
+    /// A pack's is the one its build packed, checked against what the build signed. Runs on any
+    /// thread.
+    ///
+    /// # Errors
+    ///
+    /// When it is there and is refused, or cannot be read.
+    pub fn project_file(&self, file: ProjectFile) -> Result<Option<Vec<u8>>> {
+        let key = packed_key(file);
+        let Some(packed) = self.index.external_file(&key) else {
+            return self.io.load_project_file(file);
+        };
+        let recorded = self.manifest.as_ref();
+        let recorded = recorded.and_then(|manifest| manifest.external_file(&key));
+        let recorded = recorded.map(|record| record.size);
+        let cap = recorded.unwrap_or_else(|| Limits::of(file.kind(), self.trust).max_bytes);
+        let size = packed.uncompressed_size;
+        if size > cap {
+            return Err(self.refuse_packed(&key, SecurityReason::TooLarge { size, cap }));
+        }
+        let read = self.io.load_bytes(&packed.source());
+        let Some(manifest) = &self.manifest else {
+            return read.map(Some);
+        };
+        // Sealed with the index: one that does not load, or is another, was changed since.
+        let verified = read.and_then(|bytes| {
+            manifest.verify_external_file(&key, &bytes)?;
+            Ok(bytes)
+        });
+        match verified {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) => Err(error.context(self.refuse_packed(&key, SecurityReason::Tampered))),
+        }
+    }
+
+    /// Reports the packed file at `key`, no asset, refused for `reason`; returns it as an error.
+    fn refuse_packed(&self, key: &str, reason: SecurityReason) -> anyhow::Error {
+        let refusal = SecurityRefusal {
+            path: PathBuf::from(key),
+            trust: self.trust,
+            layer: TrustLayer::Pack,
+            reason,
+        };
+        let error = anyhow!("{refusal}");
+        if let Some(refusals) = &self.refusals {
+            refusals.refuse(refusal, None);
+        }
+        error
     }
 
     /// Returns the index this reader reads assets through.
@@ -471,6 +522,11 @@ impl AssetReader {
         }
         error
     }
+}
+
+/// Returns the path a pack lists `file`, one of the project's root, at: beside the assets.
+pub(super) fn packed_key(file: ProjectFile) -> String {
+    asset_key(&Path::new("..").join(file.rel_path()))
 }
 
 /// Returns a panic's message, when it carried one.

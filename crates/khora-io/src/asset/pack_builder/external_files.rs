@@ -111,6 +111,32 @@ pub(super) fn external_paths(
     })
 }
 
+/// Returns the bytes of the external file at `path`, or why it is left out of the pack, logged.
+///
+/// # Errors
+///
+/// When it is there, is not refused, and cannot be read.
+pub(super) fn read_external(
+    guard: &FileGuard,
+    path: &str,
+    kind: FileKind,
+) -> Result<Result<Vec<u8>, LeftOutReason>> {
+    match guard.read_as(path, kind) {
+        Ok(raw) => Ok(Ok(raw)),
+        Err(ReadError::Refused(refusal)) => {
+            log::warn!("Pack: the external file '{path}' is not packed: {refusal}");
+            Ok(Err(LeftOutReason::Refused(refusal.reason)))
+        }
+        Err(error) if error.is_missing() => {
+            log::warn!("Pack: the external file '{path}' is not packed: it is missing");
+            Ok(Err(LeftOutReason::Missing))
+        }
+        Err(error) => Err(anyhow!(
+            "Pack: failed to read the external file '{path}': {error}"
+        )),
+    }
+}
+
 /// The external files a pack build reads, and those it leaves out.
 pub(super) struct ExternalFiles {
     /// Each file to pack, sorted, with the cap class it is read under.

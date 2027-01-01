@@ -35,6 +35,8 @@ pub enum ProjectFile {
     GitHead,
     /// `.gitignore`.
     GitIgnore,
+    /// `saves.ron`: what the studio says of the games saved before a patch.
+    SaveDirectives,
 }
 
 impl ProjectFile {
@@ -45,13 +47,14 @@ impl ProjectFile {
             ProjectFile::IdentityRegistry => Path::new(REGISTRY_DIR).join(REGISTRY_FILE),
             ProjectFile::GitHead => Path::new(".git").join("HEAD"),
             ProjectFile::GitIgnore => PathBuf::from(".gitignore"),
+            ProjectFile::SaveDirectives => PathBuf::from("saves.ron"),
         }
     }
 
     /// Returns the cap class the file is read under.
     pub fn kind(self) -> FileKind {
         match self {
-            ProjectFile::Manifest => FileKind::Manifest,
+            ProjectFile::Manifest | ProjectFile::SaveDirectives => FileKind::Manifest,
             ProjectFile::IdentityRegistry => FileKind::Registry,
             ProjectFile::GitHead => FileKind::GitHead,
             ProjectFile::GitIgnore => FileKind::GitIgnore,

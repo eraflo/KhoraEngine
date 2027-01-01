@@ -31,7 +31,7 @@ use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::record::ReportEntry;
 use khora_data::scene::saving::{GameSave, GameSaveRequest, GameSaving, SaveTicket};
-use khora_data::scene::{FrozenStamps, GameToSave, StampRevisions, StampSource};
+use khora_data::scene::{FrozenStamps, GameToSave, LevelSource, StampRevisions, StampSource};
 
 use crate::scene_loads::{revisions_of, SceneLoadHub};
 use crate::serialization::{SerializationService, SerializationServiceError};
@@ -97,13 +97,15 @@ impl GameSaveHub {
 
     /// Files `save` of `world` as it is now, and returns the ticket its outcome is filed under.
     ///
-    /// The world is held as a photo: nothing of it is copied until it is written to.
+    /// The world is held as a photo: nothing of it is copied until it is written to. The
+    /// studio's directives are read from `levels` as it is written.
     /// A save of the same file not started yet ends [`Replaced`](SaveEnd::Replaced).
     /// One filed while eight files wait fails at once.
     pub fn file(
         &self,
         world: &mut World,
         save: GameSave,
+        levels: Arc<dyn LevelSource>,
         stamps: Arc<dyn StampSource + Send + Sync>,
     ) -> SaveTicket {
         let photo = Arc::new(world.photo());
@@ -118,6 +120,7 @@ impl GameSaveHub {
             photo,
             zones,
             stamps,
+            levels,
         };
         let path = &request.save.path;
         let mut waiting = tickets.waiting.iter();
@@ -260,6 +263,7 @@ fn write(request: &GameSaveRequest) -> GameSaveOutcome {
         world: &request.photo,
         level: level.as_ref().map(|level| (level.id, &*level.file)),
         zones: &request.zones,
+        levels: &*request.levels,
     };
     let (file, left_out) = SerializationService::write_game(game, *goal, &*request.stamps)?;
     write_save(path, &file)?;

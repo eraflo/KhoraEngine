@@ -121,6 +121,7 @@ the **project root**, under a cap of its own kind:
 | File | Trusted | Restricted, imported |
 |---|---|---|
 | `project.json` | 1 MiB | 256 KiB |
+| `saves.ron`, [what the studio says of old saves](./saves.md#what-a-studio-says-of-old-saves) | 1 MiB | 256 KiB |
 | `.khora/asset-registry.ron`, the identity registry | 64 MiB | 16 MiB |
 | `.git/HEAD` | 4 KiB | 4 KiB |
 | `.gitignore` | 1 MiB | 256 KiB |
@@ -231,7 +232,9 @@ game checks the signature, then the pack's index against the manifest, and every
 asset it loads against its hash. A pack whose index or manifest changed after
 it was built is refused, and the game does not start; an asset whose bytes
 changed, compressed or not, is refused, reported with the run's other problems,
-and fails its own load; so does a container whose external file changed.
+and fails its own load; so does a container whose external file changed. The
+project's `saves.ron` is packed and sealed in the same way: one changed is refused, and
+games load without it.
 
 A packed game's scripts are compiled from its pack, each read with the same
 checks and limits as any asset: a script whose bytes changed is refused and

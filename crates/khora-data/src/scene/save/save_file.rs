@@ -26,7 +26,7 @@ use crate::scene::file::{check_save_format, encoding_of, file_with};
 use crate::scene::{Away, SceneFileReadError};
 
 /// The encoding a saved game's file names in its header.
-pub const SAVE_ENCODING_ID: &str = "KH_SAVE_V2";
+pub const SAVE_ENCODING_ID: &str = "KH_SAVE_V3";
 
 /// The size of the digest of a part, in bytes.
 const DIGEST: usize = blake3::OUT_LEN;
@@ -89,6 +89,8 @@ pub struct SaveFile {
     pub waiting: Vec<PersistentId>,
     /// What the game keeps outside its world, each section by its name, as it was written.
     pub sections: BTreeMap<String, Vec<u8>>,
+    /// The names of the studio's directives it needs no more.
+    pub directives: BTreeSet<String>,
     sheets: BTreeMap<SheetKey, SceneFile>,
 }
 
@@ -118,6 +120,7 @@ impl SaveFile {
             away: Vec::new(),
             waiting: index.waiting,
             sections: BTreeMap::new(),
+            directives: index.directives,
             sheets: BTreeMap::new(),
         };
         let mut next = |len| {
@@ -201,6 +204,7 @@ impl SaveFile {
             met: self.met.clone(),
             away: self.away.iter().map(|away| AwayPlace::of(away)).collect(),
             waiting: self.waiting.clone(),
+            directives: self.directives.clone(),
             sheets,
             sections,
         };
@@ -218,6 +222,12 @@ impl SaveFile {
     /// Has the sheet `key` names be `sheet`, in the place of the one it had.
     pub fn set_sheet(&mut self, key: SheetKey, sheet: SceneFile) {
         self.sheets.insert(key, sheet);
+    }
+
+    /// Has the game know `zone` no more, nor its sheet.
+    pub(in crate::scene) fn remove_zone(&mut self, zone: ZoneId) {
+        self.zones.retain(|saved| saved.zone != zone);
+        self.sheets.remove(&SheetKey::Zone(zone));
     }
 
     /// Returns whether each zone is listed once, and has its sheet as the game does, with none
@@ -248,6 +258,7 @@ struct Index {
     /// In the order of their numbers.
     away: Vec<AwayPlace>,
     waiting: Vec<PersistentId>,
+    directives: BTreeSet<String>,
     /// In the order they follow the index.
     sheets: Vec<SheetPlace>,
     /// In the order they follow the sheets.
@@ -335,6 +346,7 @@ mod tests {
             met: Vec::new(),
             away: Vec::new(),
             waiting: Vec::new(),
+            directives: BTreeSet::new(),
             sheets: vec![SheetPlace {
                 key: SheetKey::Game,
                 len,

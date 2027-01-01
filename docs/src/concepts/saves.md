@@ -446,6 +446,75 @@ A few things follow:
 - A dormant entity destroyed is destroyed. A game that destroys a keeper loses what the player had
   done to what is missing there.
 
+## What a studio says of old saves
+
+The player's value always wins over the level's. Most of the time that is what everyone
+wants. But a studio sometimes ships a patch that must reach the games already saved: a chest
+nobody could lift, a boss that lives in another level now, a new field that should not start
+at zero.
+
+Picture a note pinned to the level: "for those who were here before, forget what you wrote on
+the chest". Each saved game reads the note once, does what it says, and ticks it off.
+
+<figure class="kp-steps">
+<div class="kp-figure-frame">
+
+{{#include ../images/persistence/directives.svg}}
+
+</div>
+<ol class="kp-steps-text">
+<li><strong>Played.</strong> The player makes the chest weigh 180. The save holds it.</li>
+<li><strong>Patched.</strong> The level says 40 now, and the studio's file says to forget the player's weight.</li>
+<li><strong>Loaded.</strong> The save forgets it, and notes the name of what it did. The chest weighs 40.</li>
+<li><strong>Played again.</strong> What the player does from then on is theirs, for good.</li>
+</ol>
+</figure>
+
+The notes are in `saves.ron`, at the root of the project, beside `project.json`. Each is a
+**directive**, with a name nobody else has:
+
+```ron
+[
+    Forget(name: "chest is lighter", level: "scenes/cave.kscene", entity: 0x1f3a, component: "RigidBody", path: "mass"),
+    Moved(name: "the boss goes to the tower", entity: 0x77, from: "scenes/cave.kscene", to: "scenes/tower.kscene"),
+    Default(name: "armour starts at 50", component: "Health", path: "armour", value: 50),
+]
+```
+
+| Directive | What it does to a save |
+|---|---|
+| `Forget` | What the player made of this value goes: the level's own stands. Without a `path`, all of the component, put on or taken off by the player included. If the player carried the entity to another level, it is given back there too |
+| `Moved` | What the save says of the entity is said of the one the new level holds: its wounds, its death, the parts of its stamp, what the player hung from it. Whatever named it names it still |
+| `Default` | Every component a save holds whole, and that was written before this field existed, starts with this value in it |
+
+A level is named by its path under `assets/`, or by its uuid. An entity is named by its id in the
+level's file; a `Forget` also takes the id a load's report gives. A path is written as a report
+writes it: `light_type.Point.range`.
+
+A few things follow:
+
+- They are done in the order of the file, before anything of the save is laid, on every place of
+  the game: a zone left years ago is ready when it opens.
+- **Once.** The save keeps the names of those done, or that had nothing to do. A game started
+  with the patch has them all noted: it was never in need of them. So never use a name again for
+  another directive, and keep the lines of former patches: some player has not loaded since.
+- **All of it or nothing.** One that cannot be done changes nothing, the report says why
+  (`DirectiveUnmet`), and the next load tries again. A name no component or field has is one, so a
+  slip of the pen shows. `Moved` is so when the new level does not hold
+  the entity or the former one still does, when the player already met it in the new one, or
+  when several zones were opened from one of the two levels.
+- **Two moves in a row.** The boss goes to the tower in one patch, to the keep in the next: keep both
+  lines. A save older than both goes through the tower to the keep, even once the tower is no more, and
+  a `Forget` written between the two applies on the way. If the second move cannot be done, neither is.
+- **A tie does not cross two levels.** The player had hung a lamp of the cave on the boss, and the boss
+  goes: the lamp is again where the cave has it, and the report says so.
+- Each value changed is an entry of the report, `Directed`, with the directive's name.
+- **A player never loses a save to a mistake in the file.** If it cannot be read, the game loads
+  without it, and says so. Build Game refuses to ship such a file.
+- A shipped game has the file [sealed in its pack](./trust.md#signed-packs).
+
+A field renamed needs none of this: [`formerly`](./serialization.md) follows it.
+
 ## A sheet over a level
 
 `Sheet` (`khora_data::scene::sheet`) is the sheet as a value: records in, records out, no
@@ -652,6 +721,25 @@ An entity counts in *A* only while a sheet of the game draws it, so the dead tak
 
 *One place.* Loading *S* over unchanged levels gives a world equal to the one saved on every value,
 zone and reference, by the first law applied to each place.
+
+*Directives.* Let *d*<sub>1</sub> … *d*<sub>n</sub> be the file's, each a partial function on saves, and *K* the names the save
+*S* notes. The load reads, for *i* from 1 to *n*,
+
+> (*S*, *K*) ← (*d*<sub>i</sub>(*S*), *K* ∪ {*i*}) if *i* ∉ *K* and *d*<sub>i</sub> is defined on *S*, else (*S*, *K*).
+
+1. *Once.* A name enters *K* with its effect and never leaves it, and every save writes *K*. So over the
+   whole life of a game each *d*<sub>i</sub> is applied at most once, whatever the number of loads.
+2. *Whole or not at all.* *d*<sub>i</sub> works on a copy, which takes the place of *S* only when it ends well: where it is
+   not defined, neither *S* nor *K* moved.
+3. *Forgetting is never having done.* Let *S* = *W* ⊖ *L* and let *S*′ be *S* without the trait (*e*, *p*). For any
+   level *L*′, *S*′ ⊕ *L*′ and *S* ⊕ *L*′ agree but at (*e*, *p*), where the first has the value of *L*′: a
+   trait the sheet does not hold is the level's, by the definition of ⊕. ∎
+4. *Moving keeps who is who.* `Moved` renames by an injective map *m*, from the ids of the entity and of all that
+   hangs from it to those it has in its new level, and refuses when the sheet there speaks of one of them. So
+   no two entities are given one id, and every reference to *e* becomes one to *m*(*e*).
+
+*Cost.* None for a save that notes every name: no sheet is read for it. Otherwise each sheet is read once, whatever *n*, and
+only those that changed are written again.
 
 ## What a save keeps that a scene never does
 

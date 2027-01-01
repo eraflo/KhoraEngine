@@ -335,7 +335,7 @@ stamps)` → `prepare_game`, a **three-way merge** with the scene *as it is now*
 refuses another level's save (`OtherLevel`). A value only the session holds over a level's: no trace in the sheet
 (`Sheet::leave_in_place`), the level's comes back, `NotSaved`.
 
-A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V2`: an index, one sheet per place and one part per `Away`, each a `SceneFile`
+A game's **file** (`save/{save_file,written_sheet,writing,opening}.rs`) is a container, `KH_SAVE_V3`: an index, one sheet per place and one part per `Away`, each a `SceneFile`
 with its digest, and there is no one-sheet form. `write_game(GameToSave { world, level: Option, zones: &GameZones })` takes each open zone out of a copy
 of the photo (`WorldPhoto::to_world`, columns shared) and writes its sheet as a close would (`zone/sheet.rs` `write_zone`), copies the sheets of the zones left, and
 writes what remains as the game's own. Each sheet notes what it was written over (`SaveRecord::over`, `save/ground.rs`: a digest of the level's file and of every
@@ -344,6 +344,12 @@ stamp it or its imprints link to); a load that finds another, or catches up one 
 sleeps, `Prepared::commit` lands each part in its zone. References across parts are by identity: a sheet's `names` say who bore each name. Io:
 `ZoneHub::note_game` holds a read game's zones under its ticket, `SceneLoadHub::replace` lands. `SceneLoadHub::{save_game, load_game}` do both at the call;
 `SerializationService::{save_game, load_game}` are for a game with no zone, and refuse one that has.
+
+What a studio says of saves older than a patch is `<project>/saves.ron` (`scene/directives/`: `Directives::parse`; `Forget`, `Moved`, `Default`). `direct`
+applies them to the `SaveFile` once, in `prepare_save_with`, before any sheet is laid, zones left included; each works on a clone (`Draft`) and
+changes nothing when it fails (`DirectiveUnmet`). `SaveFile::directives` notes the names done; `GameZones::directives` carries them, `None` for a game
+started with this build, whose save notes every name of the file. A sheet changed loses its `over`. Read through `LevelSource::{directives, level_named}`
+(`AssetLevels`: `AssetReader::project_file`, packed at `../saves.ron` and sealed).
 
 What a game keeps outside its world is a **section** (`save/sections/`, `register_save_section!(T, "name")`): the runtime's `Arc<RwLock<T>>`, in
 the save's index after the sheets, msgpack by field name. `SaveSections` (held by `ZoneHub`) takes the values with the zones (`now`), reads a save's

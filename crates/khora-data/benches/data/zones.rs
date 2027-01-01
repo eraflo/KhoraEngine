@@ -296,6 +296,7 @@ fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
         world: &world.photo(),
         level: own,
         zones: &zones,
+        levels: &khora_data::scene::NoLevels,
     };
     let (save, _) = write_game(game, &CompactEncoding, &NoStamps).expect("saves");
     (save, OneLevel(level, file))
