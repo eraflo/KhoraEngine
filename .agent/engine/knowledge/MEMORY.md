@@ -47,6 +47,9 @@ Deep history lives in git and `docs/plans/`.
 ## Latest work (2027-01-02) — the cleanup pass: one path instead of copies
 - **A load is prepared one way** (`LoadCatalog` and a hold); stale, it adds nothing (`NotLoaded`) and the hub prepares it again.
 - **Work filed by ticket** has one board (`khora-io/src/tickets.rs`); what a prepare read travels with its load (`ReadLoad`).
+- **Speed**: a query finds its columns once per page (`ecs/query/cursor.rs`, `cells.rs`; `Cells`, `Seat`, `TickCell`); a new
+  `World` shares the build's registrations; a record's names are shared (`RecordName`, never a `String` per field); a
+  collapse reads each stamp once (`scene/stamp/compared.rs`).
 - An agent is held once (`HeldAgent`), the arbiter's problem built once per round, the decision journal serialised from its real types.
 
 ## Latest work (2027-01-01) — the cleanup pass: duplicates removed

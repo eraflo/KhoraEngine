@@ -16,6 +16,7 @@
 
 use std::any::TypeId;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::OnceLock;
 
 use khora_core::ecs::entity::EntityId;
 
@@ -60,6 +61,7 @@ pub use runtime::{RegisterError, RowError, RuntimeComponentDecl};
 pub use spawn_error::SpawnError;
 pub use zoning::detached_zone::DetachedZone;
 pub(crate) use zoning::sleepers::Sleepers;
+pub use zoning::zone_photo::ZonePhoto;
 
 /// Source of process-unique [`World::instance_id`] values.
 static WORLD_INSTANCE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -181,15 +183,33 @@ impl World {
     /// Two worlds of the same seed number their entities alike, in the order
     /// they are asked: for a replay, or a test.
     pub fn with_identity_seed(seed: u64) -> Self {
+        // What the build registers is the same for every world: it is read once.
+        static BLANK: OnceLock<(ComponentRegistry, clock::WorldClock)> = OnceLock::new();
+        let (registry, clock) = BLANK.get_or_init(|| {
+            let blank = Self::registered();
+            (blank.storage.registry, blank.clock)
+        });
         let mut world = Self::holding(
             Shared::new(EntityStore::new()),
-            StorageManager::new(ComponentRegistry::default()),
+            StorageManager::new(registry.photo()),
             identities::identity::IdentityCell::seeded(seed),
-            clock::WorldClock::default(),
+            clock.clone(),
         );
         // The entity a reference to nothing names exists from the start: a
         // load prepared off the frame names it without touching the world.
         world.nowhere();
+        world
+    }
+
+    /// Returns a world that knows every component and observer the build registers, and holds
+    /// nothing else.
+    fn registered() -> Self {
+        let mut world = Self::holding(
+            Shared::new(EntityStore::new()),
+            StorageManager::new(ComponentRegistry::default()),
+            identities::identity::IdentityCell::seeded(0),
+            clock::WorldClock::default(),
+        );
         // Every key a registration watches is observed from the first frame.
         for reg in inventory::iter::<crate::ecs::DataSystemRegistration> {
             for key in reg.observes {
@@ -210,7 +230,6 @@ impl World {
         for reg in inventory::iter::<crate::ecs::ComponentDomainRegistration> {
             (reg.register)(&mut world);
         }
-
         world
     }
 

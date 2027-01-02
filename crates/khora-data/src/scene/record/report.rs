@@ -187,7 +187,10 @@ pub fn resolve<T: Serialize + DeserializeOwned>(
     // save used for them, so an entity keying a map still finds its entry.
     let canonical = to_record(&value, &mut recalled)?;
     let mut entries = Vec::new();
-    walk(&tree, 0, record, &canonical, &Path::Root, &mut entries);
+    // Written again as it was, a value has nothing to report but what the reader noted.
+    if tree.is_noted() || *record != canonical {
+        walk(&tree, 0, record, &canonical, &Path::Root, &mut entries);
+    }
     Ok((value, entries))
 }
 
@@ -348,7 +351,7 @@ fn walk(
                     "" => path.text(),
                     inside => join(&path.text(), inside),
                 },
-                ..reported.clone()
+                ..(**reported).clone()
             }),
         }
     }

@@ -16,6 +16,7 @@
 
 use super::digest::Digest;
 use super::value::{Record, VariantPayload};
+use crate::scene::record::RecordName;
 
 /// Returns whether two values are the same value, floats by their bits.
 ///
@@ -25,7 +26,7 @@ pub(crate) fn same(a: &Record, b: &Record) -> bool {
     fn all(a: &[Record], b: &[Record]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
     }
-    fn named(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
+    fn named(a: &[(RecordName, Record)], b: &[(RecordName, Record)]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|((x, a), (y, b))| x == y && same(a, b))
     }
     match (a, b) {

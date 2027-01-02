@@ -14,145 +14,49 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use crate::ecs::{
-    entity::EntityMetadata,
-    pages::page::{AnyVec, ComponentPage, PageIndex},
-    Component, ComponentKey, Mut, SemanticDomain, Tick, World,
-};
+use crate::ecs::{entity::EntityMetadata, pages::page::ComponentPage, Component, Tick, World};
 use std::any::TypeId;
 
+mod cells;
 mod changed;
 mod columns;
+mod components;
+mod cursor;
 mod fetch_context;
-mod native_row_plan;
 mod read;
+mod seat;
 mod walk;
 mod without;
 mod write;
 
+pub(crate) use cells::{Cells, HeldRows, WritableCells};
 pub use changed::Changed;
 pub use columns::Soa;
 pub use fetch_context::FetchContext;
 pub(crate) use fetch_context::Writable;
-pub(crate) use native_row_plan::NativeRowPlan;
 pub use read::Query;
+pub(crate) use seat::Seat;
 pub use walk::QueryMode;
 pub(crate) use walk::QueryWalk;
 pub use without::Without;
 pub use write::QueryMut;
 
-/// What a query term panics with when a component's hooks left its column short.
-const NO_VALUE: &str = "a column holds one value per entity of its page";
-
-/// Returns whether a query skips `row` of page `page_id`, as dead.
-///
-/// A page no migration left a row in holds live rows only: nothing to look up.
-#[inline]
-fn is_dead_row(world: &World, page_id: u32, row: usize) -> bool {
-    let page = &world.storage.pages[page_id as usize];
-    let dead = || !world.is_live_row(page.entities[row], page_id, row);
-    debug_assert!(
-        page.has_orphans || !dead(),
-        "row {row} of page {page_id} is dead, and the page is not marked for compaction"
-    );
-    page.has_orphans && dead()
-}
-
-/// Returns `entity`'s metadata, or `None` if it is dead, even with its index recycled.
-#[inline]
-fn live_metadata(world: &World, entity: EntityId) -> Option<&EntityMetadata> {
-    world
-        .entities
-        .get(entity.index as usize)
-        .filter(|(slot, _)| slot.generation == entity.generation)
-        .and_then(|(_, meta)| meta.as_ref())
-}
-
-/// Returns the live location of `entity`'s row in `T`'s domain.
-///
-/// `None` if the entity is dead, `T` is unregistered, or it has no row there.
-#[inline]
-fn live_location<T: 'static>(world: &World, entity: EntityId) -> Option<PageIndex> {
-    let domain = world.storage.registry.get_domain(TypeId::of::<T>())?;
-    live_metadata(world, entity)?.locations.get(domain)
-}
-
-/// Returns `true` if the live `entity` holds any of `filters`' types, each in its domain's row.
-///
-/// The per-row half of a Native `Without` filter outside the driver domain
-/// (see [`NativeRowPlan::foreign_without`]), which page exclusion cannot see.
-fn has_foreign_excluded(
-    world: &World,
-    entity: EntityId,
-    filters: &[(SemanticDomain, TypeId)],
-) -> bool {
-    let Some(meta) = live_metadata(world, entity) else {
-        return false;
-    };
-    filters.iter().any(|(domain, type_id)| {
-        meta.locations.get(*domain).is_some_and(|loc| {
-            world.storage.pages[loc.page_id as usize]
-                .holds(ComponentKey::Rust(*type_id), loc.row_index as usize)
-        })
-    })
-}
-
-/// Returns whether row `row` passes a term that requires `T`, on a page that matches it.
-///
-/// Every row does, unless `T` is a marker: then the row says. Decided at compile
-/// time, so a term over data costs nothing.
-#[inline]
-fn row_has<T: Component>(page: &ComponentPage, row: usize) -> bool {
-    size_of::<T>() != 0 || page.holds_marker(ComponentKey::of::<T>(), row)
-}
-
-/// Returns where row `row`'s `T` is in `page`, as [`ComponentPage::cell`] does.
-///
-/// Whether `T` is a marker is settled at compile time: data goes straight to its column.
-#[inline]
-fn cell_of<T: Component>(page: &ComponentPage, row: usize) -> Option<(&dyn AnyVec, usize)> {
-    let key = ComponentKey::of::<T>();
-    if size_of::<T>() != 0 {
-        return Some((&**page.columns.get(&key)?, row));
-    }
-    page.cell(key, row)
-}
-
-/// Returns row `row`'s `T` in `page`, `None` if it has none.
-///
-/// Checked: a column's length is the work of the component's own hooks, safe
-/// code no caller can vouch for.
-#[inline]
-pub(crate) fn value_in<T: Component>(page: &ComponentPage, row: usize) -> Option<&T> {
-    let (values, at) = cell_of::<T>(page, row)?;
-    values.as_any().downcast_ref::<Vec<T>>()?.get(at)
-}
-
-/// Returns the pointer to row `row`'s `T` in `page`, `None` if it has none.
-///
-/// # Safety
-///
-/// No other reference to that value may be live.
-#[inline]
-unsafe fn value_ptr_in<T: Component>(page: &mut ComponentPage, row: usize) -> Option<*mut T> {
-    let key = ComponentKey::of::<T>();
-    let (vec, at) = if size_of::<T>() != 0 {
-        let column = page.columns.get_mut(&key)?;
-        (column.as_any_mut().downcast_mut::<Vec<T>>()?, row)
-    } else {
-        let (values, at) = page.cell_mut(key, row)?;
-        (values.as_any_mut().downcast_mut::<Vec<T>>()?, at)
-    };
-    // SAFETY: the caller's contract.
-    unsafe { column_item(vec, at) }
-}
-
 /// A term of a `World` query: a component reference, `EntityId`, a filter, or a tuple of terms.
 ///
+/// What a term needs of a page is found once, when the query comes to it, then used for each row.
 /// See the book: concepts/ecs.md, "Queries and SoA versus AoSoA".
 pub trait WorldQuery {
     /// The item the query yields, such as `(&'a Position, Mut<'a, Velocity>)`.
     type Item<'a>;
+
+    /// What tells which rows of one page pass.
+    type Filter: Copy;
+
+    /// Where the items of one page are.
+    type Columns: Copy;
+
+    /// Where the term finds its component of each entity, for a query that joins.
+    type Join;
 
     /// Returns the sorted components a matching page must hold.
     fn type_ids() -> Vec<TypeId>;
@@ -193,286 +97,68 @@ pub trait WorldQuery {
         true
     }
 
-    /// Returns whether row `row` of `page` passes this query's filters, judged from the page alone.
+    /// Returns what tells which rows of `page` pass, judged from the page alone.
+    fn filter(page: &ComponentPage, since: Tick) -> Self::Filter;
+
+    /// Returns whether row `row` of the page `filter` is of passes this query's filters.
     ///
     /// Asked of a Native iteration's live driver rows only; elsewhere
-    /// `fetch_from_world` judges.
-    fn row_passes(_page: &ComponentPage, _row: usize, _since: Tick) -> bool {
+    /// [`admits`](Self::admits) judges.
+    ///
+    /// # Safety
+    ///
+    /// The page `filter` is of is valid, and no row of it moved since.
+    unsafe fn row_passes(filter: &Self::Filter, row: usize) -> bool;
+
+    /// Returns where the items of `page` are; a writable term makes its column the page's own.
+    ///
+    /// # Safety
+    ///
+    /// `page` is a page of `ctx`'s world, writable if a term writes, and matches the query.
+    unsafe fn columns(page: *mut ComponentPage, ctx: &FetchContext<'_>) -> Self::Columns;
+
+    /// Returns the item of row `row` of the page `columns` is of, which passed the filters.
+    ///
+    /// # Safety
+    ///
+    /// The world of `columns` is borrowed for `'a`, exclusively if a term writes, no row of the
+    /// page moved since, and each row is fetched once.
+    unsafe fn fetch<'a>(columns: &Self::Columns, row: usize, tick: Tick) -> Self::Item<'a>;
+
+    /// Returns what a query over `world` joins each entity with.
+    fn joining(world: &World) -> Self::Join;
+
+    /// Returns whether the filter keeps the live entity `metadata` is of.
+    ///
+    /// Every term is asked before any is joined: one that writes touches no entity a filter
+    /// leaves out.
+    ///
+    /// # Safety
+    ///
+    /// As [`join`](Self::join)'s.
+    #[inline]
+    unsafe fn admits(
+        _join: &mut Self::Join,
+        _metadata: &EntityMetadata,
+        _ctx: &FetchContext<'_>,
+    ) -> bool {
         true
     }
 
-    /// Fetches the query's item from row `row_index` of a page, with `ctx` (see [`FetchContext`]).
+    /// Returns the item of the live `entity`, its component found through `metadata`.
+    ///
+    /// `None` when the entity does not hold it. A filter has judged in [`admits`](Self::admits).
     ///
     /// # Safety
     ///
-    /// The caller (the query iterator) guarantees that:
-    /// 1. The page pointed to by `page_ptr` is valid and matches the query's signature.
-    /// 2. `row_index` is a valid index within the page's columns.
-    /// 3. Aliasing rules are not violated (e.g., no two `&mut T` to the same data).
-    unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        ctx: FetchContext<'_>,
-    ) -> Self::Item<'a>;
-
-    /// Fetches the query's item directly from the world for a specific entity;
-    /// a write through a writable item carries the world's current tick.
-    ///
-    /// # Safety
-    /// Caller must ensure `world` is valid and no aliasing rules are violated.
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        _ctx: FetchContext<'_>,
+    /// `ctx` is of a world borrowed for `'a`, exclusively if a term writes; `join` was made for
+    /// it, `metadata` is the entity's there, and each entity is joined once.
+    unsafe fn join<'a>(
+        join: &mut Self::Join,
+        entity: EntityId,
+        metadata: &EntityMetadata,
+        ctx: &FetchContext<'_>,
     ) -> Option<Self::Item<'a>>;
-}
-
-impl<T: Component> WorldQuery for &T {
-    type Item<'a> = &'a T;
-
-    fn type_ids() -> Vec<TypeId> {
-        vec![TypeId::of::<T>()]
-    }
-
-    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
-        row_has::<T>(page, row)
-    }
-
-    /// Fetches a reference to the component `T` from the specified row.
-    ///
-    /// # Safety
-    /// The caller MUST guarantee that the page contains a column for component `T`
-    /// and that `row_index` is in bounds.
-    unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        _ctx: FetchContext<'_>,
-    ) -> Self::Item<'a> {
-        // SAFETY: the caller guarantees `page_ptr` points to a valid page.
-        let page = unsafe { &*page_ptr };
-        value_in::<T>(page, row_index).expect(NO_VALUE)
-    }
-
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        _ctx: FetchContext<'_>,
-    ) -> Option<Self::Item<'a>> {
-        // SAFETY: the caller guarantees `world` is valid.
-        let world = unsafe { &*world };
-        let location = live_location::<T>(world, entity_id)?;
-        let page = &world.storage.pages[location.page_id as usize];
-        value_in::<T>(page, location.row_index as usize)
-    }
-}
-
-impl<T: Component> WorldQuery for &mut T {
-    type Item<'a> = Mut<'a, T>;
-
-    fn type_ids() -> Vec<TypeId> {
-        vec![TypeId::of::<T>()]
-    }
-
-    fn mutable_type_ids() -> Vec<TypeId> {
-        vec![TypeId::of::<T>()]
-    }
-
-    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
-        row_has::<T>(page, row)
-    }
-
-    /// Fetches writable access to the component `T` at the specified row: a
-    /// guard that stamps the row on its first write.
-    ///
-    /// # Safety
-    /// The caller MUST guarantee that:
-    /// 1. The page contains a column for component `T`.
-    /// 2. `row_index` is in bounds.
-    /// 3. No other mutable reference to this specific component exists at the same time.
-    ///    The query engine must enforce this.
-    /// 4. `page_ptr` keeps write permission over the page for `'a` — it is
-    ///    taken from the page buffer, not cast from a reference to one page —
-    ///    and no reference to the page's ticks is live while an item is.
-    unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        ctx: FetchContext<'_>,
-    ) -> Self::Item<'a> {
-        // The cast to a mutable pointer holds only because the query engine
-        // guarantees no other access to the row.
-        let page_ptr = page_ptr as *mut ComponentPage;
-        // SAFETY: the caller guarantees `page_ptr` is valid and keeps write
-        // permission over the page for `'a`.
-        let page = unsafe { &mut *page_ptr };
-        // SAFETY: the caller guarantees no other reference to this item.
-        let value = unsafe { value_ptr_in::<T>(page, row_index) }.expect(NO_VALUE);
-        let key = ComponentKey::of::<T>();
-        let (observed, epoch) = ctx.writable(key);
-        // SAFETY: `value` and `page_ptr` point into the same live page, and the
-        // caller guarantees no other reference to this item exists.
-        unsafe { Mut::in_page(value, page_ptr, key, observed, epoch, row_index, ctx.tick) }
-    }
-
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        ctx: FetchContext<'_>,
-    ) -> Option<Self::Item<'a>> {
-        // SAFETY: the caller guarantees `world` is valid.
-        let location = live_location::<T>(unsafe { &*world }, entity_id)?;
-        let key = ComponentKey::of::<T>();
-        let (tick, (observed, epoch)) = (ctx.tick, ctx.writable(key));
-        // SAFETY: the caller keeps write permission over the world, and no
-        // reference to the page is live.
-        let page = unsafe { page_of_world(world, location.page_id) }?;
-        let row = location.row_index as usize;
-        // SAFETY: `page` points into the world's page buffer, checked in
-        // bounds; the caller guarantees no other reference to this item.
-        let value = unsafe { value_ptr_in::<T>(&mut *page, row) }?;
-        // SAFETY: `value` and `page` point into the same live page.
-        Some(unsafe { Mut::in_page(value, page, key, observed, epoch, row, tick) })
-    }
-}
-
-impl<T: Component> WorldQuery for Option<&T> {
-    type Item<'a> = Option<&'a T>;
-
-    fn type_ids() -> Vec<TypeId> {
-        // An optional term does not narrow which pages match.
-        Vec::new()
-    }
-
-    fn optional_type_ids() -> Vec<TypeId> {
-        vec![TypeId::of::<T>()]
-    }
-
-    unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        _ctx: FetchContext<'_>,
-    ) -> Self::Item<'a> {
-        // SAFETY: the caller guarantees `page_ptr` points to a valid page.
-        let page = unsafe { &*page_ptr };
-        value_in::<T>(page, row_index)
-    }
-
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        _ctx: FetchContext<'_>,
-    ) -> Option<Self::Item<'a>> {
-        // SAFETY: the caller guarantees `world` is valid.
-        let world = unsafe { &*world };
-        // A dead entity fails the join; a live one lacking `T` — no row in
-        // `T`'s domain, or no `T` column in that row's page — yields `Some(None)`.
-        live_metadata(world, entity_id)?;
-        let Some(location) = live_location::<T>(world, entity_id) else {
-            return Some(None);
-        };
-
-        let page = &world.storage.pages[location.page_id as usize];
-        Some(value_in::<T>(page, location.row_index as usize))
-    }
-}
-
-impl<T: Component> WorldQuery for Option<&mut T> {
-    type Item<'a> = Option<Mut<'a, T>>;
-
-    fn type_ids() -> Vec<TypeId> {
-        Vec::new()
-    }
-
-    fn optional_type_ids() -> Vec<TypeId> {
-        vec![TypeId::of::<T>()]
-    }
-
-    fn mutable_type_ids() -> Vec<TypeId> {
-        vec![TypeId::of::<T>()]
-    }
-
-    /// # Safety
-    /// As `&mut T`'s, the column aside: the page may lack it.
-    unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        ctx: FetchContext<'_>,
-    ) -> Self::Item<'a> {
-        let page_ptr = page_ptr as *mut ComponentPage;
-        // SAFETY: the caller guarantees `page_ptr` is valid and keeps write
-        // permission over the page for `'a`.
-        let page = unsafe { &mut *page_ptr };
-        let key = ComponentKey::of::<T>();
-        // SAFETY: the caller guarantees no other reference to this item.
-        let value = unsafe { value_ptr_in::<T>(page, row_index) }?;
-        let (observed, epoch) = ctx.writable(key);
-        // SAFETY: `value` and `page_ptr` point into the same live page.
-        Some(unsafe { Mut::in_page(value, page_ptr, key, observed, epoch, row_index, ctx.tick) })
-    }
-
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        ctx: FetchContext<'_>,
-    ) -> Option<Self::Item<'a>> {
-        // Same contract as `Option<&T>`: a dead entity fails the join, a live
-        // one lacking `T` yields `Some(None)`.
-        // SAFETY: the caller guarantees `world` is valid.
-        let world_ref = unsafe { &*world };
-        live_metadata(world_ref, entity_id)?;
-        let Some(location) = live_location::<T>(world_ref, entity_id) else {
-            return Some(None);
-        };
-        let key = ComponentKey::of::<T>();
-        let (tick, (observed, epoch)) = (ctx.tick, ctx.writable(key));
-        // SAFETY: the caller keeps write permission over the world, and no
-        // reference to the page is live.
-        let Some(page) = (unsafe { page_of_world(world, location.page_id) }) else {
-            return Some(None);
-        };
-        let row = location.row_index as usize;
-        // SAFETY: `page` points into the world's page buffer, checked in
-        // bounds; the caller guarantees no other reference to this item.
-        let value = unsafe { value_ptr_in::<T>(&mut *page, row) };
-        Some(
-            value
-                // SAFETY: `value` and `page` point into the same live page.
-                .map(|value| unsafe { Mut::in_page(value, page, key, observed, epoch, row, tick) }),
-        )
-    }
-}
-
-/// Returns the page `page_id` of `world`, through the page buffer's pointer.
-///
-/// Never `&mut world.storage.pages[page_id]`: a pointer cast from a reference
-/// to one page is invalidated by the next reference made to it, and the
-/// guards an earlier fetch handed out note their writes through theirs.
-///
-/// # Safety
-///
-/// `world` keeps write permission over the world, and no reference to the
-/// page is live.
-unsafe fn page_of_world(world: *const World, page_id: u32) -> Option<*mut ComponentPage> {
-    // SAFETY: the caller keeps write permission over the world.
-    let world = unsafe { &mut *(world as *mut World) };
-    let pages = &mut world.storage.pages;
-    // SAFETY: `page_id` is in bounds, checked here.
-    ((page_id as usize) < pages.len()).then(|| unsafe { pages.as_mut_ptr().add(page_id as usize) })
-}
-
-/// Returns the pointer to item `row` of `vec`, through the buffer's pointer.
-///
-/// Never `vec.get_mut(row)`: that reborrows the whole column as `&mut [T]`,
-/// which invalidates every item an earlier fetch handed out from the same
-/// column — items a query's caller may still hold.
-///
-/// # Safety
-///
-/// No other reference to item `row` may be live.
-unsafe fn column_item<T>(vec: &mut Vec<T>, row: usize) -> Option<*mut T> {
-    // `row` is in bounds, checked here, and the caller guarantees no other
-    // reference to that item is live; the pointer reaches that item alone.
-    // SAFETY: `row` is in bounds, checked here.
-    (row < vec.len()).then(|| unsafe { vec.as_mut_ptr().add(row) })
 }
 
 // A tuple of terms, up to twelve.
@@ -480,6 +166,9 @@ macro_rules! impl_query_tuple {
     ($($Q:ident),*) => {
         impl<$($Q: WorldQuery),*> WorldQuery for ($($Q,)*) {
             type Item<'a> = ($($Q::Item<'a>,)*);
+            type Filter = ($($Q::Filter,)*);
+            type Columns = ($($Q::Columns,)*);
+            type Join = ($($Q::Join,)*);
 
             fn type_ids() -> Vec<TypeId> {
                 let mut ids = Vec::new();
@@ -523,26 +212,62 @@ macro_rules! impl_query_tuple {
                 $($Q::page_passes(page, since))&&*
             }
 
-            fn row_passes(page: &ComponentPage, row: usize, since: Tick) -> bool {
-                $($Q::row_passes(page, row, since))&&*
+            fn filter(page: &ComponentPage, since: Tick) -> Self::Filter {
+                ($($Q::filter(page, since),)*)
             }
 
+            #[inline]
+            #[allow(non_snake_case)]
+            unsafe fn row_passes(filter: &Self::Filter, row: usize) -> bool {
+                let ($($Q,)*) = filter;
+                // SAFETY: each term's contract is the tuple's, which the caller upholds.
+                true $(&& unsafe { $Q::row_passes($Q, row) })*
+            }
+
+            unsafe fn columns(page: *mut ComponentPage, ctx: &FetchContext<'_>) -> Self::Columns {
+                // SAFETY: each term's contract is the tuple's, which the caller upholds.
+                ($(unsafe { $Q::columns(page, ctx) },)*)
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
             unsafe fn fetch<'a>(
-                page_ptr: *const ComponentPage,
-                row_index: usize,
-                ctx: FetchContext<'_>,
+                columns: &Self::Columns,
+                row: usize,
+                tick: Tick,
             ) -> Self::Item<'a> {
+                let ($($Q,)*) = columns;
                 // SAFETY: each term's contract is the tuple's, which the caller upholds.
-                ($(unsafe { $Q::fetch(page_ptr, row_index, ctx) },)*)
+                ($(unsafe { $Q::fetch($Q, row, tick) },)*)
             }
 
-            unsafe fn fetch_from_world<'a>(
-                world: *const World,
-                entity_id: EntityId,
-                ctx: FetchContext<'_>,
-            ) -> Option<Self::Item<'a>> {
+            fn joining(world: &World) -> Self::Join {
+                ($($Q::joining(world),)*)
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            unsafe fn admits(
+                join: &mut Self::Join,
+                metadata: &EntityMetadata,
+                ctx: &FetchContext<'_>,
+            ) -> bool {
+                let ($($Q,)*) = join;
                 // SAFETY: each term's contract is the tuple's, which the caller upholds.
-                Some(($(unsafe { $Q::fetch_from_world(world, entity_id, ctx) }?,)*))
+                true $(&& unsafe { $Q::admits($Q, metadata, ctx) })*
+            }
+
+            #[inline]
+            #[allow(non_snake_case)]
+            unsafe fn join<'a>(
+                join: &mut Self::Join,
+                entity: EntityId,
+                metadata: &EntityMetadata,
+                ctx: &FetchContext<'_>,
+            ) -> Option<Self::Item<'a>> {
+                let ($($Q,)*) = join;
+                // SAFETY: each term's contract is the tuple's, which the caller upholds.
+                Some(($(unsafe { $Q::join($Q, entity, metadata, ctx) }?,)*))
             }
         }
     };
@@ -582,7 +307,7 @@ impl_query_tuple!(Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12);
 /// # Safety
 ///
 /// Implement only for a query whose items give read access alone, and whose
-/// `fetch` and `fetch_from_world` never write through the pointer they get.
+/// `fetch` and `join` never write through the pointer they get.
 ///
 /// ```
 /// # use khora_data::ecs::{Transform, World};
@@ -636,31 +361,3 @@ impl_read_only_tuple!(Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9);
 impl_read_only_tuple!(Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10);
 impl_read_only_tuple!(Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11);
 impl_read_only_tuple!(Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12);
-
-// The entity id, read from the page's own entity list.
-impl WorldQuery for EntityId {
-    type Item<'a> = EntityId;
-
-    fn type_ids() -> Vec<TypeId> {
-        Vec::new()
-    }
-
-    unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        _ctx: FetchContext<'_>,
-    ) -> Self::Item<'a> {
-        // SAFETY: the caller guarantees `page_ptr` points to a valid page.
-        let page = unsafe { &*page_ptr };
-        // SAFETY: the caller guarantees `row_index` is in bounds.
-        unsafe { *page.entities.get_unchecked(row_index) }
-    }
-
-    unsafe fn fetch_from_world<'a>(
-        _world: *const World,
-        entity_id: EntityId,
-        _ctx: FetchContext<'_>,
-    ) -> Option<Self::Item<'a>> {
-        Some(entity_id)
-    }
-}

@@ -175,7 +175,7 @@ fn moved_tree(world: &World) -> f32 {
 fn hanging(hung: &[(u64, u64)]) -> SceneRecord {
     let entities: Vec<PersistentId> = hung.iter().map(|(one, _)| id(*one)).collect();
     let parent = |(_, above): &(u64, u64)| Record::Newtype {
-        name: "SerializableParent".to_owned(),
+        name: "SerializableParent".into(),
         value: Box::new(Record::Entity(EntityRef::Id(id(*above)))),
     };
     SceneRecord {

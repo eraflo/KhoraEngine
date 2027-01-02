@@ -111,7 +111,7 @@ fn read_outlines(
             bearers: input.ids()?,
             traveller: match input.byte()? {
                 0 => None,
-                1 => Some(reader.name(input.symbol(reader.symbols)?)?),
+                1 => Some(reader.text(input.symbol(reader.symbols)?)?),
                 other => {
                     let message = format!("{other} where a save says if an imprint travels");
                     return Err(error(message));

@@ -304,7 +304,8 @@ outside a column.
 page and the key, never the `World` that filled it, and a component has the same
 key in every world. A column is found in constant time whatever the page's width:
 the key is already a hash, and the page's map keeps it as one (`KeyHasher`)
-instead of hashing it again on every row a query visits.
+instead of hashing it again. A query finds its columns once per page, then reads the
+rows one after the other without looking anything up.
 
 **The vtable.** The registry holds one `ComponentVTable` per component: its key,
 its one short name (what scenes, the editor and scripts call it), its domain, its
@@ -581,7 +582,9 @@ holding one, and tests a bit per row. A spawn writes one row per domain of its b
 about a sixth more than in one, and every later change of the entity is cheaper for
 it, moving one domain's components only. An entity's row in a domain is one read of
 a fixed table; a column lookup is one hash-map probe on a key that is already a
-hash. Setting up a query visits the pages of its rarest component in each domain it
+hash. A query of *k* terms makes *k* lookups on each page it enters, none per row: *r* rows
+on *q* pages cost O(*r* + *k*·*q*). Joined with another domain, a term looks its
+column up again only when the entity's page there is not the one it read last. Setting up a query visits the pages of its rarest component in each domain it
 names. Taking a zone out costs one step per entity, plus a copy of each of its rows on a shared
 page: fewer than *T* per signature once at rest. The rows on its own pages are not
 touched. Maintenance does at most 10 page compactions per frame, so a burst of *N*

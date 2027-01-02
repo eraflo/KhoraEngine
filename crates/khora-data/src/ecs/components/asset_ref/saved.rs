@@ -194,8 +194,8 @@ where
         AssetRef::Local(source) => (local_variant::<A>(), source.to_payload(references)?),
     };
     Ok(Record::Variant {
-        enum_name: name.to_owned(),
-        variant: variant.to_owned(),
+        enum_name: name.into(),
+        variant: variant.into(),
         payload,
     })
 }

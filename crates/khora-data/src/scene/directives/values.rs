@@ -14,13 +14,13 @@
 
 //! Where a value is in a component, by the path a report writes, and what stands there.
 
-use crate::scene::record::{Record, VariantPayload};
+use crate::scene::record::{Record, RecordName, VariantPayload};
 
 /// What stands at a path.
 pub(super) enum Held<'r> {
     Value(&'r mut Record),
     /// The fields a variant holds by name: they are no value of their own.
-    Fields(&'r mut Vec<(String, Record)>),
+    Fields(&'r mut Vec<(RecordName, Record)>),
 }
 
 /// Returns the steps of `path`, as a report writes it.
@@ -79,7 +79,7 @@ pub(super) fn add_field(value: &mut Record, path: &[&str], given: Record) -> boo
     };
     let mut holder = match held_at(value, holder) {
         Some(Held::Fields(fields)) => {
-            fields.push(((*name).to_owned(), given));
+            fields.push(((*name).into(), given));
             return true;
         }
         Some(Held::Value(holder)) => holder,
@@ -89,14 +89,14 @@ pub(super) fn add_field(value: &mut Record, path: &[&str], given: Record) -> boo
         holder = inner;
     }
     match holder {
-        Record::Struct { fields, .. } => fields.push(((*name).to_owned(), given)),
+        Record::Struct { fields, .. } => fields.push(((*name).into(), given)),
         Record::Map(entries) => entries.push((Record::Str((*name).to_owned()), given)),
         _ => return false,
     }
     true
 }
 
-fn field<'r>(fields: &'r mut [(String, Record)], name: &str) -> Option<&'r mut Record> {
+fn field<'r>(fields: &'r mut [(RecordName, Record)], name: &str) -> Option<&'r mut Record> {
     let mut fields = fields.iter_mut();
     fields
         .find(|(field, _)| field == name)

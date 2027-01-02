@@ -22,7 +22,7 @@ use khora_core::ecs::PersistentId;
 
 use super::super::apply::LoadFailure;
 use super::super::reconcile::Slots;
-use super::super::record::{EntityRef, Record, VariantPayload};
+use super::super::record::{EntityRef, Record, RecordName, VariantPayload};
 use super::super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::super::sheet::{ChildOrder, Digest, Placed, RemovedComponents, Sheet, TraitColumn};
 use super::{read_stamp, Stack, StampSource};
@@ -167,7 +167,7 @@ pub(in crate::scene) fn referring(
     to: &impl Fn(PersistentId) -> EntityRef,
 ) -> Record {
     let all = |items: &[Record]| items.iter().map(|item| referring(item, to)).collect();
-    let named = |fields: &[(String, Record)]| {
+    let named = |fields: &[(RecordName, Record)]| {
         fields
             .iter()
             .map(|(name, value)| (name.clone(), referring(value, to)))

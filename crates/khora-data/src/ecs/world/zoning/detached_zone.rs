@@ -14,7 +14,7 @@
 
 //! The entities of a zone, out of the world they were taken from.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
@@ -23,26 +23,14 @@ use khora_core::ecs::{PersistentId, ZoneId};
 use khora_core::sync::LockExt;
 
 use super::sleepers::Sleepers;
+use super::zone_photo::{Origin, ZonePhoto};
 use crate::ecs::bitset::DomainBitset;
 use crate::ecs::domain_locations::DomainLocations;
-use crate::ecs::entity_store::EntityStore;
 use crate::ecs::pages::page::PageIndex;
 use crate::ecs::pages::page_group::PageGroup;
-use crate::ecs::pages::storage::StorageManager;
-use crate::ecs::shared::Shared;
-use crate::ecs::world::clock::WorldClock;
-use crate::ecs::world::identities::identity::IdentityCell;
 use crate::ecs::world::row_moves::row_copy::RowWriter;
 use crate::ecs::world::{World, WorldPhoto};
-use crate::ecs::{ComponentPage, ComponentRegistry, LooseRows, SemanticDomain};
-
-/// What a zone keeps of the world it left, as it was then.
-struct Origin {
-    registry: ComponentRegistry,
-    clock: WorldClock,
-    /// What a reference to nothing names there.
-    nowhere: Option<EntityId>,
-}
+use crate::ecs::{ComponentPage, LooseRows};
 
 /// All a zone held when it was taken out of its world, to be read, put back in, or forgotten.
 ///
@@ -86,33 +74,30 @@ impl DetachedZone {
         self.sleepers.clone()
     }
 
+    /// Returns what it holds, for any thread to read.
+    ///
+    /// No value is copied: the photo shares the columns of this zone.
+    pub fn photo(&self) -> ZonePhoto {
+        let mut loose = self.loose.lock_recovered();
+        let pages = loose.pages.iter_mut();
+        ZonePhoto {
+            zone: self.zone,
+            people: self.people.clone(),
+            pages: pages.map(|(id, page)| (*id, page.photo())).collect(),
+            rows: loose.rows.clone(),
+            origin: Origin {
+                registry: self.origin.registry.photo(),
+                clock: self.origin.clock.clone(),
+                nowhere: self.origin.nowhere,
+            },
+        }
+    }
+
     /// Returns a world of its entities alone, under the ids they had, for any thread to read.
     ///
     /// No value is copied: the world shares the columns of this zone.
     pub fn to_world(&self) -> WorldPhoto {
-        let origin = &self.origin;
-        let mut storage = StorageManager::new(origin.registry.photo());
-        let mut placed = HashMap::new();
-        let mut loose = self.loose.lock_recovered();
-        for (page_id, page) in &mut loose.pages {
-            placed.insert(*page_id, (storage.put_page(page.photo()), 0));
-        }
-        let mut living = Vec::with_capacity(loose.rows.len());
-        for (entity, rows) in &loose.rows {
-            let rows = rows.moved(|page_id| placed[&page_id]);
-            for (domain, _) in rows.iter() {
-                storage.domain_bitsets[domain.index()].set(entity.index);
-            }
-            living.push((*entity, rows));
-        }
-        let mut identity = IdentityCell::seeded(0);
-        identity.get_mut().bind_all(&self.people);
-        let entities = EntityStore::holding(self.zone, living, origin.nowhere);
-        let clock = origin.clock.clone();
-        let mut world = World::holding(Shared::new(entities), storage, identity, clock);
-        world.domain_epochs = [origin.clock.tick.0; SemanticDomain::COUNT];
-        world.nowhere = origin.nowhere;
-        WorldPhoto(world)
+        self.photo().to_world()
     }
 }
 

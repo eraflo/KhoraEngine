@@ -21,7 +21,7 @@
 //! says so.
 
 use khora_data::ecs::{Camera, ProjectionType, World};
-use khora_data::scene::record::{Record, ReportEntry, ReportKind, VariantPayload};
+use khora_data::scene::record::{Record, RecordName, ReportEntry, ReportKind, VariantPayload};
 
 use super::*;
 
@@ -36,7 +36,7 @@ fn world_with(camera: Camera) -> (World, PersistentId) {
 }
 
 /// The fields of the `Camera` record `record` holds for `id`, to add to.
-fn camera_fields(record: &mut SceneRecord, id: PersistentId) -> &mut Vec<(String, Record)> {
+fn camera_fields(record: &mut SceneRecord, id: PersistentId) -> &mut Vec<(RecordName, Record)> {
     let value = value_mut(record, id, "Camera");
     match value {
         Record::Struct { fields, .. } => fields,

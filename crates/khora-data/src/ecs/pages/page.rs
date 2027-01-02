@@ -17,6 +17,7 @@ use std::collections::hash_map::ValuesMut;
 use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::columns::marker_column::MarkerColumn;
+use crate::ecs::columns::tick_cell::TickCell;
 use crate::ecs::component_types::component_key::{KeyMap, KeySet};
 use crate::ecs::pages::page_group::PageGroup;
 use crate::ecs::pages::zone_rows::ZoneRows;
@@ -322,7 +323,7 @@ impl ComponentPage {
 
     /// Returns the ticks of the column `key`, `None` when the page holds no such column.
     pub fn column_ticks(&self, key: ComponentKey) -> Option<&ColumnTicks> {
-        self.ticks.get(&key)
+        self.ticks.get(&key).map(|ticks| &**ticks)
     }
 
     /// Returns whether row `row` holds component `key`.
@@ -413,7 +414,7 @@ impl ComponentPage {
 }
 
 /// A page's column ticks, by key, hashed like its columns.
-pub(crate) type TickMap = KeyMap<ColumnTicks>;
+pub(crate) type TickMap = KeyMap<TickCell>;
 
 /// The removal of one row's values from the columns and markers not reached yet, finished
 /// even when unwinding.

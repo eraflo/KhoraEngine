@@ -21,10 +21,12 @@ use criterion::{criterion_group, Criterion};
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::math::Vec3;
-use khora_data::ecs::{GlobalTransform, Name, Transform, World};
-use khora_data::scene::capture_world;
-use khora_data::scene::save::capture_save;
-use khora_data::scene::NoStamps;
+use khora_core::script::{ErgonType, ScriptValue};
+use khora_data::ecs::{
+    ComponentProvenance, FieldKind, GlobalTransform, Name, PackedField, PackedLayout,
+    RuntimeComponentDecl, SemanticDomain, Transform, World,
+};
+use khora_data::scene::{capture_save, capture_world, compose, NoStamps};
 
 use super::sized;
 
@@ -116,4 +118,56 @@ fn off_the_frame(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, on_the_frame, off_the_frame);
+/// Returns a level whose one entity holds a grid of `side` rows, each cell counted from `first`.
+fn grid_level(side: usize) -> (World, impl Fn(&mut World, i64)) {
+    let ty = ErgonType::Array(Box::new(ErgonType::Array(Box::new(ErgonType::Int))));
+    let field = PackedField {
+        name: "cells".to_owned(),
+        kind: FieldKind::of(&ty),
+        default: ScriptValue::Array(Vec::new()),
+    };
+    let mut world = World::new();
+    world
+        .register_runtime_component(RuntimeComponentDecl {
+            name: "Grid".to_owned(),
+            domain: SemanticDomain::Script,
+            provenance: ComponentProvenance::Authored,
+            resumable: false,
+            layout: PackedLayout::typed(vec![field], vec![ty]).expect("a valid layout"),
+        })
+        .expect("the name is free");
+    let key = world.components().key_named("Grid").expect("declared");
+    let entity = world.spawn(Transform::identity());
+    world
+        .add_runtime_component(entity, key, &ScriptValue::Struct([].into()))
+        .expect("the entity holds none");
+    let fill = move |world: &mut World, first: i64| {
+        let row = |row: usize| (0..side).map(move |cell| first + (row * side + cell) as i64);
+        let rows =
+            (0..side).map(|index| ScriptValue::Array(row(index).map(ScriptValue::Int).collect()));
+        let cells = ScriptValue::Array(rows.collect());
+        let mut grid = world.row_mut(entity, key).expect("it holds one");
+        grid.set_field(0, &cells).expect("the cells fit");
+    };
+    (world, fill)
+}
+
+/// A save opened over its level, both having rewritten every row of one list of lists.
+fn over_an_edited_level(c: &mut Criterion) {
+    let mut group = c.benchmark_group("Game save, over an edited level");
+    group.sample_size(10);
+    group.bench_function("a grid of 256 by 256 both rewrote", |b| {
+        let (mut world, fill) = grid_level(sized(256));
+        let mut level = |first| {
+            fill(&mut world, first);
+            capture_world(&world).expect("captures")
+        };
+        let (was, today) = (level(0), level(1_000_000));
+        fill(&mut world, 2_000_000);
+        let save = capture_save(&world, AssetUUID::new(), &was, &NoStamps).expect("saves");
+        b.iter(|| compose(&today, &save, &NoStamps).expect("composes"))
+    });
+    group.finish();
+}
+
+criterion_group!(benches, on_the_frame, off_the_frame, over_an_edited_level);

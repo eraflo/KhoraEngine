@@ -16,7 +16,7 @@
 
 use super::leaf_path::LeafPath;
 use super::rules::Rules;
-use crate::scene::record::Record;
+use crate::scene::record::{Record, RecordName};
 
 /// Returns whether the leaf at `path` of a component merged by `rules` moved
 /// by no more than its field tolerates.
@@ -54,7 +54,7 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
     (a - b).abs() <= tolerance
 }
 
-fn rotation(fields: &[(String, Record)]) -> Option<[f64; 4]> {
+fn rotation(fields: &[(RecordName, Record)]) -> Option<[f64; 4]> {
     let number = |index: usize| match fields.get(index) {
         Some((_, Record::F32(value))) => Some(f64::from(*value)),
         _ => None,

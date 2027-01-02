@@ -200,7 +200,7 @@ pub(super) fn conform(record: &mut SceneRecord, to: &[DeclaredRecord]) {
                 let value = at.map(|at| held.swap_remove(at).1);
                 let value = value.and_then(|value| fitted(&layout, slot, &value, ty));
                 let value = value.map_or_else(|| defaults[slot].clone(), |(value, _)| value);
-                fields.push((field.name.clone(), value));
+                fields.push((field.name.clone().into(), value));
             }
         }
     }
@@ -275,13 +275,14 @@ impl<'d> Reading<'d> {
     /// One that is no list of fields, or holds what is no value, stays as it is: the load
     /// of it says so.
     fn cell(&self, entity: PersistentId, cell: &Record, report: &mut Vec<ReportEntry>) -> Record {
-        let fields: Vec<(&String, &Record)> = match cell {
-            Record::Struct { fields, .. } => {
-                fields.iter().map(|(name, value)| (name, value)).collect()
-            }
+        let fields: Vec<(&str, &Record)> = match cell {
+            Record::Struct { fields, .. } => fields
+                .iter()
+                .map(|(name, value)| (name.as_str(), value))
+                .collect(),
             Record::Map(entries) => {
                 let named = entries.iter().map(|(name, value)| match name {
-                    Record::Str(name) => Some((name, value)),
+                    Record::Str(name) => Some((name.as_str(), value)),
                     _ => None,
                 });
                 match named.collect::<Option<_>>() {
@@ -297,13 +298,13 @@ impl<'d> Reading<'d> {
             report.extend(adapted.map(|kind| ReportEntry {
                 entity: Some(entity),
                 component: Some(self.declared.name.clone()),
-                path: name.clone(),
+                path: name.to_owned(),
                 kind,
             }));
-            (name.clone(), value)
+            (name.into(), value)
         });
         Record::Struct {
-            name: self.declared.name.clone(),
+            name: self.declared.name.clone().into(),
             fields: fields.collect(),
         }
     }

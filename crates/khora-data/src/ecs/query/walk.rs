@@ -14,7 +14,6 @@
 
 //! The `QueryWalk`: what one run of a query iterates, decided when it starts.
 
-use super::NativeRowPlan;
 use crate::ecs::{DomainBitset, SemanticDomain};
 
 /// How a query iterates: within one domain, across domains, or over entities.
@@ -40,8 +39,10 @@ pub(crate) struct QueryWalk {
     pub(crate) pages: Vec<u32>,
     /// The entities present in every domain the query names, for a query over several.
     pub(crate) combined_bitset: Option<DomainBitset>,
-    /// The work each row needs beyond the driver's row.
-    pub(crate) row_plan: NativeRowPlan,
+    /// Whether a term finds its component of each entity elsewhere than on the page walked.
+    ///
+    /// Always but for a Native walk whose `Without` and `Option` terms are of its domain too.
+    pub(crate) joins: bool,
 }
 
 impl QueryWalk {
@@ -52,7 +53,7 @@ impl QueryWalk {
             driver_domain: None,
             pages: Vec::new(),
             combined_bitset: None,
-            row_plan: NativeRowPlan::default(),
+            joins: mode != QueryMode::Native,
         }
     }
 }

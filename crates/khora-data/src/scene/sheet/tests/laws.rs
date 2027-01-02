@@ -368,7 +368,7 @@ impl Sides<'_> {
         let fields = |record: &Record| match record {
             // A gauge is one value: its fields are not merged apart.
             Record::Struct { name, fields } if name != "khora.Gauge" => fields.clone(),
-            other => vec![(String::new(), other.clone())],
+            other => vec![(Default::default(), other.clone())],
         };
         let sides = [was, held, today, merged].map(fields);
         for (index, (field, merged)) in sides[3].iter().enumerate() {

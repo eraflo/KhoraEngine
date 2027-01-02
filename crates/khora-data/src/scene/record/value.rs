@@ -17,6 +17,8 @@
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 
+use super::RecordName;
+
 /// A value in serde's data model, names included.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
@@ -55,35 +57,35 @@ pub enum Record {
     /// A struct with no fields.
     UnitStruct {
         /// Its serde name.
-        name: String,
+        name: RecordName,
     },
     /// A struct with named fields.
     Struct {
         /// Its serde name.
-        name: String,
+        name: RecordName,
         /// Its fields, by name, in the order they were written.
-        fields: Vec<(String, Record)>,
+        fields: Vec<(RecordName, Record)>,
     },
     /// A tuple struct with more than one field.
     TupleStruct {
         /// Its serde name.
-        name: String,
+        name: RecordName,
         /// Its fields, by position.
         fields: Vec<Record>,
     },
     /// A tuple struct with exactly one field.
     Newtype {
         /// Its serde name.
-        name: String,
+        name: RecordName,
         /// The wrapped value.
         value: Box<Record>,
     },
     /// An enum variant.
     Variant {
         /// The enum's serde name.
-        enum_name: String,
+        enum_name: RecordName,
         /// The variant's name.
-        variant: String,
+        variant: RecordName,
         /// What the variant carries.
         payload: VariantPayload,
     },
@@ -103,7 +105,7 @@ pub enum VariantPayload {
     /// Several values: `A(x, y)`.
     Tuple(Vec<Record>),
     /// Named fields: `A { x, y }`.
-    Struct(Vec<(String, Record)>),
+    Struct(Vec<(RecordName, Record)>),
 }
 
 /// An entity, as a save refers to it.

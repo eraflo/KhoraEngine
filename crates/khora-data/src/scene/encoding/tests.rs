@@ -43,10 +43,10 @@ fn every_encoding() -> [(&'static str, &'static dyn SceneEncoding); 3] {
 /// A struct record named `name` with `fields`, in the order given.
 fn structure(name: &str, fields: Vec<(&str, Record)>) -> Record {
     Record::Struct {
-        name: name.to_owned(),
+        name: name.into(),
         fields: fields
             .into_iter()
-            .map(|(field, value)| (field.to_owned(), value))
+            .map(|(field, value)| (field.into(), value))
             .collect(),
     }
 }
@@ -54,8 +54,8 @@ fn structure(name: &str, fields: Vec<(&str, Record)>) -> Record {
 /// An enum variant record.
 fn variant(enum_name: &str, name: &str, payload: VariantPayload) -> Record {
     Record::Variant {
-        enum_name: enum_name.to_owned(),
-        variant: name.to_owned(),
+        enum_name: enum_name.into(),
+        variant: name.into(),
         payload,
     }
 }

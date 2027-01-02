@@ -283,7 +283,7 @@ fn scanned(scan: fn(&World, &mut Vec<NamedAsset>), world: &World) -> HashSet<Nam
 fn made_in(record: &mut Record) -> bool {
     match record {
         Record::Variant { variant, .. } if variant == "Asset" => {
-            *variant = "Made".to_owned();
+            *variant = "Made".into();
             true
         }
         Record::Variant {

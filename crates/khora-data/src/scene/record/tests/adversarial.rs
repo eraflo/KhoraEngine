@@ -94,7 +94,7 @@ fn a_dropped_field_inside_a_map_keyed_by_entity_is_reported() {
     let Record::Struct { fields, .. } = &mut entries[0].1 else {
         panic!("a slot writes as a struct");
     };
-    fields.push(("legacy".to_owned(), Record::U64(3)));
+    fields.push(("legacy".into(), Record::U64(3)));
 
     let (value, entries) =
         resolve::<HashMap<EntityId, Slot>>(&record, &mut table).expect("resolves");

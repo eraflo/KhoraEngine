@@ -49,7 +49,7 @@ pub(super) enum Event {
     /// A struct read from a sequence: its fields by position.
     Positional,
     /// What reading an asset reference's local source adapted, at a path within the reference.
-    Reported(ReportEntry),
+    Reported(Box<ReportEntry>),
 }
 
 /// Where the reader notes what it does.

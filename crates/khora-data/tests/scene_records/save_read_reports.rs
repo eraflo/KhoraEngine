@@ -112,7 +112,7 @@ fn cell_fields<'r>(
     match value_mut(record, entity, component) {
         Record::Struct { fields, .. } => fields
             .iter_mut()
-            .map(|(name, value)| (name.clone(), value))
+            .map(|(name, value)| (name.to_string(), value))
             .collect(),
         Record::Map(entries) => entries
             .iter_mut()
@@ -352,7 +352,7 @@ fn written_before_the_rename(
                 .iter_mut()
                 .find(|(name, _)| name == from)
                 .unwrap_or_else(|| panic!("the `{component}` cell has no `{from}`"));
-            field.0 = to.to_owned();
+            field.0 = to.into();
         }
         other => panic!("the `{component}` cell is not a struct: {other:?}"),
     }

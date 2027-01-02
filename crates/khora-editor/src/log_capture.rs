@@ -27,7 +27,7 @@ const NOISY_TARGETS: &[&str] = &["naga", "wgpu_core", "wgpu_hal"];
 /// A `log::Log` implementation that stores entries in a shared buffer
 /// and also writes to stderr.
 pub struct EditorLogCapture {
-    entries: Arc<Mutex<Vec<LogEntry>>>,
+    entries: Arc<Mutex<Vec<Arc<LogEntry>>>>,
 }
 
 impl EditorLogCapture {
@@ -35,7 +35,7 @@ impl EditorLogCapture {
     ///
     /// Returns the logger and a handle to the shared entry buffer.
     /// The handle should be used by the editor state to read log entries.
-    pub fn new() -> (Self, Arc<Mutex<Vec<LogEntry>>>) {
+    pub fn new() -> (Self, Arc<Mutex<Vec<Arc<LogEntry>>>>) {
         let entries = Arc::new(Mutex::new(Vec::new()));
         let handle = Arc::clone(&entries);
         (Self { entries }, handle)
@@ -92,7 +92,7 @@ impl log::Log for EditorLogCapture {
                 let drain_count = MAX_LOG_ENTRIES / 4;
                 entries.drain(..drain_count);
             }
-            entries.push(entry);
+            entries.push(Arc::new(entry));
         }
     }
 

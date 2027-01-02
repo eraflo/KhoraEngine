@@ -224,7 +224,7 @@ fn rename_variant_in(sheet: &mut Sheet, from: &str, to: &str) -> usize {
         for value in &mut column.values {
             if let Record::Variant { variant, .. } = value {
                 if variant == from {
-                    *variant = to.to_owned();
+                    *variant = to.into();
                     renamed += 1;
                 }
             }

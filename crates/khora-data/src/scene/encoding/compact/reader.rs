@@ -24,7 +24,7 @@ use khora_core::ecs::PersistentId;
 
 use super::{error, tag, DecodedShape, Input};
 use crate::scene::encoding::EncodingError;
-use crate::scene::record::{EntityRef, Record, VariantPayload, MAX_DEPTH};
+use crate::scene::record::{EntityRef, Record, RecordName, VariantPayload, MAX_DEPTH};
 
 /// How many bytes of names a file may decode into, per byte of file.
 ///
@@ -42,7 +42,7 @@ const ROOM_UP_FRONT: usize = 16;
 
 /// Reads values against a file's symbol and shape tables.
 pub(super) struct Reader<'t> {
-    pub(super) symbols: &'t [String],
+    pub(super) symbols: &'t [RecordName],
     pub(super) shapes: &'t [DecodedShape],
     /// The bytes of names the file may still copy out of the symbol table.
     pub(super) names_left: Cell<usize>,
@@ -50,7 +50,7 @@ pub(super) struct Reader<'t> {
 
 impl<'t> Reader<'t> {
     /// Returns the name `id` stands for, charged to the file's allowance of names.
-    pub(super) fn name(&self, id: usize) -> Result<String, EncodingError> {
+    pub(super) fn name(&self, id: usize) -> Result<RecordName, EncodingError> {
         let name = &self.symbols[id];
         let left = self
             .names_left
@@ -64,6 +64,11 @@ impl<'t> Reader<'t> {
             })?;
         self.names_left.set(left);
         Ok(name.clone())
+    }
+
+    /// Returns [`name`](Self::name) as a text of its own.
+    pub(super) fn text(&self, id: usize) -> Result<String, EncodingError> {
+        self.name(id).map(String::from)
     }
 
     fn shape(&self, input: &mut Input<'_>) -> Result<&'t DecodedShape, EncodingError> {
@@ -243,7 +248,7 @@ impl<'t> Reader<'t> {
 enum Open<'t> {
     Some,
     Newtype {
-        name: String,
+        name: RecordName,
     },
     Seq {
         items: Vec<Record>,
@@ -255,29 +260,29 @@ enum Open<'t> {
         left: usize,
     },
     TupleStruct {
-        name: String,
+        name: RecordName,
         items: Vec<Record>,
         left: usize,
     },
     Struct {
-        name: String,
-        fields: Vec<(String, Record)>,
+        name: RecordName,
+        fields: Vec<(RecordName, Record)>,
         names: &'t [usize],
     },
     VariantNewtype {
-        enum_name: String,
-        variant: String,
+        enum_name: RecordName,
+        variant: RecordName,
     },
     VariantTuple {
-        enum_name: String,
-        variant: String,
+        enum_name: RecordName,
+        variant: RecordName,
         items: Vec<Record>,
         left: usize,
     },
     VariantStruct {
-        enum_name: String,
-        variant: String,
-        fields: Vec<(String, Record)>,
+        enum_name: RecordName,
+        variant: RecordName,
+        fields: Vec<(RecordName, Record)>,
         names: &'t [usize],
     },
 }
@@ -395,7 +400,10 @@ enum Step<'t> {
 
 /// Allocates room for a struct's fields — once the file is known to hold a byte for
 /// each of them.
-fn fields_for(names: &[usize], input: &Input<'_>) -> Result<Vec<(String, Record)>, EncodingError> {
+fn fields_for(
+    names: &[usize],
+    input: &Input<'_>,
+) -> Result<Vec<(RecordName, Record)>, EncodingError> {
     if names.len() > input.left() {
         return Err(error("the file ends early".to_owned()));
     }

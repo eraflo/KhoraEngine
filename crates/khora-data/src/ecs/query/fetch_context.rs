@@ -12,29 +12,37 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `FetchContext`: what a query's items are fetched with.
+//! `FetchContext`: what a query's terms find their components with.
 
-use crate::ecs::{ComponentKey, Tick};
+use crate::ecs::pages::page::ComponentPage;
+use crate::ecs::{ComponentKey, SemanticDomain, Tick, World};
 
-/// What a query's items are fetched with: a write tick, the writable terms, and a `since` tick.
+/// What a query's terms find their components with: the world, its pages and the ticks of the run.
 ///
 /// A write carries the world's [`current_tick`](crate::ecs::World::current_tick);
 /// the [`Changed`](super::Changed) terms compare against `since`.
 #[derive(Debug, Clone, Copy)]
 pub struct FetchContext<'s> {
+    pub(crate) world: *const World,
+    /// The world's page buffer, writable when a term writes.
+    pub(crate) pages: *mut ComponentPage,
+    pub(crate) page_count: usize,
     pub(crate) tick: Tick,
-    pub(crate) writable: &'s [Writable],
     pub(crate) since: Tick,
+    pub(crate) writable: &'s [Writable],
 }
 
 impl FetchContext<'_> {
-    /// Returns the context of a query that writes nothing.
-    pub(crate) fn read_only(tick: Tick, since: Tick) -> Self {
-        FetchContext {
-            tick,
-            writable: &[],
-            since,
-        }
+    /// Returns the page `page_id`, `None` if the world has none of that id.
+    ///
+    /// # Safety
+    ///
+    /// The world this context is of is borrowed.
+    #[inline]
+    pub(crate) unsafe fn page(&self, page_id: u32) -> Option<*mut ComponentPage> {
+        let at = page_id as usize;
+        // SAFETY: `at` is in bounds of the page buffer, checked here.
+        (at < self.page_count).then(|| unsafe { self.pages.add(at) })
     }
 
     /// Returns whether `key` is observed, and its domain's change epoch.
@@ -55,4 +63,22 @@ pub(crate) struct Writable {
     pub(crate) key: ComponentKey,
     pub(crate) observed: bool,
     pub(crate) epoch: *mut u64,
+}
+
+impl Writable {
+    /// Returns what a write to `key`'s component, of `domain`, notes in `world`.
+    ///
+    /// # Safety
+    ///
+    /// `world` is exclusively borrowed for as long as the epoch is written through.
+    pub(crate) unsafe fn of(world: *mut World, key: ComponentKey, domain: SemanticDomain) -> Self {
+        // SAFETY: the caller's contract; the reference ends before the epoch's place is taken.
+        unsafe {
+            Self {
+                key,
+                observed: (*world).is_observed(key),
+                epoch: World::domain_epoch_slot(world, domain),
+            }
+        }
+    }
 }

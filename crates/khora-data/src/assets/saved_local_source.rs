@@ -144,8 +144,8 @@ mod tests {
         // A font reference has only the forms that name an asset.
         let _: Option<AssetRef<Font>> = Some(AssetRef::Asset(AssetUUID::new()));
         let payload = Record::Struct {
-            name: String::new(),
-            fields: vec![("name".to_owned(), Record::Str("Inter".to_owned()))],
+            name: String::new().into(),
+            fields: vec![("name".into(), Record::Str("Inter".to_owned()))],
         };
 
         assert!(

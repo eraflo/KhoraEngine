@@ -19,7 +19,7 @@ use khora_core::asset::AssetKind;
 use super::{Container, Fields, Format, Key, Payload, Schema};
 use crate::scene::component_registration::ComponentRegistration;
 use crate::scene::record::{
-    variant_of, Number, Record, VariantPayload, ASSET_VARIANT, MADE_VARIANT,
+    variant_of, Number, Record, RecordName, VariantPayload, ASSET_VARIANT, MADE_VARIANT,
 };
 use crate::scene::sheet::{carries_a_rule, LeafPath, LeafStep};
 
@@ -149,30 +149,32 @@ impl Typing {
     fn contained(&self, name: &str, container: &Container, value: &Record) -> Record {
         let name = || name.to_owned();
         match (container, value) {
-            (Container::Unit, Record::Unit | Record::None) => Record::UnitStruct { name: name() },
-            (Container::Unit, Record::Map(entries)) if entries.is_empty() => {
-                Record::UnitStruct { name: name() }
-            }
+            (Container::Unit, Record::Unit | Record::None) => Record::UnitStruct {
+                name: name().into(),
+            },
+            (Container::Unit, Record::Map(entries)) if entries.is_empty() => Record::UnitStruct {
+                name: name().into(),
+            },
             (Container::Tuple(held), Record::Newtype { value, .. }) if held.len() == 1 => {
                 Record::Newtype {
-                    name: name(),
+                    name: name().into(),
                     value: Box::new(self.written(&held[0], value)),
                 }
             }
             (Container::Tuple(held), _) if held.len() == 1 => Record::Newtype {
-                name: name(),
+                name: name().into(),
                 value: Box::new(self.written(&held[0], value)),
             },
             (
                 Container::Tuple(formats),
                 Record::Seq(items) | Record::TupleStruct { fields: items, .. },
             ) => Record::TupleStruct {
-                name: name(),
+                name: name().into(),
                 fields: self.each_written(formats, items),
             },
             (Container::Struct(fields), _) => match self.fields_written(fields, value) {
                 Some(fields) => Record::Struct {
-                    name: name(),
+                    name: name().into(),
                     fields,
                 },
                 None => value.clone(),
@@ -181,8 +183,8 @@ impl Typing {
                 self.variant_written(names, payloads, value).map_or_else(
                     || value.clone(),
                     |(variant, payload)| Record::Variant {
-                        enum_name: name(),
-                        variant,
+                        enum_name: name().into(),
+                        variant: variant.into(),
                         payload,
                     },
                 )
@@ -204,11 +206,11 @@ impl Typing {
     }
 
     /// Returns the named fields `value` holds, a struct's or a map's by name.
-    fn fields_written(&self, fields: &Fields, value: &Record) -> Option<Vec<(String, Record)>> {
+    fn fields_written(&self, fields: &Fields, value: &Record) -> Option<Vec<(RecordName, Record)>> {
         let written = |name: &str, held: &Record| {
             let format = field_of(fields, &[], name);
             let held = format.map_or_else(|| held.clone(), |format| self.written(format, held));
-            (name.to_owned(), held)
+            (RecordName::from(name), held)
         };
         match value {
             Record::Struct { fields, .. } => Some(
@@ -336,8 +338,8 @@ fn reference_written(kind: AssetKind, value: &Record) -> Option<Record> {
     let mut registrations = inventory::iter::<ComponentRegistration>.into_iter();
     let registration = registrations.find(is_of_kind)?;
     Some(Record::Variant {
-        enum_name: registration.type_name.to_owned(),
-        variant: variant.to_owned(),
+        enum_name: registration.type_name.into(),
+        variant: variant.into(),
         payload: VariantPayload::Newtype(Box::new(held)),
     })
 }

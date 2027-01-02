@@ -20,7 +20,7 @@ use khora_core::asset::{InlineMaterial, Material};
 
 use super::{LocalSourceRegistration, SavedLocalSource};
 use crate::scene::record::{
-    Record, RecordError, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
+    Record, RecordError, RecordName, ReferenceReader, ReferenceWriter, ReportEntry, VariantPayload,
 };
 use crate::scene::schema::TraceSummary;
 use crate::scene::{
@@ -49,8 +49,11 @@ impl SavedLocalSource<Box<dyn Material>> for InlineMaterial {
     ) -> Result<VariantPayload, RecordError> {
         let (type_name, material) = material_to_record(self.material(), references)?;
         Ok(VariantPayload::Struct(vec![
-            (TYPE_NAME.to_owned(), Record::Str(type_name.to_owned())),
-            (MATERIAL.to_owned(), material),
+            (
+                RecordName::fixed(TYPE_NAME),
+                Record::Str(type_name.to_owned()),
+            ),
+            (RecordName::fixed(MATERIAL), material),
         ]))
     }
 

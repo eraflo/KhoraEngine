@@ -43,7 +43,7 @@ fn forge_made(record: &mut SceneRecord, id: PersistentId) {
 /// Rewrites the mesh reference `reference` to name a mesh made in code.
 fn name_made(reference: &mut Record) {
     match reference {
-        Record::Variant { variant, .. } => *variant = "Made".to_owned(),
+        Record::Variant { variant, .. } => *variant = "Made".into(),
         other => panic!("a mesh reference is recorded as a variant, got {other:?}"),
     }
 }
@@ -140,7 +140,7 @@ fn a_mesh_made_in_code_written_into_a_record_is_dropped_and_reported() {
     let forged_id = src.mark_authored(forged).expect("authored");
     let mut record = capture_world(&src).expect("captures");
     match value_mut(&mut record, forged_id, "AssetRef<Mesh>") {
-        Record::Variant { variant, .. } => *variant = "Made".to_owned(),
+        Record::Variant { variant, .. } => *variant = "Made".into(),
         other => panic!("a mesh reference is recorded as a variant, got {other:?}"),
     }
 
@@ -569,7 +569,7 @@ fn forge_made_script_assets(record: &mut Record) -> usize {
             .iter_mut()
             .map(|(name, value)| match value {
                 Record::Variant { variant, .. } if name == "form" && variant == "Asset" => {
-                    *variant = "Made".to_owned();
+                    *variant = "Made".into();
                     1
                 }
                 other => forge_made_script_assets(other),

@@ -24,6 +24,7 @@
 //! [`LOCAL_RECORD_NAME`] wrapping its record, for the reference to read with
 //! its own codec.
 
+use crate::scene::record::RecordName;
 use khora_core::asset::{AssetKind, AssetUUID};
 
 use crate::assets::LocalSourceRegistration;
@@ -122,7 +123,7 @@ pub(super) fn compact_form(
             }
             None => (
                 Record::Newtype {
-                    name: LOCAL_RECORD_NAME.to_owned(),
+                    name: RecordName::fixed(LOCAL_RECORD_NAME),
                     value: Box::new(carried),
                 },
                 Vec::new(),
@@ -130,8 +131,8 @@ pub(super) fn compact_form(
         },
     };
     let form = Record::Variant {
-        enum_name: String::new(),
-        variant: variant.to_owned(),
+        enum_name: String::new().into(),
+        variant: variant.into(),
         payload: VariantPayload::Newtype(Box::new(held)),
     };
     Ok((form, report))
@@ -142,7 +143,7 @@ fn carried(payload: &VariantPayload) -> Record {
     match payload {
         VariantPayload::Newtype(inner) => (**inner).clone(),
         VariantPayload::Struct(fields) => Record::Struct {
-            name: String::new(),
+            name: String::new().into(),
             fields: fields.clone(),
         },
         VariantPayload::Tuple(items) => Record::Seq(items.clone()),
@@ -177,8 +178,8 @@ mod tests {
     /// `variant` carrying `held`, as a record writer writes it.
     fn written(variant: &str, held: Record) -> Record {
         Record::Variant {
-            enum_name: "AssetRef<Mesh>".to_owned(),
-            variant: variant.to_owned(),
+            enum_name: RecordName::fixed("AssetRef<Mesh>"),
+            variant: variant.into(),
             payload: VariantPayload::Newtype(Box::new(held)),
         }
     }
@@ -218,11 +219,14 @@ mod tests {
     #[test]
     fn a_local_form_is_read_by_its_registration() {
         let procedural = Record::Variant {
-            enum_name: "AssetRef<Mesh>".to_owned(),
-            variant: "Procedural".to_owned(),
+            enum_name: RecordName::fixed("AssetRef<Mesh>"),
+            variant: RecordName::fixed("Procedural"),
             payload: VariantPayload::Struct(vec![
-                ("kind".to_owned(), Record::Str("Cube".to_owned())),
-                ("params".to_owned(), Record::Seq(vec![Record::F32(1.0); 4])),
+                (RecordName::fixed("kind"), Record::Str("Cube".to_owned())),
+                (
+                    RecordName::fixed("params"),
+                    Record::Seq(vec![Record::F32(1.0); 4]),
+                ),
             ]),
         };
         let (form, _) = compact_form(&procedural, MESH, &mut Heard::default())

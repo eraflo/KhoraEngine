@@ -19,6 +19,7 @@
 //! Struct and enum names are not written: the reader matches by field and
 //! variant name.
 
+use crate::scene::record::RecordName;
 use std::fmt;
 
 use khora_core::asset::AssetUUID;
@@ -131,7 +132,7 @@ impl Serialize for Items<'_> {
 }
 
 /// A struct variant's fields, as a map.
-struct Named<'a>(&'a [(String, Record)]);
+struct Named<'a>(&'a [(RecordName, Record)]);
 
 impl Serialize for Named<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

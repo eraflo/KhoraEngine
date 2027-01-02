@@ -66,7 +66,8 @@ part of another; an imprint inside the one detached goes on alone.
 A level may hold a thousand imprints of one stamp. The stamp is laid out and its values
 read a single time, under its own root; each imprint then takes that same result with other
 ids, and its differences go over it. What changes from one imprint to the next is only who
-is who.
+is who. Saving does the same the other way: the stamp is read once, and each imprint is
+compared with it under its own ids.
 
 Written down: let *L(S, r)* be the stamp *S* laid under the root *r*, *s* the stamp's own
 root, and *φ* the renaming that sends *s* to *r*, each other entity from `within(s, i)` to

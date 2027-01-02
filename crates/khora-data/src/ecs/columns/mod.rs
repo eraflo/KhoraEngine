@@ -22,3 +22,6 @@ pub(super) mod mut_guard;
 pub(super) mod page_column;
 pub mod soa;
 pub(super) mod tick;
+pub(super) mod tick_cell;
+
+pub(crate) use mut_guard::ColumnWrites;

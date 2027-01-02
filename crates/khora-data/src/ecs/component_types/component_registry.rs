@@ -16,6 +16,7 @@
 
 use crate::ecs::columns::column_ops::RustColumns;
 use crate::ecs::component_types::component_key::KeyMap;
+use crate::ecs::shared::Shared;
 use crate::ecs::{
     AnyVec, ColumnMap, ColumnOps, Component, ComponentKey, ComponentPage, PageColumn, RegisterError,
 };
@@ -174,8 +175,9 @@ impl std::fmt::Debug for ComponentVTable {
 /// world is built; declared components while it runs.
 #[derive(Debug, Default)]
 pub struct ComponentRegistry {
-    vtables: KeyMap<ComponentVTable>,
-    by_name: HashMap<Arc<str>, ComponentKey>,
+    /// Shared with every world and photo that registered nothing else since.
+    vtables: Shared<KeyMap<ComponentVTable>>,
+    by_name: Shared<HashMap<Arc<str>, ComponentKey>>,
     /// Access-pattern counters, read by layout adaptation.
     access: KeyMap<AccessCounters>,
     /// Moves whenever what a load reads of the registry changes.
@@ -203,7 +205,7 @@ impl ComponentRegistry {
         self.generation
     }
 
-    /// Returns the registry as it is now, for a photo: its counters start again.
+    /// Returns the registry as it is now, for another world: its counters start again.
     pub(crate) fn photo(&self) -> Self {
         let counters = self.access.keys();
         Self {

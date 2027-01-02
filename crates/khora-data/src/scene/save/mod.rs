@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::apply::{prepare_given, readings, LoadFailure, Prepared};
 use super::capture::SaveError;
 use super::component_registration::Kept;
-use super::declared::declarations_of;
+use super::declared::{declarations_of, DeclaredRecord};
 use super::dormant::woken;
 use super::encoding::{encoding_named, EncodingError, SceneEncoding};
 use super::entity_refs::{named_outside, with_named};
@@ -205,35 +205,33 @@ pub(super) fn capture_save_among(
 /// Returns how `now` differs from `below`, two records read among the entities
 /// their values refer to.
 ///
-/// What `left_out` says a capture could not write is no difference.
-pub(super) fn sheet_between(
-    below: &SceneRecord,
-    now: &SceneRecord,
-    left_out: &[ReportEntry],
-) -> Result<Sheet, SaveError> {
-    let mut sheet = sheet_without(below, now, &HashSet::new())?;
-    sheet.leave_in_place(left_out);
-    Ok(sheet)
-}
-
-/// Does [`sheet_between`], everything captured, no one in `now` answering to those of `nobody`.
+/// No one in `now` answers to those of `nobody`.
 pub(super) fn sheet_without(
     below: &SceneRecord,
     now: &SceneRecord,
     nobody: &HashSet<PersistentId>,
 ) -> Result<Sheet, SaveError> {
-    let read = |record: &SceneRecord| {
-        // Read only to compare: what reading it adapted is not reported.
-        as_read(record, with_named(record), Kept::Game, &now.declared)
-            .map(|(read, _)| SceneRecord {
-                entities: record.entities.clone(),
-                ..read
-            })
-            .map_err(|failure| SaveError::Base(failure.message))
-    };
-    let mut sheet = Sheet::between_without(&read(below)?, &read(now)?, nobody);
+    let was = read_to_compare(below, &now.declared)?;
+    let is = read_to_compare(now, &now.declared)?;
+    let mut sheet = Sheet::between_without(&was, &is, nobody);
     sheet.note_redeclared(&below.declared);
     Ok(sheet)
+}
+
+/// Returns `record` as this build reads it under `declared`, among the entities its values
+/// refer to.
+///
+/// Read only to compare: what reading it adapted is not reported.
+pub(super) fn read_to_compare(
+    record: &SceneRecord,
+    declared: &[DeclaredRecord],
+) -> Result<SceneRecord, SaveError> {
+    as_read(record, with_named(record), Kept::Game, declared)
+        .map(|(read, _)| SceneRecord {
+            entities: record.entities.clone(),
+            ..read
+        })
+        .map_err(|failure| SaveError::Base(failure.message))
 }
 
 /// Returns the world `save` describes, laid over `below`, the level as it stands today.

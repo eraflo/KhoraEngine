@@ -508,7 +508,7 @@ fn a_made_material_in_a_file_is_dropped() {
     let forged_id = src.mark_authored(forged).expect("authored");
     let mut record = capture_world(&src).expect("captures");
     match value_mut(&mut record, forged_id, MATERIAL_REF) {
-        Record::Variant { variant, .. } => *variant = "Made".to_owned(),
+        Record::Variant { variant, .. } => *variant = "Made".into(),
         other => panic!("a material reference is recorded as a variant, got {other:?}"),
     }
 
@@ -645,7 +645,7 @@ fn load_reports_keep_their_paths() {
                     let before = fields.len();
                     fields.retain(|(name, _)| name != "specular");
                     assert_eq!(fields.len(), before - 1, "the material saves `specular`");
-                    fields.push(("sparkle".to_owned(), Record::F32(0.5)));
+                    fields.push(("sparkle".into(), Record::F32(0.5)));
                 }
                 other => panic!("an inline material is recorded field by field, got {other:?}"),
             }

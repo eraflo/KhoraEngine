@@ -174,9 +174,9 @@ mod tests {
             )
         };
         let beast = Record::Variant {
-            enum_name: "Form".to_owned(),
-            variant: "Beast".to_owned(),
-            payload: VariantPayload::Struct(vec![("claws".to_owned(), Record::I64(4))]),
+            enum_name: "Form".into(),
+            variant: "Beast".into(),
+            payload: VariantPayload::Struct(vec![("claws".into(), Record::I64(4))]),
         };
         let written = named(vec![("Beast", named(vec![("claws", Record::I64(5))]))]);
         let herd = named(vec![("beasts", Record::Seq(vec![beast, written]))]);

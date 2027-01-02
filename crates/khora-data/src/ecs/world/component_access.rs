@@ -19,8 +19,8 @@ use std::any::TypeId;
 use khora_core::ecs::entity::EntityId;
 
 use super::World;
-use crate::ecs::query::value_in;
-use crate::ecs::{pages::page::PageIndex, Component, ComponentKey, Mut, SemanticDomain};
+use crate::ecs::query::{Cells, FetchContext, Writable, WritableCells};
+use crate::ecs::{pages::page::PageIndex, Component, ComponentKey, Mut, SemanticDomain, Tick};
 
 /// Errors that can occur when adding a component to an entity.
 #[derive(Debug, PartialEq, Eq)]
@@ -120,43 +120,8 @@ impl World {
     ///
     /// `None` if the entity is not alive or does not hold the component.
     pub fn get_mut<T: Component>(&mut self, entity_id: EntityId) -> Option<Mut<'_, T>> {
-        let (id_in_world, metadata_opt) = self.entities.get(entity_id.index as usize)?;
-        if id_in_world.generation != entity_id.generation {
-            return None;
-        }
-        let metadata = metadata_opt.as_ref()?;
-
-        let domain = self.storage.registry.get_domain(TypeId::of::<T>())?;
-        let location = metadata.locations.get(domain)?;
-
-        // Reached through the page buffer's pointer, which the guard notes its
-        // write through.
-        let key = ComponentKey::of::<T>();
-        let observed = self.clock.observed.contains(&key);
-        let tick = self.clock.tick;
-        let page_id = location.page_id as usize;
-        if page_id >= self.storage.pages.len() {
-            return None;
-        }
-        // SAFETY: `self` is exclusively borrowed for the guard's life; the
-        // slot is a place projection into it.
-        let epoch = unsafe { World::domain_epoch_slot(self, domain) };
-        let row = location.row_index as usize;
-        // SAFETY: `page_id` indexes the page buffer of the exclusively
-        // borrowed world; the `&mut` to the page's columns ends before the
-        // guard is made. `value` is row `row` of `T`'s column, in bounds; the
-        // guard holds the world's borrow, so nothing else reaches the value
-        // or the page's ticks while it lives.
-        unsafe {
-            let page = self.storage.pages.as_mut_ptr().add(page_id);
-            let (column, at) = (&mut *page).cell_mut(key, row)?;
-            let vec = column.as_any_mut().downcast_mut::<Vec<T>>()?;
-            if at >= vec.len() {
-                return None;
-            }
-            let value = vec.as_mut_ptr().add(at);
-            Some(Mut::in_page(value, page, key, observed, epoch, row, tick))
-        }
+        let [guard] = self.get_many_mut([entity_id]);
+        guard
     }
 
     /// Returns one [`Mut`] guard over component `T` per entity of `ids`, all held at once.
@@ -169,82 +134,44 @@ impl World {
     ) -> [Option<Mut<'_, T>>; N] {
         let mut results: [Option<Mut<'_, T>>; N] = std::array::from_fn(|_| None);
 
-        let type_id = TypeId::of::<T>();
-        let domain = match self.storage.registry.get_domain(type_id) {
-            Some(d) => d,
-            None => return results,
+        let Some(domain) = self.storage.registry.get_domain(TypeId::of::<T>()) else {
+            return results;
         };
-
-        let mut locations = [(0u32, 0u32); N];
-        let mut found_mask = [false; N];
-
-        for i in 0..N {
-            if let Some((stored_id, Some(metadata))) = self.entities.get(ids[i].index as usize) {
-                if *stored_id == ids[i] {
-                    if let Some(loc) = metadata.locations.get(domain) {
-                        locations[i] = (loc.page_id, loc.row_index);
-                        found_mask[i] = true;
-                    }
-                }
-            }
+        let located = ids.map(|id| match self.entities.get(id.index as usize) {
+            Some((stored, Some(metadata))) if *stored == id => metadata.locations.get(domain),
+            _ => None,
+        });
+        // Two guards over one row would alias.
+        let twice =
+            |(i, at): (usize, &Option<PageIndex>)| at.is_some() && located[i + 1..].contains(at);
+        if located.iter().enumerate().any(twice) {
+            return results;
         }
 
-        // Two guards over one (page, row) would alias.
-        for i in 0..N {
-            if !found_mask[i] {
-                continue;
-            }
-            for j in (i + 1)..N {
-                if found_mask[j] && locations[i] == locations[j] {
-                    return std::array::from_fn(|_| None);
-                }
-            }
-        }
-
-        let key = ComponentKey::Rust(type_id);
-        let observed = self.clock.observed.contains(&key);
-        let tick = self.clock.tick;
-        // SAFETY: as `get_mut`'s; the guards share the slot and write it one
-        // at a time.
-        let epoch = unsafe { World::domain_epoch_slot(self, domain) };
-
-        // Pages reached through the buffer's pointer, never a reference to
-        // one, which the next would invalidate: the guards note their writes
-        // through theirs.
-        let page_count = self.storage.pages.len();
+        let key = ComponentKey::of::<T>();
+        let (tick, page_count) = (self.clock.tick, self.storage.pages.len());
+        // Pages are reached through the buffer's pointer, never a reference to one, which the
+        // next would end: the guards note their writes through it.
         let pages = self.storage.pages.as_mut_ptr();
-        for i in 0..N {
-            if found_mask[i] {
-                let (page_id, row_index) = locations[i];
-                if page_id as usize >= page_count {
-                    continue;
-                }
-                // SAFETY: `page_id` indexes the page buffer of the exclusively
-                // borrowed world, and all (page, row) pairs are unique (checked
-                // above), so no two guards reach one value. The `&mut` to the
-                // page's columns ends before the next page is reached, and no
-                // reference to a page's ticks is made while the guards live
-                // except by a guard noting its write.
-                unsafe {
-                    let page = pages.add(page_id as usize);
-                    let row = row_index as usize;
-                    if let Some((column, at)) = (&mut *page).cell_mut(key, row) {
-                        if let Some(vec) = column.as_any_mut().downcast_mut::<Vec<T>>() {
-                            // Through the buffer's pointer: a slice over
-                            // the column would invalidate the items taken
-                            // from it before this one.
-                            if at < vec.len() {
-                                let value = vec.as_mut_ptr().add(at);
-                                results[i] = Some(Mut::in_page(
-                                    value, page, key, observed, epoch, row, tick,
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
+        // SAFETY: the world is exclusively borrowed for as long as the guards live, which share
+        // the epoch and write it one at a time.
+        let writable = [unsafe { Writable::of(self, key, domain) }];
+        let ctx = FetchContext {
+            world: self,
+            pages,
+            page_count,
+            tick,
+            since: Tick::default(),
+            writable: &writable,
+        };
+        for (guard, at) in results.iter_mut().zip(located) {
+            // SAFETY: the page is one of the exclusively borrowed world, no row moves while the
+            // guards live, and every row is another (checked above).
+            *guard = at.and_then(|at| unsafe {
+                let page = ctx.page(at.page_id)?;
+                WritableCells::of(page, &ctx).guard(at.row_index as usize, tick)
+            });
         }
-
         results
     }
 
@@ -264,7 +191,11 @@ impl World {
 
         let page = self.storage.pages.get(location.page_id as usize)?;
 
-        value_in(page, location.row_index as usize)
+        // SAFETY: the page is one of the world, borrowed for as long as the value is.
+        unsafe {
+            let value = Cells::read(page).at(location.row_index as usize)?;
+            Some(&*value)
+        }
     }
 
     /// Returns a copy of an entity's component `T`, whatever its layout.

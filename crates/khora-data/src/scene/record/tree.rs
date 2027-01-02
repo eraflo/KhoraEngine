@@ -35,9 +35,21 @@ pub(super) struct Tree {
 
 impl Tree {
     pub fn new() -> Self {
-        Self {
-            nodes: vec![Node::default()],
-        }
+        // Room for a component of a few fields: most values read are one.
+        let mut nodes = Vec::with_capacity(16);
+        nodes.push(Node::default());
+        Self { nodes }
+    }
+
+    /// Returns whether the reader noted something to report, whatever the value it produced.
+    pub fn is_noted(&self) -> bool {
+        let is_told = |event: &Event| match event {
+            Event::Widened | Event::Ignored | Event::Reported(_) => true,
+            Event::Fields(_) | Event::Positional => false,
+        };
+        self.nodes
+            .iter()
+            .any(|node| node.events.iter().any(is_told))
     }
 
     /// Returns the values the reader went to from `node`, in order, each with its step.

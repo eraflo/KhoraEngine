@@ -24,7 +24,7 @@ use khora_core::event::Supersedes;
 use khora_core::scene::SceneFile;
 use khora_core::sync::LockExt;
 
-use crate::ecs::{DetachedZone, EntityDirectory, Fates, Sleepers, World, WorldPhoto};
+use crate::ecs::{DetachedZone, EntityDirectory, Fates, Sleepers, World, ZonePhoto};
 use crate::scene::away::LevelRead;
 use crate::scene::dormant::gaps_in;
 use crate::scene::load::elsewhere::SheetNames;
@@ -62,7 +62,7 @@ impl ZoneSheet {
         directory: EntityDirectory,
     ) -> Self {
         let left = Left {
-            photo: zone.to_world(),
+            photo: zone.photo(),
             file,
             stamps,
             directory,
@@ -274,7 +274,7 @@ enum State {
 
 /// A zone as it was left, and what its sheet is written against.
 struct Left {
-    photo: WorldPhoto,
+    photo: ZonePhoto,
     /// The level's file, as the zone was opened from it.
     file: Arc<SceneFile>,
     stamps: Arc<dyn StampSource + Send + Sync>,
@@ -288,7 +288,7 @@ impl Left {
     fn written(&self, zone: ZoneId, level: AssetUUID) -> Result<WrittenSheet, String> {
         let (stamps, over) = (&*self.stamps, (level, &*self.file));
         write_zone(
-            &self.photo,
+            &self.photo.to_world(),
             zone,
             over,
             &self.directory,

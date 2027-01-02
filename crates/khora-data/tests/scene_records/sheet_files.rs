@@ -615,8 +615,8 @@ fn times(name: &str, bytes: &[u8]) -> usize {
 fn one_name_table_per_save() {
     let (component, structure, field) = ("Inventory", "KnapsackRecord", "rations");
     let value = || Record::Struct {
-        name: structure.to_owned(),
-        fields: vec![(field.to_owned(), text("three"))],
+        name: structure.into(),
+        fields: vec![(field.into(), text("three"))],
     };
     let sheet = || Sheet {
         traits: vec![

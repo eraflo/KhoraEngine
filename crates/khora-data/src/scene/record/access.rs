@@ -15,6 +15,7 @@
 //! How the reader walks into a value: a sequence's elements, a struct's
 //! fields, a map's entries, an enum's variant.
 
+use crate::scene::record::RecordName;
 use serde::de::value::StrDeserializer;
 use serde::de::{
     self, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, VariantAccess, Visitor,
@@ -29,14 +30,14 @@ pub(super) use super::one_variant::OneVariant;
 
 /// The named fields of a struct, presented as a map keyed by name.
 pub(super) struct Fields<'a, 'c, 'r> {
-    fields: std::iter::Enumerate<std::slice::Iter<'a, (String, Record)>>,
+    fields: std::iter::Enumerate<std::slice::Iter<'a, (RecordName, Record)>>,
     value: Option<(usize, &'a Record)>,
     cx: &'c mut Cx<'r>,
     node: usize,
 }
 
 impl<'a, 'c, 'r> Fields<'a, 'c, 'r> {
-    pub(super) fn new(fields: &'a [(String, Record)], cx: &'c mut Cx<'r>, node: usize) -> Self {
+    pub(super) fn new(fields: &'a [(RecordName, Record)], cx: &'c mut Cx<'r>, node: usize) -> Self {
         Self {
             fields: fields.iter().enumerate(),
             value: None,

@@ -55,7 +55,7 @@ impl<'de> de::Deserializer<'de> for OwnForm<'_, '_, '_> {
         let Reader { record, cx, node } = self.0;
         let (form, report) = compact_form(record, name, &mut *cx.references)?;
         for entry in report {
-            cx.watch.note(node, Event::Reported(entry));
+            cx.watch.note(node, Event::Reported(Box::new(entry)));
         }
         let mut blind = Blind;
         let mut cx = Cx {

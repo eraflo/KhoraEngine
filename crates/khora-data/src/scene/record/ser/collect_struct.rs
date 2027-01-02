@@ -18,7 +18,7 @@ use khora_core::ecs::entity::EntityId;
 use serde::ser::{self, Serialize};
 
 use super::writer::{variant_record, Writer};
-use crate::scene::record::{Record, RecordError, VariantPayload, ENTITY_NAME};
+use crate::scene::record::{Record, RecordError, RecordName, VariantPayload, ENTITY_NAME};
 
 /// What a named-field collection becomes once complete.
 pub(super) enum StructShape {
@@ -29,7 +29,7 @@ pub(super) enum StructShape {
 /// Collects the fields of a struct or a struct variant.
 pub(super) struct CollectStruct<'a, 'r> {
     writer: &'a mut Writer<'r>,
-    fields: Vec<(String, Record)>,
+    fields: Vec<(RecordName, Record)>,
     shape: StructShape,
 }
 
@@ -48,7 +48,7 @@ impl<'a, 'r> CollectStruct<'a, 'r> {
         value: &T,
     ) -> Result<(), RecordError> {
         let value = self.writer.nested(value)?;
-        self.fields.push((key.to_owned(), value));
+        self.fields.push((RecordName::fixed(key), value));
         Ok(())
     }
 
@@ -59,7 +59,7 @@ impl<'a, 'r> CollectStruct<'a, 'r> {
                 Ok(Record::Entity(self.writer.references.write_entity(entity)))
             }
             StructShape::Struct(name) => Ok(Record::Struct {
-                name: name.to_owned(),
+                name: RecordName::fixed(name),
                 fields: self.fields,
             }),
             StructShape::Variant(name, variant) => Ok(variant_record(
@@ -102,7 +102,7 @@ impl ser::SerializeStructVariant for CollectStruct<'_, '_> {
 }
 
 /// Returns the entity whose two numbers were just written.
-fn entity_from(fields: &[(String, Record)]) -> Result<EntityId, RecordError> {
+fn entity_from(fields: &[(RecordName, Record)]) -> Result<EntityId, RecordError> {
     let number = |wanted: &str| -> Result<u32, RecordError> {
         fields
             .iter()

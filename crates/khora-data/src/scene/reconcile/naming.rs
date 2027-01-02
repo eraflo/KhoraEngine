@@ -14,7 +14,7 @@
 
 //! Which entity of the world each entity of a record is.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
@@ -69,6 +69,7 @@ impl<'s> Naming<'s> {
                 slots,
                 laid,
                 root,
+                there: RefCell::default(),
                 back: OnceCell::new(),
             }),
         }
@@ -77,7 +78,9 @@ impl<'s> Naming<'s> {
     /// Returns the world's id of the record's entity `id`.
     pub(in crate::scene) fn there(&self, id: PersistentId) -> PersistentId {
         match &self.imprint {
-            Some(imprint) => imprint.slots.under(id, imprint.laid, imprint.root),
+            Some(imprint) => *(imprint.there.borrow_mut())
+                .entry(id)
+                .or_insert_with(|| imprint.slots.under(id, imprint.laid, imprint.root)),
             None => id,
         }
     }
@@ -123,6 +126,8 @@ struct Imprinted<'s> {
     laid: PersistentId,
     /// The root of the imprint in the world.
     root: PersistentId,
+    /// The world's id of each of the record's entities asked for so far: each is a digest.
+    there: RefCell<HashMap<PersistentId, PersistentId>>,
     /// The record's id of each entity of the imprint, once one is asked for.
     back: OnceCell<HashMap<PersistentId, PersistentId>>,
 }

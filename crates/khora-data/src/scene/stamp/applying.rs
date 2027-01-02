@@ -22,7 +22,7 @@ use khora_core::ecs::PersistentId;
 use super::super::capture::{capture_subtree_in_session, SaveError};
 use super::super::component_registration::registration_of;
 use super::super::record::{
-    EntityRef, Record, RecordError, ReferenceReader, ReportEntry, VariantPayload,
+    EntityRef, Record, RecordError, RecordName, ReferenceReader, ReportEntry, VariantPayload,
 };
 use super::super::scene_record::SceneRecord;
 use super::rekey::remap_value;
@@ -412,7 +412,7 @@ fn replaced(target: &Record, path: &[String], value: &Record) -> Option<Record> 
     let Some((first, rest)) = path.split_first() else {
         return Some(value.clone());
     };
-    let replace_in = |fields: &[(String, Record)]| -> Option<Vec<(String, Record)>> {
+    let replace_in = |fields: &[(RecordName, Record)]| -> Option<Vec<(RecordName, Record)>> {
         let mut fields = fields.to_vec();
         let slot = fields.iter_mut().find(|(field, _)| field == first)?;
         slot.1 = replaced(&slot.1, rest, value)?;

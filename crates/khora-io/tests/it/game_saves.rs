@@ -443,7 +443,7 @@ fn load_game_reports_a_value_the_save_could_not_hold() {
     else {
         panic!("a declared field is written with its kind: {health:?}");
     };
-    *variant = "Str".to_owned();
+    *variant = "Str".into();
     *payload = VariantPayload::Newtype(Box::new(Record::Str("Chase".to_owned())));
     let sheet = write_save_file(&save, &CompactEncoding).expect("the edited sheet writes");
     let mut parts = SaveFile::read(&save_file).expect("the save reads");

@@ -79,46 +79,36 @@ pub(super) fn read_watched<T: DeserializeOwned>(
 
 /// Refuses a record nested deeper than any value the engine persists.
 ///
-/// Checked once, up front and without recursion, so neither the read nor a
-/// type that skips what it does not need can be walked into exhausting the
-/// stack.
+/// Checked once, up front, so neither the read nor a type that skips what it does not need
+/// can be walked into exhausting the stack.
 fn check_depth(record: &Record) -> Result<(), RecordError> {
-    let mut pending = vec![(record, 0usize)];
-    while let Some((record, depth)) = pending.pop() {
-        if depth > MAX_DEPTH {
-            return Err(RecordError(format!(
-                "a record nests deeper than {MAX_DEPTH} levels"
-            )));
-        }
-        let below = depth + 1;
-        match record {
-            Record::Some(inner) | Record::Newtype { value: inner, .. } => {
-                pending.push((inner, below));
-            }
-            Record::Seq(items) | Record::TupleStruct { fields: items, .. } => {
-                pending.extend(items.iter().map(|item| (item, below)));
-            }
-            Record::Map(entries) => {
-                for (key, value) in entries {
-                    pending.push((key, below));
-                    pending.push((value, below));
-                }
-            }
-            Record::Struct { fields, .. } => {
-                pending.extend(fields.iter().map(|(_, value)| (value, below)));
-            }
-            Record::Variant { payload, .. } => match payload {
-                VariantPayload::Unit => {}
-                VariantPayload::Newtype(inner) => pending.push((inner, below)),
-                VariantPayload::Tuple(items) => {
-                    pending.extend(items.iter().map(|item| (item, below)));
-                }
-                VariantPayload::Struct(fields) => {
-                    pending.extend(fields.iter().map(|(_, value)| (value, below)));
-                }
-            },
-            _ => {}
-        }
+    if is_within(record, MAX_DEPTH) {
+        return Ok(());
     }
-    Ok(())
+    Err(RecordError(format!(
+        "a record nests deeper than {MAX_DEPTH} levels"
+    )))
+}
+
+/// Returns whether `record` nests at most `levels` deep, going no deeper itself.
+fn is_within(record: &Record, levels: usize) -> bool {
+    let holds = |inner: &Record| match levels.checked_sub(1) {
+        Some(levels) => is_within(inner, levels),
+        None => false,
+    };
+    match record {
+        Record::Some(inner) | Record::Newtype { value: inner, .. } => holds(inner),
+        Record::Seq(items) | Record::TupleStruct { fields: items, .. } => items.iter().all(holds),
+        Record::Map(entries) => entries
+            .iter()
+            .all(|(key, value)| holds(key) && holds(value)),
+        Record::Struct { fields, .. } => fields.iter().all(|(_, value)| holds(value)),
+        Record::Variant { payload, .. } => match payload {
+            VariantPayload::Unit => true,
+            VariantPayload::Newtype(inner) => holds(inner),
+            VariantPayload::Tuple(items) => items.iter().all(holds),
+            VariantPayload::Struct(fields) => fields.iter().all(|(_, value)| holds(value)),
+        },
+        _ => true,
+    }
 }

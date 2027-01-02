@@ -16,8 +16,10 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use super::{live_location, live_metadata, FetchContext, WorldQuery};
-use crate::ecs::{pages::page::ComponentPage, Component, ComponentKey, Tick, World};
+use super::{FetchContext, HeldRows, Seat, WorldQuery};
+use crate::ecs::entity::EntityMetadata;
+use crate::ecs::pages::page::ComponentPage;
+use crate::ecs::{Component, ComponentKey, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
 /// A `WorldQuery` filter that matches entities that do NOT have component `T`.
@@ -28,6 +30,9 @@ pub struct Without<T: Component>(PhantomData<T>);
 
 impl<T: Component> WorldQuery for Without<T> {
     type Item<'a> = ();
+    type Filter = HeldRows;
+    type Columns = ();
+    type Join = Seat<(bool, HeldRows)>;
 
     fn type_ids() -> Vec<TypeId> {
         Vec::new()
@@ -37,32 +42,51 @@ impl<T: Component> WorldQuery for Without<T> {
         vec![TypeId::of::<T>()]
     }
 
+    fn filter(page: &ComponentPage, _since: Tick) -> HeldRows {
+        HeldRows::of::<T>(page)
+    }
+
     /// A page with a column of `T` never matches; a marker is asked of each row.
-    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
-        size_of::<T>() != 0 || !page.holds_marker(ComponentKey::of::<T>(), row)
+    #[inline]
+    unsafe fn row_passes(held: &HeldRows, row: usize) -> bool {
+        // SAFETY: the caller's contract.
+        size_of::<T>() != 0 || !unsafe { held.holds(row) }
     }
 
-    unsafe fn fetch<'a>(
-        _page_ptr: *const ComponentPage,
-        _row_index: usize,
-        _ctx: FetchContext<'_>,
-    ) -> Self::Item<'a> {
+    unsafe fn columns(_page: *mut ComponentPage, _ctx: &FetchContext<'_>) {}
+
+    #[inline]
+    unsafe fn fetch<'a>(_columns: &(), _row: usize, _tick: Tick) -> Self::Item<'a> {}
+
+    fn joining(world: &World) -> Self::Join {
+        Seat::of::<T>(world)
     }
 
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        _ctx: FetchContext<'_>,
+    #[inline]
+    unsafe fn admits(
+        seat: &mut Self::Join,
+        metadata: &EntityMetadata,
+        ctx: &FetchContext<'_>,
+    ) -> bool {
+        // SAFETY: the caller's contract.
+        let holds = unsafe {
+            let find = |page: *mut ComponentPage| {
+                let whole = (*page).columns.contains_key(&ComponentKey::of::<T>());
+                (whole, HeldRows::of::<T>(&*page))
+            };
+            seat.on_page_of(metadata, ctx, find)
+                .is_some_and(|((whole, held), row)| *whole || held.holds(row))
+        };
+        !holds
+    }
+
+    #[inline]
+    unsafe fn join<'a>(
+        _seat: &mut Self::Join,
+        _entity: EntityId,
+        _metadata: &EntityMetadata,
+        _ctx: &FetchContext<'_>,
     ) -> Option<Self::Item<'a>> {
-        // SAFETY: `fetch_from_world` is an `unsafe fn` whose contract requires
-        // `world` to point to a `World` valid for `'a`; the `Query`/`QueryMut`
-        // callers always pass a pointer derived from their live borrow.
-        let world = unsafe { &*world };
-        live_metadata(world, entity_id)?;
-        let holds = live_location::<T>(world, entity_id).is_some_and(|location| {
-            world.storage.pages[location.page_id as usize]
-                .holds(ComponentKey::of::<T>(), location.row_index as usize)
-        });
-        (!holds).then_some(())
+        Some(())
     }
 }

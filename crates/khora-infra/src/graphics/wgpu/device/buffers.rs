@@ -136,7 +136,8 @@ impl WgpuDevice {
 
         self.wgpu_queue().write_buffer(&wgpu_buffer, offset, data);
 
-        log::debug!(
+        // Written every frame: at `debug`, these lines alone would fill the editor's console.
+        log::trace!(
             "WgpuDevice: Wrote {} bytes to buffer ID: {:?} at offset {}",
             data.len(),
             id,

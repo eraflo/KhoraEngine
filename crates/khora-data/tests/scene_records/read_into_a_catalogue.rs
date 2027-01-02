@@ -112,7 +112,7 @@ fn armed_record() -> (SceneRecord, PersistentId) {
 fn armory_fields(record: &SceneRecord, id: PersistentId) -> Vec<String> {
     let mut record = record.clone();
     match value_mut(&mut record, id, "Armory") {
-        Record::Struct { fields, .. } => fields.iter().map(|(name, _)| name.clone()).collect(),
+        Record::Struct { fields, .. } => fields.iter().map(|(name, _)| name.to_string()).collect(),
         Record::Map(entries) => entries
             .iter()
             .filter_map(|(name, _)| match name {

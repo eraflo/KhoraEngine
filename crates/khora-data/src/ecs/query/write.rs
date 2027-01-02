@@ -14,9 +14,8 @@
 
 //! `QueryMut`: iterating a query over an exclusive `&mut World`.
 
-use super::{
-    has_foreign_excluded, is_dead_row, FetchContext, QueryMode, QueryWalk, WorldQuery, Writable,
-};
+use super::cursor::Cursor;
+use super::{QueryWalk, WorldQuery, Writable};
 use crate::ecs::{ComponentKey, Tick, World};
 use std::marker::PhantomData;
 
@@ -24,48 +23,29 @@ use std::marker::PhantomData;
 ///
 /// This struct is created by the [`World::query_mut()`] method.
 pub struct QueryMut<'a, Q: WorldQuery> {
-    world_ptr: *mut World,
-    /// What this run iterates.
-    walk: QueryWalk,
-    current_page_index: usize,
-    current_row_index: usize,
-    _phantom: PhantomData<(&'a (), Q)>,
-    /// The tick the query's `Changed` terms compare against (see `since`).
-    since: Tick,
-    /// The writable terms (see [`FetchContext`]).
-    writable: Vec<Writable>,
+    cursor: Cursor<Q>,
+    /// Holds the `&'a mut World` borrow for the iterator's lifetime.
+    _world: PhantomData<(&'a mut World, Q)>,
 }
 
 impl<'a, Q: WorldQuery> QueryMut<'a, Q> {
     /// Creates the iterator `World::query_mut` returns.
     pub(crate) fn new(world: &'a mut World, walk: QueryWalk) -> Self {
-        let world_ptr: *mut World = world;
-        // SAFETY: `world_ptr` is the exclusively borrowed world, held for
-        // `'a`; the epoch slots are place projections into it, written only
-        // by the guards this query hands out, never while a reference to the
-        // epochs is live.
-        let writable = unsafe {
-            Q::mutable_type_ids()
-                .into_iter()
-                .filter_map(|type_id| {
-                    let domain = (*world_ptr).storage.registry.get_domain(type_id)?;
-                    let key = ComponentKey::Rust(type_id);
-                    Some(Writable {
-                        key,
-                        observed: (*world_ptr).is_observed(key),
-                        epoch: World::domain_epoch_slot(world_ptr, domain),
-                    })
-                })
-                .collect()
+        let pages = world.storage.pages.as_mut_ptr();
+        let world: *mut World = world;
+        // SAFETY: the world is exclusively borrowed for `'a`, which the iterator holds.
+        let cursor = unsafe {
+            let keys = Q::mutable_type_ids().into_iter().map(ComponentKey::Rust);
+            let writable = keys.filter_map(|key| {
+                let domain = (*world).storage.registry.domain_of(key)?;
+                Some(Writable::of(world, key, domain))
+            });
+            let writable = writable.collect();
+            Cursor::new(world, pages, walk, writable)
         };
         Self {
-            world_ptr,
-            walk,
-            current_page_index: 0,
-            current_row_index: 0,
-            _phantom: PhantomData,
-            since: Tick::default(),
-            writable,
+            cursor,
+            _world: PhantomData,
         }
     }
 }
@@ -75,7 +55,7 @@ impl<'a, Q: WorldQuery> QueryMut<'a, Q> {
     ///
     /// They keep the rows written after it; under the default `Tick(0)`, every row counts.
     pub fn since(mut self, since: Tick) -> Self {
-        self.since = since;
+        self.cursor.since(since);
         self
     }
 }
@@ -83,182 +63,9 @@ impl<'a, Q: WorldQuery> QueryMut<'a, Q> {
 impl<'a, Q: WorldQuery> Iterator for QueryMut<'a, Q> {
     type Item = Q::Item<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        match self.walk.mode {
-            QueryMode::Native => self.next_native(),
-            QueryMode::Transversal => self.next_transversal(),
-            QueryMode::EntityScan => self.next_entity_scan(),
-        }
-    }
-}
-
-impl<'a, Q: WorldQuery> QueryMut<'a, Q> {
-    fn next_native(&mut self) -> Option<Q::Item<'a>> {
-        loop {
-            if self.current_page_index >= self.walk.pages.len() {
-                return None;
-            }
-
-            // SAFETY: `world_ptr` came from the `&'a mut World` passed to
-            // `QueryMut::new`; that exclusive borrow is held for `'a` (via
-            // `_phantom`), so no other reference to the `World` can be observed
-            // while this reborrow lives. Each `next` call drops its `&mut World`
-            // before returning, so reborrows never overlap.
-            let world = unsafe { &mut *self.world_ptr };
-            let page_id = self.walk.pages[self.current_page_index] as usize;
-            // A page no row of which can pass the query's filters is skipped
-            // whole.
-            if self.current_row_index == 0
-                && !Q::page_passes(&world.storage.pages[page_id], self.since)
-            {
-                self.current_page_index += 1;
-                continue;
-            }
-            let ctx = FetchContext {
-                tick: world.current_tick(),
-                writable: &self.writable,
-                since: self.since,
-            };
-
-            if self.current_row_index < world.storage.pages[page_id].row_count() {
-                let row = self.current_row_index;
-                self.current_row_index += 1;
-
-                // Skip stale orphan rows (see `is_dead_row`) and rows failing a
-                // foreign-domain `Without` (see `has_foreign_excluded`), through
-                // shared borrows taken before any `&mut` access below.
-                if !Q::row_passes(&world.storage.pages[page_id], row, self.since) {
-                    continue;
-                }
-                let entity = world.storage.pages[page_id].entities[row];
-                if is_dead_row(world, page_id as u32, row) {
-                    continue;
-                }
-                if !self.walk.row_plan.foreign_without.is_empty()
-                    && has_foreign_excluded(world, entity, &self.walk.row_plan.foreign_without)
-                {
-                    continue;
-                }
-                if self.walk.row_plan.fetch_from_world {
-                    // SAFETY: `world_ptr` is the exclusively-borrowed `World` (see
-                    // above) and keeps its write permission — unlike a pointer cast
-                    // from the `world` reborrow, which `&mut T` terms may not write
-                    // through; `world` is not used again. This is the entity's live
-                    // driver row and each live entity has exactly one, so the
-                    // `&mut` items this yields address disjoint rows.
-                    match unsafe { Q::fetch_from_world(self.world_ptr as *const _, entity, ctx) } {
-                        Some(item) => return Some(item),
-                        None => continue,
-                    }
-                }
-
-                // SAFETY: the buffer belongs to the exclusively-held `world`, and
-                // `page_id` indexes it (checked against `row_count` above). Never
-                // a reference to the page: it would invalidate earlier guards.
-                let page = unsafe { world.storage.pages.as_mut_ptr().add(page_id) };
-                // SAFETY: `walk.pages` only lists pages matching `Q`,
-                // so the columns `Q::fetch` reads (and mutably aliases for
-                // `&mut` queries) are present, and `row` is in bounds.
-                let item = unsafe { Q::fetch(page as *const _, row, ctx) };
-                return Some(item);
-            } else {
-                self.current_page_index += 1;
-                self.current_row_index = 0;
-            }
-        }
-    }
-
-    /// Yields each live entity once, mutably, as `Query::next_entity_scan` does,
-    /// joining every term through its live locations.
-    fn next_entity_scan(&mut self) -> Option<Q::Item<'a>> {
-        loop {
-            // SAFETY: as below — a shared reborrow of the exclusively borrowed
-            // world, ended before `fetch_from_world` takes its own access.
-            let tick = unsafe { (*self.world_ptr).current_tick() };
-            let ctx = FetchContext {
-                tick,
-                writable: &self.writable,
-                since: self.since,
-            };
-            // This shared reborrow ends before `fetch_from_world` takes its own
-            // access below, so the two never overlap.
-            let entity = {
-                // SAFETY: same invariant as `next_native` — `world_ptr` came from
-                // the `&'a mut World` given to `QueryMut::new` and that exclusive
-                // borrow is held for `'a`.
-                let world = unsafe { &*self.world_ptr };
-                let (entity, metadata) = world.entities.get(self.current_row_index)?;
-                self.current_row_index += 1;
-                // A vacated slot is a dead entity.
-                if metadata.is_none() {
-                    continue;
-                }
-                *entity
-            };
-            // SAFETY: `world_ptr` is the exclusively-borrowed `World` (see above);
-            // each live entity is visited once, so the `&mut` items this yields
-            // address disjoint rows.
-            let item = unsafe { Q::fetch_from_world(self.world_ptr as *const _, entity, ctx) };
-            if let Some(item) = item {
-                return Some(item);
-            }
-        }
-    }
-
-    fn next_transversal(&mut self) -> Option<Q::Item<'a>> {
-        // No page or row filter here: a term outside the driver domain usually
-        // has no column on the driver page. `fetch_from_world` judges every
-        // term through the entity's live locations.
-        loop {
-            if self.current_page_index >= self.walk.pages.len() {
-                return None;
-            }
-
-            // SAFETY: same invariant as `next_native` — `world_ptr` came from the
-            // `&'a mut World` given to `QueryMut::new`, that exclusive borrow is
-            // held for `'a`, and each `next` call drops its reborrow before
-            // returning, so no two `&mut World` reborrows overlap.
-            let world = unsafe { &mut *self.world_ptr };
-            let page_id = self.walk.pages[self.current_page_index] as usize;
-            let page = &world.storage.pages[page_id];
-            let ctx = FetchContext {
-                tick: world.current_tick(),
-                writable: &self.writable,
-                since: self.since,
-            };
-
-            if self.current_row_index < page.row_count() {
-                let row = self.current_row_index;
-                let entity_id = page.entities[row];
-                self.current_row_index += 1;
-
-                if let Some(combined) = &self.walk.combined_bitset {
-                    if !combined.is_set(entity_id.index) {
-                        continue;
-                    }
-                }
-
-                // Skip stale orphan rows and dead entities (see `is_dead_row`
-                // and the matching check in `Query::next_transversal`).
-                if is_dead_row(world, page_id as u32, row) {
-                    continue;
-                }
-
-                // SAFETY: `self.world_ptr` came from the `&'a mut World` given to
-                // `QueryMut::new` and keeps its write permission — unlike a pointer
-                // cast from the `world` reborrow, which carries only read
-                // permission, and which `&mut T` terms would write through. The
-                // reborrow is not used again before the next `next` call, and the
-                // entity exists in the driver page.
-                let item =
-                    unsafe { Q::fetch_from_world(self.world_ptr as *const _, entity_id, ctx) };
-                if let Some(item) = item {
-                    return Some(item);
-                }
-            } else {
-                self.current_page_index += 1;
-                self.current_row_index = 0;
-            }
-        }
+        // SAFETY: the world is exclusively borrowed for `'a` (see `new`).
+        unsafe { self.cursor.next() }
     }
 }

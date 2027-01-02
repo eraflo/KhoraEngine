@@ -418,7 +418,7 @@ fn horned(record: &SceneRecord) -> SceneRecord {
         else {
             panic!("a beast");
         };
-        held.push(("horns".to_owned(), Record::I64(2)));
+        held.push(("horns".into(), Record::I64(2)));
         found += 1;
     }
     assert_eq!(found, 1, "one creature");
@@ -476,7 +476,7 @@ fn herd(horns: i64) -> SceneRecord {
     else {
         panic!("a beast");
     };
-    held.push(("horns".to_owned(), Record::I64(horns)));
+    held.push(("horns".into(), Record::I64(horns)));
     record
 }
 

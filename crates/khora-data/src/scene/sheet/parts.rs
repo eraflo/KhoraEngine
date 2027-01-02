@@ -23,7 +23,7 @@ use super::leaf_path::LeafPath;
 use super::leaves::{bare, bare_mut, is_whole};
 use super::merging::Merging;
 use super::rules::Rules;
-use crate::scene::record::{same, Digest, Record, VariantPayload};
+use crate::scene::record::{same, Digest, Record, RecordName, VariantPayload};
 
 /// The most elements a list is merged by: past it, it is one value.
 const LONGEST: usize = 512;
@@ -104,7 +104,7 @@ fn merge_fields(
     was: &[(&str, &Record)],
     held: &[(&str, &Record)],
     today: &[(&str, &Record)],
-) -> (Vec<(String, Record)>, bool) {
+) -> (Vec<(RecordName, Record)>, bool) {
     let mut disagree = false;
     let mut fields = Vec::with_capacity(today.len());
     for (name, now) in today {
@@ -120,11 +120,11 @@ fn merge_fields(
             }
             (_, None) => (*now).clone(),
         };
-        fields.push(((*name).to_owned(), value));
+        fields.push(((*name).into(), value));
     }
     let is_new = |name: &str| field(was, name).is_none() && field(today, name).is_none();
     let new = held.iter().filter(|(name, _)| is_new(name));
-    fields.extend(new.map(|(name, value)| ((*name).to_owned(), (*value).clone())));
+    fields.extend(new.map(|(name, value)| ((*name).into(), (*value).clone())));
     (fields, disagree)
 }
 
@@ -262,27 +262,34 @@ impl Side {
         (1..=tail).for_each(|back| self.pair(former.len() - back, items.len() - back));
         let (rows, columns) = (former.len() - tail, items.len() - tail);
 
+        // One that none of the list is like pairs with nothing: lists rewritten whole have only
+        // such, and cost their length.
+        let candidates = Candidates::of(&items[head..columns]);
+        let rows: Vec<usize> = (head..rows)
+            .filter(|at| candidates.has_one_like(&former[*at]))
+            .collect();
         let width = columns - head + 1;
-        let cell = |i: usize, j: usize| (i - head) * width + j - head;
+        let cell = |row: usize, j: usize| row * width + j - head;
         // What the rest of both lists, from each pair of places, pairs at best.
-        let mut best = vec![0u32; (rows - head + 1) * width];
-        for i in (head..rows).rev() {
+        let mut best = vec![0u32; (rows.len() + 1) * width];
+        for (row, &i) in rows.iter().enumerate().rev() {
             for j in (head..columns).rev() {
-                let apart = best[cell(i + 1, j)].max(best[cell(i, j + 1)]);
+                let apart = best[cell(row + 1, j)].max(best[cell(row, j + 1)]);
                 let worth = former[i].worth(&items[j], i == j);
-                let paired = worth.map(|worth| worth + best[cell(i + 1, j + 1)]);
-                best[cell(i, j)] = apart.max(paired.unwrap_or(0));
+                let paired = worth.map(|worth| worth + best[cell(row + 1, j + 1)]);
+                best[cell(row, j)] = apart.max(paired.unwrap_or(0));
             }
         }
-        let (mut i, mut j) = (head, head);
-        while i < rows && j < columns {
-            let here = best[cell(i, j)];
+        let (mut row, mut j) = (0, head);
+        while row < rows.len() && j < columns {
+            let i = rows[row];
+            let here = best[cell(row, j)];
             let worth = former[i].worth(&items[j], i == j);
-            if worth.is_some_and(|worth| here == worth + best[cell(i + 1, j + 1)]) {
+            if worth.is_some_and(|worth| here == worth + best[cell(row + 1, j + 1)]) {
                 self.pair(i, j);
-                (i, j) = (i + 1, j + 1);
-            } else if here == best[cell(i + 1, j)] {
-                i += 1;
+                (row, j) = (row + 1, j + 1);
+            } else if here == best[cell(row + 1, j)] {
+                row += 1;
             } else {
                 j += 1;
             }
@@ -317,6 +324,26 @@ impl Side {
                 self.pair(was, here);
             }
         }
+    }
+}
+
+/// What the elements of a list may be known by.
+struct Candidates {
+    digests: HashSet<Digest>,
+    names: HashSet<Digest>,
+}
+
+impl Candidates {
+    fn of(items: &[Known]) -> Self {
+        Self {
+            digests: items.iter().map(|item| item.digest).collect(),
+            names: items.iter().filter_map(|item| item.name).collect(),
+        }
+    }
+
+    fn has_one_like(&self, one: &Known) -> bool {
+        let is_named = one.name.is_some_and(|name| self.names.contains(&name));
+        is_named || self.digests.contains(&one.digest)
     }
 }
 
@@ -372,7 +399,7 @@ fn name_in(value: &Record) -> Option<&Record> {
     }
 }
 
-fn name_in_fields(fields: &[(String, Record)]) -> Option<&Record> {
+fn name_in_fields(fields: &[(RecordName, Record)]) -> Option<&Record> {
     fields.iter().find_map(|(_, value)| name_in(value))
 }
 
@@ -451,7 +478,7 @@ fn with_payload(shape: &Record, payload: Record) -> Record {
 }
 
 /// Returns `shape`, a struct or a variant with named fields, holding `held` in their stead.
-fn with_fields(shape: &Record, held: Vec<(String, Record)>) -> Record {
+fn with_fields(shape: &Record, held: Vec<(RecordName, Record)>) -> Record {
     let mut whole = shape.clone();
     match bare_mut(&mut whole) {
         Record::Struct { fields, .. }
@@ -464,7 +491,8 @@ fn with_fields(shape: &Record, held: Vec<(String, Record)>) -> Record {
             ..
         } => {
             let pairs = held.into_iter();
-            let pairs = pairs.map(|(name, value)| Record::Seq(vec![Record::Str(name), value]));
+            let pairs =
+                pairs.map(|(name, value)| Record::Seq(vec![Record::Str(name.into()), value]));
             **payload = Record::Seq(pairs.collect());
         }
         _ => {}

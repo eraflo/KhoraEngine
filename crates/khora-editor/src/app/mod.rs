@@ -48,7 +48,7 @@ pub struct EditorApp {
     camera: Arc<Mutex<EditorCamera>>,
     editor_state: Arc<Mutex<EditorState>>,
     command_history: Arc<Mutex<CommandHistory>>,
-    log_handle: Arc<Mutex<Vec<LogEntry>>>,
+    log_handle: Arc<Mutex<Vec<Arc<LogEntry>>>>,
     shell: Option<Arc<Mutex<Box<dyn EditorShell>>>>,
     overlay: Option<Arc<Mutex<Box<dyn EditorOverlay>>>>,
     /// The winit window, kept from `setup` for the overlay's `begin_frame`

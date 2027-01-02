@@ -95,7 +95,7 @@ struct Counts {
 }
 
 impl Counts {
-    fn of(entries: &[LogEntry]) -> Self {
+    fn of(entries: &[Arc<LogEntry>]) -> Self {
         let mut c = Self::default();
         for e in entries {
             match e.level {
@@ -246,7 +246,7 @@ impl EditorPanel for ConsolePanel {
         let body = [r[0], body_y, r[2], (widgets::bottom(r) - body_y).max(0.0)];
 
         let needle = self.search.to_lowercase();
-        let visible: Vec<&LogEntry> = entries
+        let visible: Vec<&Arc<LogEntry>> = entries
             .iter()
             .rev()
             .filter(|e| self.filter.admits(e.level))
@@ -366,13 +366,13 @@ fn truncate(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
-    fn entry(level: LogLevel, target: &str, message: &str) -> LogEntry {
-        LogEntry {
+    fn entry(level: LogLevel, target: &str, message: &str) -> Arc<LogEntry> {
+        Arc::new(LogEntry {
             level,
             message: message.to_owned(),
             target: target.to_owned(),
             time: "12:00:00".to_owned(),
-        }
+        })
     }
 
     #[test]

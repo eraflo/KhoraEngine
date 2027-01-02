@@ -54,6 +54,12 @@ impl MarkerColumn {
         self.rows.is_set(row as u32)
     }
 
+    /// Returns the bits [`holds`](Self::holds) reads, 64 rows a word.
+    #[inline]
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.rows.bits
+    }
+
     /// Gives the marker to row `row`, `push` pushing its value.
     ///
     /// Returns `false`, giving nothing, when `push` did not write exactly one value.

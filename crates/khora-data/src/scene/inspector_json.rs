@@ -24,8 +24,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::record::{
-    from_record, to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
-    VariantPayload,
+    from_record, to_record, EntityRef, Record, RecordError, RecordName, ReferenceReader,
+    ReferenceWriter, VariantPayload,
 };
 
 /// The key that marks a float JSON has no number for.
@@ -87,7 +87,7 @@ fn mark(json: &mut Value, record: &Record) {
     match (json, record) {
         (Value::Object(map), Record::Struct { fields, .. }) => {
             for (name, field) in fields {
-                if let Some(json) = map.get_mut(name) {
+                if let Some(json) = map.get_mut(name.as_str()) {
                     mark(json, field);
                 }
             }
@@ -107,7 +107,7 @@ fn mark(json: &mut Value, record: &Record) {
                 variant, payload, ..
             },
         ) => {
-            let Some(json) = map.get_mut(variant) else {
+            let Some(json) = map.get_mut(variant.as_str()) else {
                 return;
             };
             match payload {
@@ -117,7 +117,7 @@ fn mark(json: &mut Value, record: &Record) {
                 VariantPayload::Struct(fields) => {
                     if let Value::Object(map) = json {
                         for (name, field) in fields {
-                            if let Some(json) = map.get_mut(name) {
+                            if let Some(json) = map.get_mut(name.as_str()) {
                                 mark(json, field);
                             }
                         }
@@ -266,7 +266,12 @@ fn set_float(record: &mut Record, path: &[Step], float: f64) -> bool {
     }
 }
 
-fn set_in_fields(fields: &mut [(String, Record)], key: &str, rest: &[Step], float: f64) -> bool {
+fn set_in_fields(
+    fields: &mut [(RecordName, Record)],
+    key: &str,
+    rest: &[Step],
+    float: f64,
+) -> bool {
     fields
         .iter_mut()
         .find(|(name, _)| name == key)

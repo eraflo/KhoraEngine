@@ -83,8 +83,7 @@ fn joins_through_the_world<Q: WorldQuery>(world: &World) -> bool {
             &Q::without_type_ids(),
             &Q::optional_type_ids(),
         )
-        .row_plan
-        .fetch_from_world
+        .joins
 }
 
 #[test]

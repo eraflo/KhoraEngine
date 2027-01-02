@@ -219,7 +219,8 @@ impl WgpuDevice {
             .with_registry(|r| r.texture_views.remove(&id))?
             .is_some()
         {
-            log::debug!("WgpuDevice: Destroyed texture view with ID: {id:?}");
+            // One a frame, the swapchain's.
+            log::trace!("WgpuDevice: Destroyed texture view with ID: {id:?}");
             Ok(())
         } else {
             Err(ResourceError::NotFound)

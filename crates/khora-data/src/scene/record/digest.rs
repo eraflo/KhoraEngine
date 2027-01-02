@@ -14,6 +14,7 @@
 
 //! [`Digest`], what tells a value from another without holding it.
 
+use crate::scene::record::RecordName;
 use khora_core::ecs::PersistentId;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -187,7 +188,7 @@ impl Form {
         items.iter().for_each(|item| self.value(item));
     }
 
-    fn fields(&mut self, fields: &[(String, Record)]) {
+    fn fields(&mut self, fields: &[(RecordName, Record)]) {
         self.length(fields.len());
         for (name, value) in fields {
             self.bytes(name.as_bytes());

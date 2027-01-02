@@ -34,7 +34,7 @@ use khora_core::ecs::PersistentId;
 use super::EncodingError;
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared::{declaration_from_record, declaration_to_record};
-use crate::scene::record::{EntityRef, Record, VariantPayload};
+use crate::scene::record::{EntityRef, Record, RecordName, VariantPayload};
 use crate::scene::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 
 /// The layout version this module writes, and the only one it reads.
@@ -209,7 +209,7 @@ impl Tables {
         id
     }
 
-    fn struct_shape(&mut self, name: &str, fields: &[(String, Record)]) -> u32 {
+    fn struct_shape(&mut self, name: &str, fields: &[(RecordName, Record)]) -> u32 {
         let name = self.symbol(name);
         let fields = fields.iter().map(|(field, _)| self.symbol(field)).collect();
         self.shape(Shape::Struct { name, fields })
@@ -406,7 +406,7 @@ fn read_file<T>(
         let len = input.count(1)?;
         let text = std::str::from_utf8(input.take(len)?)
             .map_err(|_| error("a name that is not UTF-8".to_owned()))?;
-        symbols.push(text.to_owned());
+        symbols.push(RecordName::from(text));
     }
 
     let shape_count = input.count(2)?;
@@ -455,7 +455,7 @@ fn read_record(reader: &Reader<'_>, input: &mut Input<'_>) -> Result<SceneRecord
         let component_count = input.count(1)?;
         let mut components = Vec::with_capacity(component_count);
         for _ in 0..component_count {
-            components.push(reader.name(input.symbol(reader.symbols)?)?);
+            components.push(reader.text(input.symbol(reader.symbols)?)?);
         }
         let rows = input.ids()?;
         // Every value takes at least a byte: a page whose rows times columns
@@ -586,7 +586,7 @@ impl<'a> Input<'a> {
         Ok(count)
     }
 
-    fn symbol(&mut self, symbols: &[String]) -> Result<usize, EncodingError> {
+    fn symbol(&mut self, symbols: &[RecordName]) -> Result<usize, EncodingError> {
         let id = usize::try_from(self.varint()?).unwrap_or(usize::MAX);
         if id >= symbols.len() {
             return Err(error(format!("name {id} is not in the name table")));

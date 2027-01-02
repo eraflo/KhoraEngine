@@ -23,7 +23,7 @@ use khora_core::math::LinearRgba;
 use khora_core::renderer::api::gpu_scene::Mesh;
 use khora_core::renderer::api::resource::CpuTexture;
 use khora_data::ecs::{AssetRef, Transform};
-use khora_data::scene::record::{ReportKind, VariantPayload};
+use khora_data::scene::record::{RecordName, ReportKind, VariantPayload};
 use khora_data::scene::registration_of;
 use khora_macros::Component;
 
@@ -130,7 +130,7 @@ fn assert_same_outfits(src: &World, dst: &World, entities: &[EntityId], case: &s
 }
 
 /// The first inline material `record` holds, at any depth, to change it.
-fn inline_material_in(record: &mut Record) -> Option<&mut Vec<(String, Record)>> {
+fn inline_material_in(record: &mut Record) -> Option<&mut Vec<(RecordName, Record)>> {
     match record {
         Record::Variant {
             variant,
@@ -235,7 +235,7 @@ fn a_damaged_inline_material_in_a_field_is_reported_at_its_path() {
     let before = material.len();
     material.retain(|(name, _)| name != "specular");
     assert_eq!(material.len(), before - 1, "the material saves `specular`");
-    material.push(("sparkle".to_owned(), Record::F32(0.5)));
+    material.push(("sparkle".into(), Record::F32(0.5)));
 
     let mut dst = World::new();
     let applied = apply(&mut dst, &record, Identity::Keep).expect("the record loads");
@@ -269,7 +269,7 @@ fn a_reference_field_with_no_form_of_its_kind_fails_the_load() {
     let no_such_form = {
         let mut record = captured.clone();
         match field_mut(value_mut(&mut record, id, "Outfit"), "mesh") {
-            Record::Variant { variant, .. } => *variant = "Inline".to_owned(),
+            Record::Variant { variant, .. } => *variant = "Inline".into(),
             other => panic!("a mesh field is recorded as its form, got {other:?}"),
         }
         record
@@ -324,7 +324,7 @@ fn a_made_reference_field_read_from_a_file_is_dropped() {
     let id = src.persistent_id(entities[0]).expect("an id");
     let mut record = capture_world(&src).expect("captures");
     match field_mut(value_mut(&mut record, id, "Outfit"), "mesh") {
-        Record::Variant { variant, .. } => *variant = "Made".to_owned(),
+        Record::Variant { variant, .. } => *variant = "Made".into(),
         other => panic!("a mesh field is recorded as its form, got {other:?}"),
     }
 

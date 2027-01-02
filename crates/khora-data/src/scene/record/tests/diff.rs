@@ -19,10 +19,10 @@ use super::*;
 /// A struct named `Probe` holding `fields`, in order.
 fn probe(fields: &[(&str, Record)]) -> Record {
     Record::Struct {
-        name: "Probe".to_owned(),
+        name: "Probe".into(),
         fields: fields
             .iter()
-            .map(|(field, value)| ((*field).to_owned(), value.clone()))
+            .map(|(field, value)| ((*field).into(), value.clone()))
             .collect(),
     }
 }
@@ -75,16 +75,16 @@ fn a_map_written_in_another_order_is_no_change() {
 #[test]
 fn a_value_of_another_name_is_a_change() {
     let variant = |name: &str| Record::Variant {
-        enum_name: "Shape".to_owned(),
-        variant: name.to_owned(),
-        payload: VariantPayload::Struct(vec![("size".to_owned(), Record::F32(1.0))]),
+        enum_name: "Shape".into(),
+        variant: name.into(),
+        payload: VariantPayload::Struct(vec![("size".into(), Record::F32(1.0))]),
     };
     assert!(same(&variant("Box"), &variant("Box")));
     assert!(!same(&variant("Box"), &variant("Ball")));
 
     let other = Record::Struct {
-        name: "Gauge".to_owned(),
-        fields: vec![("reading".to_owned(), Record::U64(1))],
+        name: "Gauge".into(),
+        fields: vec![("reading".into(), Record::U64(1))],
     };
     assert!(!same(&probe(&[("reading", Record::U64(1))]), &other));
 }

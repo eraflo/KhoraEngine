@@ -18,4 +18,5 @@ pub(super) mod departures;
 pub(super) mod detached_zone;
 pub(super) mod sleepers;
 pub(super) mod travellers;
+pub(super) mod zone_photo;
 pub(super) mod zones;

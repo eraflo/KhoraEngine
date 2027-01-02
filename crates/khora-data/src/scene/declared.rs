@@ -29,8 +29,8 @@ use super::component_registration::{registration_named, Kept, StagedComponent};
 use super::load::staged_declared::StagedDeclared;
 use super::load_catalog::LoadCatalog;
 use super::record::{
-    from_record, to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
-    ReportEntry, ReportKind,
+    from_record, to_record, EntityRef, Record, RecordError, RecordName, ReferenceReader,
+    ReferenceWriter, ReportEntry, ReportKind,
 };
 use super::scene_record::PageRecord;
 use crate::ecs::{
@@ -216,12 +216,12 @@ pub(crate) fn described<'a>(
 pub(crate) fn declaration_to_record(declared: &DeclaredRecord) -> Record {
     let text = |value: &str| Record::Str(value.to_owned());
     let mut record = Record::Struct {
-        name: "Declared".to_owned(),
+        name: RecordName::fixed("Declared"),
         fields: vec![
-            ("name".to_owned(), text(&declared.name)),
-            ("domain".to_owned(), text(declared.domain.name())),
+            (RecordName::fixed("name"), text(&declared.name)),
+            (RecordName::fixed("domain"), text(declared.domain.name())),
             (
-                "fields".to_owned(),
+                RecordName::fixed("fields"),
                 Record::Seq(
                     declared
                         .fields
@@ -230,15 +230,16 @@ pub(crate) fn declaration_to_record(declared: &DeclaredRecord) -> Record {
                             let ty = field.ty.as_ref();
                             let ty = ty.map_or(Record::None, |ty| text(&ty.signature()));
                             let mut parts = vec![
-                                ("name".to_owned(), text(&field.name)),
-                                ("kind".to_owned(), text(kind_name(field.kind))),
-                                ("ty".to_owned(), ty),
-                                ("default".to_owned(), field.default.clone()),
+                                (RecordName::fixed("name"), text(&field.name)),
+                                (RecordName::fixed("kind"), text(kind_name(field.kind))),
+                                (RecordName::fixed("ty"), ty),
+                                (RecordName::fixed("default"), field.default.clone()),
                             ];
                             let merge = field.merge.map(merge_name);
-                            parts.extend(merge.map(|rule| ("merge".to_owned(), text(rule))));
+                            parts
+                                .extend(merge.map(|rule| (RecordName::fixed("merge"), text(rule))));
                             Record::Struct {
-                                name: "Field".to_owned(),
+                                name: RecordName::fixed("Field"),
                                 fields: parts,
                             }
                         })
@@ -249,7 +250,7 @@ pub(crate) fn declaration_to_record(declared: &DeclaredRecord) -> Record {
     };
     if declared.resumable {
         if let Record::Struct { fields, .. } = &mut record {
-            fields.push(("resumable".to_owned(), Record::Bool(true)));
+            fields.push((RecordName::fixed("resumable"), Record::Bool(true)));
         }
     }
     record
@@ -404,11 +405,11 @@ pub(super) fn write_value(
                 .columns
                 .read_field(column, row, slot)
                 .unwrap_or_else(|| field.default.clone());
-            Ok((field.name.clone(), encode(&value, references)?))
+            Ok((field.name.as_str().into(), encode(&value, references)?))
         })
         .collect::<Result<_, RecordError>>()?;
     Ok(Record::Struct {
-        name: vtable.name.to_string(),
+        name: Arc::clone(&vtable.name).into(),
         fields,
     })
 }

@@ -64,8 +64,8 @@ fn a_digest_names_no_type() {
     assert_eq!(Digest::of(&Record::I64(7)), Digest::of(&Record::U64(7)));
     let named = |name: &str| {
         Digest::of(&Record::Struct {
-            name: name.to_owned(),
-            fields: vec![("a".to_owned(), Record::I64(1))],
+            name: name.into(),
+            fields: vec![("a".into(), Record::I64(1))],
         })
     };
     assert_eq!(named("Purse"), named("Wallet"));
@@ -75,12 +75,12 @@ fn a_digest_names_no_type() {
 fn values_that_differ_digest_apart() {
     let text = |text: &str| Record::Str(text.to_owned());
     let of = |field: &str, value: Record| Record::Struct {
-        name: "Purse".to_owned(),
-        fields: vec![(field.to_owned(), value)],
+        name: "Purse".into(),
+        fields: vec![(field.into(), value)],
     };
     let variant = |variant: &str, payload: VariantPayload| Record::Variant {
-        enum_name: "Form".to_owned(),
-        variant: variant.to_owned(),
+        enum_name: "Form".into(),
+        variant: variant.into(),
         payload,
     };
     let values = [
@@ -117,7 +117,7 @@ fn values_that_differ_digest_apart() {
         variant("Beast", VariantPayload::Newtype(Box::new(Record::I64(1)))),
         variant(
             "Beast",
-            VariantPayload::Struct(vec![("claws".to_owned(), Record::I64(1))]),
+            VariantPayload::Struct(vec![("claws".into(), Record::I64(1))]),
         ),
         Record::Entity(EntityRef::Id(id(1))),
         Record::Entity(EntityRef::Id(id(2))),

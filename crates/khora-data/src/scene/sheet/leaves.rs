@@ -20,7 +20,7 @@
 use super::leaf_path::{LeafPath, LeafStep};
 use super::rules::Rules;
 use crate::scene::component_registration::ComponentRegistration;
-use crate::scene::record::{same, Record, VariantPayload};
+use crate::scene::record::{same, Record, RecordName, VariantPayload};
 
 /// The record name of [`Gauge`](khora_core::merge::Gauge).
 pub(super) const GAUGE: &str = "khora.Gauge";
@@ -48,7 +48,7 @@ const WHOLE_STRUCTS: &[(&str, &[&str])] = &[
 /// The part of a value a path's next step applies to.
 enum Place<'r> {
     Value(&'r mut Record),
-    Fields(&'r mut Vec<(String, Record)>),
+    Fields(&'r mut Vec<(RecordName, Record)>),
 }
 
 /// Calls `visit` on each leaf where `now` differs from `below`, with its path
@@ -81,7 +81,7 @@ pub(in crate::scene) fn leaf_mut<'r>(
 pub(super) fn fields_mut<'r>(
     component: &'r mut Record,
     path: &LeafPath,
-) -> Option<&'r mut Vec<(String, Record)>> {
+) -> Option<&'r mut Vec<(RecordName, Record)>> {
     match place_mut(component, path)? {
         Place::Fields(fields) => Some(fields),
         Place::Value(value) => match bare_mut(value) {
@@ -95,7 +95,7 @@ pub(super) fn fields_mut<'r>(
 pub(super) fn variant_mut<'r>(
     component: &'r mut Record,
     path: &LeafPath,
-) -> Option<&'r mut String> {
+) -> Option<&'r mut RecordName> {
     match place_mut(component, path)? {
         Place::Value(value) => match bare_mut(value) {
             Record::Variant { variant, .. } => Some(variant),
@@ -132,7 +132,7 @@ pub fn steps_to_leaf(
 /// [`Place`], only read.
 enum Held<'r> {
     Value(&'r Record),
-    Fields(&'r [(String, Record)]),
+    Fields(&'r [(RecordName, Record)]),
 }
 
 impl<'r> Held<'r> {
@@ -210,7 +210,7 @@ pub(in crate::scene) fn carries_a_rule(name: &str) -> bool {
     name == COUNTER || name == BEST
 }
 
-fn field_mut<'r>(fields: &'r mut [(String, Record)], name: &str) -> Option<Place<'r>> {
+fn field_mut<'r>(fields: &'r mut [(RecordName, Record)], name: &str) -> Option<Place<'r>> {
     fields
         .iter_mut()
         .find(|(field, _)| field == name)
@@ -256,14 +256,14 @@ fn into_value<'r>(
             (VariantPayload::Struct(fields), VariantPayload::Struct(now_fields))
                 if same_fields(fields, now_fields) =>
             {
-                path.0.push(LeafStep::Variant(variant.clone()));
+                path.0.push(LeafStep::Variant(variant.to_string()));
                 into_fields(rules, path, fields, now_fields, visit);
                 path.0.pop();
             }
             (VariantPayload::Newtype(inner), VariantPayload::Newtype(now_inner))
                 if holds_named_values(inner) && holds_named_values(now_inner) =>
             {
-                path.0.push(LeafStep::Variant(variant.clone()));
+                path.0.push(LeafStep::Variant(variant.to_string()));
                 into_value(rules, path, inner, now_inner, visit);
                 path.0.pop();
             }
@@ -276,32 +276,32 @@ fn into_value<'r>(
 fn into_fields<'r>(
     rules: Rules<'_>,
     path: &mut LeafPath,
-    below: &'r [(String, Record)],
-    now: &'r [(String, Record)],
+    below: &'r [(RecordName, Record)],
+    now: &'r [(RecordName, Record)],
     visit: &mut impl FnMut(&LeafPath, &'r Record, &'r Record),
 ) {
     for ((field, below), (_, now)) in below.iter().zip(now) {
         if same(below, now) {
             continue;
         }
-        path.0.push(LeafStep::Field(field.clone()));
+        path.0.push(LeafStep::Field(field.to_string()));
         into_value(rules, path, below, now, visit);
         path.0.pop();
     }
 }
 
-fn same_fields(a: &[(String, Record)], b: &[(String, Record)]) -> bool {
+fn same_fields(a: &[(RecordName, Record)], b: &[(RecordName, Record)]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|((a, _), (b, _))| a == b)
 }
 
-pub(super) fn is_whole(name: &str, fields: &[(String, Record)]) -> bool {
+pub(super) fn is_whole(name: &str, fields: &[(RecordName, Record)]) -> bool {
     WHOLE_STRUCTS.iter().any(|(whole, names)| {
         *whole == name
             && names.len() == fields.len()
             && names
                 .iter()
                 .zip(fields)
-                .all(|(name, (field, _))| name == field)
+                .all(|(name, (field, _))| field == name)
     })
 }
 

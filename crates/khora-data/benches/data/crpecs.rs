@@ -110,6 +110,16 @@ fn walks(c: &mut Criterion) {
             black_box(places.map(|at| at.translation.x).sum::<f32>())
         });
     });
+    group.bench_function("each entity's component written by its id", |b| {
+        let (world, entities) = world.get_or_insert_with(|| mixed(sized(WALKED)));
+        b.iter(|| {
+            for &entity in entities.iter() {
+                if let Some(mut place) = world.get_mut::<Transform>(entity) {
+                    place.translation.x += 1.0;
+                }
+            }
+        });
+    });
     group.finish();
 }
 

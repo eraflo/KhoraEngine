@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::ecs::FieldProblem;
-use crate::scene::record::{Record, VariantPayload};
+use crate::scene::record::{Record, RecordName, VariantPayload};
 use crate::scene::{read_scene_file, write_save_file, write_scene_file, Away, SaveRecord};
 
 /// How much a creature bears.
@@ -82,7 +82,7 @@ fn starting(component: &str, path: &str, value: &str) -> String {
 }
 
 /// What is done to the fields of a value, to have it as an older build wrote it.
-type Age = fn(&mut Vec<(String, Record)>);
+type Age = fn(&mut Vec<(RecordName, Record)>);
 
 /// Applies `age` to each `component` of `record`, held whole; returns how many there were.
 fn age_in(record: &mut SceneRecord, component: &str, age: Age) -> usize {
@@ -134,7 +134,7 @@ fn aged(save: &SceneFile, component: &str, age: Age, expected: usize) -> SceneFi
 }
 
 /// Has a health lack its armour.
-fn no_armour(fields: &mut Vec<(String, Record)>) {
+fn no_armour(fields: &mut Vec<(RecordName, Record)>) {
     let count = fields.len();
     fields.retain(|(name, _)| name != "armour");
     assert_eq!(fields.len() + 1, count, "it had one");
@@ -220,7 +220,7 @@ fn a_field_the_save_holds_is_not_started_again() {
         ("under a former name", |fields| {
             let mut fields = fields.iter_mut();
             let armour = fields.find(|(name, _)| name == "armour");
-            armour.expect("it had one").0 = "shield".to_owned();
+            armour.expect("it had one").0 = "shield".into();
         }),
     ];
     let files = saying(&game.files, &[starting("SaveHealth", "armour", "50")]);
@@ -362,7 +362,7 @@ fn a_field_inside_a_value_saved_under_a_former_name_is_started() {
             let [(name, Record::Struct { fields, .. })] = &mut fields[..] else {
                 panic!("it has a frame alone");
             };
-            *name = "hull".to_owned();
+            *name = "hull".into();
             fields.retain(|(name, _)| name != "most");
         },
         1,

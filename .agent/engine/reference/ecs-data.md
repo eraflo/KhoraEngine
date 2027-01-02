@@ -34,11 +34,14 @@ read-only Flow / DataSystem machinery.
 - The `Ucb1` bandit is deterministic (no RNG) for reproducibility.
 - **Queries:** `World::query(&self)` requires `ReadOnlyWorldQuery` (an `unsafe` marker; a new query term that
   only reads must implement it, one that writes must not). Writing goes through `query_mut`, which panics on a
-  query naming one component twice (`WorldQuery::accessed_type_ids`, undeduplicated). A `&mut T` item is reached
-  through `vec.as_mut_ptr().add(row)` (`query/mod.rs::column_item`), never `get_mut`/`get_unchecked_mut` on the
-  column — a slice reborrow invalidates items already handed out (Miri, Stacked Borrows). Pages are reached
-  through the page buffer's pointer (`pages.as_mut_ptr().add(id)`, `query/mod.rs::page_of_world`), never a pointer
-  cast from a `&mut ComponentPage`: guards note their writes through it after later fetches reborrow the page.
+  query naming one component twice (`WorldQuery::accessed_type_ids`, undeduplicated). What a term needs of a page
+  is found **once per page** (`WorldQuery::columns` and `filter`, kept by `query/cursor.rs`), never per row:
+  `fetch` and `row_passes` look nothing up. A joined term keeps the page it last read (`query/seat.rs`). Every filter judges
+  (`row_passes`, or `admits` in a join) before any term reaches its value.
+- **Query pointers** (Miri, Stacked Borrows): one kept for a page is the buffer's own (`as_ptr`, `as_mut_ptr`:
+  `query/cells.rs`), never derived from a slice, a `&mut ComponentPage` or a reference into a map: a reborrow would end
+  the items already handed out. Guards note their writes through a `TickCell` (`columns/tick_cell.rs`), which several may
+  share. A column shared with a photo is copied at the first row the filters keep, never on entering the page.
 - **Spawning:** `spawn` panics on an unregistered component type or a bundle naming one twice; `try_spawn`
   returns `SpawnError`. Queries keep no plan: `World::query_walk` picks the driver domain at each run (fewest matching rows, then domain index).
 - **Keys, not World-local ids.** Page columns are keyed by `ComponentKey` (`Rust(TypeId)` | `Declared(u128)`,
@@ -82,7 +85,7 @@ read-only Flow / DataSystem machinery.
     it with `set_if_neq`.
   - A move is not a change: migrations, swap-removes and compaction carry `max(τ, φ)` and move ω.
   - Readers: `Changed<T>` (`.since(tick)`, default 0 = everything), a DataSystem's `SystemContext { since }`.
-    Page/row filters (`WorldQuery::page_passes` / `row_passes`) are asked of Native iterations only; Transversal
+    Page/row filters (`WorldQuery::page_passes` / `filter` / `row_passes`) are asked of Native iterations only; Transversal
     judges through live locations.
   - `ecs_maintenance` frees quiet row arrays (`free_quiet_row_ticks(QUIET_ROW_TICKS)`): `φ := σ`.
   - `domain_epoch(d)`: the tick of the domain's last write or row move, raised by the stamps, the guards, and

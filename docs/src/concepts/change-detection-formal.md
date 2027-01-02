@@ -111,8 +111,8 @@ was at most `s`. ∎
   In all, `40·#columns + 8·Σ |rows(c)|` over the columns that keep row ticks —
   watched components that moved in the last `QUIET_ROW_TICKS`.
 - **Work.**
-  - Stamping is O(1): a store and two `max`. A guard's first write also looks
-    its column's ticks up in the page, once.
+  - Stamping is O(1): a store and two `max`. A guard holds where its column's
+    ticks are, which the query found once for the page: its first write looks nothing up.
   - `Changed<T>` skips a clean page in one comparison. A dirty page costs one
     comparison per row, or none when the answer is the whole page.
   - Freeing walks every page column once per frame.

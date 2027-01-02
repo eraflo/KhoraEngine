@@ -23,6 +23,7 @@
 //! its compact form (`reference_form`). Every other format meets a plain
 //! newtype, and the value writes and reads its own compact form there.
 
+use crate::scene::record::RecordName;
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
@@ -79,11 +80,11 @@ enum Image {
     Some(Box<Image>),
     Seq(Vec<Image>),
     Map(Vec<(Image, Image)>),
-    UnitStruct(String),
-    Struct(String, Vec<(String, Image)>),
-    TupleStruct(String, Vec<Image>),
-    Newtype(String, Box<Image>),
-    Variant(String, String, PayloadImage),
+    UnitStruct(RecordName),
+    Struct(RecordName, Vec<(RecordName, Image)>),
+    TupleStruct(RecordName, Vec<Image>),
+    Newtype(RecordName, Box<Image>),
+    Variant(RecordName, RecordName, PayloadImage),
     /// An entity's identity bits, `None` for one outside the save.
     Entity(Option<u64>),
     Asset([u8; 16]),
@@ -92,7 +93,7 @@ enum Image {
 impl From<&Record> for Image {
     fn from(record: &Record) -> Self {
         let items = |items: &[Record]| items.iter().map(Image::from).collect();
-        let fields = |fields: &[(String, Record)]| {
+        let fields = |fields: &[(RecordName, Record)]| {
             fields
                 .iter()
                 .map(|(name, value)| (name.clone(), Image::from(value)))
@@ -153,7 +154,7 @@ impl From<&Record> for Image {
 impl From<Image> for Record {
     fn from(image: Image) -> Self {
         let items = |items: Vec<Image>| items.into_iter().map(Record::from).collect();
-        let fields = |fields: Vec<(String, Image)>| {
+        let fields = |fields: Vec<(RecordName, Image)>| {
             fields
                 .into_iter()
                 .map(|(name, value)| (name, Record::from(value)))
@@ -218,7 +219,7 @@ enum PayloadImage {
     Unit,
     Newtype(Box<Image>),
     Tuple(Vec<Image>),
-    Struct(Vec<(String, Image)>),
+    Struct(Vec<(RecordName, Image)>),
 }
 
 /// The references of an image: it holds entities as plain data, never as a
@@ -250,69 +251,69 @@ mod tests {
     /// Every kind of record, nested: what an image must keep exactly.
     fn every_kind() -> Record {
         Record::Struct {
-            name: "Holder".to_owned(),
+            name: "Holder".into(),
             fields: vec![
-                ("unit".to_owned(), Record::Unit),
-                ("bool".to_owned(), Record::Bool(true)),
-                ("i64".to_owned(), Record::I64(-3)),
-                ("u64".to_owned(), Record::U64(u64::MAX)),
-                ("f32".to_owned(), Record::F32(f32::NAN)),
-                ("f64".to_owned(), Record::F64(f64::NEG_INFINITY)),
-                ("decimal".to_owned(), Record::Decimal(0.1)),
-                ("char".to_owned(), Record::Char('é')),
-                ("str".to_owned(), Record::Str("text".to_owned())),
-                ("bytes".to_owned(), Record::Bytes(vec![0, 255])),
-                ("none".to_owned(), Record::None),
-                ("some".to_owned(), Record::Some(Box::new(Record::U64(1)))),
+                ("unit".into(), Record::Unit),
+                ("bool".into(), Record::Bool(true)),
+                ("i64".into(), Record::I64(-3)),
+                ("u64".into(), Record::U64(u64::MAX)),
+                ("f32".into(), Record::F32(f32::NAN)),
+                ("f64".into(), Record::F64(f64::NEG_INFINITY)),
+                ("decimal".into(), Record::Decimal(0.1)),
+                ("char".into(), Record::Char('é')),
+                ("str".into(), Record::Str("text".to_owned())),
+                ("bytes".into(), Record::Bytes(vec![0, 255])),
+                ("none".into(), Record::None),
+                ("some".into(), Record::Some(Box::new(Record::U64(1)))),
                 (
-                    "map".to_owned(),
+                    "map".into(),
                     Record::Map(vec![(Record::Str("k".to_owned()), Record::I64(2))]),
                 ),
                 (
-                    "unit_struct".to_owned(),
+                    "unit_struct".into(),
                     Record::UnitStruct {
-                        name: "Marker".to_owned(),
+                        name: "Marker".into(),
                     },
                 ),
                 (
-                    "tuple".to_owned(),
+                    "tuple".into(),
                     Record::TupleStruct {
-                        name: "Pair".to_owned(),
+                        name: "Pair".into(),
                         fields: vec![Record::U64(1), Record::U64(2)],
                     },
                 ),
                 (
-                    "newtype".to_owned(),
+                    "newtype".into(),
                     Record::Newtype {
-                        name: "Meters".to_owned(),
+                        name: "Meters".into(),
                         value: Box::new(Record::F32(2.5)),
                     },
                 ),
                 (
-                    "variants".to_owned(),
+                    "variants".into(),
                     Record::Seq(
                         [
                             VariantPayload::Unit,
                             VariantPayload::Newtype(Box::new(Record::Bool(false))),
                             VariantPayload::Tuple(vec![Record::I64(1)]),
-                            VariantPayload::Struct(vec![("x".to_owned(), Record::F64(1.0))]),
+                            VariantPayload::Struct(vec![("x".into(), Record::F64(1.0))]),
                         ]
                         .into_iter()
                         .map(|payload| Record::Variant {
-                            enum_name: "Shape".to_owned(),
-                            variant: "Form".to_owned(),
+                            enum_name: "Shape".into(),
+                            variant: "Form".into(),
                             payload,
                         })
                         .collect(),
                     ),
                 ),
                 (
-                    "entity".to_owned(),
+                    "entity".into(),
                     Record::Entity(EntityRef::Id(PersistentId::from_bits(7))),
                 ),
-                ("outside".to_owned(), Record::Entity(EntityRef::Outside)),
+                ("outside".into(), Record::Entity(EntityRef::Outside)),
                 (
-                    "asset".to_owned(),
+                    "asset".into(),
                     Record::Asset(AssetUUID::new_v5("meshes/rock.gltf")),
                 ),
             ],

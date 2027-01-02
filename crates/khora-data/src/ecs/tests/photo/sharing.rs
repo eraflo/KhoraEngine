@@ -18,6 +18,7 @@
 use std::cell::Cell;
 
 use super::*;
+use crate::ecs::Without;
 
 /// Returns where the column holding `entity`'s component `key` is, whatever its layout.
 #[track_caller]
@@ -153,6 +154,22 @@ fn a_query_parts_what_it_writes_and_not_what_it_reads() {
         shared(&world, &photo, &entities),
         [own_place, own_place, own_place, ALL_SHARED, ALL_SHARED, ALL_SHARED]
     );
+}
+
+/// An exclusion by a component of another domain is judged before what the query writes is
+/// made the world's own.
+#[test]
+fn a_query_that_excludes_every_row_of_a_page_parts_nothing() {
+    let (mut world, entities) = two_pages();
+    for &entity in &entities {
+        world.add_component(entity, RenderTag).expect("new");
+    }
+    let photo = world.photo();
+
+    let untagged = world.query_mut::<(&mut Position, Without<RenderTag>)>();
+    assert_eq!(untagged.count(), 0, "all are tagged");
+
+    assert_eq!(shared(&world, &photo, &entities), [ALL_SHARED; 6]);
 }
 
 #[test]

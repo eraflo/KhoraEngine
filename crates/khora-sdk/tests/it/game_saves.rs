@@ -408,7 +408,7 @@ fn a_mesh_made_in_code_written_into_a_game_save_is_dropped_and_reported() {
         };
         for value in &mut page.columns[column] {
             if let Record::Variant { variant, .. } = &mut **value {
-                *variant = "Made".to_owned();
+                *variant = "Made".into();
                 forged += 1;
             }
         }

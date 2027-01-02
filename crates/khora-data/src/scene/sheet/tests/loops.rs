@@ -38,7 +38,7 @@ fn hanging(parents: &[(u64, Option<u64>)]) -> SceneRecord {
         .copied()
         .collect();
     let held = |entity: &PersistentId| Record::Newtype {
-        name: "SerializableParent".to_owned(),
+        name: "SerializableParent".into(),
         value: Box::new(Record::Entity(EntityRef::Id(above[entity]))),
     };
     SceneRecord {

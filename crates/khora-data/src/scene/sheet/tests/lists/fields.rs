@@ -14,26 +14,26 @@
 
 //! What an element is made of, merged: a variant's fields, a wrapped rule, a field one side lacks.
 
-use crate::scene::record::{Record, VariantPayload};
+use crate::scene::record::{Record, RecordName, VariantPayload};
 use crate::scene::sheet::parts::merged;
 
-fn fields(held: &[(&str, i64)]) -> Vec<(String, Record)> {
+fn fields(held: &[(&str, i64)]) -> Vec<(RecordName, Record)> {
     let held = held.iter();
-    held.map(|(name, value)| ((*name).to_owned(), Record::I64(*value)))
+    held.map(|(name, value)| ((*name).into(), Record::I64(*value)))
         .collect()
 }
 
 fn item(held: &[(&str, i64)]) -> Record {
     Record::Struct {
-        name: "Item".to_owned(),
+        name: "Item".into(),
         fields: fields(held),
     }
 }
 
 fn tool(variant: &str, held: &[(&str, i64)]) -> Record {
     Record::Variant {
-        enum_name: "Tool".to_owned(),
-        variant: variant.to_owned(),
+        enum_name: "Tool".into(),
+        variant: variant.into(),
         payload: VariantPayload::Struct(fields(held)),
     }
 }
@@ -52,7 +52,7 @@ fn a_variant_both_sides_changed_is_merged_by_its_fields() {
 #[test]
 fn a_wrapped_counter_counts_in_an_element() {
     let wrap = |name: &str, value| Record::Newtype {
-        name: name.to_owned(),
+        name: name.into(),
         value: Box::new(value),
     };
     let kills = |kills| {

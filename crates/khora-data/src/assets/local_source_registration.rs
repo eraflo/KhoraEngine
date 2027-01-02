@@ -190,8 +190,8 @@ pub(crate) fn local_source_to_bytes<A, S: SavedLocalSource<A>>(
     source: &S,
 ) -> Result<Vec<u8>, RecordError> {
     let record = Record::Variant {
-        enum_name: String::new(),
-        variant: S::VARIANT.to_owned(),
+        enum_name: String::new().into(),
+        variant: S::VARIANT.into(),
         payload: source.to_payload(&mut NoEntities)?,
     };
     rmp_serde::to_vec(&OwnRecord(record)).map_err(|error| RecordError(error.to_string()))
@@ -287,7 +287,7 @@ mod tests {
         let cube = ProceduralMesh::unit_cube();
         let mut writer = NoEntities;
         let payload = Record::Struct {
-            name: String::new(),
+            name: String::new().into(),
             fields: match SavedLocalSource::<Mesh>::to_payload(&cube, &mut writer) {
                 Ok(VariantPayload::Struct(fields)) => fields,
                 other => panic!("a procedural mesh is recorded as a struct: {other:?}"),

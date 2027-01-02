@@ -1095,7 +1095,7 @@ fn a_scene_whose_asset_value_kind_cannot_be_read_fails_its_load() {
         (
             "an unknown name",
             Record::Newtype {
-                name: khora_core::script::ASSET_KIND_NAME.to_owned(),
+                name: khora_core::script::ASSET_KIND_NAME.into(),
                 value: Box::new(Record::Str("nope".to_owned())),
             },
         ),

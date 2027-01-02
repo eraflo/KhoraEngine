@@ -528,7 +528,7 @@ impl Sequence {
                     page.order(),
                     page.ticks
                         .iter()
-                        .map(|(key, column)| (*key, column.clone()))
+                        .map(|(key, column)| (*key, (**column).clone()))
                         .collect(),
                 )
             })

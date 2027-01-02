@@ -17,6 +17,7 @@
 
 use std::collections::BTreeSet;
 
+use khora_data::scene::record::RecordName;
 use khora_data::scene::record::VariantPayload;
 use khora_data::scene::{Digest, LeafPath, LeafStep, Sheet, TraitColumn};
 
@@ -127,11 +128,11 @@ pub(super) fn rename_component_in(sheet: &mut Sheet, from: &str, to: &str) -> us
 
 /// Renames every field `from` in `value`, at any depth, to `to`, returning how many.
 pub(super) fn rename_fields(value: &mut Record, from: &str, to: &str) -> usize {
-    let among = |fields: &mut Vec<(String, Record)>| {
+    let among = |fields: &mut Vec<(RecordName, Record)>| {
         let mut renamed = 0;
         for (name, value) in fields {
             if name == from {
-                *name = to.to_owned();
+                *name = to.into();
                 renamed += 1;
             }
             renamed += rename_fields(value, from, to);

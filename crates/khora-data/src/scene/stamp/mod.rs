@@ -30,15 +30,16 @@ use super::dormant::without_gaps;
 use super::entity_refs::parent_in;
 use super::load::pages::{components_of, owned, Pages};
 use super::record::{Record, ReportEntry, ReportKind};
-use super::save::{about_what_loads, sheet_between};
+use super::save::{about_what_loads, read_to_compare};
 use super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
-use super::sheet::{about, named_by};
+use super::sheet::{about, named_by, Sheet};
 use crate::scene::load::pages::OwnedComponents;
 use crate::scene::record::SharedRecord;
 
 mod applying;
 mod catalog;
 mod claimed;
+mod compared;
 mod expanding;
 mod follow;
 mod held_stamps;
@@ -55,6 +56,7 @@ mod stamp_asset;
 mod subtree;
 
 pub use catalog::StampCatalog;
+use compared::Compared;
 use expanding::{expand_in, stamp_under};
 pub use follow::{FollowOutcome, FollowRequest, PreparedFollow};
 pub use held_stamps::HeldStamps;
@@ -345,11 +347,10 @@ pub fn collapse_reporting(
     let scene = children_of(&record.entities, &rows);
     let mut taken: HashSet<PersistentId> = HashSet::new();
     let mut imprints = Vec::new();
+    let mut compared = Compared::default();
     for copy in copies {
-        // Expanded only to compare the imprint against: nothing is loaded
-        // from it, so what reading it adapted is not reported.
-        let base = match stamp_under(copy.stamp, copy.root, &stamps, &mut Stack::new()) {
-            Ok((base, _)) => untied(&base),
+        let mut base = match compared.laid(copy.stamp, copy.root, &stamps) {
+            Ok(base) => base,
             Err(failure) => {
                 report.push(written_whole(copy.root, failure));
                 continue;
@@ -373,10 +374,14 @@ pub fn collapse_reporting(
         let mut in_order: Vec<PersistentId> = copy.members.iter().copied().collect();
         in_order.sort_by_key(|id| position[id]);
         let now = record_from(in_order, now, &[record]);
-        let mut sheet = sheet_between(&base, &now, left_out)?;
+        let was = base.read_under(&now.declared)?;
+        let is = read_to_compare(&now, &now.declared)?;
+        let mut sheet = Sheet::between(&was, &is);
+        sheet.note_redeclared(base.declared());
+        sheet.leave_in_place(left_out);
         // Of the whole scene, not of the members alone: the author's own
         // children sit among them, and they among a scene entity's.
-        let stamp = children_of(&base.entities, &rows_of(&base));
+        let stamp = children_of(&was.entities, &rows_of(&was));
         sheet.orders = orders(
             copy.root,
             &copy.members,

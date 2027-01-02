@@ -15,7 +15,7 @@
 //! What waking a body leaves of its motion as the save holds it: all but its sleep.
 
 use super::*;
-use crate::scene::record::{Record, ReportEntry};
+use crate::scene::record::{Record, RecordName, ReportEntry};
 use crate::scene::{write_save_file, MsgPackEncoding, SceneEncoding, TextEncoding};
 
 /// Every encoding a sheet may be written in.
@@ -79,7 +79,7 @@ fn a_save(files: &Files, is_made: bool) -> SceneFile {
 
 /// Returns the fields of `motion`, a struct.
 #[track_caller]
-fn fields(motion: &mut Record) -> &mut Vec<(String, Record)> {
+fn fields(motion: &mut Record) -> &mut Vec<(RecordName, Record)> {
     match motion {
         Record::Struct { fields, .. } => fields,
         other => panic!("a motion is a struct, not {other:?}"),
@@ -94,7 +94,7 @@ const DAMAGED: [(&str, Damage); 4] = [
         fields(motion).retain(|(name, _)| name != "linear");
     }),
     ("a field nobody knows", |motion| {
-        fields(motion).push(("spin".to_owned(), Record::Bool(true)));
+        fields(motion).push(("spin".into(), Record::Bool(true)));
     }),
     ("a speed that is text", |motion| {
         for (name, value) in fields(motion) {

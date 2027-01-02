@@ -69,11 +69,7 @@ where
     assert_eq!(walk.driver_domain, Some(driver));
     assert_eq!(walk.mode, QueryMode::Transversal);
     assert_eq!(rows_walked(world, &walk), rows);
-    let row_plan = &walk.row_plan;
-    assert!(
-        row_plan.foreign_without.is_empty() && !row_plan.fetch_from_world,
-        "a query over several domains already joins every term"
-    );
+    assert!(walk.joins, "a query over several domains joins every term");
 }
 
 /// The items of `found`, sorted.

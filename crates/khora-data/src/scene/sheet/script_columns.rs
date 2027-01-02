@@ -26,7 +26,7 @@ use super::{Digest, TraitColumn};
 use crate::ecs::{FieldKind, PackedLayout};
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared_cells::{default_of, fitted, layout_of, narrowed, value_written};
-use crate::scene::record::{Record, ReportEntry, ReportKind};
+use crate::scene::record::{Record, RecordName, ReportEntry, ReportKind};
 use crate::scene::scene_record::SceneRecord;
 
 /// The level a sheet's script columns are laid over, and how both declare them.
@@ -155,7 +155,7 @@ impl Declared {
 struct Level<'l> {
     since: &'l Declared,
     /// The fields it holds.
-    below: &'l mut Vec<(String, Record)>,
+    below: &'l mut Vec<(RecordName, Record)>,
 }
 
 impl Level<'_> {
@@ -175,7 +175,7 @@ impl Level<'_> {
         let at = self.below.iter().position(|(name, _)| name == field);
         let at = at.unwrap_or_else(|| {
             let default = default_of(&self.since.record.fields[slot]);
-            self.below.push((field.to_owned(), default));
+            self.below.push((field.into(), default));
             self.below.len() - 1
         });
         let below = &self.below[at].1;
@@ -212,7 +212,7 @@ fn fields_mut<'l>(
     at: &HashMap<PersistentId, Vec<(usize, usize)>>,
     entity: PersistentId,
     column: &TraitColumn,
-) -> Option<&'l mut Vec<(String, Record)>> {
+) -> Option<&'l mut Vec<(RecordName, Record)>> {
     let (page, row, at) = at.get(&entity)?.iter().find_map(|(page, row)| {
         let components = &level.pages[*page].components;
         let at = components

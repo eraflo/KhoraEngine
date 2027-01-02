@@ -137,16 +137,16 @@ fn renamed_step(
     match step {
         LeafStep::Field(former) => (0..fields_mut(component, path)?.len()).find_map(|index| {
             let field = &mut fields_mut(component, path)?[index].0;
-            let name = std::mem::replace(field, former.clone());
-            let found = LeafStep::Field(name.clone());
+            let name = std::mem::replace(field, former.clone().into());
+            let found = LeafStep::Field(name.to_string());
             let read = is_read_as(registration, component, path, &found, former);
             fields_mut(component, path)?[index].0 = name;
             read.then_some(found)
         }),
         LeafStep::Variant(former) => {
             let variant = variant_mut(component, path)?;
-            let name = std::mem::replace(variant, former.clone());
-            let found = LeafStep::Variant(name.clone());
+            let name = std::mem::replace(variant, former.clone().into());
+            let found = LeafStep::Variant(name.to_string());
             let read = is_read_as(registration, component, path, &found, former);
             *variant_mut(component, path)? = name;
             read.then_some(found)
@@ -166,7 +166,7 @@ fn lacks(
     let Some(held) = variant_mut(component, path) else {
         return false;
     };
-    let name = std::mem::replace(held, variant.to_owned());
+    let name = std::mem::replace(held, variant.into());
     let read = (registration.stage)(component, &mut AsTheyAre);
     if let Some(held) = variant_mut(component, path) {
         *held = name;

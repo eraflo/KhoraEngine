@@ -146,7 +146,7 @@ pub(super) fn read_sheet(
             sheet.removed.push(RemovedComponents {
                 entity,
                 components: (0..names)
-                    .map(|_| reader.name(input.symbol(reader.symbols)?))
+                    .map(|_| reader.text(input.symbol(reader.symbols)?))
                     .collect::<Result<_, _>>()?,
             });
         }
@@ -181,7 +181,7 @@ pub(super) fn read_sheet(
         let count = input.count(1 + DIGEST)?;
         for _ in 0..count {
             sheet.redeclared.push(Redeclared {
-                component: reader.name(input.symbol(reader.symbols)?)?,
+                component: reader.text(input.symbol(reader.symbols)?)?,
                 below: Digest(input.array()?),
             });
         }
@@ -211,12 +211,12 @@ fn write_column(tables: &mut Tables, out: &mut Vec<u8>, column: &TraitColumn) {
 }
 
 fn read_column(reader: &Reader<'_>, input: &mut Input<'_>) -> Result<TraitColumn, EncodingError> {
-    let component = reader.name(input.symbol(reader.symbols)?)?;
+    let component = reader.text(input.symbol(reader.symbols)?)?;
     let steps = input.count(2)?;
     let mut path = LeafPath::default();
     for _ in 0..steps {
         let kind = input.byte()?;
-        let name = reader.name(input.symbol(reader.symbols)?)?;
+        let name = reader.text(input.symbol(reader.symbols)?)?;
         path.0.push(match kind {
             0 => LeafStep::Field(name),
             1 => LeafStep::Variant(name),

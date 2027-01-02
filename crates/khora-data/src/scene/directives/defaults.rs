@@ -272,7 +272,7 @@ fn as_declared(catalog: &LoadCatalog, (component, path): (&str, &str), value: &R
         Record::Variant { .. } => true,
         // As a text writes the variant.
         Record::Map(entries) => {
-            matches!(&entries[..], [(Record::Str(key), _)] if key == variant)
+            matches!(&entries[..], [(Record::Str(key), _)] if *variant == *key)
         }
         _ => false,
     };

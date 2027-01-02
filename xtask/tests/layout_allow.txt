@@ -175,7 +175,6 @@ every_public_item_is_used crates/khora-data/src/ecs/layout/decay.rs::DecayCounte
 every_public_item_is_used crates/khora-data/src/ecs/columns/mut_guard.rs::bypass_change_detection  # Deliberate: documented: part of the ECS's API
 every_public_item_is_used crates/khora-data/src/ecs/systems/script_commands/mod.rs::apply_all  # Deliberate: tests read or write the data layer through it
 every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::for_each_soa_column_mut  # Deliberate: documented: the write path of field-split columns
-every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::get_many_mut  # Deliberate: documented: part of the ECS's API
 every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::remove_component_domain  # Deliberate: documented: part of the ECS's API
 every_public_item_is_used crates/khora-data/src/ecs/world/zoning/detached_zone.rs::forget_zone  # Deliberate: a level that never comes back gives its ids back
 every_public_item_is_used crates/khora-data/src/ecs/world/identities/directory.rs::known_as  # Deliberate: tests read or write the data layer through it

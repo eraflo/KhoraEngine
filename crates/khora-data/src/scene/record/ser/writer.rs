@@ -22,8 +22,8 @@ use super::collect_map::CollectMap;
 use super::collect_struct::{CollectStruct, StructShape};
 use super::ReferenceWriter;
 use crate::scene::record::{
-    OwnRecord, Record, RecordError, VariantPayload, ASSET_NAME, MAX_DEPTH, OWN_RECORD_NAME,
-    SESSION_ONLY_NAME,
+    OwnRecord, Record, RecordError, RecordName, VariantPayload, ASSET_NAME, MAX_DEPTH,
+    OWN_RECORD_NAME, SESSION_ONLY_NAME,
 };
 
 /// The serializer: what every nested value is written through.
@@ -138,7 +138,7 @@ impl<'a, 'r> ser::Serializer for &'a mut Writer<'r> {
     }
     fn serialize_unit_struct(self, name: &'static str) -> Result<Record, RecordError> {
         Ok(Record::UnitStruct {
-            name: name.to_owned(),
+            name: RecordName::fixed(name),
         })
     }
     fn serialize_unit_variant(
@@ -166,7 +166,7 @@ impl<'a, 'r> ser::Serializer for &'a mut Writer<'r> {
             return asset_from(inner);
         }
         Ok(Record::Newtype {
-            name: name.to_owned(),
+            name: RecordName::fixed(name),
             value: Box::new(inner),
         })
     }
@@ -236,10 +236,14 @@ impl<'a, 'r> ser::Serializer for &'a mut Writer<'r> {
 }
 
 /// Returns the record of variant `variant` of the enum `enum_name`, carrying `payload`.
-pub(super) fn variant_record(enum_name: &str, variant: &str, payload: VariantPayload) -> Record {
+pub(super) fn variant_record(
+    enum_name: &'static str,
+    variant: &'static str,
+    payload: VariantPayload,
+) -> Record {
     Record::Variant {
-        enum_name: enum_name.to_owned(),
-        variant: variant.to_owned(),
+        enum_name: RecordName::fixed(enum_name),
+        variant: RecordName::fixed(variant),
         payload,
     }
 }

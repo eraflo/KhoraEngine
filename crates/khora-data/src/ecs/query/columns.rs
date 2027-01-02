@@ -16,7 +16,9 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use super::{cell_of, row_has, FetchContext, WorldQuery};
+use super::{FetchContext, HeldRows, WorldQuery};
+use crate::ecs::entity::EntityMetadata;
+use crate::ecs::ComponentKey;
 use crate::ecs::{pages::page::ComponentPage, FieldSoaColumn, SoaLayout, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
@@ -31,38 +33,53 @@ pub struct Soa<T: SoaLayout>(PhantomData<T>);
 
 impl<T: SoaLayout> WorldQuery for Soa<T> {
     type Item<'a> = T;
+    type Filter = HeldRows;
+    type Columns = *const FieldSoaColumn<T>;
+    type Join = ();
 
     fn type_ids() -> Vec<TypeId> {
         vec![TypeId::of::<T>()]
     }
 
-    fn row_passes(page: &ComponentPage, row: usize, _since: Tick) -> bool {
-        row_has::<T>(page, row)
+    fn filter(page: &ComponentPage, _since: Tick) -> HeldRows {
+        HeldRows::of::<T>(page)
     }
 
+    #[inline]
+    unsafe fn row_passes(held: &HeldRows, row: usize) -> bool {
+        // SAFETY: the caller's contract.
+        size_of::<T>() != 0 || unsafe { held.holds(row) }
+    }
+
+    unsafe fn columns(
+        page: *mut ComponentPage,
+        _ctx: &FetchContext<'_>,
+    ) -> *const FieldSoaColumn<T> {
+        // SAFETY: the caller's contract.
+        let column = unsafe { (*page).columns.get(&ComponentKey::of::<T>()) };
+        let column = column.and_then(|column| column.as_any().downcast_ref());
+        column.expect("`Soa<T>` queried on a component that is not field-SoA stored")
+    }
+
+    #[inline]
     unsafe fn fetch<'a>(
-        page_ptr: *const ComponentPage,
-        row_index: usize,
-        _ctx: FetchContext<'_>,
+        column: &*const FieldSoaColumn<T>,
+        row: usize,
+        _tick: Tick,
     ) -> Self::Item<'a> {
-        // SAFETY: the caller guarantees `page_ptr` points to a valid page.
-        let page = unsafe { &*page_ptr };
-        let (column, at) =
-            cell_of::<T>(page, row_index).expect("the caller guarantees the row holds a `T`");
-        let soa = column
-            .as_any()
-            .downcast_ref::<FieldSoaColumn<T>>()
-            .expect("Soa<T> queried on a component that is not field-SoA stored");
-        soa.get(at)
+        // SAFETY: the caller's contract: nothing writes the column while the query reads it.
+        unsafe { (**column).get(row) }
     }
 
-    unsafe fn fetch_from_world<'a>(
-        world: *const World,
-        entity_id: EntityId,
-        _ctx: FetchContext<'_>,
+    fn joining(_world: &World) {}
+
+    unsafe fn join<'a>(
+        _join: &mut (),
+        entity: EntityId,
+        _metadata: &EntityMetadata,
+        ctx: &FetchContext<'_>,
     ) -> Option<Self::Item<'a>> {
-        // SAFETY: the caller guarantees `world` is valid.
-        let world = unsafe { &*world };
-        world.clone_component::<T>(entity_id)
+        // SAFETY: the caller's contract.
+        unsafe { (*ctx.world).clone_component::<T>(entity) }
     }
 }

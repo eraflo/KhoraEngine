@@ -18,7 +18,7 @@ use std::{any::TypeId, collections::HashSet};
 
 use super::World;
 use crate::ecs::{
-    query::{NativeRowPlan, Query, QueryWalk, ReadOnlyWorldQuery, WorldQuery},
+    query::{Query, QueryWalk, ReadOnlyWorldQuery, WorldQuery},
     ComponentKey, DomainBitset, QueryMode, QueryMut, SemanticDomain,
 };
 
@@ -137,7 +137,7 @@ impl World {
                 driver_domain,
                 pages,
                 combined_bitset: Some(self.entities_in_all(named())),
-                row_plan: NativeRowPlan::default(),
+                joins: true,
             }
         } else {
             QueryWalk {
@@ -145,48 +145,25 @@ impl World {
                 driver_domain,
                 pages,
                 combined_bitset: None,
-                row_plan: self.native_row_plan(driver_domain, without_type_ids, optional_type_ids),
+                joins: self.reaches_past(driver_domain, without_type_ids, optional_type_ids),
             }
         }
     }
 
-    /// Returns the per-row work a Native iteration needs beyond its driver row.
-    ///
-    /// Page matching and the page-row fetch see only the driver domain's page,
-    /// so only `Without` and `Option` terms of another domain cost per-row
-    /// work. Other modes need no plan: they already join every term.
-    fn native_row_plan(
+    /// Returns whether a `Without` or `Option` term of a Native iteration names a component of
+    /// another domain than `driver_domain`, which the page walked says nothing of.
+    fn reaches_past(
         &self,
         driver_domain: Option<SemanticDomain>,
         without_type_ids: &[TypeId],
         optional_type_ids: &[TypeId],
-    ) -> NativeRowPlan {
-        let Some(driver_domain) = driver_domain else {
-            return NativeRowPlan::default();
-        };
-        // An unregistered type has no domain, so it is never foreign.
-        let foreign_domain = |type_id: TypeId| {
-            self.storage
-                .registry
-                .get_domain(type_id)
-                .filter(|&domain| domain != driver_domain)
-        };
-        if optional_type_ids
-            .iter()
-            .any(|&type_id| foreign_domain(type_id).is_some())
-        {
-            return NativeRowPlan {
-                foreign_without: Vec::new(),
-                fetch_from_world: true,
-            };
-        }
-        NativeRowPlan {
-            foreign_without: without_type_ids
-                .iter()
-                .filter_map(|&type_id| Some((foreign_domain(type_id)?, type_id)))
-                .collect(),
-            fetch_from_world: false,
-        }
+    ) -> bool {
+        let mut named = without_type_ids.iter().chain(optional_type_ids);
+        named.any(|type_id| {
+            // An unregistered type has no domain: no entity has one.
+            let domain = self.storage.registry.get_domain(*type_id);
+            domain.is_some() && domain != driver_domain
+        })
     }
 
     /// Returns `domain`'s pages holding every key of `signature` and none of `without_type_ids`,

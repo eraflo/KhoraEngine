@@ -21,6 +21,7 @@ use super::{EditorRequest, KeyChange, SceneInProject, SceneOpening};
 use crate::asset::{AssetKind, AssetUUID};
 use crate::ecs::entity::EntityId;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 pub use super::inspected::{
     ComponentJson, ComponentOverride, InspectedEntity, InspectedImprint, PropertyEdit,
@@ -129,8 +130,8 @@ pub struct EditorState {
     pub pending_edits: Vec<PropertyEdit>,
 
     // ── Console / Status Bar ───────────────────────────
-    /// Log entries captured by the editor log sink.
-    pub log_entries: Vec<LogEntry>,
+    /// Log entries captured by the editor log sink, shared with it: copied every frame.
+    pub log_entries: Vec<Arc<LogEntry>>,
     /// What is wrong with the open project's scripts — compile, registration
     /// and running problems — as the engine's `Problems` lists them.
     pub problems: Vec<crate::problems::Problem>,

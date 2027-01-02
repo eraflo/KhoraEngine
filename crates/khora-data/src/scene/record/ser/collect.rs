@@ -17,7 +17,7 @@
 use serde::ser::{self, Serialize};
 
 use super::writer::{variant_record, Writer};
-use crate::scene::record::{Record, RecordError, VariantPayload};
+use crate::scene::record::{Record, RecordError, RecordName, VariantPayload};
 
 /// What a positional collection becomes once complete.
 pub(super) enum Shape {
@@ -54,7 +54,7 @@ impl<'a, 'r> Collect<'a, 'r> {
         match self.shape {
             Shape::Seq => Record::Seq(self.items),
             Shape::TupleStruct(name) => Record::TupleStruct {
-                name: name.to_owned(),
+                name: RecordName::fixed(name),
                 fields: self.items,
             },
             Shape::Variant(name, variant) => {

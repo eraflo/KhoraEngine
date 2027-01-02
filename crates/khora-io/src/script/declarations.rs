@@ -326,7 +326,7 @@ fn give_up_dropped(
     declared: &Claims<'_>,
     report: &mut DeclarationReport,
 ) {
-    let dropped: Vec<String> = state
+    let mut dropped: Vec<String> = state
         .owner
         .iter()
         .filter(|(name, module)| {
@@ -334,6 +334,8 @@ fn give_up_dropped(
         })
         .map(|(name, _)| name.clone())
         .collect();
+    // By name: what the report says does not depend on how a map is laid out.
+    dropped.sort();
     for name in dropped {
         let closed = state
             .owner
