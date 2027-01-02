@@ -58,7 +58,7 @@ Also available: `npx khora-ai-engine install all` (via each installer's `package
 node .agent/<profile>/installer/bin/khora-ai.mjs sync            # regenerate installed providers
 node .agent/<profile>/installer/bin/khora-ai.mjs uninstall all   # remove wrappers + gitignore/hook entries
 node .agent/<profile>/installer/bin/khora-ai.mjs list            # show install state
-node .agent/engine/installer/bin/khora-ai.mjs measure [--since <commit>] [--record <step>]   # what the agent's work cost, by role
+node .agent/engine/installer/bin/khora-ai.mjs measure [--since <commit>] [--record <subject>]   # what the agent's work cost, by role
 ```
 
 ---

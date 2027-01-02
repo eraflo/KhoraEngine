@@ -20,7 +20,7 @@ description: The checklist of one step of a plan in docs/plans/, from reading it
 7. **Gate**: `cargo gate` once, in the background; `cargo xtask smoke` when a frame or a boot changed; the benches when
    the data layer, a load or a hot path did; a few mutants when the engine gained logic ([`build-and-test`](../build-and-test/SKILL.md)).
 8. **Status**: tick the step in the plan, with what differs from it and why, and what is left.
-9. **Measure**: `node .agent/engine/installer/bin/khora-ai.mjs measure --record <step>`.
+9. **Measure**: `node .agent/engine/installer/bin/khora-ai.mjs measure --record "<subject of the commit>"`.
 10. **Report and stop**: what was done, what the breaker found, which existing tests changed and why, the gate's result,
     what is left open, the commit message. Wait for the owner before the commit and before the next step.
 

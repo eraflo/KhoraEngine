@@ -223,8 +223,8 @@ epoch, so they never invalidate a cached View.
   the benches of the working tree, since a bench's program holds engine code, compiled otherwise when the
   benches beside it change. What seems to have moved runs twice more before it is told.
   `cargo xtask bench "ECS"` runs those whose name matches; `--against <commit>` compares with an older version,
-  to find what crept up little by little; `--record <step>` adds both versions' measures to
-  `benchmarks/measures.jsonl`. They cover the ECS core (`crates/khora-data/benches/data/crpecs.rs`), scenes,
+  to find what crept up little by little; `--record "<subject of the commit>"` adds both versions'
+  measures to `benchmarks/measures.jsonl`, under a name that `git log --grep` finds again. They cover the ECS core (`crates/khora-data/benches/data/crpecs.rs`), scenes,
   levels, zones, saves and memory. Leave the machine quiet meanwhile. The AGDF
   layout numbers come from the `layout_bench` *example* ([§4](#agdf--data-layout)), not a criterion
   harness.

@@ -113,8 +113,8 @@ enum Commands {
         /// The commit to compare with.
         #[clap(long, value_name = "REV", default_value = "HEAD")]
         against: String,
-        /// Add both versions' measures to `benchmarks/measures.jsonl`, under the name of this step of work.
-        #[clap(long, value_name = "STEP")]
+        /// Add both versions' measures to `benchmarks/measures.jsonl`, for the change named: its commit's subject.
+        #[clap(long, value_name = "SUBJECT")]
         record: Option<String>,
     },
 

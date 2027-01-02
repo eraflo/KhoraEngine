@@ -226,15 +226,20 @@ function hookInput() {
 // Measures the agent's work since the last line kept, else since the last commit.
 async function cmdMeasure(ctx, rest) {
   const valueOf = (flag) => (rest.includes(flag) ? rest[rest.indexOf(flag) + 1] : undefined);
+  const change = valueOf('--record')?.trim();
+  // The number of a plan's step means nothing once the plan is deleted.
+  if (rest.includes('--record') && (change ?? '').split(/\s+/).length < 3) {
+    throw new Error(`"${change ?? ''}" does not say what the change is: record it under the subject of its commit`);
+  }
   const commitTime = (commit) => Date.parse(execFileSync('git', ['log', '-1', '--format=%cI', commit],
     { cwd: ctx.repoRoot, encoding: 'utf8' }).trim());
   const from = valueOf('--since');
   const since = from ? commitTime(from) : lastMeasured(ctx.repoRoot) ?? commitTime('HEAD');
   const to = new Date();
   const found = await measure(sessionsFolder(ctx.repoRoot), since, to.getTime());
-  const line = { step: valueOf('--record') ?? null, since: new Date(since).toISOString(), to: to.toISOString(), ...found };
+  const line = { change: change ?? null, since: new Date(since).toISOString(), to: to.toISOString(), ...found };
   console.log(JSON.stringify(line, null, 2));
-  if (!line.step) return;
+  if (!line.change) return;
   const file = path.join(ctx.repoRoot, MEASURES);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify(line) + '\n');
@@ -254,7 +259,7 @@ Usage:
   ${bin} sweep [--days N] [--max-gb G] [--dry-run] [--force]
                                                 Prune target/: stale incremental caches, whole profiles past G GiB
 
-  ${bin} measure [--since <commit>] [--record <step>]
+  ${bin} measure [--since <commit>] [--record <subject>]
                                                 What the agent's work cost since, by role (kept in ${MEASURES})
   ${bin} state | stop-check                     Run by the Claude Code hooks
 

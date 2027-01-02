@@ -112,7 +112,7 @@ test('the last measure is found, and a file that tells none gives none', (t) => 
   assert.equal(lastMeasured(root), null);
   write(root, MEASURES, '{"to":"2027-01-01T00:00:00Z"}\n{"to":"2027-01-02T00:00:00Z"}\n');
   assert.equal(lastMeasured(root), Date.parse('2027-01-02T00:00:00Z'));
-  write(root, MEASURES, '{"step":"9a"}\n');
+  write(root, MEASURES, '{"change":"a former change"}\n');
   assert.equal(lastMeasured(root), null);
 });
 
@@ -135,9 +135,9 @@ function command(t) {
 test('a measure kept starts where the last one ended', (t) => {
   const { root, run, log } = command(t);
   log('a', Date.now() + 5);
-  const first = run('--record', 'one');
-  assert.deepEqual([first.step, first.answers], ['one', 1]);
-  const second = run('--record', 'two');
+  const first = run('--record', 'the first change');
+  assert.deepEqual([first.change, first.answers], ['the first change', 1]);
+  const second = run('--record', 'the second change');
   assert.deepEqual([second.since, second.answers], [first.to, 0]);
   assert.equal(fs.readFileSync(path.join(root, MEASURES), 'utf8').trim().split('\n').length, 2);
 });
@@ -145,5 +145,11 @@ test('a measure kept starts where the last one ended', (t) => {
 test('an answer given after the span ended is left to the next measure', (t) => {
   const { run, log } = command(t);
   log('a', Date.now() + 3_600_000);
-  assert.equal(run('--record', 'one').answers, 0);
+  assert.equal(run('--record', 'the first change').answers, 0);
+});
+
+test('a measure is not kept under a name that says nothing once the plan is gone', (t) => {
+  const { root, run } = command(t);
+  for (const name of ['9c', '', 'step 9c']) assert.throws(() => run('--record', name), /subject of its commit/);
+  assert.equal(fs.existsSync(path.join(root, MEASURES)), false);
 });

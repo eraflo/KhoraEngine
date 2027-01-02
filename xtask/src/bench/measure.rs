@@ -88,8 +88,8 @@ impl fmt::Display for Taken {
 /// the other fields.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Measure {
-    /// The step of work it was recorded under.
-    pub step: String,
+    /// The change it was recorded for, as [`change_name`] accepts it.
+    pub change: String,
     /// The commit it was taken at.
     pub commit: String,
     /// The day it was taken, `YYYY-MM-DD`.
@@ -105,6 +105,20 @@ pub struct Measure {
     /// The value measured.
     #[serde(flatten)]
     pub taken: Taken,
+}
+
+/// Returns `name` trimmed, when it says by itself what the change is: the subject of its commit.
+///
+/// # Errors
+///
+/// Fails under three words: the number of a plan's step means nothing once the plan is deleted,
+/// and the next plan uses it again.
+pub fn change_name(name: &str) -> Result<String> {
+    ensure!(
+        name.split_whitespace().count() >= 3,
+        "`{name}` does not say what the change is: record it under the subject of its commit"
+    );
+    Ok(name.trim().to_owned())
 }
 
 /// Adds `measures` at the end of the file `path`, one line each, and creates the file when absent.

@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{ensure, Context, Result};
 use xtask::bench::{
-    append, cpu_name, date_of, exactly, read_results, Change, Measure, Taken, Verdict,
+    append, change_name, cpu_name, date_of, exactly, read_results, Change, Measure, Taken, Verdict,
 };
 
 use crate::term::*;
@@ -182,13 +182,15 @@ impl Report {
 
 /// Runs the benches whose name matches `filter`, on the code of `against` and on the working tree's.
 ///
-/// Prints what moved from one to the other, and records both under `step` when one is named.
+/// Prints what moved from one to the other, and records both for the change `record` names, if any.
 ///
 /// # Errors
 ///
-/// Fails when a version does not build, when a bench does not run, or when a
+/// Fails when `record` does not say what the change is, when a version does not build, when a bench does not run, or when a
 /// file cannot be read or written; a slower bench is no failure.
-pub fn run(filter: Option<&str>, against: &str, step: Option<&str>) -> Result<()> {
+pub fn run(filter: Option<&str>, against: &str, record: Option<&str>) -> Result<()> {
+    // Before the minutes the rest takes.
+    let change = record.map(change_name).transpose()?;
     // Read as it runs: a binary built in another checkout would name that one.
     let manifest = std::env::var("CARGO_MANIFEST_DIR").context("run it as `cargo xtask bench`")?;
     let root = Path::new(&manifest)
@@ -214,8 +216,8 @@ pub fn run(filter: Option<&str>, against: &str, step: Option<&str>) -> Result<()
     println!("\n{} against {}\n", now.commit, former.commit);
     let report = Report::of(&former, &now, &root.join(FOLDER).join("results"))?;
     report.print();
-    if let Some(step) = step {
-        let here = here(step)?;
+    if let Some(change) = change {
+        let here = here(change)?;
         let line = |commit: &str, name: &str, taken: Taken| Measure {
             commit: commit.to_owned(),
             name: name.to_owned(),
@@ -311,7 +313,7 @@ fn programs(messages: &str) -> Vec<PathBuf> {
 }
 
 /// Returns what every measure taken now says of the machine and the day.
-fn here(step: &str) -> Result<Measure> {
+fn here(change: String) -> Result<Measure> {
     let cpu = if cfg!(windows) {
         let key = r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0";
         output(Command::new("reg").args(["query", key, "/v", "ProcessorNameString"]))?
@@ -321,7 +323,7 @@ fn here(step: &str) -> Result<Measure> {
         std::fs::read_to_string("/proc/cpuinfo").context("reading /proc/cpuinfo")?
     };
     Ok(Measure {
-        step: step.to_owned(),
+        change,
         commit: String::new(),
         date: date_of(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()),
         cpu: cpu_name(&cpu).unwrap_or_else(|| "unknown".to_owned()),

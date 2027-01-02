@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{json, Value};
 use xtask::bench::{
-    append, cpu_name, date_of, exactly, read_results, Change, Measure, Taken, Verdict,
+    append, change_name, cpu_name, date_of, exactly, read_results, Change, Measure, Taken, Verdict,
 };
 
 /// The number of the next folder made by this process.
@@ -106,7 +106,7 @@ fn estimates(mean: [f64; 3], slope: Option<[f64; 3]>) -> Value {
 /// Returns a line of the bench `name`, as a run on this machine records it.
 fn measure(name: &str, taken: Taken) -> Measure {
     Measure {
-        step: "7a".to_owned(),
+        change: "feat(data): a change".to_owned(),
         commit: "bfecd4f5".to_owned(),
         date: "2026-12-31".to_owned(),
         cpu: "AMD Ryzen 7 5800X 8-Core Processor".to_owned(),
@@ -127,7 +127,7 @@ fn us(middle: f64) -> Taken {
 /// Returns the line of the measures file that holds `measure`.
 fn line(measure: &Measure) -> String {
     let mut line = json!({
-        "step": measure.step,
+        "change": measure.change,
         "commit": measure.commit,
         "date": measure.date,
         "cpu": measure.cpu,
@@ -236,7 +236,7 @@ fn by_hand(line: &str) -> Measure {
         None => Taken::Us([0, 1, 2].map(|index| number(&line["us"][index]))),
     };
     Measure {
-        step: text("step"),
+        change: text("change"),
         commit: text("commit"),
         date: text("date"),
         cpu: text("cpu"),
@@ -684,5 +684,22 @@ fn a_time_is_dated_by_its_utc_day() {
         (4_107_542_400, "2100-03-01"),
     ] {
         assert_eq!(date_of(seconds), date, "{seconds}");
+    }
+}
+
+#[test]
+fn a_change_is_recorded_under_what_it_does_never_under_the_number_of_a_step() {
+    for nothing in ["", "  ", "9c", "step 9c"] {
+        let refused = change_name(nothing).expect_err("it says nothing once the plan is gone");
+        assert!(refused.to_string().contains("subject of its commit"));
+    }
+    let named = change_name(" perf(data): a level opens faster\n").expect("a subject");
+    assert_eq!(named, "perf(data): a level opens faster");
+}
+
+#[test]
+fn every_recorded_measure_says_what_its_change_is() {
+    for line in recorded().lines() {
+        change_name(&by_hand(line).change).expect("a name that outlives its plan");
     }
 }
