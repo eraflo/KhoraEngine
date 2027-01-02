@@ -30,8 +30,8 @@ use crate::ecs::{Fates, Parent, SerializableParent};
 use crate::scene::component_registration::{registration_named, ComponentRegistration};
 use crate::scene::declared::described;
 use crate::scene::declared_cells::AsTheyAre;
-use crate::scene::pages::OwnedComponents;
-use crate::scene::pages::{component, components_of, owned, Components, Pages};
+use crate::scene::load::pages::OwnedComponents;
+use crate::scene::load::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::SharedRecord;
 use crate::scene::record::{
     same, to_record, Digest, EntityRef, Record, ReferenceWriter, ReportEntry, ReportKind,

@@ -16,7 +16,7 @@ use khora_core::ecs::entity::EntityId;
 
 use crate::ecs::{
     entity::EntityMetadata,
-    page::{AnyVec, ComponentPage, PageIndex},
+    pages::page::{AnyVec, ComponentPage, PageIndex},
     Component, ComponentKey, Mut, SemanticDomain, Tick, World,
 };
 use std::any::TypeId;

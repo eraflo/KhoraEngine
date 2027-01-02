@@ -23,10 +23,10 @@ use anyhow::{anyhow, Context, Result};
 use khora_core::asset::{asset_key, AssetMetadata, AssetSource, AssetUUID, CompressionKind};
 use khora_core::util::panics::panic_text;
 
-use super::container::AssetContainer;
-use super::decoder_registry::DecoderRegistry;
+use super::decoding::decoder_registry::DecoderRegistry;
 use super::io::AssetIo;
-use super::manifest::PackManifest;
+use super::packs::container::AssetContainer;
+use super::packs::manifest::PackManifest;
 use super::AssetIndex;
 use crate::trust::{
     FileKind, LimitExceeded, Limits, ProjectFile, QuarantineKey, Refusals, SecurityReason,

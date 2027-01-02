@@ -80,10 +80,10 @@ pub(super) fn sit_out(
                     }
                 }
                 super::runtime::Body::Load => {
-                    held.loading = false;
-                    held.pending = held.after_load.take();
+                    held.restored.loading = false;
+                    held.pending = held.restored.after_load.take();
                 }
-                super::runtime::Body::Spawn => held.pending = held.after_load.take(),
+                super::runtime::Body::Spawn => held.pending = held.restored.after_load.take(),
                 super::runtime::Body::Sequence | super::runtime::Body::Update => {}
             }
             Some(SatOut::Fault(format!("`{member}` {reason}")))
@@ -175,9 +175,9 @@ pub(super) fn sat_out(
             });
             // What it was owed is not the edit's to replay, as for a turn that
             // faults.
-            held.owed = 0.0;
-            held.update_owed = 0.0;
-            held.fixed_owed.clear();
+            held.owed.time = 0.0;
+            held.owed.update = 0.0;
+            held.owed.fixed.clear();
             report.faulted += 1;
         }
     }

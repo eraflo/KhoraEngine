@@ -161,11 +161,11 @@ holder (`register_asset_ref!`); a resource registers `AssetReferenceRegistration
 holders.
 
 **Photo.** `World::photo()` (`ecs/world/photo.rs`) is a read-only `World` (`WorldPhoto: Deref<Target = World>`, `Send + Sync`)
-holding the world as it was: each `PageColumn` (`ecs/page_column.rs`) is the page's own or shared until written, the entity slots and
+holding the world as it was: each `PageColumn` (`ecs/columns/page_column.rs`) is the page's own or shared until written, the entity slots and
 identities are `Shared<T>` (`ecs/shared.rs`). No tick is compared. A game save reads both sides entity by entity
-(`scene/sheet/side.rs`, `scene/saved_rows.rs`): neither the world nor the level is ever whole as records.
+(`scene/sheet/side.rs`, `scene/load/saved_rows.rs`): neither the world nor the level is ever whole as records.
 `FrozenStamps` holds the stamps' revisions as they were at the photo. Reading an identity keeps the maps shared: write them
-only through a `&mut self` method of `PersistentIds` (`ecs/world/persistent_ids.rs`).
+only through a `&mut self` method of `PersistentIds` (`ecs/world/identities/persistent_ids.rs`).
 
 **Sheets laid on a world.** `World::lay_sheet` / `wipe_sheet` / `press_sheet` (`ecs/world/laid.rs`): a photo kept, put back in
 place, or forgotten. An entity slot dead since but alive in the last photo is parked (`EntityStore::parked`), given to no one.
@@ -199,7 +199,7 @@ path alone, `needed.rs`, `stamp/lacking.rs`). Accepted (`GameToOpen::without`, `
 imprints that lack a stamp (`gaps()`), and what the sheet said of those goes to the place's **keeper** (`keeper_of(place)`). `woken` (`waking.rs`), at the end of every capture, puts it all back: **no file holds a `Dormant`**. A sheet is written against the
 level read without what its keeper needs (`gaps_in`), so it is right whether the mod came back or not. The zone of a missing level is left in the file itself before anything is read (`zones_left.rs`). A name no one answers to waits.
 
-**Asleep** (`ecs/world/{sleepers,directory,persistent_ids}.rs`, `scene/{elsewhere,ties}.rs`). An entity of a zone left keeps its `EntityId` and its identity:
+**Asleep** (`ecs/world/{zoning/sleepers,identities/directory,identities/persistent_ids}.rs`, `scene/load/{elsewhere,ties}.rs`). An entity of a zone left keeps its `EntityId` and its identity:
 `World::contains` false, `World::is_asleep` true, given to no one. An opening lands on those ids (`Prepared.given`, `World::wake`), so a value that names one is
 never rewritten. Names outside the zone go through an `EntityDirectory` (`World::directory`, taken on the frame, shared by parts): a sheet writes them by
 identity, `prepare_zone_with` binds them, and `Prepared::binds_as_now` checks each as it lands; one that differs is prepared again. `Parent` and `Member` are
@@ -218,8 +218,8 @@ read of its files (the zones of a game, the level and sheet of a zone) lands wit
 
 **Atomic load.** `prepare` checks every component name, reserves an id per entity and stages every value;
 only then does `Prepared::commit(world, Identity::Keep | Fresh)` add. One path: values staged in file order → pages built from
-the components alone (`scene/prepared.rs` `Rows::on_pages`, `ecs/loose/`), where the load is prepared when it is prepared without the world → landed whole
-(`ecs/world/landing.rs`, which `put_zone_in` shares): a page goes in as it is, or its columns move to the end of the one already there. No value is cloned, no
+the components alone (`scene/load/prepared.rs` `Rows::on_pages`, `ecs/loose/`), where the load is prepared when it is prepared without the world → landed whole
+(`ecs/world/row_moves/landing.rs`, which `put_zone_in` shares): a page goes in as it is, or its columns move to the end of the one already there. No value is cloned, no
 migration, no orphan rows; 10,000 entities take about 1.5 ms of the frame. A record's cells are `SharedRecord` (one value its copies share until one writes it): clone a record freely, never rebuild its values
 to pass them on. `expand` lays and reads each stamp once (`stamp/expanding.rs` `Laid`), then re-keys it per imprint. `Prepared::abandon` returns the reserved ids. Unknown name → whole load fails, unless the
 name is `formerly` of a type (reported `Renamed`), declared retired (reported `Retired`), or described by the

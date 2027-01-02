@@ -323,7 +323,7 @@ supported format.
 Assets are identified by a stable **`AssetUUID`**: `AssetUUID::new_v5(rel_path)` derived from the
 forward-slash relative path under `assets/` by **default**, or a value **frozen** in the project's
 identity registry (`<project>/.khora/asset-registry.ron`) once the asset has been renamed/moved in
-the editor (see `crates/khora-io/src/asset/index_builder.rs` and
+the editor (see `crates/khora-io/src/asset/indexing/index_builder.rs` and
 [File formats — asset identity registry](../reference/formats.md#asset-identity-registry)). Both dev
 (FileLoader) and a release pack (PackLoader) resolve through the same registry, so a file yields the
 same UUID in either — that identity is what makes dev/release transparent.

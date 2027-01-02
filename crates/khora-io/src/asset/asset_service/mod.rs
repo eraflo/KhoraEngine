@@ -28,10 +28,10 @@ use khora_core::sync::RwLockExt;
 use khora_data::assets::{AssetStore, AssetValueRegistration, InsertFn, Rereadable};
 use khora_telemetry::MetricsRegistry;
 
-use super::decoder_registry::DecoderRegistry;
+use super::decoding::decoder_registry::DecoderRegistry;
 use super::file::FileLoader;
 use super::io::AssetIo;
-use super::manifest::PackManifest;
+use super::packs::manifest::PackManifest;
 use super::reader::AssetReader;
 use crate::asset::AssetIndex;
 
@@ -220,7 +220,7 @@ impl AssetService {
     pub fn register_decoder<A: Stored>(
         &mut self,
         type_name: &str,
-        decoder: impl super::decoder::AssetDecoder<A> + Send + Sync + 'static,
+        decoder: impl super::decoding::decoder::AssetDecoder<A> + Send + Sync + 'static,
     ) {
         self.reader_mut().decoders.register::<A>(type_name, decoder);
     }
@@ -293,7 +293,10 @@ impl AssetService {
     /// One [`DecodeRequest`] is filed while it is
     /// pending. [`Requested`](super::Requested) says `Failed` once its last decode
     /// failed and nothing changed since.
-    pub fn request<A: Stored>(&mut self, uuid: &AssetUUID) -> super::requested::Requested<A> {
+    pub fn request<A: Stored>(
+        &mut self,
+        uuid: &AssetUUID,
+    ) -> super::decoding::requested::Requested<A> {
         self.request_off_frame(uuid)
     }
 
@@ -325,7 +328,7 @@ impl AssetService {
     /// An [`AssetDecoding`](khora_core::asset::AssetDecoding) that decodes without
     /// holding the service's lock and leases each result on the files it read.
     pub fn decoding(shared: &Arc<Mutex<Self>>) -> Arc<dyn khora_core::asset::AssetDecoding> {
-        Arc::new(super::off_frame::ServiceDecoding::new(shared))
+        Arc::new(super::decoding::off_frame::ServiceDecoding::new(shared))
     }
 
     /// Decodes the asset `uuid`, a sub-asset from its container, which it returns too.

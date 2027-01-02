@@ -106,14 +106,14 @@ fn only_the_critical_behaviors_count_in_the_critical_demand() {
     let report = frame(&view, &mut runtime, PLENTY);
     assert_eq!(report.completed, 3, "set-up: {report:?}");
     assert!(
-        report.critical_spent > 0 && report.critical_spent < report.spent,
+        report.critical.spent > 0 && report.critical.spent < report.spent,
         "set-up: {report:?}"
     );
 
     let demand = runtime.demand(FRAME);
     assert_eq!(demand.all, report.spent, "every due instance's turn");
     assert_eq!(
-        demand.critical, report.critical_spent,
+        demand.critical, report.critical.spent,
         "`Vital`'s turn alone"
     );
 }

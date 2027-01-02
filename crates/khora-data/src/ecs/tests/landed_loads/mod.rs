@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use super::photo::panicking_copies::cloned;
 use super::sheets::assert_every_index_serves;
 use super::zones::{assert_pages_keep_their_zones, live_rows, maintain, page_of};
-use crate::ecs::page_group::PageGroup;
+use crate::ecs::pages::page_group::PageGroup;
 use crate::ecs::{Children, EntityDirectory, Name, Parent, SemanticDomain, World};
 use crate::scene::{
     capture_world, prepare_with, prepare_zone_with, write_scene_file, CompactEncoding, Identity,

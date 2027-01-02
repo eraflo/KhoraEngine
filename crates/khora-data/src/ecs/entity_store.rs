@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::ecs::bitset::DomainBitset;
 use crate::ecs::domain_locations::DomainLocations;
 use crate::ecs::entity::EntityMetadata;
-use crate::ecs::zone_table::{ZoneNumber, ZoneTable};
+use crate::ecs::pages::zone_table::{ZoneNumber, ZoneTable};
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::ZoneId;
 

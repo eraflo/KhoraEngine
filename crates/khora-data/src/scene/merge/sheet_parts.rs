@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use khora_core::ecs::PersistentId;
 
 use super::value::same_held;
-use crate::scene::pages::{component, components_of, Components};
+use crate::scene::load::pages::{component, components_of, Components};
 use crate::scene::record::{Digest, Record};
 use crate::scene::sheet::{LeafPath, Sheet};
 

@@ -68,18 +68,18 @@ impl Compiler {
         // may have emptied the place while this one waited.
         let mut absent = Vec::new();
         if optional {
-            let mark = self.registers.mark();
+            let mark = self.body.registers.mark();
             let (start, _) = self.load_root(&root);
             let found = self.walk_to(start, &at);
             absent.push(self.emit(Instruction::JumpIfNull {
                 src: found,
                 target: usize::MAX,
             }));
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
         }
 
-        let held = self.registers.temp();
-        let inner = self.registers.mark();
+        let held = self.body.registers.temp();
+        let inner = self.body.registers.mark();
         let (value, _) = match method {
             "Push" => self.compile_value(argument),
             _ => self.compile_expr(argument),
@@ -90,7 +90,7 @@ impl Compiler {
                 src: value,
             });
         }
-        self.registers.release_to(inner);
+        self.body.registers.release_to(inner);
 
         // A removal from a variable's array is charged what it shifts, and a
         // run that cannot pay stops here, before the path is walked: walking

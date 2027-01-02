@@ -16,7 +16,7 @@
 //! names on the change stream, overflow included.
 
 use super::*;
-use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
+use crate::asset::watching::change::{AssetChanged, CHANGE_BACKLOG};
 
 #[test]
 fn invalidating_an_asset_announces_it() {

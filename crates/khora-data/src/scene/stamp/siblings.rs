@@ -21,7 +21,7 @@ use khora_core::ecs::PersistentId;
 
 use super::super::entity_refs::parent_in;
 use super::super::sheet::{place, placed_among, places, ChildOrder, Placed};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 
 /// The children of each parent, in order; under `None`, the entities that have none.
 pub(super) type Children = HashMap<Option<PersistentId>, Vec<PersistentId>>;

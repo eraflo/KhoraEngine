@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
-use crate::scene::pages::components_of;
+use crate::scene::load::pages::components_of;
 use crate::scene::record::{ReportEntry, ReportKind};
 use crate::scene::scene_record::SceneRecord;
 use crate::scene::sheet::PARENT;

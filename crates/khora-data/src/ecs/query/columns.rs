@@ -17,7 +17,7 @@
 use khora_core::ecs::entity::EntityId;
 
 use super::{cell_of, row_has, FetchContext, WorldQuery};
-use crate::ecs::{page::ComponentPage, FieldSoaColumn, SoaLayout, Tick, World};
+use crate::ecs::{pages::page::ComponentPage, FieldSoaColumn, SoaLayout, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
 /// A query that reads a field-SoA component **by value**.

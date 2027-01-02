@@ -12,33 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The script family's agent and lane over a world: behaviors and systems
-//! running, saved, reloaded and brought back, their budget, and what the agent
-//! reports.
+//! The script family's agent: what it reads, hands its lane, reports and bids.
 
-mod behavior_budget;
-mod behavior_game_saves;
-mod behavior_hot_reload;
-mod behavior_removal;
-mod behavior_session;
-mod behavior_write_order;
-mod behavior_writeback;
-mod behaviors_as_components;
-mod behaviors_on_one_entity;
 mod collision_to_behavior_test;
 mod epochs;
-mod faulted_turns_in_play;
 pub mod fixtures;
-mod guard_session;
-mod imported_systems;
 mod input_from_script_test;
+mod project;
 mod runs;
-mod save_mid_attack_test;
-mod scene_edit_after_save;
-mod scheduled_behaviors_in_negotiation;
-mod script_camera_writes;
 mod script_component_reads;
-mod script_component_writes;
 mod script_defined_components;
 mod script_delivery_test;
 mod script_fuel_each_frame;
@@ -46,19 +28,6 @@ mod script_intake;
 mod script_offer_rows;
 mod scripts_after_a_return;
 mod shipped_script_runs_test;
-mod spawned_in_play;
+mod spawns_through_the_agent;
 mod staged_reloads;
-mod stamps_spawned_in_play;
-mod system_budget;
-mod system_kind_changes;
-mod system_kind_round_trips;
-mod system_ref_writes;
-mod system_row_order;
-mod system_rows_across_components;
-mod system_session;
-mod system_singleton_encodings;
-mod system_singletons;
-mod system_sweeps_across_an_edit;
-mod systems_run;
 mod unlent_runs;
-mod watchdog_in_play;

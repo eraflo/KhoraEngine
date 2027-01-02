@@ -124,10 +124,10 @@ was at most `s`. ∎
 
 | Piece | File |
 |---|---|
-| `Tick`, `QUIET_ROW_TICKS` | `crates/khora-data/src/ecs/tick.rs` |
-| `ColumnTicks` | `crates/khora-data/src/ecs/column_ticks.rs` |
+| `Tick`, `QUIET_ROW_TICKS` | `crates/khora-data/src/ecs/columns/tick.rs` |
+| `ColumnTicks` | `crates/khora-data/src/ecs/columns/column_ticks.rs` |
 | the clock, stamps, freeing, domain epochs | `crates/khora-data/src/ecs/world/clock.rs`, `world/mod.rs` |
-| `Mut<T>` | `crates/khora-data/src/ecs/mut_guard.rs` |
+| `Mut<T>` | `crates/khora-data/src/ecs/columns/mut_guard.rs` |
 | `Changed<T>`, `FetchContext` | `crates/khora-data/src/ecs/query/changed.rs`, `query/fetch_context.rs` |
 | `SystemContext` | `crates/khora-data/src/ecs/system.rs` |
 | the runners that advance the clock | `crates/khora-control/src/substrate/{data_system_runner, flow_runner}.rs` |

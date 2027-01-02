@@ -20,7 +20,7 @@ use khora_data::flow::{ScriptProgram, ScriptView};
 use khora_script::native::Host;
 
 use super::{entity, runtime_of, view_of, MODULE};
-use crate::script::{levels, run_behaviors, ScriptRuntime};
+use crate::script::{budget::levels, run_behaviors, ScriptRuntime};
 
 /// A 60 Hz frame, in seconds.
 const FRAME: f32 = 1.0 / 60.0;
@@ -122,7 +122,7 @@ fn a_faulted_instance_neither_measures_its_behavior_nor_is_waited_for() {
     for (index, full_turn) in [(0, Some(40)), (1, None)] {
         let instance = runtime.instance(entity(index), "Guard");
         instance.module = MODULE.to_owned();
-        instance.full_turn = full_turn;
+        instance.cost.full_turn = full_turn;
     }
     assert!(
         runtime.demand_is_measured(),

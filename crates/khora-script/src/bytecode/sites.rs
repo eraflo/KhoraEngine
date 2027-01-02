@@ -152,7 +152,8 @@ fn ordinal(name: &str, n: usize) -> String {
 impl Compiler {
     /// Returns the locals in scope, as a site records them.
     fn site_locals(&self) -> Vec<SiteLocal> {
-        self.locals
+        self.body
+            .locals
             .iter()
             .map(|local| SiteLocal {
                 name: local.name.clone(),
@@ -166,7 +167,7 @@ impl Compiler {
     /// Records a site at the next instruction.
     pub(crate) fn record_site(&mut self, name: String, kind: SiteKind, temporaries: Vec<Reg>) {
         let locals = self.site_locals();
-        self.naming.sites.push(Site {
+        self.body.naming.sites.push(Site {
             name,
             pc: self.here() as u32,
             kind,
@@ -182,7 +183,7 @@ impl Compiler {
 
     /// Emits the safepoint a statement starts with, and names it.
     pub(crate) fn statement_safepoint(&mut self, kind: SiteKind) {
-        let name = self.naming.path();
+        let name = self.body.naming.path();
         self.record_site(name, kind, Vec::new());
         self.emit(crate::vm::Instruction::Safepoint);
     }
@@ -192,10 +193,10 @@ impl Compiler {
     /// Every temporary taken so far in the statement is listed, the await's
     /// own destination last: what the rest of the statement may still read.
     pub(crate) fn record_await(&mut self) {
-        let Some(name) = self.naming.point("await") else {
+        let Some(name) = self.body.naming.point("await") else {
             return;
         };
-        let temporaries = self.registers.live_temporaries();
+        let temporaries = self.body.registers.live_temporaries();
         self.record_site(name, SiteKind::Await, temporaries);
     }
 
@@ -207,10 +208,11 @@ impl Compiler {
     /// is listed last: a frame stopped here once the call has returned holds
     /// the result there, and the rest of the statement reads it.
     pub(crate) fn record_return(&mut self, callee: &str, base: Reg, dst: Reg) {
-        let Some(name) = self.naming.point(&format!("call.{callee}")) else {
+        let Some(name) = self.body.naming.point(&format!("call.{callee}")) else {
             return;
         };
         let temporaries = self
+            .body
             .registers
             .live_temporaries()
             .into_iter()

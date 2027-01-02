@@ -174,15 +174,60 @@ pub fn apply_declarations(
     batch: &[ScriptDeclarations],
 ) -> DeclarationReport {
     // A module's last set in the batch is what it says now.
-    let mut sets: BTreeMap<&str, &[DeclaredComponent]> = BTreeMap::new();
+    let mut sets: Sets<'_> = BTreeMap::new();
     for declarations in batch {
         sets.insert(&declarations.module, &declarations.components);
     }
     let mut report = DeclarationReport::default();
-    // Who declares what once the batch is taken: a module of the batch says
-    // it itself; a module outside it keeps what it owned.
-    let mut declared: BTreeMap<&str, (&str, &DeclaredComponent)> = BTreeMap::new();
+    let declared = claims(state, &sets, &mut report);
+
+    // A module of the batch that stops declaring a name it was refused
+    // gives up its claim.
+    state.refused.retain(|(name, module), _| {
+        sets.get(module.as_str())
+            .is_none_or(|set| set.iter().any(|kept| kept.name == *name))
+    });
+
+    register(world, state, &declared, &mut report);
+    give_up_dropped(world, state, &sets, &declared, &mut report);
+    take_companions(world, state, &mut report);
+
+    // A module of the batch declaring something is mounted again.
     for (module, components) in &sets {
+        if !components.is_empty() {
+            state.unmounted.remove(*module);
+        }
+    }
+
+    for list in [
+        &mut report.registered,
+        &mut report.relaid,
+        &mut report.moved,
+        &mut report.orphaned,
+        &mut report.adopted,
+        &mut report.refused,
+    ] {
+        list.sort();
+    }
+    report
+}
+
+/// What each module of a batch declares, by module.
+type Sets<'a> = BTreeMap<&'a str, &'a [DeclaredComponent]>;
+
+/// Who declares each name, and as what.
+type Claims<'a> = BTreeMap<&'a str, (&'a str, &'a DeclaredComponent)>;
+
+/// Returns who declares what once the batch is taken, filing each refusal in `state` and `report`.
+///
+/// A module of the batch says it itself; a module outside it keeps what it owned.
+fn claims<'a>(
+    state: &mut DeclaredComponents,
+    sets: &Sets<'a>,
+    report: &mut DeclarationReport,
+) -> Claims<'a> {
+    let mut declared = Claims::new();
+    for (module, components) in sets {
         // A behavior refused here takes its state companion with it: the
         // state of a behavior that is not registered is no one's.
         let mut refused_here: Vec<&str> = Vec::new();
@@ -240,15 +285,17 @@ pub fn apply_declarations(
             declared.insert(name, (module, component));
         }
     }
+    declared
+}
 
-    // A module of the batch that stops declaring a name it was refused
-    // gives up its claim.
-    state.refused.retain(|(name, module), _| {
-        sets.get(module.as_str())
-            .is_none_or(|set| set.iter().any(|kept| kept.name == *name))
-    });
-
-    for (name, (module, component)) in &declared {
+/// Registers every component of `declared`, or brings it in line, under the module declaring it.
+fn register(
+    world: &mut World,
+    state: &mut DeclaredComponents,
+    declared: &Claims<'_>,
+    report: &mut DeclarationReport,
+) {
+    for (name, (module, component)) in declared {
         // Sorted by name, a behavior comes before its companion: one that
         // could not be registered leaves its companion unregistered too.
         if let DeclaredKind::BehaviorState { behavior } = &component.kind {
@@ -257,7 +304,7 @@ pub fn apply_declarations(
                 continue;
             }
         }
-        apply_one(world, state, component, module, &mut report);
+        apply_one(world, state, component, module, report);
         state.orphans.remove(*name);
         state.quiet.remove(*name);
         // Its own refusal, if it had one, is over; another module's refusal
@@ -267,9 +314,18 @@ pub fn apply_declarations(
             .remove(&((*name).to_owned(), (*module).to_owned()));
         state.owner.insert((*name).to_owned(), (*module).to_owned());
     }
+}
 
-    // Whatever a module of the batch owned and stops declaring, unless
-    // another module of the batch took it.
+/// Takes from a module of the batch each name it owns and does not declare.
+///
+/// A module refused that name has it then; without one, it is orphaned.
+fn give_up_dropped(
+    world: &mut World,
+    state: &mut DeclaredComponents,
+    sets: &Sets<'_>,
+    declared: &Claims<'_>,
+    report: &mut DeclarationReport,
+) {
     let dropped: Vec<String> = state
         .owner
         .iter()
@@ -293,7 +349,7 @@ pub fn apply_declarations(
         if let Some(key) = heir {
             if let Some(component) = state.refused.remove(&key) {
                 let module = key.1;
-                apply_one(world, state, &component, &module, &mut report);
+                apply_one(world, state, &component, &module, report);
                 state.owner.insert(name, module);
                 continue;
             }
@@ -310,8 +366,14 @@ pub fn apply_declarations(
         state.orphans.insert(name.clone());
         report.orphaned.push(name);
     }
+}
 
-    // A behavior inherited takes along its companion, refused with it.
+/// Registers the state companions whose behavior went to the module refused with it.
+fn take_companions(
+    world: &mut World,
+    state: &mut DeclaredComponents,
+    report: &mut DeclarationReport,
+) {
     let companions: Vec<(String, String)> = state
         .refused
         .iter()
@@ -327,7 +389,7 @@ pub fn apply_declarations(
     for key in companions {
         if let Some(component) = state.refused.remove(&key) {
             let (name, module) = key;
-            apply_one(world, state, &component, &module, &mut report);
+            apply_one(world, state, &component, &module, report);
             state.orphans.remove(&name);
             state.quiet.remove(&name);
             if let Some(key) = world.components().key_named(&name) {
@@ -336,25 +398,6 @@ pub fn apply_declarations(
             state.owner.insert(name, module);
         }
     }
-
-    // A module of the batch declaring something is mounted again.
-    for (module, components) in &sets {
-        if !components.is_empty() {
-            state.unmounted.remove(*module);
-        }
-    }
-
-    for list in [
-        &mut report.registered,
-        &mut report.relaid,
-        &mut report.moved,
-        &mut report.orphaned,
-        &mut report.adopted,
-        &mut report.refused,
-    ] {
-        list.sort();
-    }
-    report
 }
 
 /// Brings one component's registration in line with its declaration, and

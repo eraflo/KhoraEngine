@@ -11,7 +11,7 @@ Spatial 3D audio mixing, the RT-thread mix bus boundary, device/stream lifecycle
 - Backend: `crates/khora-infra/src/audio/cpal/` (`CpalAudioDevice`); the mixer contract is `crates/khora-core/src/audio/mix_bus.rs` (`AudioMixBus`), its default implementation `crates/khora-infra/src/audio/default_mix_bus.rs` (`DefaultMixBus`).
 - Lanes: `crates/khora-lanes/src/audio/` (`SpatialMixingLane`: 8 / 32 / 128 voices; `AudioFamily`).
   Registration: `crates/khora-lanes/src/audio/registration.rs` (TRANSFORM).
-- Decoding: `crates/khora-io/src/asset/decoders/audio/` (`SymphoniaDecoder`); data `SoundData`.
+- Decoding: `crates/khora-io/src/asset/decoding/decoders/audio/` (`SymphoniaDecoder`); data `SoundData`.
 
 ## Hard rules
 - Route audio through `AudioDevice` + the spatial mixing lane. **Never** call CPAL outside `khora-infra`.

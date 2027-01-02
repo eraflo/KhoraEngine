@@ -21,7 +21,7 @@ use khora_core::asset::{AssetUUID, DecodeRequest};
 use khora_core::event::{Channel, WhenFull};
 
 use super::Key;
-use crate::asset::generations::Generations;
+use crate::asset::watching::generations::Generations;
 
 /// How many decode requests wait for the `loading` family; past it, a request
 /// is refused and asked for again on a later frame.

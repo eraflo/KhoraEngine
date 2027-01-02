@@ -28,6 +28,7 @@ mod fixed_update_turns;
 mod frozen_save;
 mod held_text;
 mod hot_reload_in_step;
+mod in_play;
 mod inventory_fields;
 mod lifecycle_restore;
 mod mail_across_a_play_restart;

@@ -27,7 +27,7 @@ use khora_core::sync::LockExt;
 use crate::ecs::{DetachedZone, EntityDirectory, Fates, Sleepers, World, WorldPhoto};
 use crate::scene::away::LevelRead;
 use crate::scene::dormant::gaps_in;
-use crate::scene::elsewhere::SheetNames;
+use crate::scene::load::elsewhere::SheetNames;
 use crate::scene::record::ReportEntry;
 use crate::scene::save::{SavedZone, WrittenSheet};
 use crate::scene::stamp::Without;

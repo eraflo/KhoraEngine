@@ -40,7 +40,7 @@ use khora_script::reload::ScriptReload;
 use khora_script::vm::{Program, Value};
 use khora_script::{compile_module, Diagnostic, MemoryLoader};
 
-use super::behavior_session::{attach, declared_in};
+use super::project::{attach, declared_in};
 use crate::families::script::fixtures::publish_script_views;
 use crate::families::{agent_of, run_once};
 

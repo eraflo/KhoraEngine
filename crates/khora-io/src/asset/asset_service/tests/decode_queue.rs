@@ -22,7 +22,7 @@ use khora_core::event::{Channel, WhenFull};
 
 use crate::asset::asset_service::decode_queue::DecodeQueue;
 use crate::asset::asset_service::{Key, REQUEST_BACKLOG};
-use crate::asset::generations::Generations;
+use crate::asset::watching::generations::Generations;
 
 /// One type an asset is decoded as.
 struct Mesh;

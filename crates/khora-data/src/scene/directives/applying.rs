@@ -31,7 +31,7 @@ use super::{Directive, Directives};
 use crate::scene::component_registration::Kept;
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::entity_refs::with_named;
-use crate::scene::pages::{component, components_of, Pages};
+use crate::scene::load::pages::{component, components_of, Pages};
 use crate::scene::record::{Record, ReportEntry, ReportKind, SharedRecord};
 use crate::scene::save::as_read;
 use crate::scene::{GameToOpen, LoadCatalog, SaveFile, SceneRecord, StampSource};

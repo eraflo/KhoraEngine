@@ -28,7 +28,7 @@ use super::super::scene_record::{ImprintRecord, SceneRecord};
 use super::super::sheet::{about, bare, LeafPath};
 use super::expanding::Placed;
 use super::{LINK, MEMBER};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 
 type Row = OwnedComponents;
 

@@ -15,46 +15,35 @@
 //! The script family: its lane, which runs the behaviours of the frame's
 //! entities within their fuel, the scripting runtime it locks, and its registration.
 
-mod advance;
-mod arrival;
 mod attached;
-mod carry;
-mod delivery;
-mod departure;
+mod budget;
+mod events;
 mod family;
-mod fixed_step;
 mod frame;
-mod fuel;
-mod fuel_demand;
-mod hooks;
-mod instance_turn;
-pub mod intake;
-mod invocation;
 mod lane;
-mod levels;
-mod mail;
-mod outcome;
-mod park;
-pub mod persistence;
+mod lifecycle;
 mod problems;
-mod progress;
-mod rate;
 mod registration;
-mod reload;
 pub mod report;
-pub mod resumption;
+mod rows_read;
 pub mod runtime;
-mod shares;
-mod state_update;
-mod turn;
+mod turns;
 pub mod watchdog;
 
+pub use events::intake;
 pub use family::{ScriptFamily, ScriptOutputs};
 pub use frame::run_behaviors;
 pub use intake::take_in;
 pub use lane::*;
+pub use lifecycle::persistence;
+pub use lifecycle::restored::Restored;
+pub use lifecycle::resumption;
 pub use report::{Resumed, ScriptRunReport, Slow};
+pub use rows_read::RowsRead;
 pub use runtime::{Body, FuelDemand, Instance, Pending, ReloadReport, ScriptRuntime};
+pub use turns::critical_turns::CriticalTurns;
+pub use turns::owed::Owed;
+pub use turns::turn_cost::TurnCost;
 pub use watchdog::{WATCHDOG_FAULT, WATCHDOG_WARN};
 
 #[cfg(test)]

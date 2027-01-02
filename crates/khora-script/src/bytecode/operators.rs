@@ -34,7 +34,7 @@ impl Compiler {
                 let (right, right_shape) = self.compile_expr(rhs);
                 match op {
                     BinaryOp::Eq | BinaryOp::NotEq => {
-                        let dst = self.registers.temp();
+                        let dst = self.body.registers.temp();
                         self.emit(Instruction::Eq {
                             dst,
                             lhs: left,
@@ -46,7 +46,7 @@ impl Compiler {
                         (dst, Shape::Other)
                     }
                     BinaryOp::Less | BinaryOp::LessEq => {
-                        let dst = self.registers.temp();
+                        let dst = self.body.registers.temp();
                         let instruction = if op == BinaryOp::Less {
                             Instruction::Less {
                                 dst,
@@ -66,7 +66,7 @@ impl Compiler {
                     // `a > b` is `b < a`. Emitting the mirrored form keeps two
                     // instructions out of the set for no loss.
                     BinaryOp::Greater | BinaryOp::GreaterEq => {
-                        let dst = self.registers.temp();
+                        let dst = self.body.registers.temp();
                         let instruction = if op == BinaryOp::Greater {
                             Instruction::Less {
                                 dst,
@@ -130,12 +130,12 @@ impl Compiler {
         // gets its own instruction rather than a numeric one that would fault
         // at run time.
         if op == BinaryOp::Add && (lhs_shape == Shape::Str || rhs_shape == Shape::Str) {
-            let dst = self.registers.temp();
+            let dst = self.body.registers.temp();
             self.emit(Instruction::Concat { dst, lhs, rhs });
             return (dst, Shape::Str);
         }
 
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         let float = lhs_shape == Shape::Float || rhs_shape == Shape::Float;
 
         let instruction = match (op, float) {
@@ -165,16 +165,16 @@ impl Compiler {
     /// here means the compiler lost an operand's shape: it is reported as an
     /// error rather than compiled into something that runs and is wrong.
     fn call_operator(&mut self, name: &str, operands: &[Reg], fallback: Reg) -> (Reg, Shape) {
-        let Some((function, shape)) = self.natives.get(name).copied() else {
+        let Some((function, shape)) = self.names.natives.get(name).copied() else {
             self.error(
                 format!("the compiler could not resolve the operation `{name}`"),
                 crate::diagnostics::Span::empty(0),
             );
             return (fallback, Shape::Other);
         };
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..operands.len()).map(|_| self.registers.temp()))
+            .chain((1..operands.len()).map(|_| self.body.registers.temp()))
             .collect();
         for (&operand, &slot) in operands.iter().zip(&slots) {
             self.emit(Instruction::Move {
@@ -182,7 +182,7 @@ impl Compiler {
                 src: operand,
             });
         }
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::NativeCall {
             function,
             base,
@@ -198,11 +198,11 @@ impl Compiler {
     /// even when the fallback is written as an int, which is widened here so
     /// the value is what the checker said it is.
     fn compile_coalesce(&mut self, lhs: &Expr, rhs: &Expr) -> (Reg, Shape) {
-        let dst = self.registers.temp();
-        let mark = self.registers.mark();
+        let dst = self.body.registers.temp();
+        let mark = self.body.registers.mark();
         let (left, left_shape) = self.compile_expr(lhs);
         self.emit(Instruction::Move { dst, src: left });
-        let null = self.registers.temp();
+        let null = self.body.registers.temp();
         self.emit(Instruction::IsNull {
             dst: null,
             src: dst,
@@ -211,7 +211,7 @@ impl Compiler {
             cond: null,
             target: usize::MAX,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
 
         let (right, right_shape) = self.compile_expr(rhs);
         let shape = match (left_shape, right_shape) {
@@ -224,14 +224,14 @@ impl Compiler {
         } else {
             self.emit(Instruction::Move { dst, src: right });
         }
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         self.patch_to_here(present);
         (dst, shape)
     }
 
     pub(super) fn compile_unary(&mut self, op: UnaryOp, operand: &Expr) -> (Reg, Shape) {
         let (src, shape) = self.compile_expr(operand);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         match op {
             UnaryOp::Not => {
                 self.emit(Instruction::Not { dst, src });

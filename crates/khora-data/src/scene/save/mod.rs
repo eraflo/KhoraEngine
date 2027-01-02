@@ -30,16 +30,16 @@ use super::capture::SaveError;
 use super::component_registration::Kept;
 use super::declared::declarations_of;
 use super::dormant::woken;
-use super::elsewhere::Elsewhere;
 use super::encoding::{encoding_named, EncodingError, SceneEncoding};
 use super::entity_refs::{named_outside, with_named};
 use super::file::{check_save_format, encoding_of, file_with, SceneFileReadError};
+use super::load::elsewhere::Elsewhere;
+use super::load::ties::Ties;
 use super::record::ReportEntry;
 use super::scene_record::{ImprintRecord, SceneRecord};
 use super::session_only_read::SessionOnlyRead;
 use super::sheet::{Digest, Sheet, WorldSide};
 use super::stamp::{collapse_reporting, expand_reporting, StampSource};
-use super::ties::Ties;
 use crate::ecs::World;
 
 mod game_zones;

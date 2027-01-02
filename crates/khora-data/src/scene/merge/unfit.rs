@@ -21,7 +21,7 @@ use khora_core::ecs::PersistentId;
 use super::value::same_held;
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared_cells::value_written;
-use crate::scene::pages::{components_of, Components};
+use crate::scene::load::pages::{components_of, Components};
 use crate::scene::record::{Record, ReportEntry, ReportKind, VariantPayload};
 use crate::scene::scene_record::SceneRecord;
 

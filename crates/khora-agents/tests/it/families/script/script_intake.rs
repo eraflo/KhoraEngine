@@ -47,7 +47,7 @@ use khora_script::arena::Persisted;
 use khora_script::reload::ScriptReload;
 use khora_script::vm::Value;
 
-use super::behavior_session::attach;
+use super::project::attach;
 use crate::families::script::fixtures::{publish_script_views, runtime_with};
 use crate::families::{agent_of, run_once};
 

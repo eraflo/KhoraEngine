@@ -16,7 +16,9 @@
 //! buys, deferring whole turns past it. See the book:
 //! concepts/scripting/turns.md, "Degrading defers whole behaviors".
 
-use super::{levels, run_behaviors, ScriptFamily, ScriptOutputs, ScriptRunReport, ScriptRuntime};
+use super::{
+    budget::levels, run_behaviors, ScriptFamily, ScriptOutputs, ScriptRunReport, ScriptRuntime,
+};
 use std::sync::Arc;
 
 use khora_core::lane::cost::Cost;
@@ -110,8 +112,8 @@ impl khora_core::lane::Lane for BudgetedScriptLane {
         // own writes over it as they are queued.
         host.components = khora_core::script::FrameComponents::new(Arc::clone(&view.components));
         let mut report = run_behaviors(view, &events, runtime, &mut host, fuel);
-        report.projected_rows = view.components.rows();
-        report.swept_rows = host.swept;
+        report.rows.projected = view.components.rows();
+        report.rows.swept = host.swept;
         report.raised = host.take_events();
 
         // Handed over together with the arena reset, so no command can
@@ -182,11 +184,11 @@ fn report_of(report: &ScriptRunReport) -> LaneReport {
     } else {
         report.completed as f32 / attempted as f32
     };
-    let message = (!report.critical_deferred_behaviors.is_empty()).then(|| {
+    let message = (!report.critical.deferred_behaviors.is_empty()).then(|| {
         format!(
             "{} critical instance(s) deferred: {}",
-            report.critical_deferred,
-            report.critical_deferred_behaviors.join(", ")
+            report.critical.deferred,
+            report.critical.deferred_behaviors.join(", ")
         )
     });
     LaneReport {

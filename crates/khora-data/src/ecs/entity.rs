@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use crate::ecs::domain_locations::DomainLocations;
-use crate::ecs::zone_table::ZoneNumber;
+use crate::ecs::pages::zone_table::ZoneNumber;
 
 /// Whose a live entity is, and where its components live: one page row per semantic domain.
 #[derive(Debug, Clone, Copy, Default)]

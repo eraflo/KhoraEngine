@@ -24,7 +24,7 @@ use khora_core::sync::LockExt;
 
 use super::component_access::AddComponentError;
 use super::lost_value::LostValue;
-use super::relayout_report::RelayoutReport;
+use super::row_moves::relayout_report::RelayoutReport;
 use super::World;
 use crate::ecs::packed::{FieldError, PackedColumn, PackedColumns, PackedLayout};
 use crate::ecs::{

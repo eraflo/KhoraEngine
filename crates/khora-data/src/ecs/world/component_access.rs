@@ -20,7 +20,7 @@ use khora_core::ecs::entity::EntityId;
 
 use super::World;
 use crate::ecs::query::value_in;
-use crate::ecs::{page::PageIndex, Component, ComponentKey, Mut, SemanticDomain};
+use crate::ecs::{pages::page::PageIndex, Component, ComponentKey, Mut, SemanticDomain};
 
 /// Errors that can occur when adding a component to an entity.
 #[derive(Debug, PartialEq, Eq)]

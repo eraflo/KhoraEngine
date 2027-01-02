@@ -29,8 +29,8 @@ use std::any::TypeId;
 use khora_core::ecs::entity::EntityId;
 
 pub(crate) use super::kept::Kept;
+pub use super::load::staged_value::StagedValue;
 use super::record::{Record, RecordError, ReferenceReader, ReferenceWriter};
-pub use super::staged_value::StagedValue;
 use crate::ecs::{AnyVec, ComponentProvenance, World};
 pub use field_merge::FieldMerge;
 pub use index::{provenance_of, registration_for, registration_named, registration_of};

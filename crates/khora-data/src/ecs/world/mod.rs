@@ -19,59 +19,47 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use khora_core::ecs::entity::EntityId;
 
-use crate::ecs::component_registry::ComponentRegistry;
+use crate::ecs::component_types::component_registry::ComponentRegistry;
 use crate::ecs::entity_store::EntityStore;
-use crate::ecs::page::PageIndex;
+use crate::ecs::pages::page::PageIndex;
+use crate::ecs::pages::split_signature::SplitSignature;
+use crate::ecs::pages::storage::StorageManager;
 use crate::ecs::shared::Shared;
-use crate::ecs::split_signature::SplitSignature;
-use crate::ecs::storage::StorageManager;
 use crate::ecs::{ComponentBundle, ComponentKey, LayoutPolicy, NewRows, SemanticDomain};
 
 mod clock;
 mod column_write;
-mod compaction;
 mod component_access;
-mod departures;
-mod detached_zone;
-mod directory;
 mod hierarchy;
-mod identity;
+mod identities;
 mod laid;
-mod landing;
 mod lost_value;
-mod migration;
-mod persistent_ids;
 mod photo;
 mod projection;
 mod queries;
-mod regrouping;
-mod relayout_report;
-mod reservations;
-mod row_copy;
+mod row_moves;
 mod rows;
 mod runtime;
-mod sleepers;
 mod spawn_error;
-mod travellers;
-mod zones;
+mod zoning;
 
 pub use column_write::ColumnWriteReport;
 pub use component_access::AddComponentError;
 pub use component_access::RemoveComponentError;
-pub use detached_zone::DetachedZone;
-pub use directory::EntityDirectory;
-pub(crate) use directory::Fates;
 pub(crate) use hierarchy::children_of;
 pub use hierarchy::HierarchyWrite;
+pub use identities::directory::EntityDirectory;
+pub(crate) use identities::directory::Fates;
 pub use laid::{SheetId, WipedSheet};
 pub use lost_value::{LossCause, LostValue};
 pub use photo::WorldPhoto;
 pub use projection::BehaviorComponent;
-pub use relayout_report::RelayoutReport;
+pub use row_moves::relayout_report::RelayoutReport;
 pub use rows::{RowMut, RowRef};
 pub use runtime::{RegisterError, RowError, RuntimeComponentDecl};
-pub(crate) use sleepers::Sleepers;
 pub use spawn_error::SpawnError;
+pub use zoning::detached_zone::DetachedZone;
+pub(crate) use zoning::sleepers::Sleepers;
 
 /// Source of process-unique [`World::instance_id`] values.
 static WORLD_INSTANCE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -92,7 +80,7 @@ pub struct World {
     /// See the book: concepts/change-detection-formal.md, "Domain epochs".
     domain_epochs: [u64; SemanticDomain::COUNT],
     /// The persistent identity of each live entity that has been given one.
-    identity: identity::IdentityCell,
+    identity: identities::identity::IdentityCell,
     /// The entity a reference to nothing names, once one is needed — see
     /// [`World::nowhere`].
     nowhere: Option<EntityId>,
@@ -112,7 +100,7 @@ pub struct World {
     /// The tick it last went back to a photo at.
     returned_at: crate::ecs::Tick,
     /// Who left with a zone lately.
-    departures: departures::Departures,
+    departures: zoning::departures::Departures,
 }
 
 impl World {
@@ -196,7 +184,7 @@ impl World {
         let mut world = Self::holding(
             Shared::new(EntityStore::new()),
             StorageManager::new(ComponentRegistry::default()),
-            identity::IdentityCell::seeded(seed),
+            identities::identity::IdentityCell::seeded(seed),
             clock::WorldClock::default(),
         );
         // The entity a reference to nothing names exists from the start: a
@@ -232,7 +220,7 @@ impl World {
     fn holding(
         entities: Shared<EntityStore>,
         storage: StorageManager,
-        identity: identity::IdentityCell,
+        identity: identities::identity::IdentityCell,
         clock: clock::WorldClock,
     ) -> Self {
         Self {

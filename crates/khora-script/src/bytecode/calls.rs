@@ -64,8 +64,8 @@ impl Compiler {
             .into_iter()
             .chain(written)
             .map(|value| {
-                let register = self.registers.temp();
-                let inner = self.registers.mark();
+                let register = self.body.registers.temp();
+                let inner = self.body.registers.mark();
                 let (source, shape) = self.compile_value(value);
                 if source != register {
                     self.emit(Instruction::Move {
@@ -73,15 +73,15 @@ impl Compiler {
                         src: source,
                     });
                 }
-                self.registers.release_to(inner);
+                self.body.registers.release_to(inner);
                 (register, shape)
             })
             .collect();
         let lead = usize::from(receiver.is_some());
         let count = lead + binding.len();
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..count).map(|_| self.registers.temp()))
+            .chain((1..count).map(|_| self.body.registers.temp()))
             .collect();
         if let (Some(&(register, _)), Some(&slot)) =
             (held.first().filter(|_| lead == 1), slots.first())
@@ -93,7 +93,7 @@ impl Compiler {
         }
         for (index, bound) in binding.iter().enumerate() {
             let slot = slots[lead + index];
-            let inner = self.registers.mark();
+            let inner = self.body.registers.mark();
             let (source, shape) = match bound {
                 Bound::Written(at) => held[lead + at],
                 Bound::Default(default) => {
@@ -114,7 +114,7 @@ impl Compiler {
                     src: source,
                 });
             }
-            self.registers.release_to(inner);
+            self.body.registers.release_to(inner);
         }
         (base, count as u8)
     }
@@ -132,13 +132,13 @@ impl Compiler {
         // Arguments land in *consecutive* registers, where the callee's frame
         // starts. Every slot is reserved before any argument compiles: an
         // argument's own temporaries would otherwise break the adjacency.
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..args.len()).map(|_| self.registers.temp()))
+            .chain((1..args.len()).map(|_| self.body.registers.temp()))
             .collect();
 
         for (argument, slot) in args.iter().zip(slots) {
-            let mark = self.registers.mark();
+            let mark = self.body.registers.mark();
             let (value, _) = self.compile_value(argument);
             if value != slot {
                 self.emit(Instruction::Move {
@@ -148,7 +148,7 @@ impl Compiler {
             }
             // The argument's own temporaries are done with; the slot itself
             // sits below the mark and survives.
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
         }
 
         self.finish_call(target, name, base, args.len() as u8)
@@ -157,7 +157,7 @@ impl Compiler {
     /// Emits the call to `target` of the `argc` values placed from `base`;
     /// returns where its result lands, and its shape.
     fn finish_call(&mut self, target: CallTarget, name: &str, base: Reg, argc: u8) -> (Reg, Shape) {
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         let shape = match target {
             CallTarget::Script(function) => {
                 self.emit(Instruction::Call {
@@ -169,6 +169,7 @@ impl Compiler {
                 // Named by the callee's compiled name, which a sibling call
                 // spells without its behavior.
                 let callee = self
+                    .names
                     .signatures
                     .iter()
                     .find(|(_, &index)| index == function)
@@ -176,7 +177,11 @@ impl Compiler {
                 self.record_return(&callee, base, dst);
                 // By the compiled name too: `returns` is keyed by it, and a
                 // sibling's bare name would lose its result's shape.
-                self.returns.get(&callee).copied().unwrap_or(Shape::Other)
+                self.names
+                    .returns
+                    .get(&callee)
+                    .copied()
+                    .unwrap_or(Shape::Other)
             }
             CallTarget::Native(function) => {
                 self.emit(Instruction::NativeCall {
@@ -185,7 +190,8 @@ impl Compiler {
                     argc,
                     dst,
                 });
-                self.natives
+                self.names
+                    .natives
                     .get(name)
                     .map(|(_, shape)| *shape)
                     .unwrap_or(Shape::Other)

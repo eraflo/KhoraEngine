@@ -1,0 +1,693 @@
+// Copyright 2025 eraflo
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Between what a scene stores, by name, and what the VM runs, by slot: a
+//! behavior's fields and its state companion. What a field can hold is
+//! [`khora_script::bridge`]'s to say.
+
+use khora_core::script::{
+    PendingBody, PendingSequence, ScriptSnapshot, ScriptValue, TimerRemaining,
+};
+use khora_script::arena::{Persisted, PersistentStore};
+use khora_script::vm::{BehaviorLayout, Program, TimerKind, Value};
+
+use crate::script::{Body, Pending};
+
+/// Returns what an instance starts from the first frame it appears.
+///
+/// Its fields as its component holds them and, restored, what its companion
+/// recorded: its state, its countdowns, a sequence stopped at an `await`.
+/// Nothing is merged here: an author's later edit reaches a field the game
+/// left alone through the game save's own merge against its scene.
+pub fn arrived(arrival: &khora_data::flow::ScriptArrival) -> ScriptSnapshot {
+    let mut snapshot = arrival.observed.clone().unwrap_or_default();
+    snapshot.fields = arrival.fields.clone();
+    snapshot
+}
+
+/// Builds an instance's store from what a scene saved.
+///
+/// Starts from the layout's data (every field at its default, the first state,
+/// the countdowns armed) and puts what was saved on top, by name. A field,
+/// state or schedule the script stops declaring is dropped, and one new to
+/// it takes what the script says: a scene older than its script is no error.
+pub fn store_from_snapshot(layout: &BehaviorLayout, saved: &ScriptSnapshot) -> PersistentStore {
+    let mut store = layout.fresh_store();
+
+    for (name, value) in &saved.fields {
+        let Some(slot) = layout.slot_of(name) else {
+            log::debug!("scene holds `{name}`, which the script no longer declares");
+            continue;
+        };
+        let ty = layout.field_types.get(slot).map(String::as_str);
+        set(&mut store, slot, name, value, ty, &layout.structs);
+    }
+
+    // The state before its data, because the data is only meaningful once the
+    // discriminant says which state it belongs to — a save whose state vanished
+    // must not pour its data into whichever state now sits at that index.
+    if let Some(name) = &saved.state {
+        match layout.state_index(name) {
+            Some(index) => {
+                store.set(
+                    layout.state_slot(),
+                    Persisted::Scalar(Value::Int(index as i64)),
+                );
+                // Entered, then its saved data on top: a datum the edit added
+                // to the state takes its default, never what the first state
+                // left in the slot they share.
+                for (slot, value) in layout.entry(index) {
+                    store.set(slot, value);
+                }
+                restore_state_fields(&mut store, layout, index, &saved.state_fields);
+            }
+            None => log::warn!(
+                "scene has `{}` in state `{name}`, which the script no longer declares — \
+                 it starts over",
+                layout.name
+            ),
+        }
+    }
+
+    for saved in &saved.timers {
+        let Some(index) = timer_index(layout, saved) else {
+            log::debug!(
+                "scene holds a countdown the script no longer declares, on `{}`",
+                layout.name
+            );
+            continue;
+        };
+        // `None` is a spent `after`, which the running form writes as `Null` —
+        // not as zero, which would be a countdown due right now.
+        let value = match saved.remaining {
+            Some(seconds) => Value::Float(seconds),
+            None => Value::Null,
+        };
+        store.set(layout.timer_slot(index), Persisted::Scalar(value));
+    }
+
+    store
+}
+
+/// Writes the current state's own data, by the names that state declares.
+fn restore_state_fields(
+    store: &mut PersistentStore,
+    layout: &BehaviorLayout,
+    index: usize,
+    saved: &[(String, ScriptValue)],
+) {
+    let Some(state) = layout.state_at(index) else {
+        return;
+    };
+    for (name, value) in saved {
+        let Some(offset) = state.slots.iter().position(|slot| slot == name) else {
+            log::debug!("state `{}` no longer declares `{name}`", state.name);
+            continue;
+        };
+        let ty = state.types.get(offset).map(String::as_str);
+        set(
+            store,
+            layout.state_data_slot() + offset,
+            name,
+            value,
+            ty,
+            &layout.structs,
+        );
+    }
+}
+
+/// Returns the schedule a saved countdown belongs to.
+///
+/// Matched on what the author wrote — `every 0.5s`, and where they wrote it —
+/// then on which one among schedules written identically. Position alone would
+/// swap two countdowns when a schedule is inserted above another; the interval
+/// alone cannot tell `every 0.5s` inside `Patrol` from `every 0.5s` beside it,
+/// and those are two different schedules.
+fn timer_index(layout: &BehaviorLayout, saved: &TimerRemaining) -> Option<usize> {
+    let wanted = (saved.repeating, saved.interval, saved.state.clone());
+    layout
+        .timers
+        .iter()
+        .enumerate()
+        .filter(|(_, timer)| identity_of(layout, timer) == wanted)
+        .nth(saved.ordinal as usize)
+        .map(|(index, _)| index)
+}
+
+/// Returns what makes one schedule the same schedule as another across a save.
+///
+/// The one definition the reader and the writer share: a component added to
+/// one side only would compile, and quietly hand a saved countdown to the
+/// wrong schedule.
+fn identity_of(
+    layout: &BehaviorLayout,
+    timer: &khora_script::vm::TimerLayout,
+) -> (bool, f32, Option<String>) {
+    (
+        matches!(timer.kind, TimerKind::Every),
+        timer.seconds,
+        owner(layout, timer),
+    )
+}
+
+/// Returns the name of the state a schedule belongs to, if any.
+fn owner(layout: &BehaviorLayout, timer: &khora_script::vm::TimerLayout) -> Option<String> {
+    timer
+        .state
+        .and_then(|index| layout.state_at(index))
+        .map(|state| state.name.clone())
+}
+
+/// Writes into `store` each of `fields` its layout declares, by name — the
+/// fields of a component-attached instance written outside the lane.
+pub(crate) fn adopt_fields(
+    layout: &BehaviorLayout,
+    store: &mut PersistentStore,
+    fields: &[(String, ScriptValue)],
+) {
+    for (name, value) in fields {
+        let Some(slot) = layout.slot_of(name) else {
+            continue;
+        };
+        let ty = layout.field_types.get(slot).map(String::as_str);
+        set(store, slot, name, value, ty, &layout.structs);
+    }
+}
+
+/// Writes one value, saying so when it is of a kind that cannot travel.
+fn set(
+    store: &mut PersistentStore,
+    slot: usize,
+    name: &str,
+    value: &ScriptValue,
+    ty: Option<&str>,
+    structs: &[khora_script::vm::StructLayout],
+) {
+    // Carried by name into code that may have retyped it: a value its type can
+    // stop holding — a `null` in what is declared an `int` — is left behind, and
+    // the field takes its default.
+    if let Some(ty) = ty {
+        if !khora_script::bridge::fits(value, ty) {
+            log::warn!(
+                "field `{name}` holds {}, which its declared `{ty}` cannot: it starts at its default",
+                value.type_name()
+            );
+            return;
+        }
+    }
+    // Through the declared type when there is one: a saved struct names its
+    // fields but not itself, and the type says which it is and what a field
+    // it lacks starts at.
+    let persisted = match ty {
+        Some(ty) => khora_script::bridge::to_persisted_as(value, ty, structs),
+        None => khora_script::bridge::to_persisted(value),
+    };
+    match persisted {
+        Ok(persisted) => store.set(slot, persisted),
+        Err(why) => log::warn!("field `{name}` was not restored: {why}"),
+    }
+}
+
+/// Reads an instance's store back out, for a scene to record.
+///
+/// Only the slots the layout names: a store may be longer than the layout after
+/// a script lost a field, and writing the orphan back would resurrect it in the
+/// scene file the next time it was loaded.
+///
+/// [`pending`](ScriptSnapshot::pending) is left empty — a suspended machine is
+/// held by the instance, not by the store, and only the caller has both.
+pub fn snapshot_from_store(layout: &BehaviorLayout, store: &PersistentStore) -> ScriptSnapshot {
+    let state_index = match store.get(layout.state_slot()) {
+        Some(Persisted::Scalar(Value::Int(index))) => usize::try_from(*index).ok(),
+        _ => None,
+    };
+    let state = state_index.and_then(|index| layout.state_at(index));
+
+    ScriptSnapshot {
+        fields: named(layout.fields.iter().enumerate(), store, 0),
+        state: state.map(|state| state.name.clone()),
+        // Only the state it is *in*: every state shares these slots, so reading
+        // them against another state's names would report one state's data under
+        // another's labels.
+        state_fields: state
+            .map(|state| {
+                named(
+                    state.slots.iter().enumerate(),
+                    store,
+                    layout.state_data_slot(),
+                )
+            })
+            .unwrap_or_default(),
+        timers: countdowns(layout, store),
+        pending: None,
+        lifecycle: Default::default(),
+    }
+}
+
+/// Reads a run of named slots, skipping the ones nothing has written.
+fn named<'a>(
+    names: impl Iterator<Item = (usize, &'a String)>,
+    store: &PersistentStore,
+    base: usize,
+) -> Vec<(String, ScriptValue)> {
+    names
+        .filter_map(|(offset, name)| {
+            let value = khora_script::bridge::from_persisted(store.get(base + offset)?)
+                .unwrap_or_else(|why| {
+                    log::warn!("field `{name}` was not recorded: {why}");
+                    None
+                })?;
+            Some((name.clone(), value))
+        })
+        .collect()
+}
+
+/// Reads every countdown, keyed by what its author wrote.
+fn countdowns(layout: &BehaviorLayout, store: &PersistentStore) -> Vec<TimerRemaining> {
+    let mut seen: Vec<(bool, f32, Option<String>)> = Vec::new();
+
+    layout
+        .timers
+        .iter()
+        .enumerate()
+        .filter_map(|(index, timer)| {
+            let key = identity_of(layout, timer);
+            let ordinal = seen.iter().filter(|held| **held == key).count() as u32;
+            let (repeating, _, state) = key.clone();
+            seen.push(key);
+
+            // An unset slot is a schedule that has never been armed — a store
+            // built by hand. Nothing to record.
+            let remaining = match store.get(layout.timer_slot(index))? {
+                Persisted::Scalar(Value::Float(seconds)) => Some(*seconds),
+                // Spent: an `after` that fired. Recorded as such rather than
+                // omitted, so loading does not re-arm it.
+                Persisted::Scalar(Value::Null) => None,
+                _ => return None,
+            };
+
+            Some(TimerRemaining {
+                repeating,
+                interval: timer.seconds,
+                state,
+                ordinal,
+                remaining,
+            })
+        })
+        .collect()
+}
+
+/// Returns what a scene records for an instance: its store, and the body it is
+/// part-way through, if any.
+///
+/// A schedule whose body is part-way through is recorded rearmed, as that body
+/// will leave it, not due. See the book: concepts/scripting/saves-and-edits.md,
+/// "Timers and waits".
+pub(crate) fn snapshot_of(
+    layout: &BehaviorLayout,
+    fields: &PersistentStore,
+    pending: Option<&Pending>,
+    program: &Program,
+) -> ScriptSnapshot {
+    let mut snapshot = settled_snapshot(layout, fields, pending);
+    snapshot.pending = pending.and_then(|pending| suspend(pending, program, layout));
+    snapshot
+}
+
+/// Returns an instance's fields, state and countdowns by name, a schedule whose body
+/// is part-way left rearmed — see [`snapshot_of`].
+fn settled_snapshot(
+    layout: &BehaviorLayout,
+    fields: &PersistentStore,
+    pending: Option<&Pending>,
+) -> ScriptSnapshot {
+    match pending.map(|pending| &pending.body) {
+        Some(Body::Timer { index, rearm }) if *index < layout.timers.len() => {
+            let mut settled = fields.clone();
+            settled.set(layout.timer_slot(*index), Persisted::Scalar(*rearm));
+            snapshot_from_store(layout, &settled)
+        }
+        _ => snapshot_from_store(layout, fields),
+    }
+}
+
+/// Returns an instance's store carried across a hot reload, from the `old`
+/// layout to the `new` one.
+///
+/// By name, as a save is read; a schedule whose body is part-way crosses
+/// rearmed, as a save writes it. See the book:
+/// concepts/scripting/saves-and-edits.md, "Fields, by name".
+pub(crate) fn carried_across(
+    old: &BehaviorLayout,
+    new: &BehaviorLayout,
+    fields: &PersistentStore,
+    pending: Option<&Pending>,
+) -> PersistentStore {
+    store_from_snapshot(new, &settled_snapshot(old, fields, pending))
+}
+
+/// Writes a suspended sequence down, so a save can hold it.
+///
+/// Records the program's fingerprint beside the machine, a position in that
+/// code, and the machine in the engine's own terms
+/// ([`FrozenMachine`](khora_core::script::FrozenMachine)), which every scene
+/// encoding writes natively. Returns `None` when the machine does not belong
+/// to `program`: a load would only abandon it, so the sequence is lost rather
+/// than the save.
+pub fn suspend(
+    pending: &Pending,
+    program: &Program,
+    layout: &BehaviorLayout,
+) -> Option<PendingSequence> {
+    if pending.fingerprint != program.fingerprint() {
+        return None;
+    }
+    let frozen = frozen_body(&pending.body, program, layout)
+        .and_then(|body| pending.machine.freeze(program, body));
+    let Some(machine) = frozen else {
+        log::error!("a suspended sequence could not be saved: it does not belong to its program");
+        return None;
+    };
+
+    Some(PendingSequence {
+        fingerprint: pending.fingerprint,
+        remaining: pending.remaining,
+        running: pending.running,
+        machine,
+    })
+}
+
+/// Returns what finishing a body owes, in the scene's terms; a schedule is
+/// named by the function its body compiled to.
+pub(super) fn frozen_body(
+    body: &Body,
+    program: &Program,
+    layout: &BehaviorLayout,
+) -> Option<PendingBody> {
+    Some(match body {
+        Body::Sequence => PendingBody::Sequence,
+        Body::Spawn => PendingBody::Spawn,
+        Body::Update => PendingBody::Update,
+        // Never written: every load runs `OnLoad` again from its start, so a
+        // save holds the body the load restored instead.
+        Body::Load => return None,
+        Body::Timer { index, rearm } => PendingBody::Timer {
+            timer: layout.timers.get(*index)?.member.clone(),
+            rearm: rearm.freeze(program)?,
+        },
+    })
+}
+
+/// Returns what finishing a body owes, back in the lane's terms, if `layout`
+/// can owe it.
+///
+/// A save is input nobody sized. Finishing a timer body writes its schedule's
+/// slot, so a schedule the behavior does not have would grow the store to
+/// reach it, and a rearm that is not a countdown would stop the schedule for
+/// good. Either is refused, and the body with it.
+pub(super) fn thawed_body(
+    body: &PendingBody,
+    program: &Program,
+    layout: &BehaviorLayout,
+) -> Option<Body> {
+    Some(match body {
+        PendingBody::Sequence => Body::Sequence,
+        PendingBody::Spawn => Body::Spawn,
+        PendingBody::Update => Body::Update,
+        PendingBody::Timer { timer, rearm } => {
+            let index = layout
+                .timers
+                .iter()
+                .position(|known| known.member == *timer)?;
+            let rearm = Value::thaw(rearm, program)?;
+            let countdown = match (layout.timers.get(index)?.kind, rearm) {
+                (TimerKind::Every, Value::Float(seconds)) => seconds.is_finite(),
+                (TimerKind::After, Value::Null) => true,
+                _ => false,
+            };
+            if !countdown {
+                return None;
+            }
+            Body::Timer { index, rearm }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use khora_core::ecs::entity::EntityId;
+    use khora_script::arena::Owned;
+
+    fn layout(fields: &[&str]) -> BehaviorLayout {
+        BehaviorLayout {
+            name: "Guard".to_owned(),
+            fields: fields.iter().map(|f| (*f).to_owned()).collect(),
+            field_types: Vec::new(),
+            structs: Vec::new(),
+            states: Vec::new(),
+            timers: Vec::new(),
+            defaults: Vec::new(),
+            system: false,
+            schedule: Default::default(),
+        }
+    }
+
+    /// `layout`, each field defaulting to the value given for it.
+    fn with_defaults(layout: BehaviorLayout, defaults: Vec<Owned>) -> BehaviorLayout {
+        BehaviorLayout { defaults, ..layout }
+    }
+
+    /// A scene snapshot holding just these fields.
+    fn saved(pairs: &[(&str, ScriptValue)]) -> ScriptSnapshot {
+        pairs
+            .iter()
+            .fold(ScriptSnapshot::default(), |snapshot, (name, value)| {
+                snapshot.with_field(*name, value.clone())
+            })
+    }
+
+    /// **The point of all of it.** A guard saved at forty health loads at
+    /// forty, not at the hundred its author typed.
+    #[test]
+    fn a_saved_value_reaches_the_slot_that_holds_it() {
+        let layout = layout(&["speed", "health"]);
+        let store = store_from_snapshot(
+            &layout,
+            &saved(&[
+                ("health", ScriptValue::Int(40)),
+                ("speed", ScriptValue::Float(3.0)),
+            ]),
+        );
+
+        assert_eq!(store.get(0), Some(&Persisted::Scalar(Value::Float(3.0))));
+        assert_eq!(store.get(1), Some(&Persisted::Scalar(Value::Int(40))));
+    }
+
+    /// The order the scene wrote them in is irrelevant — it is a name-keyed
+    /// list, and a save from before a field was reordered still loads.
+    #[test]
+    fn the_order_the_scene_wrote_them_in_does_not_matter() {
+        let layout = layout(&["speed", "health"]);
+
+        let forwards = store_from_snapshot(
+            &layout,
+            &saved(&[
+                ("speed", ScriptValue::Float(3.0)),
+                ("health", ScriptValue::Int(40)),
+            ]),
+        );
+        let backwards = store_from_snapshot(
+            &layout,
+            &saved(&[
+                ("health", ScriptValue::Int(40)),
+                ("speed", ScriptValue::Float(3.0)),
+            ]),
+        );
+
+        assert_eq!(forwards, backwards);
+    }
+
+    #[test]
+    fn a_full_round_trip_changes_nothing() {
+        let layout = layout(&["health", "name", "alive", "speed"]);
+        let original = saved(&[
+            ("health", ScriptValue::Int(40)),
+            ("name", ScriptValue::Str("Boss".to_owned())),
+            ("alive", ScriptValue::Bool(true)),
+            ("speed", ScriptValue::Float(2.5)),
+        ]);
+
+        let store = store_from_snapshot(&layout, &original);
+        assert_eq!(snapshot_from_store(&layout, &store).fields, original.fields);
+    }
+
+    #[test]
+    fn an_entity_reference_survives_the_trip() {
+        let layout = layout(&["target"]);
+        let target = EntityId {
+            index: 7,
+            generation: 2,
+        };
+
+        let store =
+            store_from_snapshot(&layout, &saved(&[("target", ScriptValue::Entity(target))]));
+        assert_eq!(
+            snapshot_from_store(&layout, &store).fields,
+            saved(&[("target", ScriptValue::Entity(target))]).fields
+        );
+    }
+
+    // ─── A scene older than the script ──────────────────────────────────────
+
+    /// Not an error: a project between two edits is exactly this.
+    #[test]
+    fn a_saved_field_the_script_dropped_is_ignored() {
+        let layout = layout(&["health"]);
+        let store = store_from_snapshot(
+            &layout,
+            &saved(&[
+                ("health", ScriptValue::Int(40)),
+                ("stamina", ScriptValue::Int(9)),
+            ]),
+        );
+
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.get(0), Some(&Persisted::Scalar(Value::Int(40))));
+    }
+
+    /// A field the save lacks starts at the default its author wrote — the
+    /// layout's data — never at a zero that would shadow it.
+    #[test]
+    fn a_field_the_save_lacks_takes_its_layout_default() {
+        let layout = with_defaults(
+            layout(&["health", "rage"]),
+            vec![Owned::Scalar(Value::Int(100)), Owned::Scalar(Value::Int(7))],
+        );
+        let store = store_from_snapshot(&layout, &saved(&[("health", ScriptValue::Int(40))]));
+
+        assert_eq!(store.len(), 2, "the slot exists");
+        assert_eq!(store.get(0), Some(&Persisted::Scalar(Value::Int(40))));
+        assert_eq!(
+            store.get(1),
+            Some(&Persisted::Scalar(Value::Int(7))),
+            "the default the author wrote, not zero"
+        );
+    }
+
+    /// A store longer than the layout is what a script that lost a field
+    /// leaves behind.
+    ///
+    /// Writing the orphan back would resurrect it in the scene file the next
+    /// time it loaded.
+    #[test]
+    fn an_orphan_slot_is_not_written_back() {
+        let layout = layout(&["health"]);
+        let mut store = PersistentStore::with_slots(2);
+        store.set(0, Persisted::Scalar(Value::Int(40)));
+        store.set(1, Persisted::Scalar(Value::Int(99)));
+
+        let fields = snapshot_from_store(&layout, &store);
+        assert_eq!(fields, saved(&[("health", ScriptValue::Int(40))]));
+    }
+
+    /// An unset slot yields no field at all: a scene recording "this has no
+    /// value" would load it as such and shadow the field's default.
+    #[test]
+    fn an_unset_slot_writes_no_field() {
+        let layout = layout(&["health", "rage"]);
+        let mut store = PersistentStore::with_slots(2);
+        store.set(0, Persisted::Scalar(Value::Int(40)));
+
+        let fields = snapshot_from_store(&layout, &store);
+        assert_eq!(
+            fields.fields.len(),
+            1,
+            "only the one that has a value: {fields:?}"
+        );
+        assert_eq!(fields.fields[0].0, "health");
+    }
+
+    // ─── What cannot travel ─────────────────────────────────────────────────
+
+    /// A `Vec3` travels, so a patrol target survives a save rather than
+    /// resetting to the origin.
+    #[test]
+    fn a_vector_field_round_trips() {
+        let layout = layout(&["target"]);
+        let target = khora_core::math::Vec3::new(3.0, 0.0, -4.0);
+        let store = store_from_snapshot(&layout, &saved(&[("target", ScriptValue::Vec3(target))]));
+
+        assert_eq!(store.get(0), Some(&Persisted::Scalar(Value::Vec3(target))));
+        assert_eq!(
+            snapshot_from_store(&layout, &store).fields,
+            vec![("target".to_owned(), ScriptValue::Vec3(target))]
+        );
+    }
+
+    /// A layout whose fields are declared with these types.
+    fn typed_layout(fields: &[(&str, &str)]) -> BehaviorLayout {
+        BehaviorLayout {
+            field_types: fields.iter().map(|(_, ty)| (*ty).to_owned()).collect(),
+            ..layout(&fields.iter().map(|(name, _)| *name).collect::<Vec<_>>())
+        }
+    }
+
+    /// An array travels through the field's declared type: a patrol route
+    /// saved as a list loads as that list.
+    #[test]
+    fn an_array_field_round_trips_through_its_declared_type() {
+        let layout = typed_layout(&[("waypoints", "int[]")]);
+        let route = ScriptValue::Array(vec![ScriptValue::Int(1), ScriptValue::Int(2)]);
+        let store = store_from_snapshot(&layout, &saved(&[("waypoints", route.clone())]));
+
+        assert_ne!(
+            store.get(0),
+            Some(&Persisted::Scalar(Value::Unit)),
+            "the list was stored"
+        );
+        assert_eq!(
+            snapshot_from_store(&layout, &store).fields,
+            vec![("waypoints".to_owned(), route)]
+        );
+    }
+
+    /// A value its declared type cannot hold (a list in an `int`, ints in a
+    /// `string[]`) is refused with a warning and leaves the field at its default.
+    ///
+    /// A guard silently back at the origin after a reload is far harder to
+    /// trace than a warning.
+    #[test]
+    fn a_value_that_cannot_be_stored_is_refused_rather_than_dropped() {
+        let ints = ScriptValue::Array(vec![ScriptValue::Int(1), ScriptValue::Int(2)]);
+        for ty in ["int", "string[]"] {
+            let default = Owned::neutral(ty, &[]).expect("a type with a neutral value");
+            let layout = with_defaults(typed_layout(&[("waypoints", ty)]), vec![default.clone()]);
+            let store = store_from_snapshot(&layout, &saved(&[("waypoints", ints.clone())]));
+
+            assert_eq!(
+                store.get(0),
+                Some(&default.persisted()),
+                "`{ty}`: the value is refused, so the field keeps its default"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_layout_produces_an_empty_store() {
+        let store = store_from_snapshot(&layout(&[]), &saved(&[("gone", ScriptValue::Int(1))]));
+        assert!(store.is_empty());
+        assert!(snapshot_from_store(&layout(&[]), &store).is_empty());
+    }
+}

@@ -85,10 +85,10 @@ pub(super) fn component_impls(
     let comp_impl = quote! {
         impl #impl_generics crate::ecs::component::Component for #name #ty_generics #where_clause {
             #script_methods
-            fn make_column() -> Box<dyn crate::ecs::page::AnyVec> {
+            fn make_column() -> Box<dyn crate::ecs::AnyVec> {
                 Box::new(crate::ecs::soa::FieldSoaColumn::<#name>::new())
             }
-            fn push_into_column(self, column: &mut dyn crate::ecs::page::AnyVec) {
+            fn push_into_column(self, column: &mut dyn crate::ecs::AnyVec) {
                 column
                     .as_any_mut()
                     .downcast_mut::<crate::ecs::soa::FieldSoaColumn<#name>>()
@@ -96,9 +96,9 @@ pub(super) fn component_impls(
                     .push(self);
             }
             fn copy_row_between(
-                src: &dyn crate::ecs::page::AnyVec,
+                src: &dyn crate::ecs::AnyVec,
                 src_row: usize,
-                dst: &mut dyn crate::ecs::page::AnyVec,
+                dst: &mut dyn crate::ecs::AnyVec,
             ) {
                 let value = src
                     .as_any()
@@ -110,14 +110,14 @@ pub(super) fn component_impls(
                     .expect("SoA column type mismatch")
                     .push(value);
             }
-            fn clone_from_column(column: &dyn crate::ecs::page::AnyVec, row: usize) -> Self {
+            fn clone_from_column(column: &dyn crate::ecs::AnyVec, row: usize) -> Self {
                 column
                     .as_any()
                     .downcast_ref::<crate::ecs::soa::FieldSoaColumn<#name>>()
                     .expect("SoA column type mismatch")
                     .get(row)
             }
-            fn set_in_column(self, column: &mut dyn crate::ecs::page::AnyVec, row: usize) {
+            fn set_in_column(self, column: &mut dyn crate::ecs::AnyVec, row: usize) {
                 column
                     .as_any_mut()
                     .downcast_mut::<crate::ecs::soa::FieldSoaColumn<#name>>()

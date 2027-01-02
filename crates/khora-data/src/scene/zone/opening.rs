@@ -27,9 +27,9 @@ use crate::scene::away::{LevelsToday, Place};
 use crate::scene::component_registration::Kept;
 use crate::scene::declared::described;
 use crate::scene::dormant::{lull, Needs};
-use crate::scene::elsewhere::SheetNames;
 use crate::scene::entity_refs::named_outside;
-use crate::scene::lands::{Lands, Opening};
+use crate::scene::load::elsewhere::SheetNames;
+use crate::scene::load::lands::{Lands, Opening};
 use crate::scene::record::ReportEntry;
 use crate::scene::save::{digest_under, unfolded, wake_bodies};
 use crate::scene::stamp::{is_there, missing_among, Without};
@@ -205,7 +205,7 @@ fn open(
     };
     let mut prepared = read.prepare(catalog, hold, directory)?;
     prepared.away = caught_up;
-    prepared.newcomers = newcomers;
+    prepared.bound.newcomers = newcomers;
     prepared.lands = Lands::Opening(Opening {
         zone,
         brought,

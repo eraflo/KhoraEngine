@@ -44,7 +44,7 @@ switches it off while editing.
 - Lane: `crates/khora-lanes/src/script/` — `lane.rs` (the `Lane` and its inputs), `levels.rs`, `frame.rs` (the loop),
   `turn.rs` (one behavior's turn), `hooks.rs`, `runtime.rs` (`ScriptRuntime`), `reload.rs`,
   `report.rs`, `persistence.rs`.
-- Lane resume / saves: `script/resumption.rs` (load and hot reload share the VM tiers),
+- Lane resume / saves: `script/lifecycle/resumption.rs` (load and hot reload share the VM tiers),
   `persistence.rs` (snapshot ↔ instance), `frame.rs` (arrivals, `OnLoad`, `OnResumeFailed` owed).
 - Family and registration: `crates/khora-lanes/src/script/family.rs`, `registration.rs` (run by the one `LaneAgent`).
 - Lifecycle hooks table: `crates/khora-script/src/lifecycle.rs` (`Update`, `OnSpawn`, `OnDespawn`,
@@ -68,7 +68,7 @@ switches it off while editing.
   the script DataSystems (`script_intake`, `script_systems`, `script_commands`, `behavior_writeback`,
   `collision_to_script`) serve SCRIPT, so they are skipped while it is off, as the family's agent is.
   `script_hot_reload`, `script_components`, `script_problems` are `Upkeep`. Mailboxes: `ScriptEvent`
-  Take/Drop (`khora-lanes/src/script/intake.rs`), `Collision` Cursor("collision_to_script")/Drop,
+  Take/Drop (`khora-lanes/src/script/events/intake.rs`), `Collision` Cursor("collision_to_script")/Drop,
   `CompileRequest` Take/Hold of the `loading` family. On `resumed`, the intake clears only the scripting
   world's own pending mail.
 - **Compiling is a load, off the frame.** The pump (`script_hot_reload`, PreExtract,
@@ -178,21 +178,21 @@ switches it off while editing.
   and no parens — `Attribute.parenthesized`; `[Budget(d)]` one positive Duration; `[Rate(f)]` one positive
   `hz` literal — `TokenKind::Frequency`/`Expr::Frequency`, refused as a value; once each; on systems too;
   `[Rate]` + a `FixedUpdate` anywhere refused) and stored as `BehaviorLayout.schedule: Schedule`. Lane:
-  `script/shares.rs` — `Claim{critical, ceiling, instances}`; critical claim = `turn_cost × due
+  `script/budget/shares.rs` — `Claim{critical, ceiling, instances}`; critical claim = `turn_cost × due
   instances` (≥ an equal share, ≤ ceiling), reserved before the others are water-filled (`fill`); leftover back
   to critical; a pool short of the claims goes to critical alone; ceiling = budget × `runtime.rate()`, also
   bounding `share_end` (`capped`); `too_short`: a turn is not started on less than half of `turn_cost` once one
-  ran. `script/rate.rs` — `skips` accrues `Instance.owed` (time) and `fixed_owed` (steps, only for a
+  ran. `script/turns/rate.rs` — `skips` accrues `Instance.owed` (an `Owed`: `time`, and `fixed`, the steps, only for a
   behavior declaring `FixedUpdate`), gates a rate by `Instance.until` (phase from the entity, clamped to the
   period), `due` (asked by the plan), `take_turn` hands both over; a turn's `delta` = owed, watchdog uses
   `frame_delta`. Owed time and steps saved in `InstanceLifecycle` / the companion (`owed`, `fixed_owed`); a
   frame an instance does not run records only its state (`record_if_rewritten` clears `changed`). Agent:
-  `weighted_instances(target_latency)`, LowPower ≥ `critical_spent / rate`, "N critical deferred".
+  `weighted_instances(target_latency)`, LowPower ≥ `critical.spent / rate`, "N critical deferred".
 - **`FixedUpdate` (R2).** `Time.fixed_steps` published by the scheduler (`khora-control/src/scheduler/frame.rs`;
   game ticks at `DEFAULT_FIXED_DELTA_SECONDS` on the scaled clock, never the physics sub-steps; one cap,
   `khora_core::time::MAX_SIM_STEPS`); `ScriptView.fixed_steps`/`fixed_delta_seconds`. The turn
-  (`script/fixed_step.rs::run_steps`) calls it once per owed step, after the timers and before events and
-  `Update`, each with the step it was taken at (`fixed_owed: Vec<f32>`); a cut step parks as `Body::Update`;
+  (`script/turns/fixed_step.rs::run_steps`) calls it once per owed step, after the timers and before events and
+  `Update`, each with the step it was taken at (`Owed::fixed`); a cut step parks as `Body::Update`;
   a fault drops the owed steps. Never `async`; the checker refuses one reaching an `async` member
   (`types/members.rs::refuse_waiting_fixed_update`, `BehaviorScope::calls_of` in `types/behavior_scope.rs`, state-qualified names).
 - **Delivery by table.** `dispatch/handlers.rs::HandlerTable` (a `OnceLock` on `Program`, `serde(skip)`,
@@ -271,7 +271,7 @@ switches it off while editing.
   (`vm/commands.rs`) answer from `Host::components: khora_core::script::FrameComponents` — the view's
   `ComponentProjection` with this frame's own `Set`/`Add`/`Remove` observed over it as they are queued.
   `Program::reads` (sorted) → the lane publishes the union to `Arc<ScriptCatalog>` every frame
-  (`script/reload.rs`); `ScriptFlow` projects only those (`World::project_components`, one
+  (`script/lifecycle/reload.rs`); `ScriptFlow` projects only those (`World::project_components`, one
   `ColumnSnapshot` per page column, live rows only — snapshots include orphan rows). A reload whose reads
   were not projected this frame is deferred one frame. A `component` declaration is also a `StructLayout`, so
   a copy imports as a struct.
@@ -361,7 +361,7 @@ switches it off while editing.
   only the component's **latest** batch with exactly those fields). `send_rows` emits each batch as
   `WorldCommand::WriteColumn` before a later `WriteComponent`/`RemoveComponent` of that component in the
   run and at the end of **every** run (`Machine::run_counting`) — no batch outlives a run, none is frozen.
-  `host.swept` → `ScriptRunReport.swept_rows`; the lane's `cost` (`levels.rs` `price`) adds `PER_ROW` (200 ns) per row swept last frame.
+  `host.swept` → `ScriptRunReport.rows.swept`; the lane's `cost` (`levels.rs` `price`) adds `PER_ROW` (200 ns) per row swept last frame.
 - **Watchdog.** Constants in `khora-lanes/src/script/watchdog.rs` (re-exported by `script`),
   report entry `report.rs::Slow`. `Pending.running` = game seconds a pending body *ran* without finishing:
   the frame it starts and is cut (`park.rs` `kept` + `park`) and every frame it is advanced and cut add `dt`;
@@ -438,10 +438,10 @@ with the original arguments (side effects may repeat); 5. else **`Abandoned`** �
   (`ScriptCatalog::announce`); the flow projects `reads ∪ announced`; the lane installs before any turn and
   `settle`s. A module whose reload still waits takes no turn (deferred, events kept). An instance's
   `built_for` program differing from the one about to run — a behavior moved to another module — is carried
-  at the turn (`script/carry.rs::carry_instance`, shared with `ScriptRuntime::reload`); a carried
+  at the turn (`script/turns/carry.rs::carry_instance`, shared with `ScriptRuntime::reload`); a carried
   instance is `rewritten` and emits its `BehaviorUpdate` that frame even starved or quiet. An instance whose
   arrival is held is neither carried nor recorded: the arrival rebuilds it.
-- **Scripts in the editor (spec 11).** Watching: `khora-io/src/asset/watch.rs::AssetWatch` — many roots
+- **Scripts in the editor (spec 11).** Watching: `khora-io/src/asset/watching/watch.rs::AssetWatch` — many roots
   (canonical, nested roots refused), one `AssetWatcher` each, `watch`/`unwatch` through `&self`, per-subscriber
   cursors; `AssetChangeEvent.root`. `khora_sdk::scripts::{install(&mut Runtime), mount(&Runtime, assets),
   unmount(&Runtime, assets)}` (`MountedScripts`): mount arms the root, compiles every module, sends

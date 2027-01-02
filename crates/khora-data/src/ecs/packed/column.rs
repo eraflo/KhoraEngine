@@ -20,7 +20,7 @@ use std::sync::Arc;
 use khora_core::script::{FieldValueError, ScriptValue};
 
 use super::{decode, encode, FieldError, PackedLayout, Place};
-use crate::ecs::any_vec::{of_the_same_type, sealed};
+use crate::ecs::columns::any_vec::{of_the_same_type, sealed};
 use crate::ecs::{AnyVec, ColumnOps, ColumnSnapshot, FieldWriteError, LossCause};
 
 /// The rows of one run-time component in one page: the inline parts packed

@@ -24,8 +24,8 @@ use super::value::{merge_held, moved_onto, overlap, settle};
 use super::MergeConflictKind;
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared::{described, DeclaredRecord};
-use crate::scene::pages::OwnedComponents;
-use crate::scene::pages::Pages;
+use crate::scene::load::pages::OwnedComponents;
+use crate::scene::load::pages::Pages;
 use crate::scene::record::{same, Digest, Record};
 use crate::scene::scene_record::SceneRecord;
 use crate::scene::sheet::{

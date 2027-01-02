@@ -128,7 +128,7 @@ fn the_critical_level_is_priced_at_the_overhead_and_the_critical_demand() {
     let (overhead, rate) = (runtime.overhead(), runtime.rate());
     let demand = runtime.demand(FRAME);
     assert_eq!(
-        runtime.last_report().swept_rows,
+        runtime.last_report().rows.swept,
         0,
         "set-up: no system swept"
     );
@@ -289,7 +289,7 @@ fn the_critical_level_caps_the_fuel_at_the_critical_demand() {
     );
 
     let report = runtime.last_report();
-    assert_eq!(report.critical_deferred, 0, "the Vital ran: {report:?}");
+    assert_eq!(report.critical.deferred, 0, "the Vital ran: {report:?}");
     assert_eq!(report.deferred, 3, "every Plain deferred: {report:?}");
 }
 
@@ -396,7 +396,7 @@ fn the_message_names_the_critical_behaviours_deferred() {
     );
 
     assert_eq!(
-        runtime.last_report().critical_deferred,
+        runtime.last_report().critical.deferred,
         1,
         "set-up: {:?}",
         runtime.last_report()
@@ -462,7 +462,7 @@ fn at_the_critical_level_an_arriving_instance_of_a_measured_critical_behaviour_r
 
     let report = runtime.last_report();
     assert_eq!(
-        report.critical_deferred, 0,
+        report.critical.deferred, 0,
         "both Vitals run at the critical level: {report:?}"
     );
 }

@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, HashSet};
 use khora_core::ecs::PersistentId;
 
 use crate::scene::declared::{described, DeclaredRecord};
-use crate::scene::pages::OwnedComponents;
-use crate::scene::pages::{component, components_of, owned, Pages};
+use crate::scene::load::pages::OwnedComponents;
+use crate::scene::load::pages::{component, components_of, owned, Pages};
 use crate::scene::sheet::{named_by, Redeclared, RemovedComponents, Sheet, TraitColumn, PARENT};
 use crate::scene::zone::joined;
 use crate::scene::{SaveRecord, SceneRecord};

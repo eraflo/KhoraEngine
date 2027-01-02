@@ -33,7 +33,7 @@ impl Compiler {
                         .unwrap_or(khora_core::script::ErgonType::Any)
                 })
                 .collect();
-            self.event_shapes.insert(
+            self.names.event_shapes.insert(
                 event.name.to_owned(),
                 types
                     .iter()
@@ -55,7 +55,7 @@ impl Compiler {
             let Item::Event(decl) = item else {
                 continue;
             };
-            self.event_shapes.insert(
+            self.names.event_shapes.insert(
                 decl.name.clone(),
                 decl.params
                     .iter()
@@ -75,7 +75,7 @@ impl Compiler {
             });
         }
         self.program.events.sort_by(|a, b| a.name.cmp(&b.name));
-        self.naming.events = self
+        self.body.naming.events = self
             .program
             .events
             .iter()

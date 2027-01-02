@@ -25,10 +25,10 @@ use super::hierarchy::{named_by, PARENT};
 use crate::ecs::{Parent, World};
 use crate::scene::capture::{scene_entities, world_in_tree_order, SaveError, SessionValues};
 use crate::scene::component_registration::Kept;
-use crate::scene::elsewhere::Elsewhere;
-use crate::scene::pages::{component, components_of, Components};
+use crate::scene::load::elsewhere::Elsewhere;
+use crate::scene::load::pages::{component, components_of, Components};
+use crate::scene::load::saved_rows::SavedRows;
 use crate::scene::record::{Record, ReportEntry};
-use crate::scene::saved_rows::SavedRows;
 use crate::scene::scene_record::SceneRecord;
 
 /// An entity's components, sorted by name, borrowed or made for the reader.

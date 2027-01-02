@@ -20,7 +20,7 @@ use khora_core::script::ScriptValue;
 
 use super::World;
 use crate::ecs::packed::{FieldError, FieldKind, PackedColumn};
-use crate::ecs::page::PageIndex;
+use crate::ecs::pages::page::PageIndex;
 use crate::ecs::{AnyVec, ColumnTicks, ComponentKey, ComponentVTable, FieldWriteError, Tick};
 
 /// One entity's row of one component, read by id.

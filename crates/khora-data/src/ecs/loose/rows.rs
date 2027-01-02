@@ -20,7 +20,7 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::ZoneId;
 
 use crate::ecs::domain_locations::DomainLocations;
-use crate::ecs::page_group::PageGroup;
+use crate::ecs::pages::page_group::PageGroup;
 use crate::ecs::ComponentPage;
 
 /// The rows of some entities, on pages of no world.

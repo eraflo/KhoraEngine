@@ -32,7 +32,7 @@ use super::super::sheet::PARENT;
 use super::naming::Naming;
 use super::rows::Rows;
 use crate::ecs::{Parent, World};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 use crate::scene::record::SharedRecord;
 
 /// Returns the components `touched` names of the entities of `world` it names, dead ones left out.

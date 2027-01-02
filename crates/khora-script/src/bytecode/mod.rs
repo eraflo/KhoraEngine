@@ -23,6 +23,8 @@
 //! register: it compiles to `LoadField`/`StoreField` against the persistent store.
 
 mod behavior;
+mod behavior_scope;
+mod body;
 mod calls;
 mod components;
 mod events;
@@ -32,6 +34,7 @@ mod flow;
 mod interpolated;
 pub mod keys;
 mod methods;
+mod names;
 mod objects;
 mod operators;
 mod query;
@@ -44,7 +47,9 @@ pub(crate) use structs::constant;
 
 pub use registers::Registers;
 
-use std::collections::HashMap;
+use behavior_scope::BehaviorScope;
+use body::Body;
+use names::Names;
 
 use crate::ast::{BehaviorMember, Item, Module, TypeRef};
 use crate::diagnostics::{Diagnostic, Span};
@@ -147,68 +152,17 @@ pub struct Compiler {
     pub program: Program,
     /// Problems found.
     pub diagnostics: Vec<Diagnostic>,
-    /// Function name to index, resolved before any body is compiled so a call
-    /// forward is as cheap as a call back.
-    pub signatures: HashMap<String, usize>,
-    /// Return shape per function, to pick the right comparison at a call site.
-    pub returns: HashMap<String, Shape>,
-    /// The compiled names of a behavior's or a state's *methods*: what a bare call may name.
-    ///
-    /// A handler compiles to the same form of name (`Guard.Hit` for `on Hit`)
-    /// and is never called by name.
-    pub methods: std::collections::HashSet<String>,
-    /// Engine function name to its index in the registry, and its result shape.
-    pub natives: HashMap<String, (usize, Shape)>,
-    /// The layout of the behavior being compiled, so `become` can resolve a
-    /// state name to the discriminant it writes.
-    pub behavior: Option<crate::vm::BehaviorLayout>,
-    /// The state whose members or entry defaults are being compiled.
-    ///
-    /// A bare call finds that state's methods first.
-    pub state: Option<String>,
-    /// Fields of the behavior being compiled, by name.
-    ///
-    /// Empty while compiling a free function, which is what makes a stray
-    /// field name there an ordinary "no such variable" rather than a silent
-    /// read of slot zero.
-    pub fields: HashMap<String, (u16, Shape)>,
-    /// The behavior's own fields, without any state's: the scope a state's
-    /// defaults add that state's data to, whichever member enters it.
-    pub behavior_fields: HashMap<String, (u16, Shape)>,
-    /// The loops around the code being compiled, innermost last — what a
-    /// `break` or `continue` acts on.
-    loops: Vec<flow::LoopContext>,
-    /// The sweeps around the code being compiled, innermost last — what ends
-    /// a row when the body leaves it.
-    row_writes: Vec<query::RowWrites>,
-    /// How many of [`locals`](Self::locals) a name may not resolve to.
-    ///
-    /// While an entered state's defaults compile, the locals of the member
-    /// the `become` is written in are still live and recorded at its sites,
-    /// but not the state's to read.
-    hidden_locals: usize,
-    /// Instructions of the function being compiled.
-    pub code: Vec<Instruction>,
-    /// Register allocation for the current function.
-    pub registers: Registers,
-    /// Locals in scope, innermost last.
-    locals: Vec<Local>,
-    /// The sites of the function being compiled, and where the compiler is.
-    pub naming: sites::Naming,
+    /// What the module's code may name.
+    names: Names,
+    /// The behavior around the code being compiled.
+    scope: BehaviorScope,
+    /// The function being compiled.
+    body: Body,
     /// What the checker found: the types and the bindings the code follows.
     pub checked: Checked,
     /// Whether a parameter's default is being compiled: an engine
     /// constructor in it is loaded as the value it names.
     pub in_default: bool,
-    /// The structs the module declares, by name — what a literal fills its
-    /// fields from.
-    pub struct_decls: HashMap<String, crate::ast::StructDecl>,
-    /// The components the program writes, by name — what a write's field is
-    /// declared as.
-    pub component_decls: HashMap<String, crate::ast::StructDecl>,
-    /// The events in scope, by name: each parameter's shape — what a raise's
-    /// `int` argument is widened to.
-    pub event_shapes: HashMap<String, Vec<Shape>>,
 }
 
 impl Compiler {
@@ -216,26 +170,11 @@ impl Compiler {
         Self {
             program: Program::default(),
             diagnostics: Vec::new(),
-            signatures: HashMap::new(),
-            returns: HashMap::new(),
-            methods: std::collections::HashSet::new(),
-            natives: HashMap::new(),
-            behavior: None,
-            state: None,
-            fields: HashMap::new(),
-            behavior_fields: HashMap::new(),
-            hidden_locals: 0,
-            loops: Vec::new(),
-            row_writes: Vec::new(),
-            code: Vec::new(),
-            registers: Registers::new(0),
-            locals: Vec::new(),
-            naming: sites::Naming::default(),
+            names: Names::default(),
+            scope: BehaviorScope::default(),
+            body: Body::default(),
             checked,
             in_default: false,
-            struct_decls: HashMap::new(),
-            component_decls: HashMap::new(),
-            event_shapes: HashMap::new(),
         }
     }
 
@@ -246,20 +185,20 @@ impl Compiler {
 
     /// Records a function's index and return shape, refusing a name twice.
     ///
-    /// A direct call resolves through [`signatures`](Self::signatures), a
+    /// A direct call resolves through [`Names::signatures`], a
     /// dispatch through [`Program::index_of`] (the **first**): one name for two
     /// bodies — `void Update()` beside `on Update()` — would mean two programs.
     /// The first declaration is kept, matching what a dispatch would find.
     fn declare(&mut self, name: String, returns: Shape, index: usize, span: Span) {
-        if self.signatures.contains_key(&name) {
+        if self.names.signatures.contains_key(&name) {
             self.error(
                 format!("`{name}` is declared more than once — rename one of the two"),
                 span,
             );
             return;
         }
-        self.signatures.insert(name.clone(), index);
-        self.returns.insert(name, returns);
+        self.names.signatures.insert(name.clone(), index);
+        self.names.returns.insert(name, returns);
     }
 
     /// Records the registry's indices, which the emitted code addresses.
@@ -274,7 +213,9 @@ impl Compiler {
                 crate::native::NativeTy::Engine(name) => Shape::Engine(name),
                 _ => Shape::Other,
             };
-            self.natives.insert(native.name.to_owned(), (index, shape));
+            self.names
+                .natives
+                .insert(native.name.to_owned(), (index, shape));
         }
     }
 
@@ -308,7 +249,7 @@ impl Compiler {
                                     continue;
                                 };
                                 if matches!(inner, BehaviorMember::Method(_)) {
-                                    self.methods.insert(name.clone());
+                                    self.names.methods.insert(name.clone());
                                 }
                                 self.declare(name, returns, index, span);
                                 index += 1;
@@ -334,7 +275,7 @@ impl Compiler {
                             continue;
                         };
                         if matches!(member, BehaviorMember::Method(_)) {
-                            self.methods.insert(name.clone());
+                            self.names.methods.insert(name.clone());
                         }
                         self.declare(name, returns, index, span);
                         index += 1;
@@ -369,15 +310,15 @@ impl Compiler {
 
     /// Compiles one body into a function of the program.
     fn compile_body(&mut self, name: &str, params: &[crate::ast::Param], body: &crate::ast::Block) {
-        self.code = Vec::new();
-        self.locals = Vec::new();
-        self.registers = Registers::new(params.len());
+        self.body.code = Vec::new();
+        self.body.locals = Vec::new();
+        self.body.registers = Registers::new(params.len());
 
         // Parameters already own registers `0..n` — that is where the VM's
         // calling convention leaves them — so they are recorded rather than
         // allocated. `Registers::new` reserved the slots.
         for (index, param) in params.iter().enumerate() {
-            self.locals.push(Local {
+            self.body.locals.push(Local {
                 name: param.name.clone(),
                 register: index as Reg,
                 shape: shape_of(&param.ty),
@@ -386,11 +327,11 @@ impl Compiler {
             });
         }
 
-        self.naming.reset();
-        self.row_writes.clear();
+        self.body.naming.reset();
+        self.body.row_writes.clear();
         self.record_entry();
         self.compile_statements(&body.statements);
-        if self.registers.overflowed() {
+        if self.body.registers.overflowed() {
             self.error(
                 format!(
                     "`{name}` needs more than {} registers — split it into smaller functions",
@@ -402,22 +343,22 @@ impl Compiler {
 
         // A function that falls off its end returns nothing. The VM handles
         // that, but emitting it makes the intent explicit in a disassembly.
-        let unit = self.registers.temp();
+        let unit = self.body.registers.temp();
         self.emit(Instruction::LoadConst {
             dst: unit,
             value: crate::vm::Value::Unit,
         });
         self.emit(Instruction::Return { src: unit });
 
-        let code = std::mem::take(&mut self.code);
-        let mut sites = std::mem::take(&mut self.naming.sites);
+        let code = std::mem::take(&mut self.body.code);
+        let mut sites = std::mem::take(&mut self.body.naming.sites);
         // Recorded in emission order already; sorted for a reader that looks a
         // counter up, stably so the first site at a counter stays first.
         sites.sort_by_key(|site| site.pc);
         self.program.functions.push(Function {
             name: name.to_owned(),
             arity: params.len(),
-            registers: self.registers.frame_size(),
+            registers: self.body.registers.frame_size(),
             code,
             fingerprint: 0,
             sites,
@@ -426,13 +367,13 @@ impl Compiler {
 
     /// Appends an instruction, returning its index.
     pub fn emit(&mut self, instruction: Instruction) -> usize {
-        self.code.push(instruction);
-        self.code.len() - 1
+        self.body.code.push(instruction);
+        self.body.code.len() - 1
     }
 
     /// Returns the index the next instruction will take, a jump target.
     pub fn here(&self) -> usize {
-        self.code.len()
+        self.body.code.len()
     }
 
     /// Points a previously emitted jump at the current position.
@@ -446,7 +387,7 @@ impl Compiler {
 
     /// Points a previously emitted jump at `target`.
     pub fn patch(&mut self, index: usize, target: usize) {
-        match self.code.get_mut(index) {
+        match self.body.code.get_mut(index) {
             Some(Instruction::Jump { target: slot })
             | Some(Instruction::JumpIfNot { target: slot, .. })
             | Some(Instruction::JumpIfNull { target: slot, .. }) => *slot = target,
@@ -461,20 +402,20 @@ impl Compiler {
 
     /// Opens a scope, returning the mark to close it with.
     pub fn open_scope(&mut self) -> (usize, usize) {
-        (self.locals.len(), self.registers.scope_mark())
+        (self.body.locals.len(), self.body.registers.scope_mark())
     }
 
     /// Closes a scope, dropping the locals declared inside it.
     pub fn close_scope(&mut self, mark: (usize, usize)) {
-        self.locals.truncate(mark.0);
-        self.registers.close_scope(mark.1);
+        self.body.locals.truncate(mark.0);
+        self.body.registers.close_scope(mark.1);
     }
 
     /// Declares a local of type `ty` (as written) and returns its register.
     pub fn declare_local(&mut self, name: &str, shape: Shape, ty: String) -> Reg {
-        let register = self.registers.local();
-        let scope = self.naming.scope();
-        self.locals.push(Local {
+        let register = self.body.registers.local();
+        let scope = self.body.naming.scope();
+        self.body.locals.push(Local {
             name: name.to_owned(),
             register,
             shape,
@@ -487,19 +428,19 @@ impl Compiler {
     /// Hides every local now in scope from lookup, returning what to restore
     /// with [`reveal_locals`](Self::reveal_locals).
     pub fn hide_locals(&mut self) -> usize {
-        std::mem::replace(&mut self.hidden_locals, self.locals.len())
+        std::mem::replace(&mut self.body.hidden_locals, self.body.locals.len())
     }
 
     /// Undoes [`hide_locals`](Self::hide_locals).
     pub fn reveal_locals(&mut self, hidden: usize) {
-        self.hidden_locals = hidden;
+        self.body.hidden_locals = hidden;
     }
 
     /// Names a register already holding a value as a local, until the scope
     /// that holds it closes.
     pub fn bind_local(&mut self, name: &str, register: Reg, shape: Shape, ty: String) {
-        let scope = self.naming.scope();
-        self.locals.push(Local {
+        let scope = self.body.naming.scope();
+        self.body.locals.push(Local {
             name: name.to_owned(),
             register,
             shape,
@@ -510,7 +451,7 @@ impl Compiler {
 
     /// Finds a local, innermost first so an inner declaration shadows an outer.
     pub fn lookup_local(&self, name: &str) -> Option<(Reg, Shape)> {
-        self.locals[self.hidden_locals.min(self.locals.len())..]
+        self.body.locals[self.body.hidden_locals.min(self.body.locals.len())..]
             .iter()
             .rev()
             .find(|local| local.name == name)

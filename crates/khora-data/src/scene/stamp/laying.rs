@@ -22,10 +22,10 @@ use khora_core::ecs::PersistentId;
 
 use super::super::apply::{apply, prepare_given, readings, Identity, LoadFailure};
 use super::super::component_registration::Kept;
+use super::super::load::ties::Ties;
 use super::super::scene_record::{ImprintRecord, SceneRecord};
 use super::super::session_only_read::SessionOnlyRead;
 use super::super::sheet::Sheet;
-use super::super::ties::Ties;
 use super::{expand, StampSource};
 use crate::ecs::World;
 

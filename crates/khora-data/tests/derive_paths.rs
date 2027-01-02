@@ -22,7 +22,7 @@
 //! - `serde::{Serialize, Deserialize}` (the component's own, through its mirror)
 //! - `crate::ecs::component::Component`
 //! - `crate::ecs::soa::{SoaLayout, FieldSoaColumn}` (field-SoA form only)
-//! - `crate::ecs::page::AnyVec` (field-SoA form only)
+//! - `crate::ecs::AnyVec` (field-SoA form only)
 //! - `crate::ecs::{ComponentDomainRegistration, ComponentProvenance, SemanticDomain, World}`
 //! - `crate::scene::{ComponentRegistration, ComponentShape, FieldSchema, Staged, StagedValue}`
 //! - `crate::scene::FieldMerge` and `khora_core::merge` (with `merge`, `tolerance` or `whole` on a field)
@@ -61,13 +61,8 @@ mod assets {
 mod ecs {
     pub use khora_data::ecs::{component, soa};
     pub use khora_data::ecs::{
-        ComponentDomainRegistration, ComponentProvenance, SemanticDomain, World,
+        AnyVec, ComponentDomainRegistration, ComponentProvenance, SemanticDomain, World,
     };
-
-    /// `page` is private in `khora-data`; `AnyVec` is public at `ecs::AnyVec`.
-    pub mod page {
-        pub use khora_data::ecs::AnyVec;
-    }
 }
 
 /// The `crate::scene` the derive expands against.

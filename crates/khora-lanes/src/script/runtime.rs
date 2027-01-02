@@ -28,7 +28,8 @@ use khora_script::vm::Value;
 use khora_script::vm::{BehaviorLayout, Machine, Program};
 use serde::{Deserialize, Serialize};
 
-pub use super::fuel_demand::FuelDemand;
+pub use super::budget::fuel_demand::FuelDemand;
+use super::{Owed, Restored, TurnCost};
 
 /// Instructions per millisecond, before anything has been measured.
 ///
@@ -84,14 +85,6 @@ pub struct Instance {
     /// save keeps the instance disabled until that code changes.
     pub fault: Option<khora_core::script::RecordedFault>,
 
-    /// Whether `OnLoad` is owed or part-way: the instance was restored from a
-    /// save and has not finished announcing it.
-    pub loading: bool,
-
-    /// The body a save restored, waiting behind a lifecycle hook part-way —
-    /// `OnLoad`, or an `OnSpawn` still owed.
-    pub after_load: Option<Pending>,
-
     /// What the entity brought when it appeared, held until the instance's
     /// first turn.
     pub arriving: Option<khora_data::flow::ScriptArrival>,
@@ -111,29 +104,14 @@ pub struct Instance {
     /// World behind it, to be written that frame whether or not it runs.
     pub rewritten: bool,
 
-    /// Game seconds since its last turn, handed to its next turn as its
-    /// `delta`: a frame a rate skipped or the fuel missed is not lost time.
-    pub owed: f32,
+    /// The time it is owed, and when its next turn is due.
+    pub owed: Owed,
 
-    /// Game seconds its next `Update` is owed past `owed`: time an earlier turn
-    /// counted its countdowns down with but stopped before its `Update` ran.
-    pub update_owed: f32,
+    /// What its turns cost, for the next to be priced.
+    pub cost: TurnCost,
 
-    /// The fixed steps its `FixedUpdate` is owed, each the step it was taken
-    /// at, oldest first, up to the engine's step cap; they run first next turn.
-    pub fixed_owed: Vec<f32>,
-
-    /// For a rate-limited behavior, the seconds until its next turn is due;
-    /// first set at a phase its entity decides, spreading its instances.
-    pub until: Option<f32>,
-
-    /// The fuel its last whole turn took, pieces cut across frames summed: what
-    /// its next turn is priced at. `None` before its first whole turn.
-    pub full_turn: Option<u64>,
-
-    /// The fuel the turn part-way through has spent so far, across the
-    /// frames it was cut over.
-    pub piece_spent: u64,
+    /// What a save it was restored from left to do.
+    pub restored: Restored,
 
     /// The events it was sent with a payload its handler could not take, each
     /// with the last such delivery's reason: one line per event, for a tool.
@@ -260,7 +238,7 @@ pub struct ScriptRuntime {
     /// What it keeps of component-attached instances.
     pub(super) attached: super::attached::Attached,
     /// What each behavior carries from frame to frame of the fuel's sharing.
-    pub(super) shares: super::shares::FuelShares,
+    pub(super) shares: super::budget::shares::FuelShares,
 }
 
 impl Default for ScriptRuntime {
@@ -396,7 +374,7 @@ impl ScriptRuntime {
                     continue;
                 };
                 let report = report.get_or_insert_with(|| reload_report(old, layout));
-                report.resumes.extend(super::carry::carry_instance(
+                report.resumes.extend(super::turns::carry::carry_instance(
                     instance,
                     &old_program,
                     &program,

@@ -19,7 +19,7 @@ use super::epoch_frames::EpochFrames;
 use super::epochs::Epochs;
 use super::forecast::CostForecast;
 use super::governing::Governing;
-use super::gpu_load::GpuLoad;
+use super::measured::Measured;
 use super::shared::Shared;
 use super::{DccConfig, DccService};
 use crate::analysis::{AnalysisReport, HeuristicEngine};
@@ -28,13 +28,11 @@ use crate::dcc_context::DccContext;
 use crate::frame_target::display;
 use crate::gorna::{GornaArbitrator, Policies, RoundRequest};
 use crate::held_agent::HeldAgent;
-use crate::metrics::MetricStore;
 use crossbeam_channel::Receiver;
 use khora_core::agent::gorna::protocol::{Envelope, Report, Trigger};
 use khora_core::agent::gorna::{AgentId, DecisionView, EpochDecision, EpochRecord};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::telemetry::{MetricId, TelemetryEvent};
-use khora_data::ecs::layout::LayoutAdvisor;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -77,7 +75,8 @@ pub(super) struct DecisionLoop {
     /// What the service reads and writes too.
     pub(super) shared: Arc<Shared>,
     pub(super) config: DccConfig,
-    pub(super) store: MetricStore,
+    /// What was measured of the machine and of the frames.
+    pub(super) measured: Measured,
     pub(super) arbitrator: GornaArbitrator,
     /// When the DCC started: the planner reads workload trends in it.
     pub(super) started: Instant,
@@ -86,8 +85,6 @@ pub(super) struct DecisionLoop {
     /// The developer's effective policies the last round read; others raise
     /// `PolicyChanged`.
     policies_read: Policies,
-    /// How loaded the GPU is.
-    pub(super) gpu_load: GpuLoad,
     /// What each agent is learnt to cost, read at the workload it last reported.
     pub(super) forecast: CostForecast,
     /// Each agent's latest report, for the journal.
@@ -95,8 +92,6 @@ pub(super) struct DecisionLoop {
     /// The latest wave plan from the hot path; empty until the scheduler
     /// publishes one, and under serial execution.
     pub(super) waves: Vec<Vec<AgentId>>,
-    /// Turns per-component access telemetry into a layout recommendation.
-    pub(super) layout_advisor: LayoutAdvisor,
     /// How much of the frame is lent, and what waits for an epoch to lend it.
     pub(super) governing: Governing,
     /// The channel the allocation in force was last published on.
@@ -104,9 +99,6 @@ pub(super) struct DecisionLoop {
     /// One connected since is handed it, so an allocation decided before the
     /// scheduler connected is not lost.
     published_on: Option<BudgetChannel>,
-    /// When the hardware monitor was last read: its sensors are slow to read,
-    /// and heat and charge move slowly.
-    hardware_read: Option<Instant>,
     /// The frames run since the last epoch: the journal sums them up.
     pub(super) epoch_frames: EpochFrames,
 }
@@ -115,7 +107,6 @@ impl DecisionLoop {
     /// Builds the thread's state, seeding the cost book with what a profile
     /// learnt on an earlier run.
     fn new(shared: Arc<Shared>, config: DccConfig) -> Self {
-        let store = MetricStore::new();
         let mut arbitrator =
             GornaArbitrator::new(Duration::from_millis(config.agent_lock_timeout_ms));
         *arbitrator.planner_mut() = crate::gorna::planning::Planner::new(config.planning);
@@ -136,19 +127,16 @@ impl DecisionLoop {
         Self {
             shared,
             config,
-            store,
+            measured: Measured::default(),
             arbitrator,
             started: Instant::now(),
             epochs: Epochs::default(),
             policies_read: Policies::default(),
-            gpu_load: GpuLoad::default(),
             forecast: CostForecast::default(),
             reports: HashMap::new(),
             waves: Vec::new(),
-            layout_advisor: LayoutAdvisor::default(),
             governing,
             published_on: None,
-            hardware_read: None,
             epoch_frames: EpochFrames::default(),
         }
     }
@@ -248,7 +236,7 @@ impl DecisionLoop {
     /// A sensor read can take milliseconds, and none of it may land in a
     /// frame. See the book: concepts/telemetry.md, "The hardware".
     fn read_hardware(&mut self) {
-        if !(self.hardware_read).is_none_or(|at| at.elapsed() >= HARDWARE_READ_PERIOD) {
+        if !(self.measured.hardware_read).is_none_or(|at| at.elapsed() >= HARDWARE_READ_PERIOD) {
             return;
         }
         let monitor = self.shared.hardware_monitor.read_recovered().clone();
@@ -266,7 +254,7 @@ impl DecisionLoop {
             ctx.hardware.thermal = thermal;
             ctx.hardware.battery = battery;
             ctx.hardware.cpu_load = cpu_load;
-            self.hardware_read = Some(Instant::now());
+            self.measured.hardware_read = Some(Instant::now());
         }
     }
 
@@ -286,12 +274,16 @@ impl DecisionLoop {
         ctx.setpoint = cadence.setpoint();
         // The tracking allocator's figures give the memory pressure
         // the heuristics read.
-        let mem_bytes = (self.store).get_average(&MetricId::new("memory", "current_bytes"));
+        let mem_bytes =
+            (self.measured.store).get_average(&MetricId::new("memory", "current_bytes"));
         ctx.hardware.current_ram_bytes = (mem_bytes > 0.0).then_some(mem_bytes as u64);
         ctx.hardware.memory_budget_bytes = self.config.memory_budget_bytes;
         ctx.refresh_memory_pressure();
-        ctx.hardware.gpu_load = self.gpu_load.read(&self.store, cadence.setpoint());
-        let report = HeuristicEngine.analyze(&ctx, &self.store);
+        ctx.hardware.gpu_load = self
+            .measured
+            .gpu_load
+            .read(&self.measured.store, cadence.setpoint());
+        let report = HeuristicEngine.analyze(&ctx, &self.measured.store);
         (report, ctx.clone())
     }
 

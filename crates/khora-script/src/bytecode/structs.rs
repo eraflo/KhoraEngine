@@ -40,14 +40,17 @@ impl Compiler {
             let decl = match item {
                 Item::Struct(decl) => decl,
                 Item::Component(decl) => {
-                    self.component_decls.insert(decl.name.clone(), decl.clone());
+                    self.names
+                        .component_decls
+                        .insert(decl.name.clone(), decl.clone());
                     decl
                 }
                 // A behavior is a component too: a `Get` of it is a copy laid
                 // out like any component's.
                 Item::Behavior(decl) => {
                     behavior = decl.as_component();
-                    self.component_decls
+                    self.names
+                        .component_decls
                         .insert(behavior.name.clone(), behavior.clone());
                     &behavior
                 }
@@ -66,7 +69,9 @@ impl Compiler {
                     .map(|field| field.default.as_ref().and_then(constant))
                     .collect(),
             });
-            self.struct_decls.insert(decl.name.clone(), decl.clone());
+            self.names
+                .struct_decls
+                .insert(decl.name.clone(), decl.clone());
         }
         // Complete once every struct is known: a default's own struct literal
         // takes the defaults of the fields it leaves out, so a value filled
@@ -121,13 +126,13 @@ impl Compiler {
     ) -> (Reg, Shape) {
         let (Some((layout, _)), Some(decl)) = (
             self.program.struct_named(name),
-            self.struct_decls.get(name).cloned(),
+            self.names.struct_decls.get(name).cloned(),
         ) else {
             self.error(format!("`{name}` is not a struct"), span);
             return self.constant(Value::Unit, Shape::Other);
         };
-        let dst = self.registers.temp();
-        let mark = self.registers.mark();
+        let dst = self.body.registers.temp();
+        let mark = self.body.registers.mark();
         let count = decl.fields.len();
         // The fields written, in the order written: their side effects follow
         // the source, and a frame stopped inside one holds the same values
@@ -135,8 +140,8 @@ impl Compiler {
         let written: Vec<(String, Reg)> = fields
             .iter()
             .map(|(field, _, value)| {
-                let held = self.registers.temp();
-                let inner = self.registers.mark();
+                let held = self.body.registers.temp();
+                let inner = self.body.registers.mark();
                 let (register, _) = self.compile_value(value);
                 if register != held {
                     self.emit(Instruction::Move {
@@ -144,18 +149,18 @@ impl Compiler {
                         src: register,
                     });
                 }
-                self.registers.release_to(inner);
+                self.body.registers.release_to(inner);
                 (field.clone(), held)
             })
             .collect();
         // Then every field in declaration order, in consecutive registers —
         // after the last written one, where no stop comes between.
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..count).map(|_| self.registers.temp()))
+            .chain((1..count).map(|_| self.body.registers.temp()))
             .collect();
         for (declared, slot) in decl.fields.iter().zip(slots) {
-            let inner = self.registers.mark();
+            let inner = self.body.registers.mark();
             let value = match (
                 written.iter().find(|(field, _)| *field == declared.name),
                 &declared.default,
@@ -170,7 +175,7 @@ impl Compiler {
                     src: value,
                 });
             }
-            self.registers.release_to(inner);
+            self.body.registers.release_to(inner);
         }
         self.emit(Instruction::NewStruct {
             dst,
@@ -178,7 +183,7 @@ impl Compiler {
             base,
             count: count as u16,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         (dst, Shape::Object)
     }
 
@@ -191,7 +196,7 @@ impl Compiler {
     ) -> Option<(Reg, Shape)> {
         let (layout, slot) = self.struct_field(object, field)?;
         let (source, _) = self.compile_expr(object);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::GetField {
             dst,
             object: source,
@@ -215,7 +220,7 @@ impl Compiler {
             return self.constant(Value::Unit, Shape::Other);
         };
         let (source, _) = self.compile_expr(object);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         let absent = self.emit(Instruction::JumpIfNull {
             src: source,
             target: usize::MAX,

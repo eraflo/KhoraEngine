@@ -29,7 +29,7 @@ use khora_core::Runtime;
 use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 
-use super::behavior_session::{compile, Project};
+use super::project::{compile, Project};
 use crate::families::script::fixtures::{publish_script_views, runtime_with};
 use crate::families::{agent_of, run_once};
 

@@ -28,14 +28,15 @@ use super::capture::SaveError;
 use super::declared::described;
 use super::dormant::without_gaps;
 use super::entity_refs::parent_in;
-use super::pages::{components_of, owned, Pages};
+use super::load::pages::{components_of, owned, Pages};
 use super::record::{Record, ReportEntry, ReportKind};
 use super::save::{about_what_loads, sheet_between};
 use super::scene_record::{ImprintRecord, PageRecord, SceneRecord};
 use super::sheet::{about, named_by};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 use crate::scene::record::SharedRecord;
 
+mod applying;
 mod catalog;
 mod claimed;
 mod expanding;

@@ -17,6 +17,9 @@
 use khora_core::script::{BehaviorUpdate, EventQueue};
 use khora_script::vm::{Abandoned, ResumeTier};
 
+use super::rows_read::RowsRead;
+use super::turns::critical_turns::CriticalTurns;
+
 /// A suspended body that came back below the exact tier, or not at all.
 ///
 /// One per body, reported so the author hears that an edit reached code that
@@ -88,19 +91,10 @@ pub struct ScriptRunReport {
     pub state: Vec<BehaviorUpdate>,
     /// Suspended bodies a load took back below the exact tier, or abandoned.
     pub resumes: Vec<Resumed>,
-    /// The component rows the frame's view projected for scripts to read —
-    /// what the reads cost, made visible.
-    pub projected_rows: usize,
-    /// The rows the frame's queries took: the work of its systems' sweeps,
-    /// which the instance count alone does not price.
-    pub swept_rows: usize,
-    /// Fuel the `[Critical]` behaviors spent this frame — the least the
-    /// agent asks for, whatever the strategy.
-    pub critical_spent: u64,
-    /// How many `[Critical]` instances this frame had no fuel for.
-    pub critical_deferred: usize,
-    /// The `[Critical]` behaviours whose instances waited, by name, once each.
-    pub critical_deferred_behaviors: Vec<String>,
+    /// What the `[Critical]` behaviors took and missed.
+    pub critical: CriticalTurns,
+    /// The component rows the frame's scripts read.
+    pub rows: RowsRead,
     /// Bodies this frame found running past the watchdog's first limit.
     pub slow: Vec<Slow>,
 }

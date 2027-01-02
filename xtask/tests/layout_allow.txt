@@ -27,8 +27,6 @@ structs_hold_at_most_16_fields crates/khora-core/src/ui/theme.rs::UiTheme  # Del
 structs_hold_at_most_16_fields crates/khora-data/src/scene/component_registration/mod.rs::ComponentRegistration  # Deliberate: a registration table, filled by `#[derive(Component)]`
 structs_hold_at_most_16_fields crates/khora-editor/src/app/mod.rs::EditorApp  # Deliberate: the editor will be written anew in the engine's own UI system
 structs_hold_at_most_16_fields crates/khora-editor/src/panels/asset_browser/mod.rs::AssetBrowserPanel  # Deliberate: the editor will be written anew in the engine's own UI system
-structs_hold_at_most_16_fields crates/khora-lanes/src/script/runtime.rs::Instance  # Deliberate: Ergon's development is paused; regroup it when it resumes
-structs_hold_at_most_16_fields crates/khora-script/src/bytecode/mod.rs::Compiler  # Deliberate: Ergon's development is paused; regroup it when it resumes
 
 # --- wgsl_only_in_shader_tree (T9) -------------------------------------------
 
@@ -174,18 +172,18 @@ every_public_item_is_used crates/khora-data/src/ecs/layout/bandit.rs::SlidingWin
 every_public_item_is_used crates/khora-data/src/ecs/layout/bandit.rs::net_reward  # Deliberate: documented: the planning core of AGDF's layer 3, not wired yet
 every_public_item_is_used crates/khora-data/src/ecs/layout/bandit.rs::should_switch  # Deliberate: documented: the planning core of AGDF's layer 3, not wired yet
 every_public_item_is_used crates/khora-data/src/ecs/layout/decay.rs::DecayCounter  # Deliberate: documented: the planning core of AGDF's layer 3, not wired yet
-every_public_item_is_used crates/khora-data/src/ecs/mut_guard.rs::bypass_change_detection  # Deliberate: documented: part of the ECS's API
+every_public_item_is_used crates/khora-data/src/ecs/columns/mut_guard.rs::bypass_change_detection  # Deliberate: documented: part of the ECS's API
 every_public_item_is_used crates/khora-data/src/ecs/systems/script_commands/mod.rs::apply_all  # Deliberate: tests read or write the data layer through it
 every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::for_each_soa_column_mut  # Deliberate: documented: the write path of field-split columns
 every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::get_many_mut  # Deliberate: documented: part of the ECS's API
 every_public_item_is_used crates/khora-data/src/ecs/world/component_access.rs::remove_component_domain  # Deliberate: documented: part of the ECS's API
-every_public_item_is_used crates/khora-data/src/ecs/world/detached_zone.rs::forget_zone  # Deliberate: a level that never comes back gives its ids back
-every_public_item_is_used crates/khora-data/src/ecs/world/directory.rs::known_as  # Deliberate: tests read or write the data layer through it
-every_public_item_is_used crates/khora-data/src/ecs/world/identity.rs::spawn_reserved  # Deliberate: tests read or write the data layer through it
+every_public_item_is_used crates/khora-data/src/ecs/world/zoning/detached_zone.rs::forget_zone  # Deliberate: a level that never comes back gives its ids back
+every_public_item_is_used crates/khora-data/src/ecs/world/identities/directory.rs::known_as  # Deliberate: tests read or write the data layer through it
+every_public_item_is_used crates/khora-data/src/ecs/world/identities/identity.rs::spawn_reserved  # Deliberate: tests read or write the data layer through it
 every_public_item_is_used crates/khora-data/src/ecs/world/mod.rs::component_access_stats  # Deliberate: tests read or set up the engine through it
 every_public_item_is_used crates/khora-data/src/ecs/world/mod.rs::component_layout  # Deliberate: tests read or set up the engine through it
-every_public_item_is_used crates/khora-data/src/ecs/world/relayout_report.rs::lost_in  # Deliberate: tests read or write the data layer through it
-every_public_item_is_used crates/khora-data/src/ecs/world/relayout_report.rs::lost_nothing  # Deliberate: tests read or write the data layer through it
+every_public_item_is_used crates/khora-data/src/ecs/world/row_moves/relayout_report.rs::lost_in  # Deliberate: tests read or write the data layer through it
+every_public_item_is_used crates/khora-data/src/ecs/world/row_moves/relayout_report.rs::lost_nothing  # Deliberate: tests read or write the data layer through it
 every_public_item_is_used crates/khora-data/src/ecs/world/rows.rs::set_field  # Deliberate: tests read or write the data layer through it
 every_public_item_is_used crates/khora-data/src/ecs/world_ext.rs::entities_with_all_tags  # Deliberate: the games' queries by tag
 every_public_item_is_used crates/khora-data/src/ecs/world_ext.rs::entities_with_any_tag  # Deliberate: the games' queries by tag
@@ -220,7 +218,7 @@ every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::decode
 every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::has_failed  # Deliberate: tests read or set up the engine through it
 every_public_item_is_used crates/khora-io/src/asset/asset_service/mod.rs::load_raw  # Deliberate: tests read or set up the engine through it
 every_public_item_is_used crates/khora-io/src/asset/defaults.rs::open_loose_files  # Deliberate: tests read or set up the engine through it
-every_public_item_is_used crates/khora-io/src/asset/pack_builder/mod.rs::with_progress  # Deliberate: a build's progress, for the editor to come
+every_public_item_is_used crates/khora-io/src/asset/packs/pack_builder/mod.rs::with_progress  # Deliberate: a build's progress, for the editor to come
 every_public_item_is_used crates/khora-io/src/script/declarations.rs::is_orphaned  # Deliberate: tests read or set up the engine through it
 every_public_item_is_used crates/khora-io/src/script/project_compiler.rs::compile_all  # Deliberate: tests read or set up the engine through it
 every_public_item_is_used crates/khora-io/src/serialization.rs::load_world  # Deliberate: the games' API

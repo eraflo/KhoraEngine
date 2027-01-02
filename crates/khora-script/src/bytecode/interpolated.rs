@@ -31,16 +31,16 @@ impl Compiler {
                 InterpPiece::Text(_) => None,
             })
             .collect();
-        let dst = self.registers.temp();
-        let mark = self.registers.mark();
+        let dst = self.body.registers.temp();
+        let mark = self.body.registers.mark();
         // Every slot reserved first: a hole's own temporaries must not land
         // between two of them.
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..holes.len()).map(|_| self.registers.temp()))
+            .chain((1..holes.len()).map(|_| self.body.registers.temp()))
             .collect();
         for (hole, slot) in holes.iter().zip(&slots) {
-            let inner = self.registers.mark();
+            let inner = self.body.registers.mark();
             let (value, _) = self.compile_value(hole);
             if value != *slot {
                 self.emit(Instruction::Move {
@@ -48,7 +48,7 @@ impl Compiler {
                     src: value,
                 });
             }
-            self.registers.release_to(inner);
+            self.body.registers.release_to(inner);
         }
         let plan = FormatPlan {
             pieces: pieces
@@ -67,7 +67,7 @@ impl Compiler {
             count: holes.len() as u16,
             plan: index,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         (dst, Shape::Str)
     }
 }

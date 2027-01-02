@@ -493,7 +493,7 @@ fn an_edit_removing_fixed_update_mid_step_is_answered_as_fixed_update() {
     assert_eq!(
         runtime
             .peek(entity(0), "Stepper")
-            .map(|held| held.fixed_owed.len()),
+            .map(|held| held.owed.fixed.len()),
         Some(0),
         "nothing is owed to a member that is gone"
     );

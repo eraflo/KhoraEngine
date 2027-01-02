@@ -27,7 +27,7 @@ use khora_core::script::{ErgonType, ScriptValue};
 
 use super::component_registration::{registration_named, Kept};
 use super::declared::{DeclaredFieldRecord, DeclaredRecord};
-use super::pages::Pages;
+use super::load::pages::Pages;
 use super::record::{
     from_record, to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
     ReportEntry, ReportKind,
@@ -35,7 +35,7 @@ use super::record::{
 use super::retired::is_retired;
 use super::scene_record::{PageRecord, SceneRecord};
 use crate::ecs::{ComponentProvenance, PackedField, PackedLayout};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 
 /// The bits of the entity a reference to nothing is read as.
 const NOTHING: u64 = u64::MAX;

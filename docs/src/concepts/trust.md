@@ -260,7 +260,7 @@ the binary was built with; it does not prove who built the binary.
 
 For contributors: the guard lives in `khora-io/src/trust/guard.rs`, the
 quarantine in `trust/quarantine.rs`, the decision store in `trust/store.rs`, and
-signing in `asset/signing.rs`.
+signing in `asset/packs/signing.rs`.
 
 **What the guard guarantees.** Write *R* for a project's real root and *cap(k, t)*
 for the cap of kind *k* at trust *t*. A file *f* read at trust *t* is used only if

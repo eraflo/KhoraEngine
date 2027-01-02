@@ -31,7 +31,7 @@ use super::whereabouts::{hierarchy_of, Whereabouts};
 use super::Directive;
 use crate::scene::dormant::{forget_the_parent, give, put_back, retain, taken_out, Needs};
 use crate::scene::entity_refs::{named_in, referenced};
-use crate::scene::pages::{component, components_of};
+use crate::scene::load::pages::{component, components_of};
 use crate::scene::record::SharedRecord;
 use crate::scene::sheet::{children_of, named_by, Sheet, PARENT};
 use crate::scene::stamp::{remap_record, remap_sheet};

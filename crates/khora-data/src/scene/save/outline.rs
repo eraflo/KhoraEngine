@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use khora_core::ecs::PersistentId;
 use serde::{Deserialize, Serialize};
 
-use crate::scene::pages::{component, components_of};
+use crate::scene::load::pages::{component, components_of};
 use crate::scene::scene_record::ImprintRecord;
 use crate::scene::sheet::{named_by, Sheet, PARENT};
 use crate::scene::stamp::{tied_to, MEMBER};

@@ -31,6 +31,9 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 khora-testkit = { path = "../khora-testkit" }
+# Behaviors are played over a world with the engine's own data systems, compiler and scene files.
+khora-control = { path = "../khora-control" }
+khora-io = { path = "../khora-io" }
 # A suspended sequence is saved with the scene, so its round trip is tested.
 serde_json = { workspace = true }
 

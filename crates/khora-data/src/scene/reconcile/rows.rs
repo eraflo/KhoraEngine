@@ -19,11 +19,11 @@ use std::collections::{HashMap, HashSet};
 use khora_core::ecs::PersistentId;
 
 use super::super::declared::{described, DeclaredRecord};
-use super::super::pages::{components_of, owned, Pages};
+use super::super::load::pages::{components_of, owned, Pages};
 use super::super::record::{same, Record};
 use super::super::scene_record::SceneRecord;
 use super::super::sheet::{named_by, PARENT};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 use crate::scene::record::SharedRecord;
 
 /// Entities in a scene's order, each with components by name.

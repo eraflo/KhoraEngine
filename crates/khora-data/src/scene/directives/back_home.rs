@@ -22,7 +22,7 @@ use khora_core::ecs::{PersistentId, ZoneId};
 
 use super::draft::{key_of, Draft};
 use super::project::Project;
-use crate::scene::pages::{component, components_of};
+use crate::scene::load::pages::{component, components_of};
 use crate::scene::sheet::{children_of, named_by, PARENT};
 use crate::scene::zone::kept;
 use crate::scene::{collapse, write_scene_file, Away, CompactEncoding};

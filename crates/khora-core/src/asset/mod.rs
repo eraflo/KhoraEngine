@@ -28,60 +28,50 @@
 //! such as an asset database or a virtual file system (VFS), are built in other
 //! crates.
 
-mod asset_decoding;
-mod asset_indexing;
 mod asset_kind;
 mod asset_kind_registration;
-mod asset_source;
 mod asset_uuid;
 mod compression_kind;
 mod content_hasher;
-mod decode_request;
-mod decoded;
 /// Font asset definitions and metadata.
 pub mod font;
 mod handle;
-mod index_request;
-mod indexed_assets;
 /// The asset kinds the engine declares, one constant each.
 pub mod kinds;
-mod local_source;
 mod materials;
 mod metadata;
 mod named_asset;
-mod no_local_source;
-mod procedural_mesh;
-mod procedural_mesh_kind;
-mod procedural_mesh_problem;
-mod reference_form;
+mod procedural_meshes;
+mod requests;
 /// Ergon script modules, as the asset system holds them.
 pub mod script;
+mod sources;
 mod stored;
 
-pub use asset_decoding::AssetDecoding;
-pub use asset_indexing::AssetIndexing;
 pub use asset_kind::AssetKind;
 pub use asset_kind_registration::AssetKindRegistration;
-pub use asset_source::AssetSource;
 pub use asset_uuid::*;
 pub use compression_kind::CompressionKind;
 pub use content_hasher::ContentHasher;
-pub use decode_request::DecodeRequest;
-pub use decoded::Decoded;
 pub use handle::AssetHandle as Handle;
 pub use handle::*;
-pub use index_request::{IndexKind, IndexRequest, IndexTicket};
-pub use indexed_assets::IndexedAssets;
-pub use local_source::LocalSource;
 pub use materials::*;
 pub use metadata::*;
 pub use named_asset::NamedAsset;
-pub use no_local_source::NoLocalSource;
-pub use procedural_mesh::ProceduralMesh;
-pub use procedural_mesh_kind::ProceduralMeshKind;
-pub use procedural_mesh_problem::ProceduralMeshProblem;
-pub use reference_form::ReferenceForm;
+pub use procedural_meshes::procedural_mesh::ProceduralMesh;
+pub use procedural_meshes::procedural_mesh_kind::ProceduralMeshKind;
+pub use procedural_meshes::procedural_mesh_problem::ProceduralMeshProblem;
+pub use requests::asset_decoding::AssetDecoding;
+pub use requests::asset_indexing::AssetIndexing;
+pub use requests::decode_request::DecodeRequest;
+pub use requests::decoded::Decoded;
+pub use requests::index_request::{IndexKind, IndexRequest, IndexTicket};
+pub use requests::indexed_assets::IndexedAssets;
 pub use script::ScriptModule;
+pub use sources::asset_source::AssetSource;
+pub use sources::local_source::LocalSource;
+pub use sources::no_local_source::NoLocalSource;
+pub use sources::reference_form::ReferenceForm;
 pub use stored::Stored;
 
 /// A value an asset reference can name: its kind, the value a reference can

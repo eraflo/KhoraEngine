@@ -33,7 +33,7 @@ use super::no_entities::NoEntities;
 use super::read_form::ReadForm;
 use super::AssetRef;
 use crate::assets::{local_source_from_bytes, SavedLocalSource};
-use crate::ecs::component_registry::short_name;
+use crate::ecs::component_types::component_registry::short_name;
 use crate::ecs::{check_all, AnyVec, Component, FieldProblem, World};
 use crate::scene::record::{
     under_variant, unusable_entries, uuid_in, variant_of, OwnRecord, Record, RecordError,

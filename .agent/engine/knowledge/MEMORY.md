@@ -11,7 +11,8 @@ Deep history lives in git and `docs/plans/`.
 - **Tests**: the GPU and the pipeline system are faked once, in `khora-testkit`; scripts are compiled and run by
   `khora-script/tests/it/support/`, its unit tests by `src/tests/rig.rs`; the SDK's tests boot an `App` of
   `khora-sdk/tests/it/rig/`, the families' share `khora-agents/tests/it/families/mod.rs` and its tables. A public item only tests use is refused
-  (`xtask/src/lint/unused.rs`); the ones kept say what for in `xtask/tests/layout_allow.txt`.
+  (`xtask/src/lint/unused.rs`); the ones kept say what for in `xtask/tests/layout_allow.txt`. What a script does is tested in
+  `khora-lanes/tests/it/script/` (`in_play/` over a world, its session `behavior_session.rs`); `khora-agents` keeps what its agent does.
 - **How an agent works here**: `SOUL.md` and `RULES.md` alone are always loaded (about 1,000 words); each domain's rules are in
   its `reference/` doc. A step follows `skills/implement-plan`. Under Claude Code a turn that changed Rust files
   `cargo xtask check` has not read is sent back once, and a summarized session is given the plan's Status and the
@@ -28,10 +29,10 @@ Deep history lives in git and `docs/plans/`.
   through `khora-editor merge`; a game saves off the frame from a photo of the world, `ecs/world/photo.rs`, `khora-io/src/game_saves/`;
   a game goes back to a checkpoint in place, `ecs/world/laid.rs`, `khora-io/src/checkpoints/`; the editor's
   Play lays one and Stop returns to it, `khora-editor/src/commands/mod.rs`; pages and
-  entities know their zone, which leaves the world and comes back whole, `ecs/world/{zones,detached_zone}.rs`;
+  entities know their zone, which leaves the world and comes back whole, `ecs/world/zoning/{zones,detached_zone}.rs`;
   a game opens a level as a zone, leaves it and finds it as it was, its travellers going along, `scene/zone/`, `khora-io/src/zones/`;
-  every load lands by whole pages, built off the frame, `ecs/loose/`, `ecs/world/landing.rs`;
-  what names an entity of a zone left finds it again, `ecs/world/{sleepers,directory}.rs`, `scene/zone/unnamed.rs`;
+  every load lands by whole pages, built off the frame, `ecs/loose/`, `ecs/world/row_moves/landing.rs`;
+  what names an entity of a zone left finds it again, `ecs/world/{zoning/sleepers,identities/directory}.rs`, `scene/zone/unnamed.rs`;
   a game of several levels is saved in one file, a sheet per place, `scene/save/{save_file,writing,opening}.rs`;
   a patch reaches what left its level, `scene/away/`; a game loads without a mod that is gone, what depended on it asleep, `scene/dormant/`; what a game keeps outside its world is saved with it, `scene/save/sections/`, and a save
   keeps the one it replaces, `khora-io/src/{fs/keeping_former,game_saves/on_disk}.rs`;

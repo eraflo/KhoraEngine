@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use khora_core::asset::AssetUUID;
 
 use crate::asset::asset_service::change_feed::ChangeFeed;
-use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
+use crate::asset::watching::change::{AssetChanged, CHANGE_BACKLOG};
 
 fn asset(name: &str) -> AssetUUID {
     AssetUUID::new_v5(name)

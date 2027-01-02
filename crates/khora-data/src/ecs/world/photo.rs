@@ -17,7 +17,7 @@
 use std::ops::Deref;
 
 use super::World;
-use crate::ecs::storage::StorageManager;
+use crate::ecs::pages::storage::StorageManager;
 
 /// What a [`World`] held at one moment, read as a `&World`, on any thread.
 ///

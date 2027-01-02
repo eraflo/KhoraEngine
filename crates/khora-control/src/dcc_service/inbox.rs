@@ -56,7 +56,7 @@ impl DecisionLoop {
         match event {
             TelemetryEvent::MetricUpdate { id, value } => {
                 if let Some(v) = value.as_f64() {
-                    self.store.push(id, v as f32);
+                    self.measured.store.push(id, v as f32);
                 }
             }
             TelemetryEvent::ResourceReport { resource, usage } => {
@@ -71,7 +71,7 @@ impl DecisionLoop {
                 // GPU load says nothing of it: what is known stays. The
                 // analysis reads it only while no frame is GPU-timed.
                 if let Some(load) = report.gpu_load {
-                    self.gpu_load.monitor(load);
+                    self.measured.gpu_load.monitor(load);
                 }
 
                 log::debug!(
@@ -111,10 +111,10 @@ impl DecisionLoop {
                 // Advice only: the DCC never repacks, Data owns its
                 // layout.
                 let recommendation =
-                    (self.layout_advisor).recommend(size_bytes, query_count, rows_scanned);
+                    (self.measured.layout_advisor).recommend(size_bytes, query_count, rows_scanned);
                 (self.shared.layout_recommendations.write_recovered())
                     .insert(type_name.clone(), recommendation);
-                self.store.push(
+                self.measured.store.push(
                     khora_core::telemetry::MetricId::new("ecs_access", type_name),
                     rows_scanned as f32,
                 );
@@ -132,7 +132,7 @@ impl DecisionLoop {
         usage: ResourceUsageReport,
     ) {
         if resource == MonitoredResourceType::Vram {
-            self.store.push(
+            self.measured.store.push(
                 MetricId::new("vram", "current_bytes"),
                 usage.current_bytes as f32,
             );
@@ -161,7 +161,7 @@ impl DecisionLoop {
         if let Some(n) = run.workload {
             self.forecast.observe(id, n, time_ms);
         }
-        self.store.push(
+        self.measured.store.push(
             khora_core::telemetry::MetricId::new("agent", format!("{id}_time_ms")),
             time_ms as f32,
         );
@@ -181,7 +181,7 @@ impl DecisionLoop {
         frames: &mut Vec<PerDevice<Option<Duration>>>,
     ) {
         let busy = &frame.busy;
-        self.gpu_load.frame(busy.gpu.is_some());
+        self.measured.gpu_load.frame(busy.gpu.is_some());
         for (device, time) in [
             ("cpu_ms", busy.cpu),
             ("gpu_ms", busy.gpu),
@@ -189,13 +189,16 @@ impl DecisionLoop {
             ("other_ms", busy.other),
         ] {
             if let Some(time) = time {
-                self.store
+                self.measured
+                    .store
                     .push(MetricId::new("frame", device), time.as_secs_f32() * 1_000.0);
             }
         }
         if let Some(critical) = frame.critical() {
             let ms = critical.as_secs_f32() * 1_000.0;
-            self.store.push(MetricId::new("frame", "critical_ms"), ms);
+            self.measured
+                .store
+                .push(MetricId::new("frame", "critical_ms"), ms);
             // A frame run before the allocation that lent the governor's
             // last change measures nothing of it.
             if self.governing.counts(frame.epoch) {

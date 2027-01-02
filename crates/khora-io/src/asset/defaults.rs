@@ -29,7 +29,7 @@ use super::decoders::mesh::{
 };
 use super::file::FileLoader;
 use super::id_registry::AssetIdRegistry;
-use super::index_builder::IndexBuilder;
+use super::indexing::index_builder::IndexBuilder;
 use super::AssetService;
 use crate::trust::FileGuard;
 
@@ -39,7 +39,7 @@ impl AssetService {
     /// Call once after construction. Audio and mesh decoders are registered
     /// explicitly; `decoders/audio` and `decoders/mesh` say why.
     pub fn register_inventory_decoders(&mut self) {
-        for reg in inventory::iter::<super::decoder_registry::DecoderRegistration> {
+        for reg in inventory::iter::<super::decoding::decoder_registry::DecoderRegistration> {
             (reg.register)(self);
         }
     }

@@ -7227,7 +7227,7 @@ const LARGE_FILES: &[(&str, usize)] = &[
     // registration each in their file under `component/`.
     ("crates/khora-macros/src/component.rs", 400),
     // 700 lines: the progress, the advance and the park leave.
-    ("crates/khora-lanes/src/script/turn.rs", 400),
+    ("crates/khora-lanes/src/script/turns/turn.rs", 400),
     // 695 lines: the round, the admission, the plan, the share and the units.
     ("crates/khora-control/src/gorna/decide.rs", 400),
     // 665 non-test lines: the defaults, the engine resources, the phase

@@ -37,7 +37,7 @@ use khora_io::scene_loads::install_scene_loading;
 use khora_io::script::declarations::{apply_declarations, DeclaredComponents};
 use khora_lanes::script::ScriptRuntime;
 
-use super::behavior_session::{attach, compile, declared_in, int, Project};
+use super::project::{attach, compile, declared_in, int, Project};
 use crate::families::script::fixtures::runtime_with;
 use crate::families::{agent_of, run_once};
 

@@ -21,7 +21,7 @@ The example reads height maps, of the kind `HEIGHTMAP`.
 
 ## Step 2 — Implement `AssetDecoder`
 
-`AssetDecoder<A>` (`khora-io/src/asset/decoder.rs`) is pure CPU work: a decoder
+`AssetDecoder<A>` (`khora-io/src/asset/decoding/decoder.rs`) is pure CPU work: a decoder
 holds no device and no file. Two methods are required:
 
 - **`sniff(head)`** — whether the first bytes of a file are the start of a file
@@ -123,7 +123,7 @@ the registered kind named like it (`.heightmap` → the kind `heightmap`); with 
 such kind, the file is not indexed. To give the format other extensions, add it to
 the table in `khora-io/src/asset/extensions.rs`.
 
-Put the file beside the built-in decoders in `crates/khora-io/src/asset/decoders/`
+Put the file beside the built-in decoders in `crates/khora-io/src/asset/decoding/decoders/`
 and add it to that module's `mod.rs`, as `font` and `texture` are.
 
 **When it is registered.** Not when the engine starts: when an asset service is

@@ -79,8 +79,8 @@ impl Compiler {
 
     /// Names the place a sized operation stands at, with what is live there.
     pub(super) fn record_checkpoint(&mut self, point: &str) {
-        if let Some(name) = self.naming.point(point) {
-            let temporaries = self.registers.live_temporaries();
+        if let Some(name) = self.body.naming.point(point) {
+            let temporaries = self.body.registers.live_temporaries();
             self.record_site(name, SiteKind::Checkpoint, temporaries);
         }
     }
@@ -93,7 +93,7 @@ impl Compiler {
             return (register, shape);
         }
         self.record_checkpoint("copy");
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::Copy { dst, src: register });
         (dst, shape)
     }
@@ -102,7 +102,7 @@ impl Compiler {
     ///
     /// A literal longer than the registers a frame can lay out still builds.
     pub(super) fn compile_array(&mut self, elements: &[Expr]) -> (Reg, Shape) {
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         if elements.is_empty() {
             self.emit(Instruction::NewArray {
                 dst,
@@ -112,15 +112,15 @@ impl Compiler {
             return (dst, Shape::Object);
         }
         for (index, chunk) in elements.chunks(CHUNK).enumerate() {
-            let mark = self.registers.mark();
+            let mark = self.body.registers.mark();
             // Every slot reserved before any element is compiled, as a call's
             // arguments are: compiling one takes temporaries of its own.
-            let base = self.registers.temp();
+            let base = self.body.registers.temp();
             let slots: Vec<Reg> = std::iter::once(base)
-                .chain((1..chunk.len()).map(|_| self.registers.temp()))
+                .chain((1..chunk.len()).map(|_| self.body.registers.temp()))
                 .collect();
             for (element, slot) in chunk.iter().zip(slots) {
-                let inner = self.registers.mark();
+                let inner = self.body.registers.mark();
                 let (value, _) = self.compile_value(element);
                 if value != slot {
                     self.emit(Instruction::Move {
@@ -128,7 +128,7 @@ impl Compiler {
                         src: value,
                     });
                 }
-                self.registers.release_to(inner);
+                self.body.registers.release_to(inner);
             }
             let count = chunk.len() as u16;
             self.emit(match index {
@@ -139,7 +139,7 @@ impl Compiler {
                     count,
                 },
             });
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
         }
         (dst, Shape::Object)
     }
@@ -153,7 +153,7 @@ impl Compiler {
     ) -> (Reg, Shape) {
         let (array, _) = self.compile_expr(object);
         let (at, _) = self.compile_expr(index);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::GetIndex {
             dst,
             object: array,
@@ -182,7 +182,7 @@ impl Compiler {
             return Some((value, Shape::Float));
         }
         let (factor, _) = self.constant(Value::Float(180.0 / std::f32::consts::PI), Shape::Float);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::MulFloat {
             dst,
             lhs: value,
@@ -198,7 +198,7 @@ impl Compiler {
             return None;
         }
         let (src, _) = self.compile_expr(object);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::Length { dst, src });
         Some((dst, Shape::Int))
     }
@@ -265,7 +265,7 @@ impl Compiler {
             .map(|step| match step {
                 Step::Index(index) => {
                     let (register, _) = self.compile_expr(index);
-                    let held = self.registers.temp();
+                    let held = self.body.registers.temp();
                     self.emit(Instruction::Move {
                         dst: held,
                         src: register,
@@ -286,8 +286,13 @@ impl Compiler {
         match self.lookup_local(name) {
             Some((register, _)) => (register, None),
             None => {
-                let slot = self.fields.get(name).map(|(slot, _)| *slot).unwrap_or(0);
-                let dst = self.registers.temp();
+                let slot = self
+                    .scope
+                    .fields
+                    .get(name)
+                    .map(|(slot, _)| *slot)
+                    .unwrap_or(0);
+                let dst = self.body.registers.temp();
                 self.record_checkpoint("load");
                 self.emit(Instruction::LoadField { dst, slot });
                 (dst, Some(slot))
@@ -297,7 +302,7 @@ impl Compiler {
 
     /// Reads one step of a path: an element, or a struct's field.
     pub(super) fn step_into(&mut self, current: Reg, place: At) -> Reg {
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(match place {
             At::Index(index) => Instruction::GetIndex {
                 dst,
@@ -325,7 +330,7 @@ impl Compiler {
                 let src = match update {
                     Update::Set(source) => source,
                     Update::Combine(op, rhs, rhs_shape, shape) => {
-                        let old = self.registers.temp();
+                        let old = self.body.registers.temp();
                         self.emit(match place {
                             At::Index(index) => Instruction::GetIndex {
                                 dst: old,
@@ -358,7 +363,7 @@ impl Compiler {
                 });
                 break;
             }
-            let dst = self.registers.temp();
+            let dst = self.body.registers.temp();
             self.emit(match place {
                 At::Index(index) => Instruction::GetIndex {
                     dst,
@@ -403,14 +408,14 @@ impl Compiler {
         let element_shape = shape_of_ty(&element_ty);
         let element_name = written.map_or_else(|| element_ty.name(), type_name);
 
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         let (source, _) = self.compile_value(iterable);
         let snapshot = self.declare_local("#t", Shape::Object, sequence.name());
         self.emit(Instruction::Move {
             dst: snapshot,
             src: source,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
 
         let (zero, _) = self.constant(Value::Int(0), Shape::Int);
         let position = self.declare_local("#i", Shape::Int, "int".to_owned());
@@ -418,7 +423,7 @@ impl Compiler {
             dst: position,
             src: zero,
         });
-        let length = self.registers.temp();
+        let length = self.body.registers.temp();
         self.emit(Instruction::Length {
             dst: length,
             src: snapshot,
@@ -428,16 +433,16 @@ impl Compiler {
             dst: count,
             src: length,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
 
         // The head: where every iteration starts, and the back edge lands.
         let top = self.here();
-        if let Some(head) = self.naming.point("head") {
+        if let Some(head) = self.body.naming.point("head") {
             self.record_site(head, SiteKind::LoopHead, Vec::new());
         }
         self.emit(Instruction::Safepoint);
-        let test = self.registers.mark();
-        let more = self.registers.temp();
+        let test = self.body.registers.mark();
+        let more = self.body.registers.temp();
         self.emit(Instruction::Less {
             dst: more,
             lhs: position,
@@ -447,13 +452,13 @@ impl Compiler {
             cond: more,
             target: usize::MAX,
         });
-        self.registers.release_to(test);
+        self.body.registers.release_to(test);
 
         self.enter_loop(None);
-        self.naming.branch("body");
+        self.body.naming.branch("body");
         let inner = self.open_scope();
-        let mark = self.registers.mark();
-        let item = self.registers.temp();
+        let mark = self.body.registers.mark();
+        let item = self.body.registers.temp();
         self.emit(Instruction::GetIndex {
             dst: item,
             object: snapshot,
@@ -461,7 +466,7 @@ impl Compiler {
         });
         let item = if element_shape == Shape::Object {
             self.record_checkpoint("copy");
-            let copy = self.registers.temp();
+            let copy = self.body.registers.temp();
             self.emit(Instruction::Copy {
                 dst: copy,
                 src: item,
@@ -472,27 +477,27 @@ impl Compiler {
         };
         // The element in a scope of its own, apart from the body's statements,
         // as a narrowing binding is.
-        self.naming.branch("bound");
+        self.body.naming.branch("bound");
         let local = self.declare_local(name, element_shape, element_name);
-        self.naming.leave_branch();
+        self.body.naming.leave_branch();
         self.emit(Instruction::Move {
             dst: local,
             src: item,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         self.compile_statements(&body.statements);
         self.close_scope(inner);
-        self.naming.leave_branch();
+        self.body.naming.leave_branch();
         let context = self.leave_loop_body();
 
-        let step = self.registers.mark();
+        let step = self.body.registers.mark();
         let (one, _) = self.constant(Value::Int(1), Shape::Int);
         self.emit(Instruction::AddInt {
             dst: position,
             lhs: position,
             rhs: one,
         });
-        self.registers.release_to(step);
+        self.body.registers.release_to(step);
         self.emit(Instruction::Jump { target: top });
         self.patch_to_here(exit);
         self.exit_loop(context);

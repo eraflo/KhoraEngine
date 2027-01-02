@@ -42,7 +42,7 @@ use khora_core::script::ScriptValue;
 
 use super::photo::{components_of, empty_world, note_of, Cast};
 use super::{NonCopyableComponent, Position, RenderId, RenderTag, SoaSpeed, Velocity};
-use crate::ecs::page_group::PageGroup;
+use crate::ecs::pages::page_group::PageGroup;
 use crate::ecs::{
     ComponentKey, DetachedZone, EcsMaintenance, Name, Parent, SemanticDomain, Transform, World,
 };

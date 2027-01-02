@@ -17,7 +17,7 @@
 use khora_core::ecs::entity::EntityId;
 
 use super::{live_location, live_metadata, FetchContext, WorldQuery};
-use crate::ecs::{page::ComponentPage, Component, ComponentKey, Tick, World};
+use crate::ecs::{pages::page::ComponentPage, Component, ComponentKey, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
 /// A `WorldQuery` filter that matches entities that do NOT have component `T`.

@@ -18,7 +18,7 @@
 use khora_core::ecs::entity::EntityId;
 
 use super::{live_location, row_has, FetchContext, WorldQuery};
-use crate::ecs::{page::ComponentPage, Component, ComponentKey, Tick, World};
+use crate::ecs::{pages::page::ComponentPage, Component, ComponentKey, Tick, World};
 use std::{any::TypeId, marker::PhantomData};
 
 /// A `WorldQuery` filter that matches the entities holding a `T` written

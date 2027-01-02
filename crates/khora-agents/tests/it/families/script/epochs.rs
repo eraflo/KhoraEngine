@@ -32,7 +32,7 @@ use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_lanes::script::ScriptRuntime;
 
 use super::fixtures::{bus_with, runtime_with};
-use crate::families::script::behavior_session::{compile, Project};
+use crate::families::script::project::{compile, Project};
 use crate::families::{agent_of, run_once};
 
 /// `Heavy`: a loop of three hundred a turn.

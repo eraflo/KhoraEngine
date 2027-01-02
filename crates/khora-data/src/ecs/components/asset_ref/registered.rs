@@ -124,7 +124,7 @@ mod tests {
     use khora_core::asset::Material;
     use khora_core::renderer::api::gpu_scene::Mesh;
 
-    use crate::ecs::component_registry::short_name;
+    use crate::ecs::component_types::component_registry::short_name;
     use crate::ecs::AssetRef;
     use crate::scene::ComponentRegistration;
 

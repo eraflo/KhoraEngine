@@ -41,6 +41,7 @@ mod forecast;
 mod governing;
 mod gpu_load;
 mod inbox;
+mod measured;
 mod recording;
 mod shared;
 

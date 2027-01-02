@@ -73,18 +73,18 @@ impl Compiler {
         self.program.queries.push(shape);
 
         let scope = self.open_scope();
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         // Taking the rows is paid for by the candidates it visits: a place to
         // stop before it, when the fuel left cannot.
         self.record_checkpoint("rows");
-        let taken = self.registers.temp();
+        let taken = self.body.registers.temp();
         self.emit(Instruction::QueryRows { dst: taken, query });
         let rows = self.declare_local("#q", Shape::Object, "Entity[]".to_owned());
         self.emit(Instruction::Move {
             dst: rows,
             src: taken,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
 
         let (zero, _) = self.constant(Value::Int(0), Shape::Int);
         let position = self.declare_local("#i", Shape::Int, "int".to_owned());
@@ -92,7 +92,7 @@ impl Compiler {
             dst: position,
             src: zero,
         });
-        let length = self.registers.temp();
+        let length = self.body.registers.temp();
         self.emit(Instruction::Length {
             dst: length,
             src: rows,
@@ -102,16 +102,16 @@ impl Compiler {
             dst: count,
             src: length,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
 
         // The head: where every row starts, and the back edge lands.
         let top = self.here();
-        if let Some(head) = self.naming.point("head") {
+        if let Some(head) = self.body.naming.point("head") {
             self.record_site(head, SiteKind::LoopHead, Vec::new());
         }
         self.emit(Instruction::Safepoint);
-        let test = self.registers.mark();
-        let more = self.registers.temp();
+        let test = self.body.registers.mark();
+        let more = self.body.registers.temp();
         self.emit(Instruction::Less {
             dst: more,
             lhs: position,
@@ -121,15 +121,15 @@ impl Compiler {
             cond: more,
             target: usize::MAX,
         });
-        self.registers.release_to(test);
+        self.body.registers.release_to(test);
 
         self.enter_loop(None);
-        self.naming.branch("body");
+        self.body.naming.branch("body");
         let inner = self.open_scope();
         // The bindings first, in a scope of their own apart from the body's
         // statements, as an array `foreach`'s element is: the row is read into
         // them, and no temporary of it may sit in their registers.
-        self.naming.branch("bound");
+        self.body.naming.branch("bound");
         let locals: Vec<_> = bindings
             .iter()
             .map(|binding| {
@@ -154,15 +154,15 @@ impl Compiler {
             .collect();
         let row_entity = (!written.is_empty())
             .then(|| self.declare_local("#e", Shape::Other, "Entity".to_owned()));
-        self.naming.leave_branch();
-        let mark = self.registers.mark();
-        let entity = self.registers.temp();
+        self.body.naming.leave_branch();
+        let mark = self.body.registers.mark();
+        let entity = self.body.registers.temp();
         self.emit(Instruction::GetIndex {
             dst: entity,
             object: rows,
             index: position,
         });
-        let holds = self.registers.temp();
+        let holds = self.body.registers.temp();
         self.emit(Instruction::QueryHolds {
             dst: holds,
             entity,
@@ -216,27 +216,27 @@ impl Compiler {
                 src: entity,
             });
         }
-        self.registers.release_to(mark);
-        self.row_writes.push(row);
+        self.body.registers.release_to(mark);
+        self.body.row_writes.push(row);
         self.compile_statements(&body.statements);
         let context = self.leave_loop_body();
         // Where the row ends: the body's last statement, or a `continue`.
-        if let Some(row) = self.row_writes.pop() {
+        if let Some(row) = self.body.row_writes.pop() {
             self.emit_row_writes(&row);
         }
         self.close_scope(inner);
-        self.naming.leave_branch();
+        self.body.naming.leave_branch();
 
         // A row the query does not hold goes straight to the next.
         self.patch_to_here(skip);
-        let step = self.registers.mark();
+        let step = self.body.registers.mark();
         let (one, _) = self.constant(Value::Int(1), Shape::Int);
         self.emit(Instruction::AddInt {
             dst: position,
             lhs: position,
             rhs: one,
         });
-        self.registers.release_to(step);
+        self.body.registers.release_to(step);
         self.emit(Instruction::Jump { target: top });
         self.patch_to_here(exit);
         self.exit_loop(context);
@@ -247,7 +247,8 @@ impl Compiler {
 impl Compiler {
     /// Returns how many fields `component` has.
     fn field_count(&self, component: &str) -> u16 {
-        self.component_decls
+        self.names
+            .component_decls
             .get(component)
             .map_or(0, |decl| decl.fields.len() as u16)
     }
@@ -269,6 +270,7 @@ impl Compiler {
     pub(super) fn end_row_for_break(&mut self) {
         let depth = self.loop_depth();
         if let Some(row) = self
+            .body
             .row_writes
             .last()
             .filter(|row| row.depth == depth)
@@ -280,7 +282,7 @@ impl Compiler {
 
     /// Ends, before a `return`, the row of every sweep it leaves, innermost first.
     pub(super) fn end_rows_for_return(&mut self) {
-        for row in self.row_writes.clone().iter().rev() {
+        for row in self.body.row_writes.clone().iter().rev() {
             self.emit_row_writes(row);
         }
     }

@@ -47,7 +47,7 @@ impl Compiler {
             // compiled `Guard` runs for a thousand entities, so the subject
             // cannot be a constant in the program.
             Expr::This(_) => {
-                let dst = self.registers.temp();
+                let dst = self.body.registers.temp();
                 self.emit(Instruction::LoadSelf { dst });
                 (dst, Shape::Other)
             }
@@ -58,13 +58,13 @@ impl Compiler {
             // will expect.
             Expr::Ident { name, span } => match self.lookup_local(name) {
                 Some((register, shape)) => (register, shape),
-                None => match self.fields.get(name).copied() {
+                None => match self.scope.fields.get(name).copied() {
                     Some((slot, shape)) => {
                         // An array field comes in as a copy, and pays for it.
                         if shape == Shape::Object {
                             self.record_checkpoint("load");
                         }
-                        let dst = self.registers.temp();
+                        let dst = self.body.registers.temp();
                         self.emit(Instruction::LoadField { dst, slot });
                         (dst, shape)
                     }
@@ -95,7 +95,7 @@ impl Compiler {
                     return self.constant(Value::Unit, Shape::Other);
                 };
                 let Some((slot, shape)) = self.lookup_local(name) else {
-                    return match self.fields.get(name).copied() {
+                    return match self.scope.fields.get(name).copied() {
                         Some((field, shape)) => self.assign_field(field, shape, *op, value),
                         None => {
                             self.error(format!("`{name}` has no register"), *span);
@@ -107,23 +107,23 @@ impl Compiler {
                 match op {
                     // `a += b` is `a = a + b`, so it compiles to exactly that.
                     Some(op) => {
-                        let mark = self.registers.mark();
+                        let mark = self.body.registers.mark();
                         let (rhs, rhs_shape) = self.compile_expr(value);
                         let result = self.arithmetic(*op, slot, shape, rhs, rhs_shape);
                         self.emit(Instruction::Move {
                             dst: slot,
                             src: result,
                         });
-                        self.registers.release_to(mark);
+                        self.body.registers.release_to(mark);
                     }
                     None => {
-                        let mark = self.registers.mark();
+                        let mark = self.body.registers.mark();
                         let (source, _) = self.compile_value(value);
                         self.emit(Instruction::Move {
                             dst: slot,
                             src: source,
                         });
-                        self.registers.release_to(mark);
+                        self.body.registers.release_to(mark);
                     }
                 }
                 (slot, shape)
@@ -176,11 +176,11 @@ impl Compiler {
             // reached — not what it would mean when the machine resumes, by
             // which time the field it read may have changed.
             Expr::Await { operand, .. } => {
-                let mark = self.registers.mark();
+                let mark = self.body.registers.mark();
                 let (seconds, _) = self.compile_expr(operand);
-                self.registers.release_to(mark);
+                self.body.registers.release_to(mark);
 
-                let dst = self.registers.temp();
+                let dst = self.body.registers.temp();
                 self.emit(Instruction::Await { seconds, dst });
                 self.record_await();
                 (dst, Shape::Other)
@@ -194,12 +194,12 @@ impl Compiler {
                 let to = super::shape_of(ty);
                 match (from, to) {
                     (Shape::Int, Shape::Float) => {
-                        let dst = self.registers.temp();
+                        let dst = self.body.registers.temp();
                         self.emit(Instruction::IntToFloat { dst, src });
                         (dst, Shape::Float)
                     }
                     (Shape::Float, Shape::Int) => {
-                        let dst = self.registers.temp();
+                        let dst = self.body.registers.temp();
                         self.emit(Instruction::FloatToInt { dst, src });
                         (dst, Shape::Int)
                     }
@@ -238,11 +238,11 @@ impl Compiler {
         op: Option<BinaryOp>,
         value: &Expr,
     ) -> (Reg, Shape) {
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
 
         let src = match op {
             Some(op) => {
-                let current = self.registers.temp();
+                let current = self.body.registers.temp();
                 self.emit(Instruction::LoadField { dst: current, slot });
                 let (rhs, rhs_shape) = self.compile_expr(value);
                 self.arithmetic(op, current, shape, rhs, rhs_shape)
@@ -260,15 +260,15 @@ impl Compiler {
         // The result of an assignment is the value assigned. Reading the field
         // back keeps that true without depending on the temporary surviving the
         // release below.
-        self.registers.release_to(mark);
-        let dst = self.registers.temp();
+        self.body.registers.release_to(mark);
+        let dst = self.body.registers.temp();
         self.emit(Instruction::LoadField { dst, slot });
         (dst, shape)
     }
 
     /// Loads a constant into a fresh register.
     pub(super) fn constant(&mut self, value: Value, shape: Shape) -> (Reg, Shape) {
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::LoadConst { dst, value });
         (dst, shape)
     }
@@ -280,7 +280,7 @@ impl Compiler {
     /// the component exists, but the compiler works in shapes and would
     /// otherwise have no way to ask.
     fn compile_field(&mut self, object: &Expr, name: &str, span: Span) -> (Reg, Shape) {
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         let (receiver, shape) = self.compile_expr(object);
 
         let Shape::Engine(engine) = shape else {
@@ -288,27 +288,27 @@ impl Compiler {
             // The checker reports the ones that are genuinely wrong; this is
             // the shapes it accepts and the compiler cannot yet emit.
             self.error("only an engine type's components can be read yet", span);
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
             return self.constant(Value::Unit, Shape::Other);
         };
 
         let accessor = crate::native::accessor_name(engine, name);
-        let Some((index, result)) = self.natives.get(&accessor).copied() else {
+        let Some((index, result)) = self.names.natives.get(&accessor).copied() else {
             self.error(format!("`{engine}` has no `{name}`"), span);
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
             return self.constant(Value::Unit, Shape::Other);
         };
 
         // The accessor takes one argument, so the receiver has to sit in a slot
         // of its own — `NativeCall` reads `base..base + argc`.
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         if receiver != base {
             self.emit(Instruction::Move {
                 dst: base,
                 src: receiver,
             });
         }
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::NativeCall {
             function: index,
             base,
@@ -364,7 +364,7 @@ impl Compiler {
     /// copies — except in the size of the program.
     pub(super) fn string_constant(&mut self, text: &str) -> (Reg, Shape) {
         let index = self.intern(text);
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         self.emit(Instruction::LoadStr { dst, index });
         (dst, Shape::Str)
     }
@@ -376,14 +376,14 @@ impl Compiler {
         lhs: &Expr,
         rhs: &Expr,
     ) -> (Reg, Shape) {
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         let (left, _) = self.compile_expr(lhs);
         self.emit(Instruction::Move { dst, src: left });
 
         // For `&&` skip the right operand when the left is false; for `||`,
         // when it is true — which is the same test against a negated copy.
         let test = if op == BinaryOp::Or {
-            let negated = self.registers.temp();
+            let negated = self.body.registers.temp();
             self.emit(Instruction::Not {
                 dst: negated,
                 src: dst,
@@ -411,7 +411,7 @@ impl Compiler {
         then_value: &Expr,
         else_value: &Expr,
     ) -> (Reg, Shape) {
-        let dst = self.registers.temp();
+        let dst = self.body.registers.temp();
         let (cond, _) = self.compile_expr(condition);
 
         let to_else = self.emit(Instruction::JumpIfNot {
@@ -464,7 +464,7 @@ impl Compiler {
             self.error("only named functions and methods can be called", span);
             return self.constant(Value::Unit, Shape::Other);
         };
-        if name == "Spawn" && !self.signatures.contains_key(name) {
+        if name == "Spawn" && !self.names.signatures.contains_key(name) {
             return self.compile_spawn(args, labels, span);
         }
         let written = args;
@@ -475,20 +475,22 @@ impl Compiler {
         // function of the same name, and inside one of its states, that
         // state's own method wins over both.
         let in_state = self
+            .scope
             .behavior
             .as_ref()
-            .zip(self.state.as_deref())
+            .zip(self.scope.state.as_deref())
             .map(|(layout, state)| crate::dispatch::state_handler_name(&layout.name, state, name))
-            .filter(|qualified| self.methods.contains(qualified))
-            .and_then(|qualified| self.signatures.get(&qualified).copied());
+            .filter(|qualified| self.names.methods.contains(qualified))
+            .and_then(|qualified| self.names.signatures.get(&qualified).copied());
         // Methods only: a handler compiles to the same form of name, and the
         // checker never brings one into scope.
         let sibling = in_state.or_else(|| {
-            self.behavior
+            self.scope
+                .behavior
                 .as_ref()
                 .map(|layout| crate::dispatch::handler_name(&layout.name, name))
-                .filter(|qualified| self.methods.contains(qualified))
-                .and_then(|qualified| self.signatures.get(&qualified).copied())
+                .filter(|qualified| self.names.methods.contains(qualified))
+                .and_then(|qualified| self.names.signatures.get(&qualified).copied())
         });
         if let Some(index) = sibling {
             if let Some(binding) = binding {
@@ -505,9 +507,9 @@ impl Compiler {
 
         // The script's own functions first, matching the checker: whichever it
         // resolved the call against is the one that must be emitted.
-        let target = match self.signatures.get(name).copied() {
+        let target = match self.names.signatures.get(name).copied() {
             Some(index) => CallTarget::Script(index),
-            None => match self.natives.get(name).copied() {
+            None => match self.names.natives.get(name).copied() {
                 Some((index, _)) => CallTarget::Native(index),
                 None => {
                     self.error(format!("`{name}` is not a compiled function"), span);

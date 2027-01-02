@@ -54,7 +54,7 @@ impl Compiler {
     pub(super) fn compile_break(&mut self, span: Span) {
         self.end_row_for_break();
         let jump = self.emit(Instruction::Jump { target: usize::MAX });
-        match self.loops.last_mut() {
+        match self.body.loops.last_mut() {
             Some(context) => context.breaks.push(jump),
             None => self.error("`break` outside a loop reached the compiler", span),
         }
@@ -62,7 +62,7 @@ impl Compiler {
 
     /// Compiles `continue;`, a jump to the innermost loop's next iteration.
     pub(super) fn compile_continue(&mut self, span: Span) {
-        let target = match self.loops.last() {
+        let target = match self.body.loops.last() {
             Some(context) => context.continue_target,
             None => {
                 self.error("`continue` outside a loop reached the compiler", span);
@@ -73,7 +73,7 @@ impl Compiler {
             target: target.unwrap_or(usize::MAX),
         });
         if target.is_none() {
-            if let Some(context) = self.loops.last_mut() {
+            if let Some(context) = self.body.loops.last_mut() {
                 context.continues.push(jump);
             }
         }
@@ -81,13 +81,13 @@ impl Compiler {
 
     /// Returns how many loops are open around the code being compiled.
     pub(super) fn loop_depth(&self) -> usize {
-        self.loops.len()
+        self.body.loops.len()
     }
 
     /// Starts a loop's body, `continue` landing on `continue_target` when it
     /// is already known.
     pub(super) fn enter_loop(&mut self, continue_target: Option<usize>) {
-        self.loops.push(LoopContext {
+        self.body.loops.push(LoopContext {
             continue_target,
             ..LoopContext::default()
         });
@@ -98,7 +98,7 @@ impl Compiler {
     /// The context is handed back for [`exit_loop`](Self::exit_loop) once the
     /// loop's end is emitted.
     pub(super) fn leave_loop_body(&mut self) -> LoopContext {
-        let mut context = self.loops.pop().unwrap_or_default();
+        let mut context = self.body.loops.pop().unwrap_or_default();
         let here = self.here();
         for jump in std::mem::take(&mut context.continues) {
             self.patch(jump, here);
@@ -144,7 +144,7 @@ impl Compiler {
             cond,
             target: usize::MAX,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         (jump, None)
     }
 
@@ -156,26 +156,26 @@ impl Compiler {
         bound: Option<Bound<'_>>,
         mark: usize,
     ) {
-        self.naming.branch(branch);
+        self.body.naming.branch(branch);
         let scope = self.open_scope();
         if let Some(bound) = bound {
             // A scope of its own, apart from the branch's statements': the
             // body may declare a local of the same name over it, and a
             // rebuilt frame must never pair the one with the other.
-            self.naming.branch("bound");
+            self.body.naming.branch("bound");
             let slot = self.declare_local(bound.name, bound.shape, bound.ty);
-            self.naming.leave_branch();
+            self.body.naming.leave_branch();
             if slot != bound.value {
                 self.emit(Instruction::Move {
                     dst: slot,
                     src: bound.value,
                 });
             }
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
         }
         self.compile_statements(&block.statements);
         self.close_scope(scope);
-        self.naming.leave_branch();
+        self.body.naming.leave_branch();
     }
 
     /// Compiles `if (cond) { … } else …`, and `if (var x = e) { … } else …`.
@@ -185,7 +185,7 @@ impl Compiler {
         then_branch: &Block,
         else_branch: Option<&Stmt>,
     ) {
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         let (to_else, bound) = self.compile_test(condition, mark);
         self.compile_bound_block(then_branch, "then", bound, mark);
 
@@ -198,9 +198,9 @@ impl Compiler {
                 match else_branch {
                     Stmt::Block(block) => self.compile_block(block, "else"),
                     other => {
-                        self.naming.branch("else");
+                        self.body.naming.branch("else");
                         self.compile_statements(std::slice::from_ref(other));
-                        self.naming.leave_branch();
+                        self.body.naming.leave_branch();
                     }
                 }
                 self.patch_to_here(over_else);
@@ -218,7 +218,7 @@ impl Compiler {
         let top = self.here();
         self.statement_safepoint(SiteKind::LoopHead);
 
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         let (exit, bound) = self.compile_test(condition, mark);
         self.enter_loop(Some(top));
         self.compile_bound_block(body, "body", bound, mark);
@@ -233,7 +233,7 @@ impl Compiler {
     /// The subject is evaluated once and read only by the arms' tests, which
     /// run before any arm's body, so a body is free to reuse its register.
     pub(super) fn compile_match(&mut self, subject: &Expr, arms: &[MatchArm]) {
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         let (value, _) = self.compile_value(subject);
         let mut ends: Vec<usize> = Vec::new();
         let mut to_next: Option<usize> = None;
@@ -281,7 +281,7 @@ impl Compiler {
             // here for every arm alike, so a site inside one records the same
             // temporaries wherever the arm sits — reordering the arms must not
             // turn a rebuildable frame into a restart.
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
             self.compile_bound_block(&arm.body, &branch, bound, mark);
             if index + 1 < arms.len() {
                 ends.push(self.emit(Instruction::Jump { target: usize::MAX }));
@@ -294,6 +294,6 @@ impl Compiler {
         for jump in ends {
             self.patch_to_here(jump);
         }
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
     }
 }

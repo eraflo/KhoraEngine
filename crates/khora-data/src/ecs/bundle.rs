@@ -15,7 +15,7 @@
 use std::any::TypeId;
 
 use crate::ecs::component::Component;
-use crate::ecs::component_registry::ComponentRegistry;
+use crate::ecs::component_types::component_registry::ComponentRegistry;
 use crate::ecs::{ComponentKey, NewRows};
 
 /// A set of components spawned together as one entity: a single component or a tuple.

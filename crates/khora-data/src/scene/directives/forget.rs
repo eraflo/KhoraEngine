@@ -28,7 +28,7 @@ use super::values::{held_at, is_in, steps};
 use crate::scene::component_registration::registration_named;
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::dormant::{give, retain};
-use crate::scene::pages::components_of;
+use crate::scene::load::pages::components_of;
 use crate::scene::record::{Record, SharedRecord};
 use crate::scene::sheet::{
     leaf_mut, path_today, walk, LeafPath, Rules, Sheet, TraitColumn, PARENT,

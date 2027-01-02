@@ -20,7 +20,7 @@ use khora_core::ecs::PersistentId;
 
 use super::sheet_parts::Parts;
 use super::value::same_held;
-use crate::scene::pages::{component, components_of, Components};
+use crate::scene::load::pages::{component, components_of, Components};
 use crate::scene::record::SharedRecord;
 use crate::scene::scene_record::{ImprintRecord, SceneRecord};
 use crate::scene::sheet::{named_by, PARENT};

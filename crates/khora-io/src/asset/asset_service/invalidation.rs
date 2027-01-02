@@ -23,7 +23,7 @@ use khora_core::asset::{AssetSource, AssetUUID};
 use khora_core::event::Channel;
 
 use super::AssetService;
-use crate::asset::change::AssetChanged;
+use crate::asset::watching::change::AssetChanged;
 
 impl AssetService {
     /// Stops serving the copies of `uuid` as ready; returns whether this service held one.

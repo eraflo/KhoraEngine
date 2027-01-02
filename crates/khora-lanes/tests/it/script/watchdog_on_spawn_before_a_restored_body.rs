@@ -87,6 +87,10 @@ fn the_body_a_save_restored_resumes_after_its_on_spawn_was_stopped_and_fixed() {
         Some(1),
         "the `Go` the save restored finished after the edit; pending {:?}, after_load {:?}",
         instance.pending.as_ref().map(|pending| &pending.body),
-        instance.after_load.as_ref().map(|pending| &pending.body),
+        instance
+            .restored
+            .after_load
+            .as_ref()
+            .map(|pending| &pending.body),
     );
 }

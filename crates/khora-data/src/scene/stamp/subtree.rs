@@ -26,10 +26,10 @@ use super::super::capture::{capture_subtree_in_session, capture_subtree_reportin
 use super::super::encoding::CompactEncoding;
 use super::super::file::{read_scene_file, write_scene_file};
 use super::super::kept::Kept;
+use super::super::load::ties::Ties;
 use super::super::record::{LoadReport, ReportEntry};
 use super::super::scene_record::SceneRecord;
 use super::super::session_only_read::SessionOnlyRead;
-use super::super::ties::Ties;
 use super::rekey::moved_record;
 use super::sources::AsLaid;
 use super::sources::Except;

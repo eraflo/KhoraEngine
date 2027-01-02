@@ -26,7 +26,7 @@ use super::{renew, Away, LevelsToday};
 use crate::ecs::{EntityDirectory, Fates};
 use crate::scene::dormant::dormant_in;
 use crate::scene::entity_refs::{named_outside, refers_outside};
-use crate::scene::pages::{component, components_of, owned, Components, Pages};
+use crate::scene::load::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::SharedRecord;
 use crate::scene::record::{ReportEntry, ReportKind};
 use crate::scene::save::sheet_without;

@@ -47,7 +47,7 @@ use khora_script::reload::ScriptReload;
 use khora_script::vm::{Program, Value};
 use khora_script::{compile_module, Diagnostic, MemoryLoader, ENGINE_COMPONENTS_MODULE};
 
-use super::behavior_session::{attach, declared_in};
+use super::project::{attach, declared_in};
 use crate::families::script::fixtures::{publish_script_views, runtime_with};
 use crate::families::{agent_of, run_once};
 
@@ -943,6 +943,7 @@ fn the_report_counts_the_projected_rows() {
         .lock()
         .expect("the scripting world")
         .last_report()
-        .projected_rows;
+        .rows
+        .projected;
     assert_eq!(rows, 4, "the run report on the scripting world counts them");
 }

@@ -104,7 +104,7 @@ data layer keeps structure.
 |---|---|---|
 | The language and VM | `khora-script` | Depends on `khora-core` and the macros only, so the compiler and VM are tested without booting an engine |
 | The scripting world (programs, live instances, pending mail, last report, measured rate and overhead) | `Runtime::services`, as `Arc<Mutex<ScriptRuntime>>` | It is subsystem state, not strategy state: the lane reads it as a `#[locked]` input, and the editor and the save code reach it there |
-| Reloads, and the engine's events joined into the mail | the `script_intake` DataSystem (`khora-lanes/src/script/intake.rs`), before the lane | A program swap is upkeep between frames, not a lane's work |
+| Reloads, and the engine's events joined into the mail | the `script_intake` DataSystem (`khora-lanes/src/script/events/intake.rs`), before the lane | A program swap is upkeep between frames, not a lane's work |
 | The work (delivery, running behaviors and systems, measuring) | `BudgetedScriptLane` | Lanes execute |
 | A system's one entity | the `script_systems` DataSystem (`khora-data`) | Structure is the data layer's; a lane never spawns |
 | Choosing a level for a budget | the script family's `LaneAgent` (`khora-agents/src/lane_agent/`), registered in `khora-lanes/src/script/registration.rs` | Agents are strategists and hold nothing else |

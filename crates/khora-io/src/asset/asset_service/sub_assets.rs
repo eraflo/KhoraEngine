@@ -22,7 +22,7 @@ use anyhow::{anyhow, Context, Result};
 use khora_core::asset::{AssetUUID, Stored};
 
 use super::AssetService;
-use crate::asset::container::AssetContainer;
+use crate::asset::packs::container::AssetContainer;
 
 impl AssetService {
     /// Returns whether the file `uuid` can hold sub-assets, as a glTF can.
@@ -33,7 +33,7 @@ impl AssetService {
             .index
             .get_metadata(uuid)
             .is_some_and(|metadata| {
-                crate::asset::container::type_may_hold_sub_assets(metadata.kind.name())
+                crate::asset::packs::container::type_may_hold_sub_assets(metadata.kind.name())
             })
     }
 

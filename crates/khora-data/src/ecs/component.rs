@@ -16,7 +16,7 @@
 
 use khora_core::script::{ErgonType, FieldValueError, ScriptValue};
 
-use crate::ecs::page::AnyVec;
+use crate::ecs::pages::page::AnyVec;
 
 /// Data an entity can carry; implemented by `#[derive(Component)]`.
 ///

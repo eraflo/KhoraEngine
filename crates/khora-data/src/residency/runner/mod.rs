@@ -23,6 +23,7 @@
 
 mod carry;
 mod ledger;
+mod links;
 mod making;
 mod off_frame;
 mod registration;
@@ -34,7 +35,7 @@ use std::sync::{Arc, RwLock};
 use khora_core::asset::{Asset, AssetHandle, AssetUUID, NamedAsset};
 use khora_core::event::Channel;
 use khora_core::lane::OutputDeck;
-use khora_core::residency::{Form, Needed, Residency, ResidencyError};
+use khora_core::residency::{Form, Residency, ResidencyError};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::Runtime;
 
@@ -177,108 +178,24 @@ impl<R: Residency> Runner<'_, R> {
                 continue;
             };
 
-            // A derived form is made on its base form's copy; a base form on
-            // the copies of what its source needs, in the forms it names.
-            let mut linked = Vec::new();
-            let mut with = MadeWith::new();
-            let mut missing = false;
-            // Waits on a dependency being made again (see `stale` below).
-            let mut stale = false;
-            let mut base_copy_held = None;
-            let mut derived_from = None;
-            if let Some(base) = R::derives(form, self.runtime) {
-                let base_copy = AssetUUID::form_of(source_uuid, base.label());
-                derived_from = Some(base_copy);
-                self.ledger
-                    .lineage
-                    .bases
-                    .lock_recovered()
-                    .insert(uuid, base_copy);
-                linked.push(base_copy);
-                let held = {
-                    let copies = self.copies.read_recovered();
-                    copies
-                        .generation(&base_copy)
-                        .zip(copies.get(&base_copy).cloned())
-                };
-                match held {
-                    Some((copy, handle)) => {
-                        with.push((base_copy, copy));
-                        base_copy_held = Some(handle);
-                        stale |= self.ledger.remaking(&base_copy);
-                    }
-                    None => {
-                        self.registration.copies.ask(
-                            self.runtime,
-                            self.store,
-                            source_uuid,
-                            base.label(),
-                        );
-                        missing = true;
-                        if behind_base.insert(uuid) {
-                            queue.push_front(uuid);
-                            queue.push_front(base_copy);
-                        }
-                    }
-                }
-            } else {
-                self.ledger.lineage.bases.lock_recovered().remove(&uuid);
-                let mut needed = Vec::new();
-                R::needs(&source, &mut needed);
-                for Needed {
-                    kind,
-                    uuid: dependency,
-                    form: label,
-                } in needed
-                {
-                    let Some(maker) = ResidencyRegistration::dependency_of_kind(kind) else {
-                        continue;
-                    };
-                    let copy_uuid = AssetUUID::form_of(dependency, label);
-                    if linked.contains(&copy_uuid) {
-                        continue;
-                    }
-                    linked.push(copy_uuid);
-                    match maker.copies.copy_generation(self.store, copy_uuid) {
-                        Some(copy) => {
-                            with.push((copy_uuid, copy));
-                            stale |= maker.copies.remaking(self.store, copy_uuid);
-                        }
-                        None => {
-                            maker
-                                .copies
-                                .ask(self.runtime, self.store, dependency, label);
-                            missing = true;
-                        }
-                    }
-                }
-            }
-            if missing {
-                self.retire(&uuid);
-                self.ledger.record_waiting(uuid, linked);
-                // A copy chained on a dependency not landed yet stays in flight:
-                // it lands with that dependency.
-                let chained = self
-                    .ledger
-                    .off_frame
-                    .in_flight
-                    .lock_recovered()
-                    .get(&uuid)
-                    .is_some_and(|(_, with)| {
-                        with.iter()
-                            .any(|(_, generation)| Ticket::in_place_of(*generation).is_some())
-                    });
-                if !chained {
-                    self.ledger.take_in_flight(&uuid);
-                }
+            let links = self.links_of(
+                uuid,
+                source_uuid,
+                form,
+                &source,
+                &mut behind_base,
+                &mut queue,
+            );
+            if links.missing {
+                self.wait_on_missing(uuid, links.linked);
                 continue;
             }
-            if stale {
+            if links.stale {
                 // The copy held, if any, stays bound until the dependency's pass
                 // or arrival remakes it. A dependency whose last make was refused
                 // is not being made again: the copies held are what is drawn.
                 if !self.copies.read_recovered().contains(&uuid) {
-                    self.ledger.record_waiting(uuid, linked);
+                    self.ledger.record_waiting(uuid, links.linked);
                 }
                 continue;
             }
@@ -287,7 +204,7 @@ impl<R: Residency> Runner<'_, R> {
                 .lineage
                 .made
                 .lock_recovered()
-                .is_current(&uuid, generation, &with)
+                .is_current(&uuid, generation, &links.with)
                 && self.copies.read_recovered().contains(&uuid)
             {
                 continue;
@@ -295,44 +212,37 @@ impl<R: Residency> Runner<'_, R> {
 
             let target = match &mut making {
                 Making::Filed(filing) => {
-                    self.file(*filing, uuid, generation, with, derived_from);
+                    self.file(*filing, uuid, generation, links.with, links.base);
                     continue;
                 }
                 Making::OnFrame(target) => &mut **target,
             };
-            let made = match &base_copy_held {
+            let made = match &links.base_held {
                 Some(base) => R::derive(source_uuid, base, form, target),
                 None => R::make(source_uuid, &source, form, target),
             };
-            match made {
+            let refusal = match made {
                 Ok(copy) => {
-                    registration::replace_copy::<R>(
-                        self.store,
-                        uuid,
-                        AssetHandle::new(copy),
-                        generation,
-                        with,
-                    );
+                    let copy = AssetHandle::new(copy);
+                    registration::replace_copy::<R>(self.store, uuid, copy, generation, links.with);
+                    continue;
                 }
-                Err(refusal) if refusal.no_room && !reclaimed => {
-                    reclaimed = true;
-                    // The copies asleep hold room the device lacks: they go
-                    // first, so the room is given back to what is wanted.
-                    self.free_unwanted(target);
-                    if R::reclaim(target) {
-                        self.carry_held(target, Some(uuid), &mut queue);
-                    } else {
-                        self.carry_left(target, uuid, &mut reclaimed, &mut queue);
-                        self.refuse(uuid, generation, &refusal);
-                    }
-                }
-                Err(refusal) => {
-                    // Its old copy, left where it stood by a reclaim, is carried
-                    // now, ahead of the copies not made yet.
-                    self.carry_left(target, uuid, &mut reclaimed, &mut queue);
-                    self.refuse(uuid, generation, &refusal);
+                Err(refusal) => refusal,
+            };
+            if refusal.no_room && !reclaimed {
+                reclaimed = true;
+                // The copies asleep hold room the device lacks: they go
+                // first, so the room is given back to what is wanted.
+                self.free_unwanted(target);
+                if R::reclaim(target) {
+                    self.carry_held(target, Some(uuid), &mut queue);
+                    continue;
                 }
             }
+            // Its old copy, left where it stood by a reclaim, is carried
+            // now, ahead of the copies not made yet.
+            self.carry_left(target, uuid, &mut reclaimed, &mut queue);
+            self.refuse(uuid, generation, &refusal);
         }
     }
 

@@ -26,7 +26,7 @@ pub(super) struct WorldClock {
     /// The tick of the run in progress, or of the last one.
     pub(super) tick: Tick,
     /// The component keys some observer watches.
-    pub(super) observed: crate::ecs::component_key::KeySet,
+    pub(super) observed: crate::ecs::component_types::component_key::KeySet,
     /// Each observer's last-seen tick on this world.
     pub(super) last_seen: std::collections::HashMap<Observer, Tick>,
     /// The observers skipped since they last ran, whose next run resumes.

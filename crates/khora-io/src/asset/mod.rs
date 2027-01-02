@@ -14,82 +14,60 @@
 
 //! Asset I/O and decoding services.
 
-mod asset_change_event;
 mod asset_service;
 mod asset_writer;
-mod change;
-mod container;
-mod decode_metrics;
-mod decoder;
-mod decoder_registration;
-mod decoder_registry;
-pub mod decoders;
+mod decoding;
 mod defaults;
-pub(crate) mod dependencies;
-mod event_budget;
 mod extensions;
-mod external_file_lister_registration;
-mod external_file_record;
 mod file;
-mod generations;
 mod id_registry;
-mod index;
-mod index_hub;
-pub use index_hub::{install_indexing, IndexHub, IndexOutcome};
-mod index_builder;
+mod indexing;
 mod io;
-mod left_out_file;
-mod left_out_reason;
-mod manifest;
-mod manifest_entry;
-mod off_frame;
-pub use off_frame::{attach_decoding, install_decoding, DecodeHub};
-mod pack;
-mod pack_builder;
-mod pack_header;
-pub mod pack_key;
-mod packed_file;
+mod packs;
 mod reader;
-mod request_state;
-mod requested;
 pub mod root_path;
-pub mod signing;
-mod sub_asset_lister_registration;
-mod watch;
-mod watcher;
+mod watching;
 
-pub use asset_change_event::{AssetChangeEvent, AssetChangeKind};
 pub use asset_service::*;
-pub use change::*;
-pub use container::*;
-pub use decoder::*;
-pub use decoder_registry::*;
 pub use decoders::*;
+pub use decoding::decoder::*;
+pub use decoding::decoder_registry::*;
+pub use decoding::decoders;
+pub use decoding::off_frame::{attach_decoding, install_decoding, DecodeHub};
+pub use decoding::request_state::RequestState;
+pub use decoding::requested::Requested;
 pub use dependencies::*;
-pub use event_budget::EventBudget;
 pub use extensions::{
     extension_for_kind, kind_for_extension, kind_of_path, refuse_kinds_named_like_extensions,
 };
-pub use external_file_lister_registration::{external_files_of, ExternalFileListerRegistration};
-pub use external_file_record::ExternalFileRecord;
 pub use file::*;
 pub use id_registry::*;
-pub use index::{AssetIndex, MAX_INDEX_BYTES};
-pub use index_builder::*;
+pub(crate) use indexing::dependencies;
+pub use indexing::external_file_lister_registration::{
+    external_files_of, ExternalFileListerRegistration,
+};
+pub use indexing::external_file_record::ExternalFileRecord;
+pub use indexing::index::{AssetIndex, MAX_INDEX_BYTES};
+pub use indexing::index_builder::*;
+pub use indexing::index_hub::{install_indexing, IndexHub, IndexOutcome};
+pub use indexing::left_out_file::LeftOutFile;
+pub use indexing::left_out_reason::LeftOutReason;
 pub use io::*;
-pub use left_out_file::LeftOutFile;
-pub use left_out_reason::LeftOutReason;
-pub use manifest::*;
-pub use manifest_entry::ManifestEntry;
-pub use pack::*;
-pub use pack_builder::*;
-pub use pack_header::*;
-pub use packed_file::PackedFile;
+pub use packs::container::*;
+pub use packs::manifest::*;
+pub use packs::manifest_entry::ManifestEntry;
+pub use packs::pack::*;
+pub use packs::pack_builder::*;
+pub use packs::pack_header::*;
+pub use packs::pack_key;
+pub use packs::packed_file::PackedFile;
+pub use packs::signing;
 pub use reader::*;
-pub use request_state::RequestState;
-pub use requested::Requested;
-pub use watch::*;
-pub use watcher::*;
+pub use watching::asset_change_event::{AssetChangeEvent, AssetChangeKind};
+pub use watching::change::*;
+pub use watching::event_budget::EventBudget;
+pub use watching::watch::*;
+pub use watching::watcher::*;
 
 #[cfg(test)]
 pub(crate) mod tests;

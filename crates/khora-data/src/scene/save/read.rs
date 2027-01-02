@@ -24,10 +24,10 @@ use crate::scene::capture::capture_keeping_session_values;
 use crate::scene::component_registration::Kept;
 use crate::scene::declared::{described, register_all, DeclaredRecord};
 use crate::scene::declared_cells::{put_back, set_apart};
+use crate::scene::load::ties::Ties;
 use crate::scene::record::LoadReport;
 use crate::scene::scene_record::SceneRecord;
 use crate::scene::session_only_read::SessionOnlyRead;
-use crate::scene::ties::Ties;
 
 /// Returns `record` as this build reads it, and what the reading adapted.
 ///

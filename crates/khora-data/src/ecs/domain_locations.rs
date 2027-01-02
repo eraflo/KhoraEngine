@@ -14,7 +14,7 @@
 
 //! The `DomainLocations`: an entity's row in each semantic domain.
 
-use crate::ecs::{page::PageIndex, SemanticDomain};
+use crate::ecs::{pages::page::PageIndex, SemanticDomain};
 
 /// What an unused slot holds: no page has this id.
 const NO_ROW: PageIndex = PageIndex {

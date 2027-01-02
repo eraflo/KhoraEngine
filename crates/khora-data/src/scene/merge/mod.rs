@@ -33,7 +33,7 @@ use reading::read;
 use scenes::merge;
 use unfit::unfit;
 
-use super::load_failure::LoadFailure;
+use super::load::load_failure::LoadFailure;
 use super::scene_record::SceneRecord;
 
 /// One scene made of two, and what the two disagreed on.

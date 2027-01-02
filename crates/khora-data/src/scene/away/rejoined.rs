@@ -20,8 +20,8 @@ use khora_core::ecs::PersistentId;
 
 use crate::scene::declared::described;
 use crate::scene::entity_refs::parent_in;
-use crate::scene::pages::OwnedComponents;
-use crate::scene::pages::{components_of, owned, Pages};
+use crate::scene::load::pages::OwnedComponents;
+use crate::scene::load::pages::{components_of, owned, Pages};
 use crate::scene::sheet::{children_of, listed, undo_loops, PARENT};
 use crate::scene::SceneRecord;
 

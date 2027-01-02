@@ -20,11 +20,11 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
-use super::super::pages::{component, components_of};
+use super::super::load::pages::{component, components_of};
 use super::super::record::ReportEntry;
 use super::super::scene_record::SceneRecord;
 use super::super::sheet::{named_by, refuse, undo_loops, Sheet, PARENT};
-use crate::scene::pages::OwnedComponents;
+use crate::scene::load::pages::OwnedComponents;
 use crate::scene::record::SharedRecord;
 
 /// The `Parent` in its stamp of each member an imprint moved, `None` for a root there.

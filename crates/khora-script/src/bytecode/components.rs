@@ -83,7 +83,7 @@ impl Compiler {
                 Some(self.compile_read(name == "Get", object, component))
             }
             _ => {
-                let (index, _) = self.natives.get(name).copied()?;
+                let (index, _) = self.names.natives.get(name).copied()?;
                 let target = super::calls::CallTarget::Native(index);
                 if let Some(binding) = binding {
                     return Some(self.emit_bound_call(target, name, Some(object), args, binding));
@@ -121,9 +121,9 @@ impl Compiler {
 
         // The new entity, named at once: below the mark, it outlives the
         // spawn's own registers.
-        let dst = self.registers.temp();
-        let mark = self.registers.mark();
-        let at = self.registers.temp();
+        let dst = self.body.registers.temp();
+        let mark = self.body.registers.mark();
+        let at = self.body.registers.temp();
         self.place(position, at);
         let count: usize = literals.iter().map(|(_, fields)| fields.len()).sum();
         let base =
@@ -142,7 +142,7 @@ impl Compiler {
             base,
             count: count as u16,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         (dst, Shape::Other)
     }
 
@@ -185,15 +185,15 @@ impl Compiler {
 
         // The imprint's root, named at once: below the mark, it outlives the
         // spawn's own registers.
-        let dst = self.registers.temp();
-        let mark = self.registers.mark();
-        let held = self.registers.temp();
-        let position = self.registers.temp();
-        let facing = self.registers.temp();
+        let dst = self.body.registers.temp();
+        let mark = self.body.registers.mark();
+        let held = self.body.registers.temp();
+        let position = self.body.registers.temp();
+        let facing = self.body.registers.temp();
         let count: usize = literals.iter().map(|(_, fields)| fields.len()).sum();
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..count).map(|_| self.registers.temp()))
+            .chain((1..count).map(|_| self.body.registers.temp()))
             .collect();
 
         self.place(stamp, held);
@@ -245,7 +245,7 @@ impl Compiler {
             base,
             count: count as u16,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         (dst, Shape::Other)
     }
 
@@ -264,8 +264,8 @@ impl Compiler {
         literal: Literal<'_>,
     ) -> (Reg, Shape) {
         let (component, fields) = literal;
-        let mark = self.registers.mark();
-        let entity = self.registers.temp();
+        let mark = self.body.registers.mark();
+        let entity = self.body.registers.temp();
         self.place(object, entity);
         let base = self.compile_fields(fields.iter().map(|field| (component, field)));
         let patch = self.component_patch(component, fields);
@@ -276,7 +276,7 @@ impl Compiler {
             base,
             count: fields.len() as u16,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         self.constant(Value::Unit, Shape::Other)
     }
 
@@ -284,14 +284,15 @@ impl Compiler {
     /// program's read set, which decides what the frame projects.
     fn compile_read(&mut self, copy: bool, object: &Expr, component: &str) -> (Reg, Shape) {
         self.record_read(component);
-        let mark = self.registers.mark();
-        let entity = self.registers.temp();
+        let mark = self.body.registers.mark();
+        let entity = self.body.registers.temp();
         self.place(object, entity);
         let name = self.intern(component);
-        self.registers.release_to(mark);
-        let dst = self.registers.temp();
+        self.body.registers.release_to(mark);
+        let dst = self.body.registers.temp();
         if copy {
             let count = self
+                .names
                 .component_decls
                 .get(component)
                 .map_or(0, |decl| decl.fields.len());
@@ -325,10 +326,10 @@ impl Compiler {
 
     /// Compiles `entity.SetMaterial(m)`.
     fn compile_set_material(&mut self, object: &Expr, material: &Expr) -> (Reg, Shape) {
-        let mark = self.registers.mark();
-        let entity = self.registers.temp();
+        let mark = self.body.registers.mark();
+        let entity = self.body.registers.temp();
         self.place(object, entity);
-        let held = self.registers.temp();
+        let held = self.body.registers.temp();
         self.place(material, held);
         let what = match material {
             Expr::Ident { name, .. } => format!("`{name}`"),
@@ -340,17 +341,17 @@ impl Compiler {
             material: held,
             what,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         self.constant(Value::Unit, Shape::Other)
     }
 
     fn compile_remove(&mut self, object: &Expr, component: &str) -> (Reg, Shape) {
-        let mark = self.registers.mark();
-        let entity = self.registers.temp();
+        let mark = self.body.registers.mark();
+        let entity = self.body.registers.temp();
         self.place(object, entity);
         let component = self.intern(component);
         self.emit(Instruction::RemoveComponent { entity, component });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         self.constant(Value::Unit, Shape::Other)
     }
 
@@ -371,9 +372,14 @@ impl Compiler {
             self.error("`Raise` takes an event", span);
             return self.constant(Value::Unit, Shape::Other);
         };
-        let declared = self.event_shapes.get(event).cloned().unwrap_or_default();
-        let mark = self.registers.mark();
-        let entity = self.registers.temp();
+        let declared = self
+            .names
+            .event_shapes
+            .get(event)
+            .cloned()
+            .unwrap_or_default();
+        let mark = self.body.registers.mark();
+        let entity = self.body.registers.temp();
         self.place(object, entity);
         if let Some(binding) = binding {
             // Named: evaluated as written, carried in declaration order.
@@ -389,15 +395,15 @@ impl Compiler {
                 base,
                 argc,
             });
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
             return self.constant(Value::Unit, Shape::Other);
         }
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..args.len()).map(|_| self.registers.temp()))
+            .chain((1..args.len()).map(|_| self.body.registers.temp()))
             .collect();
         for (index, (value, slot)) in args.iter().zip(slots).enumerate() {
-            let inner = self.registers.mark();
+            let inner = self.body.registers.mark();
             let (register, shape) = self.compile_value(value);
             if shape == Shape::Int && declared.get(index) == Some(&Shape::Float) {
                 self.emit(Instruction::IntToFloat {
@@ -410,7 +416,7 @@ impl Compiler {
                     src: register,
                 });
             }
-            self.registers.release_to(inner);
+            self.body.registers.release_to(inner);
         }
         let event = self.intern(event);
         self.emit(Instruction::Raise {
@@ -419,7 +425,7 @@ impl Compiler {
             base,
             argc: args.len() as u8,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
         self.constant(Value::Unit, Shape::Other)
     }
 
@@ -433,9 +439,9 @@ impl Compiler {
         fields: impl Iterator<Item = (&'e str, &'e (String, crate::diagnostics::Span, Expr))> + Clone,
     ) -> Reg {
         let count = fields.clone().count();
-        let base = self.registers.temp();
+        let base = self.body.registers.temp();
         let slots: Vec<Reg> = std::iter::once(base)
-            .chain((1..count).map(|_| self.registers.temp()))
+            .chain((1..count).map(|_| self.body.registers.temp()))
             .collect();
         for ((component, field), slot) in fields.zip(slots) {
             self.compile_literal_field(component, field, slot);
@@ -451,9 +457,10 @@ impl Compiler {
         (field, _, value): &(String, crate::diagnostics::Span, Expr),
         slot: Reg,
     ) {
-        let inner = self.registers.mark();
+        let inner = self.body.registers.mark();
         let (register, shape) = self.compile_value(value);
         let declared = self
+            .names
             .component_decls
             .get(component)
             .and_then(|decl| decl.fields.iter().find(|known| known.name == *field))
@@ -469,12 +476,12 @@ impl Compiler {
                 src: register,
             });
         }
-        self.registers.release_to(inner);
+        self.body.registers.release_to(inner);
     }
 
     /// Compiles `expr`, evaluated into `slot`.
     fn place(&mut self, expr: &Expr, slot: Reg) {
-        let inner = self.registers.mark();
+        let inner = self.body.registers.mark();
         let (register, _) = self.compile_expr(expr);
         if register != slot {
             self.emit(Instruction::Move {
@@ -482,7 +489,7 @@ impl Compiler {
                 src: register,
             });
         }
-        self.registers.release_to(inner);
+        self.body.registers.release_to(inner);
     }
 
     /// Returns the patch of `component` writing `fields`, shared with every write of

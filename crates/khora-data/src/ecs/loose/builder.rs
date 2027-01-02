@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use khora_core::ecs::entity::EntityId;
 
 use super::LooseRows;
-use crate::ecs::component_key::KeySet;
+use crate::ecs::component_types::component_key::KeySet;
 use crate::ecs::domain_locations::DomainLocations;
-use crate::ecs::page_group::PageGroup;
-use crate::ecs::split_signature::SplitSignature;
+use crate::ecs::pages::page_group::PageGroup;
+use crate::ecs::pages::split_signature::SplitSignature;
 use crate::ecs::{ComponentKey, ComponentPage, ComponentRegistry, NewRows, SemanticDomain, Tick};
 
 /// Builds [`LooseRows`] a row at a time, from a world's components alone.

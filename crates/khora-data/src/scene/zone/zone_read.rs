@@ -19,9 +19,9 @@ use khora_core::ecs::{PersistentId, ReservationHold};
 use crate::ecs::{EntityDirectory, Sleepers};
 use crate::scene::apply::prepare_given;
 use crate::scene::component_registration::Kept;
-use crate::scene::elsewhere::{Elsewhere, SheetNames};
+use crate::scene::load::elsewhere::{Elsewhere, SheetNames};
+use crate::scene::load::ties::Ties;
 use crate::scene::session_only_read::SessionOnlyRead;
-use crate::scene::ties::Ties;
 use crate::scene::{LoadCatalog, LoadFailure, Prepared, SceneRecord};
 
 /// What a zone opens from, once its sheet is laid over its level; or a game, all its parts.
@@ -64,9 +64,9 @@ impl ZoneRead {
         };
         let refused = SessionOnlyRead::Refused;
         let mut prepared = prepare_given(catalog, hold, &self.record, self.kept, ties, refused)?;
-        prepared.named = elsewhere.into_named();
-        prepared.waiting = waiting;
-        prepared.woken = std::mem::take(&mut prepared.given);
+        prepared.bound.named = elsewhere.into_named();
+        prepared.bound.waiting = waiting;
+        prepared.bound.woken = std::mem::take(&mut prepared.given);
         prepared.wakes = sleepers.map(|sleepers| sleepers.number);
         Ok(prepared)
     }

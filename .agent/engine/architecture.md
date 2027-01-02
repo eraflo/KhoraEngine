@@ -79,7 +79,7 @@ observed by the DCC. Detail: `docs/src/concepts/the-frame.md`, `agdf.md`, `chang
   | carries a CPU result to a later phase | **Deck slot** | a `#[deck]` output of a family |
   | is a value the game keeps outside its world, saved with it | **Save section** (`SaveSection`, `khora-data/src/scene/save/sections/`) | `register_save_section!` |
   | is a new sort of asset, with files and a value of its own | **Asset kind** (`register_asset_kind!`; how-to `docs/src/how-to/add-an-asset-kind.md`) | its registrations alone: `AssetValueRegistration`, `DecoderRegistration`, `register_asset_ref!`, a residency if a device reads it |
-  | decodes an asset file | **Decoder** (`AssetDecoder<A>`, `khora-io/src/asset/decoders/`) | `inventory::submit!{ DecoderRegistration { … } }` |
+  | decodes an asset file | **Decoder** (`AssetDecoder<A>`, `khora-io/src/asset/decoding/decoders/`) | `inventory::submit!{ DecoderRegistration { … } }` |
 
   An agent is never where glue goes: there is no per-domain agent code.
 
@@ -127,11 +127,11 @@ observed by the DCC. Detail: `docs/src/concepts/the-frame.md`, `agdf.md`, `chang
 | `AudioDevice`, `AudioMixBus` | `audio/` | `CpalAudioDevice`, `DefaultMixBus` |
 | `LayoutSystem` | `ui/layout.rs` | `TaffyLayoutSystem` |
 | `Stored` | `asset/stored.rs` | every type an `Assets<T>` / `AssetHandle<T>` holds |
-| `Asset` (kind), `LocalSource` | `asset/mod.rs`, `asset/local_source.rs` (`NoLocalSource`: `asset/no_local_source.rs`) | `Mesh`, `Box<dyn Material>`, `CpuTexture`, `Font`, `SoundData`, `StampAsset`; local sources `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
+| `Asset` (kind), `LocalSource` | `asset/mod.rs`, `asset/sources/local_source.rs` (`NoLocalSource`: `asset/sources/no_local_source.rs`) | `Mesh`, `Box<dyn Material>`, `CpuTexture`, `Font`, `SoundData`, `StampAsset`; local sources `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
 | `SavedLocalSource<A>` | `khora-data/src/assets/saved_local_source.rs` | `ProceduralMesh`, `InlineMaterial`, `NoLocalSource` |
 | `Component` | `khora-data/src/ecs/component.rs` | `#[derive(Component)]` |
 | `Flow` | `khora-data/src/flow/mod.rs` | `RenderFlow`, `ShadowFlow`, `PhysicsFlow`, `AudioFlow`, `UiFlow`, `ScriptFlow`, `ReservationFlow`, `StampCatalogFlow` |
-| `AssetDecoder<A>` | `khora-io/src/asset/decoder.rs` | one per format in `khora-io/src/asset/decoders/` |
+| `AssetDecoder<A>` | `khora-io/src/asset/decoding/decoder.rs` | one per format in `khora-io/src/asset/decoding/decoders/` |
 
 ## 4 — Standard components
 
@@ -163,7 +163,7 @@ Rust component: its script declares `Guard` (authored) and its state companion `
 | Shaders | `crates/khora-infra/src/graphics/shader/shaders/` (`pipelines/`, `lib/`), composed by `crates/khora-infra/src/graphics/wgpu/pipeline_system/mod.rs` |
 | wgpu backend | `crates/khora-infra/src/graphics/wgpu/` (`system/`, `device/`) |
 | Rapier / CPAL / Taffy | `crates/khora-infra/src/{physics/rapier,audio/cpal,ui/taffy}/` |
-| Trust boundary / signed packs | `crates/khora-io/src/trust/`, `crates/khora-io/src/asset/signing.rs`, `crates/khora-sdk/src/game_seal.rs` |
+| Trust boundary / signed packs | `crates/khora-io/src/trust/`, `crates/khora-io/src/asset/packs/signing.rs`, `crates/khora-sdk/src/game_seal.rs` |
 | SDK entry / boot | `crates/khora-sdk/src/` (`lib.rs`, `game_world/`, `vessel.rs`, `traits.rs`, `engine/`) |
 | Sandbox app | `examples/sandbox/src/` |
 

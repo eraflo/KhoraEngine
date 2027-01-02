@@ -148,7 +148,7 @@ learns comes as mail (a collision, an event) or from the ids and stamps the
 
 A default column is a `Vec<T>`: a loop over one field strides over all the others
 and wastes cache lines and SIMD lanes. A **field-split** column (`FieldSoaColumn`,
-described by a `SoaLayout`, in `khora-data/src/ecs/soa.rs`) stores one contiguous
+described by a `SoaLayout`, in `khora-data/src/ecs/columns/soa.rs`) stores one contiguous
 `f32` stream per field, which tiles into `f32x8` with no gather:
 
 ```text

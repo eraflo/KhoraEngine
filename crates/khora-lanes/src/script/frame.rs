@@ -13,7 +13,7 @@
 // limitations under the License.
 //! The frame: every behavior in turn, until the fuel is gone. It keeps the
 //! accounting (whose turn it is, what each cost, who was deferred, what is
-//! written back); a [`turn`](super::turn) knows only about itself.
+//! written back); a [`turn`](super::turns::turn) knows only about itself.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,12 +24,12 @@ use khora_data::flow::{ScriptInstance, ScriptProgram, ScriptView};
 use khora_script::native::Host;
 use khora_script::vm::Program;
 
-use super::departure::farewell_departed;
-use super::instance_turn::{ready_instance, take_turn, InstanceTurn};
-use super::mail::InstanceMail;
+use super::budget::shares::{self, Share};
+use super::events::mail::InstanceMail;
+use super::lifecycle::departure::farewell_departed;
 use super::report::ScriptRunReport;
 use super::runtime::ScriptRuntime;
-use super::shares::{self, Share};
+use super::turns::instance_turn::{ready_instance, take_turn, InstanceTurn};
 
 /// How much of the frame's fuel one behavior may spend.
 ///
@@ -215,7 +215,7 @@ fn run_instance(
 
     // A frame its rate skips: its mail and its time wait for its turn.
     // Not a deferral — it runs as often as it asked.
-    if super::rate::skips(
+    if super::turns::rate::skips(
         runtime,
         instance,
         program,
@@ -235,7 +235,7 @@ fn run_instance(
     // replaced. Deferred, its events kept for the frame it runs.
     if runtime.is_waiting(&program.module) {
         report.deferred += 1;
-        super::rate::note_sat_out(runtime, instance, program, view.fixed_steps);
+        super::turns::rate::note_sat_out(runtime, instance, program, view.fixed_steps);
         mail.sit_out(instance, program, runtime, report);
         return;
     }
@@ -361,7 +361,7 @@ fn sit_out_starved(
     // Carried into the reloaded program this frame, its record follows even
     // though it does not run: a save in between reads the World —
     // and so do the fixed steps it now waits for.
-    super::rate::note_sat_out(runtime, instance, program, view.fixed_steps);
+    super::turns::rate::note_sat_out(runtime, instance, program, view.fixed_steps);
     // The turn never happened, so nothing addressed to it was seen.
     mail.sit_out(instance, program, runtime, report);
 }
@@ -413,16 +413,18 @@ fn settle_behavior(
         (report.spent - run.spent_before, overspent, run.turns),
         run.ran_last,
     );
-    if super::rate::schedule_of(runtime, run.group).critical {
-        report.critical_spent += report.spent - run.spent_before;
-        report.critical_deferred += report.deferred - run.deferred_before;
+    if super::turns::rate::schedule_of(runtime, run.group).critical {
+        report.critical.spent += report.spent - run.spent_before;
+        report.critical.deferred += report.deferred - run.deferred_before;
         if report.deferred > run.deferred_before
             && !report
-                .critical_deferred_behaviors
+                .critical
+                .deferred_behaviors
                 .contains(&run.group.behavior)
         {
             report
-                .critical_deferred_behaviors
+                .critical
+                .deferred_behaviors
                 .push(run.group.behavior.clone());
         }
     }

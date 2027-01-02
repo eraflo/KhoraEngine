@@ -23,7 +23,7 @@ use khora_core::scene::SceneFile;
 use super::{capture_save_among, digest_under, write_save_file};
 use crate::ecs::{Dormant, EntityDirectory, World};
 use crate::scene::away::LevelRead;
-use crate::scene::elsewhere::{Elsewhere, SheetNames};
+use crate::scene::load::elsewhere::{Elsewhere, SheetNames};
 use crate::scene::record::ReportEntry;
 use crate::scene::stamp::Without;
 use crate::scene::{Away, SaveError, SceneEncoding, StampSource};

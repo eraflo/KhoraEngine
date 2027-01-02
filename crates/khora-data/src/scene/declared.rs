@@ -26,13 +26,13 @@ use khora_core::merge::MergeRule;
 use khora_core::script::{ErgonType, ScriptValue};
 
 use super::component_registration::{registration_named, Kept, StagedComponent};
+use super::load::staged_declared::StagedDeclared;
 use super::load_catalog::LoadCatalog;
 use super::record::{
     from_record, to_record, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
     ReportEntry, ReportKind,
 };
 use super::scene_record::PageRecord;
-use super::staged_declared::StagedDeclared;
 use crate::ecs::{
     AnyVec, ComponentKey, ComponentProvenance, ComponentVTable, FieldKind, PackedField,
     PackedLayout, RuntimeComponentDecl, SemanticDomain, World,

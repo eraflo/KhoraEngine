@@ -17,54 +17,34 @@
 //! An [`encoding`] changes how a record is written, never what it holds.
 //! See the book: concepts/serialization.md, "The whole path at a glance".
 
-pub mod component_registration;
-pub mod material_registration;
-pub mod shape;
-
-pub mod apply;
 pub(crate) mod asset_kinds;
 mod away;
 pub mod capture;
-mod commit;
+pub mod component_registration;
 pub mod declared;
 mod declared_cells;
 pub mod directives;
 mod dormant;
-mod elsewhere;
 pub mod encoding;
 mod entity_refs;
 pub mod file;
 pub mod inspector_json;
 mod kept;
-mod lands;
-pub mod load_catalog;
-mod load_failure;
-mod loaded;
-pub mod loading;
+mod load;
+pub mod material_registration;
 pub mod merge;
-mod page_plan;
-mod pages;
-mod prepared;
 pub mod reconcile;
 pub mod record;
-mod resolver;
 pub mod retired;
 pub mod save;
-mod saved_rows;
 pub mod saving;
 pub mod scene_record;
 pub mod schema;
 mod session_only_read;
+pub mod shape;
 pub mod sheet;
-mod staged_declared;
-mod staged_value;
 pub mod stamp;
-mod ties;
 pub mod zone;
-
-pub use component_registration::*;
-pub use material_registration::*;
-pub use shape::{ComponentShape, FieldSchema};
 
 pub use apply::{apply, prepare, prepare_with, Applied, Identity, LoadFailure, Prepared};
 pub use asset_kinds::read_into;
@@ -72,13 +52,18 @@ pub use away::Away;
 pub use capture::{
     capture_subtree, capture_subtree_reporting, capture_world, capture_world_reporting, SaveError,
 };
+pub use component_registration::*;
 pub use declared::{DeclaredFieldRecord, DeclaredRecord};
 pub use directives::{Directive, Directives};
 pub use encoding::{
     encoding_named, CompactEncoding, EncodingError, MsgPackEncoding, SceneEncoding, TextEncoding,
 };
 pub use file::{encoding_of, read_scene_file, write_scene_file, SceneFileReadError};
+pub use load::apply;
+pub use load::load_catalog;
+pub use load::loading;
 pub use load_catalog::{CatalogDeclared, LoadCatalog};
+pub use material_registration::*;
 pub use merge::{merge_scenes, MergeConflict, MergeConflictKind, SceneMerge};
 pub use reconcile::Reconciliation;
 pub use retired::{is_retired, RetiredComponent};
@@ -90,6 +75,7 @@ pub use save::{
     SectionUnread, SheetKey, SAVE_ENCODING_ID,
 };
 pub use scene_record::{ImprintRecord, PageRecord, SceneRecord};
+pub use shape::{ComponentShape, FieldSchema};
 pub use sheet::{
     steps_to_leaf, ChildOrder, Digest, LeafPath, LeafStep, Placed, Redeclared, RemovedComponents,
     Sheet, TraitColumn,

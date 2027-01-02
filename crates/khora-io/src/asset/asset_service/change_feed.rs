@@ -22,7 +22,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::event::{Channel, WhenFull};
 use khora_core::sync::LockExt;
 
-use crate::asset::change::{AssetChanged, CHANGE_BACKLOG};
+use crate::asset::watching::change::{AssetChanged, CHANGE_BACKLOG};
 
 /// The assets whose bytes changed, each announced once until read.
 ///

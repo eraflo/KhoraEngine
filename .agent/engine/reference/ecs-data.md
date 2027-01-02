@@ -11,7 +11,7 @@ read-only Flow / DataSystem machinery.
 - ECS: `crates/khora-data/src/ecs/` (`world/`, `storage.rs`, `soa.rs`, `query/`, `query_plan.rs`, `bitset.rs`).
 - AGDF layout: `crates/khora-data/src/ecs/layout/` (`LayoutAdvisor` in `mod.rs`, `Ucb1` in `bandit.rs`, `DecayCounter` in `decay.rs`).
 - Components: `crates/khora-data/src/ecs/components/` (self-registered through `inventory`).
-- Provenance: `ComponentProvenance` in `crates/khora-data/src/ecs/component_registry.rs`.
+- Provenance: `ComponentProvenance` in `crates/khora-data/src/ecs/component_types/component_registry.rs`.
 - Registration: `ComponentRegistration` (`provenance`, `formerly`, `resumable`, `merge`, `column_to_record`, `stage`,
   `traced` — its mirror's schema trace, once: `Traced { summary: TraceSummary, names_assets, asset_paths }` —,
   inspector `to_json`/`from_json`) in
@@ -59,7 +59,7 @@ read-only Flow / DataSystem machinery.
   for the editor, scene files and the hierarchy (`Parent`/`Children`).
 - **Declared components** (`World::register_runtime_component`, `relayout`, `add_runtime_component`,
   `row`/`row_mut`, `remove_component_by_key`; `ecs/packed/`, `ecs/world/runtime.rs`) live in their domain's
-  pages and migrate by key (`ecs/world/migration.rs`); `move_component_domain` moves every row to another
+  pages and migrate by key (`ecs/world/row_moves/migration.rs`); `move_component_domain` moves every row to another
   domain, `relayout` keeps a value by name where its kind is unchanged or an int widens to a float exactly. A
   record holding one describes it (`SceneRecord.declared`, `scene/declared.rs`): scenes, stamps, game saves,
   compact v3 (v2 when none). Cells are **self-typed** (each field a serde-tagged `ScriptValue`), so the table
@@ -69,7 +69,7 @@ read-only Flow / DataSystem machinery.
   the world arbitrates at the load. A level that still declares the component as when the sheet was taken
   (`Sheet::redeclared`, a digest) is read as the sheet declares it (`conform`); one saved again since is right
   about its fields (`sheet/script_columns.rs`). `described` joins two declarations (`with_fields_of`).
-- **Change detection** (`ecs/tick.rs`, `world/clock.rs`, `mut_guard.rs`, `query/changed.rs`; docs
+- **Change detection** (`ecs/columns/tick.rs`, `world/clock.rs`, `mut_guard.rs`, `query/changed.rs`; docs
   `docs/src/concepts/change-detection{,-formal}.md`). The world clock `t` (one tick per DataSystem run and Flow
   run; `begin_run`/`end_run`; agents never write the world, so they open no run), each page column's `ColumnTicks { summary σ, floor φ, rows τ }`
   (row ticks only for **observed** keys, only while they move), the page order version ω. Invariants: **I0**
@@ -100,13 +100,13 @@ read-only Flow / DataSystem machinery.
   `ComponentPage.zones` counts live rows per zone, so a route that adds a live row calls `StorageManager::gain_row` (or
   `World::point_at`) and one that ends one calls `lose_row` (or `World::part_from_row`). Rows are regrouped by
   `World::regroup_zones` in maintenance only, never by a query or a spawn, and keep their ticks. A row is copied to
-  another page through `world/row_copy.rs::RowWriter` only. Never find a zone's entities by page alone: one with no
+  another page through `world/row_moves/row_copy.rs::RowWriter` only. Never find a zone's entities by page alone: one with no
   component has no row.
 - **A zone taken out** (`World::take_zone_out` → `DetachedZone`) holds its ids back in `EntityStore.out` under a number no
   other taking out has: put back in, woken by an opening, forgotten, or asleep until a search gives them back. It goes back only into the world it left,
   as long as no component was declared since; a sheet wiped below it makes it stale. Read it with `to_world()`.
 - **A marker is a bit, not a column.** A component of size 0 (Rust) or without fields (declared) — `ComponentVTable.marker` —
-  is never in a page's `keys`: `ComponentPage.markers` keeps one bit per row (`ecs/marker_column.rs`), its ticks in `ticks`
+  is never in a page's `keys`: `ComponentPage.markers` keeps one bit per row (`ecs/columns/marker_column.rs`), its ticks in `ticks`
   under its key. Putting it on or taking it off leaves ω, the rows and `has_orphans` alone, and raises the domain epoch.
   Ask presence and values through the page's accessors only (`holds`, `cell`, `cell_mut`), never `columns.get` or `keys`:
   those miss every marker. A query term over a component overrides `row_passes` with `query/mod.rs::row_has`.
@@ -122,9 +122,9 @@ read-only Flow / DataSystem machinery.
 - Every saved value's form (a component, a material, a local source) never holds a serde shape read by `deserialize_any`, at any depth: no internally tagged enum (`#[serde(tag)]`), untagged enum, `#[serde(flatten)]` or struct variant of an adjacently tagged enum (use an externally or adjacently tagged enum, and fields of its own). Serde's buffering drops what a save tells its reader. The schema trace sees them. More widely, **every saved value must trace complete**, or the SDK boot refuses it by name (`check_component_shapes`, `check_material_shapes`, `check_local_source_shapes`): the assets and entities a value names are known from its trace, and a field whose type refuses every placeholder stops the trace before any shape past it is seen, so let each type read every value of its shape and leave refusing values to a `check`. Detail: [`persistence.md`](./persistence.md), *Shapes a saved value cannot hold*.
 - Every `#[component(...)]` key is checked at compile time (`khora-macros/src/component/keys.rs`): the type takes `domain`, `provenance`, `check`, `layout` (`"soa"` or `"aos"`), `formerly`, `resumable`, `no_serializable`; a field takes `skip`, `formerly`, `merge` (`"keep"`, `"relative"`, `"highest"`), `tolerance` (a float), `whole`; a `Vec` field with neither `merge` nor `whole` merges by its elements. An unknown key, a key at the wrong level, a key given twice, a flag with a value or a value of the wrong kind fails the build on that key. So does a key `no_serializable` leaves dead, since it registers nothing: `check`, `provenance`, `resumable`, `formerly` (type or field), `merge`, `tolerance`, `whole`. The lane derives' `validate` and `#[ergon_fn(name, cost)]` are checked the same way. A new key goes in the key list and its reader together.
 - **A component that must be watched is declared by its observer, never polled.** A `DataSystem` or `Flow` that reacts to changes lists the components in its registration's `observes` and reads `Changed<T>` since its last run (`SystemContext::since`); it never diffs values frame to frame. Writes go through the `Mut<T>` guard or the by-value paths, which stamp the rows they wrote — a write route that bypasses them is a missed change. A value recomputed every frame is written with `set_if_neq`. Detail: §Change detection.
-- What an *entity* lacks, that no single value shows (a mesh with no material), is an `EntityCheckRegistration` (`khora-data/src/ecs/entity_check_registration.rs`): a `fn(&World) -> Vec<EntityProblem>` run by the same `component_checks` DataSystem and reported the same way. Its query matches the entities at fault alone.
+- What an *entity* lacks, that no single value shows (a mesh with no material), is an `EntityCheckRegistration` (`khora-data/src/ecs/component_types/entity_check_registration.rs`): a `fn(&World) -> Vec<EntityProblem>` run by the same `component_checks` DataSystem and reported the same way. Its query matches the entities at fault alone.
 - `#[component(no_serializable)]` **removes the `ComponentRegistration`** (`khora-macros/src/component/mod.rs:72-78`): the component is never saved, never inspected, never reachable by name. It is not "runtime state" — use a provenance for that. No shipped component uses it today.
-- Choose a **provenance** (`ComponentProvenance`, `khora-data/src/ecs/component_registry.rs`): `Authored` (default) and `ToolAuthored` are saved in scenes; `Derived` and `Runtime` never are. Add `#[component(resumable)]` to `Runtime` state a **game save** must keep so play resumes, or `resumable = path`, a `fn(&World, EntityId) -> bool`, when most entities have nothing to resume (`SimulatedTransform::is_moved`) (`PlaybackState`, where a source is in its sound; a behavior's state companion `Guard#state` is registered resumable at run time).
+- Choose a **provenance** (`ComponentProvenance`, `khora-data/src/ecs/component_types/component_registry.rs`): `Authored` (default) and `ToolAuthored` are saved in scenes; `Derived` and `Runtime` never are. Add `#[component(resumable)]` to `Runtime` state a **game save** must keep so play resumes, or `resumable = path`, a `fn(&World, EntityId) -> bool`, when most entities have nothing to resume (`SimulatedTransform::is_moved`) (`PlaybackState`, where a source is in its sound; a behavior's state companion `Guard#state` is registered resumable at run time).
 - Declare a component's domain with `#[component(domain = Physics)]`. Only hand-written impls stay explicit in `World::new`.
 - A component that can hold values the engine cannot use (a camera's near plane at 0, a light's range of 0) declares `#[component(check = Type::check)]`, a `fn(&Self) -> Vec<FieldProblem>` naming each field by its dotted JSON path. A check **never rewrites nor refuses** a value: a load reports `ReportKind::Unusable` (the value is kept), the running world reports to `khora_core::problems::Problems` as `ProblemSource::Data` (the `component_checks` DataSystem), the inspector shows the message under the field. Whatever is built from such data uses the math's `try_*` constructors (`Mat4::try_perspective_rh_zo`, …), never the asserting ones: bad data renders nothing and says why, it never panics the frame.
 

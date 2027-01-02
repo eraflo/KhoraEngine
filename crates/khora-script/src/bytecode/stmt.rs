@@ -40,26 +40,26 @@ impl Compiler {
     /// statement being compiled.
     pub fn compile_block(&mut self, block: &Block, branch: &str) {
         let scope = self.open_scope();
-        self.naming.branch(branch);
+        self.body.naming.branch(branch);
         self.compile_statements(&block.statements);
-        self.naming.leave_branch();
+        self.body.naming.leave_branch();
         self.close_scope(scope);
     }
 
     /// Compiles sibling statements, each starting at a named safepoint.
     pub(crate) fn compile_statements(&mut self, statements: &[Stmt]) {
-        self.naming.open_block();
+        self.body.naming.open_block();
         for statement in statements {
-            self.naming.enter(statement);
+            self.body.naming.enter(statement);
             // A `while`'s start is its head, which it marks itself: the back
             // edge has to land on it.
             if !matches!(statement, Stmt::While { .. }) {
                 self.statement_safepoint(SiteKind::Statement);
             }
             self.compile_stmt(statement);
-            self.naming.leave();
+            self.body.naming.leave();
         }
-        self.naming.close_block();
+        self.body.naming.close_block();
     }
 
     /// Compiles one statement.
@@ -68,7 +68,7 @@ impl Compiler {
             Stmt::Let {
                 ty, name, value, ..
             } => {
-                let mark = self.registers.mark();
+                let mark = self.body.registers.mark();
                 let shape = match (ty, value) {
                     (Some(written), Some(expr)) => {
                         let (source, _) = self.compile_value(expr);
@@ -79,7 +79,7 @@ impl Compiler {
                             dst: slot,
                             src: source,
                         });
-                        self.registers.release_to(mark);
+                        self.body.registers.release_to(mark);
                         return;
                     }
                     // `var` takes the initialiser's shape, which is what the
@@ -97,7 +97,7 @@ impl Compiler {
                             dst: slot,
                             src: source,
                         });
-                        self.registers.release_to(mark);
+                        self.body.registers.release_to(mark);
                         return;
                     }
                     (Some(written), None) => {
@@ -119,16 +119,16 @@ impl Compiler {
                     dst: slot,
                     src: zero,
                 });
-                self.registers.release_to(mark);
+                self.body.registers.release_to(mark);
             }
 
             Stmt::Expr(expr) => {
-                let mark = self.registers.mark();
+                let mark = self.body.registers.mark();
                 self.compile_expr(expr);
                 // The value is discarded, so its register goes back — this is
                 // what keeps a long function from growing a frame per
                 // statement.
-                self.registers.release_to(mark);
+                self.body.registers.release_to(mark);
             }
 
             Stmt::If {
@@ -151,11 +151,11 @@ impl Compiler {
             } => self.compile_for(init.as_deref(), condition.as_ref(), step.as_ref(), body),
 
             Stmt::Return { value, .. } => {
-                let mark = self.registers.mark();
+                let mark = self.body.registers.mark();
                 let src = match value {
                     Some(expr) => self.compile_expr(expr).0,
                     None => {
-                        let unit = self.registers.temp();
+                        let unit = self.body.registers.temp();
                         self.emit(Instruction::LoadConst {
                             dst: unit,
                             value: Value::Unit,
@@ -165,7 +165,7 @@ impl Compiler {
                 };
                 self.end_rows_for_return();
                 self.emit(Instruction::Return { src });
-                self.registers.release_to(mark);
+                self.body.registers.release_to(mark);
             }
 
             Stmt::Block(block) => self.compile_block(block, "body"),
@@ -213,18 +213,18 @@ impl Compiler {
 
         // The head, after the initialiser: where every iteration starts.
         let top = self.here();
-        if let Some(name) = self.naming.point("head") {
+        if let Some(name) = self.body.naming.point("head") {
             self.record_site(name, SiteKind::LoopHead, Vec::new());
         }
         self.emit(Instruction::Safepoint);
         let exit = condition.map(|condition| {
-            let mark = self.registers.mark();
+            let mark = self.body.registers.mark();
             let (cond, _) = self.compile_expr(condition);
             let jump = self.emit(Instruction::JumpIfNot {
                 cond,
                 target: usize::MAX,
             });
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
             jump
         });
 
@@ -234,9 +234,9 @@ impl Compiler {
         let context = self.leave_loop_body();
 
         if let Some(step) = step {
-            let mark = self.registers.mark();
+            let mark = self.body.registers.mark();
             self.compile_expr(step);
-            self.registers.release_to(mark);
+            self.body.registers.release_to(mark);
         }
 
         self.emit(Instruction::Jump { target: top });
@@ -262,7 +262,7 @@ impl Compiler {
         binding: Option<&[crate::types::Bound]>,
         span: Span,
     ) {
-        let Some(layout) = self.behavior.clone() else {
+        let Some(layout) = self.scope.behavior.clone() else {
             self.error("`become` is only meaningful inside a behavior", span);
             return;
         };
@@ -272,7 +272,7 @@ impl Compiler {
             return;
         };
 
-        let mark = self.registers.mark();
+        let mark = self.body.registers.mark();
         let (base, argc) = match binding {
             // Named: evaluated as written, placed as the state declares.
             Some(binding) => self.place_bound(None, args, binding, &[]),
@@ -280,13 +280,13 @@ impl Compiler {
                 // Every slot reserved before any argument is compiled:
                 // compiling one takes temporaries of its own, so reserving as
                 // we go would leave the next slot apart from the last.
-                let base = self.registers.temp();
+                let base = self.body.registers.temp();
                 let slots: Vec<Reg> = std::iter::once(base)
-                    .chain((1..args.len()).map(|_| self.registers.temp()))
+                    .chain((1..args.len()).map(|_| self.body.registers.temp()))
                     .collect();
 
                 for (argument, slot) in args.iter().zip(slots) {
-                    let inner = self.registers.mark();
+                    let inner = self.body.registers.mark();
                     let (value, _) = self.compile_value(argument);
                     if value != slot {
                         self.emit(Instruction::Move {
@@ -294,7 +294,7 @@ impl Compiler {
                             src: value,
                         });
                     }
-                    self.registers.release_to(inner);
+                    self.body.registers.release_to(inner);
                 }
                 (base, args.len() as u8)
             }
@@ -324,6 +324,6 @@ impl Compiler {
             state_slot: layout.state_slot() as u16,
             data_slot: layout.state_data_slot() as u16,
         });
-        self.registers.release_to(mark);
+        self.body.registers.release_to(mark);
     }
 }

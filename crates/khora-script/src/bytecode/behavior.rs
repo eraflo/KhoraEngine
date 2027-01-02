@@ -30,7 +30,7 @@ impl Compiler {
     /// `Guard.Damaged` so the dispatcher can find it. Every field has its slot
     /// before any body compiles, so a member can name a field declared below it.
     pub(super) fn compile_behavior(&mut self, decl: &crate::ast::BehaviorDecl, system: bool) {
-        self.fields.clear();
+        self.scope.fields.clear();
         let mut layout = crate::vm::BehaviorLayout {
             name: decl.name.clone(),
             structs: self.program.structs.clone(),
@@ -44,8 +44,9 @@ impl Compiler {
         };
         for member in &decl.members {
             if let BehaviorMember::Field(field) = member {
-                let slot = self.fields.len() as u16;
-                self.fields
+                let slot = self.scope.fields.len() as u16;
+                self.scope
+                    .fields
                     .insert(field.name.clone(), (slot, shape_of(&field.ty)));
                 layout.fields.push(field.name.clone());
                 layout.field_types.push(keys::type_name(&field.ty));
@@ -54,7 +55,7 @@ impl Compiler {
                     .push(field_default(field, &self.program.structs));
             }
         }
-        self.behavior_fields = self.fields.clone();
+        self.scope.behavior_fields = self.scope.fields.clone();
 
         self.collect_timers(&mut layout, &decl.name, None, &decl.members);
 
@@ -120,7 +121,7 @@ impl Compiler {
         // to be findable, or a reload would treat "no layout" and "no fields" as
         // the same thing and reset an instance that had nothing to lose.
         self.program.behaviors.push(layout.clone());
-        self.behavior = Some(layout);
+        self.scope.behavior = Some(layout);
 
         for member in &decl.members {
             if let BehaviorMember::State(state) = member {
@@ -149,8 +150,8 @@ impl Compiler {
             self.compile_body(&name, &[], body);
         }
 
-        self.fields.clear();
-        self.behavior = None;
+        self.scope.fields.clear();
+        self.scope.behavior = None;
     }
 
     /// Compiles a state's members, its own data in scope beside the behavior's.
@@ -158,7 +159,7 @@ impl Compiler {
     /// Each is named `Guard.Patrol.Update` so dispatch can prefer it over the
     /// behavior's own.
     fn compile_state(&mut self, behavior: &str, decl: &crate::ast::StateDecl) {
-        let Some(layout) = self.behavior.clone() else {
+        let Some(layout) = self.scope.behavior.clone() else {
             return;
         };
         let Some(state) = layout
@@ -171,12 +172,12 @@ impl Compiler {
         // Added on top of the behavior's fields rather than replacing them: a
         // state can read `health` while patrolling, and only the patrol's own
         // data is confined.
-        let outer = self.fields.clone();
-        self.state = Some(decl.name.clone());
+        let outer = self.scope.fields.clone();
+        self.scope.state = Some(decl.name.clone());
         for (offset, slot) in state.slots.iter().enumerate() {
             let absolute = (layout.state_data_slot() + offset) as u16;
             let shape = shape_of_state_slot(decl, slot);
-            self.fields.insert(slot.clone(), (absolute, shape));
+            self.scope.fields.insert(slot.clone(), (absolute, shape));
         }
 
         // A state inside a state is not in the grammar, and a field is not a
@@ -204,8 +205,8 @@ impl Compiler {
             self.compile_body(&name, &[], body);
         }
 
-        self.fields = outer;
-        self.state = None;
+        self.scope.fields = outer;
+        self.scope.state = None;
     }
 
     /// Records every `every` and `after` among `members` in the layout.

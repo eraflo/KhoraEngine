@@ -20,7 +20,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 
 use super::Needs;
-use crate::scene::pages::{component, components_of};
+use crate::scene::load::pages::{component, components_of};
 use crate::scene::scene_record::ImprintRecord;
 use crate::scene::sheet::{named_by, Sheet, PARENT};
 use crate::scene::stamp::{lacking, members_of};

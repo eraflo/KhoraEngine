@@ -24,7 +24,7 @@ use crate::ecs::{SerializableTraveller, Traveller};
 use crate::scene::declared_cells::AsTheyAre;
 use crate::scene::dormant::without_gaps;
 use crate::scene::entity_refs::parent_in;
-use crate::scene::pages::{component, components_of, owned, Pages};
+use crate::scene::load::pages::{component, components_of, owned, Pages};
 use crate::scene::record::{from_record, Record, ReportEntry, ReportKind};
 use crate::scene::sheet::{named_by, PARENT};
 use crate::scene::stamp::{members_moved, remap_record};

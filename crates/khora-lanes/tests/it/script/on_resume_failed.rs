@@ -156,7 +156,7 @@ fn each_body_an_edit_abandons_gets_its_own_on_resume_failed() {
         "the premise: `OnLoad` waits"
     );
     assert!(
-        instance.after_load.is_some(),
+        instance.restored.after_load.is_some(),
         "the premise: the attack waits behind it"
     );
 
